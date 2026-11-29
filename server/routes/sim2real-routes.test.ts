@@ -5065,3 +5065,103 @@ describe('Sim2Real HTTP routes', () => {
     expect(workspacePackageVersion(moduleDirectory)).toBe('9.9.9-test');
   });
 });
+
+describe('admin platform-config routes', () => {
+  const previousAdmins = process.env.RDK_SIM2REAL_ADMIN_ACCOUNTS;
+  afterEach(() => {
+    if (previousAdmins === undefined) delete process.env.RDK_SIM2REAL_ADMIN_ACCOUNTS;
+    else process.env.RDK_SIM2REAL_ADMIN_ACCOUNTS = previousAdmins;
+  });
+
+  it('fails closed for anonymous and non-admin accounts', async () => {
+    await fixture();
+    process.env.RDK_SIM2REAL_ADMIN_ACCOUNTS = 'lx199710';
+    const anonymous = createSim2RealRouter(
+      {
+        auth: {
+          isMultiUserDeployment: () => true,
+          resolvePrincipal: () => undefined,
+          resolveAccessToken: () => null,
+        },
+      },
+      { prefix: '/api/v1/duck' },
+    );
+    const denied = await invoke(anonymous, 'get', '/api/v1/duck/admin/platform-config');
+    expect(denied.statusCode).toBe(401);
+
+    const other = createSim2RealRouter(
+      {
+        auth: {
+          isMultiUserDeployment: () => true,
+          resolvePrincipal: () => ({ accountId: 'someone-else' }),
+          resolveAccessToken: () => null,
+        },
+      },
+      { prefix: '/api/v1/duck' },
+    );
+    const forbidden = await invoke(other, 'get', '/api/v1/duck/admin/platform-config');
+    expect(forbidden.statusCode).toBe(403);
+    expect((forbidden.body as { error?: string }).error).toBe('SIM2REAL_ADMIN_REQUIRED');
+    const forbiddenWrite = await invoke(other, 'put', '/api/v1/duck/admin/platform-config', {
+      body: { values: { RDK_SIM2REAL_MAX_ACTIVE_RUNS: 50 } },
+    } as never);
+    expect(forbiddenWrite.statusCode).toBe(403);
+    expect(process.env.RDK_SIM2REAL_MAX_ACTIVE_RUNS).toBe(previousMaxActiveRuns);
+  });
+
+  it('lets the listed admin read and change hot-apply settings without a restart', async () => {
+    await fixture();
+    process.env.RDK_SIM2REAL_ADMIN_ACCOUNTS = 'lx199710, ops-admin';
+    const admin = createSim2RealRouter(
+      {
+        auth: {
+          isMultiUserDeployment: () => true,
+          resolvePrincipal: () => ({ accountId: 'ops-admin' }),
+          resolveAccessToken: () => null,
+        },
+      },
+      { prefix: '/api/v1/duck' },
+    );
+    const read = await invoke(admin, 'get', '/api/v1/duck/admin/platform-config');
+    expect(read.statusCode).toBe(200);
+    const body = read.body as {
+      fields: Array<{ key: string; source: string; value: string }>;
+      readOnly: Array<{ key: string; secret: boolean; value: string }>;
+    };
+    expect(body.fields.map((field) => field.key)).toContain('RDK_SIM2REAL_MAX_ACTIVE_RUNS');
+    expect(
+      body.readOnly.find((field) => field.key === 'RDK_SIM2REAL_LOCAL_RUNNER_TOKEN'),
+    ).toMatchObject({
+      secret: true,
+      value: '',
+    });
+
+    const saved = await invoke(admin, 'put', '/api/v1/duck/admin/platform-config', {
+      body: {
+        values: {
+          RDK_SIM2REAL_MAX_ACTIVE_RUNS: 6,
+          RDK_SIM2REAL_SHARED_GPU_POOL_JSON: [
+            {
+              name: '课堂共享 GPU 9',
+              runnerUrl: 'http://127.0.0.1:19109/train',
+              runnerToken: 'k'.repeat(40),
+            },
+          ],
+        },
+      },
+    } as never);
+    expect(saved.statusCode).toBe(200);
+    expect((saved.body as { pool: Array<{ name: string }> }).pool).toEqual([
+      expect.objectContaining({ name: '课堂共享 GPU 9' }),
+    ]);
+    const { sim2RealActiveRunLimit } = await import('../sim2real/sim2real-store.js');
+    expect(sim2RealActiveRunLimit()).toBe(6);
+
+    const invalid = await invoke(admin, 'put', '/api/v1/duck/admin/platform-config', {
+      body: { values: { RDK_SIM2REAL_MAX_ACTIVE_RUNS: 0 } },
+    } as never);
+    expect(invalid.statusCode).toBe(400);
+    expect((invalid.body as { error?: string }).error).toBe('SIM2REAL_PLATFORM_CONFIG_INVALID');
+    expect(sim2RealActiveRunLimit()).toBe(6);
+  });
+});

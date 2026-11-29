@@ -24,6 +24,7 @@ import type {
   Sim2RealEvaluationStatus,
 } from '../../shared/sim2real.js';
 import { BUILTIN_MICRODUCK_MODEL, BUILTIN_ORIGINBOT_MODEL } from '../../shared/sim2real.js';
+import { platformSetting } from './platform-config.js';
 import { Sim2RealError } from './sim2real-errors.js';
 import { emitSim2RealEvent } from './sim2real-events.js';
 import {
@@ -93,7 +94,7 @@ export const SIM2REAL_TELEMETRY_LIMITS = Object.freeze({
  * a small safe default instead of disabling the guard accidentally.
  */
 export function sim2RealActiveRunLimit(): number {
-  const raw = String(process.env.RDK_SIM2REAL_MAX_ACTIVE_RUNS ?? '').trim();
+  const raw = String(platformSetting('RDK_SIM2REAL_MAX_ACTIVE_RUNS') ?? '').trim();
   if (!raw) return DEFAULT_ACTIVE_RUN_CAP;
   const parsed = Number(raw);
   return Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= 100
@@ -102,7 +103,7 @@ export function sim2RealActiveRunLimit(): number {
 }
 
 export function sim2RealActiveRunTtlSeconds(): number {
-  const raw = String(process.env.RDK_SIM2REAL_ACTIVE_RUN_TTL_SECONDS ?? '').trim();
+  const raw = String(platformSetting('RDK_SIM2REAL_ACTIVE_RUN_TTL_SECONDS') ?? '').trim();
   if (!raw) return DEFAULT_ACTIVE_RUN_TTL_SECONDS;
   const parsed = Number(raw);
   return Number.isSafeInteger(parsed) &&
@@ -117,7 +118,7 @@ export function sim2RealActiveRunTtlSeconds(): number {
  * back to the safe default rather than disabling the freshness gate.
  */
 export function sim2RealComputeHealthTtlSeconds(): number {
-  const raw = String(process.env.RDK_SIM2REAL_COMPUTE_HEALTH_TTL_SECONDS ?? '').trim();
+  const raw = String(platformSetting('RDK_SIM2REAL_COMPUTE_HEALTH_TTL_SECONDS') ?? '').trim();
   if (!raw) return DEFAULT_COMPUTE_HEALTH_TTL_SECONDS;
   const parsed = Number(raw);
   return Number.isSafeInteger(parsed) &&
@@ -163,7 +164,7 @@ let retentionWarningLogged = false;
  * operator policy and must never turn a normal ingest into a request error.
  */
 export function sim2RealTelemetryRetentionDays(): number {
-  const raw = String(process.env.RDK_SIM2REAL_TELEMETRY_RETENTION_DAYS ?? '').trim();
+  const raw = String(platformSetting('RDK_SIM2REAL_TELEMETRY_RETENTION_DAYS') ?? '').trim();
   if (!raw) return 0;
   const parsed = Number(raw);
   if (
@@ -2397,10 +2398,10 @@ let sharedGpuSettings: Array<string | undefined> = [];
 
 function configuredSharedGpus(): ReadonlyMap<string, SharedGpu> {
   const settings = [
-    process.env.RDK_SIM2REAL_SHARED_GPU_POOL_JSON,
-    process.env.RDK_SIM2REAL_SHARED_GPU_URL,
-    process.env.RDK_SIM2REAL_SHARED_GPU_TOKEN,
-    process.env.RDK_SIM2REAL_SHARED_GPU_NAME,
+    platformSetting('RDK_SIM2REAL_SHARED_GPU_POOL_JSON'),
+    platformSetting('RDK_SIM2REAL_SHARED_GPU_URL'),
+    platformSetting('RDK_SIM2REAL_SHARED_GPU_TOKEN'),
+    platformSetting('RDK_SIM2REAL_SHARED_GPU_NAME'),
   ];
   if (settings.every((value, index) => value === sharedGpuSettings[index])) return sharedGpus;
 

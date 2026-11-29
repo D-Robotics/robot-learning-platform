@@ -189,6 +189,11 @@ import {
 } from '../sim2real/robogo-runner.js';
 import { LOCAL_SIM2REAL_AUTH, type Sim2RealAuthPort } from '../sim2real/sim2real-auth.js';
 import {
+  isPlatformAdmin,
+  readPlatformConfig,
+  updatePlatformConfig,
+} from '../sim2real/platform-config.js';
+import {
   principalCan,
   SIM2REAL_PERMISSIONS,
   type Sim2RealPermission,
@@ -3780,6 +3785,56 @@ export function createSim2RealRouter(
         diagnostic,
         ...(updated?.status === 'online' ? { engines: updated.engines, mock: updated.mock } : {}),
       });
+    }),
+  );
+  // Platform-wide operational configuration. Admin-only and fail-closed: the
+  // account must be listed in RDK_SIM2REAL_ADMIN_ACCOUNTS; nobody else can read
+  // or change global settings, even in single-user deployments.
+  const requirePlatformAdmin = (request: Request, response: Response): string | null => {
+    const owner = requestOwner(request, response, auth);
+    if (owner === null) return null;
+    if (!isPlatformAdmin(owner)) {
+      noStore(response);
+      sendApiError(response, 403, 'SIM2REAL_ADMIN_REQUIRED', '仅平台管理员可查看或修改全局配置。');
+      return null;
+    }
+    return owner ?? '';
+  };
+  router.get(
+    api('/admin/platform-config'),
+    wrapAsync(async (request, response) => {
+      const owner = requirePlatformAdmin(request, response);
+      if (owner === null) return;
+      noStore(response);
+      const config = readPlatformConfig();
+      if ('error' in config.storage) {
+        response.status(503).json({
+          ok: false,
+          error: 'SIM2REAL_PLATFORM_CONFIG_UNAVAILABLE',
+          message: config.storage.error,
+        });
+        return;
+      }
+      response.json(config);
+    }),
+  );
+  router.put(
+    api('/admin/platform-config'),
+    wrapAsync(async (request, response) => {
+      const owner = requirePlatformAdmin(request, response);
+      if (owner === null) return;
+      noStore(response);
+      const result = updatePlatformConfig(request.body?.values, owner);
+      if (!result.ok) {
+        response.status(400).json({
+          ok: false,
+          error: 'SIM2REAL_PLATFORM_CONFIG_INVALID',
+          message: result.message,
+          details: result.details,
+        });
+        return;
+      }
+      response.json(result.response);
     }),
   );
 

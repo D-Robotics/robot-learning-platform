@@ -158,6 +158,29 @@ sudo rdk-originman-publish /path/to/originman-env.zip
 使用的参考轨迹，并在隔离环境验证模型接口、短训、导出和回放。按训练引擎的配置切换与验收
 流程启用新环境。已完成 Run 的产物继续通过原记录追溯。
 
+## 管理员后台配置（平台配置视图）
+
+工作台的「平台配置」视图让管理员在页面上修改**平台级运营配置**，保存后立即生效、不需要重启。
+入口默认隐藏，只有 `RDK_SIM2REAL_ADMIN_ACCOUNTS` 列出的 SSO 账号能看到；名单为空时所有人
+都是 403（fail-closed），接口为 `GET/PUT /api/v1/duck/admin/platform-config`。
+
+```bash
+# 逗号分隔的 SSO 账号 id；只发给可信的管理员
+RDK_SIM2REAL_ADMIN_ACCOUNTS=lx199710
+# 可选：配置文件路径，默认 <RDK_SIM2REAL_STORAGE_DIR>/platform-config.json（0600）
+# RDK_SIM2REAL_PLATFORM_CONFIG_FILE=/var/lib/sim2real-web/platform-config.json
+```
+
+| 分组 | 配置项（环境变量名） | 生效方式 |
+| --- | --- | --- |
+| 并发与保留 | `RDK_SIM2REAL_MAX_ACTIVE_RUNS`、`RDK_SIM2REAL_ACTIVE_RUN_TTL_SECONDS`、`RDK_SIM2REAL_COMPUTE_HEALTH_TTL_SECONDS`、`RDK_SIM2REAL_TELEMETRY_RETENTION_DAYS` | 热生效：服务端在每次读取时先查后台配置，再回落到环境变量 |
+| 课堂共享算力 | `RDK_SIM2REAL_SHARED_GPU_POOL_JSON`、旧版单项 `RDK_SIM2REAL_SHARED_GPU_URL/_TOKEN/_NAME` | 热生效：保存后出现在所有账号的「执行资源」里；令牌只写入不回显，留空表示保留当前令牌 |
+| 部署绑定 | 端口、公开路径、来源白名单、HSTS、限流、日志级别、MicroDuck 地址、登录模式等 | 只读展示：修改这些项要改服务器环境变量并重启服务，后台不可编辑 |
+
+读取优先级：**后台配置文件 > 服务器环境变量 > 内置默认值**。后台里的空值（例如清空共享 GPU 池）
+表示显式为空，不会再回落到环境变量。每次保存都会记录操作账号、时间和变更前后值（令牌只记
+单向指纹），文件为原子写入，`platform-config.json` 与台账同目录。
+
 ## 认证配置（studio-cookie 嫁接 · web-cloud 部署）
 
 `/sim2real` 挂在 `rdkstudio.d-robotics.cc` 同域路径下，认证**嫁接 Studio 的

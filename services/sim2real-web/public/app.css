@@ -11172,3 +11172,56 @@ body .depth-led #workflow-progress-strip {
 .capability-result-metrics { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; }
 .capability-result-metrics dt { color: var(--muted); }
 .capability-result-metrics dd { margin: 0; font-weight: 650; }
+
+/* ======================== platform-config-admin ======================== */
+.platform-config-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px 16px;
+}
+.platform-config-pool {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.platform-config-pool-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 0.8fr) minmax(200px, 1.4fr) minmax(160px, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+.platform-config-pool-empty {
+  color: var(--muted);
+}
+.platform-config-readonly {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 16px;
+  margin: 0;
+}
+.platform-config-readonly dt {
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+.platform-config-readonly dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.platform-config-audit {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.platform-config-audit li {
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.platform-config-audit li:first-child {
+  border-top: 0;
+}
+.platform-config-audit ul {
+  margin: 4px 0 0;
+  padding-left: 16px;
+}
