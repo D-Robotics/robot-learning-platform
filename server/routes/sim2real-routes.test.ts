@@ -5183,8 +5183,15 @@ describe('admin platform-config routes', () => {
       body: { values: { RDK_SIM2REAL_STATION_POLICY_REQUIRE_REHEARSAL: true } },
     } as never);
     expect(flagged.statusCode).toBe(200);
+    expect((flagged.body as { changed?: boolean }).changed).toBe(true);
     const { platformSetting } = await import('../sim2real/platform-config.js');
     expect(platformSetting('RDK_SIM2REAL_STATION_POLICY_REQUIRE_REHEARSAL')).toBe('1');
+
+    const noop = await invoke(admin, 'put', '/api/v1/duck/admin/platform-config', {
+      body: { values: { RDK_SIM2REAL_STATION_POLICY_REQUIRE_REHEARSAL: true } },
+    } as never);
+    expect(noop.statusCode).toBe(200);
+    expect((noop.body as { changed?: boolean }).changed).toBe(false);
 
     const reset = await invoke(admin, 'put', '/api/v1/duck/admin/platform-config', {
       body: { values: { RDK_SIM2REAL_MAX_ACTIVE_RUNS: null } },

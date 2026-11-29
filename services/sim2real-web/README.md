@@ -230,6 +230,11 @@ sudo install -d -o sim2real -g sim2real -m 0700 /var/lib/rdk-robot-learning-plat
    `trusted-proxy` 参考适配器；如果组织要在本服务内直接终止 OIDC，必须先替换
    `studio-sso-auth.ts` 并相应调整 unit 的 auth guard。没有已验证 adapter 时服务会保持 401/未就绪，
    不会退化成匿名共享账户。不要把其它服务的 `.env` 整份加载进来，也不要把令牌写进 unit 文件。
+   运营参数（账号并发上限、Run / Worker 失联有效期、共享 GPU 池、本地 Worker / RoboGo /
+   BoardAgent 端点与令牌、MicroDuck / MuJoCo 上游、各类超时、审计轮转等）不必改 env 重启：
+   在 root-only 文件或 unit drop-in 里设置 `RDK_SIM2REAL_ADMIN_ACCOUNTS=<SSO 账号 id, 逗号分隔>`
+   后，管理员即可在工作台「平台配置」视图热修改，保存即生效并留审计；名单为空时所有人 403。
+   完整清单与校验规则见 `docs/production-operations.md`「管理员后台配置」。
    若启用本地训练，在同一个 root-only 文件中增加
    `RDK_SIM2REAL_LOCAL_RUNNER_URL=http://127.0.0.1:19090/train`；不需要 RoboGo 账号密码。
 4. 安装 `standalone-sim2real.service`（它只运行编译后的 `dist-server`），并把 unit

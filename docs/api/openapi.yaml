@@ -4658,6 +4658,11 @@ components:
         audit:
           type: array
           items: { $ref: "#/components/schemas/PlatformConfigAuditEntry" }
+        changed:
+          type: boolean
+          description: >-
+            PUT responses only: false when every submitted value already matched
+            the stored overrides and nothing was written.
     PlatformConfigUpdate:
       type: object
       required: [values]

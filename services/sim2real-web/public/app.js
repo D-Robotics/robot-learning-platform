@@ -12398,7 +12398,14 @@ function setPlatformAdmin(admin, config = null) {
   if (config) state.platformConfig = config;
   const nav = $('nav-admin');
   if (nav) nav.hidden = !admin;
-  if (admin && config && document.body.dataset.activeView === 'admin') renderPlatformConfig();
+  if (!admin) return;
+  if (document.body.dataset.activeView === 'admin') {
+    if (config) renderPlatformConfig();
+    return;
+  }
+  // The boot restore ran before this probe resolved and fell back to the
+  // overview; honour an #admin deep link once the gate is known.
+  if (parseHashLocation().view === 'admin') setView('admin', { updateHash: false, focus: false });
 }
 
 function platformConfigField(key) {
@@ -12697,8 +12704,9 @@ async function savePlatformConfig() {
     });
     setPlatformAdmin(true, payload);
     renderPlatformConfig();
-    if (message) message.textContent = '已保存并生效。';
-    showToast('平台配置已保存并生效', 'success');
+    const changed = payload.changed !== false;
+    if (message) message.textContent = changed ? '已保存并生效。' : '没有需要保存的变更。';
+    if (changed) showToast('平台配置已保存并生效', 'success');
   } catch (error) {
     const details = error instanceof ApiError && error.payload && Array.isArray(error.payload.details) ? error.payload.details : [];
     showPlatformConfigErrors(details);
