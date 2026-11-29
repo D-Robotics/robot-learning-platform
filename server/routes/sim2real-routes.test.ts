@@ -5125,16 +5125,31 @@ describe('admin platform-config routes', () => {
     const read = await invoke(admin, 'get', '/api/v1/duck/admin/platform-config');
     expect(read.statusCode).toBe(200);
     const body = read.body as {
-      fields: Array<{ key: string; source: string; value: string }>;
-      readOnly: Array<{ key: string; secret: boolean; value: string }>;
+      groups: Array<{ id: string }>;
+      fields: Array<{ key: string; kind: string; source: string; value: string }>;
+      readOnly: Array<{ key: string; category: string; secret: boolean; value: string }>;
     };
+    expect(body.groups.map((group) => group.id)).toEqual([
+      'quota',
+      'compute',
+      'simulation',
+      'agent',
+      'station',
+      'audit',
+    ]);
     expect(body.fields.map((field) => field.key)).toContain('RDK_SIM2REAL_MAX_ACTIVE_RUNS');
     expect(
-      body.readOnly.find((field) => field.key === 'RDK_SIM2REAL_LOCAL_RUNNER_TOKEN'),
+      body.fields.find((field) => field.key === 'RDK_SIM2REAL_LOCAL_RUNNER_TOKEN'),
+    ).toMatchObject({ kind: 'secret', group: 'compute', value: '' });
+    expect(
+      body.readOnly.find((field) => field.key === 'RDK_SIM2REAL_TELEMETRY_ATTESTATION_SECRET'),
     ).toMatchObject({
       secret: true,
       value: '',
     });
+    expect(body.readOnly.map((field) => field.category)).toEqual(
+      expect.arrayContaining(['登录与信任边界', '运行时绑定']),
+    );
 
     const saved = await invoke(admin, 'put', '/api/v1/duck/admin/platform-config', {
       body: {
@@ -5163,5 +5178,26 @@ describe('admin platform-config routes', () => {
     expect(invalid.statusCode).toBe(400);
     expect((invalid.body as { error?: string }).error).toBe('SIM2REAL_PLATFORM_CONFIG_INVALID');
     expect(sim2RealActiveRunLimit()).toBe(6);
+
+    const flagged = await invoke(admin, 'put', '/api/v1/duck/admin/platform-config', {
+      body: { values: { RDK_SIM2REAL_STATION_POLICY_REQUIRE_REHEARSAL: true } },
+    } as never);
+    expect(flagged.statusCode).toBe(200);
+    const { platformSetting } = await import('../sim2real/platform-config.js');
+    expect(platformSetting('RDK_SIM2REAL_STATION_POLICY_REQUIRE_REHEARSAL')).toBe('1');
+
+    const reset = await invoke(admin, 'put', '/api/v1/duck/admin/platform-config', {
+      body: { values: { RDK_SIM2REAL_MAX_ACTIVE_RUNS: null } },
+    } as never);
+    expect(reset.statusCode).toBe(200);
+    expect(platformSetting('RDK_SIM2REAL_MAX_ACTIVE_RUNS')).toBeUndefined();
+    const { DEFAULT_ACTIVE_RUN_CAP } = await import('../sim2real/sim2real-store.js');
+    expect(sim2RealActiveRunLimit()).toBe(DEFAULT_ACTIVE_RUN_CAP);
+    const audit = (
+      reset.body as { audit: Array<{ changes: Array<{ key: string; after: string }> }> }
+    ).audit[0];
+    expect(audit?.changes).toEqual([
+      { key: 'RDK_SIM2REAL_MAX_ACTIVE_RUNS', before: '6', after: '默认值' },
+    ]);
   });
 });

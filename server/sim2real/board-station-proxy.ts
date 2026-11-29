@@ -6,6 +6,7 @@ import {
   resolveStandaloneAuthMode,
   safeStudioOrigin,
 } from './standalone-adapters.js';
+import { platformSetting } from './platform-config.js';
 import { studioDesktopRelay } from './studio-desktop-relay.js';
 import { isStudioDesktopDeviceId, studioDesktopBridge } from './studio-desktop-bridge.js';
 
@@ -224,7 +225,7 @@ async function desktopAgentReply(pathname: string, options: StationAgentFetchOpt
     return null;
   try {
     if (!studioDesktopRelay.has(owner, id)) return null;
-    const token = String(process.env.RDK_SIM2REAL_BOARD_AGENT_TOKEN ?? '').trim();
+    const token = String(platformSetting('RDK_SIM2REAL_BOARD_AGENT_TOKEN') ?? '').trim();
     return await studioDesktopRelay.request(
       owner,
       id,
@@ -281,7 +282,7 @@ async function stationAgentJson(
       body: options.body,
       timeoutMs: options.timeoutMs,
       signal: options.signal,
-      agentToken: process.env.RDK_SIM2REAL_BOARD_AGENT_TOKEN,
+      agentToken: platformSetting('RDK_SIM2REAL_BOARD_AGENT_TOKEN'),
     });
   }
   const tunnel = loopbackBaseUrlOverride(options.baseUrl);
@@ -302,7 +303,7 @@ async function stationAgentJson(
   const timeoutMs = isPolicyUpload
     ? Math.min(Math.max(Number(options.timeoutMs) || 120_000, 500), 180_000)
     : Math.min(Math.max(Number(options.timeoutMs) || 5000, 500), 15_000);
-  const token = String(process.env.RDK_SIM2REAL_BOARD_AGENT_TOKEN ?? '').trim();
+  const token = String(platformSetting('RDK_SIM2REAL_BOARD_AGENT_TOKEN') ?? '').trim();
   const direct = baseUrl
     ? stationAgentDirectUrl(baseUrl, pathname, options, token, timeoutMs)
     : null;
@@ -646,7 +647,7 @@ export async function stationAgentFetchStream(
     const read = async () => {
       const request = {
         timeoutMs: options.timeoutMs,
-        agentToken: process.env.RDK_SIM2REAL_BOARD_AGENT_TOKEN,
+        agentToken: platformSetting('RDK_SIM2REAL_BOARD_AGENT_TOKEN'),
         signal,
       };
       if (camera) {
@@ -715,7 +716,7 @@ export async function stationAgentFetchStream(
     Math.max(Number(options.lifetimeMs) || 15 * 60 * 1000, 1000),
     60 * 60 * 1000,
   );
-  const token = String(process.env.RDK_SIM2REAL_BOARD_AGENT_TOKEN ?? '').trim();
+  const token = String(platformSetting('RDK_SIM2REAL_BOARD_AGENT_TOKEN') ?? '').trim();
   const bridgeCookie = safeStudioBridgeCookie(options.cookieHeader);
   const bridgeConfig = !baseUrl ? studioBridgeConfig() : null;
   const bridgeOrigin = bridgeConfig ? studioBridgeRequestOrigin() : null;

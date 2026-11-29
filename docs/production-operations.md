@@ -171,15 +171,28 @@ RDK_SIM2REAL_ADMIN_ACCOUNTS=lx199710
 # RDK_SIM2REAL_PLATFORM_CONFIG_FILE=/var/lib/sim2real-web/platform-config.json
 ```
 
-| 分组 | 配置项（环境变量名） | 生效方式 |
-| --- | --- | --- |
-| 并发与保留 | `RDK_SIM2REAL_MAX_ACTIVE_RUNS`、`RDK_SIM2REAL_ACTIVE_RUN_TTL_SECONDS`、`RDK_SIM2REAL_COMPUTE_HEALTH_TTL_SECONDS`、`RDK_SIM2REAL_TELEMETRY_RETENTION_DAYS` | 热生效：服务端在每次读取时先查后台配置，再回落到环境变量 |
-| 课堂共享算力 | `RDK_SIM2REAL_SHARED_GPU_POOL_JSON`、旧版单项 `RDK_SIM2REAL_SHARED_GPU_URL/_TOKEN/_NAME` | 热生效：保存后出现在所有账号的「执行资源」里；令牌只写入不回显，留空表示保留当前令牌 |
-| 部署绑定 | 端口、公开路径、来源白名单、HSTS、限流、日志级别、MicroDuck 地址、登录模式等 | 只读展示：修改这些项要改服务器环境变量并重启服务，后台不可编辑 |
+页面上的可编辑项覆盖服务端**按请求读取**的全部运营参数；部署绑定（引导 / 认证 / 安全头 /
+存储路径 / 启动期绑定的运行时参数）只读展示，修改它们仍要改服务器环境变量并重启服务。
+每一项旁边都标注当前来源（后台配置 / 服务器环境 / 默认值），后台覆盖过的项可以「恢复默认」。
 
-读取优先级：**后台配置文件 > 服务器环境变量 > 内置默认值**。后台里的空值（例如清空共享 GPU 池）
-表示显式为空，不会再回落到环境变量。每次保存都会记录操作账号、时间和变更前后值（令牌只记
-单向指纹），文件为原子写入，`platform-config.json` 与台账同目录。
+| 分组 | 配置项（均为 `RDK_SIM2REAL_` 前缀） | 校验与生效 |
+| --- | --- | --- |
+| 并发与保留 | `MAX_ACTIVE_RUNS`、`ACTIVE_RUN_TTL_SECONDS`、`WORKER_LOST_TTL_SECONDS`、`COMPUTE_HEALTH_TTL_SECONDS`、`TELEMETRY_RETENTION_DAYS` | 整数范围与各消费者代码一致；热生效 |
+| 执行资源端点 | `SHARED_GPU_POOL_JSON`、旧版单项 `SHARED_GPU_NAME/_URL/_TOKEN`、`LOCAL_RUNNER_URL/_TOKEN/_MODE`、`ROBOGO_RUNNER_URL/_TOKEN`、`ROBOGO_API_URL`、`BOARD_AGENT_URL/_TOKEN`、`COMPUTE_ALLOW_PRIVATE_HTTPS_HOSTS` | URL 须为不含凭据 / 查询 / 片段的 http(s)；RoboGo Runner 必须 https，BoardAgent 与 MicroDuck 远程必须 https、回环可用 http；令牌至少 32 位可见字符，只写不读，留空保留；允许名单为逗号分隔主机名 / IP，不支持通配 |
+| 仿真与媒体 | `MICRODUCK_URL`、`MICRODUCK_PROXY`、`REQUIRE_MICRODUCK`、`MUJOCO_WEB_URL`、`FFMPEG_PATH` | 开关按各消费者自身的真值规则落为 `1` / `0`；ffmpeg 须为绝对路径 |
+| 智能体与超时 | `DSH_TURN_TIMEOUT_MS`、`AGENT_EXECUTOR_TIMEOUT_MS`、`STUDIO_UPSTREAM_TIMEOUT_MS` | 范围与代码一致（1000–119000 / 1000–60000 / 100–30000） |
+| 板端工位 | `STATION_POLICY_REQUIRE_REHEARSAL` | 驱动 / 策略 / 机械臂总开关在「板端工位」视图热切换，这里只显示其环境默认值 |
+| 审计与台账 | `AUDIT_MAX_BYTES`、`STORAGE_LEASE_STALE_SECONDS` | 1 MiB–512 MiB / 10–86400 秒 |
+| 部署绑定（只读） | 端口、来源、部署形态、限流、日志级别；登录模式、SSO、可信代理、用户中心；HSTS、CSP、遥测签名密钥；数据目录、审计路径、引导项；DSH 运行时 / 模型 / 网关、运维上报 | 按五类分组展示当前值，密钥只显示是否已配置 |
+
+Worker（`RDK_SIM2REAL_TRAIN_*`、`LOCAL_WORKER_*`、`JOB_DIR`、`MAX_CONCURRENT_JOBS*`、`MOCK_*`）
+与 BoardAgent 子进程（`BOARD_AGENT_ENABLE_*`）的环境变量由各自的 systemd 单元管理，不属于平台进程，
+因此不在后台列出。
+
+读取优先级：**后台配置文件 > 服务器环境变量 > 内置默认值**。后台里的空值（例如清空共享 GPU 池
+或某个端点地址）表示显式为空，不会再回落到环境变量；「恢复默认」会删除该项的后台覆盖，回到环境
+变量或默认值。表单只提交被修改的项，未改动的字段保持原有来源。每次保存都会记录操作账号、时间和
+变更前后值（令牌只记单向指纹），文件为原子写入，`platform-config.json` 与台账同目录。
 
 ## 认证配置（studio-cookie 嫁接 · web-cloud 部署）
 

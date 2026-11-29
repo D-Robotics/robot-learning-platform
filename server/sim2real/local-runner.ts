@@ -15,6 +15,7 @@ import {
   safeAccountId,
   type Sim2RealRobogoRunResult,
 } from './robogo-runner.js';
+import { platformSetting } from './platform-config.js';
 import { Sim2RealError } from './sim2real-errors.js';
 
 const WEAK_RUNNER_TOKEN_RE =
@@ -76,7 +77,7 @@ export function localRunnerTokenRequired(rawUrl?: string): boolean {
   if (production) return true;
   try {
     const parsed = new URL(
-      normalizeRunnerUrl(rawUrl ?? process.env.RDK_SIM2REAL_LOCAL_RUNNER_URL ?? '', {
+      normalizeRunnerUrl(rawUrl ?? platformSetting('RDK_SIM2REAL_LOCAL_RUNNER_URL') ?? '', {
         localHttp: true,
       }),
     );
@@ -88,9 +89,11 @@ export function localRunnerTokenRequired(rawUrl?: string): boolean {
 
 /** Whether a configured endpoint is safe to advertise as executable. */
 export function localRunnerConnectionReady(rawUrl?: string, token?: string): boolean {
-  const url = rawUrl ?? process.env.RDK_SIM2REAL_LOCAL_RUNNER_URL ?? '';
+  const url = rawUrl ?? platformSetting('RDK_SIM2REAL_LOCAL_RUNNER_URL') ?? '';
   if (!isRunnerConfigured(url)) return false;
-  const effectiveToken = String(token ?? process.env.RDK_SIM2REAL_LOCAL_RUNNER_TOKEN ?? '').trim();
+  const effectiveToken = String(
+    token ?? platformSetting('RDK_SIM2REAL_LOCAL_RUNNER_TOKEN') ?? '',
+  ).trim();
   return !localRunnerTokenRequired(url) || localRunnerTokenUsable(effectiveToken);
 }
 
@@ -108,7 +111,7 @@ function assertLocalRunnerToken(rawUrl: string | undefined, token: string): void
  * deployment choice explicit without duplicating payload validation.
  */
 export function isLocalRunnerConfigured(raw?: string): boolean {
-  return isRunnerConfigured(raw ?? process.env.RDK_SIM2REAL_LOCAL_RUNNER_URL ?? '');
+  return isRunnerConfigured(raw ?? platformSetting('RDK_SIM2REAL_LOCAL_RUNNER_URL') ?? '');
 }
 
 export async function requestLocalTraining(input: {
@@ -126,9 +129,9 @@ export async function requestLocalTraining(input: {
   timeoutMs?: number;
 }): Promise<Sim2RealRobogoRunResult> {
   const localToken = String(
-    input.runnerToken ?? process.env.RDK_SIM2REAL_LOCAL_RUNNER_TOKEN ?? '',
+    input.runnerToken ?? platformSetting('RDK_SIM2REAL_LOCAL_RUNNER_TOKEN') ?? '',
   ).trim();
-  const runnerUrl = input.runnerUrl ?? process.env.RDK_SIM2REAL_LOCAL_RUNNER_URL ?? '';
+  const runnerUrl = input.runnerUrl ?? platformSetting('RDK_SIM2REAL_LOCAL_RUNNER_URL') ?? '';
   assertLocalRunnerToken(runnerUrl, localToken);
   return requestRobogoTraining({
     ...input,
@@ -155,9 +158,9 @@ export async function requestLocalTrainingStatus(input: {
   timeoutMs?: number;
 }): Promise<Sim2RealRobogoRunResult> {
   const localToken = String(
-    input.runnerToken ?? process.env.RDK_SIM2REAL_LOCAL_RUNNER_TOKEN ?? '',
+    input.runnerToken ?? platformSetting('RDK_SIM2REAL_LOCAL_RUNNER_TOKEN') ?? '',
   ).trim();
-  const runnerUrl = input.runnerUrl ?? process.env.RDK_SIM2REAL_LOCAL_RUNNER_URL ?? '';
+  const runnerUrl = input.runnerUrl ?? platformSetting('RDK_SIM2REAL_LOCAL_RUNNER_URL') ?? '';
   assertLocalRunnerToken(runnerUrl, localToken);
   return requestRobogoTrainingStatus({
     ...input,
@@ -231,7 +234,7 @@ export async function fetchLocalRunArtifact(input: {
   let runnerUrl: string;
   try {
     runnerUrl = normalizeRunnerUrl(
-      input.runnerUrl ?? process.env.RDK_SIM2REAL_LOCAL_RUNNER_URL ?? '',
+      input.runnerUrl ?? platformSetting('RDK_SIM2REAL_LOCAL_RUNNER_URL') ?? '',
       { localHttp: true },
     );
   } catch {
@@ -244,7 +247,7 @@ export async function fetchLocalRunArtifact(input: {
   );
   try {
     const token = String(
-      input.runnerToken ?? process.env.RDK_SIM2REAL_LOCAL_RUNNER_TOKEN ?? '',
+      input.runnerToken ?? platformSetting('RDK_SIM2REAL_LOCAL_RUNNER_TOKEN') ?? '',
     ).trim();
     if (localRunnerTokenRequired(runnerUrl) && !localRunnerTokenUsable(token)) return null;
     // Mirror statusUrl's /train handling: the runner URL is conventionally
@@ -328,7 +331,7 @@ export async function fetchLocalRunTelemetry(input: {
   let runnerUrl: string;
   try {
     runnerUrl = normalizeRunnerUrl(
-      input.runnerUrl ?? process.env.RDK_SIM2REAL_LOCAL_RUNNER_URL ?? '',
+      input.runnerUrl ?? platformSetting('RDK_SIM2REAL_LOCAL_RUNNER_URL') ?? '',
       { localHttp: true },
     );
   } catch {
@@ -341,7 +344,7 @@ export async function fetchLocalRunTelemetry(input: {
   );
   try {
     const token = String(
-      input.runnerToken ?? process.env.RDK_SIM2REAL_LOCAL_RUNNER_TOKEN ?? '',
+      input.runnerToken ?? platformSetting('RDK_SIM2REAL_LOCAL_RUNNER_TOKEN') ?? '',
     ).trim();
     if (localRunnerTokenRequired(runnerUrl) && !localRunnerTokenUsable(token)) return null;
     // Same /train-suffix convention as fetchLocalRunArtifact: /runs/:id
@@ -443,7 +446,7 @@ export async function fetchLocalRunLogs(input: {
   let runnerUrl: string;
   try {
     runnerUrl = normalizeRunnerUrl(
-      input.runnerUrl ?? process.env.RDK_SIM2REAL_LOCAL_RUNNER_URL ?? '',
+      input.runnerUrl ?? platformSetting('RDK_SIM2REAL_LOCAL_RUNNER_URL') ?? '',
       { localHttp: true },
     );
   } catch {
@@ -456,7 +459,7 @@ export async function fetchLocalRunLogs(input: {
   );
   try {
     const token = String(
-      input.runnerToken ?? process.env.RDK_SIM2REAL_LOCAL_RUNNER_TOKEN ?? '',
+      input.runnerToken ?? platformSetting('RDK_SIM2REAL_LOCAL_RUNNER_TOKEN') ?? '',
     ).trim();
     if (localRunnerTokenRequired(runnerUrl) && !localRunnerTokenUsable(token))
       return 'worker-auth-rejected';
@@ -531,9 +534,9 @@ export async function requestLocalTrainingCancel(
   input: Parameters<typeof requestLocalTrainingStatus>[0],
 ): Promise<Sim2RealRobogoRunResult> {
   const localToken = String(
-    input.runnerToken ?? process.env.RDK_SIM2REAL_LOCAL_RUNNER_TOKEN ?? '',
+    input.runnerToken ?? platformSetting('RDK_SIM2REAL_LOCAL_RUNNER_TOKEN') ?? '',
   ).trim();
-  const runnerUrl = input.runnerUrl ?? process.env.RDK_SIM2REAL_LOCAL_RUNNER_URL ?? '';
+  const runnerUrl = input.runnerUrl ?? platformSetting('RDK_SIM2REAL_LOCAL_RUNNER_URL') ?? '';
   assertLocalRunnerToken(runnerUrl, localToken);
   return requestRobogoTrainingStatus({
     ...input,
@@ -589,9 +592,9 @@ export async function requestLocalEnginePreflight(input: {
 }): Promise<Record<string, unknown>> {
   const accountId = safeAccountId(input.accountId);
   if (!/^[a-z][a-z0-9-]{0,63}$/.test(input.taskId)) throw new Error('Invalid preflight task id.');
-  const runnerUrl = input.runnerUrl ?? process.env.RDK_SIM2REAL_LOCAL_RUNNER_URL ?? '';
+  const runnerUrl = input.runnerUrl ?? platformSetting('RDK_SIM2REAL_LOCAL_RUNNER_URL') ?? '';
   const token = String(
-    input.runnerToken ?? process.env.RDK_SIM2REAL_LOCAL_RUNNER_TOKEN ?? '',
+    input.runnerToken ?? platformSetting('RDK_SIM2REAL_LOCAL_RUNNER_TOKEN') ?? '',
   ).trim();
   assertLocalRunnerToken(runnerUrl, token);
   const url = new URL(normalizeRunnerUrl(runnerUrl, { localHttp: true }));
@@ -764,9 +767,9 @@ export async function requestOriginmanEnginePreflight(input: {
 }): Promise<Record<string, unknown>> {
   const accountId = safeAccountId(input.accountId);
   if (!['cpu', 'cuda'].includes(input.device)) throw new Error('Invalid OriginMan device.');
-  const runnerUrl = input.runnerUrl ?? process.env.RDK_SIM2REAL_LOCAL_RUNNER_URL ?? '';
+  const runnerUrl = input.runnerUrl ?? platformSetting('RDK_SIM2REAL_LOCAL_RUNNER_URL') ?? '';
   const token = String(
-    input.runnerToken ?? process.env.RDK_SIM2REAL_LOCAL_RUNNER_TOKEN ?? '',
+    input.runnerToken ?? platformSetting('RDK_SIM2REAL_LOCAL_RUNNER_TOKEN') ?? '',
   ).trim();
   assertLocalRunnerToken(runnerUrl, token);
   const url = new URL(normalizeRunnerUrl(runnerUrl, { localHttp: true }));

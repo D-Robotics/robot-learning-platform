@@ -130,7 +130,7 @@ export function sim2RealComputeHealthTtlSeconds(): number {
 
 /** How long an active run may stay unconfirmed by its worker before it is closed. */
 export function sim2RealWorkerLostTtlSeconds(): number {
-  const raw = String(process.env.RDK_SIM2REAL_WORKER_LOST_TTL_SECONDS ?? '').trim();
+  const raw = String(platformSetting('RDK_SIM2REAL_WORKER_LOST_TTL_SECONDS') ?? '').trim();
   if (!raw) return DEFAULT_WORKER_LOST_TTL_SECONDS;
   const parsed = Number(raw);
   return Number.isSafeInteger(parsed) &&

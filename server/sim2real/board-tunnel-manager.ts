@@ -15,6 +15,7 @@ import {
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 
+import { platformSetting } from './platform-config.js';
 import { Sim2RealError } from './sim2real-errors.js';
 
 /**
@@ -454,7 +455,7 @@ export interface TunnelProbeResult {
  * token configured for the loopback proxy.
  */
 async function probeAgent(localPort: number): Promise<TunnelProbeResult> {
-  const token = String(process.env.RDK_SIM2REAL_BOARD_AGENT_TOKEN ?? '').trim();
+  const token = String(platformSetting('RDK_SIM2REAL_BOARD_AGENT_TOKEN') ?? '').trim();
   try {
     const response = await fetch(`http://127.0.0.1:${localPort}/healthz`, {
       headers: {

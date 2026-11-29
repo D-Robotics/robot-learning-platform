@@ -6,6 +6,7 @@ import * as path from 'node:path';
 
 import type { Sim2RealTelemetrySample } from '../../shared/sim2real-telemetry.js';
 import { resolveDataDir } from './standalone-adapters.js';
+import { platformSetting } from './platform-config.js';
 
 /**
  * Replay video pipeline: turns a run's aligned camera frames (raw rgb8/bgr8/
@@ -42,7 +43,7 @@ export type ReplayVideoPlan =
   | { ok: false; code: string; message: string };
 
 function ffmpegBinary(): string | null {
-  const override = String(process.env.RDK_SIM2REAL_FFMPEG_PATH ?? '').trim();
+  const override = String(platformSetting('RDK_SIM2REAL_FFMPEG_PATH') ?? '').trim();
   if (override) return override;
   const paths = String(process.env.PATH ?? '')
     .split(path.delimiter)

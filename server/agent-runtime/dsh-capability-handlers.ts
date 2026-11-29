@@ -17,6 +17,7 @@
 import type { DshCapabilityHandlers } from './dsh-capability-tools.js';
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools';
 import { readSim2RealAgentResponseText } from '../routes/sim2real-agent-routes.js';
+import { platformSetting } from '../sim2real/platform-config.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { listManuals } from 'rdk-docs-mcp/dist/catalog.js';
@@ -1259,7 +1260,7 @@ export function createDshCapabilityHandlers(
       const integrations = (digest.integrations ?? {}) as Record<string, unknown>;
       const entryUrl =
         (typeof integrations.simulator === 'string' && integrations.simulator) ||
-        (process.env.RDK_SIM2REAL_MICRODUCK_URL
+        (platformSetting('RDK_SIM2REAL_MICRODUCK_URL')
           ? '/mujoco/microduck-proxy/'
           : '/mujoco/microduck/');
       return {

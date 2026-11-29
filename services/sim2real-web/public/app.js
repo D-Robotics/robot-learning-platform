@@ -12407,6 +12407,65 @@ function platformConfigField(key) {
 
 const PLATFORM_CONFIG_SOURCE_LABEL = { override: '后台配置', env: '服务器环境', default: '默认值' };
 
+function platformConfigControl(field) {
+  const id = `platform-config-${field.key}`;
+  if (field.kind === 'boolean')
+    return `<input id="${id}" type="checkbox" data-platform-key="${field.key}"${
+      field.value === '1' ? ' checked' : ''
+    } />`;
+  if (field.kind === 'choice')
+    return (
+      `<select id="${id}" data-platform-key="${field.key}">` +
+      (field.options || [])
+        .map(
+          (option) =>
+            `<option value="${escapeHtml(option.value)}"${
+              option.value === field.value ? ' selected' : ''
+            }>${escapeHtml(option.label)}</option>`,
+        )
+        .join('') +
+      '</select>'
+    );
+  if (field.kind === 'secret')
+    return `<input id="${id}" type="password" autocomplete="off" data-platform-key="${field.key}" placeholder="${
+      field.configured ? '已配置，留空保留' : '未配置'
+    }" />`;
+  const numeric = field.kind === 'integer' ? ' inputmode="numeric"' : '';
+  return `<input id="${id}"${numeric} data-platform-key="${field.key}" value="${escapeHtml(field.value)}" />`;
+}
+
+function platformConfigFieldHtml(field) {
+  const range =
+    field.kind === 'integer'
+      ? ` · 范围 ${field.min}–${field.max}${field.unit ? ` ${escapeHtml(field.unit)}` : ''}`
+      : '';
+  const unit = field.kind === 'integer' && field.unit ? `（${escapeHtml(field.unit)}）` : '';
+  return (
+    `<div class="platform-config-field">` +
+    `<label class="field-label" for="platform-config-${field.key}">${escapeHtml(field.label)}${unit}</label>` +
+    platformConfigControl(field) +
+    `<p class="small-note">${escapeHtml(field.description)}</p>` +
+    `<div class="small-note platform-config-source"><span>来源：${
+      PLATFORM_CONFIG_SOURCE_LABEL[field.source] || escapeHtml(field.source)
+    }${range}</span>` +
+    (field.source === 'override'
+      ? `<button type="button" class="button button-quiet button-small platform-config-reset" data-platform-reset="${field.key}">恢复默认</button>`
+      : '') +
+    '</div></div>'
+  );
+}
+
+function renderPlatformConfigGroup(group, fields) {
+  const panel = document.createElement('section');
+  panel.className = 'sim-context-panel';
+  panel.setAttribute('aria-labelledby', `platform-config-group-${group.id}`);
+  panel.innerHTML =
+    `<h3 id="platform-config-group-${group.id}" class="field-label">${escapeHtml(group.label)}</h3>` +
+    `<p class="small-note">${escapeHtml(group.description)}</p>` +
+    `<div class="platform-config-grid">${fields.map(platformConfigFieldHtml).join('')}</div>`;
+  return panel;
+}
+
 function renderPlatformConfig() {
   const config = state.platformConfig;
   if (!config) return;
@@ -12416,20 +12475,14 @@ function renderPlatformConfig() {
     badge.textContent = overrides ? `已加载 · 后台覆盖 ${overrides} 项` : '已加载';
     badge.className = 'state-badge state-ok';
   }
-  const scalars = $('platform-config-scalars');
-  if (scalars) {
-    scalars.innerHTML = '';
-    for (const field of config.fields.filter((item) => item.kind === 'integer')) {
-      const wrapper = document.createElement('div');
-      wrapper.innerHTML =
-        `<label class="field-label" for="platform-config-${field.key}">${escapeHtml(field.label)}${
-          field.unit ? `（${escapeHtml(field.unit)}）` : ''
-        }</label>` +
-        `<input id="platform-config-${field.key}" data-platform-key="${field.key}" inputmode="numeric" value="${escapeHtml(field.value)}" />` +
-        `<p class="small-note">${escapeHtml(field.description)} 当前来源：${
-          PLATFORM_CONFIG_SOURCE_LABEL[field.source] || field.source
-        }；范围 ${field.min}–${field.max}。</p>`;
-      scalars.append(wrapper);
+  const groups = $('platform-config-groups');
+  if (groups) {
+    groups.innerHTML = '';
+    for (const group of config.groups || []) {
+      const fields = config.fields.filter(
+        (field) => field.group === group.id && field.kind !== 'pool',
+      );
+      if (fields.length) groups.append(renderPlatformConfigGroup(group, fields));
     }
   }
   renderPlatformConfigPool(config.pool || []);
@@ -12450,16 +12503,29 @@ function renderPlatformConfig() {
   }
   const readOnly = $('platform-config-readonly');
   if (readOnly) {
-    readOnly.innerHTML = config.readOnly
+    const categories = [];
+    for (const item of config.readOnly) {
+      let group = categories.find((entry) => entry.category === item.category);
+      if (!group) categories.push((group = { category: item.category, items: [] }));
+      group.items.push(item);
+    }
+    readOnly.innerHTML = categories
       .map(
-        (item) =>
-          `<dt>${escapeHtml(item.label)}</dt><dd>${
-            item.secret
-              ? item.configured
-                ? '已配置（不回显）'
-                : '未配置'
-              : escapeHtml(item.value || '—')
-          }</dd>`,
+        (group) =>
+          `<div class="platform-config-readonly-group"><h3 class="field-label">${escapeHtml(
+            group.category,
+          )}</h3><dl class="platform-config-readonly">${group.items
+            .map(
+              (item) =>
+                `<dt>${escapeHtml(item.label)}</dt><dd>${
+                  item.secret
+                    ? item.configured
+                      ? '已配置（不回显）'
+                      : '未配置'
+                    : escapeHtml(item.value || '—')
+                }${item.note ? `<span class="small-note">${escapeHtml(item.note)}</span>` : ''}</dd>`,
+            )
+            .join('')}</dl></div>`,
       )
       .join('');
   }
@@ -12474,7 +12540,9 @@ function renderPlatformConfig() {
                   ? `<ul>${entry.changes
                       .map(
                         (change) =>
-                          `<li>${escapeHtml(change.key)}：${escapeHtml(change.before)} → ${escapeHtml(change.after)}</li>`,
+                          `<li>${escapeHtml(platformConfigField(change.key)?.label || change.key)}${
+                            platformConfigField(change.key) ? `（${escapeHtml(change.key)}）` : ''
+                          }：${escapeHtml(change.before)} → ${escapeHtml(change.after)}</li>`,
                       )
                       .join('')}</ul>`
                   : ''
@@ -12517,16 +12585,45 @@ function renderPlatformConfigPool(pool) {
 function collectPlatformConfigValues() {
   const values = {};
   document.querySelectorAll('[data-platform-key]').forEach((input) => {
-    values[input.dataset.platformKey] = Number(input.value);
+    const key = input.dataset.platformKey;
+    // A pending reset drops the override on the server instead of resubmitting the default text.
+    if (input.dataset.platformReset !== undefined) {
+      values[key] = null;
+      return;
+    }
+    const field = platformConfigField(key);
+    if (!field) return;
+    // Only edited fields become overrides; untouched inputs keep their env/default source.
+    if (field.kind === 'boolean') {
+      if (input.checked !== (field.value === '1')) values[key] = input.checked;
+    } else if (field.kind === 'secret') {
+      const token = input.value.trim();
+      if (token) values[key] = token;
+    } else if (field.kind === 'integer') {
+      const number = Number(input.value);
+      if (input.value.trim() === '' || number !== Number(field.value)) values[key] = number;
+    } else if (input.value.trim() !== field.value) values[key] = input.value.trim();
   });
   const pool = [];
   document.querySelectorAll('[data-platform-pool-index]').forEach((row) => {
     const read = (name) => row.querySelector(`[data-platform-pool="${name}"]`)?.value.trim() || '';
     pool.push({ name: read('name'), runnerUrl: read('runnerUrl'), runnerToken: read('runnerToken') });
   });
-  values.RDK_SIM2REAL_SHARED_GPU_POOL_JSON = pool;
-  values.RDK_SIM2REAL_SHARED_GPU_NAME = $('platform-config-legacy-name')?.value.trim() || '';
-  values.RDK_SIM2REAL_SHARED_GPU_URL = $('platform-config-legacy-url')?.value.trim() || '';
+  const loadedPool = state.platformConfig?.pool || [];
+  const poolUnchanged =
+    pool.length === loadedPool.length &&
+    pool.every(
+      (entry, index) =>
+        entry.name === loadedPool[index].name &&
+        entry.runnerUrl === loadedPool[index].runnerUrl &&
+        !entry.runnerToken,
+    );
+  if (!poolUnchanged) values.RDK_SIM2REAL_SHARED_GPU_POOL_JSON = pool;
+  const legacy = state.platformConfig?.legacySharedGpu || { name: '', url: '' };
+  const legacyName = $('platform-config-legacy-name')?.value.trim() || '';
+  const legacyUrl = $('platform-config-legacy-url')?.value.trim() || '';
+  if (legacyName !== legacy.name) values.RDK_SIM2REAL_SHARED_GPU_NAME = legacyName;
+  if (legacyUrl !== legacy.url) values.RDK_SIM2REAL_SHARED_GPU_URL = legacyUrl;
   const token = $('platform-config-legacy-token')?.value.trim() || '';
   if (token) values.RDK_SIM2REAL_SHARED_GPU_TOKEN = token;
   return values;
@@ -12565,9 +12662,27 @@ async function savePlatformConfig() {
 }
 
 function wirePlatformConfigEvents() {
-  $('platform-config-form')?.addEventListener('submit', (event) => {
+  const form = $('platform-config-form');
+  form?.addEventListener('submit', (event) => {
     event.preventDefault();
     void savePlatformConfig();
+  });
+  form?.addEventListener('input', (event) => {
+    // Any manual edit cancels a pending reset for that field.
+    if (event.target instanceof Element && event.target.matches('[data-platform-key]'))
+      delete event.target.dataset.platformReset;
+  });
+  form?.addEventListener('click', (event) => {
+    const reset =
+      event.target instanceof Element ? event.target.closest('[data-platform-reset]') : null;
+    if (!reset) return;
+    const field = platformConfigField(reset.dataset.platformReset);
+    const input = form?.querySelector(`[data-platform-key="${reset.dataset.platformReset}"]`);
+    if (!field || !input) return;
+    if (input.type === 'checkbox') input.checked = field.default === '1';
+    else input.value = field.default;
+    input.dataset.platformReset = '1';
+    reset.hidden = true;
   });
   $('platform-config-reload')?.addEventListener('click', () => void loadPlatformConfig());
   $('platform-config-pool-add')?.addEventListener('click', () => {

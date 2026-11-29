@@ -1,4 +1,5 @@
 import type { RequestHandler, Response } from 'express';
+import { platformSetting } from './platform-config.js';
 
 /**
  * Local MuJoCo Web bridge.
@@ -32,7 +33,7 @@ const ALLOWED_ORIGIN_PROTOCOLS = new Set(['http:', 'https:']);
  * and the bridge reports "not configured" instead of guessing a target.
  */
 export function configuredMujocoWebUrl(
-  raw: unknown = process.env[MUJOCO_BRIDGE_URL_ENV],
+  raw: unknown = platformSetting(MUJOCO_BRIDGE_URL_ENV),
 ): URL | null {
   const value = String(raw ?? '').trim();
   if (!value) return null;

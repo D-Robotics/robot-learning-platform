@@ -8,6 +8,7 @@ import type { Sim2RealAuthPort } from './sim2real-auth.js';
 import { principalCan, SIM2REAL_PERMISSIONS } from './sim2real-rbac.js';
 import { studioCookieAuthConfigured } from './studio-cookie-auth.js';
 import { activeTunnelAgentUrl, setTunnelDataDirResolver } from './board-tunnel-manager.js';
+import { platformSetting } from './platform-config.js';
 import { studioDeviceSessionId } from './studio-device-session.js';
 
 import {
@@ -174,7 +175,7 @@ function isMicroduckSurfacePath(requestPath: unknown): boolean {
  * widened by a malformed URL.
  */
 function microduckRedirectOrigin(): string | null {
-  const raw = String(process.env.RDK_SIM2REAL_MICRODUCK_URL ?? '').trim();
+  const raw = String(platformSetting('RDK_SIM2REAL_MICRODUCK_URL') ?? '').trim();
   if (!raw) return null;
   try {
     const parsed = new URL(raw);
@@ -274,7 +275,7 @@ function contentSecurityPolicy(): string | null {
     process.env[CSP_DISABLE_ENV],
     process.env[CSP_FRAME_SRC_ENV],
     process.env[CSP_CONNECT_SRC_ENV],
-    process.env.RDK_SIM2REAL_MICRODUCK_URL,
+    platformSetting('RDK_SIM2REAL_MICRODUCK_URL'),
   ].join('\u0000');
   if (signature === cachedCspSignature) return cachedCsp;
   cachedCspSignature = signature;
@@ -1016,7 +1017,7 @@ function parseBoardPreflight(output: string): Record<string, string> {
  * deployment infrastructure, not per-operator state.
  */
 export function boardAgentUrl(): string | null {
-  const raw = String(process.env.RDK_SIM2REAL_BOARD_AGENT_URL ?? '')
+  const raw = String(platformSetting('RDK_SIM2REAL_BOARD_AGENT_URL') ?? '')
     .trim()
     .replace(/\/+$/, '');
   let fromEnv: string | null = null;
@@ -1056,14 +1057,16 @@ export function boardAgentTokenRequired(endpointConfigured = false): boolean {
     String(process.env.NODE_ENV ?? '')
       .trim()
       .toLowerCase() === 'production' || isWebCloudDeployment();
-  const envConfigured = Boolean(String(process.env.RDK_SIM2REAL_BOARD_AGENT_URL ?? '').trim());
+  const envConfigured = Boolean(
+    String(platformSetting('RDK_SIM2REAL_BOARD_AGENT_URL') ?? '').trim(),
+  );
   return production && (endpointConfigured || envConfigured);
 }
 
 /** Return only whether the configured BoardAgent bearer is strong enough for
  * a production service.  The secret itself remains private to the adapter. */
 export function boardAgentTokenConfigured(): boolean {
-  const token = String(process.env.RDK_SIM2REAL_BOARD_AGENT_TOKEN ?? '').trim();
+  const token = String(platformSetting('RDK_SIM2REAL_BOARD_AGENT_TOKEN') ?? '').trim();
   if (token.length < 32 || token.length > 4096 || /[\u0000-\u001f\u007f]/.test(token)) {
     return false;
   }
@@ -1178,7 +1181,7 @@ export const runOnDevice = async (
       {
         method: 'POST',
         body: JSON.stringify({ commands: commands.slice(0, 8) }),
-        agentToken: process.env.RDK_SIM2REAL_BOARD_AGENT_TOKEN,
+        agentToken: platformSetting('RDK_SIM2REAL_BOARD_AGENT_TOKEN'),
         timeoutMs: adapterTimeout(options.timeoutMs),
         signal: options.abortSignal,
       },
@@ -1277,7 +1280,7 @@ export const runOnDevice = async (
   const baseUrl = boardAgentUrl();
   if (!baseUrl) return null;
   if (boardAgentTokenRequired(Boolean(baseUrl)) && !boardAgentTokenConfigured()) return null;
-  const token = String(process.env.RDK_SIM2REAL_BOARD_AGENT_TOKEN ?? '').trim();
+  const token = String(platformSetting('RDK_SIM2REAL_BOARD_AGENT_TOKEN') ?? '').trim();
   if (token.length > 4096 || /[\u0000-\u001f\u007f]/.test(token)) return null;
   const timeoutMs = adapterTimeout(options.timeoutMs);
   const controller = new AbortController();
@@ -1481,7 +1484,7 @@ export function createStandaloneRobogoApiClient(
     allowEnvironmentToken?: boolean;
   } = {},
 ) {
-  const baseUrl = String(process.env.RDK_SIM2REAL_ROBOGO_API_URL || '')
+  const baseUrl = String(platformSetting('RDK_SIM2REAL_ROBOGO_API_URL') || '')
     .trim()
     .replace(/\/+$/, '');
   let parsedBase: URL;
@@ -1541,7 +1544,7 @@ export function createStandaloneRobogoApiClient(
     async request(accountId: string, input: { method: string; path: string; timeoutMs?: number }) {
       const token = String(
         options.requestToken ||
-          (options.allowEnvironmentToken ? process.env.RDK_SIM2REAL_ROBOGO_TOKEN : '') ||
+          (options.allowEnvironmentToken ? platformSetting('RDK_SIM2REAL_ROBOGO_TOKEN') : '') ||
           '',
       ).trim();
       if (!token || token.length > 4096 || /[\u0000-\u001f\u007f]/.test(token)) {
