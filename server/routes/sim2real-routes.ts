@@ -160,6 +160,7 @@ import {
   listSim2RealFeedbackRecords,
   summarizeSim2RealFeedbackRecords,
 } from '../sim2real/sim2real-store.js';
+import { platformSetting } from '../sim2real/platform-config.js';
 import {
   requestLocalTraining,
   requestLocalTrainingStatus,
@@ -297,7 +298,7 @@ const STUDIO_TEXT_CONTROL = /[\u0000-\u001f\u007f]/;
 const STUDIO_CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 
 function studioUpstreamTimeoutMs(): number {
-  const configured = Number(process.env[SIM2REAL_STUDIO_TIMEOUT_ENV]);
+  const configured = Number(platformSetting(SIM2REAL_STUDIO_TIMEOUT_ENV));
   return Number.isSafeInteger(configured) && configured >= 100 && configured <= 30_000
     ? configured
     : SIM2REAL_STUDIO_UPSTREAM_TIMEOUT_MS;

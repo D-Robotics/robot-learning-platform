@@ -4,6 +4,7 @@ import { type Request, type Response, type Router } from 'express';
 import { sendApiError, wrapAsync } from '../sim2real/http-helpers.js';
 import { isBoardAgentConfigured, safeStudioOrigin } from '../sim2real/standalone-adapters.js';
 import { studioDeviceSessionId } from '../sim2real/studio-device-session.js';
+import { platformSetting } from '../sim2real/platform-config.js';
 import {
   stationSwitchEnabled,
   setStationSwitch,
@@ -1261,7 +1262,7 @@ export function registerSim2RealBoardStationRoutes(
    * operator cannot half-enable it with `true`/`yes`.
    */
   const policyRehearsalRequired = () =>
-    String(process.env.RDK_SIM2REAL_STATION_POLICY_REQUIRE_REHEARSAL ?? '').trim() === '1';
+    String(platformSetting('RDK_SIM2REAL_STATION_POLICY_REQUIRE_REHEARSAL') ?? '').trim() === '1';
 
   /** GET /board-station/policy — honest policy-runtime state. */
   router.get(

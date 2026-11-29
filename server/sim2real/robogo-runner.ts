@@ -1,4 +1,5 @@
 import { originmanReferenceDigest } from './originman-reference-digest.js';
+import { platformSetting } from './platform-config.js';
 import {
   isOriginmanWorkshopEngine,
   normalizeOriginmanWorkshopResult,
@@ -216,7 +217,9 @@ function isPrivateNetworkHost(hostname: string): boolean {
 
 function privateHttpsHostAllowed(hostname: string): boolean {
   const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
-  const configured = String(process.env.RDK_SIM2REAL_COMPUTE_ALLOW_PRIVATE_HTTPS_HOSTS ?? '');
+  const configured = String(
+    platformSetting('RDK_SIM2REAL_COMPUTE_ALLOW_PRIVATE_HTTPS_HOSTS') ?? '',
+  );
   return configured
     .split(',')
     .map((item) =>
@@ -233,7 +236,7 @@ export function normalizeRunnerUrl(
   raw: string | undefined,
   options: { localHttp?: boolean } = {},
 ): string {
-  const value = String(raw ?? process.env.RDK_SIM2REAL_ROBOGO_RUNNER_URL ?? '')
+  const value = String(raw ?? platformSetting('RDK_SIM2REAL_ROBOGO_RUNNER_URL') ?? '')
     .trim()
     .replace(/\/+$/, '');
   if (!value) {
@@ -325,7 +328,9 @@ export function isRobogoRunnerConfigured(raw?: string): boolean {
 
 export function isLocalRunnerConfigured(raw?: string): boolean {
   try {
-    normalizeRunnerUrl(raw ?? process.env.RDK_SIM2REAL_LOCAL_RUNNER_URL ?? '', { localHttp: true });
+    normalizeRunnerUrl(raw ?? platformSetting('RDK_SIM2REAL_LOCAL_RUNNER_URL') ?? '', {
+      localHttp: true,
+    });
     return true;
   } catch {
     return false;
@@ -1168,7 +1173,7 @@ export async function requestRobogoTraining(input: {
   const controller = new AbortController();
   const token = safeToken(
     input.requestToken ||
-      (input.allowEnvironmentToken ? process.env.RDK_SIM2REAL_ROBOGO_TOKEN : '') ||
+      (input.allowEnvironmentToken ? platformSetting('RDK_SIM2REAL_ROBOGO_TOKEN') : '') ||
       '',
   );
   const idempotencyKey = safeIdempotencyKey(input.idempotencyKey);
@@ -1454,7 +1459,7 @@ export async function requestRobogoTrainingStatus(input: {
   const controller = new AbortController();
   const token = safeToken(
     input.requestToken ||
-      (input.allowEnvironmentToken ? process.env.RDK_SIM2REAL_ROBOGO_TOKEN : '') ||
+      (input.allowEnvironmentToken ? platformSetting('RDK_SIM2REAL_ROBOGO_TOKEN') : '') ||
       '',
   );
   const timeoutMs = boundedTimeout(input.timeoutMs);

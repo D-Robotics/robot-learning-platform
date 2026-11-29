@@ -37,6 +37,7 @@ import {
   studioSecurityHeadersMiddleware,
   resolveDataDir,
 } from '../../server/sim2real/standalone-adapters.js';
+import { platformSetting } from '../../server/sim2real/platform-config.js';
 import { createStudioLoginRelayRouter } from '../../server/sim2real/studio-login-relay.js';
 import { createStudioPluginAuthRouter } from '../../server/sim2real/studio-plugin-auth.js';
 import { createRateLimitMiddleware } from '../../server/sim2real/rate-limit.js';
@@ -539,7 +540,7 @@ function sendIndexDocument(response: express.Response): void {
 }
 
 function configuredMicroduckRequired(): boolean {
-  return parseBooleanFlag(process.env.RDK_SIM2REAL_REQUIRE_MICRODUCK);
+  return parseBooleanFlag(platformSetting('RDK_SIM2REAL_REQUIRE_MICRODUCK'));
 }
 
 export function publicUpstreamErrorMessage(kind: 'microduck' | 'dsh'): string {
@@ -627,7 +628,7 @@ export function microduckSurface(): MicroduckSurface {
       message: 'MicroDuck 静态仿真资源已挂载。',
     };
   }
-  const redirect = normalizeMicroduckRedirect(process.env.RDK_SIM2REAL_MICRODUCK_URL);
+  const redirect = normalizeMicroduckRedirect(platformSetting('RDK_SIM2REAL_MICRODUCK_URL'));
   if (redirect) {
     return {
       state: 'redirect',
@@ -650,7 +651,7 @@ function microduckUnavailablePage(response: express.Response): void {
 }
 
 async function proxyMicroduck(request: express.Request, response: express.Response): Promise<void> {
-  const origin = normalizeMicroduckRedirect(process.env.RDK_SIM2REAL_MICRODUCK_URL)?.replace(
+  const origin = normalizeMicroduckRedirect(platformSetting('RDK_SIM2REAL_MICRODUCK_URL'))?.replace(
     /\/+$/,
     '',
   );
@@ -1017,7 +1018,7 @@ export function createSim2RealWebApp(): Express {
     const authRequired = studioSsoAuth.isMultiUserDeployment();
     const authAdapterConfigured = studioSsoAdapterConfigured();
     const directBoardAgentConfigured = Boolean(
-      parseDirectBoardAgentUrl(process.env.RDK_SIM2REAL_BOARD_AGENT_URL),
+      parseDirectBoardAgentUrl(platformSetting('RDK_SIM2REAL_BOARD_AGENT_URL')),
     );
     const boardAgentReady = isBoardAgentConfigured();
     const degraded: string[] = [];

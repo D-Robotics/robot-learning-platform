@@ -31,6 +31,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
+import { platformSetting } from './platform-config.js';
 import { Sim2RealError } from './sim2real-errors.js';
 import { redactInternalError } from './http-helpers.js';
 
@@ -178,7 +179,7 @@ export function storageLeaseCheckEnabled(): boolean {
  * silently disabling takeover (or preempting a live writer).
  */
 export function storageLeaseStaleSeconds(): number {
-  const raw = String(process.env.RDK_SIM2REAL_STORAGE_LEASE_STALE_SECONDS ?? '').trim();
+  const raw = String(platformSetting('RDK_SIM2REAL_STORAGE_LEASE_STALE_SECONDS') ?? '').trim();
   if (!raw) return DEFAULT_STORAGE_LEASE_STALE_SECONDS;
   const parsed = Number(raw);
   return Number.isSafeInteger(parsed) &&
