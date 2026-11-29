@@ -23,6 +23,31 @@ export function proxyRequestHeaders(input, body, cookie) {
   return headers;
 }
 
+const COURSE_UNSUPPORTED = Object.freeze({
+  supported: false,
+  trainingSubmitted: false,
+  taskEnvironmentVerified: false,
+});
+
+/** The platform answers 410 SIM2REAL_WORKSHOP_RETIRED once a course is withdrawn from the release. */
+export function classifyCourseReadinessResponse(status, value) {
+  if (status === 404 || value?.error === 'SIM2REAL_PREFLIGHT_NOT_SUPPORTED')
+    return { ...COURSE_UNSUPPORTED };
+  if (status === 410 || value?.error === 'SIM2REAL_WORKSHOP_RETIRED')
+    throw new PluginRequestError(
+      'COURSE_RETIRED',
+      '该课程已在当前平台版本下线，没有提交训练。OriginMan 请改用舞蹈 Workshop（rdk_originman_dance_train）；历史 Run 仍可只读查询。',
+      { httpStatus: status },
+    );
+  if (status >= 400 || value?.ok !== true)
+    throw new PluginRequestError(
+      'COURSE_PREFLIGHT_REJECTED',
+      '课程预检被平台拒绝，请维护者检查当前资源；没有提交训练。',
+      { httpStatus: status },
+    );
+  return value;
+}
+
 async function boardConnectionError(response, fallback) {
   let message = '';
   const reader = response.body?.getReader();
@@ -1424,22 +1449,13 @@ export async function connectAuthenticatedCore({
       try {
         value = JSON.parse(Buffer.concat(chunks).toString('utf8'));
       } catch {
-        if (response.status === 404)
-          return { supported: false, trainingSubmitted: false, taskEnvironmentVerified: false };
+        if (response.status === 404) return { ...COURSE_UNSUPPORTED };
         throw new PluginRequestError(
           'PREFLIGHT_RESPONSE_INVALID',
           '课程预检未返回有效回执；没有提交训练。',
         );
       }
-      if (response.status === 404 || value.error === 'SIM2REAL_PREFLIGHT_NOT_SUPPORTED')
-        return { supported: false, trainingSubmitted: false, taskEnvironmentVerified: false };
-      if (!response.ok)
-        throw new PluginRequestError(
-          'COURSE_PREFLIGHT_REJECTED',
-          '课程预检被平台拒绝，请维护者检查当前资源；没有提交训练。',
-          { httpStatus: response.status },
-        );
-      return value;
+      return classifyCourseReadinessResponse(response.status, value);
     },
     async readModels({ signal } = {}) {
       const response = await fetchPlatform('/api/v1/duck/models', {
