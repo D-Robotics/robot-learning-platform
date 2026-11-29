@@ -414,6 +414,9 @@ const state = {
   serviceError: false,
   authRequired: false,
   authNoticeShown: false,
+  platformAdmin: false,
+  platformConfig: null,
+  platformConfigProbed: false,
   productId: readProductPreference(),
   taskId: readTaskPreference(),
   projectId: readProjectPreference(),
@@ -2177,6 +2180,7 @@ const WORKFLOW_VIEWS = [
   'deploy',
   'records',
   'station',
+  'admin',
 ];
 
 // The persistent chrome only names the two decisions needed for orientation:
@@ -2303,7 +2307,8 @@ function setView(view, { updateHash = true, scroll = true, focus = true } = {}) 
     else window.location.assign(dance);
     return;
   }
-  const wanted = WORKFLOW_VIEWS.includes(view) ? view : 'overview';
+  const wanted =
+    WORKFLOW_VIEWS.includes(view) && (view !== 'admin' || state.platformAdmin) ? view : 'overview';
   clearFlowChild();
   const changed = document.body.dataset.activeView !== wanted;
   document.body.dataset.activeView = wanted;
@@ -2313,6 +2318,10 @@ function setView(view, { updateHash = true, scroll = true, focus = true } = {}) 
   document.querySelectorAll('[data-view-section]').forEach((section) => {
     section.hidden = section.dataset.viewSection !== wanted;
   });
+  if (wanted === 'admin') {
+    if (state.platformConfig) renderPlatformConfig();
+    else void loadPlatformConfig();
+  }
   // 子界面分割默认值：进入多模块视图而未指定子项时落到第一个模块，
   // 保证「一次只看到一个子项的内容」（D-002）。
   applySubinterfacePartition(wanted, document.body.dataset.flowChild || '');
@@ -9829,6 +9838,7 @@ async function fetchOverview({ silent = false } = {}) {
     if (productId !== state.productId) return;
     state.overview = payload;
     state.selectedComputeResourceId = state.selectedComputeResourceId || '';
+    void probePlatformAdmin();
     // The summary is intentionally lightweight and remains useful to future
     // dashboard surfaces. It is allowed to fail independently from the main
     // overview so the primary workflow still works on older gateways.
@@ -12340,7 +12350,253 @@ function wireStationEvents() {
   });
 }
 
+
+// ---- Platform configuration (admin only) ----
+// The admin view is hidden until the server confirms the account is listed in
+// RDK_SIM2REAL_ADMIN_ACCOUNTS; the probe never touches the auth gate, so a
+// visitor in guest mode stays in guest mode.
+async function probePlatformAdmin() {
+  if (state.platformConfigProbed) return;
+  state.platformConfigProbed = true;
+  try {
+    const response = await fetch(apiPath('/v1/duck/admin/platform-config'), {
+      credentials: 'same-origin',
+      headers: { accept: 'application/json' },
+    });
+    if (response.status !== 200) {
+      setPlatformAdmin(false);
+      return;
+    }
+    setPlatformAdmin(true, await response.json());
+  } catch {
+    setPlatformAdmin(false);
+  }
+}
+
+async function loadPlatformConfig() {
+  const badge = $('platform-config-state');
+  if (badge) {
+    badge.textContent = '读取中';
+    badge.className = 'state-badge state-neutral';
+  }
+  try {
+    const payload = await request('/v1/duck/admin/platform-config');
+    setPlatformAdmin(true, payload);
+    renderPlatformConfig();
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 403) setPlatformAdmin(false);
+    else if (badge) {
+      badge.textContent = '读取失败';
+      badge.className = 'state-badge state-error';
+    }
+    if (error instanceof ApiError && error.status !== 403) showToast(error.message, 'error');
+  }
+}
+
+function setPlatformAdmin(admin, config = null) {
+  state.platformAdmin = admin;
+  if (config) state.platformConfig = config;
+  const nav = $('nav-admin');
+  if (nav) nav.hidden = !admin;
+  if (admin && config && document.body.dataset.activeView === 'admin') renderPlatformConfig();
+}
+
+function platformConfigField(key) {
+  return (state.platformConfig?.fields || []).find((field) => field.key === key) || null;
+}
+
+const PLATFORM_CONFIG_SOURCE_LABEL = { override: '后台配置', env: '服务器环境', default: '默认值' };
+
+function renderPlatformConfig() {
+  const config = state.platformConfig;
+  if (!config) return;
+  const badge = $('platform-config-state');
+  if (badge) {
+    const overrides = config.fields.filter((field) => field.source === 'override').length;
+    badge.textContent = overrides ? `已加载 · 后台覆盖 ${overrides} 项` : '已加载';
+    badge.className = 'state-badge state-ok';
+  }
+  const scalars = $('platform-config-scalars');
+  if (scalars) {
+    scalars.innerHTML = '';
+    for (const field of config.fields.filter((item) => item.kind === 'integer')) {
+      const wrapper = document.createElement('div');
+      wrapper.innerHTML =
+        `<label class="field-label" for="platform-config-${field.key}">${escapeHtml(field.label)}${
+          field.unit ? `（${escapeHtml(field.unit)}）` : ''
+        }</label>` +
+        `<input id="platform-config-${field.key}" data-platform-key="${field.key}" inputmode="numeric" value="${escapeHtml(field.value)}" />` +
+        `<p class="small-note">${escapeHtml(field.description)} 当前来源：${
+          PLATFORM_CONFIG_SOURCE_LABEL[field.source] || field.source
+        }；范围 ${field.min}–${field.max}。</p>`;
+      scalars.append(wrapper);
+    }
+  }
+  renderPlatformConfigPool(config.pool || []);
+  const legacy = $('platform-config-legacy');
+  if (legacy) {
+    const name = platformConfigField('RDK_SIM2REAL_SHARED_GPU_NAME');
+    const url = platformConfigField('RDK_SIM2REAL_SHARED_GPU_URL');
+    const token = platformConfigField('RDK_SIM2REAL_SHARED_GPU_TOKEN');
+    legacy.innerHTML =
+      `<div><label class="field-label" for="platform-config-legacy-name">${escapeHtml(name?.label || '名称')}</label>` +
+      `<input id="platform-config-legacy-name" value="${escapeHtml(config.legacySharedGpu.name)}" /></div>` +
+      `<div><label class="field-label" for="platform-config-legacy-url">${escapeHtml(url?.label || '地址')}</label>` +
+      `<input id="platform-config-legacy-url" value="${escapeHtml(config.legacySharedGpu.url)}" /></div>` +
+      `<div><label class="field-label" for="platform-config-legacy-token">${escapeHtml(token?.label || '令牌')}</label>` +
+      `<input id="platform-config-legacy-token" type="password" autocomplete="off" placeholder="${
+        config.legacySharedGpu.tokenConfigured ? '已配置，留空保留' : '未配置'
+      }" /></div>`;
+  }
+  const readOnly = $('platform-config-readonly');
+  if (readOnly) {
+    readOnly.innerHTML = config.readOnly
+      .map(
+        (item) =>
+          `<dt>${escapeHtml(item.label)}</dt><dd>${
+            item.secret
+              ? item.configured
+                ? '已配置（不回显）'
+                : '未配置'
+              : escapeHtml(item.value || '—')
+          }</dd>`,
+      )
+      .join('');
+  }
+  const audit = $('platform-config-audit');
+  if (audit) {
+    audit.innerHTML = config.audit.length
+      ? config.audit
+          .map(
+            (entry) =>
+              `<li><strong>${escapeHtml(formatDate(entry.at))}</strong> · ${escapeHtml(entry.by)}${
+                entry.changes.length
+                  ? `<ul>${entry.changes
+                      .map(
+                        (change) =>
+                          `<li>${escapeHtml(change.key)}：${escapeHtml(change.before)} → ${escapeHtml(change.after)}</li>`,
+                      )
+                      .join('')}</ul>`
+                  : ''
+              }</li>`,
+          )
+          .join('')
+      : '<li class="small-note">还没有变更记录。</li>';
+  }
+}
+
+function renderPlatformConfigPool(pool) {
+  const container = $('platform-config-pool');
+  if (!container) return;
+  container.innerHTML = '';
+  if (!pool.length) {
+    const empty = document.createElement('p');
+    empty.className = 'platform-config-pool-empty small-note';
+    empty.textContent = '还没有共享 GPU。添加后，所有账号都会在「执行资源」里看到它们。';
+    container.append(empty);
+    return;
+  }
+  pool.forEach((entry, index) => {
+    const row = document.createElement('div');
+    row.className = 'platform-config-pool-row';
+    row.dataset.platformPoolIndex = String(index);
+    row.innerHTML =
+      `<div><label class="field-label" for="platform-config-pool-name-${index}">名称</label>` +
+      `<input id="platform-config-pool-name-${index}" data-platform-pool="name" value="${escapeHtml(entry.name)}" /></div>` +
+      `<div><label class="field-label" for="platform-config-pool-url-${index}">Worker 地址</label>` +
+      `<input id="platform-config-pool-url-${index}" data-platform-pool="runnerUrl" value="${escapeHtml(entry.runnerUrl)}" /></div>` +
+      `<div><label class="field-label" for="platform-config-pool-token-${index}">令牌</label>` +
+      `<input id="platform-config-pool-token-${index}" data-platform-pool="runnerToken" type="password" autocomplete="off" placeholder="${
+        entry.tokenConfigured ? '已配置，留空保留' : '必填'
+      }" /></div>` +
+      `<button class="button button-quiet button-small" type="button" data-platform-pool-remove="${index}">移除</button>`;
+    container.append(row);
+  });
+}
+
+function collectPlatformConfigValues() {
+  const values = {};
+  document.querySelectorAll('[data-platform-key]').forEach((input) => {
+    values[input.dataset.platformKey] = Number(input.value);
+  });
+  const pool = [];
+  document.querySelectorAll('[data-platform-pool-index]').forEach((row) => {
+    const read = (name) => row.querySelector(`[data-platform-pool="${name}"]`)?.value.trim() || '';
+    pool.push({ name: read('name'), runnerUrl: read('runnerUrl'), runnerToken: read('runnerToken') });
+  });
+  values.RDK_SIM2REAL_SHARED_GPU_POOL_JSON = pool;
+  values.RDK_SIM2REAL_SHARED_GPU_NAME = $('platform-config-legacy-name')?.value.trim() || '';
+  values.RDK_SIM2REAL_SHARED_GPU_URL = $('platform-config-legacy-url')?.value.trim() || '';
+  const token = $('platform-config-legacy-token')?.value.trim() || '';
+  if (token) values.RDK_SIM2REAL_SHARED_GPU_TOKEN = token;
+  return values;
+}
+
+function showPlatformConfigErrors(details) {
+  const list = $('platform-config-errors');
+  if (!list) return;
+  list.innerHTML = (details || []).map((detail) => `<li>${escapeHtml(detail.message)}</li>`).join('');
+  list.hidden = !details || !details.length;
+}
+
+async function savePlatformConfig() {
+  const message = $('platform-config-message');
+  const button = $('platform-config-save');
+  showPlatformConfigErrors([]);
+  if (message) message.textContent = '正在保存…';
+  if (button) button.disabled = true;
+  try {
+    const payload = await request('/v1/duck/admin/platform-config', {
+      method: 'PUT',
+      body: JSON.stringify({ values: collectPlatformConfigValues() }),
+    });
+    setPlatformAdmin(true, payload);
+    renderPlatformConfig();
+    if (message) message.textContent = '已保存并生效。';
+    showToast('平台配置已保存并生效', 'success');
+  } catch (error) {
+    const details = error instanceof ApiError && error.payload && Array.isArray(error.payload.details) ? error.payload.details : [];
+    showPlatformConfigErrors(details);
+    if (message) message.textContent = error instanceof Error ? error.message : '保存失败';
+    showToast(error instanceof Error ? error.message : '保存失败', 'error');
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+function wirePlatformConfigEvents() {
+  $('platform-config-form')?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void savePlatformConfig();
+  });
+  $('platform-config-reload')?.addEventListener('click', () => void loadPlatformConfig());
+  $('platform-config-pool-add')?.addEventListener('click', () => {
+    const pool = [...(state.platformConfig?.pool || []), { name: '', runnerUrl: '', tokenConfigured: false }];
+    renderPlatformConfigPool(pool);
+  });
+  $('platform-config-pool')?.addEventListener('click', (event) => {
+    const remove = event.target.closest('[data-platform-pool-remove]');
+    if (!remove) return;
+    const pool = [...(state.platformConfig?.pool || [])];
+    const current = document.querySelectorAll('[data-platform-pool-index]');
+    // Edits made before removing a row must survive; rebuild the pool from the DOM first.
+    const edited = [];
+    current.forEach((row) => {
+      const read = (name) => row.querySelector(`[data-platform-pool="${name}"]`)?.value.trim() || '';
+      edited.push({ name: read('name'), runnerUrl: read('runnerUrl'), runnerToken: '' });
+    });
+    const merged = edited.map((entry, index) => ({
+      name: entry.name,
+      runnerUrl: entry.runnerUrl,
+      tokenConfigured: Boolean(pool[index]?.tokenConfigured),
+    }));
+    merged.splice(Number(remove.dataset.platformPoolRemove), 1);
+    renderPlatformConfigPool(merged);
+  });
+}
+
 function wireEvents() {
+  wirePlatformConfigEvents();
   document.querySelectorAll('[data-view-target]').forEach((control) => {
     control.addEventListener('click', () => {
       if (control.dataset.courseRun) {

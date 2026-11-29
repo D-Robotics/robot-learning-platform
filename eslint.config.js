@@ -34,6 +34,7 @@ const DEV_SCRIPT_JS_FILES = ['**/*.test.mjs', '**/*.spec.mjs', 'scripts/**/*.mjs
 // in a pattern, so it is turned off only for these reviewed sanitizers — every
 // other file still gets the rule.
 const CONTROL_CHAR_SANITIZER_FILES = [
+  'server/sim2real/platform-config.ts',
   'server/routes/sim2real-agent-routes.ts',
   'server/routes/sim2real-audit-routes.ts',
   'server/routes/sim2real-routes.ts',

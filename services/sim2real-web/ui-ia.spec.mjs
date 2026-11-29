@@ -191,8 +191,18 @@ const targets = [...html.matchAll(/data-view-target="([^"]+)"/g)].map((match) =>
 
 assert.deepEqual(
   viewNames,
-  ['overview', 'simulate', 'train', 'resources', 'evaluate', 'deploy', 'records', 'station'],
-  'workflow views: management concerns are separated from the learning loop',
+  [
+    'overview',
+    'simulate',
+    'train',
+    'resources',
+    'evaluate',
+    'deploy',
+    'records',
+    'station',
+    'admin',
+  ],
+  'workflow views: management concerns are separated from the learning loop; platform config is admin-only',
 );
 assert.deepEqual(
   [...sections].sort(),
@@ -206,7 +216,11 @@ assert.deepEqual(
 );
 
 const navItems = [...html.matchAll(/class="nav-item(?:\s[^"]*)?"/g)].length;
-assert.equal(navItems, 8, 'sidebar nav: workspace + build strategy + delivery + evidence center');
+assert.equal(
+  navItems,
+  9,
+  'sidebar nav: workspace + build strategy + delivery + evidence center + admin-only platform config',
+);
 const navLabels = [
   ...html.matchAll(/class="nav-item(?:\s[^"]*)?"[\s\S]*?<strong>([^<]+)<\/strong>/g),
 ].map((m) => m[1]);
@@ -221,8 +235,9 @@ assert.deepEqual(
     '设备与发布',
     '证据与记录',
     '执行资源',
+    '平台配置',
   ],
-  'sidebar nav labels must match the three-group IA',
+  'sidebar nav labels must match the three-group IA plus the admin-only platform config entry',
 );
 const navGroups = [...html.matchAll(/class="nav-label">([^<]+)<\/div>/g)].map((m) => m[1]);
 assert.deepEqual(
