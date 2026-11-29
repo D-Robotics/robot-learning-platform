@@ -584,3 +584,44 @@ test('unconnected requests and disabled Studio inheritance never start browser o
   assert.equal((await auth.status()).authenticated, false);
   assert.equal(f.seen.length, 0);
 });
+
+test('course readiness distinguishes a retired course from a rejected resource', async () => {
+  const { classifyCourseReadinessResponse } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/authenticated-core.mjs');
+  const { PluginRequestError } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/plugin-errors.mjs');
+  const unsupported = {
+    supported: false,
+    trainingSubmitted: false,
+    taskEnvironmentVerified: false,
+  };
+  assert.deepEqual(classifyCourseReadinessResponse(404, null), unsupported);
+  assert.deepEqual(
+    classifyCourseReadinessResponse(200, { ok: false, error: 'SIM2REAL_PREFLIGHT_NOT_SUPPORTED' }),
+    unsupported,
+  );
+  assert.throws(
+    () =>
+      classifyCourseReadinessResponse(410, {
+        ok: false,
+        error: 'SIM2REAL_WORKSHOP_RETIRED',
+        message: '该课程已下线。',
+      }),
+    (e) =>
+      e instanceof PluginRequestError &&
+      e.code === 'COURSE_RETIRED' &&
+      e.httpStatus === 410 &&
+      /下线/.test(e.message) &&
+      /舞蹈 Workshop/.test(e.message),
+  );
+  assert.throws(
+    () => classifyCourseReadinessResponse(410, null),
+    (e) => e.code === 'COURSE_RETIRED' && e.httpStatus === 410,
+  );
+  assert.throws(
+    () => classifyCourseReadinessResponse(422, { ok: false, error: 'SIM2REAL_INVALID_TRAINING' }),
+    (e) => e.code === 'COURSE_PREFLIGHT_REJECTED' && e.httpStatus === 422,
+  );
+  const ready = { ok: true, schemaVersion: 1, computeResource: { id: 'c1a55-x' } };
+  assert.equal(classifyCourseReadinessResponse(200, ready), ready);
+});
