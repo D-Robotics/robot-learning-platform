@@ -2702,6 +2702,50 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/StationSwitchState" } } }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/AuthRequired" }
+  /api/v1/duck/admin/platform-config:
+    get:
+      tags: [admin]
+      summary: Read the platform-wide operational configuration
+      operationId: getAdminPlatformConfig
+      description: >-
+        Admin-only (accounts listed in RDK_SIM2REAL_ADMIN_ACCOUNTS; empty list
+        denies everyone). Returns every hot-apply operational setting with its
+        effective value and source (override file > env > default), the shared
+        GPU pool without tokens, the read-only deployment bindings grouped by
+        category (secrets reduced to configured/not configured) and the recent
+        audit trail with one-way token fingerprints.
+      responses:
+        "200":
+          description: Current platform configuration.
+          content: { application/json: { schema: { $ref: "#/components/schemas/PlatformConfig" } } }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+        "403": { description: Account is not a platform administrator (SIM2REAL_ADMIN_REQUIRED). }
+        "503": { description: RDK_SIM2REAL_STORAGE_DIR is unset so no configuration can be persisted. }
+    put:
+      tags: [admin]
+      summary: Validate and persist hot-apply operational settings
+      operationId: putAdminPlatformConfig
+      description: >-
+        Partial update: only the keys present in `values` are validated and
+        written; the whole update is rejected on the first invalid value.
+        Integers are range-checked per consumer, booleans are stored as 1/0,
+        URLs must be credential-free http(s) (https-only for RoboGo, https or
+        loopback http for BoardAgent/MicroDuck), secrets are write-only (empty
+        keeps the current token) and `null` drops the override so the env or
+        default applies again. Takes effect without a restart; every change is
+        audited with the acting account.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PlatformConfigUpdate" }
+      responses:
+        "200":
+          description: Persisted configuration (same shape as GET).
+          content: { application/json: { schema: { $ref: "#/components/schemas/PlatformConfig" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+        "403": { description: Account is not a platform administrator (SIM2REAL_ADMIN_REQUIRED). }
   /api/v1/duck/desktop-relay/capabilities:
     get:
       tags: [devices]
@@ -4510,6 +4554,121 @@ components:
           minimum: 0.2
           maximum: 2.0
           description: Motion window length in seconds; one command may never drive longer.
+    PlatformConfigField:
+      type: object
+      required: [key, label, description, group, kind, default, value, source, configured]
+      properties:
+        key: { type: string, description: Environment variable name the consumers read. }
+        label: { type: string }
+        description: { type: string }
+        group:
+          type: string
+          enum: [quota, compute, simulation, agent, station, audit]
+        kind:
+          type: string
+          enum: [integer, boolean, choice, url, host-list, pool, text, secret]
+        min: { type: integer, nullable: true }
+        max: { type: integer, nullable: true }
+        default: { type: string }
+        unit: { type: string }
+        options:
+          type: array
+          items:
+            type: object
+            required: [value, label]
+            properties:
+              value: { type: string }
+              label: { type: string }
+        value:
+          type: string
+          description: Effective value shown in the form (always empty for secrets).
+        source: { type: string, enum: [override, env, default] }
+        configured: { type: boolean, description: A non-empty effective value exists. }
+    PlatformConfigPoolEntry:
+      type: object
+      required: [name, runnerUrl, tokenConfigured]
+      properties:
+        name: { type: string }
+        runnerUrl: { type: string }
+        tokenConfigured: { type: boolean }
+    PlatformConfigAuditEntry:
+      type: object
+      required: [at, by, changes]
+      properties:
+        at: { type: string, format: date-time }
+        by: { type: string, description: Acting admin account id. }
+        changes:
+          type: array
+          items:
+            type: object
+            required: [key, before, after]
+            properties:
+              key: { type: string }
+              before: { type: string, description: Audit-safe description; secrets appear as token fingerprints. }
+              after: { type: string }
+    PlatformConfig:
+      type: object
+      required: [ok, schemaVersion, storage, groups, fields, pool, legacySharedGpu, readOnly, audit]
+      properties:
+        ok: { type: boolean }
+        schemaVersion: { type: integer }
+        storage:
+          oneOf:
+            - type: object
+              required: [path]
+              properties: { path: { type: string } }
+            - type: object
+              required: [error]
+              properties: { error: { type: string } }
+        groups:
+          type: array
+          items:
+            type: object
+            required: [id, label, description]
+            properties:
+              id: { type: string }
+              label: { type: string }
+              description: { type: string }
+        fields:
+          type: array
+          items: { $ref: "#/components/schemas/PlatformConfigField" }
+        pool:
+          type: array
+          items: { $ref: "#/components/schemas/PlatformConfigPoolEntry" }
+        legacySharedGpu:
+          type: object
+          required: [name, url, tokenConfigured]
+          properties:
+            name: { type: string }
+            url: { type: string }
+            tokenConfigured: { type: boolean }
+        readOnly:
+          type: array
+          items:
+            type: object
+            required: [key, label, category, value, configured, secret]
+            properties:
+              key: { type: string }
+              label: { type: string }
+              category: { type: string }
+              note: { type: string }
+              value: { type: string, description: Empty for secrets. }
+              configured: { type: boolean }
+              secret: { type: boolean }
+        audit:
+          type: array
+          items: { $ref: "#/components/schemas/PlatformConfigAuditEntry" }
+    PlatformConfigUpdate:
+      type: object
+      required: [values]
+      properties:
+        values:
+          type: object
+          description: >-
+            Partial map of environment variable name to value. Integers may be
+            numbers, booleans may be booleans, secrets are strings, `null`
+            drops the override. Unknown keys are rejected.
+          additionalProperties: true
     StationSwitchState:
       type: object
       required: [ok, drive, policy]

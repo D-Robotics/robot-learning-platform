@@ -12407,63 +12407,142 @@ function platformConfigField(key) {
 
 const PLATFORM_CONFIG_SOURCE_LABEL = { override: '后台配置', env: '服务器环境', default: '默认值' };
 
-function platformConfigControl(field) {
-  const id = `platform-config-${field.key}`;
-  if (field.kind === 'boolean')
-    return `<input id="${id}" type="checkbox" data-platform-key="${field.key}"${
-      field.value === '1' ? ' checked' : ''
-    } />`;
-  if (field.kind === 'choice')
-    return (
-      `<select id="${id}" data-platform-key="${field.key}">` +
-      (field.options || [])
-        .map(
-          (option) =>
-            `<option value="${escapeHtml(option.value)}"${
-              option.value === field.value ? ' selected' : ''
-            }>${escapeHtml(option.label)}</option>`,
-        )
-        .join('') +
-      '</select>'
-    );
-  if (field.kind === 'secret')
-    return `<input id="${id}" type="password" autocomplete="off" data-platform-key="${field.key}" placeholder="${
-      field.configured ? '已配置，留空保留' : '未配置'
-    }" />`;
-  const numeric = field.kind === 'integer' ? ' inputmode="numeric"' : '';
-  return `<input id="${id}"${numeric} data-platform-key="${field.key}" value="${escapeHtml(field.value)}" />`;
+// The admin form is built with DOM nodes (textContent / properties) rather than
+// HTML templates: every label, value and option comes from the server registry.
+function platformConfigControl(field, id) {
+  if (field.kind === 'boolean') {
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.checked = field.value === '1';
+    return platformConfigControlAttributes(input, field, id);
+  }
+  if (field.kind === 'choice') {
+    const select = document.createElement('select');
+    for (const option of field.options || []) {
+      const element = document.createElement('option');
+      element.value = option.value;
+      element.textContent = option.label;
+      element.selected = option.value === field.value;
+      select.append(element);
+    }
+    return platformConfigControlAttributes(select, field, id);
+  }
+  const input = document.createElement('input');
+  if (field.kind === 'secret') {
+    input.type = 'password';
+    input.autocomplete = 'off';
+    input.placeholder = field.configured ? '已配置，留空保留' : '未配置';
+  } else {
+    input.value = field.value;
+    if (field.kind === 'integer') input.inputMode = 'numeric';
+  }
+  return platformConfigControlAttributes(input, field, id);
 }
 
-function platformConfigFieldHtml(field) {
+function platformConfigControlAttributes(control, field, id) {
+  control.id = id;
+  control.dataset.platformKey = field.key;
+  return control;
+}
+
+function platformConfigFieldElement(field) {
+  const id = `platform-config-${field.key}`;
+  const wrapper = document.createElement('div');
+  wrapper.className = 'platform-config-field';
+  const label = document.createElement('label');
+  label.className = 'field-label';
+  label.htmlFor = id;
+  label.textContent =
+    field.kind === 'integer' && field.unit ? `${field.label}（${field.unit}）` : field.label;
+  const description = document.createElement('p');
+  description.className = 'small-note';
+  description.textContent = field.description;
+  const source = document.createElement('div');
+  source.className = 'small-note platform-config-source';
+  const sourceText = document.createElement('span');
   const range =
     field.kind === 'integer'
-      ? ` · 范围 ${field.min}–${field.max}${field.unit ? ` ${escapeHtml(field.unit)}` : ''}`
+      ? ` · 范围 ${Number(field.min)}–${Number(field.max)}${field.unit ? ` ${field.unit}` : ''}`
       : '';
-  const unit = field.kind === 'integer' && field.unit ? `（${escapeHtml(field.unit)}）` : '';
-  return (
-    `<div class="platform-config-field">` +
-    `<label class="field-label" for="platform-config-${field.key}">${escapeHtml(field.label)}${unit}</label>` +
-    platformConfigControl(field) +
-    `<p class="small-note">${escapeHtml(field.description)}</p>` +
-    `<div class="small-note platform-config-source"><span>来源：${
-      PLATFORM_CONFIG_SOURCE_LABEL[field.source] || escapeHtml(field.source)
-    }${range}</span>` +
-    (field.source === 'override'
-      ? `<button type="button" class="button button-quiet button-small platform-config-reset" data-platform-reset="${field.key}">恢复默认</button>`
-      : '') +
-    '</div></div>'
-  );
+  sourceText.textContent = `来源：${PLATFORM_CONFIG_SOURCE_LABEL[field.source] || field.source}${range}`;
+  source.append(sourceText);
+  if (field.source === 'override') {
+    const reset = document.createElement('button');
+    reset.type = 'button';
+    reset.className = 'button button-quiet button-small platform-config-reset';
+    reset.dataset.platformReset = field.key;
+    reset.textContent = '恢复默认';
+    source.append(reset);
+  }
+  wrapper.append(label, platformConfigControl(field, id), description, source);
+  return wrapper;
 }
 
 function renderPlatformConfigGroup(group, fields) {
   const panel = document.createElement('section');
   panel.className = 'sim-context-panel';
-  panel.setAttribute('aria-labelledby', `platform-config-group-${group.id}`);
-  panel.innerHTML =
-    `<h3 id="platform-config-group-${group.id}" class="field-label">${escapeHtml(group.label)}</h3>` +
-    `<p class="small-note">${escapeHtml(group.description)}</p>` +
-    `<div class="platform-config-grid">${fields.map(platformConfigFieldHtml).join('')}</div>`;
+  const heading = document.createElement('h3');
+  heading.className = 'field-label';
+  heading.id = `platform-config-group-${group.id}`;
+  heading.textContent = group.label;
+  panel.setAttribute('aria-labelledby', heading.id);
+  const description = document.createElement('p');
+  description.className = 'small-note';
+  description.textContent = group.description;
+  const grid = document.createElement('div');
+  grid.className = 'platform-config-grid';
+  grid.append(...fields.map(platformConfigFieldElement));
+  panel.append(heading, description, grid);
   return panel;
+}
+
+function platformConfigReadOnlyGroupElement(group) {
+  const wrapper = document.createElement('div');
+  wrapper.className = 'platform-config-readonly-group';
+  const heading = document.createElement('h3');
+  heading.className = 'field-label';
+  heading.textContent = group.category;
+  const list = document.createElement('dl');
+  list.className = 'platform-config-readonly';
+  for (const item of group.items) {
+    const term = document.createElement('dt');
+    term.textContent = item.label;
+    const detail = document.createElement('dd');
+    detail.textContent = item.secret
+      ? item.configured
+        ? '已配置（不回显）'
+        : '未配置'
+      : item.value || '—';
+    if (item.note) {
+      const note = document.createElement('span');
+      note.className = 'small-note';
+      note.textContent = item.note;
+      detail.append(note);
+    }
+    list.append(term, detail);
+  }
+  wrapper.append(heading, list);
+  return wrapper;
+}
+
+function platformConfigAuditElement(entry) {
+  const item = document.createElement('li');
+  const time = document.createElement('strong');
+  time.textContent = formatDate(entry.at);
+  item.append(time, ` · ${entry.by}`);
+  if (entry.changes.length) {
+    const list = document.createElement('ul');
+    for (const change of entry.changes) {
+      const field = platformConfigField(change.key);
+      const line = document.createElement('li');
+      line.textContent = `${field ? field.label : change.key}${
+        field ? `（${change.key}）` : ''
+      }：${change.before} → ${change.after}`;
+      list.append(line);
+    }
+    item.append(list);
+  }
+  return item;
 }
 
 function renderPlatformConfig() {
@@ -12509,47 +12588,16 @@ function renderPlatformConfig() {
       if (!group) categories.push((group = { category: item.category, items: [] }));
       group.items.push(item);
     }
-    readOnly.innerHTML = categories
-      .map(
-        (group) =>
-          `<div class="platform-config-readonly-group"><h3 class="field-label">${escapeHtml(
-            group.category,
-          )}</h3><dl class="platform-config-readonly">${group.items
-            .map(
-              (item) =>
-                `<dt>${escapeHtml(item.label)}</dt><dd>${
-                  item.secret
-                    ? item.configured
-                      ? '已配置（不回显）'
-                      : '未配置'
-                    : escapeHtml(item.value || '—')
-                }${item.note ? `<span class="small-note">${escapeHtml(item.note)}</span>` : ''}</dd>`,
-            )
-            .join('')}</dl></div>`,
-      )
-      .join('');
+    readOnly.replaceChildren(...categories.map(platformConfigReadOnlyGroupElement));
   }
   const audit = $('platform-config-audit');
   if (audit) {
-    audit.innerHTML = config.audit.length
-      ? config.audit
-          .map(
-            (entry) =>
-              `<li><strong>${escapeHtml(formatDate(entry.at))}</strong> · ${escapeHtml(entry.by)}${
-                entry.changes.length
-                  ? `<ul>${entry.changes
-                      .map(
-                        (change) =>
-                          `<li>${escapeHtml(platformConfigField(change.key)?.label || change.key)}${
-                            platformConfigField(change.key) ? `（${escapeHtml(change.key)}）` : ''
-                          }：${escapeHtml(change.before)} → ${escapeHtml(change.after)}</li>`,
-                      )
-                      .join('')}</ul>`
-                  : ''
-              }</li>`,
-          )
-          .join('')
-      : '<li class="small-note">还没有变更记录。</li>';
+    if (!config.audit.length) {
+      const empty = document.createElement('li');
+      empty.className = 'small-note';
+      empty.textContent = '还没有变更记录。';
+      audit.replaceChildren(empty);
+    } else audit.replaceChildren(...config.audit.map(platformConfigAuditElement));
   }
 }
 
@@ -12569,15 +12617,15 @@ function renderPlatformConfigPool(pool) {
     row.className = 'platform-config-pool-row';
     row.dataset.platformPoolIndex = String(index);
     row.innerHTML =
-      `<div><label class="field-label" for="platform-config-pool-name-${index}">名称</label>` +
-      `<input id="platform-config-pool-name-${index}" data-platform-pool="name" value="${escapeHtml(entry.name)}" /></div>` +
-      `<div><label class="field-label" for="platform-config-pool-url-${index}">Worker 地址</label>` +
-      `<input id="platform-config-pool-url-${index}" data-platform-pool="runnerUrl" value="${escapeHtml(entry.runnerUrl)}" /></div>` +
-      `<div><label class="field-label" for="platform-config-pool-token-${index}">令牌</label>` +
-      `<input id="platform-config-pool-token-${index}" data-platform-pool="runnerToken" type="password" autocomplete="off" placeholder="${
+      `<div><label class="field-label" for="platform-config-pool-name-${Number(index)}">名称</label>` +
+      `<input id="platform-config-pool-name-${Number(index)}" data-platform-pool="name" value="${escapeHtml(entry.name)}" /></div>` +
+      `<div><label class="field-label" for="platform-config-pool-url-${Number(index)}">Worker 地址</label>` +
+      `<input id="platform-config-pool-url-${Number(index)}" data-platform-pool="runnerUrl" value="${escapeHtml(entry.runnerUrl)}" /></div>` +
+      `<div><label class="field-label" for="platform-config-pool-token-${Number(index)}">令牌</label>` +
+      `<input id="platform-config-pool-token-${Number(index)}" data-platform-pool="runnerToken" type="password" autocomplete="off" placeholder="${
         entry.tokenConfigured ? '已配置，留空保留' : '必填'
       }" /></div>` +
-      `<button class="button button-quiet button-small" type="button" data-platform-pool-remove="${index}">移除</button>`;
+      `<button class="button button-quiet button-small" type="button" data-platform-pool-remove="${Number(index)}">移除</button>`;
     container.append(row);
   });
 }
