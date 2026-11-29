@@ -3835,7 +3835,7 @@ export function createSim2RealRouter(
         });
         return;
       }
-      response.json(result.response);
+      response.json({ ...result.response, changed: result.changed });
     }),
   );
 
