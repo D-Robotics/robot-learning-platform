@@ -575,6 +575,28 @@ async function main(distribution) {
       assert.equal(typeof tool.annotations?.destructiveHint, 'boolean', tool.name);
       assert.ok(!(tool.annotations.readOnlyHint && tool.annotations.destructiveHint), tool.name);
     }
+    const { STUDIO_READONLY_TOOLS } =
+      await import('../plugins/rdk-robot-learning-platform/configure.mjs');
+    const extendedByName = new Map(extendedTools.map((tool) => [tool.name, tool]));
+    assert.equal(
+      new Set(STUDIO_READONLY_TOOLS).size,
+      STUDIO_READONLY_TOOLS.length,
+      'STUDIO_READONLY_TOOLS must not contain duplicates',
+    );
+    for (const name of STUDIO_READONLY_TOOLS) {
+      const tool = extendedByName.get(name);
+      assert.ok(tool, `STUDIO_READONLY_TOOLS contains unknown tool: ${name}`);
+      assert.equal(
+        tool.annotations?.readOnlyHint,
+        true,
+        `STUDIO_READONLY_TOOLS entry must be readOnlyHint=true: ${name}`,
+      );
+      assert.equal(
+        tool.annotations?.destructiveHint,
+        false,
+        `STUDIO_READONLY_TOOLS entry must be destructiveHint=false: ${name}`,
+      );
+    }
     const developmentNames = new Set(expected.tools.map((tool) => tool.name));
     for (const name of developmentNames) {
       assert.ok(

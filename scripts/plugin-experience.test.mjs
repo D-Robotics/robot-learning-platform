@@ -1909,3 +1909,32 @@ test('explicit Run lookups stop on no match, ambiguity or an unrelated platform 
     }
   }
 });
+
+test('rdk_workshop text payload preserves nextChoices and STUDIO_READONLY_TOOLS only lists real read-only tools', async () => {
+  const { STUDIO_READONLY_TOOLS } =
+    await import('../plugins/rdk-robot-learning-platform/configure.mjs');
+  const { experienceProxy } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
+  const proxy = experienceProxy(
+    {
+      request: async () => ({
+        structuredContent: {
+          baseUrl: 'https://platform.test/robotics-learning',
+          session: { authenticated: true, accountId: 'acc-1' },
+        },
+      }),
+    },
+    {
+      env: { RDK_SIM2REAL_MCP_BASE_URL: 'https://platform.test/robotics-learning' },
+    },
+  );
+  const workshop = await proxy('tools/call', {
+    name: 'rdk_workshop',
+    arguments: { intent: 'new' },
+  });
+  const textPayload = JSON.parse(workshop.content[0].text);
+  assert.ok(Array.isArray(textPayload.nextChoices));
+  assert.ok(textPayload.nextChoices.length >= 2);
+  assert.match(textPayload.delivery, /无需展开解释宿主工具权限/);
+  assert.equal(new Set(STUDIO_READONLY_TOOLS).size, STUDIO_READONLY_TOOLS.length);
+});
