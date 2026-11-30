@@ -864,4 +864,66 @@ describe('OriginMan dance CPU rehearsal', () => {
       body: { error: 'ORIGINMAN_DANCE_REHEARSAL_RECEIPT_MISMATCH' },
     });
   });
+
+  it('rehearses a Workshop reference-v2 ONNX from the ankle-mesh scene and rejects unknown scenes', async () => {
+    const meshScene = 'bfc52f6ebd4ecdb81f1e62dc4ec337c268aff3f89760c29ebafcab33c94cd7f8';
+    const referenceContract = 'custom-policy-originman-reference-v2';
+    const referenceRun = {
+      id: 'reference-run',
+      status: 'completed',
+      taskId: 'originman-reference-track',
+      contractId: referenceContract,
+      training: { engine: 'originman-reference-ppo' },
+      artifact: { format: 'onnx', sha256, deployable: false },
+      metrics: {
+        engine: 'originman-reference-ppo',
+        contractValid: true,
+        observationSize: 78,
+        actionSize: 18,
+        originmanReference: { sceneSha256: meshScene, gate: { completed: true } },
+      },
+    };
+    const board = mockAgent(200, {
+      ...boardReceipt,
+      contractId: referenceContract,
+      sceneSha256: meshScene,
+    });
+    const router = (candidate = referenceRun) =>
+      buildRouter({
+        getRun: async () => candidate,
+        fetchRunArtifact: async () => ({ bytes, sha256 }),
+        resolveDeviceAgentUrl: linked,
+      });
+    const ok = await call(routeHandler(router(), 'post', path), {
+      method: 'POST',
+      query: { deviceId: 'x5-real-001' },
+      body: { runId: referenceRun.id },
+    });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.body).toMatchObject({
+      ok: true,
+      runId: referenceRun.id,
+      contractId: referenceContract,
+      sceneSha256: meshScene,
+      authorizesDeployment: false,
+      motionAuthorized: false,
+    });
+    expect(board).toHaveBeenCalledTimes(1);
+
+    const unknownScene = await call(
+      routeHandler(
+        router({
+          ...referenceRun,
+          metrics: { ...referenceRun.metrics, originmanReference: { sceneSha256: 'f'.repeat(64) } },
+        }),
+        'post',
+        path,
+      ),
+      { method: 'POST', query: { deviceId: 'x5-real-001' }, body: { runId: referenceRun.id } },
+    );
+    expect(unknownScene.statusCode).toBe(409);
+    expect(unknownScene.body).toMatchObject({
+      error: 'ORIGINMAN_DANCE_REHEARSAL_RUN_INCOMPATIBLE',
+    });
+  });
 });

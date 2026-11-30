@@ -54,6 +54,12 @@ const DATA_DIR = path.resolve(
 );
 const MAX_BODY = 2 * 1024 * 1024;
 const MAX_REFERENCE_BODY = 16 * 1024 * 1024;
+// Concurrent screening requests whose bodies may be buffered at once
+// (each <= MAX_REFERENCE_BODY). Default 6 keeps worst-case memory ~96 MiB.
+function referenceScreenReaders() {
+  const parsed = Number(process.env.RDK_SIM2REAL_REFERENCE_SCREEN_READERS ?? '');
+  return Number.isSafeInteger(parsed) && parsed >= 2 && parsed <= 32 ? parsed : 6;
+}
 const REFERENCE_ENGINE = 'originman-reference-ppo';
 const REFERENCE_TASK = 'originman-reference-track';
 const REFERENCE_SCREEN_TTL_MS = 5 * 60_000;
@@ -1537,7 +1543,10 @@ async function handleReferenceScreen(request, response) {
   concurrencyLimits();
   // Reference screening uses a separate, single CPU process so a user can
   // validate a recipe and queue training even when all GPU slots are occupied.
-  if (referenceScreenRequests >= 2) {
+  // Only one trajectory is simulated at a time, but cached receipts (the
+  // submit-time re-check of a trajectory just screened) must not bounce while
+  // a classmate's screening runs, so admit a few bounded body readers.
+  if (referenceScreenRequests >= referenceScreenReaders()) {
     throw fail('reference worker is busy', 409, 'reference_screen_busy');
   }
   referenceScreenRequests++;

@@ -1515,18 +1515,38 @@ export function registerSim2RealBoardStationRoutes(
         return;
       }
       const digest = run.artifact?.sha256;
-      const sceneSha256 = run.metrics?.originmanDance?.sceneProvenance?.sceneSha256;
-      const contractId = 'custom-policy-originman-dance-v2';
-      const supportedScene = 'eac60475eb622c2731b36d9957a0c0445f8b00d4d588de7b1b4f25d518a56ad4';
+      const supportedScenes = new Set([
+        'eac60475eb622c2731b36d9957a0c0445f8b00d4d588de7b1b4f25d518a56ad4',
+        '8b38982c3b1789b13702b370b60ab14df240a4051a75a9a545bd50ba31ed680a',
+        'bfc52f6ebd4ecdb81f1e62dc4ec337c268aff3f89760c29ebafcab33c94cd7f8',
+      ]);
+      const isDanceV2 =
+        run.contractId === 'custom-policy-originman-dance-v2' &&
+        (run.training?.engine === 'originman-dance-ppo' ||
+          run.metrics?.engine === 'originman-dance-ppo');
+      const isReferenceV2 =
+        run.contractId === 'custom-policy-originman-reference-v2' &&
+        (run.training?.engine === 'originman-reference-ppo' ||
+          run.metrics?.engine === 'originman-reference-ppo');
+      const contractId = isDanceV2
+        ? 'custom-policy-originman-dance-v2'
+        : isReferenceV2
+          ? 'custom-policy-originman-reference-v2'
+          : '';
+      const sceneSha256 = isDanceV2
+        ? run.metrics?.originmanDance?.sceneProvenance?.sceneSha256
+        : isReferenceV2
+          ? run.metrics?.originmanReference?.sceneSha256
+          : undefined;
       if (
-        run.contractId !== contractId ||
-        run.training?.engine !== 'originman-dance-ppo' ||
+        !contractId ||
         run.status !== 'completed' ||
         run.mock === true ||
         run.metrics?.contractValid !== true ||
         run.metrics.observationSize !== 78 ||
         run.metrics.actionSize !== 18 ||
-        sceneSha256 !== supportedScene ||
+        !sceneSha256 ||
+        !supportedScenes.has(sceneSha256) ||
         run.artifact?.format !== 'onnx' ||
         !digest ||
         !/^[a-f0-9]{64}$/.test(digest)
@@ -1534,7 +1554,7 @@ export function registerSim2RealBoardStationRoutes(
         reject(
           409,
           'ORIGINMAN_DANCE_REHEARSAL_RUN_INCOMPATIBLE',
-          '需要真实完成、契约和仿真场景可核对的 OriginMan 舞蹈 v2 原始 ONNX。',
+          '需要真实完成、契约（dance-v2 或 reference-v2）和仿真场景可核对的 OriginMan 78→18 原始 ONNX。',
         );
         return;
       }

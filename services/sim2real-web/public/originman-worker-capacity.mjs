@@ -16,8 +16,8 @@ export function freshWorkshopWorkerLoad(resource, now = Date.now()) {
   return { activeJobs, maxConcurrentJobs, queuedJobs };
 }
 
-export function anotherWorkshopWorker(resources, originalId, now = Date.now()) {
-  return resources
+export function anotherWorkshopWorker(resources, originalId, now = Date.now(), { spreadSeed } = {}) {
+  const ordered = resources
     .filter((value) => value?.id !== originalId &&
       (value?.cuda === true || (value?.classroomShared === true && value.cuda !== false)) &&
       /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(value?.id ?? '') &&
@@ -26,5 +26,15 @@ export function anotherWorkshopWorker(resources, originalId, now = Date.now()) {
     .filter(({ load }) => load && load.queuedJobs === 0 && load.activeJobs < load.maxConcurrentJobs)
     .sort((a, b) => Number(b.resource.cuda === true) - Number(a.resource.cuda === true) ||
       (b.load.maxConcurrentJobs - b.load.activeJobs) - (a.load.maxConcurrentJobs - a.load.activeJobs) ||
-      a.resource.name.localeCompare(b.resource.name, 'zh-CN'))[0]?.resource;
+      a.resource.name.localeCompare(b.resource.name, 'zh-CN'));
+  if (!ordered.length) return undefined;
+  if (!Number.isInteger(spreadSeed)) return ordered[0].resource;
+  const top = ordered[0];
+  const topCuda = top.resource.cuda === true;
+  const topFree = top.load.maxConcurrentJobs - top.load.activeJobs;
+  const tied = ordered.filter(
+    ({ resource, load }) =>
+      (resource.cuda === true) === topCuda && load.maxConcurrentJobs - load.activeJobs === topFree,
+  );
+  return tied[((spreadSeed % tied.length) + tied.length) % tied.length].resource;
 }

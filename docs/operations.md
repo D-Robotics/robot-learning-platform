@@ -131,8 +131,9 @@
 
 1. 课前一天完成发布并冻结：部署会重启同机 Worker，正在跑的任务会以 `worker_restarted` 失败。
 2. 后台平台配置把 `RDK_SIM2REAL_MAX_ACTIVE_RUNS` 调到 `1`（每人同时 1 个任务，排队公平），`RDK_SIM2REAL_WORKER_LOST_TTL_SECONDS` 调到约 `600`。
-3. 讲师按 Worker 分组（每台 GPU 约 5 人），避免全班挤同一台排队。
+3. 页面已将空位相同的共享 GPU 推荐随机打散到各台机器；讲师也可按组指定 GPU（每台 2 并发，8 台共 16 并发），避免集中排队。
 4. 课中盯 `/readyz` 与 5xx；`SIM2REAL_SSE_CAPACITY` 出现说明需要调大 `RDK_SIM2REAL_SSE_MAX_STREAMS`。
 5. 已完成的 OriginMan Run 的 ONNX 若完成瞬间没存上，后台对账会按退避自动补存（7 天内、每轮最多 2 条），学员下载一次也会补存。
+6. 若教室局域网内有演示 X5 板卡需接入云端平台执行零致动 CPU 演练，可在讲师电脑运行 `examples/workshop-edge-bridge.sh --board <board-ip> --platform <user@platform-host> --provision-key --background` 建立反向隧道。
 
 容量规划与扩容路径见 [`scalability.md`](scalability.md)。生产环境请显式设置保留天数，避免遥测无界增长后在写入侧被 fail-closed 挡住。

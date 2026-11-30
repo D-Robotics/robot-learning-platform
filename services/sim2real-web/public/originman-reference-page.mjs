@@ -2,7 +2,7 @@ import { mountOriginmanMotion } from './originman-motion-editor.mjs?v=visual-pre
 import { readOriginmanNpz } from './originman-reference-npz.mjs';
 import {
   anotherWorkshopWorker, freshWorkshopWorkerLoad, workshopWorkerReady,
-} from './originman-worker-capacity.mjs';
+} from './originman-worker-capacity.mjs?v=classroom-spread-1';
 import {
   composeOriginmanReference, MAX_REFERENCE_CLIPS,
 } from './originman-reference-compose.mjs?v=2';
@@ -86,6 +86,7 @@ let authenticated = true;
 let screening;
 let resources = [];
 let requestedWorkerUnavailable = false;
+const workerSpreadSeed = Math.floor(Math.random() * 0x100000000);
 
 function showLoginPrompt(sourceUrl) {
   const login = byId('reference-login');
@@ -246,7 +247,7 @@ function showWorkerHint() {
 function workerAlternative() {
   const load = freshWorkshopWorkerLoad(resources.find(({ id }) => id === worker.value));
   return !load || load.activeJobs === load.maxConcurrentJobs || load.queuedJobs > 0
-    ? anotherWorkshopWorker(resources, worker.value)
+    ? anotherWorkshopWorker(resources, worker.value, Date.now(), { spreadSeed: workerSpreadSeed })
     : undefined;
 }
 

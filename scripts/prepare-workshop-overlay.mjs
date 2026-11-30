@@ -1,6 +1,4 @@
 /** Add Workshop modules to a freshly reviewed deployed route; preserve its existing engine code. */
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import { createHash } from 'node:crypto';
 export function patchWorkshopRoute(source, expected) {
   const hash = createHash('sha256').update(source).digest('hex');
@@ -24,37 +22,15 @@ export function patchWorkshopRoute(source, expected) {
     )
   );
 }
-export async function prepareWorkshopOverlay({ route, expected, output, root = process.cwd() }) {
-  await fs.mkdir(output, { recursive: false });
-  const files = {};
-  const entries = [
-    'dist-server/server/routes/sim2real-workshop-routes.js',
-    'dist-server/server/sim2real/workshop-session.js',
-    'dist-server/server/sim2real/experiment-sessions.js',
-    ...[
-      'workshop.html',
-      'workshop.css',
-      'workshop-page.mjs',
-      'experiment.html',
-      'experiment.css',
-      'experiment-view.mjs',
-      'experiment-page.mjs',
-    ].map((n) => 'services/sim2real-web/public/' + n),
-  ];
-  for (const name of entries) {
-    const bytes = await fs.readFile(path.join(root, name));
-    const dest = name.startsWith('services/') ? 'dist-server/' + name : name;
-    await fs.mkdir(path.dirname(path.join(output, dest)), { recursive: true });
-    await fs.writeFile(path.join(output, dest), bytes);
-    files[dest] = createHash('sha256').update(bytes).digest('hex');
-  }
-  const name = 'dist-server/server/routes/sim2real-routes.js',
-    patched = patchWorkshopRoute(await fs.readFile(route, 'utf8'), expected);
-  await fs.writeFile(path.join(output, name), patched);
-  files[name] = createHash('sha256').update(patched).digest('hex');
-  await fs.writeFile(
-    path.join(output, 'overlay-manifest.json'),
-    JSON.stringify({ expectedRoute: expected, files }, null, 2),
+/**
+ * Retired: Workshop pages now ship in every standard release
+ * (scripts/deploy-sim2real-production.sh). The old overlay bundled the
+ * retired workshop-page.mjs and missed workshop-entry-page.mjs and the
+ * originman-reference* pages, so applying it would publish a broken
+ * Workshop. Refuse instead of producing a partial bundle.
+ */
+export async function prepareWorkshopOverlay() {
+  throw Error(
+    'The Workshop overlay is retired: deploy a full release with scripts/deploy-sim2real-production.sh.',
   );
-  return files;
 }
