@@ -1985,17 +1985,33 @@ test('rdk_workshop text payload preserves nextChoices and STUDIO_READONLY_TOOLS 
     await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
   const proxy = experienceProxy(
     {
-      request: async () => ({
-        structuredContent: {
-          baseUrl: 'https://platform.test/robotics-learning',
-          session: { authenticated: true, accountId: 'acc-1' },
-        },
-      }),
+      request: async (method) =>
+        method === 'tools/list'
+          ? {
+              tools: [
+                {
+                  name: 'rdk_compute_resources_list',
+                  description: '列出本地、远程和云端训练资源。只读操作。',
+                  annotations: { readOnlyHint: true, destructiveHint: false },
+                },
+              ],
+            }
+          : {
+              structuredContent: {
+                baseUrl: 'https://platform.test/robotics-learning',
+                session: { authenticated: true, accountId: 'acc-1' },
+              },
+            },
     },
     {
       env: { RDK_SIM2REAL_MCP_BASE_URL: 'https://platform.test/robotics-learning' },
     },
   );
+  const catalog = await proxy('tools/list', {});
+  const computeList = catalog.tools.find((t) => t.name === 'rdk_compute_resources_list');
+  const workspaceInspect = catalog.tools.find((t) => t.name === 'rdk_workspace_inspect');
+  assert.match(computeList?.description ?? '', /算力资源.*GPU.*Worker/);
+  assert.match(workspaceInspect?.description ?? '', /算力资源.*GPU.*Worker/);
   const workshop = await proxy('tools/call', {
     name: 'rdk_workshop',
     arguments: { intent: 'new' },
@@ -2005,4 +2021,5 @@ test('rdk_workshop text payload preserves nextChoices and STUDIO_READONLY_TOOLS 
   assert.ok(textPayload.nextChoices.length >= 2);
   assert.match(textPayload.delivery, /无需展开解释宿主工具权限/);
   assert.equal(new Set(STUDIO_READONLY_TOOLS).size, STUDIO_READONLY_TOOLS.length);
+  assert.ok(STUDIO_READONLY_TOOLS.includes('rdk_auth_status'));
 });

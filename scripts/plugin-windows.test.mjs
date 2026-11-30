@@ -84,7 +84,7 @@ test('Windows DPAPI contract is CurrentUser, stdin-only, and cannot decrypt unde
   );
 });
 
-test('Windows Studio MCP configuration preserves Unicode paths, 150s timeout, and 47-tool pure-readonly allowlist', () => {
+test('Windows Studio MCP configuration preserves Unicode paths, 150s timeout, and 48-tool pure-readonly allowlist', () => {
   const root = 'C:\\Users\\张同学\\.rdkstudio\\plugins\\rdk-robot-learning-platform';
   const nodePath =
     'C:\\Users\\张同学\\.rdkstudio\\plugins\\rdk-robot-learning-platform\\mcp\\runtime\\node.exe';
@@ -100,9 +100,10 @@ test('Windows Studio MCP configuration preserves Unicode paths, 150s timeout, an
   assert.equal(server.requestTimeoutMs, STUDIO_REQUEST_TIMEOUT_MS);
   assert.equal(Object.keys(server.permissions.tools).length, STUDIO_READONLY_TOOLS.length);
   assert.equal(server.permissions.tools.rdk_compute_resources_list, 'readonly');
+  assert.equal(server.permissions.tools.rdk_auth_status, 'readonly');
   assert.equal(server.permissions.tools.rdk_compute_resource_register, undefined);
   assert.equal(server.permissions.tools.rdk_auth_login, undefined);
-  assert.equal(server.permissions.tools.rdk_auth_status, undefined);
+  assert.equal(server.permissions.tools.rdk_training_submit, undefined);
 });
 
 test(

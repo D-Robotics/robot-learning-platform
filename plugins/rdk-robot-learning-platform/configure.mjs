@@ -17,6 +17,7 @@ export const STUDIO_READONLY_TOOLS = [
   'rdk_training_status',
   'rdk_platform_status',
   'rdk_plugin_status',
+  'rdk_auth_status',
   'rdk_learning_guide',
   'rdk_workspace_inspect',
   'rdk_workspace_overview',
