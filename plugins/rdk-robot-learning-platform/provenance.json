@@ -39,7 +39,7 @@
     "scripts/studio-login-patch.mjs": "5246de8eba671df99171037460efcfd44087896fcf163583be81a5813fb16899",
     "windows-binding.mjs": "2bd5a6f09a491d5d2c3caaffb64dd56a18c2ce7f699bd4c77360d0300d5d4eb5",
     "setup-windows.cmd": "7db7d34e39e3d60b4398d360cdef79918d654bcd9a3c9869cfa6766798d24445",
-    "configure.mjs": "df728a111bc784339dd4cb1c18481c4bee125c294ed6e29e7e87494ca8909472",
+    "configure.mjs": "b41e62b508e1806bb38332ee1174b0f328948086c2cae12e381a5c1cbbf6cde5",
     "runtime-guard.mjs": "ab7eb9380ae81c59197f120a92c084355ad9ca0985263d8301fd8849c0cd19a4",
     "mcp/bundle.mjs": "512c385b487a2e2baef3cb9b0a690b9b4ee7c2521984dd876309beff16da606c",
     "mcp/source-checkout.example.json": "90083a11362304cab596b10d3432bb587f7939db1e0961e5c44d4ec5e4f66d31",
