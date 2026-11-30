@@ -58,7 +58,9 @@ if (!pw?.chromium) {
 }
 
 const launchOptions = { headless: true };
-if (process.env.RDK_CHROMIUM_PATH) launchOptions.executablePath = process.env.RDK_CHROMIUM_PATH;
+const chromiumExecutable =
+  process.env.RDK_CHROMIUM_PATH || process.env.RDK_PLAYWRIGHT_CHROMIUM_EXECUTABLE;
+if (chromiumExecutable) launchOptions.executablePath = chromiumExecutable;
 
 let browser;
 try {

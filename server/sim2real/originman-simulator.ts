@@ -72,6 +72,15 @@ type Session = {
     timer: ReturnType<typeof setTimeout>;
   };
 };
+export function defaultOriginmanMuJoCoGl(
+  platform: NodeJS.Platform = process.platform,
+  configured: string | undefined = process.env.RDK_ORIGINMAN_SIM_GL,
+): string {
+  const explicit = configured?.trim();
+  if (explicit) return explicit;
+  return platform === 'darwin' ? 'cgl' : 'egl';
+}
+
 export class OriginmanSimulator {
   private sessions = new Map<string, Session>();
   constructor() {
@@ -129,7 +138,7 @@ export class OriginmanSimulator {
         env: {
           PATH: process.env.PATH,
           LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH,
-          MUJOCO_GL: process.env.RDK_ORIGINMAN_SIM_GL || 'egl',
+          MUJOCO_GL: defaultOriginmanMuJoCoGl(),
           PYTHONUNBUFFERED: '1',
           MESA_SHADER_CACHE_DISABLE: 'true',
           OPENBLAS_NUM_THREADS: '1',
