@@ -34,6 +34,7 @@ import {
   probeComputeWorker,
   safeComputeHealthText,
 } from '../sim2real/compute-worker-health.js';
+import { registerBoardDanceReplayRoutes } from './board-dance-replay-routes.js';
 import { registerResimulatedDanceVideoRoute } from './resimulated-dance-video-routes.js';
 import { registerSim2RealTrainingPlanRoutes } from './sim2real-training-plan-routes.js';
 import { Router, type Request, type Response } from 'express';
@@ -2365,7 +2366,8 @@ function mutationAccess(request: Request): MutationAccess {
   // either an editor or an operator may perform that preparation step.
   if (
     /\/board-station\/policy\/(?:load|stage)$/.test(pathname) ||
-    pathname.endsWith('/board-station/originman-dance-cpu-rehearsal')
+    pathname.endsWith('/board-station/originman-dance-cpu-rehearsal') ||
+    pathname.endsWith('/board-station/originman-dance-board-closed-loop')
   ) {
     return 'edit-or-operate';
   }
@@ -4453,6 +4455,12 @@ export function createSim2RealRouter(
   );
 
   registerResimulatedDanceVideoRoute(router, {
+    prefix,
+    requestOwner: (request, response) => requestOwner(request, response, auth),
+    getRun: getSim2RealRun,
+  });
+
+  registerBoardDanceReplayRoutes(router, {
     prefix,
     requestOwner: (request, response) => requestOwner(request, response, auth),
     getRun: getSim2RealRun,

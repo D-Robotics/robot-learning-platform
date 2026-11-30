@@ -181,7 +181,15 @@ class ReferenceControl(torch.nn.Module):
         return np.clip(target + self.authority * np.clip(residual, -1, 1), -1, 1)
 
     def forward(self, obs, residual):
-        phase = torch.remainder(torch.atan2(obs[:, 73], obs[:, 74]) / math.tau, 1.)
+        sin_phase = obs[:, 73]
+        cos_phase = obs[:, 74]
+        # Avoid 0/0 -> NaN in ONNX opset-17 atan2 lowering when (sin, cos) is zeroed.
+        safe_cos = torch.where(
+            (sin_phase == 0.0) & (cos_phase == 0.0),
+            torch.ones_like(cos_phase),
+            cos_phase,
+        )
+        phase = torch.remainder(torch.atan2(sin_phase, safe_cos) / math.tau, 1.)
         position = phase * self.segments
         lower = position.to(torch.int64).clamp(max=self.segments - 1)
         fraction = (position - lower).unsqueeze(1)
