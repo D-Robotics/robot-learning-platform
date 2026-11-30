@@ -8942,7 +8942,7 @@ function renderOnboardChecklist() {
         locked.className = 'onboard-locked';
         locked.textContent = '需登录';
         meta.append(locked);
-      } else {
+      } else if (stepMeta[step.key].view !== primary?.dataset.viewTarget) {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'onboard-cta';

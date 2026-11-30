@@ -285,14 +285,14 @@ try {
   }
   assert.equal(writeRequests.length, 1, 'navigation and replay never submit training');
 
-  await page.locator('.nav-item[data-view-target="overview"]').click();
+  await page.locator('.studio-nav-link[data-view-target="overview"]').click();
   await locator('overview-recent-run').click();
   await locator('run-detail-dialog').waitFor({ state: 'visible' });
   assert.match(await locator('run-detail-dialog').innerText(), new RegExp(run.id));
   record('the homepage opens the same recent Run', true);
 
   await locator('run-detail-close').click();
-  await page.locator('.nav-item[data-view-target="records"]').click();
+  await page.locator('.overview-records-link[data-workspace-view="records"]').click();
   assert.match(await locator('records-recent-meta').innerText(), new RegExp(run.id.slice(0, 8)));
   await locator('records-recent-open').click();
   assert.match(await locator('run-detail-dialog').innerText(), new RegExp(run.id));
