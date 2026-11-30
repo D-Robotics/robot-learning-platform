@@ -390,19 +390,45 @@ def main():
 
     bundle_dir = Path(a.bundle).resolve()
     manifest, policy_bytes, joint_pos, _joint_vel, fps, jm = load_verified_bundle(bundle_dir)
-    session = create_cpu_session(policy_bytes)
-
-    if a.dry_synthetic:
-        run_dry_synthetic(manifest, session, joint_pos, fps)
-        return
 
     read_only_mode = bool(a.selftest or a.dry)
-    if not read_only_mode and a.confirm != "YES":
+    if not a.dry_synthetic and not read_only_mode and a.confirm != "YES":
         print("REFUSED: pass --confirm YES after stopping originman.service and preparing a spotter.")
         sys.exit(2)
 
     recommended_run_seconds = compute_run_seconds(len(joint_pos), fps, a.speed, None, selftest=False)
     effective_seconds = compute_run_seconds(len(joint_pos), fps, a.speed, a.seconds, selftest=bool(a.selftest))
+
+    try:
+        session = create_cpu_session(policy_bytes)
+    except ModuleNotFoundError as exc:
+        if exc.name == "onnxruntime":
+            if a.selftest:
+                print(
+                    "SELFTEST_FAIL "
+                    + json.dumps(
+                        {
+                            "ok": False,
+                            "mode": "selftest",
+                            "motorsTouched": False,
+                            "originmanServiceActive": probe_originman_service_active(),
+                            "recommendedRunSeconds": recommended_run_seconds,
+                            "blockers": ["onnxruntime_missing"],
+                            "action": "python3 -m pip install onnxruntime",
+                        }
+                    )
+                )
+            else:
+                print(
+                    "REFUSED PREFLIGHT onnxruntime is not installed "
+                    "(run `python3 -m pip install onnxruntime` first)"
+                )
+            sys.exit(3)
+        raise
+
+    if a.dry_synthetic:
+        run_dry_synthetic(manifest, session, joint_pos, fps)
+        return
 
     service_active = probe_originman_service_active()
     if service_active is True:
@@ -444,7 +470,28 @@ def main():
         for name, info in jm["joints"].items()
     }
 
-    board = open_hardware_board(a.serial)
+    try:
+        board = open_hardware_board(a.serial)
+    except Exception as exc:
+        if a.selftest:
+            print(
+                "SELFTEST_FAIL "
+                + json.dumps(
+                    {
+                        "ok": False,
+                        "mode": "selftest",
+                        "motorsTouched": False,
+                        "originmanServiceActive": service_active,
+                        "recommendedRunSeconds": recommended_run_seconds,
+                        "blockers": ["hardware_controller_unavailable"],
+                        "detail": str(exc),
+                        "action": f"Connect OriginMan robot controller on {a.serial} with hiwonder SDK installed",
+                    }
+                )
+            )
+        else:
+            print(f"REFUSED PREFLIGHT hardware controller unavailable on {a.serial}: {exc}")
+        sys.exit(3)
     pos0 = {}
     for ch in sorted(servo):
         p = read_pos(board, ch)

@@ -196,6 +196,82 @@ class OriginmanActOnnxTests(unittest.TestCase):
         self.assertFalse(busy_ok)
         self.assertIn("originman_service_active", busy_summary["blockers"])
 
+    def test_refusal_and_selftest_handle_missing_onnxruntime_without_traceback(self):
+        import os
+
+        with tempfile.TemporaryDirectory(prefix="act-onnx-missing-ort-") as tmp:
+            root = Path(tmp)
+            bundle = root / "bundle"
+            bundle.mkdir()
+            shadow = root / "shadow"
+            shadow.mkdir()
+            (shadow / "onnxruntime.py").write_text(
+                'raise ModuleNotFoundError("No module named \'onnxruntime\'", name="onnxruntime")\n',
+                encoding="utf-8",
+            )
+            policy_bytes = b"dummy-policy-bytes"
+            (bundle / "policy.onnx").write_bytes(policy_bytes)
+            joint_pos = np.zeros((60, 20), dtype=np.float32)
+            np.savez(bundle / "ref.npz", joint_pos=joint_pos, joint_vel=np.zeros_like(joint_pos), fps=np.array([50], dtype=np.int32))
+            (bundle / "joint_map.json").write_text(json.dumps({"servo_index": {}, "joints": {}}), encoding="utf-8")
+            manifest = {
+                "schemaVersion": 1,
+                "runId": "test-run-missing-ort",
+                "contractId": "custom-policy-originman-reference-v2",
+                "policySha256": hashlib.sha256(policy_bytes).hexdigest(),
+                "refNpzSha256": hashlib.sha256((bundle / "ref.npz").read_bytes()).hexdigest(),
+                "bpm": 100,
+                "referenceLeadFrames": 4,
+                "jointOrder": [f"j{i}" for i in range(20)],
+                "stanceRad20": [0.0] * 20,
+                "residualScale18": [0.05] * 18,
+                "jointLimitsRad18": [[-2.09, 2.09]] * 18,
+            }
+            (bundle / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+            env = dict(os.environ)
+            env["PYTHONPATH"] = str(shadow) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+
+            # Safety refusal must exit 2 before attempting to load onnxruntime.
+            refused = subprocess.run(
+                [sys.executable, str(HERE / "originman-act-onnx.py"), "--bundle", str(bundle)],
+                capture_output=True,
+                text=True,
+                env=env,
+                check=False,
+            )
+            self.assertEqual(refused.returncode, 2, refused.stderr)
+            self.assertIn("REFUSED: pass --confirm YES", refused.stdout)
+            self.assertEqual(refused.stderr.strip(), "")
+
+            # Read-only selftest must emit structured SELFTEST_FAIL JSON instead of a Python traceback.
+            selftest = subprocess.run(
+                [sys.executable, str(HERE / "originman-act-onnx.py"), "--bundle", str(bundle), "--selftest"],
+                capture_output=True,
+                text=True,
+                env=env,
+                check=False,
+            )
+            self.assertEqual(selftest.returncode, 3, selftest.stderr)
+            self.assertTrue(selftest.stdout.startswith("SELFTEST_FAIL "), selftest.stdout)
+            payload = json.loads(selftest.stdout.split("SELFTEST_FAIL ", 1)[1])
+            self.assertFalse(payload["ok"])
+            self.assertFalse(payload["motorsTouched"])
+            self.assertIn("onnxruntime_missing", payload["blockers"])
+            self.assertEqual(selftest.stderr.strip(), "")
+
+            # Synthetic check reports actionable preflight refusal cleanly.
+            dry = subprocess.run(
+                [sys.executable, str(HERE / "originman-act-onnx.py"), "--bundle", str(bundle), "--dry-synthetic"],
+                capture_output=True,
+                text=True,
+                env=env,
+                check=False,
+            )
+            self.assertEqual(dry.returncode, 3, dry.stderr)
+            self.assertIn("REFUSED PREFLIGHT onnxruntime is not installed", dry.stdout)
+            self.assertEqual(dry.stderr.strip(), "")
+
 
 if __name__ == "__main__":
     unittest.main()
