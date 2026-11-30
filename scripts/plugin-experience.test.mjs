@@ -606,6 +606,9 @@ test('offline diagnostics separate reported host, loaded runtime and unqueried p
   assert.equal(result.structuredContent.diagnostics.host.verified, false);
   assert.equal(result.structuredContent.diagnostics.layers.authentication, 'not-queried');
   assert.equal(result.structuredContent.diagnostics.layers.platform, 'not-queried');
+  assert.ok(Array.isArray(result.structuredContent.nextChoices));
+  assert.ok(result.structuredContent.nextChoices.length >= 2);
+  assert.match(result.structuredContent.delivery, /简洁干脆.*nextChoices.*无关插件/);
   assert.deepEqual(calls, ['initialize']);
 });
 
@@ -913,7 +916,11 @@ test('beginner guide starts fresh and routes known tasks without reading old Run
   const guide = async (args) =>
     (await dispatch('tools/call', { name: 'rdk_learning_guide', arguments: args }))
       .structuredContent;
-  assert.equal((await guide({ intent: 'new' })).stage, 'task');
+  const taskPrompt = await guide({ intent: 'new' });
+  assert.equal(taskPrompt.stage, 'task');
+  assert.ok(Array.isArray(taskPrompt.choices) && taskPrompt.choices.length >= 3);
+  assert.match(taskPrompt.studentReply, /1\..*\n2\./s);
+  assert.match(taskPrompt.delivery, /简洁干脆/);
   assert.equal((await guide({ intent: 'new', task: 'dance' })).stage, 'movement');
   const retired = await dispatch('tools/call', {
     name: 'rdk_learning_guide',

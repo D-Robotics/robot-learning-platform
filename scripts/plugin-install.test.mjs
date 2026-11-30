@@ -126,8 +126,18 @@ test('fresh Studio installs use the connection name recognized by its learning t
   const result = mergeStudioConnection({}, connection);
   assert.equal(result.name, 'rdk-robot-learning-platform');
   assert.equal(Object.hasOwn(result.configuration.mcpServers[result.name], 'managedPlugin'), false);
+  assert.equal(result.configuration.mcpServers[result.name].requestTimeoutMs, 150_000);
   assert.deepEqual(result.configuration.mcpServers[result.name].permissions, {
-    tools: { rdk_workshop: 'readonly', rdk_originman_reference_track: 'readonly' },
+    tools: {
+      rdk_workshop: 'readonly',
+      rdk_originman_reference_track: 'readonly',
+      rdk_originman_motion_preview: 'readonly',
+      rdk_originman_motion_library: 'readonly',
+      rdk_training_status: 'readonly',
+      rdk_platform_status: 'readonly',
+      rdk_plugin_status: 'readonly',
+      rdk_learning_guide: 'readonly',
+    },
   });
   const permissions = { default: 'approval', tools: { rdk_workshop: 'deny' } };
   const upgrade = mergeStudioConnection(

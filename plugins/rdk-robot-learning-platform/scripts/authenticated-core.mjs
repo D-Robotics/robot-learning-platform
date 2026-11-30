@@ -1592,6 +1592,27 @@ export async function connectAuthenticatedCore({
                 '调用 rdk_auth_login 并在浏览器授权；Studio 使用账号继承时请先在账户菜单登录。',
             };
           }
+          if (value.health?.ready === true && value.session?.authenticated === true) {
+            value.studentReply =
+              '机器人学习平台在线且已登录。接下来想做哪一项？\n1. 开始 OriginMan 舞蹈 Workshop（预置舞蹈 / 自由编排）\n2. 查看当前账号的训练、算力或设备\n3. 进入仿真与录制（MicroDuck / OriginBot）';
+            value.nextChoices = [
+              '开始 OriginMan 舞蹈 Workshop（预置舞蹈 / 自由编排）',
+              '查看当前账号的训练、算力或设备',
+              '进入仿真与录制（MicroDuck / OriginBot）',
+            ];
+          } else if (value.health?.ready === true) {
+            value.studentReply =
+              '机器人学习平台在线（当前未登录）。可选下一步：\n1. 先打开 OriginMan 舞蹈预览（免登录）\n2. 连接并登录学习平台（查看训练、算力与设备）';
+            value.nextChoices = [
+              '先打开 OriginMan 舞蹈预览（免登录）',
+              '连接并登录学习平台（查看训练、算力与设备）',
+            ];
+          } else {
+            value.studentReply = '机器人学习平台当前未就绪，请稍后重试或核对平台地址配置。';
+            value.nextChoices = ['重新检查平台状态', '离线核对本地插件版本与教程'];
+          }
+          value.delivery =
+            '回答简洁干脆（2–3 句），直接复用 studentReply 和编号选项引导用户选择；不要展开内部技术字段，不要顺带调用 d-obs 可观测或视觉等无关插件。';
           return {
             ...result,
             ...(readyForLogin && { isError: false }),

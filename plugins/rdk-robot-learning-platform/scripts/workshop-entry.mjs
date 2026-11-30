@@ -4,7 +4,7 @@ export const STUDIO_WORKSHOP_NAVIGATION =
 
 const WORKSHOP_PAGE_DELIVERY =
   STUDIO_WORKSHOP_NAVIGATION +
-  ' 打开后告诉学员当前页面和一个可以马上做的动作。默认沿用 studentReply 的用语，技术字段在学员追问时再解释。Qoder 默认展示可点击链接，用户要求直接打开时按 qoderNavigation 在内置浏览器依次导航、列出页面并选择完整 URL 匹配的真实 pageId。页面负责预算确认和提交。';
+  ' 回答简洁干脆（2–3 句）：先给页面入口，再列出 nextChoices 编号选项引导用户选择下一步。默认沿用 studentReply 的用语，不堆砌技术字段或无关插件状态（学员追问时再解释）。Qoder 默认展示可点击链接，用户要求直接打开时按 qoderNavigation 在内置浏览器依次导航、列出页面并选择完整 URL 匹配的真实 pageId。页面负责预算确认和提交。';
 export const WORKSHOP_TOOLS = [
   {
     name: 'rdk_workshop',
@@ -75,8 +75,13 @@ export function workshopPreview(base, stage = 'preview', resource) {
     links: { workshop: href },
     submission: noSubmission(),
     studentReply: resource
-      ? `[打开 ${label}](${href})。本轮选择 ${resource.name || '指定的算力机'}，提交前会核对连接与课程能力。`
+      ? `[打开 ${label}](${href})。已选算力 ${resource.name || '指定算力机'}，提交前会核对连接与课程能力。`
       : `[打开 ${label}](${href})。${firstStep}`,
+    nextChoices: [
+      '预置舞蹈跟跳练习（先预览再 8,192 步快检）',
+      '动作组自由编排',
+      '查看已有训练 Run 的曲线与回放',
+    ],
     ...workshopPageNavigation(href),
   };
 }

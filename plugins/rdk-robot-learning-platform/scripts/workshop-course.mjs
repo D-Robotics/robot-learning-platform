@@ -367,7 +367,17 @@ export function learningGuide(answers = {}, { operationId, previous } = {}) {
   if (!answers.task)
     return progress(
       'task',
-      '你想从哪一步开始？可以试仿真和录制、训练策略、评测和回放，或做真机部署预检。',
+      '你想从哪一步开始？直接回序号或说明需求即可：\n1. 仿真与录制（MicroDuck / OriginMan 预览）\n2. OriginMan 舞蹈 Workshop（预置舞蹈 / 自由编排 / 训练）\n3. 查看已有训练、评测与回放\n4. 真机连接与部署预检',
+      {
+        choices: [
+          '仿真与录制（MicroDuck / OriginMan 预览）',
+          'OriginMan 舞蹈 Workshop（预置舞蹈 / 自由编排 / 训练）',
+          '查看已有训练、评测与回放',
+          '真机连接与部署预检',
+        ],
+        delivery:
+          '回答简洁干脆（不超过 120 字），直接展示 studentReply 中的编号选项等待用户选择，不展开长篇说明，不调用无关插件。',
+      },
     );
   const robotKey = answers.robot?.trim().toLowerCase().replace(/\s+/g, '-');
   const robotId = Object.hasOwn(knownRobotNames, robotKey) ? robotKey : null;
