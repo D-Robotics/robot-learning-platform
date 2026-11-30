@@ -1,0 +1,284 @@
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs/promises';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+
+import express from 'express';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { BUILTIN_MICRODUCK_MODEL } from '../../shared/sim2real.js';
+import { createSim2RealRouter } from '../routes/sim2real-routes.js';
+import { buildOriginmanX5CpuBundle } from './originman-cpu-bundle.js';
+import { prepareOriginmanMotion } from './originman-motion.js';
+import { retainPolicyArtifact } from './policy-artifact-store.js';
+import {
+  createSim2RealComputeResource,
+  createSim2RealRun,
+  invalidateSim2RealStoreCacheForTest,
+} from './sim2real-store.js';
+
+const MESH_SCENE = 'bfc52f6ebd4ecdb81f1e62dc4ec337c268aff3f89760c29ebafcab33c94cd7f8';
+const originalStorage = process.env.RDK_SIM2REAL_STORAGE_DIR;
+const originalDeployment = process.env.RDK_SIM2REAL_DEPLOYMENT;
+const tempDirs: string[] = [];
+
+afterEach(async () => {
+  if (originalStorage === undefined) delete process.env.RDK_SIM2REAL_STORAGE_DIR;
+  else process.env.RDK_SIM2REAL_STORAGE_DIR = originalStorage;
+  if (originalDeployment === undefined) delete process.env.RDK_SIM2REAL_DEPLOYMENT;
+  else process.env.RDK_SIM2REAL_DEPLOYMENT = originalDeployment;
+  invalidateSim2RealStoreCacheForTest();
+  await Promise.all(tempDirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })));
+});
+
+describe('OriginMan RDK X5 CPU deployment bundle', () => {
+  it('packages verified policy.onnx, ref.npz, manifest, joint_map, and act_onnx.py into a valid zip', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'originman-cpu-bundle-'));
+    tempDirs.push(root);
+    process.env.RDK_SIM2REAL_STORAGE_DIR = root;
+    process.env.RDK_SIM2REAL_DEPLOYMENT = 'local';
+    invalidateSim2RealStoreCacheForTest();
+
+    const prepared = await prepareOriginmanMotion({ presetId: 'example-arms-preset' });
+    const onnxBytes = Buffer.from('originman-reference-v2-onnx-fixture');
+    const policySha256 = createHash('sha256').update(onnxBytes).digest('hex');
+    await retainPolicyArtifact(policySha256, onnxBytes, 'student-1');
+
+    const run = await createSim2RealRun(
+      {
+        modelId: BUILTIN_MICRODUCK_MODEL.id,
+        backend: 'local',
+        status: 'completed',
+        mock: false,
+        taskId: 'originman-reference-track',
+        contractId: 'custom-policy-originman-reference-v2',
+        externalRunId: 'worker-ref-1',
+        summary: 'completed',
+        training: {
+          profile: 'smoke',
+          engine: 'originman-reference-ppo',
+          algorithm: 'ppo',
+          video: true,
+          originmanReferenceComposition: prepared.provenance,
+          originmanReferenceSummary: {
+            trainingSteps: 65536,
+            seed: 7,
+            frames: prepared.trajectory.joint_pos.length,
+            fps: prepared.trajectory.fps,
+            trajectorySha256: prepared.provenance.trajectorySha256,
+          },
+        },
+        artifact: {
+          artifactId: 'policy',
+          artifactRef: 'artifact://policy.onnx',
+          kind: 'compiled',
+          format: 'onnx',
+          sha256: policySha256,
+          deployable: false,
+        },
+        metrics: {
+          engine: 'originman-reference-ppo',
+          contractValid: true,
+          observationSize: 78,
+          actionSize: 18,
+          originmanReference: {
+            trajectorySha256: prepared.provenance.trajectorySha256,
+            sceneSha256: MESH_SCENE,
+            referenceLeadFrames: 6,
+            qualityGatePassed: true,
+          },
+        },
+      },
+      'student-1',
+    );
+
+    const bundle = await buildOriginmanX5CpuBundle(run, 'student-1', 'student-1');
+    expect(bundle.ok).toBe(true);
+    if (!bundle.ok) return;
+    expect(bundle.policySha256).toBe(policySha256);
+    expect(bundle.trajectorySha256).toBe(prepared.provenance.trajectorySha256);
+    expect(bundle.filename).toBe(`originman-x5-cpu-${run.id}.zip`);
+
+    const zipPath = path.join(root, bundle.filename);
+    await fs.writeFile(zipPath, bundle.bytes);
+
+    // Verify ZIP structure, SHA256SUMS, and .npz/.npy payload parity (stdlib + optional NumPy).
+    const py = spawnSync(
+      'python3',
+      [
+        '-c',
+        `
+import ast, hashlib, io, json, struct, sys, zipfile
+
+def read_npy(raw):
+    assert raw[:8] == b"\\x93NUMPY\\x01\\x00", f"bad npy magic: {raw[:8]!r}"
+    hlen = struct.unpack("<H", raw[8:10])[0]
+    header = ast.literal_eval(raw[10:10+hlen].decode("latin1").strip())
+    body = raw[10+hlen:]
+    return header, body
+
+with zipfile.ZipFile(sys.argv[1], "r") as zf:
+    names = set(zf.namelist())
+    expected = {"manifest.json", "policy.onnx", "ref.npz", "reference.json", "joint_map.json", "act_onnx.py", "README.md", "SHA256SUMS.txt"}
+    assert names == expected, f"unexpected entries: {names}"
+    for line in zf.read("SHA256SUMS.txt").decode("utf-8").strip().splitlines():
+        digest, name = line.split("  ", 1)
+        assert hashlib.sha256(zf.read(name)).hexdigest() == digest, f"digest mismatch on {name}"
+    manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+    assert manifest["runtime"]["provider"] == "CPUExecutionProvider"
+    assert manifest["runtime"]["bpuQuantizationRequired"] is False
+    assert manifest["referenceLeadFrames"] == 6
+    assert len(manifest["stanceRad20"]) == 20
+    assert len(manifest["residualScale18"]) == 18
+    ref_json = json.loads(zf.read("reference.json").decode("utf-8"))
+    npz_bytes = zf.read("ref.npz")
+    with zipfile.ZipFile(io.BytesIO(npz_bytes), "r") as npz_zf:
+        assert set(npz_zf.namelist()) == {"joint_pos.npy", "joint_vel.npy", "fps.npy"}
+        pos_hdr, pos_body = read_npy(npz_zf.read("joint_pos.npy"))
+        frames = len(ref_json["joint_pos"])
+        assert pos_hdr == {"descr": "<f4", "fortran_order": False, "shape": (frames, 20)}
+        vals = struct.unpack(f"<{frames * 20}f", pos_body)
+        flat = [float(x) for row in ref_json["joint_pos"] for x in row]
+        assert max(abs(a - b) for a, b in zip(vals, flat)) < 1e-6
+        fps_hdr, fps_body = read_npy(npz_zf.read("fps.npy"))
+        assert fps_hdr == {"descr": "<i4", "fortran_order": False, "shape": (1,)}
+        assert struct.unpack("<i", fps_body)[0] == 50
+    try:
+        import numpy as np
+    except ImportError:
+        np = None
+    if np is not None:
+        npz = np.load(io.BytesIO(npz_bytes), allow_pickle=False)
+        np.testing.assert_allclose(npz["joint_pos"], np.asarray(ref_json["joint_pos"], dtype=np.float32), atol=1e-6)
+        np.testing.assert_allclose(npz["joint_vel"], np.asarray(ref_json["joint_vel"], dtype=np.float32), atol=1e-6)
+        assert int(npz["fps"][0]) == 50
+print("ZIP_AND_NPZ_OK")
+`,
+        zipPath,
+      ],
+      { encoding: 'utf8' },
+    );
+    expect(py.status, py.stderr).toBe(0);
+    expect(py.stdout).toContain('ZIP_AND_NPZ_OK');
+
+    // Cross-account isolation: another student's owner key has no retained policy.
+    const otherAccount = await buildOriginmanX5CpuBundle(run, 'student-2', 'student-2');
+    expect(otherAccount.ok).toBe(false);
+  });
+
+  it('serves GET /api/v1/duck/runs/:id/originman-cpu-bundle and recovers uploaded reference trajectories from Worker', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'originman-cpu-route-'));
+    tempDirs.push(root);
+    process.env.RDK_SIM2REAL_STORAGE_DIR = root;
+    process.env.RDK_SIM2REAL_DEPLOYMENT = 'local';
+    invalidateSim2RealStoreCacheForTest();
+
+    const prepared = await prepareOriginmanMotion({ presetId: 'example-arms-preset' });
+    const referenceBytes = Buffer.from(JSON.stringify(prepared.trajectory), 'utf8');
+    const referenceFileSha256 = createHash('sha256').update(referenceBytes).digest('hex');
+    const onnxBytes = Buffer.from('originman-uploaded-ref-onnx');
+    const policySha256 = createHash('sha256').update(onnxBytes).digest('hex');
+    await retainPolicyArtifact(policySha256, onnxBytes, undefined);
+
+    const worker = await createSim2RealComputeResource({
+      name: 'Classroom Worker 1',
+      runnerUrl: 'http://127.0.0.1:19199/train',
+    });
+
+    const run = await createSim2RealRun({
+      modelId: BUILTIN_MICRODUCK_MODEL.id,
+      backend: 'local',
+      status: 'completed',
+      mock: false,
+      taskId: 'originman-reference-track',
+      contractId: 'custom-policy-originman-reference-v2',
+      computeResourceId: worker.id,
+      externalRunId: 'worker-upload-ref-1',
+      summary: 'completed',
+      training: {
+        profile: 'smoke',
+        engine: 'originman-reference-ppo',
+        algorithm: 'ppo',
+        video: false,
+        originmanReferenceComposition: {
+          ...prepared.provenance,
+          source: 'upload',
+        },
+        originmanReferenceSummary: {
+          trainingSteps: 65536,
+          seed: 7,
+          frames: prepared.trajectory.joint_pos.length,
+          fps: prepared.trajectory.fps,
+          trajectorySha256: prepared.provenance.trajectorySha256,
+        },
+      },
+      artifact: {
+        artifactId: 'policy',
+        artifactRef: 'artifact://policy.onnx',
+        kind: 'compiled',
+        format: 'onnx',
+        sha256: policySha256,
+        deployable: false,
+      },
+      metrics: {
+        engine: 'originman-reference-ppo',
+        contractValid: true,
+        observationSize: 78,
+        actionSize: 18,
+        originmanReference: {
+          trajectorySha256: prepared.provenance.trajectorySha256,
+          referenceSha256: referenceFileSha256,
+          sceneSha256: MESH_SCENE,
+          referenceLeadFrames: 4,
+          qualityGatePassed: true,
+        },
+      },
+    });
+
+    const realFetch = globalThis.fetch;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(String(input));
+      if (url.hostname === '127.0.0.1' && url.port === '19199') {
+        if (url.pathname === '/runs/worker-upload-ref-1/reference') {
+          return new Response(referenceBytes, {
+            status: 200,
+            headers: {
+              'content-type': 'application/json',
+              'content-length': String(referenceBytes.length),
+              'x-artifact-sha256': referenceFileSha256,
+            },
+          });
+        }
+        return new Response(null, { status: 404 });
+      }
+      return realFetch(input, init);
+    });
+
+    const app = express();
+    app.use(createSim2RealRouter({}, { prefix: '/api/v1/duck' }));
+    const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
+      const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
+    });
+    try {
+      const port = (server.address() as AddressInfo).port;
+      const response = await realFetch(
+        `http://127.0.0.1:${port}/api/v1/duck/runs/${run.id}/originman-cpu-bundle`,
+      );
+      expect(response.status).toBe(200);
+      expect(response.headers.get('content-type')).toBe('application/zip');
+      expect(response.headers.get('x-policy-sha256')).toBe(policySha256);
+      expect(response.headers.get('x-trajectory-sha256')).toBe(
+        prepared.provenance.trajectorySha256,
+      );
+      const body = Buffer.from(await response.arrayBuffer());
+      expect(createHash('sha256').update(body).digest('hex')).toBe(
+        response.headers.get('x-bundle-sha256'),
+      );
+    } finally {
+      fetchSpy.mockRestore();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});

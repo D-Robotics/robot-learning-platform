@@ -6,7 +6,7 @@
     <title>本次运行 · RDK Robot Learning</title>
     <link rel="stylesheet" href="./tokens.css" />
     <link rel="stylesheet" href="./experiment.css" />
-    <script type="module" src="./run-detail-page.mjs?v=10"></script>
+    <script type="module" src="./run-detail-page.mjs?v=x5-cpu-bundle-1"></script>
   </head>
   <body>
     <a class="skip-link" href="#run-main">跳到运行内容</a>
@@ -44,6 +44,20 @@
           <p id="run-summary" class="empty-state">尚未取得运行记录。</p>
           <p id="run-hardware-readiness" hidden></p>
           <p><a id="run-policy-download" download hidden>下载本次 ONNX 策略</a></p>
+          <p><a id="run-cpu-bundle-download" download hidden>下载 X5 CPU 完整部署包（.zip）</a></p>
+          <section id="run-x5-cpu-panel" aria-labelledby="run-x5-cpu-heading" hidden>
+            <div class="section-heading">
+              <h3 id="run-x5-cpu-heading">RDK X5 CPU 零致动推理验收</h3>
+              <span>无需 BPU 量化</span>
+            </div>
+            <p>
+              <label for="run-x5-device">目标 X5 板卡</label>
+              <select id="run-x5-device"><option value="">尚未加载设备</option></select>
+              <button type="button" id="run-x5-refresh">刷新 X5 设备</button>
+              <button type="button" id="run-x5-rehearse" disabled>运行 50Hz CPU 零致动验收</button>
+            </p>
+            <p id="run-x5-status" role="status" aria-live="polite">点击「刷新 X5 设备」查看当前账号已接通的 RDK X5。</p>
+          </section>
           <p><a id="run-copy-config" hidden>用本轮参数准备下一轮</a></p>
           <details class="experiment-details" id="run-logs" hidden>
             <summary>本轮引擎日志</summary>

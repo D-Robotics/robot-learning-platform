@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Self-test for originman-act-onnx.py observation/residual parity and --dry-synthetic."""
+
+import hashlib
+import importlib.util
+import json
+import math
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+SPEC = importlib.util.spec_from_file_location("originman_act_onnx", HERE / "originman-act-onnx.py")
+runner = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(runner)
+
+
+class OriginmanActOnnxTests(unittest.TestCase):
+    def test_78d_observation_and_residual_step_match_training_contract(self):
+        up = np.array([0.0, 0.0, 1.0], dtype=np.float32)
+        gyro = np.ones(3, dtype=np.float32)
+        neutral = np.full(18, 0.1, dtype=np.float32)
+        q18 = np.full(18, 0.3, dtype=np.float32)
+        dq18 = np.full(18, 2.0, dtype=np.float32)
+        ref18 = np.full(18, 0.4, dtype=np.float32)
+        obs = runner.build_observation_78(up, gyro, q18, dq18, neutral, ref18, 0, 50, 0.0, 100.0)
+        self.assertEqual(obs.shape, (1, 78))
+        np.testing.assert_allclose(obs[0, 0:11], [0, 0, 1, 0.25, 0.25, 0.25, 0, 1, 0, 1, -1], atol=1e-6)
+        np.testing.assert_allclose(obs[0, 11:29], 0.4, atol=1e-6)
+        np.testing.assert_allclose(obs[0, 29:47], 0.2, atol=1e-6)
+        np.testing.assert_allclose(obs[0, 47:65], 0.8, atol=1e-6)
+        np.testing.assert_array_equal(obs[0, 65:73], [1, 0, 0, 0, 0, 0, 0, 0])
+        np.testing.assert_allclose(obs[0, 73:78], [0, 1, 0, 1, 0], atol=1e-6)
+
+        obs_end = runner.build_observation_78(up, gyro, q18, dq18, neutral, ref18, 49, 50, 0.98, 100.0)
+        self.assertEqual(float(obs_end[0, 77]), 1.0)
+
+        scale = np.full(18, 0.05, dtype=np.float32)
+        limits = np.tile(np.array([[-2.09, 2.09]], dtype=np.float32), (18, 1))
+        act1, tgt1 = runner.step_residual_target(
+            np.ones(18, dtype=np.float32), np.zeros(18, dtype=np.float32), neutral, ref18, scale, limits, 1.0
+        )
+        np.testing.assert_allclose(act1, 0.20, atol=1e-6)
+        np.testing.assert_allclose(tgt1, 0.1 + 0.4 + 0.05 * 0.20, atol=1e-6)
+
+    def test_dry_synthetic_cli_executes_50hz_onnx_cpu_loop_when_onnxruntime_is_installed(self):
+        try:
+            import onnx
+            from onnx import TensorProto, helper, numpy_helper
+            import onnxruntime  # noqa: F401
+        except ImportError:
+            return
+        with tempfile.TemporaryDirectory(prefix="act-onnx-test-") as tmp:
+            bundle = Path(tmp)
+            weights = numpy_helper.from_array(np.zeros((78, 18), dtype=np.float32), name="W")
+            obs_in = helper.make_tensor_value_info("observation", TensorProto.FLOAT, [1, 78])
+            act_out = helper.make_tensor_value_info("action", TensorProto.FLOAT, [1, 18])
+            graph = helper.make_graph([helper.make_node("MatMul", ["observation", "W"], ["action"])], "zero", [obs_in], [act_out], [weights])
+            model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)])
+            model.ir_version = 8
+            policy_bytes = model.SerializeToString()
+            (bundle / "policy.onnx").write_bytes(policy_bytes)
+
+            joint_pos = np.zeros((60, 20), dtype=np.float32)
+            joint_pos[:, 12] = 0.2 * np.sin(np.linspace(0, math.tau, 60, dtype=np.float32))
+            np.savez(bundle / "ref.npz", joint_pos=joint_pos, joint_vel=np.zeros_like(joint_pos), fps=np.array([50], dtype=np.int32))
+            (bundle / "joint_map.json").write_text(json.dumps({"servo_index": {}, "joints": {}}), encoding="utf-8")
+            manifest = {
+                "schemaVersion": 1,
+                "runId": "test-run",
+                "contractId": "custom-policy-originman-reference-v2",
+                "policySha256": hashlib.sha256(policy_bytes).hexdigest(),
+                "refNpzSha256": hashlib.sha256((bundle / "ref.npz").read_bytes()).hexdigest(),
+                "bpm": 100,
+                "referenceLeadFrames": 4,
+                "jointOrder": [f"j{i}" for i in range(20)],
+                "stanceRad20": [0.0] * 20,
+                "residualScale18": [0.05] * 18,
+                "jointLimitsRad18": [[-2.09, 2.09]] * 18,
+            }
+            (bundle / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(HERE / "originman-act-onnx.py"), "--bundle", str(bundle), "--dry-synthetic"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("DRY_SYNTHETIC_PASS", proc.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

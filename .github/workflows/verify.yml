@@ -108,6 +108,7 @@ jobs:
           python3 -m unittest discover -s engines/originman-dance-ppo -p 'test_*.py'
           python3 -m unittest discover -s engines/originman-reference-ppo -p 'test_*.py'
           python3 services/sim2real-web/board-originman-dance-cpu.test.py
+          python3 services/sim2real-web/originman-act-onnx.test.py
           npm run verify:ci:engines
 
   agents:
