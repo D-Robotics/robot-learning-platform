@@ -31,7 +31,7 @@
     "scripts/experiment-context.mjs": "59bd3dc740d3229c6c8a1567f3275bc8bfa1a9af8b40a616a7fc1027bd25ce87",
     "scripts/short-training.mjs": "9c93eab6d2876c1435498895a5be4cb0e02cbc8fccbbf3e204051e42b5fed85e",
     "scripts/plugin-auth.mjs": "ec32bf9691b67df5d168732157a10e653ae1a91ba0da9f1405987b5227861f34",
-    "scripts/authenticated-core.mjs": "91e2b57e863ac8bb4276d943475d9168a215de5bb8e6b7841f92a2595144d71f",
+    "scripts/authenticated-core.mjs": "f5c055e0987fd085bc28e62cc9d1cc2826eea3436296c179eec98da64c01f28b",
     "scripts/plugin-errors.mjs": "487bf5527a628a0aa08b28a5317567d77491855d46ae816d23eba6b8e86c2f0d",
     "scripts/course-setup.mjs": "5b3606ed3d38c930213260a0103a3fd76db680af435fb96f735f3bee32014fb9",
     "scripts/submission-journal.mjs": "3a860e2075ced99dca2cf95a2bd7bcab17248b14ddf264b942cb8342fcbc044f",
