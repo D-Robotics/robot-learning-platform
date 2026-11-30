@@ -1,8 +1,10 @@
-# RDK Robot Learning 插件（Qoder / Studio） 0.7.25
+# RDK Robot Learning 插件（Qoder / Studio） 0.7.26
 
 **安装先运行对应的 setup。** 根目录的 `.mcp.json` 在安装前是待配置入口，安装后导入该文件。通用 MCP/DSH 宿主可复制它的命令、参数和平台地址。`mcp/source-checkout.example.json` 是平台源码开发者使用的示例。旧版 0.6.33 的传输诊断有限，遇到 `fetch failed` 请升级并调用 `rdk_platform_status` 核对平台地址、健康和登录状态。
 
 自建算力请看 [Worker 接入协议](references/runner-contract.md)，包括 `GET /healthz` 和 `POST /train`。
+
+0.7.26 修复升级体验并补齐版本更新提醒与工作台闭环对称：1）修复 Studio 安装器升级时 `mergeStudioConnection` 沿用旧权限表导致新增只读工具（如 `rdk_originman_cpu_bundle_export`）未被自动合并进 `mcp.json` 的缺陷（保留用户自定义单工具覆盖及自定义 `default` 策略）；2）`rdk_platform_status` 结合平台 `/healthz.latestPluginVersion` 无额外开销检测新版本并提示通用包下载地址；3）Qoder 安装器 `setup.mjs --host qoder` 自动检测本机旧版 Qoder 插件并提示上传后重启释放旧 MCP 进程；4）同步上线平台 `#deploy` OriginMan 空板名修复、`#records` 舞蹈名/GPU 来源/ONNX 归属 Run 清晰展示与 Run 详情直下 X5 CPU 部署包能力。
 
 0.7.25 整合全部窗口改进并提纯 MCP 上下文与 X5 真机自检流程：1）瘦身 `initialize.instructions`（将已隐藏的 `legacy`/`advanced`/`board-extra` 工具指令按工具集动态挂载，清除默认模式下的悬空工具引用，节省约 2.5–3k token/轮），移除 17 个部署/板卡工具上重复且过时的「OriginMan本课仅仿真」前缀与 `rdk_training_status` 冲突提示；2）对齐加固后的 `act_onnx.py`：`--selftest` 纯只读免 `--confirm YES`，2 秒 JSON 统一汇报 `originman.service` 串口占用、电池电压（`≥12.75V`）、IMU 直立倾角和 18 路舵机抖动；第二阶段 `--speed 0.5 --alpha 0.25 --confirm YES` 默认按总帧数自动跑满整支舞（不再 15 秒截断）；3）同步平台侧 `upload` 自定义轨迹持久化离线导出与 PR #90 节拍舞 X5 闭环回放文档说明。
 

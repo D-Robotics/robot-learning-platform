@@ -54,6 +54,33 @@ export function mergeStudioConnection(
   const disabled = Array.isArray(current.disabled)
     ? [...new Set(current.disabled.map((item) => (item === selected ? name : item)))]
     : null;
+  const hasCustomDefault =
+    previous.permissions &&
+    typeof previous.permissions === 'object' &&
+    !Array.isArray(previous.permissions) &&
+    Object.hasOwn(previous.permissions, 'default');
+  const mergedPermissions = hasCustomDefault
+    ? previous.permissions
+    : previous.permissions || connection.permissions
+      ? {
+          ...(connection.permissions && typeof connection.permissions === 'object'
+            ? connection.permissions
+            : {}),
+          ...(previous.permissions && typeof previous.permissions === 'object'
+            ? previous.permissions
+            : {}),
+          ...((connection.permissions?.tools || previous.permissions?.tools) && {
+            tools: {
+              ...(connection.permissions?.tools && typeof connection.permissions.tools === 'object'
+                ? connection.permissions.tools
+                : {}),
+              ...(previous.permissions?.tools && typeof previous.permissions.tools === 'object'
+                ? previous.permissions.tools
+                : {}),
+            },
+          }),
+        }
+      : undefined;
   return {
     name,
     configuration: {
@@ -64,7 +91,7 @@ export function mergeStudioConnection(
         [name]: {
           ...connection,
           env,
-          ...(previous.permissions && { permissions: previous.permissions }),
+          ...(mergedPermissions && { permissions: mergedPermissions }),
           // Studio discards managed MCP entries and resolves them from its
           // plugin registry. Setup writes an independent user connection.
         },

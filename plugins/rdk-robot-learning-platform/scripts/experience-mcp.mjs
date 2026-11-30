@@ -2879,6 +2879,32 @@ export function experienceProxy(
         signal?.throwIfAborted();
       }
     }
+    const PLUGIN_UNIVERSAL_DOWNLOAD_URL =
+      'https://rdkstudio.d-robotics.cc/ducklab-mcp/plugins/rdk-robot-learning-platform-studio-universal-latest.zip';
+    function compareSemver(left, right) {
+      const parse = (value) => {
+        const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(value ?? '').trim());
+        return match ? match.slice(1).map(Number) : null;
+      };
+      const a = parse(left);
+      const b = parse(right);
+      if (!a || !b) return null;
+      for (let i = 0; i < 3; i++) {
+        if (a[i] !== b[i]) return a[i] - b[i];
+      }
+      return 0;
+    }
+    function pluginUpdateCheck(currentVersion, latestVersion) {
+      const diff = compareSemver(currentVersion, latestVersion);
+      if (diff === null) return null;
+      const updateAvailable = diff < 0;
+      return {
+        currentVersion,
+        latestVersion: String(latestVersion).trim(),
+        updateAvailable,
+        ...(updateAvailable ? { downloadUrl: PLUGIN_UNIVERSAL_DOWNLOAD_URL } : {}),
+      };
+    }
     if (
       method === 'tools/call' &&
       params.name === 'rdk_platform_status' &&
@@ -2887,6 +2913,8 @@ export function experienceProxy(
       const status = response.structuredContent ?? readToolResult(response);
       const workbench = baseUrl ? new URL(baseUrl.replace(/\/+$/, '') + '/') : null;
       if (workbench) workbench.hash = 'overview';
+      const runtimeVersion = pluginRuntimeIdentity().version;
+      const pluginUpdate = pluginUpdateCheck(runtimeVersion, status.health?.latestPluginVersion);
       const connection =
         status.canAccessWorkspace === true
           ? '学习平台已连接，可以读取当前工作区。'
@@ -2898,11 +2926,18 @@ export function experienceProxy(
       const studentReply = [
         connection,
         '你可以按机型和任务进入仿真与录制，配置强化学习或模仿学习，查看本轮评测、回放和策略文件。接入真机后，可以先做部署预检。',
+        pluginUpdate?.updateAvailable
+          ? `提示：发现新版插件 ${pluginUpdate.latestVersion}（当前 ${pluginUpdate.currentVersion}），可下载通用包更新：${pluginUpdate.downloadUrl}`
+          : '',
         workbench ? `[打开机器人学习工作台](${workbench.href})` : '',
       ]
         .filter(Boolean)
         .join('\n');
-      const value = { ...status, studentReply };
+      const value = {
+        ...status,
+        ...(pluginUpdate ? { pluginUpdate } : {}),
+        studentReply,
+      };
       return {
         ...response,
         structuredContent: value,

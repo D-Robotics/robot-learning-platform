@@ -124,6 +124,7 @@ try {
       'originman-motion',
       'submission-journal',
     ].map((name) => 'plugins/rdk-robot-learning-platform/scripts/' + name + '.mjs'),
+    'plugins/rdk-robot-learning-platform/plugin.json',
     'plugins/rdk-robot-learning-platform/references/originman-dance-manifest.json',
     'plugins/rdk-robot-learning-platform/references/originman-reference-manifest.json',
     'plugins/rdk-robot-learning-platform/references/originman-reference-legacy-manifest.json',

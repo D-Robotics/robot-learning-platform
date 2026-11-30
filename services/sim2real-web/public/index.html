@@ -1802,8 +1802,12 @@
             hidden
             aria-labelledby="flow-context-title"
           >
-            <div class="studio-subview-back">
+            <div class="studio-view-subbar studio-subview-back">
               <button class="button button-ghost button-small" type="button" data-view-target="train">← 返回训练与策略</button>
+              <div class="training-plans-actions">
+                <button class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="records">证据与记录 ↗</button>
+                <button class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="station">设备控制台 ↗</button>
+              </div>
             </div>
             <div class="view-tip-bar" data-view-tip="resources" role="note">
               <span class="view-tip-badge" aria-hidden="true">指南</span>
@@ -1899,8 +1903,12 @@
             hidden
             aria-labelledby="flow-context-title"
           >
-            <div class="studio-subview-back">
+            <div class="studio-view-subbar studio-subview-back">
               <button class="button button-ghost button-small" type="button" data-view-target="evaluate">← 返回评测</button>
+              <div class="training-plans-actions">
+                <button class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="resources">执行资源 ↗</button>
+                <button class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="station">设备控制台 ↗</button>
+              </div>
             </div>
             <div class="records-layout records-single">
               <article class="panel history-panel">
@@ -1987,7 +1995,11 @@
                 <button id="station-tab-policy" aria-controls="station-policy-panel" class="submodule-tab" type="button" role="tab" aria-selected="false" data-station-module-tab="policy">策略运行时<small>制品加载与策略状态</small></button>
                 <button id="station-tab-diagnostics" aria-controls="station-module-diagnostics-command" class="submodule-tab" type="button" role="tab" aria-selected="false" data-station-module-tab="diagnostics">诊断命令<small>TROS 与系统检查</small></button>
               </div>
-              <button class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="deploy">预检与发布 ↗</button>
+              <div class="training-plans-actions">
+                <button class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="records">证据与记录 ↗</button>
+                <button class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="resources">执行资源 ↗</button>
+                <button class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="deploy">预检与发布 ↗</button>
+              </div>
             </div>
             <div class="view-tip-bar" data-view-tip="station" role="note">
               <span class="view-tip-badge" aria-hidden="true">指南</span>
@@ -2763,7 +2775,7 @@
     <script defer src="./run-inspector-core.js?v=2"></script>
     <script defer src="./run-inspector.js?v=5"></script>
     <script defer src="./training-plans.js?v=9"></script>
-    <script defer src="./app.js?v=ux-overhaul-13"></script>
+    <script defer src="./app.js?v=ux-overhaul-14"></script>
     <script defer src="./visualization-enhancements.js?v=viz-1"></script>
     <script defer src="./capability-workbench.js?v=1"></script>
     <script defer src="./agent-chat.js?v=agent-22"></script>

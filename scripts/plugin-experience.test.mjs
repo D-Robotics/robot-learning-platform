@@ -2470,3 +2470,39 @@ test('0.7.25 purifies initialize.instructions against hidden toolsets and drops 
   assert.doesNotMatch(boardHealth.description, /OriginMan本课仅仿真/);
   assert.doesNotMatch(preflight.description, /OriginMan本课仅仿真/);
 });
+
+test('0.7.26 rdk_platform_status reports pluginUpdate availability from health.latestPluginVersion', async () => {
+  const { experienceProxy } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
+  const makeProxy = (latestPluginVersion) =>
+    experienceProxy(
+      {
+        request: async (_method, params) =>
+          params?.name === 'rdk_platform_status'
+            ? {
+                structuredContent: {
+                  canAccessWorkspace: true,
+                  health: { ready: true, latestPluginVersion },
+                },
+              }
+            : {},
+      },
+      { env: { RDK_SIM2REAL_MCP_BASE_URL: 'https://rdkstudio.d-robotics.cc/robotics-learning' } },
+    );
+
+  const newer = await makeProxy('9.9.9')('tools/call', {
+    name: 'rdk_platform_status',
+    arguments: {},
+  });
+  assert.equal(newer.structuredContent.pluginUpdate.updateAvailable, true);
+  assert.equal(newer.structuredContent.pluginUpdate.latestVersion, '9.9.9');
+  assert.match(newer.structuredContent.pluginUpdate.downloadUrl, /studio-universal-latest\.zip$/);
+  assert.match(newer.structuredContent.studentReply, /发现新版插件 9\.9\.9/);
+
+  const current = await makeProxy('0.7.26')('tools/call', {
+    name: 'rdk_platform_status',
+    arguments: {},
+  });
+  assert.equal(current.structuredContent.pluginUpdate.updateAvailable, false);
+  assert.doesNotMatch(current.structuredContent.studentReply, /发现新版插件/);
+});

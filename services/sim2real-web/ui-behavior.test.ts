@@ -219,6 +219,8 @@ async function boot(
     workspaceContext?: Record<string, unknown>;
     /** Override the document URL so hash deep links (#train/configure) can be tested. */
     url?: string;
+    /** Optional fields merged onto the mock /overview payload. */
+    overviewOverrides?: Record<string, unknown>;
   } = {},
 ) {
   const dom = new JSDOM(html, {
@@ -331,12 +333,15 @@ async function boot(
         );
       }
       if (url.includes('/overview')) {
-        payload = overview(options.runs, {
-          artifacts: options.artifacts,
-          evaluations: options.evaluations,
-          deployments: options.overviewDeployments,
-          localWorker: options.localWorker,
-        });
+        payload = {
+          ...overview(options.runs, {
+            artifacts: options.artifacts,
+            evaluations: options.evaluations,
+            deployments: options.overviewDeployments,
+            localWorker: options.localWorker,
+          }),
+          ...(options.overviewOverrides || {}),
+        };
         if (options.devices) (payload as { devices: unknown[] }).devices = options.devices;
       } else if (url.includes('/board-station/health') && options.stationHealth !== undefined) {
         const health =
@@ -2601,6 +2606,123 @@ describe('guest mode auth-gated polling and SSE lifecycle', () => {
     await heartbeat();
     expect(eventSources[0].closed).toBe(true);
     expect(heartbeatTimerCount()).toBe(0);
+    expect(errors).toEqual([]);
+  });
+});
+
+describe('records clarity and OriginMan X5 CPU bundle modal affordance', () => {
+  it('renders OriginMan dance names, GPU compute badges, ONNX parent run IDs, and X5 CPU bundle download', async () => {
+    const sha = 'a'.repeat(64);
+    const trajSha = 'b'.repeat(64);
+    const { window, errors } = await boot({
+      url: 'http://127.0.0.1:3000/sim2real/?robot=originman',
+      overviewOverrides: {
+        selectedProductId: 'originman',
+        productProfiles: [
+          {
+            id: 'originman',
+            displayName: 'OriginMan',
+            contractMode: 'manifest-defined',
+            contractIdPrefix: 'custom-policy-originman-',
+            targetPlatforms: [],
+            accessories: ['imu'],
+          },
+        ],
+        models: [
+          {
+            id: '11cfb2bf-d284-4e6c-a367-5eaa7a4051ab',
+            builtin: false,
+            updatedAt: '2026-11-30T08:00:00Z',
+            manifest: {
+              displayName: 'OriginMan 参考跟跳策略',
+              robot: { id: 'originman', variant: 'reference-v2' },
+              contract: { id: 'custom-policy-originman-reference-v2' },
+              artifacts: [],
+            },
+          },
+        ],
+        computeResources: [
+          {
+            id: 'gpu-0',
+            name: '课堂共享 GPU 0',
+            source: 'server-runner',
+            status: 'online',
+            cuda: true,
+            gpuName: 'NVIDIA GeForce RTX 5090',
+          },
+        ],
+        runs: [
+          {
+            id: 'e1d0d86b-7606-4e6c-b240-7dcb89184844',
+            modelId: '11cfb2bf-d284-4e6c-a367-5eaa7a4051ab',
+            productId: 'originman',
+            contractId: 'custom-policy-originman-reference-v2',
+            taskId: 'originman-reference-track',
+            computeResourceId: 'gpu-0',
+            backend: 'local',
+            externalRunId: 'ext-1',
+            mock: false,
+            status: 'completed',
+            createdAt: '2026-11-30T08:40:00Z',
+            finishedAt: '2026-11-30T08:44:00Z',
+            summary: '参考跟跳已完成。',
+            training: {
+              engine: 'originman-reference-ppo',
+              originmanReferenceComposition: {
+                displayName: '恢复验收·预置·kit-v11-preset24',
+                source: 'preset:kit-v11-preset24',
+              },
+              originmanReferenceSummary: {
+                frames: 918,
+                trajectorySha256: trajSha,
+              },
+            },
+            metrics: {
+              physicsBackend: 'cpu-mujoco',
+              originmanReference: {
+                trajectorySha256: trajSha,
+              },
+            },
+            artifact: {
+              format: 'onnx',
+              sha256: sha,
+              sizeBytes: 179106,
+              artifactRef: 'artifact://originman/policy.onnx',
+            },
+          },
+        ],
+      },
+    });
+
+    window.document.querySelector<HTMLButtonElement>('[data-workspace-view="records"]')?.click();
+    const recentTitle = window.document.querySelector('#records-recent-title')?.textContent || '';
+    const recentMeta = window.document.querySelector('#records-recent-meta')?.textContent || '';
+    expect(recentTitle).toBe('恢复验收·预置·kit-v11-preset24');
+    expect(recentMeta).toContain('OriginMan 参考跟跳策略');
+    expect(recentMeta).toContain('课堂共享 GPU 0');
+    expect(recentMeta).toContain('Run e1d0d86b');
+    expect(recentMeta).not.toContain('11cfb2bf-d284-4e6c-a367-5eaa7a4051ab');
+
+    const rows = [
+      ...window.document.querySelectorAll<HTMLButtonElement>('#history-list .history-row'),
+    ];
+    const runRow = rows.find((row) => row.dataset.recordType === 'run');
+    const artifactRow = rows.find((row) => row.dataset.recordType === 'artifact');
+    expect(runRow?.textContent).toContain('训练运行 · GPU');
+    expect(runRow?.textContent).toContain('恢复验收·预置·kit-v11-preset24');
+    expect(runRow?.textContent).toContain('课堂共享 GPU 0');
+    expect(runRow?.textContent).toContain('918 帧');
+    expect(runRow?.textContent).toContain('物理 · MuJoCo');
+    expect(runRow?.textContent).not.toContain('cpu-mujoco');
+    expect(artifactRow?.textContent).toContain('训练产物 · ONNX');
+    expect(artifactRow?.textContent).toContain('恢复验收·预置·kit-v11-preset24');
+    expect(artifactRow?.textContent).toContain('Run e1d0d86b');
+
+    runRow?.click();
+    const detail = window.document.querySelector('#run-detail-dialog');
+    expect(detail?.textContent).toContain('下载 X5 CPU 部署包 (.zip)');
+    expect(detail?.textContent).toContain('完整回放与评测页 ↗');
+    expect(detail?.textContent).toContain('课堂共享 GPU 0 · NVIDIA GeForce RTX 5090');
     expect(errors).toEqual([]);
   });
 });
