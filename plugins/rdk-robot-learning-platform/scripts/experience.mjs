@@ -248,7 +248,11 @@ export function connectMcp({
   timeoutMs = 120000,
   env = process.env,
 } = {}) {
-  const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'inherit'], env });
+  const child = spawn(command, args, {
+    stdio: ['pipe', 'pipe', 'inherit'],
+    env,
+    windowsHide: true,
+  });
   let sequence = 0;
   const pending = new Map();
   const rejectAll = (error) => {

@@ -6,7 +6,12 @@ import { createHash, randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { PluginRequestError, classifyPluginFailure, loginRequired } from './plugin-errors.mjs';
-const root = fileURLToPath(new URL('../', import.meta.url));
+export function normalizePluginRoot(value, platform = process.platform) {
+  return platform === 'win32'
+    ? value.replace(/^([a-z]):\\/, (_, drive) => drive.toUpperCase() + ':\\')
+    : value;
+}
+const root = normalizePluginRoot(fileURLToPath(new URL('../', import.meta.url)));
 const AUTH_SCHEMA = { type: 'object', properties: {}, additionalProperties: false };
 export const AUTH_TOOLS = [
   {
@@ -166,9 +171,25 @@ export function createPluginAuth({
     const temp = file + '.' + randomBytes(8).toString('hex') + '.tmp';
     try {
       fs.writeFileSync(temp, JSON.stringify(payload), { mode: 0o600, flag: 'wx' });
-      fs.renameSync(temp, file);
+      await replaceFile(temp, file);
     } finally {
       fs.rmSync(temp, { force: true });
+    }
+  }
+  async function replaceFile(temp, file) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        fs.renameSync(temp, file);
+        return;
+      } catch (error) {
+        if (
+          process.platform !== 'win32' ||
+          attempt >= 4 ||
+          !['EPERM', 'EACCES', 'EBUSY'].includes(error?.code)
+        )
+          throw error;
+        await new Promise((resolve) => setTimeout(resolve, 20 * (attempt + 1)));
+      }
     }
   }
   async function save(value, expectedRevision = revision) {
@@ -218,7 +239,7 @@ export function createPluginAuth({
   async function discardPending(flow = pending) {
     pending = null;
     const stored = await readPrivate(pendingFilename);
-    if (stored && (!flow || stored.id === flow.id)) fs.unlinkSync(pendingFilename);
+    if (stored && (!flow || stored.id === flow.id)) unlink(pendingFilename);
   }
   async function request(route, { body, headers = {}, studioOrigin = false } = {}) {
     let response;

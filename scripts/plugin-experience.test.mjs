@@ -436,7 +436,7 @@ test('recovery never writes, erases records or starts training; backend rejectio
 });
 test('real stdio roundtrip, timeout cancellation and owned child shutdown', async () => {
   const source = `const readline=require('node:readline'); readline.createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line); if(m.method==='hang'||!('id' in m))return; console.log(JSON.stringify({jsonrpc:'2.0',id:m.id,result:{tools:[]}}));});`;
-  const client = connectMcp({ args: ['-e', source], timeoutMs: 200 });
+  const client = connectMcp({ args: ['-e', source], timeoutMs: 600 });
   try {
     assert.deepEqual(await client.request('tools/list'), { tools: [] });
     await assert.rejects(client.request('hang'), /timed out/);

@@ -90,5 +90,5 @@ jobs:
       - name: Exercise Windows browser authorization and its protected cache
         if: matrix.target == 'win32-x64'
         run: >-
-          node --test --test-name-pattern "real current-user DPAPI|pending browser authorization survives actual Node process exit"
+          node --test --test-name-pattern "real current-user DPAPI|pending browser authorization survives actual Node process exit|automatically claims an approved browser authorization"
           scripts/plugin-windows.test.mjs scripts/plugin-auth.test.mjs

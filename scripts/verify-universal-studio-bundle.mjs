@@ -176,6 +176,9 @@ try {
   assert.equal(fs.realpathSync(entry.command), fs.realpathSync(runtime));
   assert.deepEqual(entry.args, [path.join(imported, 'scripts', 'experience-mcp.mjs')]);
   assert.equal(entry.permissions.tools.rdk_workshop, 'readonly');
+  assert.equal(entry.permissions.tools.rdk_compute_resources_list, 'readonly');
+  assert.equal(entry.permissions.tools.rdk_compute_resource_register, undefined);
+  assert.equal(entry.requestTimeoutMs, 150_000);
   const declarations = readJson(path.join(imported, '.mcp.json')).mcpServers;
   assert.equal(declarations[pluginName].command, './mcp/runtime/' + binary);
   assert.deepEqual(declarations[pluginName].args, ['./scripts/experience-mcp.mjs']);
@@ -198,6 +201,8 @@ try {
     const { tools } = await client.request('tools/list');
     assert.ok(tools.some(({ name }) => name === 'rdk_workshop'));
     assert.ok(tools.some(({ name }) => name === 'rdk_auth_login'));
+    assert.ok(tools.some(({ name }) => name === 'rdk_auth_status'));
+    assert.ok(tools.some(({ name }) => name === 'rdk_compute_resource_register'));
     const status = readToolResult(
       await client.request('tools/call', { name: 'rdk_plugin_status', arguments: {} }),
     );
