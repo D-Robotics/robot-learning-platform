@@ -1536,3 +1536,37 @@ test('unauthenticated visitors can browse and preview preset dances while traini
   assert.equal(get('motion-result').hidden, false);
   assert.equal(get('submit').disabled, true);
 });
+
+test('anotherWorkshopWorker spreads equal-capacity classroom GPUs while keeping higher free capacity first', async () => {
+  const { anotherWorkshopWorker } = await import('./public/originman-worker-capacity.mjs');
+  const now = Date.parse('2026-11-30T08:00:00Z');
+  const pool = Array.from({ length: 8 }, (_, index) => ({
+    id: `gpu-${index}`,
+    name: `课堂共享 GPU ${index}`,
+    source: 'server-runner',
+    classroomShared: true,
+    cuda: true,
+    status: 'online',
+    mock: false,
+    engines: ['originman-reference-ppo'],
+    lastCheckedAt: new Date(now).toISOString(),
+    activeJobs: 0,
+    maxConcurrentJobs: 2,
+    queuedJobs: 0,
+  }));
+  // Default call (no spreadSeed) stays deterministic on the first sorted GPU.
+  assert.equal(anotherWorkshopWorker(pool, '', now)?.id, 'gpu-0');
+  // Classroom spread distributes 8 seeds across all 8 idle GPUs instead of piling onto GPU 0.
+  const picked = new Set(
+    Array.from(
+      { length: 8 },
+      (_, seed) => anotherWorkshopWorker(pool, '', now, { spreadSeed: seed })?.id,
+    ),
+  );
+  assert.equal(picked.size, 8);
+  // Once GPU 0..6 carry 1/2 active jobs, GPU 7 (0/2 = 2 free slots) wins regardless of seed.
+  const uneven = pool.map((entry, index) => (index < 7 ? { ...entry, activeJobs: 1 } : entry));
+  for (let seed = 0; seed < 8; seed++) {
+    assert.equal(anotherWorkshopWorker(uneven, '', now, { spreadSeed: seed })?.id, 'gpu-7');
+  }
+});

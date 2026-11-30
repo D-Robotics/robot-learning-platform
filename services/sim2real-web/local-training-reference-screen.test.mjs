@@ -169,6 +169,8 @@ try {
   const fresh = await screen();
   const cached = await screen({ cached: true });
   assert.deepEqual(cached, { ...fresh, cached: true });
+  // Multiple concurrent cached submit-time re-checks fit inside the reader cap without 409.
+  await Promise.all(Array.from({ length: 4 }, () => screen({ cached: true })));
   assert.equal(await count(), 1);
 
   for (const change of [
