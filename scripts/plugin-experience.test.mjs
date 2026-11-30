@@ -2499,7 +2499,7 @@ test('0.7.26 rdk_platform_status reports pluginUpdate availability from health.l
   assert.match(newer.structuredContent.pluginUpdate.downloadUrl, /studio-universal-latest\.zip$/);
   assert.match(newer.structuredContent.studentReply, /发现新版插件 9\.9\.9/);
 
-  const current = await makeProxy('0.7.26')('tools/call', {
+  const current = await makeProxy('0.7.27')('tools/call', {
     name: 'rdk_platform_status',
     arguments: {},
   });

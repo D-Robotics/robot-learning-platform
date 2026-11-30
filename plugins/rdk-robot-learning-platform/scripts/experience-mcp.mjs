@@ -2914,7 +2914,29 @@ export function experienceProxy(
       const workbench = baseUrl ? new URL(baseUrl.replace(/\/+$/, '') + '/') : null;
       if (workbench) workbench.hash = 'overview';
       const runtimeVersion = pluginRuntimeIdentity().version;
-      const pluginUpdate = pluginUpdateCheck(runtimeVersion, status.health?.latestPluginVersion);
+      let latestPluginVersion = status.health?.latestPluginVersion;
+      if (
+        !latestPluginVersion &&
+        baseUrl &&
+        status.health?.ready === true &&
+        typeof fetch === 'function'
+      ) {
+        try {
+          const probe = await fetch(baseUrl.replace(/\/+$/, '') + '/healthz', {
+            headers: { accept: 'application/json' },
+            signal: AbortSignal.timeout(2_500),
+          });
+          if (probe.ok) {
+            const body = await probe.json();
+            if (typeof body?.latestPluginVersion === 'string') {
+              latestPluginVersion = body.latestPluginVersion;
+            }
+          }
+        } catch {
+          /* best-effort version check; never degrade platform status */
+        }
+      }
+      const pluginUpdate = pluginUpdateCheck(runtimeVersion, latestPluginVersion);
       const connection =
         status.canAccessWorkspace === true
           ? '学习平台已连接，可以读取当前工作区。'
@@ -2935,6 +2957,9 @@ export function experienceProxy(
         .join('\n');
       const value = {
         ...status,
+        ...(latestPluginVersion && status.health && !status.health.latestPluginVersion
+          ? { health: { ...status.health, latestPluginVersion } }
+          : {}),
         ...(pluginUpdate ? { pluginUpdate } : {}),
         studentReply,
       };

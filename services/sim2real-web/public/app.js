@@ -4341,6 +4341,14 @@ function preflightArtifactReason(compatibility) {
   if (!compatibility.reason || !/[\u3400-\u9fff]/.test(compatibility.reason)) {
     return '当前制品的运行时或目标板型信息不满足部署条件。请核对制品登记和目标板型。';
   }
+  const emptyTargetMatch = /^(.+?)\s*当前只登记面向\s+的板端目标。?$/.exec(compatibility.reason.trim());
+  if (emptyTargetMatch) {
+    const product = emptyTargetMatch[1].trim();
+    const target = compatibility.platformId ? `（${compatibility.platformId}）` : '';
+    return product === 'OriginMan'
+      ? `${product} 暂未开启平台托管的自动上板目标${target}；参考跟跳策略请从 Run 详情导出 RDK X5 CPU 离线部署包并在板端先执行只读自检。`
+      : `${product} 暂未登记平台托管的板端目标${target}。`;
+  }
   return compatibility.reason;
 }
 

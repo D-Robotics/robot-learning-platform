@@ -1,8 +1,10 @@
-# RDK Robot Learning 插件（Qoder / Studio） 0.7.26
+# RDK Robot Learning 插件（Qoder / Studio） 0.7.27
 
 **安装先运行对应的 setup。** 根目录的 `.mcp.json` 在安装前是待配置入口，安装后导入该文件。通用 MCP/DSH 宿主可复制它的命令、参数和平台地址。`mcp/source-checkout.example.json` 是平台源码开发者使用的示例。旧版 0.6.33 的传输诊断有限，遇到 `fetch failed` 请升级并调用 `rdk_platform_status` 核对平台地址、健康和登录状态。
 
 自建算力请看 [Worker 接入协议](references/runner-contract.md)，包括 `GET /healthz` 和 `POST /train`。
+
+0.7.27 补齐线上版本检查透传与历史部署计划文案规范化：1）`rdk_platform_status` 在保留核心未透传 `latestPluginVersion` 时自动回退探测 `/healthz`（2.5s 非阻塞）并同步更新 `duck-lab-mcp` 源码，使线上 `pluginUpdate` 实时生效；2）Web 工作台 `#deploy` 兼容历史持久化计划中的空板名记录，统一展示 RDK X5 CPU 离线部署包与只读自检指引。
 
 0.7.26 修复升级体验并补齐版本更新提醒与工作台闭环对称：1）修复 Studio 安装器升级时 `mergeStudioConnection` 沿用旧权限表导致新增只读工具（如 `rdk_originman_cpu_bundle_export`）未被自动合并进 `mcp.json` 的缺陷（保留用户自定义单工具覆盖及自定义 `default` 策略）；2）`rdk_platform_status` 结合平台 `/healthz.latestPluginVersion` 无额外开销检测新版本并提示通用包下载地址；3）Qoder 安装器 `setup.mjs --host qoder` 自动检测本机旧版 Qoder 插件并提示上传后重启释放旧 MCP 进程；4）同步上线平台 `#deploy` OriginMan 空板名修复、`#records` 舞蹈名/GPU 来源/ONNX 归属 Run 清晰展示与 Run 详情直下 X5 CPU 部署包能力。
 
