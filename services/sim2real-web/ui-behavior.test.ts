@@ -2317,6 +2317,68 @@ describe('replay cancellation and provenance', () => {
     expect(errors).toEqual([]);
   });
 
+  it('opens the dance replay video from the progress card instead of an empty telemetry player', async () => {
+    const danceRun = {
+      id: 'dance-run-1',
+      modelId: 'model-1',
+      taskId: 'originman-dance',
+      backend: 'local',
+      status: 'completed',
+      mock: false,
+      createdAt: '2026-11-30T03:51:52.000Z',
+      summary: '交替摆臂',
+      training: { engine: 'originman-dance-ppo', algorithm: 'ppo' },
+      metrics: { originmanDance: { video: { sha256: 'a'.repeat(64) } } },
+    };
+    const { window, errors } = await boot({ runs: [danceRun] });
+    const originalFetch = window.fetch;
+    const hits: string[] = [];
+    window.fetch = (input, options) => {
+      const url = String(input);
+      if (url.endsWith('/runs/dance-run-1')) {
+        hits.push('detail');
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              ok: true,
+              run: {
+                ...danceRun,
+                links: { danceVideo: { url: './api/v1/duck/runs/dance-run-1/dance-video' } },
+              },
+            }),
+            { headers: { 'content-type': 'application/json' } },
+          ),
+        );
+      }
+      if (url.endsWith('/replay')) {
+        hits.push('replay');
+        return Promise.resolve(
+          new Response(JSON.stringify({ ok: true, frames: [] }), {
+            headers: { 'content-type': 'application/json' },
+          }),
+        );
+      }
+      return originalFetch(input, options);
+    };
+    window.document
+      .querySelector<HTMLButtonElement>('.sidebar [data-view-target="train"]')
+      ?.click();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    const replay = window.document.querySelector<HTMLButtonElement>('#run-progress-replay');
+    expect(replay?.hidden).toBe(false);
+    replay?.click();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    const dialog = window.document.querySelector<HTMLDialogElement>('#run-detail-dialog');
+    expect(dialog?.hasAttribute('open')).toBe(true);
+    const video = dialog?.querySelector('video');
+    expect(video?.getAttribute('src')).toContain('/runs/dance-run-1/dance-video');
+    expect(video?.getAttribute('aria-label')).toBe('本次仿真回放');
+    // The empty telemetry player is never consulted for a dance run.
+    expect(hits).toEqual(['detail']);
+    expect(window.document.body.dataset.activeView).toBe('train');
+    expect(errors).toEqual([]);
+  });
+
   it('keeps the Inspector elapsed clock between irregular samples while synchronizing legacy frames', async () => {
     const frames = [
       { t: 4, reward: 1 },

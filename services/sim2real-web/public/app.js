@@ -6990,6 +6990,17 @@ function toggleReplay() {
 }
 
 function openRunReplay(runId) {
+  const run = runsForCurrentModel().find((item) => item.id === runId);
+  // Dance runs ship a rendered replay video instead of raw telemetry frames: open
+  // the run detail and start that video rather than an empty telemetry player.
+  if (run?.metrics?.originmanDance?.video) {
+    openRecordDetails({ ...run, recordType: 'run' });
+    const load = Array.from($('run-detail-body')?.querySelectorAll('button') ?? []).find(
+      (button) => button.textContent === '加载本次回放',
+    );
+    load?.click();
+    return;
+  }
   setView('evaluate');
   applyFlowChildDestination(FLOW_CHILD_CONTEXTS['evaluation-run']);
   setFlowChild('evaluation-run', { focus: false });
