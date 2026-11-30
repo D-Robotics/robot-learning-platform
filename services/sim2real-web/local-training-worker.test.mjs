@@ -93,6 +93,7 @@ process.env.RDK_SIM2REAL_MAX_CONCURRENT_JOBS = '1';
 
 const {
   createLocalTrainingWorkerServer,
+  parseNvidiaSmiGpuOutput,
   runnerTokenRequired,
   runnerTokenUsable,
   validateDemonstrationInput,
@@ -182,6 +183,51 @@ try {
   const healthBody = await health.json();
   assert.equal(healthBody.maxConcurrentJobs, 1);
   assert.equal(healthBody.activeJobs, 0);
+  assert.equal(typeof healthBody.cuda, 'boolean');
+
+  // Verify nvidia-smi GPU hardware parsing across default, index, UUID, and masked devices.
+  const smiSample = [
+    '0, GPU-aaaa-0000, NVIDIA GeForce RTX 5090, 32607',
+    '3, GPU-bbbb-0003, NVIDIA GeForce RTX 4090, 24564',
+  ].join('\n');
+  assert.deepEqual(parseNvidiaSmiGpuOutput(smiSample, undefined), {
+    cuda: true,
+    gpuName: 'NVIDIA GeForce RTX 5090',
+    vramMb: 32607,
+  });
+  assert.deepEqual(parseNvidiaSmiGpuOutput(smiSample, '3'), {
+    cuda: true,
+    gpuName: 'NVIDIA GeForce RTX 4090',
+    vramMb: 24564,
+  });
+  assert.deepEqual(parseNvidiaSmiGpuOutput(smiSample, 'GPU-bbbb-0003,0'), {
+    cuda: true,
+    gpuName: 'NVIDIA GeForce RTX 4090',
+    vramMb: 24564,
+  });
+  assert.deepEqual(parseNvidiaSmiGpuOutput(smiSample, ''), { cuda: false });
+  assert.deepEqual(parseNvidiaSmiGpuOutput(smiSample, '-1'), { cuda: false });
+  assert.deepEqual(parseNvidiaSmiGpuOutput(smiSample, 'NoDevFiles'), { cuda: false });
+  assert.deepEqual(parseNvidiaSmiGpuOutput(smiSample, '99'), { cuda: false });
+  assert.deepEqual(parseNvidiaSmiGpuOutput('', undefined), { cuda: false });
+
+  // Verify /healthz publishes detected GPU metadata when a GPU probe reports CUDA available.
+  const gpuProbeServer = createLocalTrainingWorkerServer({
+    probeGpu: async () => ({ cuda: true, gpuName: 'NVIDIA GeForce RTX 5090', vramMb: 32607 }),
+  });
+  await new Promise((resolve) => gpuProbeServer.listen(0, '127.0.0.1', resolve));
+  try {
+    const gpuHealth = await (
+      await fetch(`http://127.0.0.1:${gpuProbeServer.address().port}/healthz`)
+    ).json();
+    assert.equal(gpuHealth.ok, true);
+    assert.equal(gpuHealth.cuda, true);
+    assert.equal(gpuHealth.gpuName, 'NVIDIA GeForce RTX 5090');
+    assert.equal(gpuHealth.vramMb, 32607);
+  } finally {
+    gpuProbeServer.closeAllConnections?.();
+    await new Promise((resolve) => gpuProbeServer.close(resolve));
+  }
 
   const brokenExecutable = path.join(fixtureDir, 'broken-python');
   await symlink(path.join(fixtureDir, 'missing-python'), brokenExecutable);

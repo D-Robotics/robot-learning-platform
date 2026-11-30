@@ -37,7 +37,11 @@ import {
 import { redactInternalError } from './http-helpers.js';
 import { validateRunForDeployment } from './release-evidence.js';
 import { isWebCloudDeployment, resolveDataDir } from './standalone-adapters.js';
-import { computeWorkerHealthPatch, probeComputeWorker } from './compute-worker-health.js';
+import {
+  computeWorkerHealthPatch,
+  probeComputeWorker,
+  safeComputeHealthText,
+} from './compute-worker-health.js';
 import { normalizeComputeRunnerUrl } from './robogo-runner.js';
 import { acquireStorageLease } from './storage-lease.js';
 
@@ -2524,6 +2528,81 @@ async function refreshSharedGpuHealth() {
   );
 }
 
+const GENERIC_COMPUTE_DEVICE_NAME_RE = /^(cpu|mps|cuda(?::[0-9]{1,3})?)$/i;
+
+type ObservedSharedGpuHardware = { cuda: boolean; gpuName?: string; observedAt: number };
+
+function needsObservedSharedGpuHardware(resource: Sim2RealComputeResource): boolean {
+  return (
+    resource.classroomShared === true &&
+    resource.status === 'online' &&
+    resource.mock === false &&
+    (resource.cuda == null || (resource.cuda === true && !resource.gpuName))
+  );
+}
+
+/**
+ * Legacy workers omit `cuda`/`gpuName` from `/healthz` (`cuda: null`).
+ * Because classroom shared IDs are SHA-256 bound to their `runnerUrl`, we can
+ * safely backfill observed hardware from verified completed non-mock local runs
+ * on that exact ID without ever overriding explicit `/healthz` fields.
+ */
+function collectObservedSharedGpuHardware(
+  runs: readonly Sim2RealRunRecord[],
+  targetIds?: ReadonlySet<string>,
+): Map<string, ObservedSharedGpuHardware> {
+  const observed = new Map<string, ObservedSharedGpuHardware>();
+  for (const run of runs) {
+    const resourceId = run.computeResourceId;
+    if (
+      typeof resourceId !== 'string' ||
+      !resourceId.startsWith('c1a55-') ||
+      (targetIds && !targetIds.has(resourceId)) ||
+      run.backend !== 'local' ||
+      run.relayAgentUrl ||
+      run.status !== 'completed' ||
+      run.mock !== false ||
+      typeof run.metrics?.cuda !== 'boolean'
+    ) {
+      continue;
+    }
+    const parsedTime = Date.parse(run.finishedAt ?? run.createdAt ?? '');
+    const observedAt = Number.isFinite(parsedTime) ? parsedTime : -Infinity;
+    const rawDeviceName = safeComputeHealthText(run.metrics.trainingDeviceName, 160);
+    const gpuName =
+      run.metrics.cuda && rawDeviceName && !GENERIC_COMPUTE_DEVICE_NAME_RE.test(rawDeviceName)
+        ? rawDeviceName
+        : undefined;
+    const previous = observed.get(resourceId);
+    if (
+      !previous ||
+      observedAt > previous.observedAt ||
+      (observedAt === previous.observedAt && !previous.gpuName && Boolean(gpuName))
+    ) {
+      observed.set(resourceId, {
+        cuda: run.metrics.cuda,
+        ...(gpuName ? { gpuName } : {}),
+        observedAt,
+      });
+    }
+  }
+  return observed;
+}
+
+function applyObservedSharedGpuHardware(
+  resource: Sim2RealComputeResource,
+  observed: ObservedSharedGpuHardware | undefined,
+): Sim2RealComputeResource {
+  if (!observed || !needsObservedSharedGpuHardware(resource)) return resource;
+  const cuda = typeof resource.cuda === 'boolean' ? resource.cuda : observed.cuda;
+  const gpuName = resource.gpuName || (cuda === true ? observed.gpuName : undefined);
+  return {
+    ...resource,
+    cuda,
+    ...(gpuName ? { gpuName } : {}),
+  };
+}
+
 export async function listSim2RealComputeResources(
   owner?: string,
   options: { refreshShared?: boolean } = {},
@@ -2532,7 +2611,16 @@ export async function listSim2RealComputeResources(
     readLedger(),
     options.refreshShared ? refreshSharedGpuHealth() : undefined,
   ]);
-  const shared = [...configuredSharedGpus().values()].map(({ resource }) => copy(resource));
+  const sharedEntries = [...configuredSharedGpus().values()].map(({ resource }) => resource);
+  const sharedMissingHardware = new Set(
+    sharedEntries.filter(needsObservedSharedGpuHardware).map((resource) => resource.id),
+  );
+  const observedShared = sharedMissingHardware.size
+    ? collectObservedSharedGpuHardware(ledger.runs, sharedMissingHardware)
+    : undefined;
+  const shared = sharedEntries.map((resource) =>
+    copy(applyObservedSharedGpuHardware(resource, observedShared?.get(resource.id))),
+  );
   const resources = (ledger.computeResources ?? [])
     .filter((item) => ownerMatches(item, owner))
     .slice(0, 100)
@@ -2545,7 +2633,12 @@ export async function getSim2RealComputeResource(
   owner?: string,
 ): Promise<Sim2RealComputeResource | null> {
   const shared = configuredSharedGpus().get(id);
-  if (shared) return copy(shared.resource);
+  if (shared) {
+    if (!needsObservedSharedGpuHardware(shared.resource)) return copy(shared.resource);
+    const ledger = await readLedger();
+    const observed = collectObservedSharedGpuHardware(ledger.runs, new Set([id])).get(id);
+    return copy(applyObservedSharedGpuHardware(shared.resource, observed));
+  }
   const ledger = await readLedger();
   const found = (ledger.computeResources ?? []).find(
     (item) => item.id === id && ownerMatches(item, owner),
@@ -2558,7 +2651,15 @@ export async function getSim2RealComputeResourceSecret(
   owner?: string,
 ): Promise<{ resource: Sim2RealComputeResource; runnerToken?: string } | null> {
   const shared = configuredSharedGpus().get(id);
-  if (shared) return copy(shared);
+  if (shared) {
+    if (!needsObservedSharedGpuHardware(shared.resource)) return copy(shared);
+    const ledger = await readLedger();
+    const observed = collectObservedSharedGpuHardware(ledger.runs, new Set([id])).get(id);
+    return copy({
+      ...shared,
+      resource: applyObservedSharedGpuHardware(shared.resource, observed),
+    });
+  }
   const ledger = await readLedger();
   const found = (ledger.computeResources ?? []).find(
     (item) => item.id === id && ownerMatches(item, owner),
@@ -2630,8 +2731,18 @@ export async function updateSim2RealComputeResource(
       checked.runnerToken !== shared.runnerToken
     )
       return null;
-    shared.resource = { ...shared.resource, ...patch, updatedAt: new Date().toISOString() };
-    return copy(shared.resource);
+    shared.resource = {
+      ...shared.resource,
+      ...patch,
+      ...(patch.cuda === false && patch.gpuName === undefined
+        ? { gpuName: undefined, vramMb: undefined }
+        : {}),
+      updatedAt: new Date().toISOString(),
+    };
+    if (!needsObservedSharedGpuHardware(shared.resource)) return copy(shared.resource);
+    const ledger = await readLedger();
+    const observed = collectObservedSharedGpuHardware(ledger.runs, new Set([id])).get(id);
+    return copy(applyObservedSharedGpuHardware(shared.resource, observed));
   }
   ensureWritable();
   return serialized(async () => {
@@ -2655,6 +2766,10 @@ export async function updateSim2RealComputeResource(
         patch.runnerToken !== undefined ? Boolean(patch.runnerToken) : Boolean(current.runnerToken),
       updatedAt: new Date().toISOString(),
     };
+    if (checked && patch.cuda === false) {
+      delete updated.gpuName;
+      delete updated.vramMb;
+    }
     // A worker's health evidence is bound to the exact endpoint and bearer
     // that were tested. Editing either credential invalidates that evidence;
     // retain the operator's configured concurrency cap, but force a fresh

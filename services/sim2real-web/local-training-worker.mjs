@@ -36,7 +36,7 @@ import {
   realpathSync,
   statSync,
 } from 'node:fs';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -2496,7 +2496,105 @@ async function handleLogs(request, response) {
   });
 }
 
-export function createLocalTrainingWorkerServer() {
+const CUDA_DISABLED_VALUES = new Set(['', '-1', 'none', 'nodevfiles']);
+const WORKER_GPU_PROBE_TTL_MS = 60_000;
+let cachedGpuProbe = null;
+let gpuProbeInFlight = null;
+
+/**
+ * Parse `nvidia-smi --query-gpu=index,uuid,name,memory.total --format=csv,noheader,nounits`
+ * respecting `CUDA_VISIBLE_DEVICES`. Returns `{ cuda: false }` when CUDA is
+ * masked or no visible GPU matches.
+ */
+export function parseNvidiaSmiGpuOutput(
+  stdout,
+  cudaVisibleDevices = process.env.CUDA_VISIBLE_DEVICES,
+) {
+  let selector = null;
+  if (typeof cudaVisibleDevices === 'string') {
+    const trimmed = cudaVisibleDevices.trim();
+    if (CUDA_DISABLED_VALUES.has(trimmed.toLowerCase())) return { cuda: false };
+    const first = trimmed
+      .split(',')
+      .map((entry) => entry.trim())
+      .find(Boolean);
+    if (!first || CUDA_DISABLED_VALUES.has(first.toLowerCase())) return { cuda: false };
+    selector = first;
+  }
+  const rows = [];
+  for (const rawLine of String(stdout ?? '').split(/\r?\n/)) {
+    const match = /^(\d+)\s*,\s*([^,]+?)\s*,\s*(.+?)\s*,\s*([^,]+?)\s*$/.exec(rawLine.trim());
+    if (!match) continue;
+    const index = match[1];
+    const uuid = match[2].trim();
+    const gpuName = text(match[3], 160);
+    const memText = match[4].trim();
+    const vram = /^\d+(?:\.\d+)?$/.test(memText) ? Math.round(Number(memText)) : Number.NaN;
+    rows.push({
+      index,
+      uuid,
+      ...(gpuName ? { gpuName } : {}),
+      ...(Number.isSafeInteger(vram) && vram >= 0 && vram <= 2_000_000 ? { vramMb: vram } : {}),
+    });
+  }
+  if (!rows.length) return { cuda: false };
+  const selected =
+    selector == null
+      ? rows[0]
+      : rows.find(
+          (row) => row.index === selector || row.uuid.toLowerCase() === selector.toLowerCase(),
+        );
+  if (!selected) return { cuda: false };
+  return {
+    cuda: true,
+    ...(selected.gpuName ? { gpuName: selected.gpuName } : {}),
+    ...(selected.vramMb == null ? {} : { vramMb: selected.vramMb }),
+  };
+}
+
+async function probeWorkerGpuHardware({ engineIds = [] } = {}) {
+  const starterDevice = String(process.env.RDK_STARTER_ENGINE_DEVICE || '')
+    .trim()
+    .toLowerCase();
+  if (
+    starterDevice === 'cpu' &&
+    engineIds.length > 0 &&
+    engineIds.every((id) => id === 'starter-ppo' || id === 'default')
+  ) {
+    return { cuda: false };
+  }
+  const visible = process.env.CUDA_VISIBLE_DEVICES;
+  if (typeof visible === 'string') {
+    const trimmed = visible.trim();
+    if (CUDA_DISABLED_VALUES.has(trimmed.toLowerCase())) return { cuda: false };
+  }
+  const cacheKey = visible ?? '<unset>';
+  if (
+    cachedGpuProbe &&
+    cachedGpuProbe.key === cacheKey &&
+    Date.now() - cachedGpuProbe.checkedAt < WORKER_GPU_PROBE_TTL_MS
+  ) {
+    return cachedGpuProbe.result;
+  }
+  if (gpuProbeInFlight?.key === cacheKey) return gpuProbeInFlight.promise;
+  const promise = new Promise((resolve) => {
+    execFile(
+      'nvidia-smi',
+      ['--query-gpu=index,uuid,name,memory.total', '--format=csv,noheader,nounits'],
+      { timeout: 2000, maxBuffer: 64 * 1024, windowsHide: true },
+      (error, stdout) => {
+        const result = error ? { cuda: false } : parseNvidiaSmiGpuOutput(stdout, visible);
+        cachedGpuProbe = { key: cacheKey, checkedAt: Date.now(), result };
+        if (gpuProbeInFlight?.key === cacheKey) gpuProbeInFlight = null;
+        resolve(result);
+      },
+    );
+  });
+  gpuProbeInFlight = { key: cacheKey, promise };
+  return promise;
+}
+
+export function createLocalTrainingWorkerServer({ probeGpu } = {}) {
   const server = createServer(async (request, response) => {
     try {
       if (request.method === 'GET' && request.url === '/healthz') {
@@ -2530,6 +2628,20 @@ export function createLocalTrainingWorkerServer() {
         const tokenUsable = runnerTokenUsable(tokenValue);
         const authReady = !runnerTokenRequired() || tokenUsable;
         const ready = engineIds.length > 0 && authReady;
+        const rawGpu = await (
+          typeof probeGpu === 'function'
+            ? probeGpu({ engineIds })
+            : probeWorkerGpuHardware({ engineIds })
+        ).catch(() => ({ cuda: false }));
+        const cudaAvailable = rawGpu?.cuda === true;
+        const gpuName = cudaAvailable ? text(rawGpu?.gpuName, 160) : '';
+        const vramMb =
+          cudaAvailable &&
+          Number.isSafeInteger(rawGpu?.vramMb) &&
+          rawGpu.vramMb >= 0 &&
+          rawGpu.vramMb <= 2_000_000
+            ? rawGpu.vramMb
+            : undefined;
         json(response, ready ? 200 : 503, {
           ok: ready,
           worker: 'sim2real-local',
@@ -2548,7 +2660,9 @@ export function createLocalTrainingWorkerServer() {
           maxConcurrentJobsPerAccount: limits.perAccount,
           activeJobs: activeJobs.size,
           queuedJobs: queuedJobs.length,
-          cuda: null,
+          cuda: cudaAvailable,
+          ...(gpuName ? { gpuName } : {}),
+          ...(vramMb == null ? {} : { vramMb }),
           contracts: ['microduck-policy-v1', 'rdk-duck-policy-v1', 'originbot-policy-v1'],
         });
         return;

@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { probeComputeWorker } from './compute-worker-health.js';
+import { computeWorkerHealthPatch, probeComputeWorker } from './compute-worker-health.js';
 import { normalizeComputeRunnerUrl } from './robogo-runner.js';
 
 afterEach(() => {
@@ -81,4 +81,19 @@ test('distinguishes HTTP 404 from a successful response with invalid health JSON
   expect(await probeComputeWorker(localTrain, '')).toMatchObject({
     diagnostic: { code: 'WORKER_HEALTH_PAYLOAD_INVALID' },
   });
+});
+
+test('computeWorkerHealthPatch clears stale GPU fields when a worker reports cuda: false', () => {
+  const patch = computeWorkerHealthPatch(
+    {
+      diagnostic: { code: 'WORKER_HEALTHY', message: 'ok', recovery: '' },
+      payload: { engines: ['starter-ppo'], cuda: false },
+    },
+    '2026-11-30T08:00:00.000Z',
+  );
+  expect(patch.cuda).toBe(false);
+  expect('gpuName' in patch).toBe(true);
+  expect(patch.gpuName).toBeUndefined();
+  expect('vramMb' in patch).toBe(true);
+  expect(patch.vramMb).toBeUndefined();
 });
