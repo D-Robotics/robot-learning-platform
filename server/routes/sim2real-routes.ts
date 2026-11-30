@@ -779,6 +779,24 @@ export function workspacePackageVersion(
   return 'unknown';
 }
 
+function requestOptionalWorkshopOwner(
+  request: Request,
+  response: Response,
+  auth: Sim2RealAuthPort,
+): { authenticated: boolean; owner: string | undefined } | null {
+  if (!auth.isMultiUserDeployment()) {
+    const owner = requestOwner(request, response, auth);
+    return owner === null ? null : { authenticated: true, owner };
+  }
+  const hasExpectedIdentity = request.headers?.['x-rdk-expected-identity'] !== undefined;
+  const principal = auth.resolvePrincipal(request);
+  if (!principal && !hasExpectedIdentity) {
+    return { authenticated: false, owner: undefined };
+  }
+  const owner = requestOwner(request, response, auth);
+  return owner === null ? null : { authenticated: true, owner };
+}
+
 /** Shared deployments fail closed when no SSO owner is present. */
 export function requestOwner(
   request: Request,
@@ -3052,6 +3070,8 @@ export function createSim2RealRouter(
     router,
     {
       requestOwner: (request, response) => requestOwner(request, response, auth),
+      requestOptionalOwner: (request, response) =>
+        requestOptionalWorkshopOwner(request, response, auth),
       requireOriginmanReferenceWorker,
     },
     { prefix },

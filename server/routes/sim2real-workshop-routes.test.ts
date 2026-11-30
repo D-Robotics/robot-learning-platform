@@ -1,9 +1,12 @@
 import express from 'express';
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { it, expect } from 'vitest';
+import { originmanReferenceExample } from '../../shared/originman-reference-training.js';
+import { prepareOriginmanMotion } from '../sim2real/originman-motion.js';
 import { createSim2RealRouter } from './sim2real-routes.js';
 import {
   createSim2RealComputeResource,
@@ -172,6 +175,204 @@ it('workshop routes use normal authentication, viewer mutation denial and isolat
     else process.env.RDK_SIM2REAL_DEPLOYMENT = previousDeployment;
     if (previous === undefined) delete process.env.RDK_SIM2REAL_STORAGE_DIR;
     else process.env.RDK_SIM2REAL_STORAGE_DIR = previous;
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+it('shared OriginMan motion catalog and previews work without login while account actions stay fail-closed', async () => {
+  const previousStorage = process.env.RDK_SIM2REAL_STORAGE_DIR;
+  const previousMotionDir = process.env.RDK_ORIGINMAN_MOTION_DIR;
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'workshop-public-motion-'));
+  const motionDir = path.join(root, 'motion-library');
+  process.env.RDK_SIM2REAL_STORAGE_DIR = path.join(root, 'storage');
+  process.env.RDK_ORIGINMAN_MOTION_DIR = motionDir;
+  await fs.mkdir(path.join(motionDir, 'visual-preview-v1', 'preset'), { recursive: true });
+
+  const trajectory = originmanReferenceExample();
+  trajectory.joint_pos = trajectory.joint_pos.slice(0, 100);
+  trajectory.joint_vel = trajectory.joint_vel.slice(0, 100);
+  const motionJson = JSON.stringify(trajectory);
+  const motionSha = createHash('sha256').update(motionJson).digest('hex');
+  await fs.writeFile(path.join(motionDir, 'arms.json'), motionJson);
+  await fs.writeFile(
+    path.join(motionDir, 'catalog.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      motions: [
+        { id: 'arms', displayName: '摆臂', category: '上肢', frames: 100, sha256: motionSha },
+      ],
+      presets: [
+        {
+          id: 'shared-show',
+          displayName: '共享预置舞',
+          bpm: 100,
+          transitionSeconds: 0.4,
+          blocks: [{ id: 'arms', repeats: 1 }],
+        },
+      ],
+    }),
+  );
+  const prepared = await prepareOriginmanMotion({ presetId: 'shared-show' });
+  const sceneSha256 = 'a'.repeat(64);
+  await fs.writeFile(
+    path.join(motionDir, 'visual-preview-v1', 'scene.json'),
+    JSON.stringify({
+      sceneSha256,
+      scene: { version: 1, bodyCount: 1, meshes: {}, geoms: [] },
+    }),
+  );
+  await fs.writeFile(
+    path.join(motionDir, 'visual-preview-v1', 'preset', 'shared-show.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      sourceSha256: prepared.provenance.trajectorySha256,
+      sceneSha256,
+      method: 'reference-control',
+      fps: 50,
+      stride: 4,
+      bodyCount: 1,
+      frames: 50,
+      samples: Buffer.alloc((Math.ceil(49 / 4) + 1) * 7 * 4).toString('base64'),
+    }),
+  );
+
+  const app = express();
+  app.use(express.json());
+  app.use(
+    createSim2RealRouter(
+      {
+        auth: {
+          isMultiUserDeployment: () => true,
+          resolveAccessToken: () => null,
+          resolvePrincipal: (r) =>
+            r.headers['x-owner']
+              ? {
+                  accountId: String(r.headers['x-owner']),
+                  roles:
+                    r.headers['x-role'] === 'none' ? [] : [String(r.headers['x-role'] ?? 'editor')],
+                }
+              : null,
+        },
+      },
+      { prefix: '/api/v1/duck' },
+    ),
+  );
+  const server = await new Promise<http.Server>((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const base = 'http://127.0.0.1:' + (server.address() as { port: number }).port + '/api/v1/duck';
+  try {
+    const gpu = await createSim2RealComputeResource(
+      {
+        name: 'Private Reference GPU',
+        kind: 'local-gpu',
+        source: 'server-runner',
+        runnerUrl: 'http://127.0.0.1:12346/train',
+        runnerToken: 'secret',
+        status: 'online',
+        engines: ['originman-reference-ppo'],
+        cuda: true,
+        mock: false,
+        lastCheckedAt: new Date().toISOString(),
+      },
+      'A',
+    );
+
+    const catalogRes = await fetch(base + '/originman-motion/catalog');
+    expect(catalogRes.status).toBe(200);
+    expect(await catalogRes.json()).toMatchObject({
+      ok: true,
+      catalogSource: 'configured-library',
+      presets: [{ id: 'shared-show', displayName: '共享预置舞' }],
+      motions: [{ id: 'arms', displayName: '摆臂' }],
+    });
+
+    const previewRes = await fetch(base + '/originman-motion/preview', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ presetId: 'shared-show' }),
+    });
+    expect(previewRes.status).toBe(200);
+    expect(await previewRes.json()).toMatchObject({
+      ok: true,
+      preview: { trajectorySha256: prepared.provenance.trajectorySha256 },
+    });
+
+    const sceneRes = await fetch(base + '/originman-motion/visual-scene');
+    expect(sceneRes.status).toBe(200);
+    expect(await sceneRes.json()).toMatchObject({ ok: true, sceneSha256 });
+
+    const playbackRes = await fetch(base + '/originman-motion/playback', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ presetId: 'shared-show' }),
+    });
+    expect(playbackRes.status).toBe(200);
+    expect(await playbackRes.json()).toMatchObject({
+      ok: true,
+      displayName: '共享预置舞',
+      playback: { sourceSha256: prepared.provenance.trajectorySha256 },
+    });
+
+    // Guest setup returns shared calibration & example only — no draftScope or private workers.
+    const guestRefRes = await fetch(base + '/originman-reference');
+    expect(guestRefRes.status).toBe(200);
+    const guestRef = await guestRefRes.json();
+    expect(guestRef).toMatchObject({
+      ok: true,
+      authenticated: false,
+      resources: [],
+    });
+    expect(guestRef.draftScope).toBeUndefined();
+    expect(guestRef.calibration?.robot?.jointOrder?.length).toBeGreaterThan(0);
+    expect(guestRef.example?.joint_pos?.length).toBeGreaterThan(0);
+
+    // Caller asserting an expected identity without a session still fails closed.
+    const pinnedGuestRes = await fetch(base + '/originman-reference', {
+      headers: { 'x-rdk-expected-identity': encodeURIComponent('account:A') },
+    });
+    expect(pinnedGuestRes.status).toBe(401);
+
+    // Authenticated user gets draftScope and eligible account workers; RBAC denial still holds.
+    const signedInRes = await fetch(base + '/originman-reference', {
+      headers: { 'x-owner': 'A' },
+    });
+    expect(signedInRes.status).toBe(200);
+    expect(await signedInRes.json()).toMatchObject({
+      ok: true,
+      authenticated: true,
+      draftScope: expect.stringMatching(/^[a-f0-9]{64}$/),
+      resources: [{ id: gpu.id, name: gpu.name, cuda: true }],
+    });
+    const deniedRoleRes = await fetch(base + '/originman-reference', {
+      headers: { 'x-owner': 'A', 'x-role': 'none' },
+    });
+    expect(deniedRoleRes.status).toBe(403);
+
+    // Account-scoped or compute-spending reference endpoints remain strictly authenticated.
+    for (const [method, route, body] of [
+      ['POST', '/originman-reference/validate', { trajectory }],
+      ['POST', '/originman-reference/screen', { computeResourceId: gpu.id, trajectory }],
+      ['POST', '/originman-reference/model', { computeResourceId: gpu.id }],
+      ['GET', '/compute-resources', undefined],
+    ] as const) {
+      const res = await fetch(base + route, {
+        method,
+        ...(body && {
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        }),
+      });
+      expect(res.status, `${method} ${route}`).toBe(401);
+    }
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    invalidateSim2RealStoreCacheForTest();
+    if (previousStorage === undefined) delete process.env.RDK_SIM2REAL_STORAGE_DIR;
+    else process.env.RDK_SIM2REAL_STORAGE_DIR = previousStorage;
+    if (previousMotionDir === undefined) delete process.env.RDK_ORIGINMAN_MOTION_DIR;
+    else process.env.RDK_ORIGINMAN_MOTION_DIR = previousMotionDir;
     await fs.rm(root, { recursive: true, force: true });
   }
 });

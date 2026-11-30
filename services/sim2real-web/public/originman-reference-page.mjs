@@ -82,9 +82,21 @@ function restorePendingSubmissions() {
 let preparing = false;
 let checking = false;
 let submitting = false;
+let authenticated = true;
 let screening;
 let resources = [];
 let requestedWorkerUnavailable = false;
+
+function showLoginPrompt(sourceUrl) {
+  const login = byId('reference-login');
+  if (!login) return;
+  const current = new URL(sourceUrl ?? location.href);
+  if (!current.searchParams.has('mode')) current.searchParams.set('mode', 'upload');
+  const target = new URL('./login', current);
+  target.searchParams.set('returnTo', current.pathname + current.search);
+  byId('reference-login-link').href = target.href;
+  login.hidden = false;
+}
 
 async function api(path, body, idempotencyKey, signal) {
   const response = await fetch(new URL('./api/v1/duck/' + path, location.href), {
@@ -100,15 +112,9 @@ async function api(path, body, idempotencyKey, signal) {
   const value = await response.json().catch(() => null);
   if (!response.ok || !value?.ok) {
     if (response.status === 401) {
-      const login = byId('reference-login');
-      if (login) {
-        const current = new URL(location.href);
-        if (!current.searchParams.has('mode')) current.searchParams.set('mode', 'upload');
-        const target = new URL('./login', current);
-        target.searchParams.set('returnTo', current.pathname + current.search);
-        byId('reference-login-link').href = target.href;
-        login.hidden = false;
-      }
+      authenticated = false;
+      showLoginPrompt();
+      showWorkerHint();
       throw Error('请登录工作区后继续。');
     }
     if (response.status === 413) throw Error('轨迹超过上传容量上限，请拆成更短的片段。');
@@ -140,6 +146,7 @@ byId('reference-mode').addEventListener('change', (event) => {
   if (motion.isUpload()) url.searchParams.delete('mode');
   else url.searchParams.set('mode', event.target.value);
   history.replaceState(history.state, '', url);
+  if (!authenticated) showLoginPrompt(url);
 });
 
 function currentReference() {
@@ -177,7 +184,7 @@ function refresh() {
   const key = currentScreenKey();
   const passed = screenings.get(key);
   const failed = passed === false;
-  submit.disabled = editing || checking || !ready || !selectedWorkerReady() || failed;
+  submit.disabled = editing || checking || !authenticated || !ready || !selectedWorkerReady() || failed;
   submit.textContent = submitting ? '正在校验并提交…' : '开始仿真训练';
   if (!screening && displayedScreenKey !== key) {
     screenResults.replaceChildren();
@@ -187,18 +194,18 @@ function refresh() {
   }
   byId('reference-screen-blocker').hidden = !failed;
   motion.setLocked(editing || checking);
-  file.disabled = editing || !calibration;
-  appendFile.disabled = editing || !clips.length || clips.length >= MAX_REFERENCE_CLIPS;
-  speedSelect.disabled = editing || !clips.length;
+  file.disabled = editing || !authenticated || !calibration;
+  appendFile.disabled = editing || !authenticated || !clips.length || clips.length >= MAX_REFERENCE_CLIPS;
+  speedSelect.disabled = editing || !authenticated || !clips.length;
   exportButton.disabled = editing || !trajectory;
-  exampleButton.disabled = editing || !example;
+  exampleButton.disabled = editing || !authenticated || !example;
   exampleDownload.disabled = !example;
-  worker.disabled = submitting || checking || Boolean(screening);
+  worker.disabled = submitting || checking || Boolean(screening) || !authenticated;
   checkWorker.disabled = worker.disabled || !worker.value;
   refreshWorkers.disabled = worker.disabled;
   showWorkerSuggestion();
-  screenCurrent.disabled = editing || checking || !ready || !selectedWorkerReady();
-  screenFiles.disabled = editing || checking || !calibration || !selectedWorkerReady();
+  screenCurrent.disabled = editing || checking || !authenticated || !ready || !selectedWorkerReady();
+  screenFiles.disabled = editing || checking || !authenticated || !calibration || !selectedWorkerReady();
   screenCancel.hidden = !screening;
   envs.disabled = submitting;
   steps.disabled = submitting;
@@ -213,6 +220,11 @@ function showWorkerHint() {
   const selected = resources.find(({ id }) => id === worker.value);
   const load = freshWorkshopWorkerLoad(selected);
   const computeLink = byId('reference-compute-link');
+  if (!authenticated) {
+    if (computeLink) computeLink.hidden = true;
+    workerHint.textContent = '可先预览预置舞蹈与动作编排；登录后可选择算力、筛查轨迹并提交训练。';
+    return;
+  }
   if (computeLink) computeLink.hidden = Boolean(selected?.ready);
   if (requestedWorkerUnavailable) {
     workerHint.textContent = '原先指定的算力当前无法用于参考舞蹈。请选择在线的课堂共享 GPU，或在「执行资源」检查原算力。';
@@ -547,16 +559,23 @@ byId('reference-form').addEventListener('submit', async (event) => {
 
 try {
   const setup = await api('originman-reference');
-  draftScope = setup.draftScope;
+  authenticated = setup.authenticated !== false;
+  draftScope = authenticated ? setup.draftScope : undefined;
   restorePendingSubmissions();
   example = setup.example;
   calibration = setup.calibration;
   showCalibration(calibration);
-  status.textContent = '请选择文件或加载示例。';
-  try {
-    await loadWorkers(query.get('computeResourceId'), { fromLink: true });
-  } catch (cause) {
-    workerHint.textContent = cause.message;
+  if (authenticated) {
+    status.textContent = '请选择文件或加载示例。';
+    try {
+      await loadWorkers(query.get('computeResourceId'), { fromLink: true });
+    } catch (cause) {
+      workerHint.textContent = cause.message;
+    }
+  } else {
+    showLoginPrompt();
+    status.textContent = '登录后可校验并导入自己的轨迹，当前可下载示例 JSON。';
+    showWorkerHint();
   }
 } catch (cause) {
   status.textContent = '任务配置读取失败。';
