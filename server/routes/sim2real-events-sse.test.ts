@@ -6,6 +6,7 @@ import type { Request } from 'express';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
+  closeAllSim2RealSseStreams,
   createSim2RealEventsSseRouter,
   resetSim2RealSseStreamsForTests,
 } from './sim2real-events-sse.js';
@@ -182,5 +183,56 @@ describe('sim2real events SSE router', () => {
     expect(buffer).toContain('run-mine');
     expect(buffer).not.toContain('run-secret');
     tenantStream.destroy();
+  });
+
+  it('closes all active SSE streams cleanly during shutdown without disabling the plugin', async () => {
+    const { server, url } = await startApp(
+      createSim2RealEventsSseRouter({ prefix: '/api/v1/duck' }),
+    );
+    const request = http.get(url('/api/v1/duck/events'), {
+      headers: { accept: 'text/event-stream' },
+    });
+    const response = await new Promise<http.IncomingMessage>((resolve, reject) => {
+      request.on('response', resolve);
+      request.on('error', reject);
+    });
+    expect(response.statusCode).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+
+    const ended = new Promise<void>((resolve) => {
+      response.once('end', resolve);
+      response.once('close', resolve);
+    });
+    response.resume();
+    const closedCount = closeAllSim2RealSseStreams();
+    expect(closedCount).toBe(1);
+    await ended;
+
+    // With SSE streams closed, server.close() completes promptly instead of hanging.
+    const startedAt = Date.now();
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
+      server.closeIdleConnections?.();
+    });
+    expect(Date.now() - startedAt).toBeLessThan(1_000);
+    servers.splice(servers.indexOf(server), 1);
+
+    // The domain-event plugin stays active so a newly opened stream still receives events.
+    const next = await startApp(createSim2RealEventsSseRouter({ prefix: '/api/v1/duck' }));
+    const nextRequest = http.get(next.url('/api/v1/duck/events'), {
+      headers: { accept: 'text/event-stream' },
+    });
+    const nextResponse = await new Promise<http.IncomingMessage>((resolve, reject) => {
+      nextRequest.on('response', resolve);
+      nextRequest.on('error', reject);
+    });
+    expect(nextResponse.statusCode).toBe(200);
+    const emitPromise = (async () => {
+      await new Promise((r) => setTimeout(r, 100));
+      await emitSim2RealEvent('run.updated', 'run-after-close', { status: 'completed' });
+    })();
+    const raw = await collectUntil(nextResponse, (b) => b.includes('run-after-close'));
+    await emitPromise;
+    expect(raw).toContain('run-after-close');
   });
 });
