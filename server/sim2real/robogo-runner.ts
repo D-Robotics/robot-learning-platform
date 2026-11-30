@@ -1290,6 +1290,57 @@ function referenceFailure(value: unknown) {
   };
 }
 
+export const DEFAULT_ORIGINMAN_SCREEN_BUSY_WAIT_MS = 120_000;
+
+/** Bounded wait for a busy screening slot; `0` restores the old fail-fast 409. */
+export function originmanScreenBusyWaitMs(): number {
+  const raw = String(process.env.RDK_SIM2REAL_SCREEN_BUSY_WAIT_MS ?? '').trim();
+  if (!raw) return DEFAULT_ORIGINMAN_SCREEN_BUSY_WAIT_MS;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) && parsed >= 0 && parsed <= 600_000
+    ? parsed
+    : DEFAULT_ORIGINMAN_SCREEN_BUSY_WAIT_MS;
+}
+
+function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const timer = setTimeout(done, ms);
+    timer.unref?.();
+    function done() {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    }
+    signal?.addEventListener('abort', done, { once: true });
+  });
+}
+
+/**
+ * A Worker screens one trajectory at a time (each ~15 s) and answers 409 while
+ * busy. With a whole class sharing a few Workers, most first clicks used to
+ * bounce with "busy, retry later". Wait for the slot here with jittered
+ * backoff, bounded by `waitMs` and the caller's abort signal, and only report
+ * `busy` once that budget is spent. Every other outcome returns immediately.
+ */
+export async function screenOriginmanReferenceWaitingForSlot(
+  input: Parameters<typeof screenOriginmanReferenceWithWorker>[0],
+  options: { waitMs?: number; signal?: AbortSignal; random?: () => number } = {},
+): ReturnType<typeof screenOriginmanReferenceWithWorker> {
+  const deadline = Date.now() + (options.waitMs ?? originmanScreenBusyWaitMs());
+  const random = options.random ?? Math.random;
+  for (let attempt = 0; ; attempt++) {
+    const result = await screenOriginmanReferenceWithWorker(input);
+    if (!('busy' in result) || !result.busy) return result;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0 || options.signal?.aborted) return result;
+    // 0.5–1 s first, growing to 2.5–5 s; jitter spreads a class-wide burst.
+    const ceiling = Math.min(5_000, 1_000 * 2 ** Math.min(attempt, 3));
+    await abortableDelay(Math.min(remaining, ceiling * (0.5 + random() * 0.5)), options.signal);
+    if (options.signal?.aborted) return result;
+  }
+}
+
 export async function screenOriginmanReferenceWithWorker(input: {
   runnerUrl: string;
   token?: string;

@@ -120,5 +120,19 @@
 | `RDK_SIM2REAL_COMPUTE_HEALTH_TTL_SECONDS` | `600` | GPU Worker 健康检查的可执行租约（30 秒–24 小时）；过期的 online 资源在训练、状态对账和制品下发路径一律视为未知，必须重新测试连接 |
 | `RDK_SIM2REAL_WORKER_LOST_TTL_SECONDS` | `3600` | 活跃 Run 连续多久得不到 Worker 确认后收尾（60 秒–7 天）：Worker 不可达、已删除或回 404 都算未确认，恢复应答即重新计时；取消中的 Run 收尾为已取消，其余记为失败并标注 `worker_unreachable` / `worker_run_missing` |
 | `RDK_SIM2REAL_COMPUTE_ALLOW_PRIVATE_HTTPS_HOSTS` | 空 | 直连私网 HTTPS GPU Worker 的精确主机/IP 白名单（逗号分隔）；共享部署默认拒绝私网字面量，优先使用 loopback SSH 隧道 |
+| `RDK_SIM2REAL_SSE_MAX_STREAMS` | `1024` | 单进程实时事件流（SSE）总上限（16..20000）。每个已登录工作台标签页占 1 条，实验页再占 1 条；超限返回 503，页面回退轮询 |
+| `RDK_SIM2REAL_SSE_MAX_STREAMS_PER_ACCOUNT` | `12` | 单账号 SSE 上限（1..1000），超限返回 429，防止一个账号占满全班名额 |
+| `RDK_SIM2REAL_SCREEN_BUSY_WAIT_MS` | `120000` | OriginMan 轨迹筛查遇到 Worker 正忙（同一时间只筛 1 条）时，平台带抖动退避排队等待的上限（0..600000）；`0` 恢复立即返回 409。浏览器断开即停止等待 |
+| `RDK_SIM2REAL_RECONCILE_BATCH` | `16` | 每 20 秒后台对账检查的活跃 Run 数（1..64） |
+
+模型、项目、数据集、制品、评测、部署记录的数量上限按**账号**计算（模型/项目各 100、数据集 500、制品/评测各 2000、部署 200），台账另有更大的全局上限兜底；一个班的学员各自建课程模型不会互相挤占。
+
+### 大班课前检查（20–40 人）
+
+1. 课前一天完成发布并冻结：部署会重启同机 Worker，正在跑的任务会以 `worker_restarted` 失败。
+2. 后台平台配置把 `RDK_SIM2REAL_MAX_ACTIVE_RUNS` 调到 `1`（每人同时 1 个任务，排队公平），`RDK_SIM2REAL_WORKER_LOST_TTL_SECONDS` 调到约 `600`。
+3. 讲师按 Worker 分组（每台 GPU 约 5 人），避免全班挤同一台排队。
+4. 课中盯 `/readyz` 与 5xx；`SIM2REAL_SSE_CAPACITY` 出现说明需要调大 `RDK_SIM2REAL_SSE_MAX_STREAMS`。
+5. 已完成的 OriginMan Run 的 ONNX 若完成瞬间没存上，后台对账会按退避自动补存（7 天内、每轮最多 2 条），学员下载一次也会补存。
 
 容量规划与扩容路径见 [`scalability.md`](scalability.md)。生产环境请显式设置保留天数，避免遥测无界增长后在写入侧被 fail-closed 挡住。

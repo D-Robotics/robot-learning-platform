@@ -202,6 +202,32 @@ describe('Sim2Real owner-scoped ledger', () => {
     expect(JSON.stringify(await listSim2RealModels('alice'))).not.toContain('"owner"');
   });
 
+  it('applies the model quota per account so a large class never exhausts a shared pool', async () => {
+    await useTempStorage();
+    const manifestFor = (modelId: string) => {
+      const manifest = structuredClone(BUILTIN_MICRODUCK_MODEL.manifest);
+      manifest.modelId = modelId;
+      manifest.version = '1.0.0';
+      return manifest;
+    };
+    // 120 students each create the same course model: the old ledger-wide
+    // cap of 100 rejected student 101 with a non-retryable 507.
+    for (let index = 0; index < 120; index++) {
+      await createSim2RealModel(manifestFor('originman-course'), `student-${index}`);
+    }
+    await expect(listSim2RealModels('student-119')).resolves.toHaveLength(3);
+    // One account still stops at its own quota.
+    for (let index = 0; index < 100; index++) {
+      await createSim2RealModel(manifestFor(`greedy-${index}`), 'greedy');
+    }
+    await expect(createSim2RealModel(manifestFor('greedy-overflow'), 'greedy')).rejects.toThrow(
+      'sim2real_model_quota_exceeded',
+    );
+    await expect(
+      createSim2RealModel(manifestFor('originman-course-2'), 'student-0'),
+    ).resolves.toMatchObject({ manifest: { modelId: 'originman-course-2' } });
+  }, 60_000);
+
   it('fails closed for Web Cloud when no explicit shared storage is configured', async () => {
     delete process.env.RDK_SIM2REAL_STORAGE_DIR;
     process.env.RDK_SIM2REAL_DEPLOYMENT = 'web-cloud';

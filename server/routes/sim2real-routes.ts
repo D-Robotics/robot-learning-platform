@@ -44,6 +44,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { getRunPolicyRetention, resolveRunPolicyDownload } from '../sim2real/run-policy.js';
+import { readPolicyArtifact } from '../sim2real/policy-artifact-store.js';
 import type { Device } from '../../shared/types.js';
 import type {
   Sim2RealArtifact,
@@ -131,6 +132,7 @@ import {
   listSim2RealModels,
   listSim2RealRuns,
   listActiveLocalWorkerRuns,
+  listRecentCompletedPolicyRuns,
   summarizeSim2RealWorkspaceRuns,
   getSim2RealProject,
   listSim2RealProjects,
@@ -185,7 +187,7 @@ import {
   isSim2RealRunnerOutcomeUnknown,
   requestRobogoTraining,
   requestRobogoTrainingStatus,
-  screenOriginmanReferenceWithWorker,
+  screenOriginmanReferenceWaitingForSlot,
   normalizeComputeRunnerUrl,
   resolvedTaskPack,
   type Sim2RealRobogoRunResult,
@@ -2727,6 +2729,45 @@ export function createSim2RealRouter(
 
   let runMaintenanceActive = false;
   let runMaintenanceOffset = 0;
+  // The completion-time archive gets one 10 s attempt over a classroom
+  // tunnel. Retry misses in the background (bounded per tick, with backoff)
+  // so a course ONNX stops depending on the original Worker staying online.
+  const archivedPolicyRuns = new Set<string>();
+  const policyArchiveAttempts = new Map<string, { attempts: number; nextAt: number }>();
+  const backfillRetainedPolicies = async () => {
+    const since = Date.now() - 7 * 24 * 60 * 60 * 1_000;
+    const candidates = await listRecentCompletedPolicyRuns(since, [
+      'originman-dance',
+      ORIGINMAN_REFERENCE_TASK,
+    ]);
+    let budget = 2;
+    for (const { run, owner } of candidates) {
+      if (budget <= 0) break;
+      const sha256 = run.artifact?.sha256;
+      if (!sha256 || archivedPolicyRuns.has(run.id)) continue;
+      const attempt = policyArchiveAttempts.get(run.id);
+      if (attempt && (attempt.attempts >= 6 || attempt.nextAt > Date.now())) continue;
+      if ((await readPolicyArtifact(sha256, owner)).state === 'retained') {
+        archivedPolicyRuns.add(run.id);
+        policyArchiveAttempts.delete(run.id);
+        continue;
+      }
+      const accountId = owner ?? (!auth.isMultiUserDeployment() ? 'local-dev' : '');
+      if (!accountId) continue;
+      budget--;
+      await retainCompletedTrainingPolicy(run, owner, accountId);
+      if ((await readPolicyArtifact(sha256, owner)).state === 'retained') {
+        archivedPolicyRuns.add(run.id);
+        policyArchiveAttempts.delete(run.id);
+      } else {
+        const attempts = (attempt?.attempts ?? 0) + 1;
+        policyArchiveAttempts.set(run.id, {
+          attempts,
+          nextAt: Date.now() + Math.min(60, 2 ** attempts) * 60_000,
+        });
+      }
+    }
+  };
   // First maintenance pass that could not confirm an active run with its
   // worker; a later confirmation clears it.
   const workerLoss = new Map<string, { kind: 'unreachable' | 'missing'; since: number }>();
@@ -2790,6 +2831,9 @@ export function createSim2RealRouter(
     if (runMaintenanceActive) return;
     runMaintenanceActive = true;
     try {
+      await backfillRetainedPolicies().catch((error: unknown) => {
+        console.warn('[sim2real] policy archive backfill skipped', redactInternalError(error));
+      });
       const targets = await listActiveLocalWorkerRuns();
       if (!targets.length) {
         workerLoss.clear();
@@ -2797,7 +2841,13 @@ export function createSim2RealRouter(
       }
       const activeRunIds = new Set(targets.map(({ run }) => run.id));
       for (const id of workerLoss.keys()) if (!activeRunIds.has(id)) workerLoss.delete(id);
-      const count = Math.min(4, targets.length);
+      // A 40-student class keeps ~40 Runs active; 4 per 20 s tick left each
+      // Run unconfirmed for ~200 s. Status reads are cheap, bounded requests.
+      const batchSize = Number(process.env.RDK_SIM2REAL_RECONCILE_BATCH ?? '');
+      const count = Math.min(
+        Number.isSafeInteger(batchSize) && batchSize >= 1 && batchSize <= 64 ? batchSize : 16,
+        targets.length,
+      );
       const batch = Array.from(
         { length: count },
         (_, index) => targets[(runMaintenanceOffset + index) % targets.length],
@@ -4779,7 +4829,13 @@ export function createSim2RealRouter(
           owner ??
           (!auth.isMultiUserDeployment() ? 'local-dev' : ''),
       ).trim();
-      const fetched = await resolveRunPolicyDownload(run, owner, accountId);
+      const fetched = await resolveRunPolicyDownload(run, owner, accountId, {
+        // A missed completion-time archive is repaired by any later download.
+        retain:
+          ['originman-dance', ORIGINMAN_REFERENCE_TASK].includes(run.taskId ?? '') &&
+          run.status === 'completed' &&
+          run.mock === false,
+      });
       if (!fetched.ok) {
         sendApiError(response, fetched.status, fetched.code, fetched.message, {
           retryable: fetched.status === 502,
@@ -5711,14 +5767,19 @@ export function createSim2RealRouter(
         }
       }
       if (referenceWorker && composition && training?.originmanReference) {
-        const report = await screenOriginmanReferenceWithWorker({
-          runnerUrl: referenceWorker.resource.runnerUrl,
-          token: referenceWorker.runnerToken,
-          accountId: owner ?? 'local-dev',
-          resourceId: referenceWorker.resource.id,
-          trajectory: training.originmanReference.trajectory,
-          stanceProfile: composition.stanceProfile,
-        }).catch(() => null);
+        const disconnected = new AbortController();
+        if (typeof response.once === 'function') response.once('close', () => disconnected.abort());
+        const report = await screenOriginmanReferenceWaitingForSlot(
+          {
+            runnerUrl: referenceWorker.resource.runnerUrl,
+            token: referenceWorker.runnerToken,
+            accountId: owner ?? 'local-dev',
+            resourceId: referenceWorker.resource.id,
+            trajectory: training.originmanReference.trajectory,
+            stanceProfile: composition.stanceProfile,
+          },
+          { signal: disconnected.signal },
+        ).catch(() => null);
         if (!report || !('passed' in report) || !report.passed) {
           const unsupported = report?.unsupportedStance;
           const busy = report?.busy;

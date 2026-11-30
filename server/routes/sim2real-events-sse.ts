@@ -18,7 +18,32 @@ import type { Sim2RealAuthPort } from '../sim2real/sim2real-auth.js';
 const PLUGIN_ID = 'sim2real-events-sse';
 
 const HEARTBEAT_MS = 15_000;
-const MAX_STREAMS = 64;
+// Each signed-in workbench tab holds one stream (the experiment view holds a
+// second), so a 40-student class needs ~80+ concurrent streams per process.
+// Idle SSE streams cost one socket and a 15 s heartbeat; keep a generous
+// process-wide ceiling plus a per-account cap so one tenant cannot starve
+// the class. Both are deployment-tunable.
+export const DEFAULT_SSE_MAX_STREAMS = 1_024;
+export const DEFAULT_SSE_MAX_STREAMS_PER_ACCOUNT = 12;
+
+function boundedEnvInt(name: string, fallback: number, min: number, max: number): number {
+  const raw = String(process.env[name] ?? '').trim();
+  if (!raw) return fallback;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) && parsed >= min && parsed <= max ? parsed : fallback;
+}
+
+export function sim2RealSseStreamLimits(): { total: number; perAccount: number } {
+  return {
+    total: boundedEnvInt('RDK_SIM2REAL_SSE_MAX_STREAMS', DEFAULT_SSE_MAX_STREAMS, 16, 20_000),
+    perAccount: boundedEnvInt(
+      'RDK_SIM2REAL_SSE_MAX_STREAMS_PER_ACCOUNT',
+      DEFAULT_SSE_MAX_STREAMS_PER_ACCOUNT,
+      1,
+      1_000,
+    ),
+  };
+}
 const CLAIM_EVENTS = new Set<Sim2RealDomainEventType>([
   'run.created',
   'run.updated',
@@ -95,7 +120,8 @@ export function createSim2RealEventsSseRouter(
       response.status(406).json({ error: 'SIM2REAL_SSE_ACCEPT_REQUIRED' });
       return;
     }
-    if (activeStreams.size >= MAX_STREAMS) {
+    const limits = sim2RealSseStreamLimits();
+    if (activeStreams.size >= limits.total) {
       response.status(503).json({ error: 'SIM2REAL_SSE_CAPACITY' });
       return;
     }
@@ -108,6 +134,12 @@ export function createSim2RealEventsSseRouter(
         return;
       }
       owner = accountId;
+      let owned = 0;
+      for (const client of clients.values()) if (client.owner === owner) owned++;
+      if (owned >= limits.perAccount) {
+        response.status(429).json({ error: 'SIM2REAL_SSE_ACCOUNT_CAPACITY' });
+        return;
+      }
     }
 
     response.status(200);
