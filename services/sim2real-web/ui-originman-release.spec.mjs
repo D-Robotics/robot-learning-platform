@@ -58,6 +58,7 @@ try {
       await page.goto(new URL('?robot=originman#classroom', base).href);
       await page.waitForURL(
         (url) => url.searchParams.get('robot') === 'originman' && url.hash === '#simulate',
+        { waitUntil: 'commit' },
       );
       await page.locator('#studio-originman-dance').waitFor({ state: 'visible' });
       assert.equal(await page.evaluate(() => globalThis.innerWidth), viewport.width);

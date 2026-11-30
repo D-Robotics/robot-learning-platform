@@ -2522,6 +2522,13 @@ function setView(view, { updateHash = true, scroll = true, focus = true } = {}) 
   }
   syncSidebarSubitemHighlight();
   const locationState = parseHashLocation();
+  if (locationState.view === 'classroom' && wanted === 'simulate') {
+    window.history.replaceState(
+      { rdkView: wanted },
+      '',
+      window.location.pathname + window.location.search + '#' + wanted,
+    );
+  }
   const willPush = updateHash && locationState.view !== wanted;
   if (updateHash && locationState.child && !willPush) {
     // Same-view navigation keeps the current entry; strip its stale child
