@@ -356,33 +356,52 @@ export function renderStudioDirectLoginPage(
 <link rel="stylesheet" href="${base}/tokens.css"/>
 <style>
   body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,'Segoe UI',Roboto,'PingFang SC','Microsoft YaHei',sans-serif}
-  .login-card{width:min(380px,92vw);padding:28px 26px;border:1px solid var(--line);border-radius:14px;background:var(--panel)}
-  h1{margin:0 0 4px;font-size:20px}
-  .login-sub{margin:0 0 18px;color:var(--muted);font-size:13px}
+  .login-card{width:min(400px,92vw);padding:30px 28px;border:1px solid var(--line);border-radius:16px;background:var(--panel);box-shadow:0 20px 50px rgba(27,27,24,.09)}
+  .login-brand{display:flex;align-items:center;gap:10px;margin-bottom:16px}
+  .login-logo{display:grid;place-items:center;width:36px;height:36px;border-radius:10px;background:var(--accent);color:#fff;font-size:16px;font-weight:800}
+  .login-brand-kicker{display:block;font-size:11px;font-weight:700;letter-spacing:.08em;color:var(--accent-text)}
+  .login-brand-sub{display:block;font-size:13px;font-weight:600;color:var(--text)}
+  h1{margin:0 0 6px;font-size:20px}
+  .login-sub{margin:0 0 18px;color:var(--muted);font-size:13px;line-height:1.5}
   label{display:block;margin:12px 0 6px;font-size:13px;color:var(--muted-strong)}
   input{width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid var(--line-strong);border-radius:8px;background:var(--bg);color:var(--text);font-size:14px}
+  input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-ring)}
   button{width:100%;margin-top:18px;padding:11px 12px;border:0;border-radius:8px;background:var(--accent);color:var(--panel);font-size:15px;font-weight:600;cursor:pointer}
   button:hover{filter:brightness(1.05)}
   .login-error{margin:14px 0 0;padding:10px 12px;border-radius:8px;background:var(--red-soft,#fdecec);color:var(--red-text,#a12b2b);font-size:13px}
   .login-notice{margin:14px 0 0;padding:10px 12px;border-radius:8px;background:var(--green-soft,#e9f7ee);color:var(--green-text,#1f7a44);font-size:13px}
-  .login-note{margin-top:16px;color:var(--muted);font-size:12px;line-height:1.5}
+  .login-links{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px;padding-top:14px;border-top:1px solid var(--line);font-size:13px}
+  .login-links a{color:var(--accent-text);text-decoration:none;font-weight:500}
+  .login-links a:hover{text-decoration:underline}
+  .login-note{margin:14px 0 0;color:var(--muted);font-size:12px;line-height:1.5}
 </style>
 </head>
 <body>
 <main class="login-card">
-  <h1>RDK Robot Learning Platform</h1>
-  <p class="login-sub">使用工作区账号登录，会话由统一登录服务签发。</p>
+  <div class="login-brand">
+    <span class="login-logo" aria-hidden="true">D</span>
+    <div>
+      <span class="login-brand-kicker">RDK ROBOT LEARNING PLATFORM</span>
+      <span class="login-brand-sub">机器人学习工作台</span>
+    </div>
+  </div>
+  <h1>登录工作区</h1>
+  <p class="login-sub">使用 RDK Studio 账号登录，保存训练记录并解锁真机连接与部署。</p>
   ${errorHtml}
   ${noticeHtml}
   <form method="post" action="${base}/api/sim2real/auth/studio-direct/login">
     ${workshop ? `<input type="hidden" name="workshop" value="${workshop}"/>` : ''}
     ${returnTo ? `<input type="hidden" name="returnTo" value="${returnTo.replaceAll('&', '&amp;')}"/>` : ''}
     <label for="userName">账号</label>
-    <input id="userName" name="userName" autocomplete="username" required/>
+    <input id="userName" name="userName" autocomplete="username" placeholder="手机号 / 邮箱 / 账号" required/>
     <label for="password">密码</label>
-    <input id="password" name="password" type="password" autocomplete="current-password" required/>
+    <input id="password" name="password" type="password" autocomplete="current-password" placeholder="请输入密码" required/>
     <button type="submit">登录</button>
   </form>
+  <div class="login-links">
+    <a href="${base || '.'}/">← 返回工作台（继续游客试玩）</a>
+    <a href="https://rdkstudio.d-robotics.cc/" target="_blank" rel="noreferrer">注册 / 找回密码 ↗</a>
+  </div>
   <p class="login-note">登录即表示同意以工作区身份在本平台记录训练、评测与部署数据。</p>
 </main>
 </body>

@@ -57,7 +57,7 @@ try {
   assert.deepEqual(catalog.connections, []);
   assert.deepEqual(catalog.studioDevices, []);
 
-  await page.goto(new URL('#evaluate/evaluation-run', base).href);
+  await page.goto(new URL('?robot=microduck#evaluate/evaluation-run', base).href);
   await visibleText('evaluation-empty-title', '还没有评测记录');
   await firstScreen('evaluation-empty-import');
   assert.equal(await id('evaluation-inspector').isVisible(), false);

@@ -142,10 +142,10 @@ function readProductPreference() {
     const requested = params.get('robot');
     if (Object.hasOwn(PRODUCT_PROFILES, requested)) return requested;
     if (params.get('workshop') === 'originman' || window.location.hash.split('/')[0] === '#classroom') return 'originman';
-    const value = window.localStorage?.getItem('rdk-duck-lab-product');
-    return value && PRODUCT_PROFILES[value] ? value : 'microduck';
+    const value = window.localStorage?.getItem('rdk-duck-lab-product-v2');
+    return value && PRODUCT_PROFILES[value] ? value : 'originman';
   } catch {
-    return 'microduck';
+    return 'originman';
   }
 }
 
@@ -223,7 +223,7 @@ function syncNotifyToggle() {
   if (!button) return;
   const granted =
     state.notifyEnabled && typeof Notification !== 'undefined' && Notification.permission === 'granted';
-  button.textContent = state.notifyEnabled ? '通知开' : '通知关';
+  button.textContent = state.notifyEnabled ? '系统通知 · 开' : '系统通知 · 关';
   // role="menuitemcheckbox" 只认 aria-checked；aria-pressed 在这个 role 上是
   // 无效属性，会让读屏报出两种互相矛盾的开关状态。（HTML 里已去掉，这里也
   // 必须去掉，否则 JS 每次同步都会把它加回来。）
@@ -340,9 +340,9 @@ function renderContextLive() {
     project
       ? projectDisplayName(project)
       : state.authRequired
-        ? '游客模式'
-        : state.projectsLoaded && state.projects?.length
-          ? '全部项目'
+        ? selectedProductProfile().displayName
+        : state.projectsLoaded
+          ? (state.projects?.length ? '全部项目' : selectedProductProfile().displayName)
           : '检查中',
   );
   const activeView = document.body.dataset.activeView || 'overview';
@@ -431,12 +431,13 @@ const state = {
   deployModule: 'preflight',
   trainModule: (() => {
     try {
-      const value = window.localStorage?.getItem('rdk-lab-train-module');
-      return ['run', 'contract', 'config', 'resources'].includes(value) ? value : 'run';
+      const value = window.localStorage?.getItem('rdk-lab-train-module-v2');
+      return ['run', 'contract', 'config', 'resources'].includes(value) ? value : 'config';
     } catch {
-      return 'run';
+      return 'config';
     }
   })(),
+  guestBrowseReadonly: false,
   // Explicit preference (Amershi G13): the last training profile the operator
   // actually used, restored on load and visibly labeled as pre-selected —
   // never applied silently, always one click to change.
@@ -544,8 +545,11 @@ function renderPlatformScorecard() {
   if (!grid || !total) return;
   // Guests have no account-scoped evidence, so a numeric score would read as
   // "the platform is broken". Show an explicit sign-in placeholder instead.
+  const totalDenom = total.nextElementSibling;
   if (state.authRequired && !state.overview) {
     total.textContent = '未评估';
+    total.dataset.state = 'guest';
+    if (totalDenom) totalDenom.hidden = true;
     grid.replaceChildren();
     const item = document.createElement('article');
     item.className = 'platform-score-item';
@@ -561,6 +565,8 @@ function renderPlatformScorecard() {
     if (guestNote) guestNote.textContent = '登录后即可开始累计软件门槛评分。';
     return;
   }
+  delete total.dataset.state;
+  if (totalDenom) totalDenom.hidden = false;
   const model = selectedModel();
   const telemetry = currentTelemetry();
   const runs = runsForCurrentModel();
@@ -1591,8 +1597,42 @@ function announce(text) {
   node.textContent = String(text || '');
 }
 
+const MAX_VISIBLE_TOASTS = 3;
 let lastToastKey = ''; let lastToastAt = 0;
-function showToast(message, tone = 'normal') {
+
+function inferToastGroup(message, explicitGroup) {
+  if (explicitGroup) return String(explicitGroup);
+  const text = String(message || '');
+  if (text.startsWith('已切换到 ') || text.startsWith('已载入 ')) return 'context-switch';
+  if (text.startsWith('当前动作任务：')) return 'task-switch';
+  if (text.startsWith('已切换项目：') || text === '已切换到全部项目') return 'project-switch';
+  return '';
+}
+
+function appendToastNode(region, toast, durationMs, replaceGroup = '') {
+  if (replaceGroup) {
+    toast.dataset.toastGroup = replaceGroup;
+    region.querySelectorAll(`[data-toast-group="${replaceGroup}"]`).forEach((node) => node.remove());
+  }
+  while (region.children.length >= MAX_VISIBLE_TOASTS) {
+    region.firstElementChild?.remove();
+  }
+  region.append(toast);
+  const timer = window.setTimeout(() => toast.remove(), durationMs);
+  toast.dataset.toastTimer = String(timer);
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'toast-close';
+  close.setAttribute('aria-label', '关闭通知');
+  close.textContent = '×';
+  close.addEventListener('click', () => {
+    window.clearTimeout(timer);
+    toast.remove();
+  });
+  toast.append(close);
+}
+
+function showToast(message, tone = 'normal', options = {}) {
   const region = $('toast-region');
   if (!region) return;
   const toast = document.createElement('div');
@@ -1610,9 +1650,12 @@ function showToast(message, tone = 'normal') {
     .replace(/NetworkError/gi, '网络连接失败，请检查网络。')
     .replace(/Unauthorized|Authentication required/gi, '请先登录后再继续。')
     .replace(/Timeout|timed out/gi, '请求超时，请检查设备或服务连接。');
-  toast.textContent = translated;
-  region.append(toast);
-  window.setTimeout(() => toast.remove(), 4800);
+  const body = document.createElement('span');
+  body.className = 'toast-body';
+  body.textContent = translated;
+  toast.append(body);
+  const group = inferToastGroup(translated, options && typeof options === 'object' ? options.group : '');
+  appendToastNode(region, toast, 4800, group);
 }
 
 // 统一错误恢复路径：发生了什么 → 影响 → 下一步动作。原始工程报错进
@@ -1623,15 +1666,17 @@ function showRecoverableError(what, impact, actionLabel, onAction) {
   const toast = document.createElement('div');
   toast.className = 'toast toast-error toast-recoverable';
   toast.setAttribute('role', 'alert');
+  const content = document.createElement('div');
+  content.className = 'toast-body';
   const title = document.createElement('strong');
   title.textContent = String(what || '操作失败');
-  toast.append(title);
+  content.append(title);
   const impactText = String(impact || '').trim();
   if (impactText) {
-    const impact = document.createElement('span');
-    impact.className = 'toast-impact';
-    impact.textContent = impactText;
-    toast.append(impact);
+    const impactNode = document.createElement('span');
+    impactNode.className = 'toast-impact';
+    impactNode.textContent = impactText;
+    content.append(impactNode);
   }
   if (actionLabel && typeof onAction === 'function') {
     const action = document.createElement('button');
@@ -1642,10 +1687,10 @@ function showRecoverableError(what, impact, actionLabel, onAction) {
       toast.remove();
       onAction();
     });
-    toast.append(action);
+    content.append(action);
   }
-  region.append(toast);
-  window.setTimeout(() => toast.remove(), 9000);
+  toast.append(content);
+  appendToastNode(region, toast, 9000);
 }
 
 function safeLoginUrl(value) {
@@ -1783,11 +1828,15 @@ async function fetchPublicHealth() {
   return state.publicHealth;
 }
 
+function defaultLoginUrl() {
+  return BASE_PATH ? `${BASE_PATH}/login` : './login';
+}
+
 /* 登录入口 href 回填：publicHealth 晚于首个 401 门到达时修正默认跳转。 */
 function syncAuthGateLoginLinks() {
   if (!state.authRequired) return;
   const loginUrl = withLocalReturnTo(
-    safeLoginUrl(state.publicHealth?.ssoLoginUrl || '/rdkstudio/'),
+    safeLoginUrl(state.publicHealth?.ssoLoginUrl || defaultLoginUrl()),
   );
   for (const node of [$('auth-login-button'), $('login-link'), $('auth-gate-banner-login')]) {
     node?.setAttribute('href', loginUrl);
@@ -1830,6 +1879,7 @@ function setAuthGate(payload) {
   state.authRequired = true;
   pauseAuthScopedPolls();
   disconnectEventStream();
+  document.body.classList.add('is-guest');
   if (enteringGuestMode) {
     clearPreflightSource();
     stationDiscovery = null;
@@ -1844,7 +1894,7 @@ function setAuthGate(payload) {
   const loginUrl = withLocalReturnTo(safeLoginUrl(
     payload && typeof payload === 'object' && typeof payload.ssoLoginUrl === 'string'
       ? payload.ssoLoginUrl
-      : state.publicHealth?.ssoLoginUrl || '/rdkstudio/',
+      : state.publicHealth?.ssoLoginUrl || defaultLoginUrl(),
   ));
   const gate = $('auth-gate');
   const loginButton = $('auth-login-button');
@@ -1943,6 +1993,7 @@ async function logoutAccount() {
 function clearAuthGate() {
   state.authRequired = false;
   state.authNoticeShown = false;
+  document.body.classList.remove('is-guest');
   $('auth-gate')?.setAttribute('hidden', '');
   $('login-link')?.setAttribute('hidden', '');
   const panel = $('auth-gate-panel');
@@ -1950,7 +2001,7 @@ function clearAuthGate() {
   if (panel) panel.hidden = true;
   if (toggle) {
     toggle.setAttribute('aria-expanded', 'false');
-    toggle.textContent = '登录 / 展开表单';
+    toggle.textContent = '展开登录表单';
   }
   setAuthLoginError('');
   syncServicePill();
@@ -2266,11 +2317,11 @@ const VIEW_STAGE_LABELS = {
 // view with another node, but it always selects a distinct module, filter, or
 // evidence panel so the destination is visible and bookmarkable.
 const FLOW_CHILD_CONTEXTS = {
-  simulate: { kicker: '01 · 数据与仿真', title: '仿真与录制', description: '运行 MicroDuck 场景，录制可回放轨迹。' },
-  replays: { kicker: '01 · 数据与仿真', title: '轨迹与回放', description: '按运行筛选轨迹，并打开逐帧回放证据。', view: 'records', recordTab: 'run', focus: '#history-list' },
+  simulate: { kicker: '01 · 数据与仿真', title: '仿真与录制', description: '运行仿真场景，录制可回放轨迹。' },
+  replays: { kicker: '01 · 数据与仿真', title: '轨迹与回放', description: '按运行与来源筛选录制轨迹和遥测，打开逐帧回放证据。', view: 'records', recordTab: 'run', focus: '#history-list' },
   'run-history': { kicker: '证据与记录', title: '训练记录', description: '查找本轮运行，查看评测、回放和制品。', view: 'records', recordTab: 'run' },
-  prepare: { kicker: '02 · 训练与策略', title: '模型与契约', description: '登记 Manifest，校验观测、动作和设备兼容性。', view: 'train', trainModule: 'contract', focus: '#contract-fold' },
-  configure: { kicker: '02 · 训练与策略', title: '训练配置', description: '配置训练参数和算力。OriginMan 可在此设置舞蹈目标。', view: 'train', trainModule: 'config', focus: '#train-module-config' },
+  prepare: { kicker: '02 · 训练与策略', title: '模型与契约', description: '登记模型配置（Manifest），校验观测、动作和设备兼容性。', view: 'train', trainModule: 'contract', focus: '#contract-fold' },
+  configure: { kicker: '02 · 训练与策略', title: '训练配置', description: '配置训练参数、算法与执行算力。', view: 'train', trainModule: 'config', focus: '#train-module-config' },
   submit: { kicker: '02 · 训练与策略', title: 'Run 与进度', description: '提交训练任务，查看实时曲线、状态和引擎日志。', view: 'train', trainModule: 'run', focus: '#train-module-run-model' },
   'evaluation-run': { kicker: '03 · 评测与证据', title: '发起评测', description: '查看训练结果，或导入轨迹检查遥测。', view: 'evaluate', evalModule: 'run', focus: '#evaluation-run-panel' },
   comparison: { kicker: '03 · 评测与证据', title: '结果对比', description: '比较最近 Run 的成功率、奖励和跌倒率趋势。', view: 'evaluate', evalModule: 'comparison', focus: '#evaluation-comparison-panel' },
@@ -2285,7 +2336,7 @@ const FLOW_CHILD_CONTEXTS = {
 const VIEW_BANNERS = {
   simulate: { kicker: '01 · 数据与仿真', title: '仿真与录制', description: '先把动作任务跑通并录下可复用轨迹，训练、评测和部署都从这份证据继续。' },
   records: { kicker: '证据中心', title: '证据与记录', description: '轨迹、训练 Run、评测证据、模型制品和部署记录统一管理；点击一条记录可继续回放或查看详情。' },
-  resources: { kicker: '证据中心', title: '执行资源', description: '管理本机 Agent、远程 GPU 和云端算力；训练页只选资源，不混入训练配置。' },
+  resources: { kicker: '证据中心', title: '执行资源', description: '统一管理本机 Agent、远程 GPU 与云端算力，供训练任务调用。' },
   station: { kicker: '04 · 设备与发布', title: '设备控制台', description: '设备档案、实时遥测、安全控制、策略运行时与诊断集中在此。' },
 };
 
@@ -2360,26 +2411,67 @@ function renderFlowBanner() {
   banner.hidden = false;
   setText('flow-context-kicker', ctx.kicker);
   setText('flow-context-title', ctx.title);
-  setText('flow-context-description', document.body.dataset.flowChild === 'simulate'
+  const activeChild = document.body.dataset.flowChild || MODULE_FLOW_CHILD[view]?.[activeModuleOf(view)] || '';
+  const dynamicDescription = activeChild === 'simulate'
     ? `运行 ${selectedProductProfile().displayName} 场景，录制可回放轨迹。`
-    : ctx.description);
+    : activeChild === 'configure'
+      ? (state.productId === 'originman'
+          ? '配置 OriginMan 舞蹈作品、训练参数与执行算力。'
+          : '配置训练档位、算法、引擎与执行算力，可选从历史检查点续训。')
+      : ctx.description;
+  setText('flow-context-description', dynamicDescription);
+}
+
+function syncSidebarSubitemHighlight() {
+  const view = document.body.dataset.activeView || 'overview';
+  const explicitChild = document.body.dataset.flowChild || '';
+  let activeChild = explicitChild && FLOW_CHILD_CONTEXTS[explicitChild] && (FLOW_CHILD_CONTEXTS[explicitChild].view || view) === view
+    ? explicitChild
+    : '';
+  if (!activeChild) {
+    if (view === 'simulate') activeChild = 'simulate';
+    else if (view === 'train') activeChild = MODULE_FLOW_CHILD.train[activeModuleOf('train')] || 'submit';
+    else if (view === 'evaluate') activeChild = MODULE_FLOW_CHILD.evaluate[activeModuleOf('evaluate')] || 'evaluation-run';
+    else if (view === 'deploy') activeChild = MODULE_FLOW_CHILD.deploy[activeModuleOf('deploy')] || 'preflight';
+    else if (view === 'station') activeChild = 'devices';
+  }
+  let activeGroup = null;
+  document.querySelectorAll('.sidebar .nav-subitem[data-flow-child]').forEach((control) => {
+    const isActive = Boolean(activeChild) && control.dataset.flowChild === activeChild;
+    control.classList.toggle('is-active', isActive);
+    if (isActive) {
+      control.setAttribute('aria-current', 'page');
+      activeGroup = control.closest('.sidebar-nav-group');
+      activeGroup?.setAttribute('open', '');
+    } else {
+      control.removeAttribute('aria-current');
+    }
+  });
+  document.querySelectorAll('.sidebar .sidebar-nav-group').forEach((group) => {
+    if (group !== activeGroup) group.removeAttribute('open');
+  });
 }
 
 function setView(view, { updateHash = true, scroll = true, focus = true } = {}) {
-  if (view === 'classroom' || (view === 'simulate' && state.productId === 'originman')) {
-    const dance = new URL('./workshop.html?course=dance&start=1', window.location.href);
-    if (view === 'classroom') window.location.replace(dance);
-    else window.location.assign(dance);
-    return;
+  if (view === 'classroom') {
+    state.productId = 'originman';
+    view = 'simulate';
   }
   const wanted =
     WORKFLOW_VIEWS.includes(view) && (view !== 'admin' || state.platformAdmin) ? view : 'overview';
   clearFlowChild();
   const changed = document.body.dataset.activeView !== wanted;
   document.body.dataset.activeView = wanted;
+  // Smart Train default: open Config unless a Run is currently active (or user is on Custom without a model).
+  if (wanted === 'train' && changed) {
+    const hasActiveRun = runsForCurrentModel().some((run) => isActiveRunStatus(run.status));
+    const defaultModule = hasActiveRun ? 'run' : (state.productId === 'custom' && !selectedModel() ? 'contract' : 'config');
+    setTrainModule(defaultModule, { persist: false });
+  }
   // Keep the compact project / stage breadcrumb in sync even before the next
   // data refresh; changing views is itself a state change the user needs to see.
   renderContextLive();
+  syncGuestViewGate();
   document.querySelectorAll('[data-view-section]').forEach((section) => {
     section.hidden = section.dataset.viewSection !== wanted;
   });
@@ -2390,16 +2482,21 @@ function setView(view, { updateHash = true, scroll = true, focus = true } = {}) 
   // 子界面分割默认值：进入多模块视图而未指定子项时落到第一个模块，
   // 保证「一次只看到一个子项的内容」（D-002）。
   applySubinterfacePartition(wanted, document.body.dataset.flowChild || '');
+  const topnavOwner = ({ resources: 'train', records: 'evaluate', station: 'deploy' }[wanted]) || wanted;
   document.querySelectorAll('[data-view-target]').forEach((control) => {
-    const active = control.dataset.viewTarget === wanted;
+    const isTopnav = control.classList.contains('studio-nav-link');
+    const active = isTopnav
+      ? control.dataset.viewTarget === topnavOwner
+      : control.dataset.viewTarget === wanted;
     const isNavigationControl =
       control.classList.contains('nav-item') ||
-      control.classList.contains('module-item');
+      control.classList.contains('module-item') ||
+      isTopnav;
     control.classList.toggle('is-active', active && isNavigationControl);
     // Keep one canonical current-page announcement for screen readers. The
     // module cards and workflow strip still receive the visual active class,
     // but they are alternate entry points rather than additional pages.
-    if (control.classList.contains('nav-item')) {
+    if (control.classList.contains('nav-item') || isTopnav) {
       if (active) control.setAttribute('aria-current', 'page');
       else control.removeAttribute('aria-current');
     } else {
@@ -2423,7 +2520,15 @@ function setView(view, { updateHash = true, scroll = true, focus = true } = {}) 
       .querySelector('[data-view-section="deploy"]')
       ?.setAttribute('data-active-deploy-module', state.deployModule || 'preflight');
   }
+  syncSidebarSubitemHighlight();
   const locationState = parseHashLocation();
+  if (locationState.view === 'classroom' && wanted === 'simulate') {
+    window.history.replaceState(
+      { rdkView: wanted },
+      '',
+      window.location.pathname + window.location.search + '#' + wanted,
+    );
+  }
   const willPush = updateHash && locationState.view !== wanted;
   if (updateHash && locationState.child && !willPush) {
     // Same-view navigation keeps the current entry; strip its stale child
@@ -2574,6 +2679,7 @@ function setFlowChild(child, { updateHash = true, focus = true } = {}) {
   // 子界面分割（D-002）：让视图只展示当前子项自己的面板。
   applySubinterfacePartition(document.body.dataset.activeView || 'overview', wanted);
   renderContextLive();
+  if ((document.body.dataset.activeView || context.view) === 'records') renderHistory();
   const active = [...document.querySelectorAll('[data-flow-child]')].find(
     (control) => control !== document.body && control.dataset.flowChild === wanted,
   );
@@ -2617,8 +2723,18 @@ function setTrainModule(module, { persist = true } = {}) {
     tab.tabIndex = active ? 0 : -1;
   });
   if (persist) {
-    try { window.localStorage?.setItem('rdk-lab-train-module', wanted); } catch { /* optional */ }
+    try { window.localStorage?.setItem('rdk-lab-train-module-v2', wanted); } catch { /* optional */ }
   }
+  // Keep the active train tabpanel (and any ancestor tabpanel hosting it) exposed in the accessibility tree.
+  section?.querySelectorAll('[role="tabpanel"][data-train-module]').forEach((panel) => {
+    const active =
+      panel.dataset.trainModule === wanted ||
+      Boolean(panel.querySelector(`[role="tabpanel"][data-train-module="${wanted}"]`));
+    if (active) panel.removeAttribute('aria-hidden');
+    else panel.setAttribute('aria-hidden', 'true');
+  });
+  syncSidebarSubitemHighlight();
+  renderFlowBanner();
 }
 
 function setStationModule(module) {
@@ -2635,6 +2751,12 @@ function setStationModule(module) {
     // roving tabindex：整组 tab 只占一个 Tab 停靠点，组内用方向键移动。
     tab.setAttribute('tabindex', active ? '0' : '-1');
   });
+  section?.querySelectorAll('[role="tabpanel"][data-station-module]').forEach((panel) => {
+    const active = panel.dataset.stationModule === wanted;
+    if (active) panel.removeAttribute('aria-hidden');
+    else panel.setAttribute('aria-hidden', 'true');
+  });
+  syncSidebarSubitemHighlight();
 }
 
 function modelLabel(model) {
@@ -2671,7 +2793,8 @@ function selectedProductProfile() {
 const STATION_PROFILE_BY_PRODUCT = Object.freeze({
   microduck: 'microduck-x5',
   originbot: 'originbot-x5',
-  'rdk-duck': 'custom',
+  originman: 'originman-x5',
+  'rdk-duck': 'rdk-duck-x5',
   custom: 'custom',
 });
 let stationProfileProductId = '';
@@ -2759,18 +2882,19 @@ function renderProjectContext() {
   }
   if (select) {
     const current = state.projectId;
-    syncSelect(
-      select,
-      [
-        { value: '', textContent: '全部项目' },
-        ...(state.projects || []).map((item) => ({
-          value: String(item.id),
-          textContent: projectDisplayName(item),
-          title: item.description ? String(item.description) : '',
-        })),
-      ],
-      current && (state.projects || []).some((item) => String(item.id) === current) ? current : '',
-    );
+    const options = [
+      { value: '', textContent: '全部项目' },
+      ...(state.projects || []).map((item) => ({
+        value: String(item.id),
+        textContent: projectDisplayName(item),
+        title: item.description ? String(item.description) : '',
+      })),
+    ];
+    const selectedValue =
+      current && (state.projects || []).some((item) => String(item.id) === current) ? current : '';
+    syncSelect(select, options, selectedValue);
+    const topbarProject = $('topbar-project-select');
+    if (topbarProject) syncSelect(topbarProject, options, selectedValue);
   }
   const profile = selectedProductProfile();
   const header = project ? `${projectDisplayName(project)} · ${profile.displayName}` : profile.projectName;
@@ -2985,8 +3109,11 @@ function renderSelects() {
   const modelSelect = $('model-select');
   const deviceSelect = $('device-select');
   const computeSelect = $('compute-resource-select');
-  if (!PRODUCT_PROFILES[state.productId]) state.productId = 'microduck';
+  if (!PRODUCT_PROFILES[state.productId]) state.productId = 'originman';
   if (productSelect) productSelect.value = state.productId;
+  const topbarProduct = $('topbar-product-select');
+  if (topbarProduct) topbarProduct.value = state.productId;
+  renderStudioHeroStage();
   if (taskSelect) {
     const taskIds = state.productId === 'originbot' ? ORIGINBOT_TASK_IDS : Object.keys(ACTION_TASKS).filter((id) => !ORIGINBOT_TASK_IDS.includes(id));
     if (!taskIds.includes(state.taskId)) state.taskId = state.productId === 'originbot' ? 'goal-navigation' : 'walk';
@@ -3248,10 +3375,11 @@ async function autoDetectLocalGpuAgent() {
   const resource = payload?.resource;
   $('compute-resource-name').value = resource?.name || '本机 GPU Agent';
   $('compute-resource-url').value = `${agentBase}/proxy/train`;
+  document.querySelector('.compute-resource-add')?.setAttribute('open', '');
   if (resource) {
-    setText('compute-resource-form-status', '已发现本机 Agent，点击“添加 GPU”完成接入。');
+    setText('compute-resource-form-status', '已发现本机 Agent，点击下方「添加 GPU」完成接入。');
   } else {
-    setText('compute-resource-form-status', '已发现 Agent，但本机 Worker 尚未连接；先启动 Local Worker，再点击“添加 GPU”。');
+    setText('compute-resource-form-status', '已发现 Agent，但本机 Worker 尚未连接；先启动 Local Worker，再点击下方「添加 GPU」。');
   }
 }
 
@@ -3566,6 +3694,8 @@ function renderIntegrations() {
   );
   const actionHint = state.runSubmitting
     ? ['waiting', '正在提交运行请求…']
+    : guestWorkspace
+      ? ['waiting', '游客模式 · 登录后可发起训练、保存模型与查看运行进度。']
     : !overviewReady
       ? ['waiting', '正在读取模型、项目和训练后端状态…']
     : !model
@@ -3583,30 +3713,45 @@ function renderIntegrations() {
   $('browser-run-button')?.toggleAttribute('disabled', state.runSubmitting || !browserRunnable);
   $('browser-run-button')?.setAttribute(
     'title',
-    !browserAvailable
-      ? '当前产品线尚未配置浏览器仿真适配器'
-      : !model
-        ? '请先选择模型'
-        : !model.builtin
-          ? '浏览器仿真只运行官方参考策略；登记模型请使用本地 worker 或 RoboGo'
-          : '',
+    guestWorkspace
+      ? '请先登录工作区后再发起训练与回放任务'
+      : !browserAvailable
+        ? '当前产品线尚未配置浏览器仿真适配器'
+        : !model
+          ? '请先选择模型'
+          : !model.builtin
+            ? '浏览器仿真只运行官方参考策略；登记模型请使用本地 worker 或 RoboGo'
+            : '',
+  );
+  $('contract-run-button')?.setAttribute(
+    'title',
+    guestWorkspace ? '请先登录后校验模型契约' : !model ? '请先选择或登记模型版本' : '校验当前模型的观测、动作与设备契约',
+  );
+  $('robogo-run-button')?.setAttribute(
+    'title',
+    guestWorkspace ? '请先登录后使用云端算力训练' : !model ? '请先选择或登记模型版本' : '通过 RoboGo 提交训练任务',
   );
   renderBoard();
   $('contract-run-button')?.toggleAttribute('disabled', state.runSubmitting || !model);
   $('local-run-button')?.toggleAttribute('disabled', state.runSubmitting || !model || !storageReady || (!localConfigured && !selectedComputeResource));
   const configSubmit = $('training-config-submit');
   if (configSubmit) {
-    setText('training-config-context', model
-      ? `${model.manifest?.displayName || model.id} · ${selectedTask().label}`
-      : '尚未选择模型');
+    setText('training-config-context', guestWorkspace
+      ? `游客模式 · ${selectedProductProfile().displayName}（登录后可提交训练）`
+      : model
+        ? `${model.manifest?.displayName || model.id} · ${selectedTask().label}`
+        : '尚未选择模型');
     configSubmit.textContent = state.runSubmitting ? '正在提交…' : '检查并提交训练';
     const resource = localTrainingResource($('training-engine')?.value);
-    setText('training-config-submit-hint', !model ? '先选择模型或登记契约。'
+    setText('training-config-submit-hint', guestWorkspace
+      ? '请先登录工作区后再提交训练任务。'
+      : !model ? '先选择模型或登记契约。'
       : !storageReady ? '工作区存储尚不可写。'
         : !(resource?.status === 'online' || localReady) ? '请选择可用的训练资源，或打开其他训练方式。'
           : !resource && local.mock ? '当前算力为 Mock，仅验证流程，训练结束后没有回放。' : '');
-    configSubmit.disabled = state.runSubmitting || !model || !storageReady ||
+    configSubmit.disabled = state.runSubmitting || guestWorkspace || !model || !storageReady ||
       !(resource ? resource.status === 'online' : localReady);
+    configSubmit.title = guestWorkspace ? '请先登录工作区后再提交训练' : '';
   }
   $('robogo-run-button')?.toggleAttribute('disabled', state.runSubmitting || !model || !storageReady || !robogoRunnerAvailable);
   const simulatorFrame = $('simulator-frame');
@@ -3647,7 +3792,11 @@ function renderIntegrations() {
       : simulator.browser?.entryUrl
         ? configuredBrowserEntry || appRelativePath(SIMULATOR_PATH)
         : appRelativePath(SIMULATOR_PATH);
-  const microduckMissing = profile.id === 'microduck' && simulator.browser?.state === 'missing';
+  const microduckMissing = profile.id === 'microduck' && (
+    simulator.browser?.state === 'missing' ||
+    (state.authRequired && state.publicHealth?.microduck?.state === 'missing') ||
+    !browserAvailable
+  );
   if (simulatorFrame && simulatorFrame.getAttribute('src') !== browserEntry) {
     simulatorFrame.setAttribute('src', browserEntry);
   }
@@ -4217,10 +4366,19 @@ function renderBoard() {
   $('deploy-open-run').textContent = source ? '返回运行详情' : '选择运行制品';
   $('deploy-open-run').disabled = Boolean(source && !findPreflightRun(source));
   $('device-select').disabled = busy || !anyDevice;
-  const deviceText = !state.overview ? '正在读取板卡状态' : !device
+  const guestBoard = state.authRequired && !state.overview;
+  const deviceText = guestBoard
+    ? '登录后可连接并预检目标板卡'
+    : !state.overview ? '正在读取板卡状态' : !device
     ? anyDevice ? '请选择目标板卡' : '还没有目标板卡'
     : deviceConnected ? '设备在线' : '未检测到实时连接';
   summary.replaceChildren(retrainingElement('strong', '', deviceText));
+  if (guestBoard) {
+    summary.append(retrainingElement('p', 'small-note', '游客模式支持浏览器仿真与示例回放；连接真机和保存预检计划需先登录工作区。'));
+    const loginCta = retrainingElement('a', 'button button-primary button-small', '登录工作区');
+    loginCta.href = withLocalReturnTo(safeLoginUrl(state.publicHealth?.ssoLoginUrl || `${BASE_PATH}/login`));
+    summary.append(loginCta);
+  }
   if (device) {
     summary.append(retrainingElement('p', 'small-note',
       [platform || '板型待探测', device.lastCheckedAt ? '最近检查 ' + formatDate(device.lastCheckedAt) : '尚无连接检查'].join(' · ')));
@@ -4278,14 +4436,37 @@ function renderBoard() {
   const create = $('plan-button');
   const execute = $('preflight-button');
   detect.disabled = Boolean(busy || !device || agent?.available !== true);
+  detect.title = guestBoard
+    ? '请先登录工作区并连接目标板卡'
+    : !device
+      ? '请先在设备管理中添加并选择目标板卡'
+      : agent?.available !== true
+        ? '板端检查通道暂不可用，请确认设备在线'
+        : '探测目标板卡的硬件型号与架构';
   create.disabled = Boolean(busy || !canWrite || !model || !platform || !sourceValid || plan?.status === 'running');
-  create.textContent = plan ? '重新生成计划' : '生成预检计划';
+  create.title = guestBoard
+    ? '请先登录工作区后再生成预检计划'
+    : !model
+      ? '请先选择或登记模型版本'
+      : !platform
+        ? '请先选择并探测目标板卡型号'
+        : !canWrite
+          ? '当前工作区台账暂不可写'
+          : '生成当前模型与板卡的只读预检计划';
+  create.textContent = plan ? '② 重新生成计划' : '② 生成预检计划';
   execute.disabled = Boolean(busy || !canWrite || !plan || ['running', 'completed'].includes(plan.status) || agent?.available !== true);
+  execute.title = guestBoard
+    ? '请先登录工作区并生成预检计划'
+    : !plan
+      ? '请先点击“② 生成预检计划”'
+      : agent?.available !== true
+        ? '板端检查通道暂不可用，请确认板卡在线'
+        : '执行只读硬件与环境预检（不会驱动电机）';
   create.classList.toggle('button-primary', !plan);
   create.classList.toggle('button-ghost', Boolean(plan));
   execute.classList.toggle('button-primary', Boolean(plan));
   execute.classList.toggle('button-ghost', !plan);
-  execute.textContent = boardPassed || boardBlocked ? '重新执行板端检查' : '执行只读预检';
+  execute.textContent = boardPassed || boardBlocked ? '③ 重新执行板端检查' : '③ 执行只读预检';
 }
 
 const RECORD_TYPE_LABELS = Object.freeze({
@@ -4388,6 +4569,15 @@ function renderHistory() {
     .sort((a, b) => String(b.recordType === 'run' ? runRecordTime(b) : b.createdAt || '')
       .localeCompare(String(a.recordType === 'run' ? runRecordTime(a) : a.createdAt || '')))
     .slice(0, 30);
+  const activeFlowChild = document.body.dataset.flowChild || '';
+  setText(
+    'records-panel-title',
+    activeFlowChild === 'replays'
+      ? '轨迹与遥测记录'
+      : activeFlowChild === 'evaluation-evidence'
+        ? '评测与全链路证据'
+        : '全部证据与记录',
+  );
   setText(
     'records-count',
     records.length + ' 条记录 · 仅当前产品 ' + selectedProductProfile().displayName,
@@ -4395,6 +4585,9 @@ function renderHistory() {
   root.replaceChildren();
   if (!records.length) {
     const hasBrowserSimulator = Boolean(selectedProductProfile().simulatorPath);
+    const isGuest = state.authRequired && !state.overview;
+    const isReplaysContext = activeFlowChild === 'replays' || state.recordsTab === 'telemetry';
+    const isEvalContext = activeFlowChild === 'evaluation-evidence';
     // 项目筛选会把未归属到本项目的账号级运行隐藏（projectIncludesRecord）。
     // 这种「被筛选造成的空」必须如实说明，否则用户会误以为账号里真的
     // 没有任何运行记录（D-002 同源的诚实性要求）。
@@ -4404,16 +4597,29 @@ function renderHistory() {
       : 0;
     const emptyHint = runsHiddenByProject
       ? `当前项目「${projectDisplayName(project)}」下没有可归属的运行记录。该模型在账号内共有 ${runsHiddenByProject} 条运行，尚未关联到本项目；在项目设置里关联该模型后即可在此查看。`
+      : isGuest
+        ? (isReplaysContext
+            ? '游客模式不保存云端轨迹记录；可先在浏览器仿真中录制并导出 JSONL，或在评测页体验示例回放。'
+            : '游客模式不保存云端历史记录；登录后会自动留存全部运行、评测与部署证据。')
+      : isReplaysContext
+        ? '还没有录制轨迹或遥测记录。先在「仿真与录制」录一段轨迹，或在评测页导入 JSONL。'
+      : isEvalContext
+        ? '还没有评测与可追溯证据。完成一次训练或导入遥测后，证据链会自动汇总到这里。'
       : hasBrowserSimulator
-        ? '还没有运行记录。先校验契约或打开浏览器仿真。'
+        ? '还没有运行记录。先打开浏览器仿真录制轨迹，或发起一次训练。'
         : '还没有运行记录。先登记模型契约，再发起本地或 GPU 训练。';
+    const primaryLabel = isReplaysContext ? '打开仿真录制' : isEvalContext ? '去发起评测' : hasBrowserSimulator ? '打开仿真录制' : '去配置训练';
+    const primaryAction = isReplaysContext ? 'simulate' : isEvalContext ? 'evaluate' : hasBrowserSimulator ? 'simulate' : 'train';
+    const secondaryLabel = isReplaysContext ? '查看示例回放' : isGuest ? '登录工作区' : '去发起训练';
+    const secondaryAction = isReplaysContext ? 'evaluate' : isGuest ? 'login' : 'train';
     root.innerHTML = query
       ? '<div class="empty-state records-empty"><strong>没有匹配的记录</strong><span>试试任务名、运行编号、模型或状态，或清空搜索查看当前分类。</span><button type="button" class="button button-ghost button-small" data-empty-action="clear-search">清空搜索</button></div>'
-      : `<div class="empty-state records-empty"><strong>${escapeHtml(emptyHint)}</strong><span>每条记录都会关联当前任务、模型和时间，可从这里打开详情或进入下一步。</span><div class="records-empty-actions"><button type="button" class="button button-primary button-small" data-empty-action="simulate">打开仿真录制</button><button type="button" class="button button-ghost button-small" data-empty-action="train">去发起训练</button></div></div>`; // escape-audit:allow emptyHint has been escaped via escapeHtml above
+      : `<div class="empty-state records-empty"><strong>${escapeHtml(emptyHint)}</strong><span>每条记录都会关联当前任务、模型和时间，可从这里打开详情或进入下一步。</span><div class="records-empty-actions"><button type="button" class="button button-primary button-small" data-empty-action="${primaryAction}">${escapeHtml(primaryLabel)}</button><button type="button" class="button button-ghost button-small" data-empty-action="${secondaryAction}">${escapeHtml(secondaryLabel)}</button></div></div>`; // escape-audit:allow emptyHint/labels escaped via escapeHtml and action values are fixed literals
     root.querySelectorAll('[data-empty-action]').forEach((button) => button.addEventListener('click', () => {
       const action = button.dataset.emptyAction;
       if (action === 'clear-search') { const input = $('record-search'); if (input) input.value = ''; state.recordsQuery = ''; renderHistory(); return; }
-      setView(action === 'train' ? 'train' : 'simulate');
+      if (action === 'login') { window.location.assign(withLocalReturnTo(safeLoginUrl(state.publicHealth?.ssoLoginUrl || defaultLoginUrl()))); return; }
+      setView(action === 'train' ? 'train' : action === 'evaluate' ? 'evaluate' : 'simulate');
     }));
     return;
   }
@@ -4889,9 +5095,9 @@ function openRecordDetails(record) {
         : isArtifact
           ? record.runtime || '—'
           : isTelemetry
-            ? record.source || 'import'
+            ? (record.source === 'demo-fixture' ? '示例演示数据' : record.source || '本地导入')
             : isEvaluation
-              ? record.source || 'platform'
+              ? (record.source === 'demo-fixture' ? '示例演示数据' : record.source || '平台评测')
               : record.mode || '—',
     ],
     ...(isRun && record.taskId
@@ -4980,12 +5186,12 @@ function openRecordDetails(record) {
         '<p class="small-note">绿线为每轮均值奖励（左轴），蓝线为近期成功率（右轴）。数据点由 worker 从引擎 stdout 解析，仅来自本次运行。</p></div>'
       : '') +
     (isRun && record.checkpoint
-      ? '<div><strong class="run-detail-block-title">Checkpoint</strong><pre class="run-detail-code">' +
+      ? '<details class="run-detail-raw-fold"><summary>查看 Checkpoint 原始数据（JSON）</summary><pre class="run-detail-code">' +
         escapeHtml(JSON.stringify(record.checkpoint, null, 2)) +
-        '</pre></div>'
+        '</pre></details>'
       : '') +
     (isArtifact
-      ? '<div><strong class="run-detail-block-title">制品元数据</strong><pre class="run-detail-code">' +
+      ? '<details class="run-detail-raw-fold"><summary>查看制品元数据（JSON）</summary><pre class="run-detail-code">' +
         escapeHtml(
           JSON.stringify(
             {
@@ -4999,12 +5205,12 @@ function openRecordDetails(record) {
             2,
           ),
         ) +
-        '</pre></div>'
+        '</pre></details>'
       : '') +
     (isTelemetry
-      ? '<div><strong class="run-detail-block-title">遥测摘要</strong><pre class="run-detail-code">' +
+      ? '<details class="run-detail-raw-fold"><summary>查看遥测摘要原始数据（JSON）</summary><pre class="run-detail-code">' +
         escapeHtml(JSON.stringify(record.telemetrySummary || {}, null, 2)) +
-        '</pre></div>'
+        '</pre></details>'
       : '') +
     (isEvaluation
       ? '<div><strong class="run-detail-block-title">评测证据</strong><pre class="run-detail-code">' +
@@ -5771,10 +5977,17 @@ function wireRunRecordFeedback(record) {
     mount.replaceChildren();
     delete mount.dataset.feedbackWired;
   }
+  const feedbackLabel = record?.recordType === 'telemetry'
+    ? '针对当前遥测证据'
+    : record?.recordType === 'evaluation'
+      ? '针对当前评测证据'
+      : record?.recordType === 'artifact'
+        ? '针对当前模型制品'
+        : '针对当前打开的运行记录';
   wireFeedbackControl(mount, {
     surface: 'run-record',
     runId: record?.id,
-    contextLabel: '针对当前打开的运行记录',
+    contextLabel: feedbackLabel,
   });
 }
 
@@ -6703,6 +6916,12 @@ function renderReplayPlayer() {
     runs.some((run) => run.id === current) ? current : '',
   );
   const loaded = state.replay.loaded && !state.replay.loading && state.replay.runId === select.value;
+  // When local/demo telemetry is already rendered by <rdk-run-inspector> and no
+  // server-saved run exists to load here, hide the redundant empty replay player
+  // so two competing players never appear on the same page.
+  const playerBox = $('replay-player');
+  const inspectorActive = !$('evaluation-inspector')?.hidden && Boolean(currentTelemetry()?.samples?.length);
+  if (playerBox) playerBox.hidden = inspectorActive && !runs.length && !loaded;
   seek.max = String(Math.max(0, state.replay.frames.length - 1));
   seek.value = String(Math.min(state.replay.index, Math.max(0, state.replay.frames.length - 1)));
   seek.disabled = !loaded || !state.replay.frames.length;
@@ -7932,7 +8151,15 @@ function runsForCurrentModelSortedForCompare() {
 // 如实显示「无数据」，绝不合成。轮询只在 evaluate 视图内进行。
 
 async function originbotCompareRefresh() {
-  if (state.authRequired) return;
+  if (state.authRequired) {
+    const panel = $('originbot-compare-panel');
+    if (panel) panel.dataset.live = 'off';
+    setText('ob-compare-voltage', '—');
+    setText('ob-compare-heading', '—');
+    setText('ob-compare-odom', '—');
+    setText('ob-compare-source', '登录后可查看板端实时遥测');
+    return;
+  }
   try {
     const payload = await request('/sim2real/board-station/status');
     if (payload?.available === false || payload?.state === 'offline') {
@@ -8000,6 +8227,142 @@ const originbotComparePoll = createScopedPoll({
   tick: originbotCompareRefresh,
 });
 
+function syncGuestViewGate() {
+  const gate = $('studio-guest-gate');
+  if (!gate) return;
+  const view = document.body.dataset.activeView || 'overview';
+  const gatedViews = new Set(['train', 'deploy', 'station', 'resources']);
+  const needsGate =
+    state.authRequired === true &&
+    !state.guestBrowseReadonly &&
+    (gatedViews.has(view) || (view === 'evaluate' && state.productId !== 'microduck'));
+  gate.hidden = !needsGate;
+  document.body.classList.toggle('has-guest-gate', needsGate);
+  if (!needsGate) return;
+  const product = selectedProductProfile();
+  const copyMap = {
+    train: {
+      title: `登录后开始 ${product.displayName} 策略训练`,
+      copy: '标准机型自动预置默认契约，登录后即可选择步数档位与算力提交训练。',
+      items: ['自动绑定当前机型默认模型，无需手写 JSON 契约', '实时跟踪奖励曲线、日志与检查点', '训练完成后一键导出可部署 ONNX 策略'],
+    },
+    evaluate: {
+      title: `登录后查看 ${product.displayName} 评测与对比`,
+      copy: '评测报告、多轮 Run 对比和回放证据按账号保存与追溯。',
+      items: ['自动对比多轮训练的成功率、奖励与跌倒率', '查看逐帧遥测曲线与仿真视频回放', '生成发布闸门所需的可追溯评测结论'],
+    },
+    station: {
+      title: '登录后连接 RDK 真机板卡',
+      copy: '支持从 RDK Studio 发现设备或输入板卡 IP 建立受控连接，全程安全只读优先。',
+      items: ['实时查看板卡 CPU、内存、磁盘与在线状态', '在线预览相机画面与机器人遥测状态', '所有电机驱动均受独立安全闸门保护'],
+    },
+    deploy: {
+      title: '登录后执行只读预检与发布',
+      copy: '选择已连接的 RDK 板卡，先做只读环境与制品兼容性预检，再受控上线。',
+      items: ['核对观测/动作维度、运行时版本与签名制品', '预检阶段完全只读，不会启动任何电机执行器', '完整保留部署时间线与一键回滚版本'],
+    },
+    resources: {
+      title: '登录后管理本地与云端训练算力',
+      copy: '统一接入本机 GPU Worker、远程计算节点或云端 RoboGo 算力池。',
+      items: ['查看各节点实时负载、显存与支持的训练引擎', '一键探测节点连通性与健康状态', '为不同机器人任务指定最优训练节点'],
+    },
+  };
+  const info = copyMap[view] || copyMap.train;
+  setText('studio-guest-gate-title', info.title);
+  setText('studio-guest-gate-copy', info.copy);
+  const list = $('studio-guest-gate-list');
+  if (list) {
+    list.replaceChildren();
+    for (const line of info.items) {
+      const li = document.createElement('li');
+      li.textContent = line;
+      list.append(li);
+    }
+  }
+  const playBtn = $('studio-guest-play-btn');
+  if (playBtn) {
+    const hasInteractivePlay = ['originman', 'microduck', 'originbot'].includes(state.productId);
+    playBtn.hidden = !hasInteractivePlay;
+    playBtn.textContent = state.productId === 'originman'
+      ? '返回体验 OriginMan 舞蹈课堂'
+      : `返回体验 ${product.displayName} 仿真`;
+  }
+}
+
+function renderStudioHeroStage() {
+  const product = selectedProductProfile();
+  const isOriginman = state.productId === 'originman';
+  document.body.dataset.product = state.productId;
+  document.body.dataset.productNoSim = ['rdk-duck', 'custom'].includes(state.productId) ? 'true' : 'false';
+  setText('studio-hero-robot-tag', product.label || product.displayName);
+  setText('studio-nav-simulate', isOriginman ? '课堂' : '仿真');
+  const originmanDanceView = $('studio-originman-dance');
+  if (originmanDanceView) originmanDanceView.hidden = !isOriginman;
+  const heroSpecs = {
+    originman: [['10 套', '示范动作'], ['50 Hz', '物理回放'], ['ONNX', '策略导出']],
+    microduck: [['14 DoF', '双足仿生'], ['50 Hz', 'WebGL 仿真'], ['JSONL', '轨迹录制']],
+    originbot: [['RDK X5', '差速底盘'], ['多传感', '导航避障'], ['ROS 2', '真机协议']],
+    'rdk-duck': [['42D / 12D', '标准契约'], ['RDK X5', '目标平台'], ['只读预检', '安全发布']],
+    custom: [['自定义', '观测与动作'], ['多引擎', 'RL / BC / VLA'], ['全链路', '证据追溯']],
+  }[state.productId] || [['RDK', '学习工作台'], ['50 Hz', '仿真验证'], ['受控', '真机部署']];
+  heroSpecs.forEach(([val, lbl], idx) => {
+    setText(`studio-spec-${idx + 1}-val`, val);
+    setText(`studio-spec-${idx + 1}-lbl`, lbl);
+  });
+  syncGuestViewGate();
+  const videoWrap = $('studio-hero-video-wrap');
+  const altWrap = $('studio-hero-alt');
+  const video = $('studio-hero-video');
+  if (videoWrap) videoWrap.hidden = !isOriginman;
+  if (altWrap) altWrap.hidden = isOriginman;
+  if (video instanceof HTMLVideoElement && !/jsdom/i.test(navigator.userAgent || '')) {
+    if (isOriginman) {
+      const p = video.play?.();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } else {
+      video.pause?.();
+    }
+  }
+  if (!isOriginman) {
+    const altMeta = {
+      microduck: {
+        badge: 'MuJoCo WebGL · 14 DoF · 50 Hz',
+        title: 'MicroDuck 3D 物理仿真',
+        copy: '无需登录，即可在浏览器里试跑参考策略并录制轨迹。',
+        showTasks: true,
+      },
+      originbot: {
+        badge: 'RDK X5 · 差速底盘仿真',
+        title: 'OriginBot 自主导航场景',
+        copy: '支持目标点导航、绕障与跟线巡航，先在仿真跑通再部署到 X5 真机。',
+        showTasks: false,
+      },
+      'rdk-duck': {
+        badge: 'RDK Duck · 42D / 12D 契约模板',
+        title: 'RDK Duck 策略训练与发布',
+        copy: '已预置标准基础模板，可直接检查契约字段并接入自有算力训练。',
+        showTasks: false,
+      },
+      custom: {
+        badge: '自定义契约 · 通用 RDK 设备',
+        title: '接入任意 RDK 机器人',
+        copy: '自定义观测维度、动作维度与控制频率，统一管理训练、评测与部署证据。',
+        showTasks: false,
+      },
+    }[state.productId] || {
+      badge: 'RDK Studio',
+      title: product.displayName,
+      copy: '选择任务开始仿真、训练与评测。',
+      showTasks: false,
+    };
+    setText('studio-hero-alt-badge', altMeta.badge);
+    setText('studio-hero-alt-title', altMeta.title);
+    setText('studio-hero-alt-copy', altMeta.copy);
+    const taskBar = $('studio-hero-alt-tasks');
+    if (taskBar) taskBar.hidden = !altMeta.showTasks;
+  }
+}
+
 function renderNextAction() {
   const evidence = currentTelemetry();
   const model = selectedModel();
@@ -8024,10 +8387,28 @@ function renderNextAction() {
   // evidence and device deployment need an account; exploring the physics
   // sandbox does not.
   if (state.authRequired) {
-    view = 'simulate';
-    title = '不用登录，先玩一段仿真';
-    copy = '内置 MicroDuck 物理仿真可以直接运行：选个任务、录一段轨迹、看看回放。要保存训练记录和连接真机时再登录也不迟。';
-    label = '直接开始仿真 →';
+    const product = selectedProductProfile();
+    if (state.productId === 'originbot') {
+      view = 'simulate';
+      title = '先体验 OriginBot 浏览器仿真';
+      copy = '内置 OriginBot 差速底盘场景可直接试跑并录制轨迹；保存训练记录与连接 X5 真机时再登录。';
+      label = '进入 OriginBot 仿真 →';
+    } else if (state.productId === 'rdk-duck') {
+      view = 'train';
+      title = '查看 RDK Duck 契约模板';
+      copy = 'RDK Duck 提供 42D/12D 标准基础模板，可先浏览契约结构与训练流程；登录后即可登记模型并提交训练。';
+      label = '查看模型与契约 →';
+    } else if (state.productId === 'custom') {
+      view = 'train';
+      title = '准备自定义 RDK 设备契约';
+      copy = '支持自定义观测维度、动作维度与控制频率；可先查看配置模板，登录后接入自有算力与板卡。';
+      label = '查看契约模板 →';
+    } else {
+      view = 'simulate';
+      title = '不用登录，先玩一段仿真';
+      copy = `内置 ${product.displayName} 物理仿真可以直接运行：选个任务、录一段轨迹、看看回放。保存训练记录和连接真机时再登录也不迟。`;
+      label = '直接开始仿真 →';
+    }
   } else if (!model) {
     view = 'train';
     title = '先登记一个模型契约';
@@ -8104,7 +8485,7 @@ function renderNextAction() {
     view = courseRun ? 'records' : 'simulate';
     title = courseRun ? '继续 OriginMan 跟跳练习' : 'OriginMan 舞蹈课堂';
     copy = guest
-      ? '先看教学回放。登录后可选舞蹈、预览参考轨迹并开始训练。'
+      ? '先看示范动作回放，登录后可选舞蹈、预览参考轨迹并一键训练。'
       : courseRun ? `本轮跟跳 · ${statusLabel(courseRun.status)}。打开原 Run 查看进度、评测和回放。`
         : '从一支预置舞蹈开始，预览轨迹、跑一次快检，再查看评测和回放。';
     label = courseRun ? '查看本轮跟跳 →' : '打开舞蹈课堂 →';
@@ -8115,8 +8496,8 @@ function renderNextAction() {
     const skippedAhead = currentKey && stageOrder[goldenStage] > stageOrder[currentKey];
     if (skippedAhead) {
       const onboardCopy = {
-        simulate: { view: 'simulate', title: '第 1 步 · 在仿真中验证', copy: '运行 MicroDuck 仿真，录制一段可回放轨迹；训练、评测和部署都从这份证据继续。', label: '打开仿真 →' },
-        train: { view: 'train', title: '第 2 步 · 发起第一次训练', copy: '用 starter 模板提交训练任务，跟踪奖励曲线。', label: '去发起训练 →' },
+        simulate: { view: 'simulate', title: '第 1 步 · 在仿真中验证', copy: `运行 ${selectedProductProfile().displayName} 仿真，录制一段可回放轨迹；训练、评测和部署都从这份证据继续。`, label: '打开仿真 →' },
+        train: { view: 'train', title: '第 2 步 · 发起第一次训练', copy: '使用内置入门模板提交训练任务，跟踪奖励曲线。', label: '去发起训练 →' },
         evaluate: { view: 'evaluate', title: '第 3 步 · 查看评测证据', copy: '检查成功率、跌倒率与控制延迟，确认仿真与真机表现一致。', label: '查看评测 →' },
       }[currentKey];
       view = onboardCopy.view;
@@ -8164,10 +8545,15 @@ function renderEvaluationNext() {
   if (!state.overview || state.authRequired || state.serviceError) {
     button.disabled = true;
     button.setAttribute('aria-disabled', 'true');
-    button.textContent = '等待服务状态…';
+    button.textContent = state.authRequired ? '登录后生成预检' : state.serviceError ? '服务暂不可用' : '等待服务状态…';
+    button.title = state.authRequired
+      ? '请先登录工作区后再连接设备并生成预检计划'
+      : state.serviceError
+        ? '当前工作区服务暂不可达，请稍后重试'
+        : '正在加载工作区状态…';
     button.dataset.viewTarget = 'overview';
     delete button.dataset.action;
-    title.textContent = state.authRequired ? '下一步：登录工作区' : '下一步：等待工作区加载';
+    title.textContent = state.authRequired ? '下一步：登录工作区以连接设备并预检' : '下一步：等待工作区加载';
     line.style.background = 'var(--orange)';
     return;
   }
@@ -8485,10 +8871,11 @@ function onboardingProgress() {
   const evaluationReady = runHasCompletedEvaluation(latest);
   const deployReady = deploymentsForCurrentModel().some((deployment) => deployment.status === 'completed');
   const guest = state.authRequired === true;
+  const guestEvalPreview = guest && state.productId === 'microduck';
   const steps = [
     { key: 'simulate', done: replayReady, locked: false },
     { key: 'train', done: trainingReady, locked: guest && !contractReady },
-    { key: 'evaluate', done: evaluationReady, locked: guest },
+    { key: 'evaluate', done: evaluationReady, locked: guest && !guestEvalPreview, previewable: guestEvalPreview },
     { key: 'deploy', done: deployReady, locked: guest },
   ];
   return {
@@ -8499,22 +8886,22 @@ function onboardingProgress() {
 }
 
 // 概览上手清单：同一份闭环状态落到四步清单上，每步的 meta 区域按状态
-// 渲染“已完成 / 去做 → / 需登录”，游客在后两步看到登录引导而不是死链。
+// 渲染“已完成 / 去做 → / 需登录”，并让整张步骤卡可点击，避免假可点击感。
 function renderOnboardChecklist() {
   const list = $('onboard-list');
   if (!list) return;
-  const guest = state.authRequired === true;
   const progress = onboardingProgress();
   const primary = $('next-action-button');
   const example = primary?.hasAttribute('data-training-example');
   const currentKey = example ? 'train' : progress.currentKey;
   const doneCount = progress.doneCount;
   const originman = state.productId === 'originman';
+  const productName = selectedProductProfile().displayName;
   const nav = document.querySelector('.nav-subitem[data-flow-child="simulate"]');
   if (nav) nav.textContent = originman ? '舞蹈课堂' : '仿真与录制';
   const stepMeta = {
-    simulate: { view: 'simulate', cta: '打开仿真 →', copy: '运行仿真，录制一段可回放轨迹', originman: '在舞蹈 Workshop 查看动作示意' },
-    train: { view: 'train', cta: '去发起训练 →', copy: '用 starter 模板提交 PPO 任务，跟踪奖励曲线', originman: '选择预置舞蹈、自由编排或参考轨迹跟跳' },
+    simulate: { view: 'simulate', cta: '打开仿真 →', copy: `运行 ${productName} 仿真并录制轨迹`, originman: '在课堂页预览动作库并选择跟跳任务' },
+    train: { view: 'train', cta: '去发起训练 →', copy: '用入门模板发起训练，跟踪奖励曲线', originman: '选择预置舞蹈、自由编排或参考轨迹跟跳' },
     evaluate: { view: 'evaluate', cta: '查看评测 →', copy: '检查成功率、跌倒率与控制延迟', originman: '按 Run 查看训练评测、策略与仿真回放' },
     deploy: { view: 'deploy', cta: '生成预检 →', copy: '只读预检通过后，把策略推进 RDK 板卡', originman: '选择设备并检查该任务的发布条件' },
   };
@@ -8530,12 +8917,18 @@ function renderOnboardChecklist() {
     const description = item.querySelector('.onboard-item-body span');
     if (description) description.textContent = originman ? stepMeta[step.key].originman
       : example && step.key === 'simulate' ? '也可以先运行仿真并录制轨迹'
-        : stepMeta[step.key].copy;
+        : step.previewable ? '游客可先看示例回放；保存评测报告需登录'
+          : stepMeta[step.key].copy;
     const isCurrent = step.key === currentKey && !foundCurrent;
     if (isCurrent) foundCurrent = true;
     item.classList.toggle('is-complete', step.done);
     item.classList.toggle('is-current', isCurrent);
     item.classList.toggle('is-pending', !step.done && !isCurrent);
+    item.classList.toggle('is-locked', Boolean(step.locked));
+    item.classList.add('is-clickable');
+    item.tabIndex = 0;
+    item.setAttribute('role', 'button');
+    item.dataset.onboardTargetView = step.locked ? 'login' : stepMeta[step.key].view;
     const meta = item.querySelector('[data-onboard-meta]');
     if (meta) {
       meta.replaceChildren();
@@ -8549,11 +8942,15 @@ function renderOnboardChecklist() {
         locked.className = 'onboard-locked';
         locked.textContent = '需登录';
         meta.append(locked);
-      } else if (!originman && stepMeta[step.key].view !== primary?.dataset.viewTarget) {
+      } else if (stepMeta[step.key].view !== primary?.dataset.viewTarget) {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'onboard-cta';
-        button.textContent = stepMeta[step.key].cta;
+        button.textContent = step.previewable
+          ? '看回放示例 →'
+          : originman && step.key === 'simulate'
+            ? '打开课堂 →'
+            : stepMeta[step.key].cta;
         button.dataset.viewTarget = stepMeta[step.key].view;
         meta.append(button);
       }
@@ -8632,8 +9029,9 @@ function renderOriginmanTrainingWorkbench() {
   const danceGoal = trainingPlans?.hasDance();
   const contractType = active ? originmanContractType() : '';
   const generic = $('browser-run-button')?.parentElement;
-  if (generic) generic.hidden = active && (danceGoal || !selectedModel() || Boolean(contractType));
-  $('training-config-submit-panel')?.toggleAttribute('hidden', Boolean(generic?.hidden));
+  const hideGenericSubmit = active && (danceGoal || !selectedModel() || Boolean(contractType) || !$('originman-goal-editor')?.hidden);
+  if (generic) generic.hidden = hideGenericSubmit;
+  $('training-config-submit-panel')?.toggleAttribute('hidden', hideGenericSubmit);
   const genericHint = $('run-action-hint');
   if (genericHint) genericHint.hidden = Boolean(generic?.hidden);
   $('training-basic-settings').hidden = Boolean(active && danceGoal);
@@ -8708,6 +9106,11 @@ async function refreshOriginmanContract() {
   if (state.productId !== 'originman' || !$('originman-contract-template')) return;
   const select = $('originman-contract-template');
   const selected = select.value;
+  if (state.authRequired) {
+    $('originman-use-contract').disabled = true;
+    setText('originman-contract-status', '游客模式 · 登录后可读取并登记 OriginMan 任务契约。');
+    return;
+  }
   $('originman-use-contract').disabled = !selected || originmanRunState.choosingContract;
   setText('originman-contract-status', selected ? '正在读取任务契约…' : '尚未选择训练任务。');
   try {
@@ -9903,7 +10306,7 @@ function loadOverview(options = {}) {
 }
 
 async function fetchOverview({ silent = false } = {}) {
-  const productId = state.productId;
+  let productId = state.productId;
   if (!silent) setLoading(true);
   if (!state.overview) {
     setWorkspaceStatus('loading', '正在连接工作区', '正在读取项目、模型和设备状态…');
@@ -9963,6 +10366,20 @@ async function fetchOverview({ silent = false } = {}) {
     }
     state.serviceError = false;
     state.productProfiles = Array.isArray(payload.productProfiles) ? payload.productProfiles : null;
+    if (
+      !state.productSelectedByUser &&
+      state.productProfiles?.length &&
+      !state.productProfiles.some((profile) => profile.id === state.productId)
+    ) {
+      const reconciled =
+        payload.selectedProductId && PRODUCT_PROFILES[payload.selectedProductId]
+          ? payload.selectedProductId
+          : state.productProfiles[0].id;
+      if (PRODUCT_PROFILES[reconciled]) {
+        state.productId = reconciled;
+        productId = reconciled;
+      }
+    }
     // Notices piggyback on the overview cycle (cooldown-guarded) so a server
     // restart mid-session surfaces the version change without a manual reload.
     void loadWorkspaceNotices();
@@ -10491,6 +10908,11 @@ function loadManifestTemplate({ notify = true } = {}) {
     const choice = select?.value;
     if (!choice) {
       if (notify) showToast('请选择 OriginMan 训练任务后再载入对应契约。');
+      return;
+    }
+    if (state.authRequired) {
+      setText('originman-contract-status', '游客模式 · 登录后可读取并登记 OriginMan 任务契约。');
+      if (notify) showToast('请先登录后再载入 OriginMan 官方契约模板。', 'normal', { group: 'context-switch' });
       return;
     }
     void originmanTemplates().then((templates) => {
@@ -11753,7 +12175,8 @@ let stationDiscoveryGeneration = 0;
 function renderStationConnectionEntry() {
   const { ready, mock, offlineReason } = state.station;
   const device = selectedDevice();
-  const summary = state.authRequired ? '登录后可查看和连接设备。'
+  const isGuest = state.authRequired === true;
+  const summary = isGuest ? '游客模式 · 登录后可发现并连接 RDK 板卡。'
     : ready && !mock && (state.station.device || device) ? '设备已连接。可在设备列表切换目标。'
     : !stationDiscovery ? '正在查找工作区设备…'
       : stationDiscovery.error ? '暂时无法读取全部设备。可从 RDK Studio 刷新列表，或查看连接诊断。'
@@ -11762,10 +12185,15 @@ function renderStationConnectionEntry() {
             : '尚未连接设备。请选择一种连接方式。';
   const status = $('station-device-manager-note');
   if (status && status.textContent !== summary) status.textContent = summary;
+  const boardDiagnostic = isGuest ? '' : String(offlineReason || '').trim();
+  const rawDiscoveryDiagnostic = isGuest ? '' : String(stationDiscovery?.error || '').trim();
+  const discoveryDiagnostic = rawDiscoveryDiagnostic && rawDiscoveryDiagnostic !== boardDiagnostic
+    ? rawDiscoveryDiagnostic
+    : '';
   const details = $('station-connection-diagnostics');
-  if (details) details.hidden = !offlineReason && !stationDiscovery?.error;
-  for (const [id, message] of [['station-board-diagnostic', offlineReason],
-    ['station-discovery-diagnostic', stationDiscovery?.error]]) {
+  if (details) details.hidden = !boardDiagnostic && !discoveryDiagnostic;
+  for (const [id, message] of [['station-board-diagnostic', boardDiagnostic],
+    ['station-discovery-diagnostic', discoveryDiagnostic]]) {
     const note = $(id);
     if (note) {
       note.hidden = !message;
@@ -11774,7 +12202,7 @@ function renderStationConnectionEntry() {
   }
   const notice = $('station-notice');
   if (notice) {
-    notice.hidden = !offlineReason;
+    notice.hidden = isGuest || !boardDiagnostic;
     notice.textContent = device
       ? '当前目标无法连接。请回到「设备连接」查看状态和诊断。'
       : '请先在「设备连接」选择或添加设备。';
@@ -11796,6 +12224,18 @@ async function stationInit() {
   wireDeviceManagerEvents();
   wireStationSwitchEvents();
   if (state.authRequired) {
+    state.station.offline = false;
+    state.station.offlineReason = '';
+    stationDiscovery = { count: 0, error: '' };
+    const list = $('station-device-list');
+    if (list) {
+      list.replaceChildren();
+      list.hidden = true;
+    }
+    const stateLine = $('station-switch-state');
+    if (stateLine) stateLine.textContent = '游客模式 · 登录后可查看并切换设备开关（急停始终本地保护）';
+    const freshness = $('station-freshness');
+    if (freshness) freshness.textContent = '登录后连接设备';
     renderStationConnectionEntry();
     return;
   }
@@ -11858,6 +12298,12 @@ async function stationInit() {
     const selectedOption = $('device-select')?.selectedOptions?.[0];
     if (deviceName) {
       deviceName.textContent = fallbackDevice?.name || fallbackDevice?.id || selectedOption?.textContent || '（未选择）';
+    }
+    if (state.authRequired || (error instanceof ApiError && error.status === 401)) {
+      state.station.offline = false;
+      state.station.offlineReason = '';
+      renderStationConnectionEntry();
+      return;
     }
     state.station.offline = true;
     state.station.offlineReason = error instanceof Error ? error.message : '板端状态不可用';
@@ -11953,17 +12399,35 @@ async function stationDeviceManagerLoad() {
   if (state.authRequired) return;
   const list = $('station-device-list');
   if (!list) return;
+  if (state.authRequired) {
+    list.replaceChildren();
+    list.hidden = true;
+    stationDiscovery = { count: 0, error: '' };
+    renderStationConnectionEntry();
+    return;
+  }
   const generation = ++stationDiscoveryGeneration;
   const [devices, bridge] = await Promise.allSettled([
     request('/sim2real/device-connections'),
     request('/sim2real/local-bridge/status'),
   ]);
   if (generation !== stationDiscoveryGeneration) return;
+  if (state.authRequired) {
+    list.replaceChildren();
+    list.hidden = true;
+    stationDiscovery = { count: 0, error: '' };
+    renderStationConnectionEntry();
+    return;
+  }
   const payload = devices.status === 'fulfilled' ? devices.value : null;
   const bridgeStatus = bridge.status === 'fulfilled' ? bridge.value : null;
   const connections = Array.isArray(payload?.connections) ? payload.connections : [];
-  const errors = [devices, bridge].filter((result) => result.status === 'rejected')
-    .map((result) => result.reason instanceof Error ? result.reason.message : '设备状态不可用');
+  const errors = [...new Set(
+    [devices, bridge]
+      .filter((result) => result.status === 'rejected')
+      .map((result) => result.reason instanceof Error ? result.reason.message : '设备状态不可用')
+      .filter(Boolean),
+  )];
   list.replaceChildren();
   const bridges = Array.isArray(bridgeStatus?.bridges) ? bridgeStatus.bridges : [];
   const bridgeDevices = bridges.flatMap((bridge) => bridge.online !== false ? (bridge.devices || []).map((device) => ({ bridge, device })) : []);
@@ -12221,14 +12685,22 @@ function setSwitchButton(button, enabled) {
 }
 
 async function stationSwitchProbe() {
-  if (state.authRequired) return;
+  if (state.authRequired) {
+    const stateLine = $('station-switch-state');
+    if (stateLine) stateLine.textContent = '游客模式 · 登录后可查看并切换设备开关';
+    return;
+  }
   try {
     const payload = await request('/sim2real/board-station/switches');
     setSwitchButton($('station-switch-drive'), payload?.drive === true);
     setSwitchButton($('station-switch-policy'), payload?.policy === true);
-  } catch {
+  } catch (error) {
     const stateLine = $('station-switch-state');
-    if (stateLine) stateLine.textContent = '平台开关状态读取失败（不影响急停）';
+    if (stateLine) {
+      stateLine.textContent = state.authRequired || (error instanceof ApiError && error.status === 401)
+        ? '游客模式 · 登录后可查看并切换设备开关'
+        : '平台开关状态读取失败（不影响急停）';
+    }
   }
   // 板端开关行：有活跃隧道才显示。
   stationSwitchBoardProbe();
@@ -12237,7 +12709,7 @@ async function stationSwitchProbe() {
 async function stationSwitchBoardProbe() {
   if (state.authRequired) return;
   const row = $('station-switch-board-row');
-  if (!row) return;
+  if (!row || state.authRequired) return;
   // 找第一个隧道活跃的连接。
   let active = null;
   try {
@@ -12881,6 +13353,13 @@ function wireEvents() {
         showTrainStep('configure');
         return;
       }
+      if (control.dataset.smartRealDevice === 'true') {
+        const hasDevice = (state.overview?.devices || []).some((device) =>
+          ['online', 'connected', 'ready'].includes(String(device.status || '').toLowerCase()),
+        );
+        setView(hasDevice ? 'deploy' : 'station');
+        return;
+      }
       setView(control.dataset.viewTarget);
     });
   });
@@ -12952,7 +13431,7 @@ function wireEvents() {
     const expanding = panel.hidden;
     panel.hidden = !expanding;
     toggle.setAttribute('aria-expanded', expanding ? 'true' : 'false');
-    toggle.textContent = expanding ? '收起表单' : '登录 / 展开表单';
+    toggle.textContent = expanding ? '收起登录表单' : '展开登录表单';
     if (expanding) panel.querySelector('input')?.focus();
   });
   $('originman-dance-login')?.addEventListener('click', () => {
@@ -13336,11 +13815,16 @@ function wireEvents() {
       history.replaceState(history.state, '', url);
     }
     state.productId = next;
+    state.productSelectedByUser = true;
     const activeView = document.body.dataset.activeView;
     const sharedSimulation = activeView === 'simulate';
     if (sharedSimulation) {
-      setView('simulate');
-      setFlowChild('simulate', { focus: false });
+      if (next === 'originman') {
+        setView('overview');
+      } else {
+        setView('simulate');
+        setFlowChild('simulate', { focus: false });
+      }
     }
     state.selectedModelId = '';
     // A project can span several robot profiles. Keep it only when it links a
@@ -13363,21 +13847,26 @@ function wireEvents() {
     state.replay = { runId: '', frames: [], index: 0, timer: null, speed: 1, loaded: false };
     saveWorkspaceContext();
     try {
-      window.localStorage?.setItem('rdk-duck-lab-product', next);
+      window.localStorage?.setItem('rdk-duck-lab-product-v2', next);
     } catch {
       // Preference persistence is optional in file:// and privacy contexts.
     }
     renderAll();
     await loadOverview({ quiet: true });
     if (state.productId !== next) return;
-    loadManifestTemplate();
+    loadManifestTemplate({ notify: false });
     showToast(
       next === 'rdk-duck'
-        ? '已切换到 RDK Duck；请导入或填写真实契约 manifest'
+        ? '已切换到 RDK Duck · 已载入基础模板，可校验或按需修改'
         : next === 'originbot'
-          ? '已切换到 OriginBot；默认模板可直接开始仿真和训练'
-          : '已切换到 ' + PRODUCT_PROFILES[next].displayName,
+          ? '已切换到 OriginBot · 默认模板可直接仿真与训练'
+          : next === 'originman'
+            ? (state.authRequired ? '已切换到 OriginMan · 可先预览舞蹈课堂，登录后解锁训练' : '已切换到 OriginMan · 人形机器人')
+            : next === 'custom'
+              ? '已切换到通用 RDK 设备 · 可导入自定义契约'
+              : '已切换到 ' + PRODUCT_PROFILES[next].displayName,
       'success',
+      { group: 'context-switch' },
     );
   });
   $('model-select')?.addEventListener('change', async (event) => {
@@ -13487,19 +13976,30 @@ const SHORTCUT_MODIFIER =
     : 'Ctrl+';
 const shortcutHint = (key) => `${SHORTCUT_MODIFIER}${key}`;
 
+const VIEW_SHORTCUT_ORDER = [
+  'overview',
+  'simulate',
+  'train',
+  'evaluate',
+  'station',
+  'deploy',
+  'records',
+  'resources',
+];
+
 const COMMANDS = [
-  { id: 'overview', label: '打开总览', hint: `查看项目进度与工作区状态 · ${shortcutHint(1)}`, view: 'overview' },
-  { id: 'simulate', label: '开始仿真与录制', hint: `打开浏览器仿真 · ${shortcutHint(2)}`, view: 'simulate' },
-  { id: 'train', label: '查看训练', hint: `选择模型与训练后端 · ${shortcutHint(3)}`, view: 'train' },
-  { id: 'resources', label: '管理 GPU 与算力', hint: `登记本机、远程与云端资源 · ${shortcutHint(4)}`, view: 'resources' },
-  { id: 'evaluate', label: '打开评测中心', hint: `查看指标与遥测证据 · ${shortcutHint(5)}`, view: 'evaluate' },
-  { id: 'deploy', label: '准备部署', hint: `检查板卡与模型契约 · ${shortcutHint(6)}`, view: 'deploy' },
-  { id: 'records', label: '查看证据与记录', hint: `搜索 Run、部署与遥测 · ${shortcutHint(7)}`, view: 'records' },
-  { id: 'station', label: '打开设备工作台', hint: `查看 X5 连接与只读诊断 · ${shortcutHint(8)}`, view: 'station' },
+  { id: 'overview', label: '项目概况', hint: `查看工作台与闭环进度 · ${shortcutHint(1)}`, view: 'overview' },
+  { id: 'simulate', label: '01 · 仿真与录制', hint: `运行浏览器仿真并录制轨迹 · ${shortcutHint(2)}`, view: 'simulate' },
+  { id: 'train', label: '02 · 训练与策略', hint: `模型契约、训练配置与 Run 进度 · ${shortcutHint(3)}`, view: 'train' },
+  { id: 'evaluate', label: '03 · 评测与证据', hint: `打开评测中心 · 查看指标、结果对比与逐帧回放 · ${shortcutHint(4)}`, view: 'evaluate' },
+  { id: 'station', label: '04 · 设备管理', hint: `发现与连接 RDK 板卡、查看实时遥测 · ${shortcutHint(5)}`, view: 'station' },
+  { id: 'deploy', label: '04 · 预检与发布', hint: `只读预检、上线闸门与回滚 · ${shortcutHint(6)}`, view: 'deploy' },
+  { id: 'records', label: '证据与记录', hint: `检索轨迹、Run、制品与部署记录 · ${shortcutHint(7)}`, view: 'records' },
+  { id: 'resources', label: '执行资源', hint: `管理本机、远程 GPU 与云端算力 · ${shortcutHint(8)}`, view: 'resources' },
   { id: 'refresh', label: '刷新工作区', hint: '重新加载项目状态与设备信息', action: () => loadOverview() },
-  { id: 'login', label: '登录工作区', hint: '登录以解锁训练记录与真机部署', action: () => window.open(state.publicHealth?.ssoLoginUrl || '/rdkstudio/', '_blank', 'noopener') },
+  { id: 'login', label: '登录工作区', hint: '登录以解锁训练记录与真机部署', action: () => window.location.assign(withLocalReturnTo(safeLoginUrl(state.publicHealth?.ssoLoginUrl || defaultLoginUrl()))) },
   { id: 'agent', label: '呼出 Agent 助手', hint: '按当前阻塞项生成下一步计划', action: () => { if (typeof window.setAgentDrawerOpen === 'function') window.setAgentDrawerOpen(true); } },
-  { id: 'onboarding', label: '使用指引', hint: '仿真录制、训练、评测和设备预检', action: () => $('onboarding-help-button')?.click() },
+  { id: 'onboarding', label: '新手指引', hint: '仿真录制、训练、评测和设备预检', action: () => $('onboarding-help-button')?.click() },
 ];
 
 // 窄屏侧栏抽屉。
@@ -13743,21 +14243,216 @@ function syncShortcutChrome() {
   if (paletteKbd) paletteKbd.textContent = shortcutHint('K');
 }
 
-// Ctrl/⌘1–8 直接切视图（与命令面板 hint 里的编号一致）。
+// Ctrl/⌘1–8 直接切视图（与侧边栏流程和命令面板 hint 里的编号一致）。
 function wireViewShortcuts() {
   document.addEventListener('keydown', (event) => {
     if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
     const index = Number(event.key);
-    if (!Number.isInteger(index) || index < 1 || index > WORKFLOW_VIEWS.length) return;
+    if (!Number.isInteger(index) || index < 1 || index > VIEW_SHORTCUT_ORDER.length) return;
     const target = event.target;
     if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
     event.preventDefault();
-    setView(WORKFLOW_VIEWS[index - 1]);
+    setView(VIEW_SHORTCUT_ORDER[index - 1]);
+  });
+}
+
+function wireInteractiveUXEnhancements() {
+  // 点击外部或按 Escape 时关闭「环境状态」浮层，避免一直盖住正文标题。
+  const contextDetails = document.querySelector('.context-extra-details');
+  if (contextDetails) {
+    document.addEventListener('pointerdown', (event) => {
+      if (!contextDetails.open) return;
+      if (event.target instanceof Node && contextDetails.contains(event.target)) return;
+      contextDetails.open = false;
+      contextDetails.removeAttribute('open');
+    }, true);
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && contextDetails.open) {
+        contextDetails.open = false;
+        contextDetails.removeAttribute('open');
+      }
+    });
+  }
+  // 顶部 Studio 机器人与项目选择器双向同步侧栏真源控件。
+  const topbarProduct = $('topbar-product-select');
+  if (topbarProduct) {
+    topbarProduct.value = state.productId;
+    topbarProduct.addEventListener('change', (event) => {
+      const target = $('product-select');
+      if (!target) return;
+      target.value = event.target.value;
+      target.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  }
+  const topbarProject = $('topbar-project-select');
+  if (topbarProject) {
+    topbarProject.addEventListener('change', (event) => {
+      const target = $('project-select');
+      if (!target) return;
+      target.value = event.target.value;
+      target.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  }
+  // OriginMan 首页演示舞台动作切换。
+  document.querySelectorAll('[data-studio-motion]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const motion = button.dataset.studioMotion;
+      const label = button.dataset.studioLabel || button.textContent || '';
+      const video = $('studio-hero-video');
+      if (!motion || !(video instanceof HTMLVideoElement)) return;
+      document.querySelectorAll('[data-studio-motion]').forEach((item) => {
+        item.classList.toggle('is-active', item === button);
+      });
+      video.src = `./originman-dance-references/${encodeURIComponent(motion)}/replay.mp4`;
+      const p = video.play?.();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+      setText('studio-hero-media-badge', label);
+    });
+  });
+  document.querySelectorAll('[data-studio-alt-task]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const task = button.dataset.studioAltTask;
+      if (task && ACTION_TASKS[task]) {
+        state.taskId = task;
+        const taskSelect = $('task-select');
+        if (taskSelect) taskSelect.value = task;
+      }
+      setView('simulate');
+    });
+  });
+  // 透传从旧 workshop.html?computeResourceId=... 重定向过来的算力节点参数。
+  try {
+    const requestedResource = new URLSearchParams(window.location.search).get('computeResourceId');
+    if (/^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$/.test(requestedResource ?? '')) {
+      state.selectedComputeResourceId = requestedResource;
+      document.querySelectorAll('#studio-originman-dance a[href*="originman-reference.html"]').forEach((link) => {
+        const dest = new URL(link.getAttribute('href'), window.location.href);
+        dest.searchParams.set('computeResourceId', requestedResource);
+        link.href = dest.href;
+      });
+    }
+  } catch { /* ignore invalid URL in file:// */ }
+  // 站内 OriginMan 舞蹈课堂：10 套动作切换 + 一键进入快检/正式训练配置。
+  document.querySelectorAll('[data-dance-studio-motion]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const motion = button.dataset.danceStudioMotion;
+      const label = button.dataset.danceStudioLabel || button.textContent || '';
+      const video = $('studio-dance-video');
+      if (!motion || !(video instanceof HTMLVideoElement)) return;
+      document.querySelectorAll('[data-dance-studio-motion]').forEach((item) => {
+        item.classList.toggle('is-active', item === button);
+      });
+      video.src = `./originman-dance-references/${encodeURIComponent(motion)}/replay.mp4`;
+      if (!/jsdom/i.test(navigator.userAgent || '')) {
+        const p = video.play?.();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      }
+      setText('studio-dance-title', label);
+    });
+  });
+  document.querySelectorAll('[data-studio-dance-train]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const budget = button.dataset.studioDanceTrain === 'formal' ? 'formal' : 'quick';
+      const profile = $('training-profile');
+      if (profile) profile.value = budget === 'formal' ? 'standard' : 'smoke';
+      showTrainStep('configure');
+    });
+  });
+  $('studio-guest-login-btn')?.addEventListener('click', () => {
+    const gate = $('auth-gate');
+    const toggle = $('auth-gate-toggle');
+    if (gate && !gate.hidden && toggle) {
+      if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
+      gate.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } else {
+      window.location.assign(withLocalReturnTo(safeLoginUrl(state.publicHealth?.ssoLoginUrl || defaultLoginUrl())));
+    }
+  });
+  $('studio-guest-play-btn')?.addEventListener('click', () => {
+    setView('simulate');
+  });
+  $('studio-guest-peek-btn')?.addEventListener('click', () => {
+    state.guestBrowseReadonly = true;
+    syncGuestViewGate();
+  });
+  // 侧栏 01–04 手风琴互斥展开，避免多个流程树同时摊开造成视觉拥挤。
+  document.querySelectorAll('.sidebar .sidebar-nav-group').forEach((group) => {
+    group.addEventListener('toggle', () => {
+      if (!group.open) return;
+      document.querySelectorAll('.sidebar .sidebar-nav-group[open]').forEach((other) => {
+        if (other !== group) other.removeAttribute('open');
+      });
+    });
+  });
+  // 让首页「学习闭环」的整张卡片可点击（不仅限内部按钮）。
+  const onboardList = $('onboard-list');
+  if (onboardList) {
+    const activateOnboardItem = (item) => {
+      const target = item?.dataset?.onboardTargetView;
+      if (!target) return;
+      if (target === 'login') {
+        const gate = $('auth-gate');
+        const toggle = $('auth-gate-toggle');
+        if (gate && !gate.hidden && toggle) {
+          if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
+          gate.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        } else {
+          window.location.assign(withLocalReturnTo(safeLoginUrl(state.publicHealth?.ssoLoginUrl || defaultLoginUrl())));
+        }
+        return;
+      }
+      setView(target);
+    };
+    onboardList.addEventListener('click', (event) => {
+      if (event.target instanceof Element && event.target.closest('button, a')) return;
+      const item = event.target instanceof Element ? event.target.closest('.onboard-item') : null;
+      if (item) activateOnboardItem(item);
+    });
+    onboardList.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      if (event.target instanceof Element && event.target.closest('button, a')) return;
+      const item = event.target instanceof Element ? event.target.closest('.onboard-item') : null;
+      if (!item) return;
+      event.preventDefault();
+      activateOnboardItem(item);
+    });
+  }
+  // 统一同步所有折叠面板（<details>）的「展开 / 收起」文字标签，避免展开后仍显示「展开」。
+  const syncDetailsToggleLabel = (details) => {
+    if (!(details instanceof HTMLDetailsElement)) return;
+    const summary = details.firstElementChild;
+    if (!summary || summary.tagName !== 'SUMMARY') return;
+    const labelTarget = summary.querySelector('.workspace-inspector-toggle, .overview-environment-toggle')
+      || (details.classList.contains('sim-action-library') ? summary.querySelector(':scope > span:last-child') : null);
+    if (!labelTarget) return;
+    for (const child of labelTarget.childNodes) {
+      if (child.nodeType !== 3) continue;
+      const text = child.textContent || '';
+      if (/查看详情|收起详情/.test(text)) {
+        child.textContent = details.open ? text.replace(/查看详情|收起详情/, '收起详情') : text.replace(/查看详情|收起详情/, '查看详情');
+        return;
+      }
+      if (/展开|收起/.test(text)) {
+        child.textContent = details.open ? text.replace(/展开|收起/, '收起') : text.replace(/展开|收起/, '展开');
+        return;
+      }
+    }
+  };
+  document.querySelectorAll('details').forEach((details) => {
+    syncDetailsToggleLabel(details);
+    details.addEventListener('toggle', () => syncDetailsToggleLabel(details));
+  });
+  $('top-menu-cmdk')?.addEventListener('click', () => {
+    $('command-palette-trigger')?.click();
+  });
+  $('top-menu-onboarding')?.addEventListener('click', () => {
+    $('onboarding-help-button')?.click();
   });
 }
 
 wireEvents();
 wireViewShortcuts();
+wireInteractiveUXEnhancements();
 syncShortcutChrome();
 syncNotifyToggle();
 syncThemeToggle();

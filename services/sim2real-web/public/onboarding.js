@@ -3,15 +3,93 @@
   const guide = document.getElementById('usage-guide');
   if (!guide) return;
 
-  const open = () => {
+  const VIEW_TIPS_HIDDEN_KEY = 'rdk_sim2real_hide_view_tips';
+  const restoreTipsButton = document.getElementById('usage-restore-tips');
+  const viewTipBars = [...document.querySelectorAll('[data-view-tip]')];
+  let lastTrigger = null;
+
+  const tipsAreHidden = () => {
+    try {
+      return window.localStorage?.getItem(VIEW_TIPS_HIDDEN_KEY) === '1';
+    } catch {
+      return false;
+    }
+  };
+
+  const syncViewTips = () => {
+    const hidden = tipsAreHidden();
+    for (const bar of viewTipBars) bar.hidden = hidden;
+    if (restoreTipsButton) restoreTipsButton.hidden = !hidden;
+  };
+
+  const open = (trigger = null) => {
+    if (trigger instanceof HTMLElement) lastTrigger = trigger;
+    syncViewTips();
     if (!guide.open) guide.showModal();
   };
 
   const helpButton = document.getElementById('onboarding-help-button');
+  const topMenuGuide = document.getElementById('top-menu-guide');
   const topMenuButton = document.getElementById('top-menu-button');
   helpButton?.addEventListener('click', () => {
+    open(helpButton);
+  });
+  topMenuGuide?.addEventListener('click', () => {
     topMenuButton?.focus({ preventScroll: true });
-    open();
+    open(topMenuButton);
+  });
+
+  const openContextualAgent = (prompt) => {
+    if (typeof window.openAgentWithPrompt === 'function') {
+      window.openAgentWithPrompt(prompt, { submit: true });
+      return;
+    }
+    if (typeof window.setAgentDrawerOpen === 'function') {
+      window.setAgentDrawerOpen(true);
+      return;
+    }
+    document.querySelector('[data-agent-open]')?.click();
+  };
+
+  document.getElementById('usage-guide-agent-walkthrough')?.addEventListener('click', () => {
+    guide.close();
+    const product = document.body.dataset.product || 'originman';
+    const view = document.body.dataset.activeView || 'overview';
+    openContextualAgent(
+      `我是第一次使用这个工作台（当前机型 ${product}，页面 ${view}），请按最省事的顺序一步步带我走通体验、训练、评测和只读预检。`,
+    );
+  });
+
+  restoreTipsButton?.addEventListener('click', () => {
+    try {
+      window.localStorage?.removeItem(VIEW_TIPS_HIDDEN_KEY);
+    } catch {
+      /* ignore private browsing storage errors */
+    }
+    syncViewTips();
+  });
+
+  for (const bar of viewTipBars) {
+    bar.querySelector('[data-tip-ask-agent]')?.addEventListener('click', (event) => {
+      const btn = event.currentTarget;
+      const prompt = btn instanceof HTMLElement ? btn.dataset.tipPrompt || '' : '';
+      openContextualAgent(prompt || '请结合当前页面说明下一步应该怎么操作。');
+    });
+    bar.querySelector('[data-tip-dismiss]')?.addEventListener('click', () => {
+      try {
+        window.localStorage?.setItem(VIEW_TIPS_HIDDEN_KEY, '1');
+      } catch {
+        /* ignore private browsing storage errors */
+      }
+      syncViewTips();
+    });
+  }
+  syncViewTips();
+
+  guide.addEventListener('close', () => {
+    if (lastTrigger instanceof HTMLElement && document.contains(lastTrigger)) {
+      lastTrigger.focus({ preventScroll: true });
+    }
   });
 
   const manual = document.getElementById('usage-manual');
@@ -85,6 +163,10 @@
   });
 
   guide.addEventListener('click', (event) => {
+    if (event.target === guide) {
+      guide.close();
+      return;
+    }
     const link = event.target.closest('a[href]');
     if (!link || event.defaultPrevented || event.button !== 0 ||
         event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -93,6 +175,14 @@
     // An identical hash does not dispatch hashchange, so move focus here.
     if (link.hash === window.location.hash) {
       document.getElementById('main-content')?.focus({ preventScroll: true });
+    }
+  });
+
+  document.addEventListener('pointerdown', (event) => {
+    if (!manual || manual.hidden) return;
+    const target = event.target;
+    if (target instanceof Node && !manual.contains(target) && !document.getElementById('usage-manual-open')?.contains(target)) {
+      hideManual({ restoreFocus: false });
     }
   });
 

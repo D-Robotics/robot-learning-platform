@@ -3,68 +3,123 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>OriginMan 舞蹈 Workshop · RDK Robot Learning</title>
-    <link rel="stylesheet" href="./tokens.css" />
-    <link rel="stylesheet" href="./experiment.css" />
-    <link rel="stylesheet" href="./workshop.css?v=dance-journey" />
-    <script type="module" src="./workshop-entry-page.mjs?v=reference-navigation"></script>
+    <title>OriginMan 舞蹈 Workshop · RDK Studio</title>
+    <script src="./theme-boot.js?v=2"></script>
+    <link rel="stylesheet" href="./tokens.css?v=4" />
+    <link rel="stylesheet" href="./experiment.css?v=studio-2" />
+    <link rel="stylesheet" href="./workshop.css?v=studio-2" />
+    <script type="module" src="./workshop-entry-page.mjs?v=studio-3"></script>
   </head>
   <body>
     <a class="skip-link" id="workshop-skip" href="#dance-workshop-main">跳到 Workshop 内容</a>
-    <header class="experiment-header">
-      <a href="./?robot=originman">返回 OriginMan 工作台</a>
+    <header class="studio-page-bar">
+      <div class="studio-page-bar-left">
+        <a class="studio-page-brand" href="./?robot=originman#overview">
+          <span class="studio-page-mark" aria-hidden="true">D</span>
+          <strong>RDK Studio</strong>
+        </a>
+        <span class="studio-page-robot"><i aria-hidden="true"></i>OriginMan · 人形</span>
+      </div>
+      <nav class="studio-page-nav" aria-label="主导航">
+        <a class="studio-page-link" href="./?robot=originman#overview">总览</a>
+        <a class="studio-page-link is-active" href="./workshop.html?course=dance&amp;start=1" aria-current="page">课堂</a>
+        <a class="studio-page-link" href="./?robot=originman#train/configure">训练</a>
+        <a class="studio-page-link" href="./?robot=originman#evaluate">评测</a>
+        <a class="studio-page-link" href="./?robot=originman#deploy">真机</a>
+      </nav>
+      <div class="studio-page-bar-right">
+        <a class="studio-page-ghost" href="./?robot=originman#records/run-history">训练记录</a>
+        <a class="studio-page-ghost" href="./?robot=originman#overview">返回工作台</a>
+      </div>
     </header>
     <main id="dance-workshop-main" class="workshop-shell">
-      <h1>OriginMan 舞蹈 Workshop</h1>
-      <p>选择一支舞蹈，预览参考轨迹，再用快检跑一轮训练。完成后可查看本轮评测、回放和 ONNX 策略。</p>
-      <div class="workshop-actions">
-        <a href="./originman-reference.html?mode=preset" data-workshop-resource class="workshop-action-primary">开始跟跳练习</a>
-        <a href="./?robot=originman#records/run-history">查看训练记录</a>
-      </div>
-      <section id="dance-reference" aria-labelledby="dance-reference-title">
-        <h2 id="dance-reference-title">交替摆臂 · OriginMan 仿真回放</h2>
-        <figure>
-          <video
-            id="dance-reference-video"
-            controls
-            playsinline
-            preload="metadata"
-            width="640"
-            height="480"
-            src="./originman-dance-references/alternating-arms/replay.mp4"
-            poster="./originman-dance-references/alternating-arms/poster.jpg"
-            aria-labelledby="dance-reference-title"
-            aria-describedby="dance-reference-caption"
-          ></video>
-          <figcaption id="dance-reference-caption">100 BPM · 4 拍</figcaption>
-        </figure>
-        <p id="dance-reference-error" role="status" hidden>视频暂时无法播放。请刷新页面重试，或查看其他教学动作回放。</p>
-        <a href="./originman-dance-references/index.html" data-workshop-resource>查看教学动作回放</a>
-      </section>
-      <section aria-labelledby="dance-source-title">
-        <h2 id="dance-source-title">其他参考轨迹来源</h2>
+      <div class="workshop-hero-head">
+        <div>
+          <h1>OriginMan 舞蹈 Workshop</h1>
+          <p class="workshop-lead">挑选示范动作预览物理回放，用预置舞蹈或自由编排发起训练，直接导出评测报告与 ONNX 策略。</p>
+        </div>
         <div class="workshop-actions">
-          <a href="./originman-reference.html?mode=blocks" data-workshop-resource>用参考动作组自由编排</a>
-          <a href="./originman-reference.html?mode=upload" data-workshop-resource>导入自己的参考轨迹</a>
+          <a href="./originman-reference.html?mode=preset" data-workshop-resource class="workshop-action-primary">开始跟跳练习</a>
+          <a href="./?robot=originman#records/run-history" class="workshop-action-secondary">查看训练记录</a>
         </div>
-      </section>
-      <section aria-labelledby="dance-budget-title">
-        <h2 id="dance-budget-title">进阶练习 · 按节拍训练</h2>
-        <p>用舞段、节拍和动作强度定义训练目标。这里使用工作台的舞蹈训练引擎，需选择支持该引擎的算力。</p>
-        <div class="workshop-current">
-          <div>
-            <h3>快检 · 8,192 步</h3>
-            <p>用短预算检查舞段和训练流程。</p>
-            <a id="dance-budget-quick" href="./?robot=originman&amp;danceBudget=quick#train/configure">配置节拍快检</a>
+      </div>
+
+      <div class="workshop-stage-grid">
+        <section id="dance-reference" class="workshop-stage-card" aria-labelledby="dance-reference-title">
+          <div class="workshop-stage-bar">
+            <h2 id="dance-reference-title">交替摆臂 · OriginMan 仿真回放</h2>
+            <span class="workshop-stage-meta" id="dance-reference-caption">100 BPM · 4 拍</span>
           </div>
-          <div>
-            <h3>正式实验 · 50 万步</h3>
-            <p>想比较不同舞段或参数的效果时选这档。效果看本轮评测。</p>
-            <a id="dance-budget-formal" href="./?robot=originman&amp;danceBudget=formal#train/configure">配置节拍正式实验</a>
+          <figure class="workshop-video-figure">
+            <video
+              id="dance-reference-video"
+              controls
+              playsinline
+              preload="metadata"
+              width="640"
+              height="480"
+              src="./originman-dance-references/alternating-arms/replay.mp4"
+              poster="./originman-dance-references/alternating-arms/poster.jpg"
+              aria-labelledby="dance-reference-title"
+              aria-describedby="dance-reference-caption"
+            ></video>
+          </figure>
+          <p id="dance-reference-error" class="workshop-video-error" role="status" hidden>视频暂时无法播放。请刷新页面重试，或查看其他教学动作回放。</p>
+          <div class="workshop-motion-dock" role="group" aria-label="切换示范动作">
+            <button type="button" class="workshop-motion-chip is-active" data-workshop-motion="alternating-arms" data-workshop-title="交替摆臂" data-workshop-meta="100 BPM · 4 拍">交替摆臂</button>
+            <button type="button" class="workshop-motion-chip" data-workshop-motion="arms-overhead" data-workshop-title="双臂上举" data-workshop-meta="100 BPM · 4 拍">双臂上举</button>
+            <button type="button" class="workshop-motion-chip" data-workshop-motion="single-arm-wave" data-workshop-title="单臂挥手" data-workshop-meta="100 BPM · 4 拍">单臂挥手</button>
+            <button type="button" class="workshop-motion-chip" data-workshop-motion="alternating-knee-lift" data-workshop-title="交替抬膝" data-workshop-meta="100 BPM · 4 拍">交替抬膝</button>
+            <button type="button" class="workshop-motion-chip" data-workshop-motion="squat-rise" data-workshop-title="下蹲起立" data-workshop-meta="100 BPM · 4 拍">下蹲起立</button>
+            <button type="button" class="workshop-motion-chip" data-workshop-motion="cross-and-open" data-workshop-title="交叉展开" data-workshop-meta="100 BPM · 4 拍">交叉展开</button>
+            <button type="button" class="workshop-motion-chip" data-workshop-motion="open-pose" data-workshop-title="张开姿态" data-workshop-meta="100 BPM · 4 拍">张开姿态</button>
+            <button type="button" class="workshop-motion-chip" data-workshop-motion="side-lean" data-workshop-title="侧倾" data-workshop-meta="100 BPM · 4 拍">侧倾</button>
+            <button type="button" class="workshop-motion-chip" data-workshop-motion="side-tap" data-workshop-title="侧点步" data-workshop-meta="100 BPM · 4 拍">侧点步</button>
+            <button type="button" class="workshop-motion-chip" data-workshop-motion="weight-shift" data-workshop-title="重心转移" data-workshop-meta="100 BPM · 4 拍">重心转移</button>
           </div>
-        </div>
-        <p>选择一档会打开训练配置页。两档默认同时运行 64 个仿真场景。到提交页确认后才会开始训练。</p>
-      </section>
+          <div class="workshop-stage-foot">
+            <a href="./originman-dance-references/index.html" data-workshop-resource>浏览全部教学回放目录 ↗</a>
+          </div>
+        </section>
+
+        <aside class="workshop-rail">
+          <section class="workshop-panel" aria-labelledby="dance-source-title">
+            <h2 id="dance-source-title">自定义动作与轨迹</h2>
+            <p class="workshop-muted">除了预置舞蹈，也可以拼接动作片段或上传 50 Hz 轨迹文件。</p>
+            <div class="workshop-card-links">
+              <a class="workshop-option-link" href="./originman-reference.html?mode=blocks" data-workshop-resource>
+                <strong>动作组自由编排</strong>
+                <span>拼接多段动作并实时预览关节曲线 →</span>
+              </a>
+              <a class="workshop-option-link" href="./originman-reference.html?mode=upload" data-workshop-resource>
+                <strong>导入参考轨迹</strong>
+                <span>支持 50 Hz NPZ / JSON 轨迹与物理筛查 →</span>
+              </a>
+            </div>
+          </section>
+
+          <section class="workshop-panel" aria-labelledby="dance-budget-title">
+            <h2 id="dance-budget-title">按节拍发起训练</h2>
+            <p class="workshop-muted">默认 64 路并行仿真，打开训练配置页确认算力后提交。</p>
+            <div class="workshop-current">
+              <div class="workshop-budget-card">
+                <div>
+                  <h3>快检 · 8,192 步</h3>
+                  <p>短预算快速验证舞段与训练链路。</p>
+                </div>
+                <a id="dance-budget-quick" class="workshop-budget-btn" href="./?robot=originman&amp;danceBudget=quick#train/configure">配置节拍快检 →</a>
+              </div>
+              <div class="workshop-budget-card">
+                <div>
+                  <h3>正式实验 · 50 万步</h3>
+                  <p>完整收敛训练，对比不同舞段与参数评测效果。</p>
+                </div>
+                <a id="dance-budget-formal" class="workshop-budget-btn" href="./?robot=originman&amp;danceBudget=formal#train/configure">配置节拍正式实验 →</a>
+              </div>
+            </div>
+          </section>
+        </aside>
+      </div>
     </main>
   </body>
 </html>

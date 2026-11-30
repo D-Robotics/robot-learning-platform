@@ -1004,8 +1004,22 @@ test('public Workshop is dance-only with safe routing for retired links', async 
     workshopRedirect(base + '?context=lesson-1'),
     'https://platform.test/learning/experiment.html?context=lesson-1',
   );
-  assert.equal(workshopRedirect(base + '?course=recovery&start=1'), base + '?course=dance&start=1');
-  assert.equal(workshopRedirect(base + '?course=dance&start=1'), null);
+  assert.equal(
+    workshopRedirect(base + '?course=recovery&start=1'),
+    'https://platform.test/learning/?robot=originman#simulate',
+  );
+  assert.equal(
+    workshopRedirect(base + '?course=dance&start=1'),
+    'https://platform.test/learning/?robot=originman#simulate',
+  );
+  assert.equal(
+    workshopRedirect(base + '?course=dance&start=1&computeResourceId=worker-1'),
+    'https://platform.test/learning/?robot=originman&computeResourceId=worker-1#simulate',
+  );
+  assert.equal(
+    workshopRedirect(base + '?course=dance&start=1&computeResourceId=wrong%2Fid'),
+    'https://platform.test/learning/?robot=originman#simulate',
+  );
 });
 
 test('public Workshop plays the catalog replay and keeps training available if playback fails', async (t) => {
