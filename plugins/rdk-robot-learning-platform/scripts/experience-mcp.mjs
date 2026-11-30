@@ -2404,6 +2404,7 @@ export function experienceProxy(
                               contextId: payload.contextId,
                               course: payload.course,
                               studentReply: payload.studentReply,
+                              ...(payload.nextChoices ? { nextChoices: payload.nextChoices } : {}),
                               links: payload.links,
                               stage: payload.stage,
                               submission: payload.submission,
