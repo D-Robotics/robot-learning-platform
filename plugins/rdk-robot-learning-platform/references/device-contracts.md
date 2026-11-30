@@ -16,11 +16,13 @@
 
 `rdk_board_policy_start` 必需数值 direction，可附 goalX/goalY。三层/多重开关的具体组合从当前平台与板端代码读取；插件不假设开启一个开关即可。运动前的范围、现场授权与设备装配不得由软件 preflight 代替。
 
-## OriginMan 舞蹈 CPU 验收
+## OriginMan 舞蹈与跟跳 X5 CPU 验收及部署包导出
 
-在 Studio 或 Qoder 调用 `rdk_originman_dance_cpu_rehearse({runId, deviceId})`。完整 `runId` 为必填。入口先按该 ID 读取原始 Run、实际采样步数和 ONNX。省略 `deviceId` 时只核对原 Run 和在线设备，列出当前缺项并停止。提供设备 ID 后，平台仅在确认所选设备是已接通的 X5 时请求板端验收，由设备隧道转发校验过 SHA-256 的原始 ONNX。板端需要新版 BoardAgent 以及其 Python 中的 NumPy 和 ONNX Runtime。
+在 Studio 或 Qoder 调用 `rdk_originman_dance_cpu_rehearse({runId, deviceId})` 可对舞蹈（`dance-v2`）或参考跟跳（`reference-v2`）执行平台侧在线零致动验收。完整 `runId` 为必填。入口先按该 ID 读取原始 Run、实际采样步数和 ONNX。省略 `deviceId` 时只核对原 Run 和在线设备，列出当前缺项并停止。提供设备 ID 后，平台仅在确认所选设备是已接通的 X5 时请求板端验收，由设备隧道转发校验过 SHA-256 的原始 ONNX。板端需要新版 BoardAgent 以及其 Python 中的 NumPy 和 ONNX Runtime。
 
 回执包含 78 维观测布局、18 路仿真关节输出顺序、50 Hz 合成观测循环的推理耗时和超期次数。暂存文件和推理会话随本次调用清理。实体传感器布局、舵机映射和完整控制周期均需另行验收，发布资格沿用原有门禁。
+
+对于已完成且生成原始 ONNX 的参考跟跳（`custom-policy-originman-reference-v2`），调用只读导出工具 `rdk_originman_cpu_bundle_export({runId})`（省略 `runId` 时仅列出当前账号已完成候选供确认），可在插件内免手工浏览器下载直接拉取平台生成的 RDK X5 CPU 完整部署包（`policy.onnx`、`ref.npz`、`reference.json`、`manifest.json`、`joint_map.json`、`act_onnx.py`、`README.md`、`SHA256SUMS.txt`，采用 ONNX Runtime `CPUExecutionProvider` 50 Hz 推理，无需 BPU 量化），逐文件核验 `SHA256SUMS.txt` 后解压至本机临时隔离目录。在已连接 RDK X5 的 RDK Studio 中，先上传至板端完成 `sha256sum -c`、`--dry-synthetic` 和 `--selftest` 只读自检并停下汇报，经讲师现场扶机确认后才可执行 `python3 act_onnx.py --bundle . --speed 0.5 --alpha 0.25 --confirm YES`。
 
 ## D6A 机械臂
 

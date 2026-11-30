@@ -2294,11 +2294,11 @@ test('0.7.23 curates default tools/list to core surface, supports RDK_MCP_TOOLSE
       { env },
     );
 
-  // 1. Default curated surface: exactly 59 full-loop tools (train/compute-onboarding/iterate/eval/deploy/sim2real/X5), zero arm/board-extra/advanced/legacy/studio/unavailable
+  // 1. Default curated surface: exactly 60 full-loop tools (train/compute-onboarding/iterate/eval/deploy/sim2real/X5), zero arm/board-extra/advanced/legacy/studio/unavailable
   const defaultProxy = make({});
   const defaultCatalog = (await defaultProxy('tools/list')).tools;
   const defaultNames = new Set(defaultCatalog.map((t) => t.name));
-  assert.equal(defaultCatalog.length, 59);
+  assert.equal(defaultCatalog.length, 60);
   for (const requiredCore of [
     'rdk_compute_resource_register',
     'rdk_artifact_promote',
@@ -2311,6 +2311,7 @@ test('0.7.23 curates default tools/list to core surface, supports RDK_MCP_TOOLSE
     'rdk_board_policy_start',
     'rdk_board_stop',
     'rdk_originman_dance_cpu_rehearse',
+    'rdk_originman_cpu_bundle_export',
   ]) {
     assert.ok(
       defaultNames.has(requiredCore),
@@ -2332,20 +2333,20 @@ test('0.7.23 curates default tools/list to core surface, supports RDK_MCP_TOOLSE
   ).structuredContent;
   assert.deepEqual(pluginStatus.diagnostics.toolsets.active, ['core']);
 
-  // 2. Desktop Studio relay env automatically enables studio compute tools (59 -> 62)
+  // 2. Desktop Studio relay env automatically enables studio compute tools (60 -> 63)
   const studioProxy = make({
     RDK_LEARNING_STUDIO_HOST_ORIGIN: 'http://127.0.0.1:19999',
     RDK_LEARNING_STUDIO_HOST_TOKEN: 'studio-secret',
   });
   const studioNames = new Set((await studioProxy('tools/list')).tools.map((t) => t.name));
-  assert.equal(studioNames.size, 62);
+  assert.equal(studioNames.size, 63);
   for (const name of MCP_TOOLSETS.studio) assert.ok(studioNames.has(name));
 
-  // 3. Opt-in toolsets: arm (+4), board-extra (+6), hardware alias (+10), all (98 working, still excluding 9 unavailable)
+  // 3. Opt-in toolsets: arm (+4), board-extra (+6), hardware alias (+10), all (99 working, still excluding 9 unavailable)
   const armExtra = (await make({ RDK_MCP_TOOLSETS: 'arm,board-extra' })('tools/list')).tools;
-  assert.equal(armExtra.length, 59 + MCP_TOOLSETS.arm.length + MCP_TOOLSETS['board-extra'].length);
+  assert.equal(armExtra.length, 60 + MCP_TOOLSETS.arm.length + MCP_TOOLSETS['board-extra'].length);
   const allWorking = (await make({ RDK_MCP_TOOLSETS: 'all' })('tools/list')).tools;
-  assert.equal(allWorking.length, 98);
+  assert.equal(allWorking.length, 99);
   for (const broken of MCP_TOOLSETS.unavailable) {
     assert.equal(
       allWorking.some((t) => t.name === broken),
@@ -2354,10 +2355,65 @@ test('0.7.23 curates default tools/list to core surface, supports RDK_MCP_TOOLSE
     );
   }
   const fullRaw = (await make({ RDK_MCP_TOOLSETS: 'all,studio,unavailable' })('tools/list')).tools;
-  assert.equal(fullRaw.length, 106);
+  assert.equal(fullRaw.length, 107);
 
   // 4. Alias resolution works cleanly (hardware -> arm + board-extra, board -> board-extra)
   const aliased = resolveToolsets({ RDK_MCP_TOOLSETS: 'hardware' });
   assert.ok(aliased.has('arm'));
   assert.ok(aliased.has('board-extra'));
+});
+
+test('0.7.24 rdk_originman_cpu_bundle_export guides candidate selection and enforces two-stage human hold gate', async () => {
+  const { experienceProxy } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
+  const calls = [];
+  const proxy = experienceProxy({
+    request: async (method) => (method === 'tools/list' ? { tools: [] } : {}),
+    exportOriginmanCpuBundle: async (args) => {
+      calls.push(args);
+      if (!args.runId) {
+        return {
+          status: 'select-run',
+          motionAuthorized: false,
+          stopWorkflow: true,
+          candidates: [
+            { id: '8bda4c0d-065d-4f7c-9628-bcc12674c8f8', label: '开场秀', frames: 1686 },
+          ],
+        };
+      }
+      return {
+        status: 'exported',
+        runId: '8bda4c0d-065d-4f7c-9628-bcc12674c8f8',
+        contractId: 'custom-policy-originman-reference-v2',
+        motionAuthorized: false,
+        requiresHumanHoldConfirmation: true,
+        frames: 1686,
+        fps: 50,
+        zipPath: '/tmp/rdk-originman-x5-cpu/8bda4c0d/originman-x5-cpu.zip',
+        bundleDir: '/tmp/rdk-originman-x5-cpu/8bda4c0d/bundle',
+        targetBoardDir: '/root/originman-x5-cpu-8bda4c0d-065d-4f7c-9628-bcc12674c8f8',
+      };
+    },
+  });
+
+  const selectRes = (
+    await proxy('tools/call', { name: 'rdk_originman_cpu_bundle_export', arguments: {} })
+  ).structuredContent;
+  assert.equal(selectRes.status, 'select-run');
+  assert.equal(selectRes.stopWorkflow, true);
+  assert.match(selectRes.studentReply, /开场秀.*1686 帧/);
+
+  const exportRes = (
+    await proxy('tools/call', {
+      name: 'rdk_originman_cpu_bundle_export',
+      arguments: { runId: '8bda4c0d' },
+    })
+  ).structuredContent;
+  assert.equal(exportRes.status, 'exported');
+  assert.equal(exportRes.motionAuthorized, false);
+  assert.equal(exportRes.requiresHumanHoldConfirmation, true);
+  assert.match(exportRes.instructions, /--dry-synthetic/);
+  assert.match(exportRes.instructions, /--selftest/);
+  assert.match(exportRes.instructions, /严禁执行带 --confirm YES/);
+  assert.deepEqual(calls, [{}, { runId: '8bda4c0d' }]);
 });

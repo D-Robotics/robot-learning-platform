@@ -1,8 +1,10 @@
-# RDK Robot Learning 插件（Qoder / Studio） 0.7.23
+# RDK Robot Learning 插件（Qoder / Studio） 0.7.24
 
 **安装先运行对应的 setup。** 根目录的 `.mcp.json` 在安装前是待配置入口，安装后导入该文件。通用 MCP/DSH 宿主可复制它的命令、参数和平台地址。`mcp/source-checkout.example.json` 是平台源码开发者使用的示例。旧版 0.6.33 的传输诊断有限，遇到 `fetch failed` 请升级并调用 `rdk_platform_status` 核对平台地址、健康和登录状态。
 
 自建算力请看 [Worker 接入协议](references/runner-contract.md)，包括 `GET /healthz` 和 `POST /train`。
+
+0.7.24 打通 RDK Studio 自然语言导出与上板自检扶机闭环：1）新增默认核心只读工具 `rdk_originman_cpu_bundle_export`（同步纳入 Studio `permissions.tools` 只读白名单，共 57 项），复用插件登录态免浏览器手工下载，直接拉取 OriginMan 参考跟跳 v2（`CPUExecutionProvider` 50 Hz，免 BPU 量化）完整部署包，纯 Node 解压并逐项核验 `SHA256SUMS.txt`；2）更新 `devices-board` 技能与使用指南，支持在已连接 RDK X5 的 Studio 中用自然语言自动上传部署包、依次跑完 `sha256sum`、`--dry-synthetic` 与 `--selftest`（电池/IMU/20 路舵机只读自检）后强制停下等待讲师扶机确认，收到明确授权后才执行 `--speed 0.5 --alpha 0.25 --confirm YES`。
 
 0.7.23 精简默认暴露的 MCP 工具面（106 → 59 个端到端闭环核心工具），保留完整训练、算力登记、迭代、评测、制品晋级、部署预检、板卡 Sim2Real 策略执行/急停与 X5 验收链路，同时清除 47 个失效、宿主不兼容与低频干扰工具：1）永久屏蔽后端未实现的 4 个 `rdk_physical_evaluation_*`、4 个 `rdk_recording*` 与返回空的 `rdk_web_search`，并按宿主自动隐藏桌面 Studio 专属的 3 个 `rdk_studio_compute_*`（在配置了 Studio 本机桥接时自动显现）；2）将 D6A 机械臂（`arm`，4 个）、低频板端运维与真机相机回放（`board-extra`，6 个）、低频台账增删改 CRUD 与重叠查询（`advanced`，18 个）、以及已下线受扰恢复课与纯本地静态话术（`legacy`，11 个）收归可选工具集，默认不暴露，可通过环境变量 `RDK_MCP_TOOLSETS=arm,board-extra,advanced,legacy`（或 `hardware` / `all`）按需启用，既有 `tools/call` 仍保持兼容；3）修复 `rdk_training_submit` 描述中指向已下线 `rdk_originman_train/evaluate` 的死引用；4）将 Studio `permissions.tools` 只读白名单扩充至 56 项（纳入板端只读状态与 RDK 官方文档），不改 Studio 客户端本体即可直通全部只读链路；5）对齐平台 PR #84，X5 CPU 零致动验收（`rdk_originman_dance_cpu_rehearse`）同时放行跟跳 `custom-policy-originman-reference-v2` 策略，并同步更新插件文档版本号。
 

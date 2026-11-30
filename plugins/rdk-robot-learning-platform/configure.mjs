@@ -59,6 +59,7 @@ export const STUDIO_READONLY_TOOLS = [
   'rdk_originman_dance_draft',
   'rdk_originman_dance_compare',
   'rdk_originman_dance_replay_read',
+  'rdk_originman_cpu_bundle_export',
   'rdk_originman_evaluation_read',
   'rdk_experiment_resume',
   'rdk_workflow_inspect',

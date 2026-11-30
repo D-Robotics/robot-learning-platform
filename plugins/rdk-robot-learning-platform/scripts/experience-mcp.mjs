@@ -627,11 +627,11 @@ const DANCE_REPLAY_READ_TOOL = {
 const DANCE_CPU_REHEARSAL_TOOL = {
   name: 'rdk_originman_dance_cpu_rehearse',
   description:
-    'OriginMan 舞蹈 X5 CPU 零致动验收。先按完整 Run ID 读取原始训练记录、实际采样步数和 ONNX，再核对目标设备。没有 X5 或未传 deviceId 时只查询并给出缺项，不暂存、不推理。回执 stopWorkflow=true 时直接把 studentReply 告诉用户并结束本轮，无需再查询设备、日志或其他记录。明确选择已连接 X5 后才执行合成观测循环，不写舵机指令。',
+    'OriginMan 舞蹈或参考跟跳 X5 CPU 零致动验收。先按完整 Run ID 读取原始训练记录、实际采样步数和 ONNX，再核对目标设备。没有 X5 或未传 deviceId 时只查询并给出缺项，不暂存、不推理。回执 stopWorkflow=true 时直接把 studentReply 告诉用户并结束本轮，无需再查询设备、日志或其他记录。明确选择已连接 X5 后才执行合成观测循环，不写舵机指令。',
   inputSchema: {
     type: 'object',
     properties: {
-      runId: { type: 'string', description: '本次 OriginMan 舞蹈训练 Run 的完整 ID' },
+      runId: { type: 'string', description: '本次 OriginMan 舞蹈或跟跳训练 Run 的完整 ID' },
       deviceId: {
         type: 'string',
         description: '可选。省略时只核对原 Run 与设备，不选用默认设备。',
@@ -641,6 +641,26 @@ const DANCE_CPU_REHEARSAL_TOOL = {
     additionalProperties: false,
   },
   annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+};
+
+const ORIGINMAN_CPU_BUNDLE_EXPORT_TOOL = {
+  name: 'rdk_originman_cpu_bundle_export',
+  title: 'OriginMan · 导出 RDK X5 CPU 部署包',
+  description:
+    '免手工网页下载，直接用当前插件登录态从平台拉取、解压并逐文件校验 OriginMan 参考跟跳 v2（custom-policy-originman-reference-v2，CPUExecutionProvider 50 Hz，无需 BPU 量化）的 RDK X5 CPU 完整部署包（policy.onnx、ref.npz、act_onnx.py、joint_map.json、SHA256SUMS.txt），落入本机隔离临时目录。传完整 Run ID 或至少 8 位前缀；未指定 runId 时只列出当前账号已完成的跟跳候选请用户确认，不自动猜测最新 Run。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      runId: {
+        type: 'string',
+        pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$',
+        description:
+          '可选。OriginMan 参考跟跳 Run 的完整 ID 或至少 8 位前缀；省略时列出当前账号已完成候选。',
+      },
+    },
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
 };
 
 const ORIGINMAN_REFERENCE_TOOL = {
@@ -686,6 +706,7 @@ export const EXPERIENCE_TOOLS = [
   ...DANCE_EVALUATION_TOOLS,
   DANCE_ACCEPTANCE_TOOL,
   DANCE_CPU_REHEARSAL_TOOL,
+  ORIGINMAN_CPU_BUNDLE_EXPORT_TOOL,
   DANCE_REPLAY_READ_TOOL,
   ...WORKSHOP_TOOLS,
   DEVELOPMENT_TARGET_TOOL,
@@ -1596,6 +1617,7 @@ export function experienceProxy(
           WORKSPACE_EVIDENCE_INSTRUCTIONS +
           '\n用户说「看下我的算力资源」「算力资源都有哪些」或询问训练 GPU / Worker 时，优先调用 rdk_compute_resources_list 或 rdk_workspace_inspect({scope:"compute"})，不要误判为未连接板卡的设备诊断。' +
           '\nOriginMan 原 Run 的 X5 CPU 零致动验收使用 rdk_originman_dance_cpu_rehearse。Studio 中先看本轮工具目录；工具未出现时，调用 load_tools({"query":"rdk_originman_dance_cpu_rehearse"})，从返回结果或下一步可用工具中取得真实的完整名称。使用目录中的完整名称调用，只有唯一匹配时才继续；有多个连接则请用户选择，无匹配则说明本轮未加载该工具并停住。不要把短名放进 load_tools.names，也不要猜测连接前缀。传完整 runId，未明确指定设备时省略 deviceId。只用回执 run.trainingSteps 报告步数，收到 stopWorkflow=true 就展示 studentReply 并停住。' +
+          '\n若用户在 RDK Studio 中要求将参考跟跳（reference-v2）训练结果导出、上传或部署到已连接的 RDK X5 板端自检/运行，优先调用 rdk_originman_cpu_bundle_export（若工具未出现在本轮目录，先 load_tools({"query":"rdk_originman_cpu_bundle_export"})）。拿到 bundleDir 后，如当前宿主已连接 RDK X5 开发板，可自动上传至板上 targetBoardDir 并依次执行 sha256sum -c SHA256SUMS.txt、--dry-synthetic 与 --selftest（测电压/倾角/20路舵机），随后必须停下汇报自检数据并提示讲师扶稳机器人；只有在下一轮收到用户明确人工确认后，才允许执行带 --confirm YES 的半速启动命令。' +
           '\n用户要上传、下载或管理托管数据集时，调用 rdk_learning_guide({intent:"start",task:"datasets"})，展示证据与记录入口。上传走「上传数据集」，下载走数据集详情中的「下载托管文件」。' +
           '\n' +
           STUDIO_WORKSHOP_NAVIGATION +
@@ -1946,6 +1968,49 @@ export function experienceProxy(
               '原始 ONNX 已在 X5 CPU 暂存、校验并加载，完成 78 维输入到 18 路动作输出的零致动推理。' +
               cadence +
               '真实 IMU、舵机映射和整机控制周期仍待验证。';
+          }
+        } else if (params.name === ORIGINMAN_CPU_BUNDLE_EXPORT_TOOL.name) {
+          if (
+            Object.keys(input).some((key) => key !== 'runId') ||
+            (input.runId !== undefined &&
+              (typeof input.runId !== 'string' ||
+                !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(input.runId)))
+          ) {
+            throw Error(
+              '请提供有效的跟跳 Run ID（完整 ID 或至少 8 位前缀），或省略 runId 先查看已完成候选。',
+            );
+          }
+          if (!upstream.exportOriginmanCpuBundle) {
+            throw Error('请先连接机器人学习平台，再导出 RDK X5 CPU 部署包。');
+          }
+          payload = await upstream.exportOriginmanCpuBundle(
+            input.runId ? { runId: input.runId } : {},
+            { signal },
+          );
+          if (payload.status === 'select-run') {
+            const rows = payload.candidates
+              .map(
+                (item, index) =>
+                  `${index + 1}. ${item.label}（Run \`${item.id}\`${item.frames ? `，${item.frames} 帧` : ''}）`,
+              )
+              .join('\n');
+            payload.studentReply = `找到以下已完成的 OriginMan 跟跳记录，请确认要部署上板的是哪一条：\n${rows}`;
+            payload.instructions =
+              '展示 studentReply 请用户确认具体 Run ID，确认前不要猜测或上传。';
+          } else if (payload.status === 'blocked') {
+            payload.studentReply = payload.nextAction;
+            payload.instructions = '直接把 studentReply 告知用户并结束本轮。';
+          } else {
+            payload.studentReply =
+              `已拉取并逐文件核验 Run \`${payload.runId}\` 的 RDK X5 CPU 部署包（50 Hz CPUExecutionProvider，免 BPU 量化，共 ${payload.frames ?? '—'} 帧）。\n` +
+              `本机解压目录：\`${payload.bundleDir}\`\n` +
+              `目标板端目录：\`${payload.targetBoardDir}\``;
+            payload.instructions =
+              `若当前宿主（如 RDK Studio）已连接 RDK X5 开发板并具备板端文件上传与命令执行能力，请继续将 bundleDir 上传到板端 ${payload.targetBoardDir}，依次执行：` +
+              `(1) sha256sum -c SHA256SUMS.txt；` +
+              `(2) python3 act_onnx.py --bundle . --dry-synthetic；` +
+              `(3) python3 act_onnx.py --bundle . --selftest。` +
+              `完成自检后必须立即停下，向用户报告电池电压、IMU 倾角、20 路舵机读取结果和 50 Hz CPU 推理耗时，并提醒讲师扶稳机器人、确认周围无遮挡；未收到用户下一轮明确回复确认前，严禁执行带 --confirm YES 的上电运动命令。若当前宿主未连接开发板 SSH，请告知本地 bundleDir / zipPath 路径及上述四步命令。`;
           }
         } else if (params.name === DANCE_REPLAY_READ_TOOL.name) {
           payload = await readDanceReplay(params.arguments ?? {}, signal);

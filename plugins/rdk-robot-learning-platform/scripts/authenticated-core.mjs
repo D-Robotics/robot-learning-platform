@@ -1,8 +1,12 @@
 import http from 'node:http';
 import { existsSync } from 'node:fs';
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+import { inflateRawSync } from 'node:zlib';
 import { connectMcp } from './experience.mjs';
 import { createPluginAuth } from './plugin-auth.mjs';
 import { PluginRequestError, loginRequired, publicFailure } from './plugin-errors.mjs';
@@ -11,6 +15,151 @@ import {
   inspectWorkspace,
   matchesRunIdentifier,
 } from './workspace-evidence.mjs';
+
+const CPU_BUNDLE_ALLOWED_ENTRIES = Object.freeze([
+  'manifest.json',
+  'policy.onnx',
+  'ref.npz',
+  'reference.json',
+  'joint_map.json',
+  'act_onnx.py',
+  'README.md',
+  'SHA256SUMS.txt',
+]);
+const CPU_BUNDLE_MAX_ZIP_BYTES = 40 * 1024 * 1024;
+const CPU_BUNDLE_MAX_ENTRY_BYTES = 32 * 1024 * 1024;
+
+function extractVerifiedOriginmanCpuZip(zipBuffer) {
+  if (!Buffer.isBuffer(zipBuffer) || zipBuffer.length < 22) {
+    throw new PluginRequestError('CPU_BUNDLE_CORRUPT', '平台返回的 X5 CPU 部署包不是有效的 ZIP。', {
+      httpStatus: 502,
+    });
+  }
+  let eocd = -1;
+  const minEocd = Math.max(0, zipBuffer.length - 65557);
+  for (let i = zipBuffer.length - 22; i >= minEocd; i--) {
+    if (zipBuffer.readUInt32LE(i) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) {
+    throw new PluginRequestError('CPU_BUNDLE_CORRUPT', '无法定位部署包 ZIP 目录头。', {
+      httpStatus: 502,
+    });
+  }
+  const totalEntries = zipBuffer.readUInt16LE(eocd + 10);
+  const cdSize = zipBuffer.readUInt32LE(eocd + 12);
+  const cdOffset = zipBuffer.readUInt32LE(eocd + 16);
+  if (
+    totalEntries !== CPU_BUNDLE_ALLOWED_ENTRIES.length ||
+    cdOffset + cdSize > eocd ||
+    cdOffset < 0
+  ) {
+    throw new PluginRequestError('CPU_BUNDLE_CORRUPT', '部署包条目数量或目录边界不符合预期。', {
+      httpStatus: 502,
+    });
+  }
+  const allowed = new Set(CPU_BUNDLE_ALLOWED_ENTRIES);
+  const entries = new Map();
+  let pos = cdOffset;
+  for (let idx = 0; idx < totalEntries; idx++) {
+    if (pos + 46 > eocd || zipBuffer.readUInt32LE(pos) !== 0x02014b50) {
+      throw new PluginRequestError('CPU_BUNDLE_CORRUPT', '部署包目录项格式错误。', {
+        httpStatus: 502,
+      });
+    }
+    const method = zipBuffer.readUInt16LE(pos + 10);
+    const compSize = zipBuffer.readUInt32LE(pos + 20);
+    const uncompSize = zipBuffer.readUInt32LE(pos + 24);
+    const nameLen = zipBuffer.readUInt16LE(pos + 28);
+    const extraLen = zipBuffer.readUInt16LE(pos + 30);
+    const commentLen = zipBuffer.readUInt16LE(pos + 32);
+    const localOffset = zipBuffer.readUInt32LE(pos + 42);
+    if (pos + 46 + nameLen + extraLen + commentLen > eocd) {
+      throw new PluginRequestError('CPU_BUNDLE_CORRUPT', '部署包文件名越界。', {
+        httpStatus: 502,
+      });
+    }
+    const name = zipBuffer.subarray(pos + 46, pos + 46 + nameLen).toString('utf8');
+    if (!allowed.has(name) || entries.has(name) || uncompSize > CPU_BUNDLE_MAX_ENTRY_BYTES) {
+      throw new PluginRequestError('CPU_BUNDLE_CORRUPT', `部署包含非预期文件：${name}`, {
+        httpStatus: 502,
+      });
+    }
+    if (localOffset + 30 > cdOffset || zipBuffer.readUInt32LE(localOffset) !== 0x04034b50) {
+      throw new PluginRequestError('CPU_BUNDLE_CORRUPT', '部署包本地文件头损坏。', {
+        httpStatus: 502,
+      });
+    }
+    const localNameLen = zipBuffer.readUInt16LE(localOffset + 26);
+    const localExtraLen = zipBuffer.readUInt16LE(localOffset + 28);
+    const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+    if (dataStart + compSize > cdOffset) {
+      throw new PluginRequestError('CPU_BUNDLE_CORRUPT', '部署包压缩数据越界。', {
+        httpStatus: 502,
+      });
+    }
+    const rawSlice = zipBuffer.subarray(dataStart, dataStart + compSize);
+    let content;
+    if (method === 0) {
+      content = Buffer.from(rawSlice);
+    } else if (method === 8) {
+      content = inflateRawSync(rawSlice, { maxOutputLength: CPU_BUNDLE_MAX_ENTRY_BYTES });
+    } else {
+      throw new PluginRequestError('CPU_BUNDLE_CORRUPT', `不支持的 ZIP 压缩方式：${method}`, {
+        httpStatus: 502,
+      });
+    }
+    if (content.length !== uncompSize) {
+      throw new PluginRequestError('CPU_BUNDLE_CORRUPT', `部署包文件长度不匹配：${name}`, {
+        httpStatus: 502,
+      });
+    }
+    entries.set(name, content);
+    pos += 46 + nameLen + extraLen + commentLen;
+  }
+  const sumsText = entries.get('SHA256SUMS.txt')?.toString('utf8') ?? '';
+  const sumsLines = sumsText.trim().split(/\r?\n/).filter(Boolean);
+  const expectedNames = CPU_BUNDLE_ALLOWED_ENTRIES.filter((item) => item !== 'SHA256SUMS.txt');
+  if (sumsLines.length !== expectedNames.length) {
+    throw new PluginRequestError('CPU_BUNDLE_DIGEST_MISMATCH', 'SHA256SUMS.txt 条目数不完整。', {
+      httpStatus: 502,
+    });
+  }
+  const seenSums = new Set();
+  for (const line of sumsLines) {
+    const match = /^([a-f0-9]{64})\s\s([A-Za-z0-9._-]+)$/.exec(line);
+    if (
+      !match ||
+      !entries.has(match[2]) ||
+      match[2] === 'SHA256SUMS.txt' ||
+      seenSums.has(match[2])
+    ) {
+      throw new PluginRequestError('CPU_BUNDLE_DIGEST_MISMATCH', 'SHA256SUMS.txt 格式不合法。', {
+        httpStatus: 502,
+      });
+    }
+    const actual = createHash('sha256').update(entries.get(match[2])).digest('hex');
+    if (actual !== match[1]) {
+      throw new PluginRequestError(
+        'CPU_BUNDLE_DIGEST_MISMATCH',
+        `部署包内文件摘要核验失败：${match[2]}`,
+        { httpStatus: 502 },
+      );
+    }
+    seenSums.add(match[2]);
+  }
+  let manifest;
+  try {
+    manifest = JSON.parse(entries.get('manifest.json').toString('utf8'));
+  } catch {
+    throw new PluginRequestError('CPU_BUNDLE_CORRUPT', 'manifest.json 无法解析。', {
+      httpStatus: 502,
+    });
+  }
+  return { entries, manifest };
+}
 
 export function proxyRequestHeaders(input, body, cookie) {
   const headers = {
@@ -826,6 +975,218 @@ export async function connectAuthenticatedCore({
           },
         );
       return { ...result, taskId };
+    },
+    async exportOriginmanCpuBundle({ runId } = {}, { signal } = {}) {
+      const accountId = await verifiedWorkspaceAccount();
+      const requestSignal = AbortSignal.any([
+        AbortSignal.timeout(30_000),
+        ...(signal ? [signal] : []),
+      ]);
+      if (!runId) {
+        const { runs } = await readWorkspaceJson(
+          '/runs?limit=12&taskId=originman-reference-track',
+          requestSignal,
+          accountId,
+        );
+        if (!Array.isArray(runs))
+          throw new PluginRequestError('WORKSPACE_INVALID_RESPONSE', '平台未返回跟跳运行列表。', {
+            httpStatus: 502,
+          });
+        const candidates = runs
+          .filter(
+            (item) =>
+              typeof item?.id === 'string' &&
+              item.status === 'completed' &&
+              item.mock === false &&
+              item.taskId === 'originman-reference-track' &&
+              item.contractId === 'custom-policy-originman-reference-v2',
+          )
+          .slice(0, 6)
+          .map((item) => ({
+            id: item.id,
+            label:
+              item.label ??
+              item.training?.originmanReferenceComposition?.displayName ??
+              'OriginMan 参考跟跳',
+            createdAt: item.createdAt ?? null,
+            frames: item.training?.originmanReferenceSummary?.frames ?? null,
+          }));
+        if (!candidates.length) {
+          return {
+            status: 'blocked',
+            blocker: 'no-completed-reference-run',
+            motionAuthorized: false,
+            stopWorkflow: true,
+            nextAction: '请先完成一次 OriginMan 参考跟跳 v2 训练，再导出 RDK X5 CPU 部署包。',
+          };
+        }
+        return {
+          status: 'select-run',
+          motionAuthorized: false,
+          stopWorkflow: true,
+          candidates,
+          nextAction:
+            '请从当前账号已完成的跟跳 Run 中确认一条明确 ID，再调用 rdk_originman_cpu_bundle_export({ runId })。',
+        };
+      }
+      const allowPrefix = runId.length >= 8;
+      const runResponse = await fetchPlatform('/api/v1/duck/runs/' + encodeURIComponent(runId), {
+        headers: { accept: 'application/json' },
+        signal: requestSignal,
+      });
+      const runPayload = await runResponse.json();
+      const runErrCode = runPayload?.code ?? runPayload?.error;
+      if (
+        (runResponse.status === 404 && runErrCode === 'SIM2REAL_RUN_NOT_FOUND') ||
+        (runResponse.status === 409 && runErrCode === 'SIM2REAL_RUN_ID_AMBIGUOUS')
+      ) {
+        throw new PluginRequestError(runErrCode, runPayload.message, {
+          httpStatus: runResponse.status,
+        });
+      }
+      const run = runPayload?.run;
+      if (
+        !runResponse.ok ||
+        !(allowPrefix ? matchesRunIdentifier(runId, run?.id) : run?.id === runId)
+      ) {
+        throw Error('当前账号无法读取这条 Run，请核对原运行链接。');
+      }
+      if (
+        run.status !== 'completed' ||
+        run.mock === true ||
+        run.taskId !== 'originman-reference-track' ||
+        run.contractId !== 'custom-policy-originman-reference-v2' ||
+        run.artifact?.format !== 'onnx' ||
+        !/^[a-f0-9]{64}$/.test(run.artifact?.sha256 ?? '')
+      ) {
+        return {
+          status: 'blocked',
+          blocker: 'run-not-compatible',
+          runId: run.id,
+          motionAuthorized: false,
+          stopWorkflow: true,
+          nextAction:
+            '仅支持已完成且生成原始 ONNX 的 OriginMan 参考跟跳 v2（custom-policy-originman-reference-v2）导出完整 X5 CPU 部署包；舞蹈节拍 v2 可使用 rdk_originman_dance_cpu_rehearse 做板端零致动验收。',
+        };
+      }
+      const bundleResponse = await fetchPlatform(
+        '/api/v1/duck/runs/' + encodeURIComponent(run.id) + '/originman-cpu-bundle',
+        {
+          headers: { accept: 'application/zip, application/json' },
+          signal: requestSignal,
+        },
+      );
+      if (!bundleResponse.ok) {
+        const failure = await bundleResponse.json().catch(() => null);
+        throw new PluginRequestError(
+          failure?.code ?? 'ORIGINMAN_CPU_BUNDLE_FETCH_FAILED',
+          failure?.message ?? '无法从平台拉取 RDK X5 CPU 部署包。',
+          { httpStatus: bundleResponse.status, retryable: bundleResponse.status === 502 },
+        );
+      }
+      const reader = bundleResponse.body?.getReader();
+      if (!reader) {
+        throw new PluginRequestError('ORIGINMAN_CPU_BUNDLE_EMPTY', '平台返回了空的部署包流。', {
+          httpStatus: 502,
+        });
+      }
+      const chunks = [];
+      let byteLength = 0;
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          byteLength += value.byteLength;
+          if (byteLength > CPU_BUNDLE_MAX_ZIP_BYTES) {
+            throw new PluginRequestError(
+              'ORIGINMAN_CPU_BUNDLE_TOO_LARGE',
+              '部署包体积超出安全上限。',
+              {
+                httpStatus: 502,
+              },
+            );
+          }
+          chunks.push(Buffer.from(value));
+        }
+      } finally {
+        await reader.cancel().catch(() => {});
+      }
+      const zipBytes = Buffer.concat(chunks);
+      const bundleSha256 = createHash('sha256').update(zipBytes).digest('hex');
+      const headerBundleSha = bundleResponse.headers.get('x-bundle-sha256');
+      const headerPolicySha = bundleResponse.headers.get('x-policy-sha256');
+      if (
+        (headerBundleSha && headerBundleSha !== bundleSha256) ||
+        (headerPolicySha && headerPolicySha !== run.artifact.sha256)
+      ) {
+        throw new PluginRequestError(
+          'CPU_BUNDLE_DIGEST_MISMATCH',
+          '下载的 X5 CPU 部署包摘要与平台响应头不一致。',
+          { httpStatus: 502 },
+        );
+      }
+      const { entries, manifest } = extractVerifiedOriginmanCpuZip(zipBytes);
+      if (manifest?.runId !== run.id || manifest?.policySha256 !== run.artifact.sha256) {
+        throw new PluginRequestError(
+          'CPU_BUNDLE_DIGEST_MISMATCH',
+          '部署包内 manifest 与指定原 Run 或策略摘要不一致。',
+          { httpStatus: 502 },
+        );
+      }
+      const rootBase = path.join(os.tmpdir(), 'rdk-originman-x5-cpu');
+      await mkdir(rootBase, { recursive: true, mode: 0o700 });
+      const stagingDir = path.join(
+        rootBase,
+        `${run.id}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`,
+      );
+      const finalDir = path.join(rootBase, run.id);
+      const stagedBundleDir = path.join(stagingDir, 'bundle');
+      await mkdir(stagedBundleDir, { recursive: true, mode: 0o700 });
+      try {
+        await writeFile(path.join(stagingDir, `originman-x5-cpu-${run.id}.zip`), zipBytes, {
+          mode: 0o600,
+        });
+        for (const [name, content] of entries) {
+          await writeFile(path.join(stagedBundleDir, name), content, {
+            mode: name === 'act_onnx.py' ? 0o755 : 0o600,
+          });
+        }
+        await rm(finalDir, { recursive: true, force: true });
+        await rename(stagingDir, finalDir);
+      } catch (err) {
+        await rm(stagingDir, { recursive: true, force: true }).catch(() => {});
+        throw err;
+      }
+      const zipPath = path.join(finalDir, `originman-x5-cpu-${run.id}.zip`);
+      const bundleDir = path.join(finalDir, 'bundle');
+      const targetBoardDir = `/root/originman-x5-cpu-${run.id}`;
+      return {
+        status: 'exported',
+        runId: run.id,
+        contractId: run.contractId,
+        runtime: manifest.runtime ?? { provider: 'CPUExecutionProvider', controlHz: 50 },
+        motionAuthorized: false,
+        requiresHumanHoldConfirmation: true,
+        bundleSha256,
+        policySha256: manifest.policySha256,
+        trajectorySha256: manifest.trajectorySha256,
+        frames: manifest.frames ?? null,
+        fps: manifest.fps ?? 50,
+        referenceLeadFrames: manifest.referenceLeadFrames ?? 0,
+        stanceProfile: manifest.stanceProfile ?? 'default-crouched',
+        zipPath,
+        bundleDir,
+        files: [...CPU_BUNDLE_ALLOWED_ENTRIES],
+        targetBoardDir,
+        boardWorkflow: {
+          step1UploadBundle: `将 ${bundleDir} 下的文件上传到已连接 RDK X5 的 ${targetBoardDir}`,
+          step2VerifyHashes: 'sha256sum -c SHA256SUMS.txt',
+          step3DrySynthetic: 'python3 act_onnx.py --bundle . --dry-synthetic',
+          step4HardwareSelftest: 'python3 act_onnx.py --bundle . --selftest',
+          step5SupervisedStartAfterHumanConfirm:
+            'python3 act_onnx.py --bundle . --speed 0.5 --alpha 0.25 --confirm YES',
+        },
+      };
     },
     async rehearseOriginmanDanceCpu({ runId, deviceId }, { signal } = {}) {
       const accountId = await verifiedWorkspaceAccount();

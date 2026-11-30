@@ -1,6 +1,6 @@
 ---
 name: devices-board
-description: 通过 RDK 学习平台做 OriginMan 原 Run 的 X5 CPU 零致动验收（无 X5 时先核对记录与缺项）、连接设备、检查 BoardAgent 和传感器、指导新机标定、暂存加载策略或执行受控动作。
+description: 通过 RDK 学习平台导出 OriginMan 跟跳 X5 CPU 部署包并在 RDK Studio 中自然语言引导上板自检与扶机启动、做原 Run 的 X5 CPU 零致动验收、连接设备、检查 BoardAgent 和传感器、暂存加载策略或执行受控动作。
 ---
 
 # 设备、策略与机械臂
@@ -11,7 +11,12 @@ description: 通过 RDK 学习平台做 OriginMan 原 Run 的 X5 CPU 零致动�
 
 新用户从仿真到板端的逐项验收见 [用户工作流](../../references/user-journeys.md)。明确本次目标设备及“不运动纯推理”或“实体动作”的用户结果，不从连接成功推断本体、传感器和模型都可用。connectionId 用于连接记录，deviceId 用于平台设备选择；按读取结果核对实际目标关系，不用未经核对的首条历史记录。
 
-OriginMan“新机器人接入、站立模型上机、标定或复测”先读[新机接入与有限验证](../../references/originman-onboarding.md)。先利用官方资料与本机只读配置，再确定需要现场核对的安装差异。按模型摘要、真实观测、完整周期时序、同配置仿真、零致动、短实体试验逐阶段留证。历史30秒静止通过不能转成新机资格或抗扰优势；本插件未新增OriginMan实时执行工具，缺适配器时保持该阶段未接入。
+OriginMan“新机器人接入、站立模型上机、标定或复测”先读[新机接入与有限验证](../../references/originman-onboarding.md)。先利用官方资料与本机只读配置，再确定需要现场核对的安装差异。按模型摘要、真实观测、完整周期时序、同配置仿真、零致动、短实体试验逐阶段留证。历史30秒静止通过不能转成新机资格或抗扰优势；受扰站立与节拍舞蹈（`dance-v2`）未开放自动运动工具，而参考跟跳（`custom-policy-originman-reference-v2`）可走下方 RDK X5 CPU 部署包两段式安全流程。
+
+- OriginMan 参考跟跳（`custom-policy-originman-reference-v2`）的 **RDK Studio 自然语言上板自检与扶机启动**走 `rdk_originman_cpu_bundle_export`（若未出现在本轮工具目录，先 `load_tools({"query":"rdk_originman_cpu_bundle_export"})`）：
+  1. **第一阶段（无致动，可一气呵成自动完成）**：调用 `rdk_originman_cpu_bundle_export`（传明确 `runId` 或 ≥8 位前缀；未指明时省略 `runId` 列出当前账号已完成跟跳候选请用户确认，绝不静默挑最新 Run）。拿到已核验 `SHA256SUMS.txt` 的本地 `bundleDir` 后，若当前 RDK Studio 已连接目标 RDK X5 板卡，将 `bundleDir` 上传到板端 `/root/originman-x5-cpu-<runId>/`，在板上依次执行 `sha256sum -c SHA256SUMS.txt`、`python3 act_onnx.py --bundle . --dry-synthetic`（50 Hz `CPUExecutionProvider` 推理自检，不动电机）与 `python3 act_onnx.py --bundle . --selftest`（核对电池 `≥12.75V`、IMU 直立倾角、20 路舵机只读状态）。
+  2. **强制人工扶机门禁（必须停下等待确认）**：`--selftest` 结束后**必须停下**，向用户汇报实测电池电压、倾角、20 路舵机在线结果和 50 Hz CPU 推理耗时，提示讲师现场扶稳机器人并确认周围无遮挡，等待用户明确回复“确认启动 / 扶稳了”。
+  3. **第二阶段（收到用户明确确认后才可执行）**：仅在下一轮对话收到用户明确确认扶机后，才在板端执行 `python3 act_onnx.py --bundle . --speed 0.5 --alpha 0.25 --confirm YES`（半速低残差起步，内置倾倒急停与结束回站姿）；若舵机零位存在个体偏差，指导微调包内 `joint_map.json` 的 `offset_pwm` / `sign` 后重做 `--selftest`。
 
 - `rdk_device_discover` 列出当前账号已登记连接，不扫描整个网络。没有连接时用工作台设备管理添加；MCP 没有添加 SSH 坐标的工具。`rdk_device_connect(connectionId)` / `rdk_device_disconnect(connectionId)` 操作已有连接。
 - 只读验收用 `rdk_board_health`、`rdk_board_onboarding_preflight`、`rdk_board_station_status`、`rdk_board_policy_status`、`rdk_board_policy_files`。`rdk_board_station_command(id)` 仅执行现有白名单命令 ID，不是任意 shell。多个设备时所有 station 类参数显式带实际 `deviceId`。
