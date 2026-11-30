@@ -38,7 +38,10 @@ import {
 } from '../sim2real/sim2real-store.js';
 import { isWebCloudDeployment } from '../sim2real/standalone-adapters.js';
 import { wrapAsync, sendApiError } from '../sim2real/http-helpers.js';
-import { screenOriginmanReferenceWithWorker } from '../sim2real/robogo-runner.js';
+import {
+  screenOriginmanReferenceWaitingForSlot,
+  screenOriginmanReferenceWithWorker,
+} from '../sim2real/robogo-runner.js';
 // The public platform validates manifest-defined robots under the custom profile.
 const courseManifest =
   validateSim2RealManifest(originManManifest).manifest ??
@@ -275,14 +278,21 @@ export function registerSim2RealWorkshopRoutes(
         String(input.computeResourceId ?? ''),
         owner,
       );
-      const result = await screenOriginmanReferenceWithWorker({
-        runnerUrl: resource.runnerUrl,
-        token: runnerToken,
-        accountId: owner ?? 'local-dev',
-        resourceId: resource.id,
-        trajectory,
-        stanceProfile: composition?.stanceProfile,
-      }).catch(() => {
+      // Stop waiting for a busy screening slot once the browser goes away.
+      const disconnected = new AbortController();
+      const res = request.res;
+      if (typeof res?.once === 'function') res.once('close', () => disconnected.abort());
+      const result = await screenOriginmanReferenceWaitingForSlot(
+        {
+          runnerUrl: resource.runnerUrl,
+          token: runnerToken,
+          accountId: owner ?? 'local-dev',
+          resourceId: resource.id,
+          trajectory,
+          stanceProfile: composition?.stanceProfile,
+        },
+        { signal: disconnected.signal },
+      ).catch(() => {
         throw new ExperimentError(
           'ORIGINMAN_REFERENCE_SCREEN_FAILED',
           'Worker 未返回可核验的筛查结果。请检查连接后重试。',
@@ -299,7 +309,7 @@ export function registerSim2RealWorkshopRoutes(
       if (result.busy) {
         throw new ExperimentError(
           'ORIGINMAN_REFERENCE_SCREEN_BUSY',
-          '算力正在筛查另一条轨迹或检查环境。请稍后重试筛查。',
+          '算力正忙，已排队等待仍未轮到。请稍后重试筛查，或换一台空闲算力。',
           409,
         );
       }

@@ -42,16 +42,25 @@ import { normalizeComputeRunnerUrl } from './robogo-runner.js';
 import { acquireStorageLease } from './storage-lease.js';
 
 const LEDGER_VERSION = 1 as const;
+// Record quotas are per account: a classroom where every student creates a
+// course model must never be blocked by records owned by other accounts. A
+// much larger *_LEDGER_CAP still bounds the single-file JSON ledger as a whole.
 const MODEL_CAP = 100;
+const MODEL_LEDGER_CAP = 10_000;
 // Keep a longer server-side run ledger so an old idempotency key cannot
 // unexpectedly launch a second billable job after the UI list is trimmed.
 const RUN_CAP = 10_000;
 const PUBLIC_RUN_LIST_CAP = 200;
 const DEPLOYMENT_CAP = 200;
+const DEPLOYMENT_LEDGER_CAP = 10_000;
 const PROJECT_CAP = 100;
+const PROJECT_LEDGER_CAP = 10_000;
 const DATASET_CAP = 500;
+const DATASET_LEDGER_CAP = 20_000;
 const ARTIFACT_CAP = 2_000;
+const ARTIFACT_LEDGER_CAP = 50_000;
 const EVALUATION_CAP = 2_000;
+const EVALUATION_LEDGER_CAP = 50_000;
 // Granular user feedback (G15): small, bounded, FIFO-trimmed in the ledger.
 const FEEDBACK_CAP = 500;
 export const DEFAULT_ACTIVE_RUN_CAP = 4;
@@ -380,7 +389,7 @@ function validLedgerShape(value: Record<string, unknown>): boolean {
   // explicit check below. Passing it as `nestedArray` would reject every
   // otherwise valid ledger as soon as a custom model was persisted.
   if (!validRecordArray(value.models, ['id', 'createdAt', 'updatedAt'])) return false;
-  if ((value.models as unknown[]).length > MODEL_CAP) return false;
+  if ((value.models as unknown[]).length > MODEL_LEDGER_CAP) return false;
   if (!value.models.every((item) => isRecord(item.manifest))) return false;
   if (
     !validRecordArray(value.runs, ['id', 'modelId', 'backend', 'status', 'summary', 'createdAt'])
@@ -403,7 +412,7 @@ function validLedgerShape(value: Record<string, unknown>): boolean {
   ) {
     return false;
   }
-  if ((value.deployments as unknown[]).length > DEPLOYMENT_CAP) return false;
+  if ((value.deployments as unknown[]).length > DEPLOYMENT_LEDGER_CAP) return false;
   if (
     !(value.deployments as Array<Record<string, unknown>>).every((deployment) => {
       if (deployment.history === undefined) return true;
@@ -468,10 +477,11 @@ function validLedgerShape(value: Record<string, unknown>): boolean {
   // Feedback (G15) is optional in ledger shape so pre-existing ledgers keep
   // parsing; entries are filtered by the closed-shape guard at read/write time.
   if (value.feedback !== undefined && !Array.isArray(value.feedback)) return false;
-  if (Array.isArray(value.projects) && value.projects.length > PROJECT_CAP) return false;
-  if (Array.isArray(value.datasets) && value.datasets.length > DATASET_CAP) return false;
-  if (Array.isArray(value.artifacts) && value.artifacts.length > ARTIFACT_CAP) return false;
-  if (Array.isArray(value.evaluations) && value.evaluations.length > EVALUATION_CAP) return false;
+  if (Array.isArray(value.projects) && value.projects.length > PROJECT_LEDGER_CAP) return false;
+  if (Array.isArray(value.datasets) && value.datasets.length > DATASET_LEDGER_CAP) return false;
+  if (Array.isArray(value.artifacts) && value.artifacts.length > ARTIFACT_LEDGER_CAP) return false;
+  if (Array.isArray(value.evaluations) && value.evaluations.length > EVALUATION_LEDGER_CAP)
+    return false;
   if (Array.isArray(value.feedback) && value.feedback.length > FEEDBACK_CAP) return false;
   if (Array.isArray(value.computeResources) && value.computeResources.length > 100) return false;
   if (Array.isArray(value.projects)) {
@@ -1159,6 +1169,21 @@ function ownerMatches(record: { owner?: string }, owner: string | undefined): bo
   return (record.owner ?? '') === (owner ?? '');
 }
 
+/** True when a new record would exceed the owner's quota or the ledger-wide ceiling. */
+function quotaReached(
+  records: readonly { owner?: string }[],
+  owner: string | undefined,
+  ownerCap: number,
+  ledgerCap: number,
+): boolean {
+  if (records.length >= ledgerCap) return true;
+  let owned = 0;
+  for (const item of records) {
+    if (ownerMatches(item, owner) && ++owned >= ownerCap) return true;
+  }
+  return false;
+}
+
 /**
  * The ledger index is the commit marker for a shard line. Keep the lookup in
  * one helper so every read path (full, bounded, idempotency and quota checks)
@@ -1486,7 +1511,7 @@ export async function createSim2RealProject(
   ensureWritable();
   return serialized(async () => {
     const ledger = await readLedger();
-    if (ledger.projects.length >= PROJECT_CAP)
+    if (quotaReached(ledger.projects, owner, PROJECT_CAP, PROJECT_LEDGER_CAP))
       throw new Sim2RealError('sim2real_storage_quota_exceeded');
     const duplicate = ledger.projects.some(
       (item) => ownerMatches(item, owner) && item.slug === input.slug,
@@ -1586,7 +1611,7 @@ export async function createSim2RealDataset(
         }
       }
     }
-    if (ledger.datasets.length >= DATASET_CAP)
+    if (quotaReached(ledger.datasets, owner, DATASET_CAP, DATASET_LEDGER_CAP))
       throw new Sim2RealError('sim2real_storage_quota_exceeded');
     // A versioned dataset is an immutable snapshot.  Keep legacy unversioned
     // imports permissive, but never allow the same logical name/version to be
@@ -1867,7 +1892,7 @@ export async function createSim2RealArtifactWithResult(
       }
       return { artifact: copy(withoutArtifactPrivate(sameVersion)), duplicate: true };
     }
-    if (ledger.artifacts.length >= ARTIFACT_CAP) {
+    if (quotaReached(ledger.artifacts, owner, ARTIFACT_CAP, ARTIFACT_LEDGER_CAP)) {
       throw new Sim2RealError('sim2real_storage_quota_exceeded');
     }
     const now = new Date().toISOString();
@@ -2187,7 +2212,7 @@ export async function createSim2RealEvaluationWithResult(
         return { evaluation: copy(withoutEvaluationPrivate(existing)), duplicate: true };
       }
     }
-    if (ledger.evaluations.length >= EVALUATION_CAP) {
+    if (quotaReached(ledger.evaluations, owner, EVALUATION_CAP, EVALUATION_LEDGER_CAP)) {
       throw new Sim2RealError('sim2real_storage_quota_exceeded');
     }
     const now = new Date().toISOString();
@@ -2755,7 +2780,7 @@ export async function createSim2RealModel(
     ) {
       throw new Sim2RealError('sim2real_model_version_exists');
     }
-    if (ledger.models.length >= MODEL_CAP) {
+    if (quotaReached(ledger.models, owner, MODEL_CAP, MODEL_LEDGER_CAP)) {
       throw new Sim2RealError('sim2real_model_quota_exceeded');
     }
     const now = new Date().toISOString();
@@ -2797,6 +2822,28 @@ export async function listActiveLocalWorkerRuns() {
         run.externalRunId &&
         run.computeResourceId &&
         ['queued', 'running', 'cancelling'].includes(run.status),
+    )
+    .map((run) => ({ run: copy(withoutRunPrivate(run)), owner: run.owner }));
+}
+
+/**
+ * Internal maintenance targets: recently completed real Worker Runs of the
+ * given tasks that carry a policy digest the platform may still need to
+ * archive. Ownership references never enter API responses.
+ */
+export async function listRecentCompletedPolicyRuns(sinceMs: number, taskIds: readonly string[]) {
+  const ledger = await readLedger();
+  return ledger.runs
+    .filter(
+      (run) =>
+        run.backend === 'local' &&
+        !run.relayAgentUrl &&
+        run.status === 'completed' &&
+        run.mock === false &&
+        run.externalRunId &&
+        run.artifact?.sha256 &&
+        taskIds.includes(run.taskId ?? '') &&
+        Date.parse(run.finishedAt ?? run.createdAt ?? '') >= sinceMs,
     )
     .map((run) => ({ run: copy(withoutRunPrivate(run)), owner: run.owner }));
 }
@@ -3990,7 +4037,7 @@ export async function createSim2RealDeploymentWithResult(
       ...(idempotencyKey ? { _idempotencyKey: idempotencyKey } : {}),
       ...(options.requestFingerprint ? { _requestFingerprint: options.requestFingerprint } : {}),
     };
-    if (ledger.deployments.length >= DEPLOYMENT_CAP) {
+    if (quotaReached(ledger.deployments, owner, DEPLOYMENT_CAP, DEPLOYMENT_LEDGER_CAP)) {
       throw new Sim2RealError('sim2real_deployment_quota_exceeded');
     }
     await writeLedger({

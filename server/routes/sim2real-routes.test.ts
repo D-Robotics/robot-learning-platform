@@ -149,6 +149,96 @@ it('reconciles an unattended Worker result and retains the exact ONNX only for i
   }
 });
 
+it('confirms a classroom-sized batch of active Runs on each maintenance tick', async () => {
+  await fixture();
+  let reconcile: (() => Promise<void>) | undefined;
+  createSim2RealRouter({}, { registerRunMaintenance: (action) => (reconcile = action) });
+  const worker = await createSim2RealComputeResource(
+    { name: 'Classroom GPU', runnerUrl: 'http://127.0.0.1:19101/train' },
+    'teacher',
+  );
+  for (let index = 0; index < 24; index++) {
+    await createSim2RealRun(
+      {
+        modelId: BUILTIN_MICRODUCK_MODEL.id,
+        backend: 'local',
+        status: 'queued',
+        mock: false,
+        computeResourceId: worker.id,
+        externalRunId: `class-run-${index}`,
+        summary: 'queued',
+      },
+      'teacher',
+    );
+  }
+  const statusReads = new Set<string>();
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const runId = new URL(String(input)).pathname.split('/')[2] ?? '';
+    statusReads.add(runId);
+    return Response.json({ status: 'queued', runId, mock: false });
+  });
+  try {
+    await reconcile!();
+    expect(statusReads.size).toBe(16);
+    await reconcile!();
+    expect(statusReads.size).toBe(24);
+  } finally {
+    fetchMock.mockRestore();
+  }
+});
+
+it('archives a completed course ONNX in the background after the completion-time attempt missed', async () => {
+  await fixture();
+  let reconcile: (() => Promise<void>) | undefined;
+  createSim2RealRouter({}, { registerRunMaintenance: (action) => (reconcile = action) });
+  const worker = await createSim2RealComputeResource(
+    { name: 'Classroom GPU', runnerUrl: 'http://127.0.0.1:19102/train' },
+    'student-a',
+  );
+  const bytes = Buffer.from('course policy that missed its first archive');
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  await createSim2RealRun(
+    {
+      modelId: BUILTIN_MICRODUCK_MODEL.id,
+      backend: 'local',
+      status: 'completed',
+      mock: false,
+      taskId: 'originman-dance',
+      computeResourceId: worker.id,
+      externalRunId: 'missed-archive-run',
+      finishedAt: new Date().toISOString(),
+      summary: 'completed',
+      artifact: {
+        artifactId: 'course-policy',
+        artifactRef: 'artifact://course/policy.onnx',
+        kind: 'compiled',
+        format: 'onnx',
+        sha256,
+        deployable: false,
+      },
+    },
+    'student-a',
+  );
+  expect(await readPolicyArtifact(sha256, 'student-a')).toEqual({ state: 'not-retained' });
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
+    new URL(String(input)).pathname.endsWith('/artifact')
+      ? new Response(bytes, {
+          headers: { 'content-length': String(bytes.length), 'x-artifact-sha256': sha256 },
+        })
+      : new Response(null, { status: 404 }),
+  );
+  try {
+    await reconcile!();
+    expect(await readPolicyArtifact(sha256, 'student-a')).toEqual({ state: 'retained', bytes });
+    expect(await readPolicyArtifact(sha256, 'student-b')).toEqual({ state: 'not-retained' });
+    const artifactReads = fetchMock.mock.calls.length;
+    await reconcile!();
+    expect(fetchMock.mock.calls.length).toBe(artifactReads);
+  } finally {
+    fetchMock.mockRestore();
+  }
+});
+
 async function unconfirmedWorkerFixture(
   status: 'queued' | 'running' | 'cancelling',
   respond: () => Response,
