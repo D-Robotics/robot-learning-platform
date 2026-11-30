@@ -2725,4 +2725,67 @@ describe('records clarity and OriginMan X5 CPU bundle modal affordance', () => {
     expect(detail?.textContent).toContain('课堂共享 GPU 0 · NVIDIA GeForce RTX 5090');
     expect(errors).toEqual([]);
   });
+
+  it('normalizes legacy persisted empty-target OriginMan deploy compatibility reasons on #deploy', async () => {
+    const { window, errors } = await boot({
+      url: 'http://127.0.0.1:3000/sim2real/?robot=originman#deploy',
+      devices: [
+        {
+          id: 'x5-dev-1',
+          name: 'RDK X5',
+          host: '192.168.127.10',
+          boardPlatform: 'rdk-x5',
+          status: 'connected',
+        },
+      ],
+      overviewDeployments: [
+        {
+          id: 'dep-legacy-1',
+          modelId: '11cfb2bf-d284-4e6c-a367-5eaa7a4051ab',
+          deviceId: 'x5-dev-1',
+          targetPlatform: 'rdk-x5',
+          mode: 'preflight',
+          status: 'blocked',
+          createdAt: '2026-11-28T08:00:00Z',
+          compatibility: {
+            platformId: 'rdk-x5',
+            status: 'incompatible',
+            deployable: false,
+            reason: 'OriginMan 当前只登记面向  的板端目标。',
+          },
+          steps: [],
+        },
+      ],
+      overviewOverrides: {
+        selectedProductId: 'originman',
+        productProfiles: [
+          {
+            id: 'originman',
+            displayName: 'OriginMan',
+            contractMode: 'manifest-defined',
+            contractIdPrefix: 'custom-policy-originman-',
+            targetPlatforms: [],
+            accessories: ['imu'],
+          },
+        ],
+        models: [
+          {
+            id: '11cfb2bf-d284-4e6c-a367-5eaa7a4051ab',
+            builtin: false,
+            updatedAt: '2026-11-30T08:00:00Z',
+            manifest: {
+              displayName: 'OriginMan 参考跟跳策略',
+              robot: { id: 'originman', variant: 'reference-v2' },
+              contract: { id: 'custom-policy-originman-reference-v2' },
+              artifacts: [],
+            },
+          },
+        ],
+      },
+    });
+    const checksText = window.document.querySelector('#deploy-checks')?.textContent || '';
+    expect(checksText).not.toContain('面向  的板端目标');
+    expect(checksText).toContain('RDK X5 CPU 离线部署包');
+    expect(errors).toEqual([]);
+  });
 });

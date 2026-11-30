@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "rdk-robot-learning-platform",
-  "version": "0.7.26",
+  "version": "0.7.27",
   "description": "通用机器人学习插件，支持按机型和任务进入仿真与录制、强化学习与模仿学习、Sim2Real 评测与回放、制品管理和受控部署。OriginMan Workshop 提供预置舞蹈、动作组自由编排和舞蹈仿真回放。",
   "composition": "retained-core-with-host-neutral-workflow-extension",
   "coreBundleSha256": "fe7e5f440cbc357b47de476bee5b8b15facc7940d7bbcc7a8975adbd4e1bfca5",
@@ -25,7 +25,7 @@
     "scripts/robot-onboarding.mjs": "c8ac06adf47bed664194b513332226249c5c6a33d7646f94dff7af994c2c6421",
     "scripts/qoder-install.mjs": "76a8bc2e2383f31d81e32ff6e8c5ca0316d9baa14e02778bed551d2768d8ef07",
     "scripts/experience.mjs": "cc66d31e44f4fb09286e840896288d7225afbe0c41b6a2b71c97d219cef08e8f",
-    "scripts/experience-mcp.mjs": "5238109e28f15fc302c3be473af04b659e530acc582b9f511ee98516a7263854",
+    "scripts/experience-mcp.mjs": "ca20e6d267d58f02acf37b53e79ef0cf5c335076c76870b59a9437bae93890dd",
     "scripts/workflow-inspection.mjs": "fcc0ae25513cf3c71a2a6b29cc14e9d3aa246ae79aa206037c72e8cb2b6642a8",
     "scripts/workspace-evidence.mjs": "aa7b30431212e9c9eca1a865e2c71557c5875281ff0bf621170c73545a6a5c7f",
     "scripts/experiment-context.mjs": "59bd3dc740d3229c6c8a1567f3275bc8bfa1a9af8b40a616a7fc1027bd25ce87",
@@ -63,7 +63,7 @@
     "inputs": {
       "node_modules/@modelcontextprotocol/ext-apps/dist/src/app-with-deps.js": "d24b6ae50dbc989539db8287e217f41f0833f2b0a81ac4c6dbde444715ef5cd0",
       "services/sim2real-web/public/experiment-view.mjs": "6ae4b713e6ede204eab364a04e8398b56085f6a953fb81472ef057a0af733796",
-      "plugins/rdk-robot-learning-platform/plugin.json": "21b5cc1de6937b665cbc3dbb7e866e8c12fc868b42accf4ac7dc1326c7efe9f6",
+      "plugins/rdk-robot-learning-platform/plugin.json": "d3e4ca4f1ac8a18316f8552f83e33420f2c4fc9a7b442cf6d931cea57c7164b1",
       "plugins/rdk-robot-learning-platform/ui/experiment-app.mjs": "d735263c46f20143ec8fee49c5f50a0129685e7ae522a32d11390b00fe2a2996",
       "services/sim2real-web/public/tokens.css": "24d201823263378877ab0f4e2342b24c94069eef663d22073346241e75eed21e",
       "services/sim2real-web/public/experiment.css": "8246b925a1619eb31dbc4269ebceebc2ede6c681b2e281947c6223101ab40434",

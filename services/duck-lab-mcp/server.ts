@@ -522,6 +522,9 @@ export function createMcpService(
         httpStatus: healthResponse.status,
         ready: health.ready === true,
         degraded: Array.isArray(health.degraded) ? health.degraded : [],
+        ...(typeof health.latestPluginVersion === 'string'
+          ? { latestPluginVersion: health.latestPluginVersion }
+          : {}),
       },
       session: {
         httpStatus: sessionResponse.status,
