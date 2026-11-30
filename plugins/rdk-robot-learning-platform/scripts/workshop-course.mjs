@@ -728,17 +728,13 @@ export function courseToolHint(name) {
   if (name === 'rdk_artifact_promote')
     return '这是制品发布生命周期晋升，不是保存或下载文件。OriginMan保存评测记录使用links.experiment页面的保存按钮；不要因用户说保存、导出或回放而调用晋升。\n';
   if (name === 'rdk_runs_replay')
-    return '查询通用遥测帧。查看原 Run 的已有仿真视频、ONNX 留存或策略下载链接时，优先选择 rdk_training_wait。通用遥测为零时仍可能有仿真视频。\n';
-  if (name === 'rdk_training_status')
-    return '基础训练状态查询。用户给出原 Run 并要 ONNX 留存、下载链接或仿真回放时，先发现并调用 rdk_training_wait。\n';
+    return '查询通用遥测帧。查看原 Run 的已有仿真视频、ONNX 留存或策略下载链接时，优先选择 rdk_training_status。通用遥测为零时仍可能有仿真视频。\n';
   if (name === 'rdk_lineage_get' || name === 'rdk_artifacts_list')
-    return '查询血缘或登记记录。按原 Run 查询 ONNX 留存状态及可点击下载链接，应调用 rdk_training_wait。\n';
+    return '查询血缘或登记记录。按原 Run 查询 ONNX 留存状态及可点击下载链接，应调用 rdk_training_status。\n';
   if (name === 'rdk_simulator_open')
     return 'OriginMan参考演示与本组回放不同：打开course.links.simulation，在页面内启动并观察基础PD；entryUrl不是已运行证明。不直接导航WebM，参考不需要先训练。\n';
   if (name === 'rdk_golden_path')
     return 'OriginMan仅仿真课程：此全局平台摘要不能作为本课完成比例，不用其他实验或部署状态替代本次结果。\n';
-  if (/^rdk_(deployment_|board_|physical_evaluation|replay_video)/.test(name))
-    return 'OriginMan本课仅仿真：此通用硬件能力不属于本课下一步，不因本课仿真完成自动调用；仅在用户独立明确要求对应硬件工作时使用。\n';
   return '';
 }
 

@@ -2417,3 +2417,56 @@ test('0.7.24 rdk_originman_cpu_bundle_export guides candidate selection and enfo
   assert.match(exportRes.instructions, /严禁执行带 --confirm YES/);
   assert.deepEqual(calls, [{}, { runId: '8bda4c0d' }]);
 });
+
+test('0.7.25 purifies initialize.instructions against hidden toolsets and drops repeated simulation-only board prefixes', async () => {
+  const { experienceProxy } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
+  const upstreamTools = [
+    {
+      name: 'rdk_board_health',
+      description: '读取板卡健康状态。',
+      inputSchema: { type: 'object', properties: {} },
+    },
+    {
+      name: 'rdk_deployment_preflight',
+      description: '只读部署预检。',
+      inputSchema: { type: 'object', properties: {} },
+    },
+    {
+      name: 'rdk_training_status',
+      description: '查询训练状态。',
+      inputSchema: { type: 'object', properties: {} },
+    },
+  ];
+  const proxy = experienceProxy(
+    {
+      request: async (method) =>
+        method === 'initialize'
+          ? { instructions: 'base', serverInfo: { name: 'duck-lab-mcp' } }
+          : method === 'tools/list'
+            ? { tools: upstreamTools }
+            : {},
+    },
+    { env: {} },
+  );
+  const init = await proxy('initialize', { clientInfo: { name: 'RDK Studio', version: '1.6.0' } });
+  const bytes = Buffer.byteLength(init.instructions, 'utf8');
+  assert.ok(bytes < 9500, `default initialize.instructions should stay lean (got ${bytes} B)`);
+  for (const hidden of [
+    'experiment_resume',
+    'workflow_inspect',
+    'training_prepare',
+    'rdk_replay_video',
+    'rdk_dataset_register',
+  ]) {
+    assert.ok(
+      !init.instructions.includes(hidden),
+      `default initialize.instructions must not reference hidden tool ${hidden}`,
+    );
+  }
+  const { tools } = await proxy('tools/list');
+  const boardHealth = tools.find((t) => t.name === 'rdk_board_health');
+  const preflight = tools.find((t) => t.name === 'rdk_deployment_preflight');
+  assert.doesNotMatch(boardHealth.description, /OriginMan本课仅仿真/);
+  assert.doesNotMatch(preflight.description, /OriginMan本课仅仿真/);
+});

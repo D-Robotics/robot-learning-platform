@@ -1,8 +1,10 @@
-# RDK Robot Learning 插件（Qoder / Studio） 0.7.24
+# RDK Robot Learning 插件（Qoder / Studio） 0.7.25
 
 **安装先运行对应的 setup。** 根目录的 `.mcp.json` 在安装前是待配置入口，安装后导入该文件。通用 MCP/DSH 宿主可复制它的命令、参数和平台地址。`mcp/source-checkout.example.json` 是平台源码开发者使用的示例。旧版 0.6.33 的传输诊断有限，遇到 `fetch failed` 请升级并调用 `rdk_platform_status` 核对平台地址、健康和登录状态。
 
 自建算力请看 [Worker 接入协议](references/runner-contract.md)，包括 `GET /healthz` 和 `POST /train`。
+
+0.7.25 整合全部窗口改进并提纯 MCP 上下文与 X5 真机自检流程：1）瘦身 `initialize.instructions`（将已隐藏的 `legacy`/`advanced`/`board-extra` 工具指令按工具集动态挂载，清除默认模式下的悬空工具引用，节省约 2.5–3k token/轮），移除 17 个部署/板卡工具上重复且过时的「OriginMan本课仅仿真」前缀与 `rdk_training_status` 冲突提示；2）对齐加固后的 `act_onnx.py`：`--selftest` 纯只读免 `--confirm YES`，2 秒 JSON 统一汇报 `originman.service` 串口占用、电池电压（`≥12.75V`）、IMU 直立倾角和 18 路舵机抖动；第二阶段 `--speed 0.5 --alpha 0.25 --confirm YES` 默认按总帧数自动跑满整支舞（不再 15 秒截断）；3）同步平台侧 `upload` 自定义轨迹持久化离线导出与 PR #90 节拍舞 X5 闭环回放文档说明。
 
 0.7.24 打通 RDK Studio 自然语言导出与上板自检扶机闭环：1）新增默认核心只读工具 `rdk_originman_cpu_bundle_export`（同步纳入 Studio `permissions.tools` 只读白名单，共 57 项），复用插件登录态免浏览器手工下载，直接拉取 OriginMan 参考跟跳 v2（`CPUExecutionProvider` 50 Hz，免 BPU 量化）完整部署包，纯 Node 解压并逐项核验 `SHA256SUMS.txt`；2）更新 `devices-board` 技能与使用指南，支持在已连接 RDK X5 的 Studio 中用自然语言自动上传部署包、依次跑完 `sha256sum`、`--dry-synthetic` 与 `--selftest`（电池/IMU/20 路舵机只读自检）后强制停下等待讲师扶机确认，收到明确授权后才执行 `--speed 0.5 --alpha 0.25 --confirm YES`。
 
