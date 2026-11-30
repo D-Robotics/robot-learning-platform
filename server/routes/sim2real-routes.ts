@@ -1,5 +1,6 @@
 import { ExperimentError } from '../sim2real/experiment-sessions.js';
 import { originmanReferenceDigest } from '../sim2real/originman-reference-digest.js';
+import { retainOriginmanReferenceTrajectory } from '../sim2real/originman-reference-store.js';
 import {
   OriginmanMotionError,
   preparePinnedOriginmanMotion,
@@ -5853,6 +5854,20 @@ export function createSim2RealRouter(
       const now = new Date().toISOString();
 
       const { originmanReference, ...trainingWithoutTrajectory } = training ?? {};
+      const originmanTrajectorySha256 = originmanReference
+        ? (composition?.trajectorySha256 ?? originmanReferenceDigest(originmanReference.trajectory))
+        : undefined;
+      if (
+        originmanReference &&
+        originmanTrajectorySha256 &&
+        (!composition || composition.source === 'upload')
+      ) {
+        await retainOriginmanReferenceTrajectory(
+          originmanTrajectorySha256,
+          originmanReference.trajectory,
+          owner,
+        );
+      }
       const recordedTraining = originmanReference
         ? ({
             ...trainingWithoutTrajectory,
@@ -5861,9 +5876,7 @@ export function createSim2RealRouter(
               seed: originmanReference.seed,
               frames: originmanReference.trajectory.joint_pos.length,
               fps: originmanReference.trajectory.fps,
-              trajectorySha256:
-                composition?.trajectorySha256 ??
-                originmanReferenceDigest(originmanReference.trajectory),
+              trajectorySha256: originmanTrajectorySha256!,
             },
           } as Sim2RealTrainingSpec)
         : training;

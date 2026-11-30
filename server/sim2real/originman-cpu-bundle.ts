@@ -18,6 +18,10 @@ import referenceManifest from '../../plugins/rdk-robot-learning-platform/referen
 import { fetchLocalRunArtifact } from './local-runner.js';
 import { OriginmanMotionError, preparePinnedOriginmanMotion } from './originman-motion.js';
 import { originmanReferenceDigest } from './originman-reference-digest.js';
+import {
+  readRetainedOriginmanReferenceTrajectory,
+  retainOriginmanReferenceTrajectory,
+} from './originman-reference-store.js';
 import { resolveRunPolicyDownload } from './run-policy.js';
 import { getSim2RealComputeResourceSecret } from './sim2real-store.js';
 
@@ -276,6 +280,8 @@ async function resolveRunReferenceTrajectory(
       }
     }
   }
+  const retained = await readRetainedOriginmanReferenceTrajectory(expectedTrajectorySha256, owner);
+  if (retained) return retained;
   if (!run.externalRunId || !SHA256.test(expectedReferenceFileSha256 ?? '') || !accountId) {
     return 'trajectory-unavailable';
   }
@@ -301,9 +307,11 @@ async function resolveRunReferenceTrajectory(
       JSON.parse(fetched.bytes.toString('utf8')),
       'training',
     );
-    return originmanReferenceDigest(trajectory) === expectedTrajectorySha256
-      ? trajectory
-      : 'trajectory-unavailable';
+    if (originmanReferenceDigest(trajectory) !== expectedTrajectorySha256) {
+      return 'trajectory-unavailable';
+    }
+    await retainOriginmanReferenceTrajectory(expectedTrajectorySha256, trajectory, owner);
+    return trajectory;
   } catch {
     return 'trajectory-unavailable';
   }
@@ -456,15 +464,15 @@ cd originman-cpu-${run.id.slice(0, 8)}
 sha256sum -c SHA256SUMS.txt
 python3 act_onnx.py --dry-synthetic
 
-# 2) 停掉独占 /dev/ttyS1 串口的后台服务，做只读舵机回读 + IMU 稳定性自检（不动电机）
+# 2) 停掉独占 /dev/ttyS1 串口的后台服务，做只读舵机回读 + IMU 直立角 + 电池电压自检（不动电机，无需 --confirm YES）
 sudo systemctl stop originman.service
-python3 act_onnx.py --selftest --seconds 5 --confirm YES
+python3 act_onnx.py --selftest
 
-# 3) 有人扶机保护下，先半速（--speed 0.5）低幅度（--alpha 0.3）试跑 15 秒
-python3 act_onnx.py --speed 0.5 --alpha 0.3 --seconds 15 --confirm YES --csv /tmp/run-half.csv
+# 3) 有人扶机保护下，先半速（--speed 0.5）低幅度（--alpha 0.3）跑完完整舞段（默认按总帧数自动计算时长，无需手写 --seconds）
+python3 act_onnx.py --speed 0.5 --alpha 0.3 --confirm YES --csv /tmp/run-half.csv
 
-# 4) 确认方向与姿态正常后再按需调至原速；结束后恢复系统服务
-python3 act_onnx.py --speed 1.0 --alpha 0.6 --seconds ${Math.ceil(trajectory.joint_pos.length / trajectory.fps) + 2} --confirm YES --csv /tmp/run-full.csv
+# 4) 确认方向与姿态正常后再按需调至原速（自动跑满完整舞段）；结束后恢复系统服务
+python3 act_onnx.py --speed 1.0 --alpha 0.6 --confirm YES --csv /tmp/run-full.csv
 sudo systemctl start originman.service
 \`\`\`
 

@@ -92,6 +92,110 @@ class OriginmanActOnnxTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertIn("DRY_SYNTHETIC_PASS", proc.stdout)
 
+            # Live motor actuation must still refuse when --confirm YES is omitted.
+            refused = subprocess.run(
+                [sys.executable, str(HERE / "originman-act-onnx.py"), "--bundle", str(bundle)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(refused.returncode, 2)
+            self.assertIn("REFUSED: pass --confirm YES", refused.stdout)
+
+    def test_compute_run_seconds_auto_full_dance_and_selftest_default(self):
+        # 1686 frames @ 50Hz at 0.5x speed = 67.44s + 3.0s padding = 70.44s (no 15s cutoff).
+        self.assertAlmostEqual(runner.compute_run_seconds(1686, 50.0, 0.5, None, selftest=False), 70.44, places=2)
+        self.assertAlmostEqual(runner.compute_run_seconds(1686, 50.0, 1.0, None, selftest=False), 36.72, places=2)
+        self.assertEqual(runner.compute_run_seconds(1686, 50.0, 0.5, 25.0, selftest=False), 25.0)
+        self.assertEqual(runner.compute_run_seconds(1686, 50.0, 0.5, None, selftest=True), 2.0)
+
+    def test_selftest_reports_battery_upright_tilt_and_service_status_without_confirm(self):
+        import threading
+
+        class FakeBoard:
+            def __init__(self, imu_sample, battery_mv):
+                self.imu_sample = imu_sample
+                self.battery_mv = battery_mv
+                self.writes = 0
+
+            def get_imu(self):
+                return self.imu_sample
+
+            def get_battery(self):
+                return self.battery_mv
+
+            def bus_servo_set_position(self, *_args, **_kwargs):
+                self.writes += 1
+
+        channels = list(range(1, 19))
+        snap = {ch: 500 for ch in channels}
+        lock = threading.Lock()
+
+        good_board = FakeBoard([0.99, 0.02, -0.01, 0.0, 0.0, 0.0], 13100)
+        ok, summary = runner.run_hardware_selftest(
+            board=good_board,
+            channels=channels,
+            snap=snap,
+            lock=lock,
+            duration_seconds=0.12,
+            service_active=False,
+            recommended_run_seconds=70.44,
+            sample_period=0.01,
+        )
+        self.assertTrue(ok, summary)
+        self.assertEqual(good_board.writes, 0)
+        self.assertFalse(summary["motorsTouched"])
+        self.assertEqual(summary["batteryMv"], 13100)
+        self.assertTrue(summary["batteryOk"])
+        self.assertTrue(summary["upright"])
+        self.assertLess(summary["uprightTiltDeg"], 5.0)
+        self.assertEqual(summary["recommendedRunSeconds"], 70.44)
+        self.assertEqual(summary["blockers"], [])
+
+        low_batt_board = FakeBoard([1.0, 0.0, 0.0, 0.0, 0.0, 0.0], 12100)
+        ok_low, low_summary = runner.run_hardware_selftest(
+            board=low_batt_board,
+            channels=channels,
+            snap=snap,
+            lock=lock,
+            duration_seconds=0.12,
+            service_active=False,
+            recommended_run_seconds=70.44,
+            sample_period=0.01,
+        )
+        self.assertFalse(ok_low)
+        self.assertFalse(low_summary["batteryOk"])
+        self.assertIn("battery_low", low_summary["blockers"])
+
+        tilted_board = FakeBoard([0.5, 0.86, 0.0, 0.0, 0.0, 0.0], 13200)
+        ok_tilt, tilt_summary = runner.run_hardware_selftest(
+            board=tilted_board,
+            channels=channels,
+            snap=snap,
+            lock=lock,
+            duration_seconds=0.12,
+            service_active=False,
+            recommended_run_seconds=70.44,
+            sample_period=0.01,
+        )
+        self.assertFalse(ok_tilt)
+        self.assertFalse(tilt_summary["upright"])
+        self.assertGreater(tilt_summary["uprightTiltDeg"], 45.0)
+        self.assertIn("imu_not_upright", tilt_summary["blockers"])
+
+        busy_ok, busy_summary = runner.run_hardware_selftest(
+            board=good_board,
+            channels=channels,
+            snap=snap,
+            lock=lock,
+            duration_seconds=0.12,
+            service_active=True,
+            recommended_run_seconds=70.44,
+            sample_period=0.01,
+        )
+        self.assertFalse(busy_ok)
+        self.assertIn("originman_service_active", busy_summary["blockers"])
+
 
 if __name__ == "__main__":
     unittest.main()

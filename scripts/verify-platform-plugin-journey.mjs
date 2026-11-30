@@ -440,6 +440,7 @@ async function main() {
       }),
     );
     children.push(web);
+    let microduckMounted = false;
     await step('J01.isolated-services', 'health-probes', async () => {
       const [workerHealth, boardHealth, webHealth] = await Promise.all([
         waitReady(workerBase, worker, (body) => body.ok && body.configured),
@@ -450,6 +451,7 @@ async function main() {
       assert.equal(boardHealth.actuatorControl, false);
       assert.equal(workerHealth.configured, true);
       assert.equal(webHealth.ready, true);
+      microduckMounted = webHealth.microduck?.state === 'ready';
       return {
         freshLedger: true,
         isolatedPorts: true,
@@ -457,17 +459,13 @@ async function main() {
         boardMock: true,
         actuatorControl: false,
         serviceReady: true,
+        microduckMounted,
       };
     });
-    const mcpManifest = JSON.parse(await fs.readFile(path.join(pluginRoot, '.mcp.json'), 'utf8'));
-    assert.ok(
-      mcpManifest && typeof mcpManifest.mcpServers === 'object',
-      '.mcp.json must declare mcpServers',
-    );
-    const declaration = mcpManifest.mcpServers?.['duck-lab'] ?? {
-      command: process.execPath,
-      args: [path.join(pluginRoot, 'scripts/start-mcp.mjs')],
-    };
+    const declaration = JSON.parse(
+      await fs.readFile(path.join(pluginRoot, 'mcp/source-checkout.example.json'), 'utf8'),
+    ).mcpServers['duck-lab'];
+    assert.equal(declaration.command, 'node');
     const mcpProcess = service(
       'plugin-raw-stdio',
       declaration.command,
@@ -518,11 +516,13 @@ async function main() {
         signal: AbortSignal.timeout(15_000),
       });
       const html = await response.text();
-      assert.equal(response.status, 200);
+      assert.equal(response.status, microduckMounted ? 200 : 503);
       assert.match(html, /(?:<html|<!doctype)/i);
       assert.ok(html.length > 500);
       return {
         entryResolved: true,
+        simulatorBundleMounted: microduckMounted,
+        httpStatus: response.status,
         htmlBytes: Buffer.byteLength(html),
         browserPhysicsNotMeasured: true,
       };

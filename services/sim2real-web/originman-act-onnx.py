@@ -16,6 +16,7 @@ from pathlib import Path
 import queue
 import statistics
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -28,6 +29,9 @@ R_IMU = np.array([[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]], dtype=np.
 READ_CMD_POS = 0x05
 READ_FMT_POS = "<BBbh"
 RECORDING_SLOT = np.array([1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float32)
+MIN_BATTERY_MV = 12750
+SELFTEST_DEFAULT_SECONDS = 2.0
+AUTO_DURATION_PADDING_SECONDS = 3.0
 
 
 def sha256_file(path: Path) -> str:
@@ -200,6 +204,149 @@ def read_pos(board, sid: int, timeout: float = 0.08):
             return int(pos) if status == 0 and 0 <= pos <= 1000 else None
 
 
+def compute_run_seconds(
+    n_frames: int,
+    fps: float,
+    speed: float,
+    explicit_seconds,
+    selftest: bool = False,
+) -> float:
+    if explicit_seconds is not None:
+        return max(0.1, float(explicit_seconds))
+    if selftest:
+        return SELFTEST_DEFAULT_SECONDS
+    eff_fps = max(1.0, float(fps))
+    eff_speed = max(0.05, float(speed))
+    return round((max(1, int(n_frames)) / (eff_fps * eff_speed)) + AUTO_DURATION_PADDING_SECONDS, 2)
+
+
+def probe_originman_service_active():
+    try:
+        proc = subprocess.run(
+            ["systemctl", "is-active", "originman.service"],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+            check=False,
+        )
+    except (FileNotFoundError, OSError, subprocess.SubprocessError):
+        return None
+    status = (proc.stdout or "").strip().lower()
+    if status == "active":
+        return True
+    if status:
+        return False
+    return None
+
+
+def evaluate_imu_upright(accs):
+    if not accs:
+        return {
+            "refGrav": None,
+            "uprightTiltDeg": None,
+            "upright": False,
+            "imuSign": 1.0,
+            "validSamples": 0,
+        }
+    ref_grav = np.mean(accs, axis=0)
+    norm = float(np.linalg.norm(ref_grav)) or 1.0
+    ref_grav = (ref_grav / norm).astype(np.float32)
+    abs_x = min(1.0, abs(float(ref_grav[0])))
+    tilt_deg = round(math.degrees(math.acos(abs_x)), 2)
+    upright = not (
+        abs(float(ref_grav[1])) > 0.35
+        or abs(float(ref_grav[2])) > 0.35
+        or (float(ref_grav[0]) < 0.85 and float(ref_grav[0]) > -0.85)
+    )
+    imu_sign = -1.0 if float(ref_grav[0]) < 0 else 1.0
+    return {
+        "refGrav": [round(float(x), 4) for x in ref_grav],
+        "uprightTiltDeg": tilt_deg,
+        "upright": upright,
+        "imuSign": imu_sign,
+        "validSamples": len(accs),
+        "_vec": ref_grav,
+    }
+
+
+def run_hardware_selftest(
+    board,
+    channels,
+    snap,
+    lock,
+    duration_seconds: float,
+    service_active,
+    recommended_run_seconds: float,
+    sample_period: float = 0.02,
+):
+    rec = {ch: [] for ch in channels}
+    accs = []
+    imu_ok, imu_bad = 0, 0
+    t_start = time.monotonic()
+    while time.monotonic() - t_start < duration_seconds:
+        imu = board.get_imu()
+        if imu is None:
+            imu_bad += 1
+        else:
+            imu_ok += 1
+            v = np.array(imu[:3], dtype=np.float32)
+            n = float(np.linalg.norm(v))
+            if 0.8 < n < 1.25:
+                accs.append(v / n)
+        with lock:
+            cur = dict(snap)
+        for ch, val in cur.items():
+            if val is not None:
+                rec[ch].append(val)
+        time.sleep(sample_period)
+
+    stds = [(statistics.pstdev(vals), ch) for ch, vals in rec.items() if len(vals) >= 5]
+    worst_std = round(max((s for s, _ in stds), default=999.0), 3)
+    imu_check = evaluate_imu_upright(accs)
+    vin = board.get_battery() if hasattr(board, "get_battery") else None
+    battery_mv = int(vin) if vin is not None else None
+    battery_v = round(battery_mv / 1000.0, 3) if battery_mv is not None else None
+    battery_ok = True if battery_mv is None else battery_mv >= MIN_BATTERY_MV
+
+    blockers = []
+    if service_active is True:
+        blockers.append("originman_service_active")
+    if len(stds) < len(channels):
+        blockers.append("servos_incomplete")
+    if worst_std > 1.5:
+        blockers.append("servo_jitter_high")
+    if imu_bad > 0 or imu_check["validSamples"] == 0:
+        blockers.append("imu_read_failed")
+    elif not imu_check["upright"]:
+        blockers.append("imu_not_upright")
+    if not battery_ok:
+        blockers.append("battery_low")
+
+    ok = len(blockers) == 0
+    summary = {
+        "ok": ok,
+        "mode": "selftest",
+        "motorsTouched": False,
+        "seconds": round(duration_seconds, 2),
+        "originmanServiceActive": service_active,
+        "servosResponded": len(stds),
+        "servosExpected": len(channels),
+        "worstStdPwm": worst_std,
+        "imuOk": imu_ok,
+        "imuBad": imu_bad,
+        "upright": imu_check["upright"],
+        "uprightTiltDeg": imu_check["uprightTiltDeg"],
+        "refGrav": imu_check["refGrav"],
+        "batteryMv": battery_mv,
+        "batteryV": battery_v,
+        "minBatteryMv": MIN_BATTERY_MV,
+        "batteryOk": battery_ok,
+        "recommendedRunSeconds": recommended_run_seconds,
+        "blockers": blockers,
+    }
+    return ok, summary
+
+
 def open_hardware_board(serial_dev: str):
     sys.path.insert(0, "/usr/local/lib/python3.10/dist-packages")
     from hiwonder.ros_robot_controller_sdk import Board, PacketFunction  # type: ignore
@@ -216,14 +363,19 @@ def main():
     ap.add_argument("--bundle", default=str(Path(__file__).resolve().parent), help="Bundle directory")
     ap.add_argument("--serial", default="/dev/ttyS1", help="Bus servo serial device on X5")
     ap.add_argument("--dry-synthetic", action="store_true", help="Verify ONNX + ref.npz on CPU without hardware")
-    ap.add_argument("--selftest", action="store_true", help="Read-only 18-servo + IMU stability check (no motor writes)")
+    ap.add_argument("--selftest", action="store_true", help="Read-only 18-servo + IMU + battery + serial check (no motor writes, no --confirm YES required)")
     ap.add_argument("--dry", action="store_true", help="Read real sensors and run CPU inference without writing servos")
-    ap.add_argument("--confirm", default="", help="Pass YES to authorize hardware access")
+    ap.add_argument("--confirm", default="", help="Pass YES to authorize live motor actuation")
     ap.add_argument("--alpha", type=float, default=0.3, help="Authority blend from stance (0.3 cautious .. 1.0 full)")
     ap.add_argument("--act-scale", type=float, default=1.0, help="Residual scale (0.0 = pure reference tracking)")
     ap.add_argument("--speed", type=float, default=0.5, help="Playback speed multiplier (start at 0.5 half-speed)")
     ap.add_argument("--rate", type=float, default=50.0, help="Control loop target Hz")
-    ap.add_argument("--seconds", type=float, default=15.0, help="Max run duration in seconds")
+    ap.add_argument(
+        "--seconds",
+        type=float,
+        default=None,
+        help="Max run duration in seconds (default: full dance frames/(fps*speed)+3s; 2.0s for --selftest)",
+    )
     ap.add_argument("--slew", type=float, default=0.08, help="Max per-step target delta (rad)")
     ap.add_argument("--slew-meas", type=float, default=0.35, help="Max delta from measured angle (rad)")
     ap.add_argument("--obs-age-stop-ms", type=float, default=300.0, help="Abort when servo readback is older than this (ms)")
@@ -244,9 +396,37 @@ def main():
         run_dry_synthetic(manifest, session, joint_pos, fps)
         return
 
-    if a.confirm != "YES":
+    read_only_mode = bool(a.selftest or a.dry)
+    if not read_only_mode and a.confirm != "YES":
         print("REFUSED: pass --confirm YES after stopping originman.service and preparing a spotter.")
         sys.exit(2)
+
+    recommended_run_seconds = compute_run_seconds(len(joint_pos), fps, a.speed, None, selftest=False)
+    effective_seconds = compute_run_seconds(len(joint_pos), fps, a.speed, a.seconds, selftest=bool(a.selftest))
+
+    service_active = probe_originman_service_active()
+    if service_active is True:
+        if a.selftest:
+            print(
+                "SELFTEST_FAIL "
+                + json.dumps(
+                    {
+                        "ok": False,
+                        "mode": "selftest",
+                        "motorsTouched": False,
+                        "originmanServiceActive": True,
+                        "recommendedRunSeconds": recommended_run_seconds,
+                        "blockers": ["originman_service_active"],
+                        "action": "sudo systemctl stop originman.service",
+                    }
+                )
+            )
+        else:
+            print(
+                "REFUSED PREFLIGHT originman.service is active and occupies /dev/ttyS1 "
+                "(run `sudo systemctl stop originman.service` first)"
+            )
+        sys.exit(3)
 
     joint_names = manifest["jointOrder"]
     idx_of = {name: i for i, name in enumerate(joint_names)}
@@ -271,9 +451,30 @@ def main():
         if p is not None:
             pos0[ch] = p
     if len(pos0) < 16:
-        print(f"REFUSED PREFLIGHT {len(pos0)}/18 servos responded (did you run `systemctl stop originman.service`?)")
+        if a.selftest:
+            print(
+                "SELFTEST_FAIL "
+                + json.dumps(
+                    {
+                        "ok": False,
+                        "mode": "selftest",
+                        "motorsTouched": False,
+                        "originmanServiceActive": service_active,
+                        "servosResponded": len(pos0),
+                        "servosExpected": len(servo),
+                        "recommendedRunSeconds": recommended_run_seconds,
+                        "blockers": ["servos_insufficient"],
+                        "action": "sudo systemctl stop originman.service",
+                    }
+                )
+            )
+        else:
+            print(
+                f"REFUSED PREFLIGHT {len(pos0)}/{len(servo)} servos responded "
+                "(did you run `sudo systemctl stop originman.service`?)"
+            )
         sys.exit(3)
-    print(f"PREFLIGHT ok={len(pos0)}/18 rad_per_pwm={rad_per_pwm}", flush=True)
+    print(f"PREFLIGHT ok={len(pos0)}/{len(servo)} rad_per_pwm={rad_per_pwm}", flush=True)
 
     channels = sorted(servo)
     snap = {ch: pos0.get(ch) for ch in channels}
@@ -303,31 +504,16 @@ def main():
 
     try:
         if a.selftest:
-            rec = {ch: [] for ch in channels}
-            imu_ok, imu_bad = 0, 0
-            t_start = time.monotonic()
-            while time.monotonic() - t_start < a.seconds:
-                imu = board.get_imu()
-                if imu is None:
-                    imu_bad += 1
-                else:
-                    imu_ok += 1
-                with lock:
-                    cur = dict(snap)
-                for ch, val in cur.items():
-                    if val is not None:
-                        rec[ch].append(val)
-                time.sleep(0.02)
-            stds = [
-                (statistics.pstdev(vals), ch)
-                for ch, vals in rec.items()
-                if len(vals) >= 5
-            ]
-            worst_std = max((s for s, _ in stds), default=999.0)
-            ok = worst_std <= 1.5 and imu_bad == 0 and len(stds) == len(channels)
-            print(
-                f"SELFTEST_{'PASS' if ok else 'FAIL'} worst_std={worst_std:.2f}pwm imu_ok={imu_ok} imu_bad={imu_bad} channels={len(stds)}/{len(channels)}"
+            ok, summary = run_hardware_selftest(
+                board=board,
+                channels=channels,
+                snap=snap,
+                lock=lock,
+                duration_seconds=effective_seconds,
+                service_active=service_active,
+                recommended_run_seconds=recommended_run_seconds,
             )
+            print(f"SELFTEST_{'PASS' if ok else 'FAIL'} " + json.dumps(summary))
             sys.exit(0 if ok else 4)
 
         accs = []
@@ -340,20 +526,23 @@ def main():
                 if 0.8 < n < 1.25:
                     accs.append(v / n)
             time.sleep(0.02)
-        if not accs:
+        imu_check = evaluate_imu_upright(accs)
+        if imu_check["validSamples"] == 0:
             print("REFUSED IMU returned no valid accelerometer samples")
             sys.exit(5)
-        ref_grav = np.mean(accs, axis=0)
-        ref_grav = ref_grav / (float(np.linalg.norm(ref_grav)) or 1.0)
+        ref_grav = imu_check["_vec"]
         vin = board.get_battery()
-        print(f"BATTERY {vin} mV REF_GRAV {np.round(ref_grav, 3).tolist()}", flush=True)
-        if vin is not None and int(vin) < 12750:
-            print(f"BATTERY_LOW {vin} mV < 12750 -> refusing motor drive")
+        print(
+            f"BATTERY {vin} mV REF_GRAV {np.round(ref_grav, 3).tolist()} TILT {imu_check['uprightTiltDeg']}deg DURATION {effective_seconds}s",
+            flush=True,
+        )
+        if vin is not None and int(vin) < MIN_BATTERY_MV:
+            print(f"BATTERY_LOW {vin} mV < {MIN_BATTERY_MV} -> refusing motor drive")
             sys.exit(6)
-        if abs(float(ref_grav[1])) > 0.35 or abs(float(ref_grav[2])) > 0.35 or float(ref_grav[0]) < 0.85 and float(ref_grav[0]) > -0.85:
+        if not imu_check["upright"]:
             print(f"REF_NOT_UPRIGHT {np.round(ref_grav, 3).tolist()} -> hold robot upright first")
             sys.exit(7)
-        imu_sign = -1.0 if float(ref_grav[0]) < 0 else 1.0
+        imu_sign = imu_check["imuSign"]
 
         def measure_q20(prev_q20: np.ndarray):
             q = prev_q20.copy()
@@ -407,7 +596,7 @@ def main():
             try:
                 while True:
                     now = time.time() - t0
-                    if now > a.seconds:
+                    if now > effective_seconds:
                         stop_reason = "time_limit"
                         break
                     imu = board.get_imu()
