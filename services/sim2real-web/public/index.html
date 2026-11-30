@@ -147,7 +147,7 @@
                 刷新工作区
               </button>
               <a class="top-menu-item" role="menuitem" href="https://rdkstudio.d-robotics.cc/ducklab-mcp/plugins/rdk-robot-learning-platform-studio-universal-latest.zip" download>下载 Studio 学习插件</a>
-              <button class="top-menu-item" id="top-menu-guide" type="button" role="menuitem" aria-haspopup="dialog" aria-controls="usage-guide">使用指引与术语速查</button>
+              <button class="top-menu-item" id="top-menu-guide" type="button" role="menuitem" aria-haspopup="dialog" aria-controls="usage-guide">使用指引</button>
               <div class="top-menu-item top-menu-account" id="account-menu-item" hidden>
                 <span class="top-menu-account-k">账号</span>
                 <span id="account-name" class="top-menu-account-name"></span>
@@ -735,6 +735,7 @@
                   <h3>进阶轨迹编排</h3>
                   <p class="small-note">需要自由拼接动作段落或上传 50 Hz NPZ / JSON 参考轨迹时使用。</p>
                   <div class="studio-originman-links">
+                    <a class="studio-originman-link" href="./originman-reference.html?mode=preset"><strong>预置舞蹈跟跳</strong><span>从 23 支预置舞蹈快速开始跟跳训练 ↗</span></a>
                     <a class="studio-originman-link" href="./originman-reference.html?mode=blocks"><strong>动作组自由编排</strong><span>拼接动作并预览关节曲线 ↗</span></a>
                     <a class="studio-originman-link" href="./originman-reference.html?mode=upload"><strong>导入参考轨迹</strong><span>上传 NPZ / JSON 并做物理筛查 ↗</span></a>
                   </div>
@@ -2007,7 +2008,7 @@
             <article role="tabpanel" aria-labelledby="station-tab-devices" class="panel station-device-manager" id="station-device-manager" data-station-module="devices">
               <div class="panel-heading panel-heading-lean"><h2>连接设备</h2></div>
               <p class="station-entry-status" id="station-device-manager-note" role="status">正在查找工作区设备…</p>
-              <details class="station-entry-option" id="station-studio-entry" name="station-connection-method" open>
+              <details class="station-entry-option" id="station-studio-entry" name="station-connection-method">
                 <summary><strong>① 推荐 · 从 RDK Studio 自动同步</strong><small>免填 IP / SSH，板卡由 Studio 统一管理</small></summary>
                 <div class="station-entry-body">
                   <p>在 RDK Studio 的设备列表中连接板卡后回到这里点刷新，即可直接设为预检与控制台目标。</p>

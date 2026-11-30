@@ -24,8 +24,11 @@ try {
     let passed = false;
     try {
       await page.goto(new URL('workshop.html', base).href);
-      await page.getByRole('heading', { name: 'OriginMan 舞蹈 Workshop' }).waitFor();
-      await page.getByRole('link', { name: '开始跟跳练习' }).click();
+      await page.waitForURL(
+        (url) => url.searchParams.get('robot') === 'originman' && url.hash === '#simulate',
+      );
+      await page.locator('#studio-originman-dance').waitFor({ state: 'visible' });
+      await page.locator('a[href="./originman-reference.html?mode=preset"]').click();
       await page.waitForURL(
         (url) =>
           url.pathname.endsWith('/originman-reference.html') &&
@@ -35,27 +38,26 @@ try {
       assert.equal(await page.locator('#reference-mode').inputValue(), 'preset');
 
       await page.goto(new URL('workshop.html', base).href);
-      await page.getByRole('link', { name: '查看训练记录' }).click();
-      await page.waitForURL((url) => url.hash === '#records/run-history');
-      assert.equal(
-        await page.locator('[data-record-tab="run"]').getAttribute('aria-pressed'),
-        'true',
+      await page.waitForURL(
+        (url) => url.searchParams.get('robot') === 'originman' && url.hash === '#simulate',
       );
-
-      await page.goto(new URL('workshop.html', base).href);
-      await page.getByRole('link', { name: '配置节拍快检' }).click();
+      await page.locator('[data-studio-dance-train="quick"]').click();
       await page.waitForURL((url) => url.hash === '#train/configure');
       await page.locator('#originman-training-goal').waitFor();
 
       assert.equal(await page.locator('#originman-configure-recovery').count(), 0);
       await page.goto(new URL('workshop.html?course=recovery&start=1', base).href);
-      await page.waitForURL((url) => url.searchParams.get('course') === 'dance');
-      await page.getByRole('heading', { name: 'OriginMan 舞蹈 Workshop' }).waitFor();
+      await page.waitForURL(
+        (url) => url.searchParams.get('robot') === 'originman' && url.hash === '#simulate',
+      );
+      await page.locator('#studio-originman-dance').waitFor({ state: 'visible' });
       assert.equal(await page.getByText('受扰恢复课程').count(), 0);
 
       await page.goto(new URL('?robot=originman#classroom', base).href);
-      await page.waitForURL((url) => url.pathname.endsWith('/workshop.html'));
-      await page.getByRole('heading', { name: 'OriginMan 舞蹈 Workshop' }).waitFor();
+      await page.waitForURL(
+        (url) => url.searchParams.get('robot') === 'originman' && url.hash === '#simulate',
+      );
+      await page.locator('#studio-originman-dance').waitFor({ state: 'visible' });
       assert.equal(await page.evaluate(() => globalThis.innerWidth), viewport.width);
       assert.ok(
         await page.evaluate(

@@ -111,7 +111,7 @@ try {
   await page.addInitScript(() => {
     localStorage.setItem('rdk-duck-lab-onboarding-v1', 'done');
   });
-  await page.goto(BASE, { waitUntil: 'domcontentloaded' });
+  await page.goto(new URL('?robot=microduck', BASE).href, { waitUntil: 'domcontentloaded' });
   const freshness = await page.evaluate(async () => {
     const [models, runs] = await Promise.all(
       ['models', 'runs'].map(async (entry) => {

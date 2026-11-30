@@ -141,14 +141,16 @@ record(
   ),
 );
 
-const guide = page.getByRole('dialog', { name: '使用指引' });
+const guide = page.getByRole('dialog', { name: '快速上手指引' });
 const topMenu = page.locator('#top-menu-button');
 const guideButton = page.getByRole('menuitem', { name: '使用指引', exact: true });
+const topbarGuideButton = page.locator('#onboarding-help-button');
 async function openGuide() {
   await topMenu.click();
   await guideButton.click();
 }
 record('usage guide leaves the first view interactive', !(await guide.isVisible()));
+record('topbar exposes a persistent guide button', await topbarGuideButton.isVisible());
 await topMenu.click();
 record(
   'the global menu has no recovery classroom shortcut',
@@ -164,14 +166,14 @@ record(
   await topMenu.evaluate((button) => button === document.activeElement),
 );
 
-for (const [label, view, child, target] of [
-  ['打开仿真与录制', 'simulate', 'simulate', '#simulator-title'],
-  ['打开模型与契约', 'train', 'prepare', '#template-button'],
-  ['打开评测与回放', 'evaluate', 'evaluation-run', '#evaluation-empty-import'],
-  ['打开预检与发布', 'deploy', 'preflight', '#plan-button'],
+for (const [href, view, child, target] of [
+  ['#simulate/simulate', 'simulate', 'simulate', '#studio-originman-dance'],
+  ['#train/prepare', 'train', 'prepare', '#template-button'],
+  ['#evaluate/evaluation-run', 'evaluate', 'evaluation-run', '#evaluation-empty-import'],
+  ['#deploy/preflight', 'deploy', 'preflight', '#plan-button'],
 ]) {
   await openGuide();
-  await guide.getByRole('link', { name: label, exact: true }).click();
+  await guide.locator(`.usage-guide-task a[href="${href}"]`).first().click();
   await guide.waitFor({ state: 'hidden' });
   await page.waitForFunction(
     ([view, child]) =>
@@ -186,9 +188,9 @@ record(
   'the general guide has no OriginMan course link',
   (await guide.getByText('OriginMan 课程指引', { exact: true }).count()) === 0,
 );
-await guide.getByRole('button', { name: '打开图文使用手册', exact: true }).click();
+await guide.locator('#usage-manual-open').click();
 const manual = page.getByRole('complementary', { name: '图文使用手册' });
-const chapter = manual.getByLabel('跳到章节');
+const chapter = manual.locator('#usage-manual-chapter');
 await chapter.locator('option').nth(1).waitFor({ state: 'attached' });
 record(
   'illustrated manual opens alongside the workbench',
@@ -198,31 +200,15 @@ const firstImage = manual.locator('article img').first();
 await firstImage.scrollIntoViewIfNeeded();
 await firstImage.evaluate((img) => img.decode());
 record('illustrated manual loads screenshots', (await manual.locator('article img').count()) > 0);
-await chapter.selectOption({ label: 'OriginMan 舞蹈 Workshop' });
+await chapter.selectOption({ index: 2 });
 record(
   'manual chapter navigation scrolls within the manual',
   await manual.locator('#usage-manual-scroll').evaluate((scroll) => scroll.scrollTop > 0),
 );
-const workbenchUrl = page.url();
-await Promise.all([
-  page.waitForURL((url) => url.pathname.endsWith('/workshop.html')),
-  manual.getByRole('link', { name: 'OriginMan 舞蹈 Workshop', exact: true }).click(),
-]);
-const referenceSources = page.getByRole('region', { name: '其他参考轨迹来源' });
-await referenceSources.waitFor({ state: 'visible' });
-record(
-  'the OriginMan chapter opens the dance Workshop with all three reference sources',
-  (await referenceSources.getByRole('link').count()) === 2 &&
-    (await page.getByRole('link', { name: '开始跟跳练习' }).isVisible()),
-);
-await page.goto(workbenchUrl);
-await openGuide();
-await guide.getByRole('button', { name: '打开图文使用手册', exact: true }).click();
-await manual.waitFor({ state: 'visible' });
 await manual.getByRole('link', { name: '训练配置', exact: true }).click();
 await page.waitForFunction(() => document.body.dataset.flowChild === 'configure');
 record('manual stays open while the workbench navigates', await manual.isVisible());
-await manual.getByRole('button', { name: '收起', exact: true }).click();
+await manual.locator('#usage-manual-close').click();
 record(
   'closing the manual returns focus to the global menu button',
   !(await manual.isVisible()) &&
@@ -285,24 +271,17 @@ record(
 );
 
 await page.setViewportSize({ width: 390, height: 844 });
-await page.goto(BASE, { waitUntil: 'domcontentloaded' });
-await openGuide();
-await guide.getByRole('button', { name: '打开图文使用手册', exact: true }).click();
-await Promise.all([
-  page.waitForURL((url) => url.pathname.endsWith('/workshop.html')),
-  manual.getByRole('link', { name: 'OriginMan 舞蹈 Workshop', exact: true }).click(),
-]);
-await referenceSources.waitFor({ state: 'visible' });
+await page.goto(new URL('workshop.html?course=dance&start=1', BASE).href, {
+  waitUntil: 'domcontentloaded',
+});
+await page.waitForURL(
+  (url) => url.searchParams.get('robot') === 'originman' && url.hash === '#simulate',
+);
+await page.locator('#studio-originman-dance').waitFor({ state: 'visible' });
 record(
-  'the mobile manual opens the same Workshop without horizontal overflow',
-  (await referenceSources.getByRole('link').count()) === 2 &&
-    (await page
-      .getByRole('link', { name: '开始跟跳练习' })
-      .evaluate(
-        (button) =>
-          button.getBoundingClientRect().bottom <= window.innerHeight &&
-          document.documentElement.scrollWidth <= window.innerWidth,
-      )),
+  'the mobile consolidated OriginMan studio renders without horizontal overflow',
+  (await page.locator('#studio-originman-dance .studio-originman-link').count()) === 3 &&
+    (await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)),
 );
 
 record(
