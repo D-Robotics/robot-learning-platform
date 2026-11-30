@@ -762,7 +762,6 @@ export const MCP_TOOLSETS = Object.freeze({
     'rdk_dataset_register',
     'rdk_model_validate',
     'rdk_model_register',
-    'rdk_compute_resource_register',
     'rdk_compute_resource_update',
     'rdk_compute_resource_remove',
     'rdk_evaluation_summarize',
