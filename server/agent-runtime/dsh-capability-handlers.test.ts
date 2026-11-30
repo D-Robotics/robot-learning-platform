@@ -598,4 +598,80 @@ describe('DSH web search tool (free Bing tier)', () => {
     expect(briefing).toContain('rdk_web_search');
     expect(briefing).toContain('非官方');
   });
+
+  it('registers a per-account compute resource through the authenticated route without echoing secrets', async () => {
+    const calls: Array<{
+      path: string;
+      method: string;
+      headers: Record<string, string>;
+      body?: string;
+    }> = [];
+    const auth = createDshAuthChannel();
+    const handlers = createDshCapabilityHandlers({
+      fetchImpl: async (path, init) => {
+        calls.push({
+          path,
+          method: init.method,
+          headers: init.headers,
+          body: init.body,
+        });
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            computeResource: {
+              id: 'cr-5090-1',
+              name: '我的 RTX 5090',
+              source: 'server-runner',
+              runnerUrl: 'https://gpu.example.test/train',
+              status: 'unknown',
+              tokenConfigured: true,
+              maxConcurrentJobs: 2,
+            },
+          }),
+          { status: 201, headers: { 'content-type': 'application/json' } },
+        );
+      },
+    });
+    const secretToken = 't'.repeat(40);
+    const created = (await auth.withAuth(
+      { cookie: 'rdk_sso_web_session=user-a-session', 'x-sim2real-turn-id': 'turn-cr-1' },
+      () =>
+        handlers.rdk_compute_resource_register(
+          {
+            name: '我的 RTX 5090',
+            runnerUrl: 'https://gpu.example.test/train',
+            runnerToken: secretToken,
+            source: 'server-runner',
+            maxConcurrentJobs: 2,
+          },
+          exec,
+        ),
+    )) as Record<string, unknown>;
+    expect(calls).toHaveLength(1);
+    expect(calls[0].path).toBe('/api/sim2real/compute-resources');
+    expect(calls[0].method).toBe('POST');
+    expect(calls[0].headers.cookie).toBe('rdk_sso_web_session=user-a-session');
+    expect(calls[0].headers['idempotency-key']).toContain('turn-cr-1');
+    expect(JSON.parse(calls[0].body ?? '{}')).toMatchObject({
+      name: '我的 RTX 5090',
+      runnerUrl: 'https://gpu.example.test/train',
+      runnerToken: secretToken,
+      source: 'server-runner',
+      maxConcurrentJobs: 2,
+    });
+    expect(created.nextTool).toBe('rdk_compute_resource_test');
+    expect(created.computeResource).toMatchObject({
+      id: 'cr-5090-1',
+      name: '我的 RTX 5090',
+      tokenConfigured: true,
+    });
+    expect(JSON.stringify(created)).not.toContain(secretToken);
+
+    await expect(
+      handlers.rdk_compute_resource_register(
+        { name: 'bad', runnerUrl: 'https://gpu.example.test/train', source: 'robogo' },
+        exec,
+      ),
+    ).rejects.toMatchObject({ code: 'DSH_CAPABILITY_REJECTED' });
+  });
 });
