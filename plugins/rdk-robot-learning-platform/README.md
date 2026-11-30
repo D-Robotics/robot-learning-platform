@@ -1,8 +1,10 @@
-# RDK Robot Learning 插件（Qoder / Studio） 0.7.20
+# RDK Robot Learning 插件（Qoder / Studio） 0.7.21
 
 **安装先运行对应的 setup。** 根目录的 `.mcp.json` 在安装前是待配置入口，安装后导入该文件。通用 MCP/DSH 宿主可复制它的命令、参数和平台地址。`mcp/source-checkout.example.json` 是平台源码开发者使用的示例。旧版 0.6.33 的传输诊断有限，遇到 `fetch failed` 请升级并调用 `rdk_platform_status` 核对平台地址、健康和登录状态。
 
 自建算力请看 [Worker 接入协议](references/runner-contract.md)，包括 `GET /healthz` 和 `POST /train`。
+
+0.7.21 优化 Studio `load_tools` 对「看下我的算力资源」等口语查询的召回：为 `rdk_compute_resources_list` 与 `rdk_workspace_inspect` 工具描述补充「算力资源 / GPU / Worker / 训练算力」关键词并补充路由提示，避免误落到开发板诊断；同时将只读认证状态检查 `rdk_auth_status` 纳入 Studio `readonly` 白名单（48 项），并补齐旧版 Studio 下 `rdk_auth_login` 缺席时的简短授权触发提示。
 
 0.7.20 同步平台共享动作库免登录能力：`rdk_originman_motion_library` 与 `rdk_originman_motion_preview` 在未登录或本地会话过期时直接只读访问平台共享动作库与预置舞蹈预览，不再在插件本地拦截 401；已登录时仍附带会话并保留账号切换校验，训练提交仍严格鉴权。
 

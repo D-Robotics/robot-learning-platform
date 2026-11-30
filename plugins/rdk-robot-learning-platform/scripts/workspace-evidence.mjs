@@ -9,7 +9,7 @@ const sampleLimit = 10;
 export const WORKSPACE_EVIDENCE_TOOL = {
   name: 'rdk_workspace_inspect',
   description:
-    '只读盘点账号资产、最新训练产出、Worker 最近检查、设备状态和部署失败证据。全貌用 scope=all；专项用 training/compute/devices/deployments/datasets。指定原 Run、部署或板卡时传对应完整 ID。',
+    '只读盘点当前账号的训练算力资源（GPU / Worker 状态）、资产、最新训练产出、设备状态和部署失败证据。查算力资源用 scope=compute，全貌用 scope=all；专项用 training/compute/devices/deployments/datasets。指定原 Run、部署或板卡时传对应完整 ID。',
   inputSchema: {
     type: 'object',
     properties: {

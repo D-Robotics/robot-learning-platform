@@ -139,6 +139,7 @@ test('fresh Studio installs use the connection name recognized by its learning t
     'rdk_workshop',
     'rdk_platform_status',
     'rdk_plugin_status',
+    'rdk_auth_status',
     'rdk_learning_guide',
     'rdk_compute_resources_list',
     'rdk_workspace_inspect',
@@ -160,7 +161,8 @@ test('fresh Studio installs use the connection name recognized by its learning t
     'rdk_training_preflight',
     'rdk_board_station_command',
     'rdk_auth_login',
-    'rdk_auth_status',
+    'rdk_auth_switch_account',
+    'rdk_auth_logout',
     'rdk_device_connect',
   ]) {
     assert.equal(
