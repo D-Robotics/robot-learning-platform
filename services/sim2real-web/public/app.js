@@ -4491,9 +4491,25 @@ const RECORD_MODE_LABELS = Object.freeze({
   'demo fixture': '演示样例',
 });
 
+function modelDisplayName(modelId) {
+  if (!modelId) return '';
+  const match = (state.overview?.models || []).find((model) => model.id === modelId);
+  return match?.manifest?.displayName || match?.manifest?.name || modelId;
+}
+
+function runComputeResource(run) {
+  if (!run?.computeResourceId) return null;
+  return (state.overview?.computeResources || []).find((item) => item.id === run.computeResourceId) || null;
+}
+
 function runTaskLabel(run) {
-  return run.training?.originmanDance?.title || (run.taskId === 'originman-reference-track' ? '参考轨迹跟跳' : '') ||
-    run.label || ACTION_TASKS[run.taskId]?.label || run.taskId || '';
+  const refName = run.training?.originmanReferenceComposition?.displayName;
+  if (refName) return refName;
+  const danceTitle = run.training?.originmanDance?.title;
+  if (danceTitle) return danceTitle;
+  if (run.label) return run.label;
+  if (run.taskId === 'originman-reference-track') return '参考轨迹跟跳';
+  return ACTION_TASKS[run.taskId]?.label || run.taskId || '';
 }
 
 function recordedRunLink(run) {
@@ -4506,6 +4522,12 @@ function recordedRunLink(run) {
 function recordKindLabel(record) {
   if (record?.placeholder) return '模型契约 · 占位';
   if (record?.recordType === 'artifact' && record.runId) return '训练产物 · ONNX';
+  if (record?.recordType === 'run' && record.backend === 'local') {
+    const resource = runComputeResource(record);
+    if (resource?.cuda || resource?.gpuName) return '训练运行 · GPU';
+    if (resource?.source === 'server-runner') return '训练运行 · 远端';
+    if (resource?.source === 'local-agent') return '训练运行 · 本机 GPU';
+  }
   const type = RECORD_TYPE_LABELS[record?.recordType] || '记录';
   const rawKind = String(record?.kind || '').trim();
   const rawMode = rawKind.includes(' · ') ? rawKind.split(' · ').slice(1).join(' · ') : '';
@@ -4514,8 +4536,12 @@ function recordKindLabel(record) {
 }
 
 function runRecordTitle(run) {
-  return run.training?.originmanDance?.title || ACTION_TASKS[run.taskId]?.label ||
-    runTaskLabel(run) || run.summary || run.modelId || '运行';
+  const specific =
+    run.training?.originmanReferenceComposition?.displayName ||
+    run.training?.originmanDance?.title ||
+    run.label;
+  return specific || ACTION_TASKS[run.taskId]?.label ||
+    runTaskLabel(run) || run.summary || modelDisplayName(run.modelId) || '运行';
 }
 
 function runRecordTime(run) {
@@ -4536,8 +4562,10 @@ function renderHistory() {
   const recent = $('records-recent');
   if (recent) recent.hidden = !latest;
   if (latest) {
+    const latestCompute = runComputeResource(latest);
     setText('records-recent-title', runRecordTitle(latest));
-    setText('records-recent-meta', [latest.modelId, formatDate(runRecordTime(latest)),
+    setText('records-recent-meta', [modelDisplayName(latest.modelId), latestCompute?.name,
+      formatDate(runRecordTime(latest)),
       'Run ' + latest.id.slice(0, 8), latest.mock ? '协议演示' :
         latest.evaluation?.replay?.source === 'demo-fixture' ? '演示样例' : ''].filter(Boolean).join(' · '));
     $('records-recent-open').onclick = () => openRecordDetails(latest);
@@ -4546,6 +4574,7 @@ function renderHistory() {
     .filter((record) => state.recordsTab === 'all' || record.recordType === state.recordsTab)
     .filter((record) => {
       if (!query) return true;
+      const compute = record.recordType === 'run' ? runComputeResource(record) : null;
       return [
         record.id,
         record.recordType === 'run' && 'Run ' + record.id,
@@ -4553,9 +4582,14 @@ function renderHistory() {
         record.kind,
         recordKindLabel(record),
         record.recordType === 'run' && runTaskLabel(record),
+        record.recordType === 'run' && record.training?.originmanReferenceComposition?.displayName,
+        record.recordType === 'run' && record.training?.originmanReferenceComposition?.source,
+        record.recordType === 'run' && record.training?.originmanDance?.title,
+        compute?.name,
         record.status,
         record.summary,
         record.modelId,
+        modelDisplayName(record.modelId),
         record.taskId,
         record.taskId && ACTION_TASKS[record.taskId]?.label,
         record.backend,
@@ -4646,6 +4680,19 @@ function renderHistory() {
       record.recordType === 'run' && ENGINE_SCENE_SHORT[record.taskId]
         ? ENGINE_SCENE_SHORT[record.taskId]
         : '';
+    const computeChip =
+      isRun && runComputeResource(record)?.name
+        ? runComputeResource(record).name
+        : '';
+    const refFrames =
+      isRun && Number.isFinite(record.training?.originmanReferenceSummary?.frames)
+        ? record.training.originmanReferenceSummary.frames + ' 帧'
+        : '';
+    const parentRunShortId = isRun
+      ? record.id.slice(0, 8)
+      : record.runId
+        ? String(record.runId).slice(0, 8)
+        : '';
     row.innerHTML =
       '<span class="history-time">' +
       escapeHtml(formatDate(isRun ? runRecordTime(record) : record.createdAt)) +
@@ -4654,14 +4701,20 @@ function renderHistory() {
         recordKindLabel(record),
       ) +
       '</span><span class="history-summary">' +
-      escapeHtml(isRun ? runRecordTitle(record) : record.summary || record.modelId || '') +
+      escapeHtml(isRun ? runRecordTitle(record) : record.summary || modelDisplayName(record.modelId) || '') +
+      (computeChip
+        ? '<span class="history-physics">' + escapeHtml(computeChip) + '</span>'
+        : '') +
+      (refFrames
+        ? '<span class="history-physics">' + escapeHtml(refFrames) + '</span>'
+        : '') +
       (physicsChip
         ? '<span class="history-physics">' + escapeHtml(physicsChip) + '</span>'
         : '') +
       (sceneChip
         ? '<span class="history-physics">' + escapeHtml(sceneChip) + '</span>'
         : '') +
-      (isRun ? '<span class="history-run-id">Run ' + escapeHtml(record.id.slice(0, 8)) + '</span>' : '') +
+      (parentRunShortId ? '<span class="history-run-id">Run ' + escapeHtml(parentRunShortId) + '</span>' : '') +
       '</span><span class="history-status history-status-' +
       escapeHtml(status) +
       '">' +
@@ -4685,6 +4738,8 @@ const PHYSICS_BACKEND_LABELS = {
   mjx: 'MuJoCo MJX（接触动力学）',
   'starter-kinematic': 'starter 运动学（无接触）',
   mujoco: 'MuJoCo CPU',
+  'cpu-mujoco': 'MuJoCo CPU',
+  'mujoco-warp': 'MuJoCo Warp（GPU）',
 };
 
 // Compact form for the history rows: rows compare runs at a glance, so
@@ -4693,6 +4748,8 @@ const PHYSICS_BACKEND_SHORT = {
   mjx: '物理 · MJX',
   'starter-kinematic': '物理 · 运动学',
   mujoco: '物理 · MuJoCo',
+  'cpu-mujoco': '物理 · MuJoCo',
+  'mujoco-warp': '物理 · MuJoCo GPU',
 };
 
 // These tasks train in engine-side scenes the browser sandbox never renders;
@@ -4942,6 +4999,19 @@ function renderRecordReplay(section, run, signal) {
   });
 }
 
+function isOriginmanCpuBundleEligible(run) {
+  if (!run || run.status !== 'completed' || run.mock || run.backend !== 'local' || !run.externalRunId) return false;
+  if (run.taskId !== 'originman-reference-track') return false;
+  const model = (state.overview?.models || []).find((item) => item.id === run.modelId);
+  const contractId = run.contractId || model?.manifest?.contract?.id || '';
+  if (contractId !== 'custom-policy-originman-reference-v2') return false;
+  const trajectorySha =
+    run.metrics?.originmanReference?.trajectorySha256 ||
+    run.training?.originmanReferenceSummary?.trajectorySha256 ||
+    '';
+  return /^[a-f0-9]{64}$/i.test(trajectorySha);
+}
+
 function renderRecordArtifact(section, run, signal, registered) {
   const artifact = run.artifact;
   const addPreflight = (container, item, fromRegistry) => {
@@ -4980,9 +5050,55 @@ function renderRecordArtifact(section, run, signal, registered) {
     section.append(note);
     return;
   }
+  const actions = retrainingElement('div', 'training-plans-actions');
   const button = retrainingElement('button', 'button button-ghost button-small', '下载 ONNX');
   button.type = 'button';
-  section.append(button, note);
+  actions.append(button);
+  if (isOriginmanCpuBundleEligible(run)) {
+    const bundleButton = retrainingElement(
+      'button',
+      'button button-primary button-small',
+      '下载 X5 CPU 部署包 (.zip)',
+    );
+    bundleButton.type = 'button';
+    bundleButton.dataset.originmanCpuBundle = run.id;
+    actions.append(bundleButton);
+    bundleButton.addEventListener('click', async () => {
+      bundleButton.disabled = true;
+      note.textContent = '正在打包 RDK X5 CPU 真机部署包（policy.onnx + ref.npz + act_onnx.py）…';
+      try {
+        const response = await fetch(
+          apiPath('/sim2real/runs/' + encodeURIComponent(run.id) + '/originman-cpu-bundle'),
+          { credentials: 'same-origin', signal },
+        );
+        if (response.status === 401 || (response.headers.get('content-type') || '').includes('text/html')) {
+          setAuthGate(null);
+          throw new Error('登录已过期，请重新登录。');
+        }
+        if (!response.ok) {
+          const error = await response.json().catch(() => null);
+          throw new Error(error?.message || '暂时无法导出 X5 CPU 部署包，请重试。');
+        }
+        const blob = await response.blob();
+        if (signal.aborted) return;
+        const href = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = href;
+        link.download = 'originman-x5-cpu-' + run.id.slice(0, 8) + '.zip';
+        section.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(href), 1000);
+        note.textContent =
+          '已开始下载 X5 CPU 部署包。解压后先执行 python3 act_onnx.py --selftest 只读自检，确认扶机后再加 --confirm YES。';
+      } catch (error) {
+        if (!signal.aborted) note.textContent = friendlyError(error, '暂时无法导出 X5 CPU 部署包，请重试。');
+      } finally {
+        bundleButton.disabled = false;
+      }
+    });
+  }
+  section.append(actions, note);
   button.addEventListener('click', async () => {
     button.disabled = true;
     note.textContent = '正在读取本次策略文件…';
@@ -5023,8 +5139,10 @@ function renderRecordArtifact(section, run, signal, registered) {
 let recordDetailController;
 
 function mountRunResult(body, run, signal) {
+  const compute = runComputeResource(run);
   const metadata = retrainingElement('p', 'run-result-metadata small-note',
-    [run.modelId, run.finishedAt ? '完成于 ' + formatDate(run.finishedAt) : '创建于 ' + formatDate(run.createdAt),
+    [modelDisplayName(run.modelId), compute?.name,
+      run.finishedAt ? '完成于 ' + formatDate(run.finishedAt) : '创建于 ' + formatDate(run.createdAt),
       'Run ' + run.id].filter(Boolean).join(' · '));
   const nav = retrainingElement('div', 'run-result-nav');
   nav.setAttribute('role', 'group');
@@ -5038,6 +5156,11 @@ function mountRunResult(body, run, signal) {
     button.type = 'button';
     button.addEventListener('click', () => heading.focus());
     nav.append(button);
+  }
+  if (['originman-reference-track', 'originman-dance', 'originman-recovery'].includes(run.taskId)) {
+    const fullPage = retrainingElement('a', 'button button-ghost button-small', '完整回放与评测页 ↗');
+    fullPage.href = recordedRunLink(run);
+    nav.append(fullPage);
   }
   const { artifacts, evaluations } = promotionRecordsForCurrentModel();
   const linked = evaluations.filter((item) => item.runId === run.id && item.modelId === run.modelId);
@@ -5100,11 +5223,17 @@ function openRecordDetails(record) {
               ? (record.source === 'demo-fixture' ? '示例演示数据' : record.source || '平台评测')
               : record.mode || '—',
     ],
+    ...(isRun && runComputeResource(record)
+      ? [[
+          '算力资源',
+          [runComputeResource(record).name, runComputeResource(record).gpuName].filter(Boolean).join(' · '),
+        ]]
+      : []),
     ...(isRun && record.taskId
       ? [['动作任务', runTaskLabel(record)]]
       : []),
     ...(record.projectId ? [['项目', projectLabelById(record.projectId)]] : []),
-    ['模型', record.modelId || '—'],
+    ['模型', modelDisplayName(record.modelId) || '—'],
     ['创建时间', formatDate(record.createdAt)],
     ...(isRun && record.training?.profile ? [['训练档位', record.training.profile]] : []),
     ...(isRun && record.training?.algorithm
@@ -9693,7 +9822,7 @@ function recordCollection() {
       artifacts.push({
         ...artifact, ref: artifact.artifactRef, id: 'run-artifact:' + run.id, runId: run.id, taskId: run.taskId,
         kind: 'artifact · policy', recordType: 'artifact', role: 'policy', status: 'registered',
-        label: '已生成', summary: runTaskLabel(run), modelId: run.modelId, createdAt: run.updatedAt || run.createdAt,
+        label: '已生成', summary: runRecordTitle(run), modelId: run.modelId, createdAt: run.updatedAt || run.createdAt,
       });
     }
   }

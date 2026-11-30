@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import path from 'node:path';
 import fs from 'node:fs';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { configurePlugin, LEARNING_CONNECTION_NAME } from './configure.mjs';
 import { installStudioConnection, detectStudioApp } from './scripts/install-host.mjs';
@@ -72,6 +73,25 @@ try {
       ? (await import('./scripts/qoder-install.mjs')).createQoderImportZip(root)
       : null;
   const pluginVersion = JSON.parse(fs.readFileSync(path.join(root, 'plugin.json'), 'utf8')).version;
+  let qoderUpgrade = null;
+  if (qoderImport) {
+    try {
+      const registry = path.join(os.homedir(), '.qoder', 'plugins', 'installed_plugins_v2.json');
+      if (fs.existsSync(registry)) {
+        const stat = fs.lstatSync(registry);
+        if (!stat.isSymbolicLink() && stat.isFile() && stat.size <= 2 * 1024 * 1024) {
+          const parsed = JSON.parse(fs.readFileSync(registry, 'utf8'));
+          const existingVersion =
+            parsed?.plugins?.['rdk-robot-learning-platform@local']?.[0]?.version;
+          if (typeof existingVersion === 'string' && existingVersion !== pluginVersion) {
+            qoderUpgrade = { existingQoderVersion: existingVersion, restartRequired: true };
+          }
+        }
+      }
+    } catch {
+      /* best-effort upgrade hint */
+    }
+  }
   const installationState =
     installed.installed && !installed.wasDisabled
       ? 'installed'
@@ -98,6 +118,7 @@ try {
       ...installed,
       credentialsStored: false,
       ...(qoderImport ? { qoderImport } : {}),
+      ...(qoderUpgrade ? { qoderUpgrade } : {}),
       ...(loginInheritance ? { loginInheritance } : {}),
     }),
   );
@@ -108,10 +129,15 @@ try {
       (installed.name ?? '等待宿主导入') +
       '。新建对话核对实际版本；本地引导无需登录，平台任务另行核对账号。',
   );
-  if (qoderImport)
+  if (qoderImport) {
     console.log(
       'Qoder桌面：扩展→已安装→添加→上传Plugin，选择刚生成的“Qoder本机导入包.zip”。这是本机配置副本，不要转发；共享请使用原始发行ZIP。',
     );
+    if (qoderUpgrade?.existingQoderVersion)
+      console.log(
+        `检测到 Qoder 当前安装版本为 ${qoderUpgrade.existingQoderVersion}，上传新版后请重启 Qoder 或刷新插件连接以释放旧版 MCP 进程。`,
+      );
+  }
   if (loginInheritance?.installed === false)
     console.log(
       'Studio自动登录接线尚未安装：' + loginInheritance.reason + ' 当前仍可使用浏览器授权。',

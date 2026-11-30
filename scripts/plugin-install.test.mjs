@@ -177,6 +177,27 @@ test('fresh Studio installs use the connection name recognized by its learning t
     connection,
   );
   assert.deepEqual(upgrade.configuration.mcpServers[upgrade.name].permissions, permissions);
+
+  // Standard installer-managed permissions (no custom `default` policy) must merge newly
+  // added readonly tools (e.g. rdk_originman_cpu_bundle_export) while preserving per-tool overrides.
+  const olderTools = Object.fromEntries(
+    STUDIO_READONLY_TOOLS.filter((tool) => tool !== 'rdk_originman_cpu_bundle_export').map(
+      (tool) => [tool, 'readonly'],
+    ),
+  );
+  olderTools.rdk_workshop = 'deny';
+  const mergedUpgrade = mergeStudioConnection(
+    {
+      mcpServers: {
+        'rdk-robot-learning-platform': { ...connection, permissions: { tools: olderTools } },
+      },
+    },
+    connection,
+  );
+  const mergedTools = mergedUpgrade.configuration.mcpServers[mergedUpgrade.name].permissions.tools;
+  assert.equal(mergedTools.rdk_originman_cpu_bundle_export, 'readonly');
+  assert.equal(mergedTools.rdk_workshop, 'deny');
+  assert.equal(Object.keys(mergedTools).length, STUDIO_READONLY_TOOLS.length);
 });
 test('multiple learning connections require a choice; invalid config and missing host are not overwritten', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-install-'));

@@ -58,18 +58,25 @@ export function compatibilityForManifest(
       kind: 'compiled',
       format: 'unknown',
     });
+    const registeredTargets = productProfile.targetPlatforms.filter(Boolean);
+    const englishReason = registeredTargets.length
+      ? `${productProfile.displayName} is registered for ${registeredTargets.join(', ')}; ${platformId} is outside this product target.`
+      : `${productProfile.displayName} does not register a platform-managed board deployment target for ${platformId}.`;
+    const chineseReason = registeredTargets.length
+      ? `${productProfile.displayName} 当前只登记面向 ${registeredTargets.join('、')} 的板端目标。`
+      : productProfile.id === 'originman'
+        ? `${productProfile.displayName} 暂未开启平台托管的自动上板目标（${platformId}）；参考跟跳策略请从 Run 详情导出 RDK X5 CPU 离线部署包并在板端先执行只读自检。`
+        : `${productProfile.displayName} 暂未登记平台托管的板端目标（${platformId}）。`;
     return {
       platformId,
       status: 'incompatible',
       result: {
         ...result,
         status: 'incompatible',
-        reasons: [
-          `${productProfile.displayName} is registered for ${productProfile.targetPlatforms.join(', ')}; ${platformId} is outside this product target.`,
-        ],
+        reasons: [englishReason],
       },
       deployable: false,
-      reason: `${productProfile.displayName} 当前只登记面向 ${productProfile.targetPlatforms.join('、')} 的板端目标。`,
+      reason: chineseReason,
     };
   }
   const candidates = manifest.artifacts

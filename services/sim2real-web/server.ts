@@ -133,6 +133,22 @@ export { normalizeMicroduckRedirect } from './runtime-config.js';
 
 const SERVICE_ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_ROOT = path.join(SERVICE_ROOT, 'public');
+const BUNDLED_PLUGIN_VERSION: string | undefined = (() => {
+  for (const candidate of [
+    path.resolve(SERVICE_ROOT, '..', '..', 'plugins', 'rdk-robot-learning-platform', 'plugin.json'),
+    path.resolve(process.cwd(), 'plugins', 'rdk-robot-learning-platform', 'plugin.json'),
+  ]) {
+    try {
+      const parsed = JSON.parse(readFileSync(candidate, 'utf8')) as { version?: unknown };
+      if (typeof parsed.version === 'string' && /^\d+\.\d+\.\d+$/.test(parsed.version.trim())) {
+        return parsed.version.trim();
+      }
+    } catch {
+      /* optional in minimal standalone runs */
+    }
+  }
+  return undefined;
+})();
 /** Keep slow clients from holding a production process indefinitely. */
 export const SIM2REAL_HTTP_REQUEST_TIMEOUT_MS = 120_000;
 export const SIM2REAL_HTTP_HEADERS_TIMEOUT_MS = 15_000;
@@ -1051,6 +1067,7 @@ export function createSim2RealWebApp(): Express {
       service: 'sim2real-web',
       schemaVersion: SIM2REAL_SCHEMA_VERSION,
       contractId: MICRODUCK_SIM2REAL_CONTRACT.id,
+      ...(BUNDLED_PLUGIN_VERSION ? { latestPluginVersion: BUNDLED_PLUGIN_VERSION } : {}),
       ssoRequired: isSSORequired(),
       ssoConfigured: isSSOEnabled() || authAdapterConfigured,
       // user-center 模式下发给登录页/登录按钮的平台自有登录入口。挂在反向
