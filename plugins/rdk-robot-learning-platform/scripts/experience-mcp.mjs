@@ -742,6 +742,117 @@ export const EXPERIENCE_TOOLS = [
   },
 ];
 
+export const MCP_TOOLSETS = Object.freeze({
+  arm: Object.freeze([
+    'rdk_board_arm_status',
+    'rdk_board_arm_move',
+    'rdk_board_arm_gripper',
+    'rdk_board_arm_stop',
+  ]),
+  'board-extra': Object.freeze([
+    'rdk_device_register',
+    'rdk_device_remove',
+    'rdk_board_onboarding_preflight',
+    'rdk_board_station_command',
+    'rdk_board_sessions',
+    'rdk_replay_video',
+  ]),
+  advanced: Object.freeze([
+    'rdk_project_create',
+    'rdk_dataset_register',
+    'rdk_model_validate',
+    'rdk_model_register',
+    'rdk_compute_resource_update',
+    'rdk_compute_resource_remove',
+    'rdk_evaluation_summarize',
+    'rdk_originman_dance_draft',
+    'rdk_workspace_overview',
+    'rdk_workspace_summary',
+    'rdk_golden_path',
+    'rdk_workshop_catalog',
+    'rdk_training_prepare',
+    'rdk_training_preflight',
+    'rdk_runs_replay',
+    'rdk_telemetry_list',
+    'rdk_retraining_advice',
+    'rdk_feedback_summary',
+  ]),
+  legacy: Object.freeze([
+    'rdk_originman_training_choice',
+    'rdk_originman_course_brief',
+    'rdk_originman_evaluation_read',
+    'rdk_experience_guide',
+    'rdk_experience_prepare',
+    'rdk_experiment_remember',
+    'rdk_experiment_resume',
+    'rdk_workflow_inspect',
+    'rdk_classroom_guide',
+    'rdk_robot_onboarding_guide',
+    'rdk_robot_acceptance_assess',
+  ]),
+  studio: Object.freeze([
+    'rdk_studio_compute_connect',
+    'rdk_studio_compute_status',
+    'rdk_studio_compute_disconnect',
+  ]),
+  unavailable: Object.freeze([
+    'rdk_physical_evaluation_submit',
+    'rdk_physical_evaluation_status',
+    'rdk_physical_evaluation_logs',
+    'rdk_physical_evaluation_cancel',
+    'rdk_recordings_list',
+    'rdk_recording_read',
+    'rdk_recording_create',
+    'rdk_recording_append',
+    'rdk_web_search',
+  ]),
+});
+
+const TOOL_TO_TOOLSET = new Map(
+  Object.entries(MCP_TOOLSETS).flatMap(([setName, names]) =>
+    names.map((toolName) => [toolName, setName]),
+  ),
+);
+
+const TOOLSET_ALIASES = Object.freeze({
+  hardware: ['arm', 'board-extra'],
+  board: ['board-extra'],
+  devices: ['board-extra'],
+});
+
+export function resolveToolsets(env = process.env) {
+  const hasStudioRelay = Boolean(
+    env?.RDK_LEARNING_STUDIO_HOST_ORIGIN && env?.RDK_LEARNING_STUDIO_HOST_TOKEN,
+  );
+  const enabled = new Set(['core', ...(hasStudioRelay ? ['studio'] : [])]);
+  const raw = typeof env?.RDK_MCP_TOOLSETS === 'string' ? env.RDK_MCP_TOOLSETS.trim() : '';
+  if (!raw) return enabled;
+  for (const token of raw.split(',')) {
+    const normalized = token.trim().toLowerCase();
+    if (!normalized || normalized === 'core' || normalized === 'default' || normalized === 'deploy')
+      continue;
+    if (normalized === 'all') {
+      enabled.add('arm');
+      enabled.add('board-extra');
+      enabled.add('advanced');
+      enabled.add('legacy');
+      if (hasStudioRelay) enabled.add('studio');
+      continue;
+    }
+    const expanded = TOOLSET_ALIASES[normalized] ?? [normalized];
+    for (const mapped of expanded) {
+      if (Object.hasOwn(MCP_TOOLSETS, mapped)) enabled.add(mapped);
+    }
+  }
+  return enabled;
+}
+
+export function isToolExposed(name, enabledToolsets) {
+  const bucket = TOOL_TO_TOOLSET.get(name);
+  if (!bucket) return true;
+  return enabledToolsets.has(bucket);
+}
+
 export function withDancePreview(payload, audience) {
   const run = payload?.run ?? payload;
   const runId = run?.id ?? run?.runId ?? payload?.runId;
@@ -867,6 +978,7 @@ export function experienceProxy(
   let docsManualIndex = null;
   const confirmedDancePlans = new Map();
   const referenceDancePlans = new Map();
+  const enabledToolsets = resolveToolsets(env);
   const baseUrl = authentication?.audience ?? env.RDK_SIM2REAL_MCP_BASE_URL;
   const verifiedPreview = async (payload, runId, signal) => {
     const value = withDancePreview(payload, baseUrl);
@@ -1484,15 +1596,20 @@ export function experienceProxy(
           WORKSPACE_EVIDENCE_INSTRUCTIONS +
           '\n用户说「看下我的算力资源」「算力资源都有哪些」或询问训练 GPU / Worker 时，优先调用 rdk_compute_resources_list 或 rdk_workspace_inspect({scope:"compute"})，不要误判为未连接板卡的设备诊断。' +
           '\nOriginMan 原 Run 的 X5 CPU 零致动验收使用 rdk_originman_dance_cpu_rehearse。Studio 中先看本轮工具目录；工具未出现时，调用 load_tools({"query":"rdk_originman_dance_cpu_rehearse"})，从返回结果或下一步可用工具中取得真实的完整名称。使用目录中的完整名称调用，只有唯一匹配时才继续；有多个连接则请用户选择，无匹配则说明本轮未加载该工具并停住。不要把短名放进 load_tools.names，也不要猜测连接前缀。传完整 runId，未明确指定设备时省略 deviceId。只用回执 run.trainingSteps 报告步数，收到 stopWorkflow=true 就展示 studentReply 并停住。' +
-          '\n用户要上传、下载或管理托管数据集时，调用 rdk_learning_guide({intent:"start",task:"datasets"})，展示证据与记录入口。上传走「上传数据集」，下载走数据集详情中的「下载托管文件」。rdk_dataset_register 只登记元数据。' +
+          '\n用户要上传、下载或管理托管数据集时，调用 rdk_learning_guide({intent:"start",task:"datasets"})，展示证据与记录入口。上传走「上传数据集」，下载走数据集详情中的「下载托管文件」。' +
           '\n' +
           STUDIO_WORKSHOP_NAVIGATION +
-          ' 新 Workshop 只走舞蹈入口。预算由页面确认。纯咨询用课程说明。' +
-          '\n课堂新学员或新机离线准备：rdk_classroom_guide携带已知answers，只展示studentReply，每次一个中文问题，不重复问已知项。要求依据才detail=full。阶段标准读robot_onboarding_guide，证据读robot_acceptance_assess；needs-input不是通过。离线知识不要求平台登录，不因离线准备启动训练。' +
+          ' 新 Workshop 只走舞蹈入口。预算由页面确认。' +
+          (enabledToolsets.has('legacy')
+            ? '\n课堂新学员或新机离线准备：rdk_classroom_guide携带已知answers，只展示studentReply，每次一个中文问题，不重复问已知项。要求依据才detail=full。阶段标准读robot_onboarding_guide，证据读robot_acceptance_assess；needs-input不是通过。离线知识不要求平台登录，不因离线准备启动训练。'
+            : '') +
           '\n默认离线可了解课程，不主动授权、测试算力或连接板卡。需要账号才能继续时，提示“连接学习平台”，等用户明确要求连接才调用rdk_auth_login（Studio 下优先传 openBrowser:false 并按 studioNavigation 用 studio_open_url 在右侧打开授权页）；一次授权后本机 14 天内免重复登录，用户确认后可直接继续原任务或用 rdk_auth_status 核对。只在宿主已显式配置绑定账号时复用该身份，不索取密码或Cookie。' +
           '\n换学习平台账号用rdk_auth_switch_account。查看开发机先用rdk_development_targets list。用户明确选算力机开始Workshop时，按唯一名称匹配算力机ID，传rdk_workshop intent:new、当前课程和computeResourceId。新 Workshop 使用舞蹈；仅用户明确受扰恢复时传recovery。用户明确要求连接某台板卡时才按板卡列表匹配ID并用connect-board。名称有歧义时让用户选择，不在聊天收集凭据。' +
           '\n任务意图优先：当前对话已明确OriginMan强化学习跳舞时，“带我开始/重新开始Workshop”沿 danceTraining 流程取得新 contextId并继续已确认编舞；执行已确认的舞蹈方案，并按本轮 Run 展示结果。继续或查看原舞蹈结果，用 rdk_workshop 传 intent:continue 或 results 和原 runId。提交、等待和状态查询回执的qoderNavigation/visualization必须打开并聚焦到本轮Run；宿主不支持导航时给可点击链接。' +
-          '\n简短咨询预算用途、计数单位或流程/效果/回放完成标准：优先rdk_originman_course_brief，逐字展示studentReply两句即结束，不加载整份指南和历史证据。实际成绩另读原评测；明确问依据才按需读引用。不编造计数倍率。' +
+          (enabledToolsets.has('legacy')
+            ? '\n简短咨询预算用途、计数单位或流程/效果/回放完成标准：优先rdk_originman_course_brief，逐字展示studentReply两句即结束，不加载整份指南和历史证据。实际成绩另读原评测；明确问依据才按需读引用。不编造计数倍率。'
+            : '') +
+          '\n默认暴露完整闭环核心工具集（训练、迭代、评测、制品晋级、部署预检、板卡 Sim2Real 与 X5 验收）；如需 D6A 机械臂、板端冷门运维、低频台账 CRUD 或旧课程工具，在 MCP 环境变量设置 RDK_MCP_TOOLSETS=arm,board-extra,advanced,legacy（或 all）。' +
           '\n交互约定：默认简短中文，按“当前进度→本次结果→下一步”回答。认证、版本、契约和资源校验在后台完成，正常时不逐项播报。只在阶段变化、阻断或需要用户选择时更新；不重复播报running，不展示内部推理。UUID、工具名、摘要和错误码仅在用户查看诊断时展开。正常结果优先给曲线、对比图和回放入口；宿主能打开工作台则在工作台展示，否则给可点击链接。没有实际渲染能力不伪装交互卡片，没有播放器观测不称已播放。' +
           '\n高级独立训练才使用预算选择与原子训练工具：按用户已选预算执行，不重复问。使用rdk_workshop打开舞蹈工作台，在页面选择预算；只咨询或先不要开始时不提交。高级手动提交仍核对当前账号、完整manifest、同源父Run与权重，失败不改标识重交。' +
           '\n等待：沿用同一Run及nextPollArguments，正常等待窗口结束继续读；不启动shell sleep。失败或stopWorkflow=true停止所有自动提交，不换标识、资源或参数重交；仍可只读查询原Run、日志及恢复已有引用。SUBMISSION_REFERENCE_SAVE_FAILED表示任务已经提交，保留回执并恢复，绝不能说尚未提交。' +
@@ -1563,60 +1680,61 @@ export function experienceProxy(
           : tool;
       };
       // Preserve upstream paging; advertise the extension exactly once, on the final page.
+      const visibleUpstream = result.tools
+        .filter((t) => isToolExposed(t.name, enabledToolsets))
+        .map((t) =>
+          t.name === 'rdk_replay_video'
+            ? {
+                ...t,
+                description:
+                  '仅用于真机遥测视频渲染；OriginMan短训评测的视频已随评测Run生成，不能用本工具。请rdk_experiment_resume优先获取links.experiment；旧平台使用links.workbench并在页面内选择本次Run、打开播放器。\n' +
+                  t.description,
+              }
+            : t.name === 'rdk_workshop_catalog'
+              ? {
+                  ...t,
+                  description:
+                    '查询 OriginMan 课程资料。用户要打开 Workshop 时优先调用 rdk_workshop。\n' +
+                    (t.description ?? ''),
+                }
+              : t.name === 'rdk_compute_resources_list'
+                ? {
+                    ...t,
+                    description:
+                      '只读查询当前账号可用的机器人学习训练算力资源（本地/远程/共享 GPU 与 Worker 状态、显卡、引擎与队列）。用户说「看下我的算力资源」「算力资源都有哪些」时优先调用。\n' +
+                      (t.description ?? ''),
+                  }
+                : courseToolHint(t.name)
+                  ? {
+                      ...t,
+                      description: courseToolHint(t.name) + (t.description ?? ''),
+                    }
+                  : t,
+        )
+        .map(forUi);
+      const visibleExtension = EXPERIENCE_TOOLS.filter((t) =>
+        isToolExposed(t.name, enabledToolsets),
+      ).map((t) =>
+        uiEnabled && UI_TOOLS.has(t.name)
+          ? {
+              ...t,
+              _meta: {
+                ...t._meta,
+                ui: {
+                  ...t._meta?.ui,
+                  resourceUri: UI_URI,
+                  visibility: t.annotations?.readOnlyHint === true ? ['model', 'app'] : ['model'],
+                },
+              },
+            }
+          : t,
+      );
       return result.nextCursor === undefined
         ? {
             ...result,
-            tools: [
-              ...result.tools
-                .map((t) =>
-                  t.name === 'rdk_replay_video'
-                    ? {
-                        ...t,
-                        description:
-                          '仅用于真机遥测视频渲染；OriginMan短训评测的视频已随评测Run生成，不能用本工具。请rdk_experiment_resume优先获取links.experiment；旧平台使用links.workbench并在页面内选择本次Run、打开播放器。\n' +
-                          t.description,
-                      }
-                    : t.name === 'rdk_workshop_catalog'
-                      ? {
-                          ...t,
-                          description:
-                            '查询 OriginMan 课程资料。用户要打开 Workshop 时优先调用 rdk_workshop。\n' +
-                            (t.description ?? ''),
-                        }
-                      : t.name === 'rdk_compute_resources_list'
-                        ? {
-                            ...t,
-                            description:
-                              '只读查询当前账号可用的机器人学习训练算力资源（本地/远程/共享 GPU 与 Worker 状态、显卡、引擎与队列）。用户说「看下我的算力资源」「算力资源都有哪些」时优先调用。\n' +
-                              (t.description ?? ''),
-                          }
-                        : courseToolHint(t.name)
-                          ? {
-                              ...t,
-                              description: courseToolHint(t.name) + (t.description ?? ''),
-                            }
-                          : t,
-                )
-                .map(forUi),
-              ...EXPERIENCE_TOOLS.map((t) =>
-                uiEnabled && UI_TOOLS.has(t.name)
-                  ? {
-                      ...t,
-                      _meta: {
-                        ...t._meta,
-                        ui: {
-                          ...t._meta?.ui,
-                          resourceUri: UI_URI,
-                          visibility:
-                            t.annotations?.readOnlyHint === true ? ['model', 'app'] : ['model'],
-                        },
-                      },
-                    }
-                  : t,
-              ),
-            ],
+            tools: [...visibleUpstream, ...visibleExtension],
           }
-        : { ...result, tools: result.tools.map(forUi) };
+        : { ...result, tools: visibleUpstream };
     }
     const input = params.arguments ?? {};
     if (method === 'tools/call') {
@@ -1902,6 +2020,11 @@ export function experienceProxy(
             motionAuthorized: false,
             diagnostics: {
               host,
+              toolsets: {
+                active: [...enabledToolsets],
+                availableOptional: ['arm', 'board-extra', 'advanced', 'legacy'],
+                configureEnv: 'RDK_MCP_TOOLSETS',
+              },
               layers: {
                 mcp: 'responding',
                 runtime: runtime.loadedSourcesMatch ? 'verified' : 'blocked',

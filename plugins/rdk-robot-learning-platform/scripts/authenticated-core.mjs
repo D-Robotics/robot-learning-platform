@@ -864,16 +864,20 @@ export async function connectAuthenticatedCore({
         nextAction,
         stopWorkflow: true,
       });
+      const supportedContracts = new Set([
+        'custom-policy-originman-dance-v2',
+        'custom-policy-originman-reference-v2',
+      ]);
       if (
         run.status !== 'completed' ||
         run.mock === true ||
-        run.contractId !== 'custom-policy-originman-dance-v2' ||
+        !supportedContracts.has(run.contractId) ||
         run.artifact?.format !== 'onnx' ||
         !/^[a-f0-9]{64}$/.test(run.artifact?.sha256 ?? '')
       )
         return blocked(
           'run-not-ready',
-          '请核对原 Run 是否已完成并生成 OriginMan 舞蹈 v2 的原始 ONNX。',
+          '请核对原 Run 是否已完成并生成 OriginMan 舞蹈或跟跳 v2 的原始 ONNX。',
         );
 
       const { devices } = await read('/board-station/devices');

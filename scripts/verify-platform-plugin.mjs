@@ -485,8 +485,22 @@ async function main(distribution) {
       },
       foreignCwd,
     );
-    const extendedTools = await probeMcp(
+    const curatedTools = await probeMcp(
       { command: server.command, args: server.args, env: environment },
+      foreignCwd,
+      { name: portable.manifest.name, version: portable.manifest.version },
+    );
+    assert.equal(
+      curatedTools.length,
+      59,
+      `Default curated MCP surface must expose 59 tools (got ${curatedTools.length})`,
+    );
+    const extendedTools = await probeMcp(
+      {
+        command: server.command,
+        args: server.args,
+        env: { ...environment, RDK_MCP_TOOLSETS: 'all,studio,unavailable' },
+      },
       foreignCwd,
       { name: portable.manifest.name, version: portable.manifest.version },
     );

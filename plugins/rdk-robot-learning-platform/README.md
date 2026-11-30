@@ -1,8 +1,10 @@
-# RDK Robot Learning 插件（Qoder / Studio） 0.7.22
+# RDK Robot Learning 插件（Qoder / Studio） 0.7.23
 
 **安装先运行对应的 setup。** 根目录的 `.mcp.json` 在安装前是待配置入口，安装后导入该文件。通用 MCP/DSH 宿主可复制它的命令、参数和平台地址。`mcp/source-checkout.example.json` 是平台源码开发者使用的示例。旧版 0.6.33 的传输诊断有限，遇到 `fetch failed` 请升级并调用 `rdk_platform_status` 核对平台地址、健康和登录状态。
 
 自建算力请看 [Worker 接入协议](references/runner-contract.md)，包括 `GET /healthz` 和 `POST /train`。
+
+0.7.23 精简默认暴露的 MCP 工具面（106 → 59 个端到端闭环核心工具），保留完整训练、算力登记、迭代、评测、制品晋级、部署预检、板卡 Sim2Real 策略执行/急停与 X5 验收链路，同时清除 47 个失效、宿主不兼容与低频干扰工具：1）永久屏蔽后端未实现的 4 个 `rdk_physical_evaluation_*`、4 个 `rdk_recording*` 与返回空的 `rdk_web_search`，并按宿主自动隐藏桌面 Studio 专属的 3 个 `rdk_studio_compute_*`（在配置了 Studio 本机桥接时自动显现）；2）将 D6A 机械臂（`arm`，4 个）、低频板端运维与真机相机回放（`board-extra`，6 个）、低频台账增删改 CRUD 与重叠查询（`advanced`，18 个）、以及已下线受扰恢复课与纯本地静态话术（`legacy`，11 个）收归可选工具集，默认不暴露，可通过环境变量 `RDK_MCP_TOOLSETS=arm,board-extra,advanced,legacy`（或 `hardware` / `all`）按需启用，既有 `tools/call` 仍保持兼容；3）修复 `rdk_training_submit` 描述中指向已下线 `rdk_originman_train/evaluate` 的死引用；4）将 Studio `permissions.tools` 只读白名单扩充至 56 项（纳入板端只读状态与 RDK 官方文档），不改 Studio 客户端本体即可直通全部只读链路；5）对齐平台 PR #84，X5 CPU 零致动验收（`rdk_originman_dance_cpu_rehearse`）同时放行跟跳 `custom-policy-originman-reference-v2` 策略，并同步更新插件文档版本号。
 
 0.7.22 修复全量 Studio MCP 巡检发现的 5 项报错与误导：1）插件 14 天授权到期后明确报告到期账号与时间，恢复指引按认证模式区分（默认不继承 Studio 账号时只引导「连接学习平台」重新授权，不再误导去 Studio 账户菜单重登），剩余不足 2 天时提前提醒续期；2）修复 `rdk_workbench_open` 长期 404（本地直接构造 8 视图及课堂链接并同步补齐平台 `GET /api/v1/duck/workbench` 兼容路由）；3）修复 `rdk_simulator_open` 传 `runId` 时 404（先核验 Run 归属与机型，MicroDuck 返回工作台仿真链接，OriginMan 给出清晰引导）；4）`rdk_physical_evaluation_logs` / `cancel` / `submit` 及对比查询遇到未启用接口时返回清晰的 501 `PLATFORM_FEATURE_UNAVAILABLE` 与替代工具指引；5）`rdk_docs_toc` 规范化 `rdk_x5` 等下划线/空格别名，未知手册明确报 400 而非误报 502 网络错误。
 

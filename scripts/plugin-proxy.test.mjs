@@ -410,6 +410,47 @@ test('OriginMan CPU preflight uses actual steps from the exact Run and never cho
   );
 });
 
+test('OriginMan CPU rehearsal accepts reference-v2 workshop runs and rejects unsupported contracts', async (t) => {
+  const runId = 'originman-reference-run';
+  const sha256 = 'c'.repeat(64);
+  const connected = { id: 'x5-ref', status: 'connected', boardPlatform: 'rdk-x5' };
+  let upstreamRun = {
+    id: runId,
+    status: 'completed',
+    contractId: 'custom-policy-originman-reference-v2',
+    metrics: { trainingSteps: 8192 },
+    artifact: { format: 'onnx', sha256, deployable: false },
+  };
+  const f = await fixture(t, async (url, options) => {
+    const u = new URL(url);
+    if (u.pathname.endsWith('/runs/' + runId)) return Response.json({ ok: true, run: upstreamRun });
+    if (u.pathname.endsWith('/board-station/devices'))
+      return Response.json({ ok: true, devices: [connected] });
+    assert.equal(options.method, 'POST');
+    assert.equal(u.searchParams.get('deviceId'), connected.id);
+    assert.deepEqual(JSON.parse(options.body), { runId });
+    return Response.json({
+      ok: true,
+      runId,
+      deviceId: connected.id,
+      contractId: 'custom-policy-originman-reference-v2',
+      sha256,
+      staged: true,
+      loaded: true,
+    });
+  });
+
+  const receipt = await f.core.rehearseOriginmanDanceCpu({ runId, deviceId: connected.id });
+  assert.equal(receipt.phase, 'rehearsal');
+  assert.equal(receipt.contractId, 'custom-policy-originman-reference-v2');
+  assert.equal(receipt.sha256, sha256);
+
+  upstreamRun = { ...upstreamRun, contractId: 'microduck-policy-v1' };
+  const rejected = await f.core.rehearseOriginmanDanceCpu({ runId, deviceId: connected.id });
+  assert.equal(rejected.phase, 'preflight');
+  assert.equal(rejected.blocker, 'run-not-ready');
+});
+
 test('explicit Local Bridge connect retains only its verified session for board requests', async (t) => {
   const device = {
     id: 'bridge-target',

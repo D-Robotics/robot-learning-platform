@@ -724,7 +724,7 @@ export function courseLinks(baseUrl) {
 
 export function courseToolHint(name) {
   if (name === 'rdk_training_submit')
-    return 'OriginMan课程优先rdk_originman_train显式选择预算，再rdk_originman_evaluate同源评测；不手拼SAC大小写、环境数、sourceRunId或groupId。\n';
+    return 'OriginMan 舞蹈优先使用 rdk_originman_dance_iterate（按目标自动迭代）或 rdk_originman_dance_train（单轮提交）；不要手拼 OriginMan 内部参数。\n';
   if (name === 'rdk_artifact_promote')
     return '这是制品发布生命周期晋升，不是保存或下载文件。OriginMan保存评测记录使用links.experiment页面的保存按钮；不要因用户说保存、导出或回放而调用晋升。\n';
   if (name === 'rdk_runs_replay')
