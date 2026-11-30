@@ -4,7 +4,7 @@
 
 自建算力请看 [Worker 接入协议](references/runner-contract.md)，包括 `GET /healthz` 和 `POST /train`。
 
-0.7.19 优化免改 Studio 客户端的一次授权 14 天免登闭环：`rdk_auth_login` 返回 `studioNavigation` 支持在 Studio 右侧面板直接完成授权；浏览器确认授权后任意后续查询或写请求自动领取 14 天会话，不再强制手动补查一次登录状态；已登录回执展示剩余免登天数与编号选项。同步在工作台 DSH 与 `duck-lab-mcp` 补齐 `rdk_compute_resource_register`（按 SSO 账号隔离登记私有算力资源）并补全算力列表的状态/显卡/队列字段。
+0.7.19 优化免改 Studio 客户端的一次授权 14 天免登闭环：`rdk_auth_login` 返回 `studioNavigation` 支持在 Studio 右侧面板直接完成授权；浏览器确认授权后任意后续查询或写请求自动领取 14 天会话，不再强制手动补查一次登录状态；已登录回执展示剩余免登天数与编号选项。同步在工作台 DSH 与 `duck-lab-mcp` 补齐 `rdk_compute_resource_register`（按 SSO 账号隔离登记私有算力资源）并补全算力列表的状态/显卡/队列字段。授权到期后明确报告“账号 X 的 14 天授权已于某时到期”，恢复指引按认证模式区分：默认不继承 Studio 账号时只引导“连接学习平台”重新授权，不再误导到 Studio 账户菜单；剩余不足 2 天时已登录回执提示即将到期。
 
 0.7.18 扩展 Studio `permissions.tools` 只读白名单至全部 47 个纯只读平台查询/引导工具（算力、运行、模型、数据集、设备列表、评测、制品、回放与课程引导），并由 `configure.mjs` 作为唯一真源同步至打包器，使未改动客户端的 Studio 常规对话也可直接按需加载这些纯只读查询工具；同时补齐 `rdk_workshop` 文本回执中的 `nextChoices` 透传并精简无 `studio_open_url` 时的链接回退指引。
 

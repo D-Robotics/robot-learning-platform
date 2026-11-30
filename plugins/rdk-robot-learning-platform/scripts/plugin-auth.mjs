@@ -5,7 +5,17 @@ import os from 'node:os';
 import { createHash, randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { PluginRequestError, classifyPluginFailure, loginRequired } from './plugin-errors.mjs';
+import {
+  PluginRequestError,
+  classifyPluginFailure,
+  loginRecoveryAction,
+  loginRequired,
+  studioLoginInherited,
+} from './plugin-errors.mjs';
+/** Below this remaining lifetime, successful status replies carry a renewal reminder. */
+export const RENEW_WINDOW_MS = 2 * 24 * 60 * 60 * 1000;
+const formatExpiry = (ms) =>
+  new Date(ms).toLocaleString('zh-CN', { hour12: false, dateStyle: 'short', timeStyle: 'short' });
 export function normalizePluginRoot(value, platform = process.platform) {
   return platform === 'win32'
     ? value.replace(/^([a-z]):\\/, (_, drive) => drive.toUpperCase() + ':\\')
@@ -81,7 +91,9 @@ export function createPluginAuth({
     );
   const audience = base.href.replace(/\/$/, ''),
     origin = base.origin,
-    native = env.RDK_STUDIO_LOGIN_BOUND === '1' && env.RDK_STUDIO_INHERIT_LOGIN !== '0';
+    native = studioLoginInherited(env),
+    recovery = loginRecoveryAction(env);
+  const relogin = (code, message) => loginRequired(code, message, { nextAction: recovery });
   const authorizePath = base.pathname.replace(/\/$/, '') + '/api/sso/plugin/authorize';
   const mode = native ? 'studio-session' : 'browser-login';
   const cacheScope = process.platform === 'win32' ? JSON.stringify([audience, root]) : audience;
@@ -95,6 +107,7 @@ export function createPluginAuth({
     loginPromise = null,
     startPromise = null,
     pollPromise = null,
+    expiredSession = null,
     revision = 0;
   const assertRevision = (expected) => {
     if (expected !== revision || disconnected)
@@ -156,8 +169,24 @@ export function createPluginAuth({
       process.platform === 'win32'
         ? { ...value, cookie: value.credentials?.RDK_SIM2REAL_MCP_COOKIE }
         : value;
-    return safe(session) ? session : null;
+    if (safe(session)) {
+      expiredSession = null;
+      return session;
+    }
+    // Remember a lapsed grant so the learner hears "expired" instead of a generic login prompt.
+    if (
+      typeof session?.accountId === 'string' &&
+      session.accountId &&
+      Number.isFinite(session.expiresAt) &&
+      session.expiresAt <= now()
+    )
+      expiredSession = { accountId: session.accountId, expiresAt: session.expiresAt };
+    return null;
   }
+  const expiredMessage = () =>
+    expiredSession
+      ? `插件对账号 ${expiredSession.accountId} 的 14 天授权已于 ${formatExpiry(expiredSession.expiresAt)} 到期，需要重新授权一次。`
+      : null;
   async function writePrivate(file, value, expectedRevision) {
     assertRevision(expectedRevision);
     fs.mkdirSync(cacheDirectory, { recursive: true, mode: 0o700 });
@@ -266,9 +295,7 @@ export function createPluginAuth({
           { httpStatus: 404, nextAction: '网页仍可登录。插件需连接已启用授权的学习平台。' },
         );
       if ([401, 410].includes(response.status))
-        throw loginRequired(
-          response.status === 410 ? 'LOGIN_CONFIRMATION_EXPIRED' : 'LOGIN_REQUIRED',
-        );
+        throw relogin(response.status === 410 ? 'LOGIN_CONFIRMATION_EXPIRED' : 'LOGIN_REQUIRED');
       if (response.status === 403)
         throw new PluginRequestError('AUTH_PERMISSION_DENIED', '当前账号未获准完成这次认证操作。', {
           httpStatus: 403,
@@ -329,6 +356,13 @@ export function createPluginAuth({
       mode,
       needsLogin: true,
       ...(pending?.rejectedAccount ? { accountSelectionRequired: true } : {}),
+      ...(!native && !pending && expiredSession
+        ? {
+            sessionExpired: true,
+            expiredAccountId: expiredSession.accountId,
+            expiredAt: expiredSession.expiresAt,
+          }
+        : {}),
       ...(pending && !pending.rejectedAccount
         ? {
             verificationUrl: pending.verificationUrl,
@@ -337,14 +371,16 @@ export function createPluginAuth({
           }
         : {}),
       nextAction: native
-        ? '请在Studio账户菜单登录后重新发起任务。'
+        ? recovery
         : pending?.rejectedAccount
           ? '刚才确认的是原账号。先在浏览器切到目标账号，再说“切换学习平台账号”。'
           : pending?.previousAccountId
             ? '在浏览器用目标账号完成授权。如果页面仍显示原账号，请先在浏览器切换账号。'
             : pending
               ? '在浏览器确认当前连接码，再调用rdk_auth_status；不需要重新申请验证码。'
-              : '调用rdk_auth_login开始浏览器授权；不要在聊天中发送密码或Cookie。',
+              : expiredSession
+                ? `${expiredMessage()}${recovery}`
+                : '调用rdk_auth_login开始浏览器授权；不要在聊天中发送密码或Cookie。',
     };
   }
   function unlink(file) {
@@ -357,6 +393,7 @@ export function createPluginAuth({
   async function clear() {
     revision++;
     pending = null;
+    expiredSession = null;
     startPromise = null;
     pollPromise = null;
     if (!native) {
@@ -416,13 +453,12 @@ export function createPluginAuth({
   }
   async function cookie({ accountId } = {}) {
     const expectedRevision = revision;
-    if (disconnected)
-      throw loginRequired('LOGIN_REQUIRED', '插件已退出，请调用rdk_auth_login重新连接。');
+    if (disconnected) throw relogin('LOGIN_REQUIRED', '插件已退出，请调用rdk_auth_login重新连接。');
     if (native) {
       const id = env.RDK_STUDIO_LOGIN_ACCOUNT,
         sid = env.RDK_STUDIO_LOGIN_SESSION;
       if (!id || !sid || env.RDK_STUDIO_LOGIN_ORIGIN !== origin)
-        throw loginRequired(
+        throw relogin(
           'STUDIO_LOGIN_REQUIRED',
           '请在当前Studio账号菜单登录后重新发起任务；不会改用其他账号。',
         );
@@ -477,7 +513,10 @@ export function createPluginAuth({
       await clearIfCurrent(saved.cookie);
       if (await read()) throw accountChanged();
     }
-    throw loginRequired('LOGIN_REQUIRED', '请先说“连接学习平台”，并在浏览器确认授权。');
+    throw relogin(
+      'LOGIN_REQUIRED',
+      expiredMessage() ?? '请先说“连接学习平台”，并在浏览器确认授权。',
+    );
   }
   function unavailable(error) {
     const e = classifyPluginFailure(error);
@@ -520,7 +559,19 @@ export function createPluginAuth({
       if (native) return { authenticated: true, mode, accountId: env.RDK_STUDIO_LOGIN_ACCOUNT };
       const saved = await read();
       if (saved?.cookie !== validated) throw accountChanged();
-      return { authenticated: true, mode, accountId: saved.accountId, expiresAt: saved.expiresAt };
+      const remaining = saved.expiresAt - now();
+      return {
+        authenticated: true,
+        mode,
+        accountId: saved.accountId,
+        expiresAt: saved.expiresAt,
+        ...(remaining < RENEW_WINDOW_MS
+          ? {
+              renewSoon: true,
+              nextAction: `插件授权将于 ${formatExpiry(saved.expiresAt)} 到期；到期后说“连接学习平台”重新确认一次即可，Studio 账户菜单登录不能续期。`,
+            }
+          : {}),
+      };
     } catch (error) {
       return unavailable(error);
     }
@@ -528,6 +579,7 @@ export function createPluginAuth({
   return {
     audience,
     mode,
+    recovery,
     cookie,
     status,
     async call(name, args = {}) {

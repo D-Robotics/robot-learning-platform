@@ -45,11 +45,25 @@ export function classifyPluginFailure(error) {
     nextAction: '检查插件配置或诊断信息；不会自动重试写操作。',
   });
 }
-export function loginRequired(code = 'LOGIN_REQUIRED', message = '登录已失效，请重新登录。') {
+/** Studio account inheritance is opt-in; the default installer sets RDK_STUDIO_INHERIT_LOGIN=0. */
+export function studioLoginInherited(env = process.env) {
+  return env.RDK_STUDIO_LOGIN_BOUND === '1' && env.RDK_STUDIO_INHERIT_LOGIN !== '0';
+}
+/** Recovery must match the active auth mode: Studio re-login never restores a browser-login grant. */
+export function loginRecoveryAction(env = process.env) {
+  return studioLoginInherited(env)
+    ? '当前插件继承 Studio 账号：请在 Studio 账户菜单重新登录后重试。'
+    : '插件使用独立的 14 天授权，不继承 Studio 账号：说“连接学习平台”或调用 rdk_auth_login，在浏览器确认连接码即可；在 Studio 账户菜单重新登录不能恢复插件授权。';
+}
+export function loginRequired(
+  code = 'LOGIN_REQUIRED',
+  message = '学习平台授权已失效，请重新授权。',
+  { nextAction } = {},
+) {
   return new PluginRequestError(code, message, {
     httpStatus: 401,
     needsLogin: true,
-    nextAction: 'Studio中请在账户菜单重新登录；其他宿主调用rdk_auth_login。',
+    nextAction: nextAction ?? loginRecoveryAction(),
   });
 }
 export function publicFailure(error) {
@@ -104,7 +118,7 @@ export function toolFailureDetails(
   let action = Object.hasOwn(specificRecovery, code) ? specificRecovery[code] : undefined;
   if (needsLogin || httpStatus === 401 || /LOGIN_REQUIRED|AUTH_REQUIRED|AUTH_EXPIRED/.test(code)) {
     category = 'authentication';
-    action = '调用 rdk_auth_login 并在浏览器完成授权。Studio 使用账号继承时，请先在账户菜单登录。';
+    action = loginRecoveryAction();
   } else if (httpStatus === 403 || code === 'PERMISSION_DENIED') {
     category = 'permission';
     action = '核对当前账号对目标记录的访问权限，或请资源所有者确认授权。';
