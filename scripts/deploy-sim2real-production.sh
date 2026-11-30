@@ -6,8 +6,8 @@
 # 不可跳过的机器步骤：构建 → 组包 → 上传
 # → 服务端解压（安装 Linux 原生依赖，继承引擎环境并覆盖本次干净引擎源码）→
 # **按 systemd ExecStart 逐一校验新 release 的入口文件** → 切软链 → 重启服务
-# → 健康检查，失败自动回滚。已安装的真实 CPU worker 与课堂 starter worker
-# 自动纳入同一预检、重启、健康检查与回滚事务。
+# → 健康检查，失败自动回滚。已安装的真实 CPU worker、课堂 starter worker
+# 与 OriginMan 参考轨迹 worker 自动纳入同一预检、重启、健康检查与回滚事务。
 #
 # 用法：
 #   scripts/deploy-sim2real-production.sh                # 完整部署
@@ -20,12 +20,13 @@ set -euo pipefail
 
 HOST="${DEPLOY_HOST:-root@47.110.142.255}"
 BASE=/opt/sim2real-web
-NODE_BIN="${DEPLOY_NODE_BIN:-/opt/node-v22.16.0-linux-x64/bin/node}"
+NODE_BIN="${DEPLOY_NODE_BIN:-/opt/node-v24.19.0-linux-x64/bin/node}"
 NPM_CLI="${DEPLOY_NPM_CLI:-}"
 WEB_UNIT=sim2real-web.service
 WORKER_UNIT=sim2real-mock-worker.service
 CPU_WORKER_UNIT=sim2real-cpu-worker.service
 STARTER_WORKER_UNIT=sim2real-starter-worker.service
+REFERENCE_WORKER_UNIT=sim2real-originman-reference-worker.service
 EXTERNAL_CPU_WORKER="${DEPLOY_EXTERNAL_CPU_WORKER:-0}"
 case "$EXTERNAL_CPU_WORKER" in 0|1) ;; *) echo "Invalid DEPLOY_EXTERNAL_CPU_WORKER" >&2; exit 1 ;; esac
 remote_bash() {
@@ -222,7 +223,7 @@ rm -f "/tmp/$TARBALL"
 REMOTE
 
 select_deploy_units() {
-  local cpu_state starter_state units
+  local cpu_state starter_state reference_state units
   if ! cpu_state=$(ssh -o BatchMode=yes "$HOST" systemctl show "$CPU_WORKER_UNIT" --property=LoadState --value); then
     echo "FATAL: optional CPU worker installation could not be checked" >&2
     return 1
@@ -249,9 +250,20 @@ select_deploy_units() {
     return 1
   fi
   case "$starter_state" in
-    loaded) printf '%s %s\n' "$units" "$STARTER_WORKER_UNIT" ;;
-    not-found) printf '%s\n' "$units" ;;
+    loaded) units="$units $STARTER_WORKER_UNIT" ;;
+    not-found) ;;
     *) echo "FATAL: optional starter worker unit has an invalid load state" >&2; return 1 ;;
+  esac
+  # The OriginMan reference worker also runs local-training-worker.mjs and
+  # originman-reference-ppo from current; keep it in the same release transaction.
+  if ! reference_state=$(ssh -o BatchMode=yes "$HOST" systemctl show "$REFERENCE_WORKER_UNIT" --property=LoadState --value); then
+    echo "FATAL: optional OriginMan reference worker installation could not be checked" >&2
+    return 1
+  fi
+  case "$reference_state" in
+    loaded) printf '%s %s\n' "$units" "$REFERENCE_WORKER_UNIT" ;;
+    not-found) printf '%s\n' "$units" ;;
+    *) echo "FATAL: optional OriginMan reference worker unit has an invalid load state" >&2; return 1 ;;
   esac
 }
 read_cpu_activation_state() {
@@ -299,7 +311,9 @@ if [[ -f "$current_index" || -f "$candidate_public/index.html" ]]; then
   fi
 fi
 for unit in "${UNITS[@]}"; do
-  exec_start=$(systemctl cat "$unit" | sed -n 's/^ExecStart=//p' | head -1)
+  # Use the last non-empty ExecStart= line so drop-in overrides (ExecStart=\nExecStart=...)
+  # are inspected rather than the shadowed base-unit command.
+  exec_start=$(systemctl cat "$unit" | sed -n 's/^ExecStart=//p' | awk 'NF { line = $0 } END { print line }')
   # ExecStart 形如 "/opt/node.../node /opt/sim2real-web/current/<script> [args]"。
   # 在所有 token 中找经 current 软链的脚本路径（第一个 token 是 node 二进制，
   # 不能只取首 token，否则预检空转）。
@@ -400,6 +414,7 @@ probe_engine_worker() {
 }
 probe_cpu_worker() { probe_engine_worker 19091 "CPU worker"; }
 probe_starter_worker() { probe_engine_worker 19092 "starter worker"; }
+probe_reference_worker() { probe_engine_worker 19188 "OriginMan reference worker"; }
 for endpoint in healthz readyz metrics; do
   code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "http://127.0.0.1:18102/$endpoint")
   [ "$code" = "200" ] || { echo "$endpoint=$code" >&2; exit 1; }
@@ -416,6 +431,7 @@ for unit in "${UNITS[@]}"; do
   case "$unit" in
     sim2real-cpu-worker.service|external-cpu-worker) probe_cpu_worker ;;
     sim2real-starter-worker.service) probe_starter_worker ;;
+    sim2real-originman-reference-worker.service) probe_reference_worker ;;
   esac
 done
 echo "healthz=200 readyz=200 metrics=200 worker-healthz=$worker_health worker-rejected=$worker"
