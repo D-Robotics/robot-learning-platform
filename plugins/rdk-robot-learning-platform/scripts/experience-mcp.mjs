@@ -743,38 +743,19 @@ export const EXPERIENCE_TOOLS = [
 ];
 
 export const MCP_TOOLSETS = Object.freeze({
-  hardware: Object.freeze([
-    'rdk_device_discover',
-    'rdk_device_register',
-    'rdk_device_remove',
-    'rdk_device_connect',
-    'rdk_device_disconnect',
-    'rdk_board_health',
-    'rdk_board_onboarding_preflight',
-    'rdk_board_station_status',
-    'rdk_board_station_command',
-    'rdk_board_policy_status',
-    'rdk_board_policy_files',
-    'rdk_board_sessions',
-    'rdk_board_policy_stage',
-    'rdk_board_policy_load',
-    'rdk_board_policy_start',
-    'rdk_board_policy_reset',
-    'rdk_board_stop',
+  arm: Object.freeze([
     'rdk_board_arm_status',
     'rdk_board_arm_move',
     'rdk_board_arm_gripper',
     'rdk_board_arm_stop',
-    'rdk_originman_dance_cpu_rehearse',
-    'rdk_replay_video',
   ]),
-  deploy: Object.freeze([
-    'rdk_artifact_promote',
-    'rdk_deployment_preflight',
-    'rdk_deployment_status',
-    'rdk_deployment_history',
-    'rdk_deployment_version_switch',
-    'rdk_deployment_cancel',
+  'board-extra': Object.freeze([
+    'rdk_device_register',
+    'rdk_device_remove',
+    'rdk_board_onboarding_preflight',
+    'rdk_board_station_command',
+    'rdk_board_sessions',
+    'rdk_replay_video',
   ]),
   advanced: Object.freeze([
     'rdk_project_create',
@@ -835,9 +816,9 @@ const TOOL_TO_TOOLSET = new Map(
 );
 
 const TOOLSET_ALIASES = Object.freeze({
-  board: 'hardware',
-  devices: 'hardware',
-  deployment: 'deploy',
+  hardware: ['arm', 'board-extra'],
+  board: ['board-extra'],
+  devices: ['board-extra'],
 });
 
 export function resolveToolsets(env = process.env) {
@@ -849,17 +830,20 @@ export function resolveToolsets(env = process.env) {
   if (!raw) return enabled;
   for (const token of raw.split(',')) {
     const normalized = token.trim().toLowerCase();
-    if (!normalized || normalized === 'core' || normalized === 'default') continue;
+    if (!normalized || normalized === 'core' || normalized === 'default' || normalized === 'deploy')
+      continue;
     if (normalized === 'all') {
-      enabled.add('hardware');
-      enabled.add('deploy');
+      enabled.add('arm');
+      enabled.add('board-extra');
       enabled.add('advanced');
       enabled.add('legacy');
       if (hasStudioRelay) enabled.add('studio');
       continue;
     }
-    const mapped = TOOLSET_ALIASES[normalized] ?? normalized;
-    if (Object.hasOwn(MCP_TOOLSETS, mapped)) enabled.add(mapped);
+    const expanded = TOOLSET_ALIASES[normalized] ?? [normalized];
+    for (const mapped of expanded) {
+      if (Object.hasOwn(MCP_TOOLSETS, mapped)) enabled.add(mapped);
+    }
   }
   return enabled;
 }
@@ -1612,9 +1596,7 @@ export function experienceProxy(
           '\n提交 OriginMan 舞蹈或收到一键仿真验收请求后，沿原 runId 调用 rdk_originman_dance_acceptance。每次待运行回执继续传 nextArguments，终态自动同源评测；验收出判定后按 studioNavigation 打开 Studio 右侧。比较两条记录用 rdk_originman_dance_compare。' +
           WORKSPACE_EVIDENCE_INSTRUCTIONS +
           '\n用户说「看下我的算力资源」「算力资源都有哪些」或询问训练 GPU / Worker 时，优先调用 rdk_compute_resources_list 或 rdk_workspace_inspect({scope:"compute"})，不要误判为未连接板卡的设备诊断。' +
-          (enabledToolsets.has('hardware')
-            ? '\nOriginMan 原 Run 的 X5 CPU 零致动验收使用 rdk_originman_dance_cpu_rehearse。Studio 中先看本轮工具目录；工具未出现时，调用 load_tools({"query":"rdk_originman_dance_cpu_rehearse"})，从返回结果或下一步可用工具中取得真实的完整名称。使用目录中的完整名称调用，只有唯一匹配时才继续；有多个连接则请用户选择，无匹配则说明本轮未加载该工具并停住。不要把短名放进 load_tools.names，也不要猜测连接前缀。传完整 runId，未明确指定设备时省略 deviceId。只用回执 run.trainingSteps 报告步数，收到 stopWorkflow=true 就展示 studentReply 并停住。'
-            : '') +
+          '\nOriginMan 原 Run 的 X5 CPU 零致动验收使用 rdk_originman_dance_cpu_rehearse。Studio 中先看本轮工具目录；工具未出现时，调用 load_tools({"query":"rdk_originman_dance_cpu_rehearse"})，从返回结果或下一步可用工具中取得真实的完整名称。使用目录中的完整名称调用，只有唯一匹配时才继续；有多个连接则请用户选择，无匹配则说明本轮未加载该工具并停住。不要把短名放进 load_tools.names，也不要猜测连接前缀。传完整 runId，未明确指定设备时省略 deviceId。只用回执 run.trainingSteps 报告步数，收到 stopWorkflow=true 就展示 studentReply 并停住。' +
           '\n用户要上传、下载或管理托管数据集时，调用 rdk_learning_guide({intent:"start",task:"datasets"})，展示证据与记录入口。上传走「上传数据集」，下载走数据集详情中的「下载托管文件」。' +
           '\n' +
           STUDIO_WORKSHOP_NAVIGATION +
@@ -1628,7 +1610,7 @@ export function experienceProxy(
           (enabledToolsets.has('legacy')
             ? '\n简短咨询预算用途、计数单位或流程/效果/回放完成标准：优先rdk_originman_course_brief，逐字展示studentReply两句即结束，不加载整份指南和历史证据。实际成绩另读原评测；明确问依据才按需读引用。不编造计数倍率。'
             : '') +
-          '\n默认仅暴露精简核心工具集（减少选工具干扰）；如需真机板卡/机械臂或部署计划等扩展工具，在 MCP 环境变量设置 RDK_MCP_TOOLSETS=hardware,deploy（支持 hardware / deploy / advanced / legacy / all）。' +
+          '\n默认暴露完整闭环核心工具集（训练、迭代、评测、制品晋级、部署预检、板卡 Sim2Real 与 X5 验收）；如需 D6A 机械臂、板端冷门运维、低频台账 CRUD 或旧课程工具，在 MCP 环境变量设置 RDK_MCP_TOOLSETS=arm,board-extra,advanced,legacy（或 all）。' +
           '\n交互约定：默认简短中文，按“当前进度→本次结果→下一步”回答。认证、版本、契约和资源校验在后台完成，正常时不逐项播报。只在阶段变化、阻断或需要用户选择时更新；不重复播报running，不展示内部推理。UUID、工具名、摘要和错误码仅在用户查看诊断时展开。正常结果优先给曲线、对比图和回放入口；宿主能打开工作台则在工作台展示，否则给可点击链接。没有实际渲染能力不伪装交互卡片，没有播放器观测不称已播放。' +
           '\n高级独立训练才使用预算选择与原子训练工具：按用户已选预算执行，不重复问。使用rdk_workshop打开舞蹈工作台，在页面选择预算；只咨询或先不要开始时不提交。高级手动提交仍核对当前账号、完整manifest、同源父Run与权重，失败不改标识重交。' +
           '\n等待：沿用同一Run及nextPollArguments，正常等待窗口结束继续读；不启动shell sleep。失败或stopWorkflow=true停止所有自动提交，不换标识、资源或参数重交；仍可只读查询原Run、日志及恢复已有引用。SUBMISSION_REFERENCE_SAVE_FAILED表示任务已经提交，保留回执并恢复，绝不能说尚未提交。' +
@@ -2041,7 +2023,7 @@ export function experienceProxy(
               host,
               toolsets: {
                 active: [...enabledToolsets],
-                availableOptional: ['hardware', 'deploy', 'advanced', 'legacy'],
+                availableOptional: ['arm', 'board-extra', 'advanced', 'legacy'],
                 configureEnv: 'RDK_MCP_TOOLSETS',
               },
               layers: {
