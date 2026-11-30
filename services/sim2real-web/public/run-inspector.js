@@ -30,7 +30,11 @@
     return run.id ? `${label} · ${String(run.id).slice(0, 8)}` : label;
   }
   function dimensionLabel(dimension) {
-    return `${dimension.name} · ${dimension.unit || '单位未声明'}`;
+    const raw = String(dimension.name || '');
+    const readable = raw
+      .replace(/^observation\[(\d+)\]$/, '观测通道 #$1')
+      .replace(/^action\[(\d+)\]$/, '动作通道 #$1');
+    return dimension.unit ? `${readable} · ${dimension.unit}` : readable;
   }
 
   class RunInspector extends HTMLElement {
@@ -81,7 +85,7 @@
         );
       });
       this.toolbar.append(this.loadButton);
-      this.clock = node('div', 'run-inspector-toolbar');
+      this.clock = node('div', 'run-inspector-clock');
       this.playButton = button('播放', () => (this.playing ? this.pause() : this.play()));
       const back = button('上一采样点', () => this.step(-1));
       const forward = button('下一采样点', () => this.step(1));

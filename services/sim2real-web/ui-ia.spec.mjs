@@ -843,8 +843,8 @@ const originmanReferenceHeader = originmanReferencePage.match(
 assert.ok(originmanReferenceHeader, 'reference tracking must provide a return link');
 assert.deepEqual(
   Array.from(originmanReferenceHeader[1].matchAll(/<a href="([^"]+)">/g), ([, href]) => href),
-  ['./workshop.html'],
-  'reference tracking must return through the OriginMan Workshop',
+  ['./?robot=originman#simulate'],
+  'reference tracking must return directly to the merged OriginMan Dance Studio inside the main workbench',
 );
 assert.match(workshopPage, /OriginMan 舞蹈 Workshop/);
 for (const id of ['dance-reference-video', 'dance-budget-quick', 'dance-budget-formal'])

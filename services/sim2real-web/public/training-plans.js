@@ -224,6 +224,7 @@ window.TrainingPlans = (() => {
     const newButton = byId('training-plan-new');
     let current = null;
     let busy = false;
+    let unauthorized = false;
     let listing = null;
     let dirty = false;
     let editingCopy = false;
@@ -234,13 +235,14 @@ window.TrainingPlans = (() => {
     danceEditor.syncProduct(readContext().productId);
 
     function syncButtons() {
-      loadButton.disabled = busy || !select.value;
-      saveButton.disabled = busy;
-      copyButton.disabled = busy || !current;
+      loadButton.disabled = busy || unauthorized || !select.value;
+      saveButton.disabled = busy || unauthorized;
+      saveButton.title = unauthorized ? '请先登录工作区后再保存训练方案' : '';
+      copyButton.disabled = busy || unauthorized || !current;
       newButton.hidden = !current;
-      newButton.disabled = busy;
-      select.disabled = busy;
-      byId('training-plan-confirm').disabled = busy;
+      newButton.disabled = busy || unauthorized;
+      select.disabled = busy || unauthorized;
+      byId('training-plan-confirm').disabled = busy || unauthorized;
       saveButton.textContent = current ? '保存修改' : '保存为新方案';
     }
 
@@ -255,17 +257,29 @@ window.TrainingPlans = (() => {
       history.replaceState(history.state, '', url);
     }
     function errorMessage(error) {
-      return error?.status === 401 ? '请登录后管理训练方案。' : error?.message || '训练方案暂时不可用。';
+      if (error?.status === 401) {
+        unauthorized = true;
+        syncButtons();
+        return '请登录后管理训练方案。';
+      }
+      return error?.message || '训练方案暂时不可用。';
     }
 
     async function list() {
       if (listing) return listing;
       listing = request(base).then(({ plans }) => {
+        unauthorized = false;
         const selected = select.value;
         select.replaceChildren(new Option(plans.length ? '选择已保存方案' : '暂无已保存方案', ''));
         for (const plan of plans) select.add(new Option(plan.name, plan.id));
         select.value = [...select.options].some((option) => option.value === selected) ? selected : '';
         syncButtons();
+      }).catch((error) => {
+        if (error?.status === 401) {
+          unauthorized = true;
+          syncButtons();
+        }
+        throw error;
       }).finally(() => { listing = null; });
       return listing;
     }

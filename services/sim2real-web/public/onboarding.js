@@ -85,6 +85,10 @@
   });
 
   guide.addEventListener('click', (event) => {
+    if (event.target === guide) {
+      guide.close();
+      return;
+    }
     const link = event.target.closest('a[href]');
     if (!link || event.defaultPrevented || event.button !== 0 ||
         event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -93,6 +97,14 @@
     // An identical hash does not dispatch hashchange, so move focus here.
     if (link.hash === window.location.hash) {
       document.getElementById('main-content')?.focus({ preventScroll: true });
+    }
+  });
+
+  document.addEventListener('pointerdown', (event) => {
+    if (!manual || manual.hidden) return;
+    const target = event.target;
+    if (target instanceof Node && !manual.contains(target) && !document.getElementById('usage-manual-open')?.contains(target)) {
+      hideManual({ restoreFocus: false });
     }
   });
 

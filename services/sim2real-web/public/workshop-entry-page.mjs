@@ -16,6 +16,23 @@ export function showWorkshopEntry(document, url) {
   video.addEventListener('error', updateVideoStatus);
   video.addEventListener('loadedmetadata', updateVideoStatus);
   updateVideoStatus();
+
+  const titleNode = document.getElementById('dance-reference-title');
+  const captionNode = document.getElementById('dance-reference-caption');
+  const chips = [...document.querySelectorAll('[data-workshop-motion]')];
+  for (const chip of chips) {
+    chip.addEventListener('click', () => {
+      const motion = chip.dataset.workshopMotion;
+      if (!motion) return;
+      for (const item of chips) item.classList.toggle('is-active', item === chip);
+      if (titleNode) titleNode.textContent = `${chip.dataset.workshopTitle || chip.textContent} · OriginMan 仿真回放`;
+      if (captionNode && chip.dataset.workshopMeta) captionNode.textContent = chip.dataset.workshopMeta;
+      video.src = `./originman-dance-references/${encodeURIComponent(motion)}/replay.mp4`;
+      error.hidden = true;
+      const playResult = video.play?.();
+      if (playResult && typeof playResult.catch === 'function') playResult.catch(() => {});
+    });
+  }
 }
 
 export function workshopRedirect(url) {
@@ -26,13 +43,14 @@ export function workshopRedirect(url) {
     record.searchParams.set('context', context);
     return record.href;
   }
-  if (target.searchParams.has('context') || target.searchParams.has('setup') || target.searchParams.get('course') === 'recovery') {
-    target.searchParams.delete('context');
-    target.searchParams.delete('setup');
-    target.searchParams.set('course', 'dance');
-    return target.href;
+  const studio = new URL('./', target);
+  studio.searchParams.set('robot', 'originman');
+  const computeResourceId = target.searchParams.get('computeResourceId');
+  if (/^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$/.test(computeResourceId ?? '')) {
+    studio.searchParams.set('computeResourceId', computeResourceId);
   }
-  return null;
+  studio.hash = '#simulate';
+  return studio.href;
 }
 
 if (typeof window !== 'undefined') {
