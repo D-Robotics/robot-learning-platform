@@ -114,10 +114,12 @@ import {
   supportedRdkPlatforms,
 } from '../sim2real/sim2real-service.js';
 import {
+  assertSim2RealActiveRunQuota,
   createSim2RealDeploymentWithResult,
   createSim2RealModel,
   createSim2RealRun,
   findSim2RealRunByIdempotency,
+  normalizeRunRequestFingerprint,
   reserveSim2RealRun,
   getSim2RealRun,
   lookupSim2RealRun,
@@ -873,7 +875,7 @@ function runRequestFingerprint(input: {
   datasetIds?: string[];
   requestedVia?: 'workbench' | 'agent';
 }): string {
-  return JSON.stringify({
+  const canonical = JSON.stringify({
     modelId: input.modelId,
     backend: input.backend,
     taskId: input.taskId || null,
@@ -886,6 +888,7 @@ function runRequestFingerprint(input: {
     datasetIds: input.datasetIds || [],
     requestedVia: input.requestedVia || null,
   });
+  return normalizeRunRequestFingerprint(canonical)!;
 }
 
 function manifestFromBody(body: unknown): unknown {
@@ -1799,7 +1802,9 @@ async function findIdempotentRunReplay(
   if (!idempotencyKey) return undefined;
   const existing = await findSim2RealRunByIdempotency(idempotencyKey, owner);
   if (!existing) return undefined;
-  if (existing.requestFingerprint && existing.requestFingerprint !== requestFingerprint) {
+  const existingFingerprint = normalizeRunRequestFingerprint(existing.requestFingerprint);
+  const incomingFingerprint = normalizeRunRequestFingerprint(requestFingerprint);
+  if (existingFingerprint && incomingFingerprint && existingFingerprint !== incomingFingerprint) {
     return 'fingerprint-conflict';
   }
   return existing.run;
@@ -5664,6 +5669,14 @@ export function createSim2RealRouter(
           'sim2real-run-preflight',
         );
         return;
+      }
+      if (backend === 'local' || backend === 'robogo') {
+        try {
+          await assertSim2RealActiveRunQuota(owner, sim2RealActiveRunLimit());
+        } catch (error) {
+          storageError(request, response, error, 'sim2real-run-quota-preflight');
+          return;
+        }
       }
       let referenceWorker: RegisteredWorker | undefined;
       if (taskId === ORIGINMAN_REFERENCE_TASK) {

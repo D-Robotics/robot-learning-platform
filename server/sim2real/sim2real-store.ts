@@ -765,7 +765,7 @@ async function readLedger(): Promise<Sim2RealLedger> {
       const value: Sim2RealLedger = {
         version: LEDGER_VERSION,
         models: arrayOf<StoredModel>(parsed.models),
-        runs: arrayOf<StoredRun>(parsed.runs),
+        runs: arrayOf<StoredRun>(parsed.runs).map(compactStoredRunFingerprint),
         deployments: arrayOf<StoredDeployment>(parsed.deployments),
         telemetry: arrayOf<StoredTelemetry>(parsed.telemetry),
         projects: arrayOf<StoredProject>(parsed.projects),
@@ -2943,6 +2943,32 @@ function expireStaleActiveRunnerRuns(
   return changed ? { ledger: { ...ledger, runs }, changed } : { ledger, changed: false };
 }
 
+const HASHED_RUN_FINGERPRINT_RE = /^sha256:[0-9a-f]{64}$/;
+
+/**
+ * Normalize a run idempotency fingerprint into a fixed 71-byte SHA-256 digest.
+ * Earlier releases stored raw JSON.stringify(payload) strings on runs, which
+ * embedded multi-megabyte reference trajectories directly in sim2real.json.
+ * Hashing legacy raw strings on load preserves exact replay and conflict checks
+ * across upgrades while bounding ledger growth.
+ */
+export function normalizeRunRequestFingerprint(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  return HASHED_RUN_FINGERPRINT_RE.test(value)
+    ? value
+    : `sha256:${createHash('sha256').update(value).digest('hex')}`;
+}
+
+function compactStoredRunFingerprint(record: StoredRun): StoredRun {
+  if (!record._requestFingerprint || HASHED_RUN_FINGERPRINT_RE.test(record._requestFingerprint)) {
+    return record;
+  }
+  return {
+    ...record,
+    _requestFingerprint: normalizeRunRequestFingerprint(record._requestFingerprint),
+  };
+}
+
 export async function findSim2RealRunByIdempotency(
   idempotencyKey: string,
   owner?: string,
@@ -2953,12 +2979,43 @@ export async function findSim2RealRunByIdempotency(
   const found = ledger.runs.find(
     (item) => item._idempotencyKey === key && ownerMatches(item, owner),
   );
+  const requestFingerprint = normalizeRunRequestFingerprint(found?._requestFingerprint);
   return found
     ? {
         run: copy(withoutRunPrivate(found)),
-        ...(found._requestFingerprint ? { requestFingerprint: found._requestFingerprint } : {}),
+        ...(requestFingerprint ? { requestFingerprint } : {}),
       }
     : null;
+}
+
+/**
+ * Fail fast when an owner has already reached their concurrent local/RoboGo
+ * active-run quota, before invoking external worker health/screening endpoints.
+ * Reaps expired crash-window reservations using the same rule as
+ * reserveSim2RealRun so stale slots never cause false rejections.
+ */
+export async function assertSim2RealActiveRunQuota(
+  owner: string | undefined,
+  maxActiveRuns: number,
+): Promise<void> {
+  const loaded = await readLedger();
+  const expired = expireStaleActiveRunnerRuns(loaded);
+  let ledger = expired.changed ? expired.ledger : loaded;
+  if (expired.changed && sim2RealStorageInfo().writable) {
+    ledger = await serialized(async () => {
+      const current = await readLedger();
+      const swept = expireStaleActiveRunnerRuns(current);
+      if (!swept.changed) return current;
+      await writeLedger(swept.ledger);
+      return swept.ledger;
+    });
+  }
+  const activeCount = ledger.runs.filter(
+    (item) => ownerMatches(item, owner) && isActiveRunnerRun(item),
+  ).length;
+  if (activeCount >= maxActiveRuns) {
+    throw new Sim2RealError('sim2real_active_run_quota_exceeded');
+  }
 }
 
 /**
@@ -2985,6 +3042,7 @@ export async function reserveSim2RealRun(
   ensureWritable();
   const idempotencyKey = String(options.idempotencyKey ?? '').trim();
   if (!idempotencyKey) throw new Sim2RealError('sim2real_run_idempotency_required');
+  const requestFingerprint = normalizeRunRequestFingerprint(options.requestFingerprint);
   return serialized(async () => {
     // A process crash can leave a queued reservation without an external
     // runner id. Reap only that narrow crash window before counting active
@@ -3000,11 +3058,8 @@ export async function reserveSim2RealRun(
       (item) => item._idempotencyKey === idempotencyKey && ownerMatches(item, owner),
     );
     if (existing) {
-      if (
-        options.requestFingerprint &&
-        existing._requestFingerprint &&
-        options.requestFingerprint !== existing._requestFingerprint
-      ) {
+      const existingFingerprint = normalizeRunRequestFingerprint(existing._requestFingerprint);
+      if (requestFingerprint && existingFingerprint && requestFingerprint !== existingFingerprint) {
         throw new Sim2RealError('sim2real_run_idempotency_conflict');
       }
       return { run: copy(withoutRunPrivate(existing)), created: false };
@@ -3036,7 +3091,7 @@ export async function reserveSim2RealRun(
       createdAt: new Date().toISOString(),
       ...(owner ? { owner } : {}),
       _idempotencyKey: idempotencyKey,
-      ...(options.requestFingerprint ? { _requestFingerprint: options.requestFingerprint } : {}),
+      ...(requestFingerprint ? { _requestFingerprint: requestFingerprint } : {}),
     };
     if (ledger.runs.length >= RUN_CAP) {
       throw new Sim2RealError('sim2real_run_quota_exceeded');
@@ -3053,6 +3108,7 @@ export async function createSim2RealRun(
   options: { idempotencyKey?: string; requestFingerprint?: string } = {},
 ): Promise<Sim2RealRunRecord> {
   ensureWritable();
+  const requestFingerprint = normalizeRunRequestFingerprint(options.requestFingerprint);
   return serialized(async () => {
     const ledger = await readLedger();
     assertRunLineage(ledger, input, owner);
@@ -3062,10 +3118,11 @@ export async function createSim2RealRun(
         (item) => item._idempotencyKey === idempotencyKey && ownerMatches(item, owner),
       );
       if (existing) {
+        const existingFingerprint = normalizeRunRequestFingerprint(existing._requestFingerprint);
         if (
-          options.requestFingerprint &&
-          existing._requestFingerprint &&
-          options.requestFingerprint !== existing._requestFingerprint
+          requestFingerprint &&
+          existingFingerprint &&
+          requestFingerprint !== existingFingerprint
         ) {
           throw new Sim2RealError('sim2real_run_idempotency_conflict');
         }
@@ -3090,7 +3147,7 @@ export async function createSim2RealRun(
       createdAt: new Date().toISOString(),
       ...(owner ? { owner } : {}),
       ...(idempotencyKey ? { _idempotencyKey: idempotencyKey } : {}),
-      ...(options.requestFingerprint ? { _requestFingerprint: options.requestFingerprint } : {}),
+      ...(requestFingerprint ? { _requestFingerprint: requestFingerprint } : {}),
     };
     if (ledger.runs.length >= RUN_CAP) {
       throw new Sim2RealError('sim2real_run_quota_exceeded');

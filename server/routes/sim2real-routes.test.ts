@@ -451,6 +451,128 @@ it('uses the same trusted Worker resource for manual and submit screening, and s
     expect(foreignStatus.statusCode).toBe(404);
     expect(foreignStatus.body).not.toHaveProperty('queue');
     expect(statusReads).toBe(1);
+
+    // Persisted run fingerprint must be a bounded SHA-256 digest, never a raw
+    // multi-megabyte JSON copy of the reference trajectory.
+    const ledgerRaw = JSON.parse(
+      await fs.readFile(path.join(process.env.RDK_SIM2REAL_STORAGE_DIR!, 'sim2real.json'), 'utf8'),
+    ) as { runs: Array<{ id: string; _requestFingerprint?: string }> };
+    const storedRun = ledgerRaw.runs.find((item) => item.id === run.body.run.id);
+    expect(storedRun?._requestFingerprint).toMatch(/^sha256:[0-9a-f]{64}$/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+it('rejects follow-dance runs at active-run quota before screening or probing the worker', async () => {
+  process.env.RDK_SIM2REAL_MAX_ACTIVE_RUNS = '1';
+  const router = await fixture();
+  const resource = await createSim2RealComputeResource({
+    name: 'quota-fast-fail worker',
+    kind: 'local-gpu',
+    source: 'server-runner',
+    runnerUrl: 'http://127.0.0.1:19091/train',
+    status: 'online',
+    engines: ['originman-reference-ppo'],
+    mock: false,
+    lastCheckedAt: new Date().toISOString(),
+  });
+  const model = await invoke(router, 'post', '/api/sim2real/originman-reference/model', {
+    body: { computeResourceId: resource.id },
+  });
+  expect(model.statusCode).toBe(200);
+  const composition = { presetId: 'example-arms-preset' };
+  const preview = await invoke(router, 'post', '/api/sim2real/originman-motion/preview', {
+    body: composition,
+  });
+  expect(preview.statusCode).toBe(200);
+  const pinned = { composition, expectedTrajectorySha256: preview.body.preview.trajectorySha256 };
+
+  let healthChecks = 0;
+  let screenCalls = 0;
+  let trainCalls = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input, init) => {
+    const pathname = new URL(String(input)).pathname;
+    if (pathname === '/healthz') {
+      healthChecks += 1;
+      return Response.json({ ok: true, mock: false, engines: ['originman-reference-ppo'] });
+    }
+    if (pathname === '/originman-reference/screen') {
+      screenCalls += 1;
+      const body = String(init?.body ?? '');
+      const trajectory = JSON.parse(body);
+      const frames = trajectory.joint_pos.length;
+      return Response.json({
+        ok: true,
+        referenceSha256: createHash('sha256').update(body).digest('hex'),
+        trajectorySha256: originmanReferenceDigest(trajectory),
+        sceneSha256: '1'.repeat(64),
+        calibrationSha256: '2'.repeat(64),
+        gate: {
+          completed: true,
+          framesExpected: frames,
+          framesEvaluated: frames,
+          firstFailedFrame: null,
+          maxTiltDeg: 1,
+        },
+      });
+    }
+    if (pathname === '/train') {
+      trainCalls += 1;
+      return Response.json({ status: 'queued', runId: `quota-ref-${trainCalls}` }, { status: 202 });
+    }
+    throw new Error(`unexpected worker path: ${pathname}`);
+  }) as typeof fetch;
+
+  const submit = (key: string) =>
+    invoke(router, 'post', '/api/sim2real/runs', {
+      body: {
+        modelId: model.body.modelId,
+        backend: 'local',
+        taskId: 'originman-reference-track',
+        computeResourceId: resource.id,
+        idempotencyKey: key,
+        training: {
+          profile: 'smoke',
+          engine: 'originman-reference-ppo',
+          algorithm: 'ppo',
+          video: true,
+          numEnvs: 4,
+          maxIterations: 2,
+          originmanReference: { ...pinned, trainingSteps: 8192, seed: 7 },
+        },
+      },
+    });
+
+  try {
+    const first = await submit('quota-ref-key-1');
+    expect(first.statusCode).toBe(201);
+    expect(healthChecks).toBe(1);
+    expect(screenCalls).toBe(1);
+    expect(trainCalls).toBe(1);
+
+    // Idempotent retry of the already-created run must still replay even at quota.
+    const replay = await submit('quota-ref-key-1');
+    expect(replay.statusCode).toBe(200);
+    expect(replay.body).toMatchObject({ idempotentReplay: true, run: { id: first.body.run.id } });
+    expect(healthChecks).toBe(1);
+    expect(screenCalls).toBe(1);
+    expect(trainCalls).toBe(1);
+
+    // A second distinct run while active quota is full must fail fast with 429
+    // BEFORE contacting the worker for /healthz, /screen, or /train.
+    const second = await submit('quota-ref-key-2');
+    expect(second.statusCode).toBe(429);
+    expect(second.headers['retry-after']).toBe('30');
+    expect(second.body).toMatchObject({
+      code: 'SIM2REAL_ACTIVE_RUN_QUOTA_EXCEEDED',
+      retryable: true,
+      retryAfterSeconds: 30,
+    });
+    expect(healthChecks).toBe(1);
+    expect(screenCalls).toBe(1);
+    expect(trainCalls).toBe(1);
   } finally {
     globalThis.fetch = originalFetch;
   }
