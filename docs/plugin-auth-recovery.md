@@ -21,3 +21,9 @@
 回归包括状态查询无写入、六次对象重建复用挑战、真实 Node 进程退出后领取授权、已有会话重复登录、过期、临时轮询失败、跨授权实例退出与旧领取竞争，以及异常身份回执。全部使用隔离合成账号，不涉及训练或真机。
 
 没有在反馈者的 Windows 安装和账号上直接复测；Windows 原生端到端仍待确认。不得把上述隔离通过写成该账号已经恢复，或把原有 macOS 的训练验收沿用为 0.3.2 新一轮真实训练验收。
+
+## 0.7.22：14 天授权到期后的误导与 MCP 巡检修复
+
+现象：Studio 中插件独立的 14 天授权到期后，平台查询返回 401「登录已失效」，回执却建议「在 Studio 账户菜单重新登录」。安装器默认写入 `RDK_STUDIO_INHERIT_LOGIN=0`，插件不继承 Studio 账号，重新登录 Studio 无法恢复。
+
+修复：恢复指引统一由 `loginRecoveryAction(env)` 按认证模式生成；到期会话报告账号与到期时间（`sessionExpired`、`expiredAccountId`、`expiredAt`）；剩余不足 2 天时 `rdk_auth_status` 返回 `renewSoon`。`rdk_auth_login` 仍保持需确认，不加入只读白名单；`rdk_auth_status` 已在 0.7.21 加入只读白名单。到期后的处理：说「连接学习平台」，批准一次 `rdk_auth_login`，在浏览器确认 8 位连接码。

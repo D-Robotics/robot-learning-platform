@@ -699,3 +699,77 @@ test('course readiness distinguishes a retired course from a rejected resource',
   const ready = { ok: true, schemaVersion: 1, computeResource: { id: 'c1a55-x' } };
   assert.equal(classifyCourseReadinessResponse(200, ready), ready);
 });
+
+test('expired 14-day grant reports expiry with browser-login recovery, never Studio re-login', async (t) => {
+  const f = fixture(t);
+  const options = {
+    env: { RDK_SIM2REAL_MCP_BASE_URL: base, RDK_STUDIO_INHERIT_LOGIN: '0' },
+    cacheDirectory: f.dir,
+    fetchImpl: f.fetchImpl,
+    now: f.now,
+    openUrl: async () => {},
+  };
+  const a = createPluginAuth(options);
+  await a.call('rdk_auth_login', { openBrowser: false });
+  f.approve('alice');
+  const fresh = await a.status();
+  assert.equal(fresh.authenticated, true);
+  // Fixture grants 60s, so a successful status already falls inside the renewal window.
+  assert.equal(fresh.renewSoon, true);
+  assert.match(fresh.nextAction, /到期/);
+  f.expire();
+  const b = createPluginAuth(options);
+  const expired = await b.status();
+  assert.equal(expired.authenticated, false);
+  assert.equal(expired.needsLogin, true);
+  assert.equal(expired.sessionExpired, true);
+  assert.equal(expired.expiredAccountId, 'alice');
+  assert.match(expired.reason, /alice.*14 天授权已于.*到期/);
+  assert.match(expired.nextAction, /rdk_auth_login/);
+  assert.match(expired.nextAction, /不能恢复插件授权/);
+  assert.doesNotMatch(expired.nextAction, /请在 ?Studio ?账户菜单(重新)?登录后/);
+  await assert.rejects(b.cookie(), (e) => {
+    assert.equal(e.needsLogin, true);
+    assert.equal(e.code, 'LOGIN_REQUIRED');
+    assert.match(e.message, /到期/);
+    assert.match(e.nextAction, /rdk_auth_login/);
+    return true;
+  });
+  // Starting a new grant replaces the expiry notice with the live connection code.
+  const renewed = await b.call('rdk_auth_login', { openBrowser: false });
+  assert.ok(renewed.userCode);
+  assert.equal(renewed.sessionExpired, undefined);
+});
+
+test('login recovery text follows the configured Studio inheritance mode', async () => {
+  const { loginRecoveryAction, studioLoginInherited, toolFailureDetails, loginRequired } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/plugin-errors.mjs');
+  const browser = { RDK_STUDIO_INHERIT_LOGIN: '0', RDK_STUDIO_LOGIN_BOUND: '1' };
+  const inherited = { RDK_STUDIO_LOGIN_BOUND: '1' };
+  assert.equal(studioLoginInherited(browser), false);
+  assert.equal(studioLoginInherited({}), false);
+  assert.equal(studioLoginInherited(inherited), true);
+  assert.match(loginRecoveryAction(browser), /rdk_auth_login/);
+  assert.match(loginRecoveryAction(browser), /不继承 Studio 账号/);
+  assert.match(loginRecoveryAction(inherited), /Studio 账户菜单重新登录/);
+  assert.doesNotMatch(loginRecoveryAction(inherited), /rdk_auth_login/);
+  const error = loginRequired('LOGIN_REQUIRED', 'x', { nextAction: loginRecoveryAction(browser) });
+  assert.equal(error.httpStatus, 401);
+  assert.match(error.nextAction, /不能恢复插件授权/);
+  const saved = { ...process.env };
+  try {
+    delete process.env.RDK_STUDIO_LOGIN_BOUND;
+    process.env.RDK_STUDIO_INHERIT_LOGIN = '0';
+    const details = toolFailureDetails(
+      { code: 'LOGIN_REQUIRED', httpStatus: 401, message: 'm', needsLogin: true },
+      'rdk_originman_motion_library',
+    );
+    assert.equal(details.category, 'authentication');
+    assert.match(details.recovery, /rdk_auth_login/);
+    assert.doesNotMatch(details.recovery, /Studio 使用账号继承时/);
+  } finally {
+    for (const key of ['RDK_STUDIO_LOGIN_BOUND', 'RDK_STUDIO_INHERIT_LOGIN'])
+      if (key in saved) process.env[key] = saved[key];
+      else delete process.env[key];
+  }
+});

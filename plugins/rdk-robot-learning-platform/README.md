@@ -1,8 +1,10 @@
-# RDK Robot Learning 插件（Qoder / Studio） 0.7.21
+# RDK Robot Learning 插件（Qoder / Studio） 0.7.22
 
 **安装先运行对应的 setup。** 根目录的 `.mcp.json` 在安装前是待配置入口，安装后导入该文件。通用 MCP/DSH 宿主可复制它的命令、参数和平台地址。`mcp/source-checkout.example.json` 是平台源码开发者使用的示例。旧版 0.6.33 的传输诊断有限，遇到 `fetch failed` 请升级并调用 `rdk_platform_status` 核对平台地址、健康和登录状态。
 
 自建算力请看 [Worker 接入协议](references/runner-contract.md)，包括 `GET /healthz` 和 `POST /train`。
+
+0.7.22 修复全量 Studio MCP 巡检发现的 5 项报错与误导：1）插件 14 天授权到期后明确报告到期账号与时间，恢复指引按认证模式区分（默认不继承 Studio 账号时只引导「连接学习平台」重新授权，不再误导去 Studio 账户菜单重登），剩余不足 2 天时提前提醒续期；2）修复 `rdk_workbench_open` 长期 404（本地直接构造 8 视图及课堂链接并同步补齐平台 `GET /api/v1/duck/workbench` 兼容路由）；3）修复 `rdk_simulator_open` 传 `runId` 时 404（先核验 Run 归属与机型，MicroDuck 返回工作台仿真链接，OriginMan 给出清晰引导）；4）`rdk_physical_evaluation_logs` / `cancel` / `submit` 及对比查询遇到未启用接口时返回清晰的 501 `PLATFORM_FEATURE_UNAVAILABLE` 与替代工具指引；5）`rdk_docs_toc` 规范化 `rdk_x5` 等下划线/空格别名，未知手册明确报 400 而非误报 502 网络错误。
 
 0.7.21 优化 Studio `load_tools` 对「看下我的算力资源」等口语查询的召回：为 `rdk_compute_resources_list` 与 `rdk_workspace_inspect` 工具描述补充「算力资源 / GPU / Worker / 训练算力」关键词并补充路由提示，避免误落到开发板诊断；同时将只读认证状态检查 `rdk_auth_status` 纳入 Studio `readonly` 白名单（48 项），并补齐旧版 Studio 下 `rdk_auth_login` 缺席时的简短授权触发提示。
 

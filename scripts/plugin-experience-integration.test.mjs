@@ -138,6 +138,7 @@ test('plugin registers an existing Worker through real platform HTTP and tests t
   try {
     process.env.RDK_SIM2REAL_STORAGE_DIR = path.join(scratch, 'ledger');
     process.env.RDK_SIM2REAL_DEPLOYMENT = 'local';
+    process.env.RDK_SIM2REAL_SCREEN_BUSY_WAIT_MS = '0';
     delete process.env.RDK_SIM2REAL_AUTH_MODE;
     worker = createServer((request, response) => {
       assert.equal(request.url, '/healthz');
@@ -212,6 +213,7 @@ test('plugin choreography is screened before dispatch and a retry returns its ex
   try {
     process.env.RDK_SIM2REAL_STORAGE_DIR = path.join(scratch, 'ledger');
     process.env.RDK_SIM2REAL_DEPLOYMENT = 'local';
+    process.env.RDK_SIM2REAL_SCREEN_BUSY_WAIT_MS = '0';
     delete process.env.RDK_SIM2REAL_AUTH_MODE;
     delete process.env.RDK_ORIGINMAN_MOTION_DIR;
     let screens = 0;

@@ -156,7 +156,11 @@ export async function connectAuthenticatedCore({
     if (response.status === 401) {
       bridgeSession = null;
       if (cookie) await auth.invalidate(cookie);
-      throw loginRequired();
+      throw loginRequired(
+        'LOGIN_REQUIRED',
+        '学习平台拒绝了插件当前的授权（已过期或被撤销），需要重新授权一次。',
+        { nextAction: auth.recovery },
+      );
     }
     return response;
   };
@@ -187,7 +191,10 @@ export async function connectAuthenticatedCore({
   async function verifiedWorkspaceAccount() {
     const session = await auth.status();
     if (session.authenticated === true && session.accountId) return session.accountId;
-    if (session.needsLogin === true) throw loginRequired();
+    if (session.needsLogin === true)
+      throw loginRequired('LOGIN_REQUIRED', session.reason, {
+        nextAction: session.nextAction ?? auth.recovery,
+      });
     throw new PluginRequestError(
       session.error ?? 'WORKSPACE_ACCOUNT_UNVERIFIED',
       session.message ?? '当前账号尚未验证，无法读取工作区。',
@@ -1599,6 +1606,7 @@ export async function connectAuthenticatedCore({
             value.connection = {
               state: 'authentication-required',
               recovery:
+                auth.recovery ??
                 '调用 rdk_auth_login 并在浏览器授权；Studio 使用账号继承时请先在账户菜单登录。',
             };
           }

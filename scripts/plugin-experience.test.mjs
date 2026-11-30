@@ -2023,3 +2023,170 @@ test('rdk_workshop text payload preserves nextChoices and STUDIO_READONLY_TOOLS 
   assert.equal(new Set(STUDIO_READONLY_TOOLS).size, STUDIO_READONLY_TOOLS.length);
   assert.ok(STUDIO_READONLY_TOOLS.includes('rdk_auth_status'));
 });
+
+test('0.7.22 workbench_open resolves views locally, simulator(runId) falls back cleanly, physical eval 404 turns into 501, and docs_toc normalizes aliases', async () => {
+  const { experienceProxy } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
+  const upstreamCalls = [];
+  const notFound = () => ({
+    isError: true,
+    structuredContent: {
+      ok: false,
+      error: {
+        code: 'DSH_CAPABILITY_REJECTED',
+        platformCode: 'SIM2REAL_API_NOT_FOUND',
+        httpStatus: 404,
+        message: '[DSH_CAPABILITY_REJECTED] API 路径不存在。',
+      },
+    },
+  });
+  const proxy = experienceProxy(
+    {
+      async request(method, params) {
+        upstreamCalls.push([method, params.name, params.arguments]);
+        if (params.name === 'rdk_docs_manuals') {
+          return {
+            structuredContent: {
+              manuals: [
+                { id: 'rdk-x', aliases: ['x5', 'rdk-x5'] },
+                { id: 'rdk-s', aliases: ['s100', 'rdk-s100'] },
+              ],
+            },
+          };
+        }
+        if (params.name === 'rdk_docs_toc') {
+          return { structuredContent: { manual: params.arguments.manual, pages: [] } };
+        }
+        if (params.name === 'rdk_simulator_open') return notFound();
+        if (params.name === 'rdk_training_status') {
+          if (params.arguments.runId === 'run-md')
+            return { structuredContent: { runId: 'run-md', taskId: 'walk', status: 'completed' } };
+          if (params.arguments.runId === 'run-om')
+            return {
+              structuredContent: {
+                runId: 'run-om',
+                taskId: 'originman-dance',
+                status: 'completed',
+              },
+            };
+          return {
+            isError: true,
+            structuredContent: {
+              ok: false,
+              error: { platformCode: 'SIM2REAL_RUN_NOT_FOUND', httpStatus: 404, message: '未找到' },
+            },
+          };
+        }
+        if (
+          [
+            'rdk_physical_evaluation_logs',
+            'rdk_physical_evaluation_cancel',
+            'rdk_physical_evaluation_submit',
+          ].includes(params.name)
+        )
+          return notFound();
+        if (params.name === 'rdk_physical_evaluation_status') {
+          if (params.arguments.compareWithEvaluationId) return notFound();
+          return {
+            structuredContent: { ok: true, evaluation: { id: params.arguments.evaluationId } },
+          };
+        }
+        assert.fail(`unexpected upstream call: ${params.name}`);
+      },
+    },
+    { env: { RDK_SIM2REAL_MCP_BASE_URL: 'https://platform.test/robotics-learning' } },
+  );
+
+  // 1. rdk_workbench_open never hits upstream and resolves all views cleanly
+  const wbDefault = (await proxy('tools/call', { name: 'rdk_workbench_open', arguments: {} }))
+    .structuredContent;
+  assert.equal(wbDefault.ok, true);
+  assert.equal(wbDefault.view, 'overview');
+  assert.equal(wbDefault.url, 'https://platform.test/robotics-learning/#overview');
+  assert.equal(wbDefault.studioNavigation.tool, 'studio_open_url');
+
+  const wbTrain = (
+    await proxy('tools/call', { name: 'rdk_workbench_open', arguments: { view: 'train' } })
+  ).structuredContent;
+  assert.equal(wbTrain.url, 'https://platform.test/robotics-learning/#train');
+
+  const wbClass = (
+    await proxy('tools/call', { name: 'rdk_workbench_open', arguments: { view: 'classroom' } })
+  ).structuredContent;
+  assert.equal(wbClass.url, 'https://platform.test/robotics-learning/workshop.html?course=dance');
+
+  const wbInvalid = await proxy('tools/call', {
+    name: 'rdk_workbench_open',
+    arguments: { view: 'nope' },
+  });
+  assert.equal(wbInvalid.isError, true);
+  assert.equal(wbInvalid.structuredContent.error.platformCode, 'INVALID_WORKBENCH_VIEW');
+  assert.equal(wbInvalid.structuredContent.error.httpStatus, 400);
+  assert.equal(upstreamCalls.length, 0);
+
+  // 2. rdk_simulator_open(runId) falls back after verifying Run ownership & robot type
+  const simMd = await proxy('tools/call', {
+    name: 'rdk_simulator_open',
+    arguments: { robot: 'microduck', runId: 'run-md' },
+  });
+  assert.equal(simMd.isError, undefined);
+  assert.equal(
+    simMd.structuredContent.url,
+    'https://platform.test/robotics-learning/?simulatorRun=run-md#simulate',
+  );
+  const simOm = await proxy('tools/call', {
+    name: 'rdk_simulator_open',
+    arguments: { robot: 'microduck', runId: 'run-om' },
+  });
+  assert.equal(simOm.isError, true);
+  assert.equal(simOm.structuredContent.error.platformCode, 'ORIGINMAN_SIMULATOR_UNSUPPORTED');
+  const simMissing = await proxy('tools/call', {
+    name: 'rdk_simulator_open',
+    arguments: { robot: 'microduck', runId: 'run-missing' },
+  });
+  assert.equal(simMissing.isError, true);
+  assert.equal(simMissing.structuredContent.error.platformCode, 'SIM2REAL_RUN_NOT_FOUND');
+
+  // 3. physical evaluation 404 routes surface honest 501 PLATFORM_FEATURE_UNAVAILABLE
+  const evalLogs = await proxy('tools/call', {
+    name: 'rdk_physical_evaluation_logs',
+    arguments: { evaluationId: 'ev-1' },
+  });
+  assert.equal(evalLogs.isError, true);
+  assert.equal(evalLogs.structuredContent.error.platformCode, 'PLATFORM_FEATURE_UNAVAILABLE');
+  assert.equal(evalLogs.structuredContent.error.httpStatus, 501);
+  assert.match(evalLogs.structuredContent.recovery, /rdk_run_logs/);
+
+  const evalCompare = await proxy('tools/call', {
+    name: 'rdk_physical_evaluation_status',
+    arguments: { evaluationId: 'ev-1', compareWithEvaluationId: 'ev-2' },
+  });
+  assert.equal(evalCompare.isError, true);
+  assert.equal(evalCompare.structuredContent.error.platformCode, 'PLATFORM_FEATURE_UNAVAILABLE');
+  const evalOk = await proxy('tools/call', {
+    name: 'rdk_physical_evaluation_status',
+    arguments: { evaluationId: 'ev-1' },
+  });
+  assert.equal(evalOk.isError, undefined);
+  assert.equal(evalOk.structuredContent.ok, true);
+
+  // 4. rdk_docs_toc normalizes underscore/space aliases and returns 400 on unknown manuals
+  const tocAlias = await proxy('tools/call', {
+    name: 'rdk_docs_toc',
+    arguments: { manual: 'rdk_x5' },
+  });
+  assert.equal(tocAlias.isError, undefined);
+  assert.equal(tocAlias.structuredContent.manual, 'rdk-x');
+  const tocSpace = await proxy('tools/call', {
+    name: 'rdk_docs_toc',
+    arguments: { manual: 'RDK S100' },
+  });
+  assert.equal(tocSpace.structuredContent.manual, 'rdk-s');
+  const tocUnknown = await proxy('tools/call', {
+    name: 'rdk_docs_toc',
+    arguments: { manual: 'unknown_manual' },
+  });
+  assert.equal(tocUnknown.isError, true);
+  assert.equal(tocUnknown.structuredContent.error.platformCode, 'INVALID_DOCS_MANUAL');
+  assert.equal(tocUnknown.structuredContent.error.httpStatus, 400);
+});
