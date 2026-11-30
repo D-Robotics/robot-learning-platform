@@ -1232,18 +1232,20 @@ async function handlePromotionAction(action, artifact, link) {
 // guards again.
 const scopedPolls = [];
 
-function createScopedPoll({ name, nextDelay, views = null, immediate = false, resume = 'arm', tick }) {
+function createScopedPoll({ name, nextDelay, views = null, immediate = false, resume = 'arm', requiresAuth = true, tick }) {
   const poll = {
     name,
     views: views ? new Set(views) : null,
     immediate,
     resume,
+    requiresAuth: Boolean(requiresAuth),
     tick,
     nextDelayFn: typeof nextDelay === 'function' ? nextDelay : () => Number(nextDelay) || 0,
     wanted: false,
     timer: null,
     inFlight: false,
     enabled() {
+      if (poll.requiresAuth && state.authRequired) return false;
       return !poll.views || poll.views.has(document.body.dataset.activeView);
     },
     run() {
@@ -1251,6 +1253,7 @@ function createScopedPoll({ name, nextDelay, views = null, immediate = false, re
       // A hidden tab cannot inform anyone; skip the work and hold the chain.
       // resumeScopedPolls re-arms it when the tab returns.
       if (document.visibilityState !== 'visible') return;
+      if (!poll.enabled()) return;
       poll.inFlight = true;
       Promise.resolve()
         .then(() => poll.tick())
@@ -1314,9 +1317,15 @@ function syncScopedPolls() {
 // re-arm at their normal cadence.
 function resumeScopedPolls() {
   for (const poll of scopedPolls) {
-    if (!poll.wanted || poll.timer !== null) continue;
+    if (!poll.wanted || poll.timer !== null || !poll.enabled()) continue;
     if (poll.resume === 'refresh') poll.refresh();
     else poll.arm();
+  }
+}
+
+function pauseAuthScopedPolls() {
+  for (const poll of scopedPolls) {
+    if (poll.requiresAuth) poll.leave();
   }
 }
 
@@ -1406,18 +1415,34 @@ let sseRefreshQueued = false;
 let sseRefreshTimer = null;
 
 function sseThrottledRefresh() {
-  if (sseRefreshQueued) return;
+  if (sseRefreshQueued || state.authRequired) return;
   sseRefreshQueued = true;
   sseRefreshTimer = window.setTimeout(() => {
     sseRefreshQueued = false;
     sseRefreshTimer = null;
-    if (document.visibilityState !== 'visible') return;
+    if (document.visibilityState !== 'visible' || state.authRequired) return;
     void loadOverview({ quiet: true, silent: true }).catch(() => {});
   }, SSE_THROTTLE_MS);
 }
 
+function disconnectEventStream() {
+  if (sseRefreshTimer !== null) {
+    window.clearTimeout(sseRefreshTimer);
+    sseRefreshTimer = null;
+  }
+  sseRefreshQueued = false;
+  if (sseSource) {
+    try {
+      sseSource.close();
+    } catch {
+      // Ignore teardown errors on already-closed browser EventSource handles.
+    }
+    sseSource = null;
+  }
+}
+
 function connectEventStream() {
-  if (!window.EventSource) return;
+  if (!window.EventSource || state.authRequired || sseSource) return;
   try {
     const source = new EventSource(apiPath('/v1/duck/events'));
     sseSource = source;
@@ -1803,6 +1828,8 @@ async function refreshSessionMenu() {
 function setAuthGate(payload) {
   const enteringGuestMode = !state.authRequired;
   state.authRequired = true;
+  pauseAuthScopedPolls();
+  disconnectEventStream();
   if (enteringGuestMode) {
     clearPreflightSource();
     stationDiscovery = null;
@@ -1927,6 +1954,8 @@ function clearAuthGate() {
   }
   setAuthLoginError('');
   syncServicePill();
+  syncScopedPolls();
+  connectEventStream();
 }
 
 function syncServicePill() {
@@ -7903,6 +7932,7 @@ function runsForCurrentModelSortedForCompare() {
 // 如实显示「无数据」，绝不合成。轮询只在 evaluate 视图内进行。
 
 async function originbotCompareRefresh() {
+  if (state.authRequired) return;
   try {
     const payload = await request('/sim2real/board-station/status');
     if (payload?.available === false || payload?.state === 'offline') {
@@ -9993,6 +10023,10 @@ async function fetchOverview({ silent = false } = {}) {
 // This entry point just restarts the chain — e.g. after the tab returns or a
 // foreground refresh finished — at the current cadence.
 function scheduleOverviewPolling() {
+  if (state.authRequired) {
+    overviewPoll.leave();
+    return;
+  }
   overviewPoll.rearm();
 }
 
@@ -11761,6 +11795,10 @@ async function stationInit() {
   // request finishes. These handlers are idempotent; probes only read state.
   wireDeviceManagerEvents();
   wireStationSwitchEvents();
+  if (state.authRequired) {
+    renderStationConnectionEntry();
+    return;
+  }
   stationDeviceManagerLoad();
   stationSwitchProbe();
   try {
@@ -11912,6 +11950,7 @@ function stationBridgeRow(bridge, device) {
 }
 
 async function stationDeviceManagerLoad() {
+  if (state.authRequired) return;
   const list = $('station-device-list');
   if (!list) return;
   const generation = ++stationDiscoveryGeneration;
@@ -11980,6 +12019,10 @@ const stationBridgePoll = createScopedPoll({
 });
 
 function stationBridgePollResume() {
+  if (state.authRequired) {
+    stationBridgePoll.leave();
+    return;
+  }
   stationBridgePoll.rearm();
 }
 
@@ -12178,6 +12221,7 @@ function setSwitchButton(button, enabled) {
 }
 
 async function stationSwitchProbe() {
+  if (state.authRequired) return;
   try {
     const payload = await request('/sim2real/board-station/switches');
     setSwitchButton($('station-switch-drive'), payload?.drive === true);
@@ -12191,6 +12235,7 @@ async function stationSwitchProbe() {
 }
 
 async function stationSwitchBoardProbe() {
+  if (state.authRequired) return;
   const row = $('station-switch-board-row');
   if (!row) return;
   // 找第一个隧道活跃的连接。
@@ -13716,7 +13761,8 @@ wireViewShortcuts();
 syncShortcutChrome();
 syncNotifyToggle();
 syncThemeToggle();
-connectEventStream();
+// SSE connects once loadOverview() confirms an authenticated (or single-user)
+// session in clearAuthGate(), avoiding spurious 401 reconnect loops for guests.
 // Boot view restore: no push, no focus grab, no announcement — it is the
 // first paint, not a navigation.
 const initialLocation = parseHashLocation();

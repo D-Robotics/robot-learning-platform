@@ -8,6 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  closeSim2RealWebServer,
   createSim2RealWebApp,
   hardenSim2RealHttpServer,
   publicDshEventTail,
@@ -861,5 +862,98 @@ describe('standalone Sim2Real health and optional simulator surface', () => {
     const malformed = await fetch(`${baseUrl}/mujoco/microduck-proxy/malformed-length`);
     expect(malformed.status).toBe(502);
     expect((await malformed.json()).error).toBe('MICRODUCK_PROXY_UNAVAILABLE');
+  });
+
+  it('drains active SSE streams and idle keep-alive sockets on graceful shutdown with exit code 0', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'rdk-sim2real-shutdown-'));
+    temporaryRoots.push(root);
+    process.env.RDK_SIM2REAL_DEPLOYMENT = 'local';
+    process.env.RDK_SIM2REAL_STORAGE_DIR = path.join(root, 'ledger');
+    delete process.env.RDK_SIM2REAL_AUTH_MODE;
+    delete process.env.RDK_SIM2REAL_SSO_REQUIRED;
+    delete process.env.SSO_REQUIRED;
+    delete process.env.RDK_STUDIO_DEPLOYMENT_PROFILE;
+    delete process.env.RDK_SIM2REAL_MICRODUCK_ROOT;
+    delete process.env.RDK_SIM2REAL_MICRODUCK_URL;
+    delete process.env.RDK_SIM2REAL_DSH_RUNTIME;
+    process.env.RDK_SIM2REAL_REQUIRE_MICRODUCK = '0';
+
+    const app = createSim2RealWebApp();
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise<void>((resolve, reject) => {
+      server.once('listening', () => resolve());
+      server.once('error', reject);
+    });
+    const { port } = server.address() as AddressInfo;
+
+    // Open both an idle HTTP/1.1 keep-alive connection AND a long-lived SSE stream
+    // — the exact production pattern that previously stalled server.close() for 5s.
+    const keepAliveAgent = new http.Agent({ keepAlive: true, maxSockets: 2 });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        http
+          .get(`http://127.0.0.1:${port}/healthz`, { agent: keepAliveAgent }, (res) => {
+            res.resume();
+            res.once('end', resolve);
+          })
+          .once('error', reject);
+      });
+      const sseResponse = await new Promise<http.IncomingMessage>((resolve, reject) => {
+        http
+          .get(`http://127.0.0.1:${port}/api/v1/duck/events`, {
+            headers: { accept: 'text/event-stream' },
+          })
+          .once('response', resolve)
+          .once('error', reject);
+      });
+      expect(sseResponse.statusCode).toBe(200);
+      await new Promise((resolve) => setTimeout(resolve, 40));
+
+      const flush = vi.fn(async () => undefined);
+      const dispose = vi.fn();
+      const dshDispose = vi.fn();
+      const exitCodes: number[] = [];
+      const startedAt = Date.now();
+      const code = await closeSim2RealWebServer({
+        server,
+        dshRuntime: { fiber: { dispose: dshDispose } },
+        dobsReporter: { flush, dispose },
+        forceExitMs: 2_000,
+        onExit: (exitCode) => exitCodes.push(exitCode),
+      });
+
+      expect(code).toBe(0);
+      expect(exitCodes).toEqual([0]);
+      expect(Date.now() - startedAt).toBeLessThan(1_000);
+      expect(flush).toHaveBeenCalledTimes(1);
+      expect(dispose).toHaveBeenCalledTimes(1);
+      expect(dshDispose).toHaveBeenCalledTimes(1);
+    } finally {
+      keepAliveAgent.destroy();
+    }
+  });
+
+  it('uses uncaughtExceptionMonitor instead of swallowing uncaughtException when d-obs is enabled', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'rdk-sim2real-dobs-hooks-'));
+    temporaryRoots.push(root);
+    const tokenFile = path.join(root, 'dobs.token');
+    await fs.writeFile(tokenFile, 'a'.repeat(64));
+    process.env.RDK_SIM2REAL_DEPLOYMENT = 'local';
+    process.env.RDK_SIM2REAL_STORAGE_DIR = path.join(root, 'ledger');
+    process.env.RDK_SIM2REAL_DOBS_URL = 'http://127.0.0.1:18093';
+    process.env.RDK_SIM2REAL_DOBS_TOKEN_FILE = tokenFile;
+    process.env.RDK_SIM2REAL_REQUIRE_MICRODUCK = '0';
+
+    const beforeUncaught = process.listenerCount('uncaughtException');
+    const beforeMonitor = process.listenerCount('uncaughtExceptionMonitor');
+    const app = createSim2RealWebApp();
+    try {
+      expect(process.listenerCount('uncaughtException')).toBe(beforeUncaught);
+      expect(process.listenerCount('uncaughtExceptionMonitor')).toBe(beforeMonitor + 1);
+    } finally {
+      app.locals.disposeProcessErrorHooks?.();
+      app.locals.dobsReporter?.dispose?.();
+    }
+    expect(process.listenerCount('uncaughtExceptionMonitor')).toBe(beforeMonitor);
   });
 });

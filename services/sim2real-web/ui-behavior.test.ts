@@ -191,7 +191,9 @@ async function boot(
     summaryGeneratedAt?: string;
     captureHeartbeat?: boolean;
     captureCameraTimeout?: boolean;
+    captureEventSource?: boolean;
     failOverview?: boolean;
+    getOverviewStatus?: () => number;
     createdProject?: unknown;
     runs?: unknown[];
     artifacts?: unknown[];
@@ -259,6 +261,7 @@ async function boot(
   }
   const errors: string[] = [];
   const requests: Array<{ url: string; method: string; body: unknown }> = [];
+  const eventSources: Array<{ url: string; closed: boolean; close: () => void }> = [];
   window.addEventListener('error', (event) => errors.push(event.error?.message || event.message));
   Object.defineProperty(window.HTMLCanvasElement.prototype, 'getContext', {
     configurable: true,
@@ -300,6 +303,20 @@ async function boot(
       }
       requests.push({ url, method, body });
       let payload: unknown;
+      if (url.includes('/overview') && options.getOverviewStatus?.() === 401) {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            error: 'SIM2REAL_AUTH_REQUIRED',
+            message: '请先登录',
+            ssoLoginUrl: '/robotics-learning/login',
+          }),
+          {
+            status: 401,
+            headers: { 'content-type': 'application/json' },
+          },
+        );
+      }
       if (url.includes('/overview') && options.failOverview) {
         return new Response(
           JSON.stringify({
@@ -439,6 +456,22 @@ async function boot(
     scrollTo: vi.fn(),
     structuredClone: globalThis.structuredClone,
     TextDecoder: globalThis.TextDecoder,
+    ...(options.captureEventSource
+      ? {
+          EventSource: class MockEventSource {
+            url: string;
+            closed = false;
+            constructor(url: string) {
+              this.url = String(url);
+              eventSources.push(this);
+            }
+            addEventListener() {}
+            close() {
+              this.closed = true;
+            }
+          },
+        }
+      : {}),
   });
   window.requestAnimationFrame = (callback) => {
     callback(Date.now());
@@ -457,6 +490,10 @@ async function boot(
     window,
     errors,
     requests,
+    eventSources,
+    heartbeatTimerCount() {
+      return heartbeatTimers.size;
+    },
     cameraTimeout() {
       for (const [id, callback] of cameraTimers) {
         cameraTimers.delete(id);
@@ -2504,5 +2541,66 @@ describe('replay cancellation and provenance', () => {
     });
     expect(window.document.querySelector('#eval-sim-label')?.textContent).toBe('80%');
     expect(window.document.querySelector('#eval-real-label')?.textContent).toBe('—');
+  });
+});
+
+describe('guest mode auth-gated polling and SSE lifecycle', () => {
+  it('stops auth-gated polling and skips EventSource in guest mode, then resumes after login', async () => {
+    let overviewStatus = 401;
+    const { window, errors, requests, eventSources, heartbeatTimerCount } = await boot({
+      captureHeartbeat: true,
+      captureEventSource: true,
+      getOverviewStatus: () => overviewStatus,
+    });
+    expect(eventSources).toHaveLength(0);
+    expect(heartbeatTimerCount()).toBe(0);
+    expect(requests.filter((request) => request.url.includes('/overview?'))).toHaveLength(1);
+
+    // Navigating to views with view-scoped API polls or returning to the tab
+    // must not fire authenticated requests while in guest mode.
+    window.document
+      .querySelector<HTMLButtonElement>('.sidebar [data-view-target="evaluate"]')
+      ?.click();
+    window.document
+      .querySelector<HTMLButtonElement>('.sidebar [data-view-target="station"]')
+      ?.click();
+    window.document.dispatchEvent(new window.Event('visibilitychange'));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(requests.filter((request) => request.url.includes('/overview?'))).toHaveLength(1);
+    expect(requests.filter((request) => request.url.includes('/board-station/'))).toHaveLength(0);
+    expect(requests.filter((request) => request.url.includes('/device-connections'))).toHaveLength(
+      0,
+    );
+    expect(requests.filter((request) => request.url.includes('/local-bridge/status'))).toHaveLength(
+      0,
+    );
+
+    // Once authenticated, foreground refresh arms the heartbeat and connects SSE.
+    overviewStatus = 200;
+    window.document.querySelector<HTMLButtonElement>('#refresh-button')?.click();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(eventSources).toHaveLength(1);
+    expect(eventSources[0].closed).toBe(false);
+    expect(heartbeatTimerCount()).toBe(1);
+    expect(errors).toEqual([]);
+  });
+
+  it('tears down EventSource and stops heartbeat polling when a session expires with 401', async () => {
+    let overviewStatus = 200;
+    const { eventSources, heartbeatTimerCount, heartbeat, errors } = await boot({
+      captureHeartbeat: true,
+      captureEventSource: true,
+      getOverviewStatus: () => overviewStatus,
+    });
+    expect(eventSources).toHaveLength(1);
+    expect(eventSources[0].closed).toBe(false);
+    expect(heartbeatTimerCount()).toBe(1);
+
+    overviewStatus = 401;
+    await heartbeat();
+    expect(eventSources[0].closed).toBe(true);
+    expect(heartbeatTimerCount()).toBe(0);
+    expect(errors).toEqual([]);
   });
 });

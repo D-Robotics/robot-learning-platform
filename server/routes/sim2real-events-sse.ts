@@ -126,6 +126,7 @@ export function createSim2RealEventsSseRouter(
         /* sweep handles cleanup */
       }
     }, HEARTBEAT_MS);
+    heartbeat.unref?.();
 
     clients.set(response, { owner, heartbeat });
     const teardown = () => {
@@ -147,12 +148,23 @@ export function createSim2RealEventsSseRouter(
 }
 
 /**
+ * Close every active SSE stream during graceful server shutdown so
+ * `http.Server.close()` does not hang waiting for long-lived EventSource tabs.
+ * Keeps the domain-event plugin registered for normal runtime use.
+ */
+export function closeAllSim2RealSseStreams(): number {
+  const closed = activeStreams.size;
+  for (const teardown of [...activeStreams]) teardown();
+  return closed;
+}
+
+/**
  * Test hook: detach every SSE subscriber and mark the plugin inactive so the
  * next router creation re-registers it. The plugin-bus disposer itself is
  * not called here — the bus treats test resets via
  * clearSim2RealPluginsForTests when a suite needs the whole registry empty.
  */
 export function resetSim2RealSseStreamsForTests(): void {
-  for (const teardown of [...activeStreams]) teardown();
+  closeAllSim2RealSseStreams();
   pluginActive = false;
 }

@@ -16,6 +16,7 @@
 #   DEPLOY_NODE_BIN=/opt/node-v24/bin/node scripts/...   # 服务端 Node 运行时
 #   DEPLOY_NPM_CLI=/opt/node-v24/lib/node_modules/npm/bin/npm-cli.js scripts/...
 #   DEPLOY_EXTERNAL_CPU_WORKER=1 scripts/...             # 19091 由独立运行的 Worker 提供
+#   DEPLOY_KEEP_RELEASES=5 scripts/...                   # 发布成功后保留的历史 release 数（0 表示不清理）
 set -euo pipefail
 
 HOST="${DEPLOY_HOST:-root@47.110.142.255}"
@@ -29,6 +30,10 @@ STARTER_WORKER_UNIT=sim2real-starter-worker.service
 REFERENCE_WORKER_UNIT=sim2real-originman-reference-worker.service
 EXTERNAL_CPU_WORKER="${DEPLOY_EXTERNAL_CPU_WORKER:-0}"
 case "$EXTERNAL_CPU_WORKER" in 0|1) ;; *) echo "Invalid DEPLOY_EXTERNAL_CPU_WORKER" >&2; exit 1 ;; esac
+KEEP_RELEASES="${DEPLOY_KEEP_RELEASES:-5}"
+case "$KEEP_RELEASES" in
+  ''|*[!0-9]*) echo "Invalid DEPLOY_KEEP_RELEASES" >&2; exit 1 ;;
+esac
 remote_bash() {
   # ssh 会把 argv 拼成远端 shell 命令；显式转义每个参数才能保持边界。
   local remote_command='bash -s' argument escaped
@@ -442,4 +447,37 @@ then
 fi
 
 rm -f "$TARBALL"
+if [ "$KEEP_RELEASES" -gt 0 ]; then
+  if ! remote_bash "$BASE" "$RELEASE" "$PREV_RELEASE" "$KEEP_RELEASES" <<'REMOTE'
+set -euo pipefail
+BASE=$1; CURR=$2; PREV=$3; KEEP=$4
+# Never delete the active release, the rollback target, or any release still
+# referenced directly by a loaded systemd unit.
+PROTECTED=$(printf '%s\n%s\n' "$CURR" "$PREV")
+UNIT_REFS=$(systemctl cat 'sim2real-*.service' 2>/dev/null | grep -oE "$BASE/releases/[^/[:space:]\"']+" | sed "s#^$BASE/releases/##" || true)
+if [ -n "$UNIT_REFS" ]; then
+  PROTECTED=$(printf '%s\n%s\n' "$PROTECTED" "$UNIT_REFS")
+fi
+KEPT=0
+PRUNED=0
+while IFS= read -r dir; do
+  [ -n "$dir" ] || continue
+  name=$(basename "$dir")
+  if printf '%s\n' "$PROTECTED" | grep -Fxq "$name"; then
+    KEPT=$((KEPT + 1))
+    continue
+  fi
+  if [ "$KEPT" -lt "$KEEP" ]; then
+    KEPT=$((KEPT + 1))
+    continue
+  fi
+  rm -rf -- "$dir"
+  PRUNED=$((PRUNED + 1))
+done < <(ls -1dt "$BASE"/releases/robot-learning-* 2>/dev/null || true)
+echo "历史 release 清理：保留 $KEPT 个，清理 $PRUNED 个（受保护：current=$CURR、rollback=$PREV）。"
+REMOTE
+  then
+    echo "WARN: 历史 release 清理未完成（不影响已完成的新版本上线）。" >&2
+  fi
+fi
 echo "✅ 部署完成：$HOST $BASE/current -> releases/$RELEASE（上一版本 $PREV_RELEASE 保留，可随时切回）"

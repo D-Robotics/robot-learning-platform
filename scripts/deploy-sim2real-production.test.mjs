@@ -13,7 +13,11 @@ assert.equal(syntax.status, 0, syntax.stderr);
 const remoteBlocks = [...source.matchAll(/<<'REMOTE'\n([\s\S]*?)\nREMOTE/g)].map(
   (match) => match[1],
 );
-assert.equal(remoteBlocks.length, 5, 'release preparation, entry checks, rollback, switch, probes');
+assert.equal(
+  remoteBlocks.length,
+  6,
+  'release preparation, entry checks, rollback, switch, probes, release pruning',
+);
 assert.doesNotMatch(
   source,
   /^npm ci\b/m,
@@ -684,7 +688,7 @@ esac
   );
   const healthSection = source.slice(
     source.indexOf('echo "== [7/7]'),
-    source.indexOf('rm -f "$TARBALL"\necho "✅'),
+    source.lastIndexOf('rm -f "$TARBALL"\n'),
   );
   for (const section of [switchSection, healthSection]) {
     const recoveryTrace = path.join(scratch, 'rollback-trace');
@@ -730,8 +734,59 @@ ${section}`,
       .stdout,
     '/fixture/npm-cli.js',
   );
+
+  // Release retention validation & pruning: keep newest N, always protect
+  // current, rollback target, and any systemd-referenced release.
+  const keepSection = source.match(/^KEEP_RELEASES=[\s\S]*?^esac$/m)?.[0];
+  assert.ok(keepSection, 'deploy script must validate DEPLOY_KEEP_RELEASES');
+  for (const valid of ['0', '1', '5']) {
+    const res = bash(`${keepSection}\nprintf '%s' "$KEEP_RELEASES"`, [], {
+      DEPLOY_KEEP_RELEASES: valid,
+    });
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stdout, valid);
+  }
+  for (const invalid of ['-1', 'abc', '5.5']) {
+    assert.notEqual(
+      bash(keepSection, [], { DEPLOY_KEEP_RELEASES: invalid }).status,
+      0,
+      `DEPLOY_KEEP_RELEASES=${invalid} must fail validation`,
+    );
+  }
+  const pruneBase = path.join(scratch, 'prune-base');
+  const releaseNames = [
+    'robot-learning-20261120-aaa1111', // oldest, referenced by a pinned unit
+    'robot-learning-20261121-bbb2222', // should be pruned
+    'robot-learning-20261122-ccc3333', // rollback target (older than top-3, must survive)
+    'robot-learning-20261123-ddd4444', // should be pruned
+    'robot-learning-20261124-eee5555', // top 3 -> kept
+    'robot-learning-20261125-fff6666', // top 3 -> kept
+    'robot-learning-20261126-ggg7777', // current -> kept
+  ];
+  releaseNames.forEach((name, idx) => {
+    const dir = path.join(pruneBase, 'releases', name);
+    fs.mkdirSync(dir, { recursive: true });
+    const ts = new Date(Date.UTC(2026, 10, 20 + idx, 12, 0, 0));
+    fs.utimesSync(dir, ts, ts);
+  });
+  const unrelatedDir = path.join(pruneBase, 'releases', 'manual-snapshot');
+  fs.mkdirSync(unrelatedDir, { recursive: true });
+  const pruneResult = bash(
+    `systemctl() { printf 'ExecStart=/opt/node %s/releases/robot-learning-20261120-aaa1111/server.js\\n' "$BASE"; }\n${remoteBlocks[5]}`,
+    [pruneBase, 'robot-learning-20261126-ggg7777', 'robot-learning-20261122-ccc3333', '3'],
+  );
+  assert.equal(pruneResult.status, 0, pruneResult.stderr);
+  const remaining = fs.readdirSync(path.join(pruneBase, 'releases')).sort();
+  assert.deepEqual(remaining, [
+    'manual-snapshot',
+    'robot-learning-20261120-aaa1111',
+    'robot-learning-20261122-ccc3333',
+    'robot-learning-20261124-eee5555',
+    'robot-learning-20261125-fff6666',
+    'robot-learning-20261126-ggg7777',
+  ]);
   console.log(
-    '[deploy-sim2real-production] PASS — Linux npm and native lazy-load gates; source overlay preserves venv; failed switch/probes roll back; locks release',
+    '[deploy-sim2real-production] PASS — Linux npm and native lazy-load gates; source overlay preserves venv; failed switch/probes roll back; locks release; old releases pruned safely',
   );
 } finally {
   fs.rmSync(scratch, { recursive: true, force: true });

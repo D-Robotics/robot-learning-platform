@@ -62,9 +62,9 @@ scripts/deploy-sim2real-production.sh                # 完整部署 HEAD
 scripts/deploy-sim2real-production.sh --skip-build   # 复用已有构建
 ```
 
-目标主机可用 `DEPLOY_HOST` 覆盖。回滚：把
+目标主机可用 `DEPLOY_HOST` 覆盖；发布验收通过后默认自动保留最近 5 个历史 release（并始终保护当前版本、回滚目标与 systemd 引用的目录，可用 `DEPLOY_KEEP_RELEASES=0` 关闭）。回滚：把
 `/opt/sim2real-web/current` 软链切回上一
-`releases/robot-learning-*` 并重启两个服务（脚本失败时已自动执行）。
+`releases/robot-learning-*` 并重启对应服务（脚本失败时已自动执行）。
 
 Studio 设备发现由标准构建提供。登录后读取 `GET /api/v1/duck/device-connections`，
 核对 `studioDesktop.state` 和当前账号的 `studioDevices`。设备列表同时读取

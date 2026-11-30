@@ -45,7 +45,10 @@ import { createMujocoApiBridge } from '../../server/sim2real/mujoco-bridge.js';
 import { createResponseCompressionMiddleware } from '../../server/sim2real/response-compression.js';
 import { redactInternalError } from '../../server/sim2real/http-helpers.js';
 import { createSim2RealObservability } from '../../server/sim2real/observability.js';
-import { createDobsOpsReporter } from '../../server/sim2real/dobs-ops-reporter.js';
+import {
+  createDobsOpsReporter,
+  type DobsOpsReporter,
+} from '../../server/sim2real/dobs-ops-reporter.js';
 import { registerSim2RealPlugin } from '../../server/sim2real/sim2real-events.js';
 import {
   createSim2RealAuditMiddleware,
@@ -61,7 +64,10 @@ import {
   requestOwner,
   SIM2REAL_VERSIONED_API_PREFIX,
 } from '../../server/routes/sim2real-routes.js';
-import { createSim2RealEventsSseRouter } from '../../server/routes/sim2real-events-sse.js';
+import {
+  closeAllSim2RealSseStreams,
+  createSim2RealEventsSseRouter,
+} from '../../server/routes/sim2real-events-sse.js';
 import { createSim2RealAgentRouter } from '../../server/routes/sim2real-agent-routes.js';
 import {
   askDsh,
@@ -822,6 +828,7 @@ export function createSim2RealWebApp(): Express {
   // Each app instance owns its own registry, which keeps counters isolated
   // between tests and embedded deployments.
   const dobsReporter = createDobsOpsReporter();
+  app.locals.dobsReporter = dobsReporter;
   const observability = createSim2RealObservability({
     ...(dobsReporter.enabled
       ? {
@@ -1693,21 +1700,27 @@ export function createSim2RealWebApp(): Express {
       events: dobsReporter.domainEventFilter,
       onEvent: (event) => dobsReporter.onDomainEvent(event),
     });
-    // 进程级错误埋点：先上报再维持默认崩溃行为（Node 对 uncaught 仍是
-    // crash-on-exit；unhandledRejection 默认 warn）。fire-and-forget：flush
-    // 有 6s 超时，最坏情况只是这条事件没送达。
-    for (const signal of ['uncaughtException', 'unhandledRejection'] as const) {
-      process.on(signal, (error: unknown) => {
-        dobsReporter.reportEvent({
-          eventCode: 'process_unhandled_error',
-          outcome: 'error',
-          severityHint: 'critical',
-          safeSummary: redactInternalError(error),
-          metadata: { kind: signal },
-        });
-        void dobsReporter.flush().catch(() => {});
+    // 进程级错误埋点：使用 uncaughtExceptionMonitor 先上报再维持 Node 默认崩溃行为
+    // （避免 process.on('uncaughtException') 意外吞掉致命异常）。fire-and-forget：
+    // flush 有 6s 超时，最坏情况只是这条事件没送达。
+    const reportUnhandled = (kind: 'uncaughtException' | 'unhandledRejection', error: unknown) => {
+      dobsReporter.reportEvent({
+        eventCode: 'process_unhandled_error',
+        outcome: 'error',
+        severityHint: 'critical',
+        safeSummary: redactInternalError(error),
+        metadata: { kind },
       });
-    }
+      void dobsReporter.flush().catch(() => {});
+    };
+    const onUncaughtException = (error: unknown) => reportUnhandled('uncaughtException', error);
+    const onUnhandledRejection = (error: unknown) => reportUnhandled('unhandledRejection', error);
+    process.on('uncaughtExceptionMonitor', onUncaughtException);
+    process.on('unhandledRejection', onUnhandledRejection);
+    app.locals.disposeProcessErrorHooks = () => {
+      process.off('uncaughtExceptionMonitor', onUncaughtException);
+      process.off('unhandledRejection', onUnhandledRejection);
+    };
   }
 
   // Same-origin bridge for the local MuJoCo Web service. In production nginx
@@ -2042,6 +2055,88 @@ export function createSim2RealWebApp(): Express {
   return app;
 }
 
+export type Sim2RealShutdownOptions = {
+  server: HttpServer;
+  runMaintenance?: ReturnType<typeof setInterval>;
+  dshRuntime?: { fiber?: { dispose?: () => unknown } } | null;
+  dobsReporter?: Pick<DobsOpsReporter, 'flush' | 'dispose'> | null;
+  disposeProcessErrorHooks?: (() => void) | null;
+  closeSseStreams?: () => number;
+  forceExitMs?: number;
+  flushTimeoutMs?: number;
+  onExit?: (code: number) => void;
+};
+
+/**
+ * Gracefully drain the standalone HTTP server on SIGTERM/SIGINT:
+ * close active SSE streams and idle keep-alive sockets immediately so
+ * `server.close()` does not hang until the force-exit timer (which used to
+ * leave systemd marking every clean deploy restart as exit-code 1), and
+ * flush pending d-obs telemetry before exiting.
+ */
+export function closeSim2RealWebServer(options: Sim2RealShutdownOptions): Promise<number> {
+  const {
+    server,
+    runMaintenance,
+    dshRuntime,
+    dobsReporter,
+    disposeProcessErrorHooks,
+    closeSseStreams = closeAllSim2RealSseStreams,
+    forceExitMs = 5_000,
+    flushTimeoutMs = 1_500,
+    onExit,
+  } = options;
+  if (runMaintenance) clearInterval(runMaintenance);
+  disposeProcessErrorHooks?.();
+  closeSseStreams();
+  const dshDispose = Promise.resolve()
+    .then(() => dshRuntime?.fiber?.dispose?.())
+    .catch(() => {});
+  const dobsFlush = dobsReporter
+    ? Promise.race([
+        dobsReporter.flush().catch(() => {}),
+        new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, flushTimeoutMs);
+          timer.unref?.();
+        }),
+      ]).finally(() => {
+        dobsReporter.dispose();
+      })
+    : Promise.resolve();
+
+  return new Promise<number>((resolve) => {
+    let settled = false;
+    const finish = (code: number) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(forceExit);
+      onExit?.(code);
+      resolve(code);
+    };
+    const forceExit = setTimeout(() => {
+      server.closeAllConnections?.();
+      finish(1);
+    }, forceExitMs);
+    forceExit.unref?.();
+
+    const serverClosed = new Promise<number>((resolveClose) => {
+      server.close((error) => {
+        if (error) {
+          console.error('[sim2real-web] close failed:', redactInternalError(error));
+          resolveClose(1);
+          return;
+        }
+        resolveClose(0);
+      });
+      server.closeIdleConnections?.();
+    });
+
+    void Promise.all([serverClosed, dshDispose, dobsFlush]).then(([closeCode]) => {
+      finish(closeCode);
+    });
+  });
+}
+
 export async function startSim2RealWebServer(): Promise<void> {
   // A standalone process may be restarted independently from Studio. Give a
   // deployment-owned adapter a chance to restore its sessions before accepting
@@ -2141,18 +2236,17 @@ export async function startSim2RealWebServer(): Promise<void> {
   const close = (signal: string): void => {
     if (closing) return;
     closing = true;
-    clearInterval(runMaintenance);
     console.log('[sim2real-web] received ' + signal + '; closing');
-    void app.locals.dshRuntime?.fiber?.dispose?.();
-    const forceExit = setTimeout(() => process.exit(1), 5_000);
-    forceExit.unref();
-    server.close((error) => {
-      clearTimeout(forceExit);
-      if (error) {
-        console.error('[sim2real-web] close failed:', redactInternalError(error));
-        process.exitCode = 1;
-      }
-      process.exit();
+    void closeSim2RealWebServer({
+      server,
+      runMaintenance,
+      dshRuntime: app.locals.dshRuntime,
+      dobsReporter: app.locals.dobsReporter,
+      disposeProcessErrorHooks: app.locals.disposeProcessErrorHooks,
+      onExit: (code) => {
+        process.exitCode = code;
+        process.exit(code);
+      },
     });
   };
   process.once('SIGTERM', () => close('SIGTERM'));
