@@ -23,6 +23,7 @@ import {
   createSim2RealRun,
   decideSim2RealDeploymentApproval,
   evaluateSim2RealRun,
+  findSim2RealRunByIdempotency,
   getSim2RealModel,
   getSim2RealRun,
   invalidateSim2RealStoreCacheForTest,
@@ -1469,5 +1470,83 @@ describe('Sim2Real browser relay runs', () => {
       readSim2RealRelayArtifact(createHash('sha256').update('x').digest('hex')),
     ).resolves.toBeNull();
     await expect(readSim2RealRelayArtifact('not-hex')).resolves.toBeNull();
+  });
+
+  it('hashes run request fingerprints to SHA-256 and compacts legacy raw fingerprints on load', async () => {
+    const root = await useTempStorage();
+    const manifest = structuredClone(BUILTIN_MICRODUCK_MODEL.manifest);
+    manifest.modelId = 'compact-fingerprint-model';
+    manifest.displayName = 'Compact fingerprint model';
+    manifest.version = '1.0.0';
+    const model = await createSim2RealModel(manifest, 'alice');
+    const hugeRawPayload = JSON.stringify({
+      modelId: model.id,
+      trajectory: Array.from({ length: 4000 }, (_, i) => [i * 0.001, i * 0.002]),
+    });
+    expect(hugeRawPayload.length).toBeGreaterThan(40_000);
+    const expectedDigest = `sha256:${createHash('sha256').update(hugeRawPayload).digest('hex')}`;
+
+    const reserved = await reserveSim2RealRun(
+      {
+        modelId: model.id,
+        backend: 'local',
+        status: 'queued',
+        summary: 'reserved with huge raw fingerprint',
+      },
+      'alice',
+      { idempotencyKey: 'huge-key-1', requestFingerprint: hugeRawPayload },
+    );
+    expect(reserved.created).toBe(true);
+
+    const ledgerFile = path.join(root, 'sim2real.json');
+    const persisted = JSON.parse(await fs.readFile(ledgerFile, 'utf8')) as {
+      runs: Array<{ id: string; _requestFingerprint?: string }>;
+    };
+    const row = persisted.runs.find((item) => item.id === reserved.run.id);
+    expect(row?._requestFingerprint).toBe(expectedDigest);
+
+    // Simulate a legacy pre-upgrade ledger containing the raw unhashed JSON
+    // payload in _requestFingerprint. Loading and re-saving must compact it to
+    // the identical SHA-256 digest while preserving replay and conflict checks.
+    row!._requestFingerprint = hugeRawPayload;
+    await fs.writeFile(ledgerFile, JSON.stringify(persisted), 'utf8');
+    invalidateSim2RealStoreCacheForTest();
+
+    const found = await findSim2RealRunByIdempotency('huge-key-1', 'alice');
+    expect(found?.requestFingerprint).toBe(expectedDigest);
+
+    const replay = await reserveSim2RealRun(
+      {
+        modelId: model.id,
+        backend: 'local',
+        status: 'queued',
+        summary: 'replay with digested fingerprint',
+      },
+      'alice',
+      { idempotencyKey: 'huge-key-1', requestFingerprint: expectedDigest },
+    );
+    expect(replay.created).toBe(false);
+    expect(replay.run.id).toBe(reserved.run.id);
+
+    await expect(
+      reserveSim2RealRun(
+        {
+          modelId: model.id,
+          backend: 'local',
+          status: 'queued',
+          summary: 'conflict',
+        },
+        'alice',
+        { idempotencyKey: 'huge-key-1', requestFingerprint: '{"different":true}' },
+      ),
+    ).rejects.toMatchObject({ code: 'sim2real_run_idempotency_conflict' });
+
+    await updateSim2RealRun(reserved.run.id, { status: 'completed', summary: 'done' }, 'alice');
+    const compacted = JSON.parse(await fs.readFile(ledgerFile, 'utf8')) as {
+      runs: Array<{ id: string; _requestFingerprint?: string }>;
+    };
+    expect(compacted.runs.find((item) => item.id === reserved.run.id)?._requestFingerprint).toBe(
+      expectedDigest,
+    );
   });
 });
