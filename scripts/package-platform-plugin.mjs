@@ -236,7 +236,7 @@ def write_studio_entries(add, studio):
         'permissions': {'tools': {tool: 'readonly' for tool in (
             'rdk_workshop', 'rdk_originman_reference_track', 'rdk_originman_motion_preview',
             'rdk_originman_motion_library', 'rdk_training_status',
-            'rdk_platform_status', 'rdk_plugin_status', 'rdk_learning_guide',
+            'rdk_platform_status', 'rdk_plugin_status', 'rdk_learning_guide', 'rdk_auth_status',
         )}},
         'env': {'RDK_SIM2REAL_MCP_BASE_URL': 'https://rdkstudio.d-robotics.cc/robotics-learning'},
     }}}), 0o100644)

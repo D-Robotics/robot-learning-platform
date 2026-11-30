@@ -137,6 +137,7 @@ test('fresh Studio installs use the connection name recognized by its learning t
       rdk_platform_status: 'readonly',
       rdk_plugin_status: 'readonly',
       rdk_learning_guide: 'readonly',
+      rdk_auth_status: 'readonly',
     },
   });
   const permissions = { default: 'approval', tools: { rdk_workshop: 'deny' } };

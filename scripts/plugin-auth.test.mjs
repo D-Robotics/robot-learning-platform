@@ -585,6 +585,30 @@ test('unconnected requests and disabled Studio inheritance never start browser o
   assert.equal(f.seen.length, 0);
 });
 
+test('cookie() automatically claims an approved browser authorization without requiring a prior status() call', async (t) => {
+  const f = fixture(t);
+  const options = {
+    env: { RDK_SIM2REAL_MCP_BASE_URL: base },
+    cacheDirectory: f.dir,
+    fetchImpl: f.fetchImpl,
+    now: f.now,
+    openUrl: async () => {},
+  };
+  const starter = createPluginAuth(options);
+  await starter.call('rdk_auth_login', { openBrowser: false });
+  f.approve('alice');
+  // A fresh auth owner (simulating the next request or restarted MCP process)
+  // can immediately call cookie() without a separate rdk_auth_status step.
+  const next = createPluginAuth(options);
+  const claimed = await next.cookie();
+  assert.equal(claimed, 'rdk_sso_web_session=private-cookie');
+  assert.equal(fs.readdirSync(f.dir).filter((x) => x.endsWith('.pending.json')).length, 0);
+  const savedFiles = fs.readdirSync(f.dir);
+  assert.equal(savedFiles.length, 1);
+  assert.equal(fs.statSync(path.join(f.dir, savedFiles[0])).mode & 0o777, 0o600);
+  assert.equal((await createPluginAuth(options).status()).accountId, 'alice');
+});
+
 test('course readiness distinguishes a retired course from a rejected resource', async () => {
   const { classifyCourseReadinessResponse } =
     await import('../plugins/rdk-robot-learning-platform/scripts/authenticated-core.mjs');

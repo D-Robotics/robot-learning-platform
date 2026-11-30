@@ -18,6 +18,7 @@ export const STUDIO_READONLY_TOOLS = [
   'rdk_platform_status',
   'rdk_plugin_status',
   'rdk_learning_guide',
+  'rdk_auth_status',
 ];
 
 export { supportedNode } from './runtime-guard.mjs';

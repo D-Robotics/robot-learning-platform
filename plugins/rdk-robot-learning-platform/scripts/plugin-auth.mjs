@@ -12,7 +12,7 @@ export const AUTH_TOOLS = [
   {
     name: 'rdk_auth_login',
     description:
-      '未登录时开始浏览器账号授权，返回可点击的登录确认入口；在Studio中直接复用宿主当前账号。不会要求在聊天中填写密码。',
+      '未登录时发起一次浏览器账号授权（成功后本机 14 天内免重复登录），返回授权入口与连接码；Studio 中优先传 openBrowser:false 并按 studioNavigation 用 studio_open_url 打开右侧工作台。已绑定宿主账号时直接复用，不索取密码。',
     inputSchema: {
       type: 'object',
       properties: { openBrowser: { type: 'boolean' } },
@@ -23,7 +23,7 @@ export const AUTH_TOOLS = [
   {
     name: 'rdk_auth_switch_account',
     description:
-      '用户明确要求换学习平台账号时使用。Qoder 重新打开授权页，需要在浏览器选择另一个账号；Studio 在宿主账户菜单切换。不会更改原账号的实验或机器。',
+      '用户明确要求换学习平台账号时使用。重新打开授权页切换为另一个账号（授权后同样 14 天免重复登录）；已绑定宿主登录时在 Studio 账户菜单切换。不会更改原账号的实验或机器。',
     inputSchema: {
       type: 'object',
       properties: { openBrowser: { type: 'boolean' } },
@@ -33,7 +33,8 @@ export const AUTH_TOOLS = [
   },
   {
     name: 'rdk_auth_status',
-    description: '检查插件当前认证状态并领取已完成的浏览器登录结果；不返回Cookie、密码或会话密钥。',
+    description:
+      '检查插件当前认证状态并自动领取已完成的浏览器授权结果（返回是否已登录及免登有效期）；不返回Cookie、密码或会话密钥。',
     inputSchema: AUTH_SCHEMA,
     annotations: { readOnlyHint: true, destructiveHint: false },
   },
@@ -350,6 +351,48 @@ export function createPluginAuth({
     new PluginRequestError('AUTH_OPERATION_SUPERSEDED', '账号已切换，请用当前账号重新操作。', {
       httpStatus: 409,
     });
+  async function claimPending() {
+    if (!pending || pending.rejectedAccount) return publicPending();
+    if (!pollPromise) {
+      const expectedRevision = revision,
+        flow = pending;
+      pollPromise = (async () => {
+        const { status: code, value } = await request('/api/sso/plugin/poll', {
+          body: { id: flow.id },
+          headers: { authorization: 'Bearer ' + flow.secret },
+        });
+        assertRevision(expectedRevision);
+        if (code === 202) return publicPending();
+        if (value.status !== 'authenticated' || !safe(value))
+          throw new PluginRequestError('AUTH_RESPONSE_INVALID', '平台未返回明确的登录确认结果。');
+        const current = await readPrivate(pendingFilename);
+        if (!current || current.id !== flow.id || current.secret !== flow.secret)
+          throw new PluginRequestError(
+            'AUTH_OPERATION_SUPERSEDED',
+            '授权已退出或更新，不会恢复旧会话。',
+            { httpStatus: 409 },
+          );
+        if (flow.previousAccountId === value.accountId) {
+          pending = { ...flow, rejectedAccount: true };
+          await writePrivate(pendingFilename, pending, expectedRevision);
+          return publicPending();
+        }
+        await save(value, expectedRevision);
+        await discardPending(flow);
+        return null;
+      })();
+    }
+    const flight = pollPromise;
+    try {
+      return await flight;
+    } catch (error) {
+      if ((error.needsLogin || error.httpStatus === 403) && !pending?.previousAccountId)
+        await discardPending();
+      throw error;
+    } finally {
+      if (pollPromise === flight) pollPromise = null;
+    }
+  }
   async function cookie({ accountId } = {}) {
     const expectedRevision = revision;
     if (disconnected)
@@ -377,7 +420,18 @@ export function createPluginAuth({
         );
       return value.cookie;
     }
-    const saved = await read();
+    let saved = await read();
+    if (!saved && !accountId) {
+      if (startPromise) await startPromise;
+      saved = await read();
+      if (!saved) {
+        await restorePending();
+        if (pending && !pending.rejectedAccount) {
+          const progress = await claimPending();
+          if (progress === null) saved = await read();
+        }
+      }
+    }
     if (accountId && saved?.accountId !== accountId) throw accountChanged();
     if (saved) {
       try {
@@ -433,45 +487,11 @@ export function createPluginAuth({
     }
     if (!native && pending) {
       if (pending.rejectedAccount) return publicPending();
-      if (!pollPromise) {
-        const expectedRevision = revision,
-          flow = pending;
-        pollPromise = (async () => {
-          const { status: code, value } = await request('/api/sso/plugin/poll', {
-            body: { id: flow.id },
-            headers: { authorization: 'Bearer ' + flow.secret },
-          });
-          assertRevision(expectedRevision);
-          if (code === 202) return publicPending();
-          if (value.status !== 'authenticated' || !safe(value))
-            throw new PluginRequestError('AUTH_RESPONSE_INVALID', '平台未返回明确的登录确认结果。');
-          const current = await readPrivate(pendingFilename);
-          if (!current || current.id !== flow.id || current.secret !== flow.secret)
-            throw new PluginRequestError(
-              'AUTH_OPERATION_SUPERSEDED',
-              '授权已退出或更新，不会恢复旧会话。',
-              { httpStatus: 409 },
-            );
-          if (flow.previousAccountId === value.accountId) {
-            pending = { ...flow, rejectedAccount: true };
-            await writePrivate(pendingFilename, pending, expectedRevision);
-            return publicPending();
-          }
-          await save(value, expectedRevision);
-          await discardPending(flow);
-          return null;
-        })();
-      }
-      const flight = pollPromise;
       try {
-        const progress = await flight;
+        const progress = await claimPending();
         if (progress) return progress;
       } catch (error) {
-        if ((error.needsLogin || error.httpStatus === 403) && !pending?.previousAccountId)
-          await discardPending();
         return unavailable(error);
-      } finally {
-        if (pollPromise === flight) pollPromise = null;
       }
     }
     try {

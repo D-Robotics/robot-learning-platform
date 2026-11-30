@@ -97,16 +97,46 @@ export function createStudioPluginAuthRouter({
   }
 
   function page(response: Response, status: number, content: string): void {
+    const tokenStylesheet = `${escapeHtml(basePath)}/tokens.css`;
     response
       .status(status)
       .set({
         'Content-Security-Policy':
-          "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+          "default-src 'none'; style-src 'self' 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
         'X-Frame-Options': 'DENY',
       })
       .type('html')
       .send(
-        `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>授权学习平台插件</title><main><h1>授权学习平台插件</h1>${content}</main></html>`,
+        `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>授权学习平台插件 · RDK Robot Learning Platform</title>
+<link rel="stylesheet" href="${tokenStylesheet}"/>
+<style>
+  body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,'Segoe UI',Roboto,'PingFang SC','Microsoft YaHei',sans-serif}
+  .auth-card{width:min(420px,92vw);padding:28px 26px;border:1px solid var(--line);border-radius:14px;background:var(--panel)}
+  h1{margin:0 0 8px;font-size:20px}
+  p{margin:10px 0;font-size:14px;line-height:1.6}
+  .auth-sub{margin:0 0 16px;color:var(--muted);font-size:13px}
+  .auth-account{padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+  label{display:block;margin:14px 0 6px;font-size:13px;color:var(--muted-strong)}
+  input{width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid var(--line-strong);border-radius:8px;background:var(--bg);color:var(--text);font-size:16px;letter-spacing:0.12em;text-transform:uppercase}
+  button,.auth-cta{display:inline-block;width:100%;box-sizing:border-box;margin-top:16px;padding:11px 12px;border:0;border-radius:8px;background:var(--accent);color:var(--panel);font-size:15px;font-weight:600;text-align:center;text-decoration:none;cursor:pointer}
+  button:hover,.auth-cta:hover{filter:brightness(1.05)}
+  .auth-note{margin-top:14px;color:var(--muted);font-size:12px;line-height:1.5}
+  .auth-ok{padding:12px 14px;border-radius:8px;background:var(--green-soft);color:var(--green-text);font-weight:500}
+  .auth-err{padding:12px 14px;border-radius:8px;background:var(--red-soft);color:var(--red-text)}
+</style>
+</head>
+<body>
+<main class="auth-card">
+  <h1>授权学习平台插件</h1>
+  ${content}
+</main>
+</body>
+</html>`,
       );
   }
 
@@ -142,14 +172,24 @@ export function createStudioPluginAuthRouter({
   router.get(STUDIO_PLUGIN_AUTHORIZE_PATH, (request, response) => {
     const id = field(request.query.id, /^[a-f0-9]{32}$/);
     const flow = findFlow(id);
-    if (!flow) return page(response, 410, '<p>连接请求已过期，请在插件内重新申请。</p>');
-    if (flow.approved) return page(response, 200, '<p>已确认。请回到插件检查连接。</p>');
+    if (!flow)
+      return page(
+        response,
+        410,
+        '<p class="auth-err">连接请求已过期，请在插件内重新申请授权。</p>',
+      );
+    if (flow.approved)
+      return page(
+        response,
+        200,
+        '<p class="auth-ok">已确认授权，本机插件 14 天内免重复登录。现在可直接回到 Studio 或对话继续操作。</p>',
+      );
     const principal = auth.resolvePrincipal(request);
     if (!principal)
       return page(
         response,
         401,
-        `<p>请先登录学习平台，再确认连接。</p><p><a href="${escapeHtml(basePath + '/login?returnTo=' + encodeURIComponent(authorizePath + '?id=' + id))}">登录学习平台</a></p>`,
+        `<p class="auth-sub">请先登录 RDK 账号，再完成一次插件授权。</p><p><a class="auth-cta" href="${escapeHtml(basePath + '/login?returnTo=' + encodeURIComponent(authorizePath + '?id=' + id))}">登录学习平台并继续授权</a></p><p class="auth-note">登录并授权一次后，本机插件将在 14 天内自动复用当前账号，无需重复输入密码。</p>`,
       );
     const name = escapeHtml(principal.displayName ?? principal.accountId);
     // no-referrer would also make the browser send Origin: null on this
@@ -158,7 +198,7 @@ export function createStudioPluginAuthRouter({
     page(
       response,
       200,
-      `<p>当前账号：<strong>${name}</strong></p><p>输入插件显示的连接码。请只确认你本人发起的连接。</p><form method="post" action="${escapeHtml(authorizePath)}"><input type="hidden" name="id" value="${id}"><label>连接码 <input name="code" required maxlength="8" pattern="[A-Za-z0-9]{8}" autocapitalize="characters" autocomplete="off"></label> <button>确认授权</button></form>`,
+      `<p class="auth-account">当前账号：<strong>${name}</strong></p><p class="auth-sub">输入对话里显示的 8 位连接码完成本次授权。请只确认你本人发起的连接。</p><form method="post" action="${escapeHtml(authorizePath)}"><input type="hidden" name="id" value="${id}"/><label for="plugin-auth-code">连接码</label><input id="plugin-auth-code" name="code" required maxlength="16" autocapitalize="characters" autocomplete="off" autofocus placeholder="输入 8 位连接码"/><button type="submit">确认授权（14 天免重复登录）</button></form><p class="auth-note">仅需确认这一次；成功后本机插件将在 14 天内自动复用当前账号，不会保存你的密码。</p>`,
     );
   });
 
@@ -167,29 +207,55 @@ export function createStudioPluginAuthRouter({
     urlencoded({ extended: false, limit: '4kb' }),
     (request, response) => {
       if (request.get('origin') !== publicOrigin) {
-        return page(response, 403, '<p>请在学习平台授权页确认连接。</p>');
+        return page(response, 403, '<p class="auth-err">请在学习平台授权页确认连接。</p>');
       }
       const id = field(request.body?.id, /^[a-f0-9]{32}$/);
       const flow = findFlow(id);
-      if (!id || !flow) return page(response, 410, '<p>连接请求已过期，请在插件内重新申请。</p>');
-      if (flow.approved) return page(response, 200, '<p>已确认。请回到插件检查连接。</p>');
+      if (!id || !flow)
+        return page(
+          response,
+          410,
+          '<p class="auth-err">连接请求已过期，请在插件内重新申请授权。</p>',
+        );
+      if (flow.approved)
+        return page(
+          response,
+          200,
+          '<p class="auth-ok">已确认授权，本机插件 14 天内免重复登录。现在可直接回到 Studio 或对话继续操作。</p>',
+        );
       const session = readSession(request);
       if (!session)
-        return page(response, 401, '<p>学习平台登录已过期。请登录后重新打开授权链接。</p>');
-      const code = field(request.body?.code, /^[a-zA-Z0-9]{8}$/)?.toUpperCase();
+        return page(
+          response,
+          401,
+          '<p class="auth-err">学习平台登录已过期。请登录后重新打开授权链接。</p>',
+        );
+      const normalizedCode =
+        typeof request.body?.code === 'string'
+          ? request.body.code.trim().replace(/[\s-]+/g, '')
+          : '';
+      const code = field(normalizedCode, /^[a-zA-Z0-9]{8}$/)?.toUpperCase();
       if (!code || !timingSafeEqual(Buffer.from(code), Buffer.from(flow.userCode))) {
         if (++flow.attempts >= 5) {
           flows.delete(id);
-          return page(response, 410, '<p>连接码多次错误，请在插件内重新申请。</p>');
+          return page(
+            response,
+            410,
+            '<p class="auth-err">连接码多次错误，请在插件内重新申请授权。</p>',
+          );
         }
         return page(
           response,
           403,
-          `<p>连接码不匹配。<a href="${escapeHtml(authorizePath + '?id=' + id)}">返回重试</a></p>`,
+          `<p class="auth-err">连接码不匹配。<a href="${escapeHtml(authorizePath + '?id=' + id)}">返回重试</a></p>`,
         );
       }
       flow.approved = session;
-      return page(response, 200, '<p>授权成功。请回到插件继续 Workshop。</p>');
+      return page(
+        response,
+        200,
+        '<p class="auth-ok">授权成功，本机插件 14 天内免重复登录。现在可直接回到 Studio 或对话继续操作。</p>',
+      );
     },
   );
 
