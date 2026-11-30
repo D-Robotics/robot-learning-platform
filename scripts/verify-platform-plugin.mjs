@@ -492,8 +492,8 @@ async function main(distribution) {
     );
     assert.equal(
       curatedTools.length,
-      59,
-      `Default curated MCP surface must expose 59 tools (got ${curatedTools.length})`,
+      60,
+      `Default curated MCP surface must expose 60 tools (got ${curatedTools.length})`,
     );
     const extendedTools = await probeMcp(
       {

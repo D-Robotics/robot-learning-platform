@@ -702,3 +702,125 @@ test('shared OriginMan motion catalog and preview work without login while pinne
     (error) => error.needsLogin === true,
   );
 });
+
+test('exportOriginmanCpuBundle resolves prefix runId, extracts verified ZIP entries, and rejects tampered digests', async (t) => {
+  const { createHash } = await import('node:crypto');
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+
+  function makeStoreZip(files) {
+    const localParts = [];
+    const cdParts = [];
+    let offset = 0;
+    for (const [name, data] of files) {
+      const nameBuf = Buffer.from(name, 'utf8');
+      const local = Buffer.alloc(30);
+      local.writeUInt32LE(0x04034b50, 0);
+      local.writeUInt16LE(20, 4);
+      local.writeUInt16LE(0, 8);
+      local.writeUInt32LE(data.length, 18);
+      local.writeUInt32LE(data.length, 22);
+      local.writeUInt16LE(nameBuf.length, 26);
+      localParts.push(local, nameBuf, data);
+
+      const cd = Buffer.alloc(46);
+      cd.writeUInt32LE(0x02014b50, 0);
+      cd.writeUInt16LE(20, 4);
+      cd.writeUInt16LE(20, 6);
+      cd.writeUInt16LE(0, 10);
+      cd.writeUInt32LE(data.length, 20);
+      cd.writeUInt32LE(data.length, 24);
+      cd.writeUInt16LE(nameBuf.length, 28);
+      cd.writeUInt32LE(offset, 42);
+      cdParts.push(cd, nameBuf);
+      offset += 30 + nameBuf.length + data.length;
+    }
+    const cdBuf = Buffer.concat(cdParts);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(files.length, 8);
+    eocd.writeUInt16LE(files.length, 10);
+    eocd.writeUInt32LE(cdBuf.length, 12);
+    eocd.writeUInt32LE(offset, 16);
+    return Buffer.concat([...localParts, cdBuf, eocd]);
+  }
+
+  const runId = '8bda4c0d-065d-4f7c-9628-bcc12674c8f8';
+  const policyBytes = Buffer.from('originman-reference-v2-onnx-bytes');
+  const policySha256 = createHash('sha256').update(policyBytes).digest('hex');
+  const trajSha256 = 'b'.repeat(64);
+  const manifest = {
+    schemaVersion: 1,
+    runId,
+    contractId: 'custom-policy-originman-reference-v2',
+    runtime: { provider: 'CPUExecutionProvider', controlHz: 50, bpuQuantizationRequired: false },
+    policySha256,
+    trajectorySha256: trajSha256,
+    frames: 540,
+    fps: 50,
+    referenceLeadFrames: 6,
+    stanceProfile: 'source-neutral-v1',
+  };
+  const payloadFiles = [
+    ['manifest.json', Buffer.from(JSON.stringify(manifest), 'utf8')],
+    ['policy.onnx', policyBytes],
+    ['ref.npz', Buffer.from('fake-npz')],
+    ['reference.json', Buffer.from('{}')],
+    ['joint_map.json', Buffer.from('{}')],
+    ['act_onnx.py', Buffer.from('#!/usr/bin/env python3\n')],
+    ['README.md', Buffer.from('# X5 CPU\n')],
+  ];
+  const sums =
+    payloadFiles
+      .map(([name, buf]) => `${createHash('sha256').update(buf).digest('hex')}  ${name}`)
+      .join('\n') + '\n';
+  let zipBytes = makeStoreZip([...payloadFiles, ['SHA256SUMS.txt', Buffer.from(sums, 'utf8')]]);
+  let zipSha = createHash('sha256').update(zipBytes).digest('hex');
+
+  const f = await fixture(t, async (url) => {
+    const u = new URL(url);
+    if (u.pathname.endsWith('/runs/8bda4c0d')) {
+      return Response.json({
+        ok: true,
+        run: {
+          id: runId,
+          status: 'completed',
+          mock: false,
+          taskId: 'originman-reference-track',
+          contractId: 'custom-policy-originman-reference-v2',
+          artifact: { format: 'onnx', sha256: policySha256 },
+        },
+      });
+    }
+    if (u.pathname.endsWith(`/runs/${runId}/originman-cpu-bundle`)) {
+      return new Response(zipBytes, {
+        status: 200,
+        headers: {
+          'content-type': 'application/zip',
+          'x-bundle-sha256': zipSha,
+          'x-policy-sha256': policySha256,
+        },
+      });
+    }
+    throw new Error('Unexpected URL: ' + url);
+  });
+
+  const exported = await f.core.exportOriginmanCpuBundle({ runId: '8bda4c0d' });
+  t.after(() => fs.rmSync(path.dirname(exported.zipPath), { recursive: true, force: true }));
+  assert.equal(exported.status, 'exported');
+  assert.equal(exported.runId, runId);
+  assert.equal(exported.motionAuthorized, false);
+  assert.equal(exported.requiresHumanHoldConfirmation, true);
+  assert.deepEqual(fs.readFileSync(path.join(exported.bundleDir, 'policy.onnx')), policyBytes);
+
+  // Corrupting 1 byte inside policy.onnx while updating outer zipSha must fail SHA256SUMS verification.
+  const corruptedPayload = payloadFiles.map(([n, b]) =>
+    n === 'policy.onnx' ? [n, Buffer.from('corrupted-onnx-bytes')] : [n, b],
+  );
+  zipBytes = makeStoreZip([...corruptedPayload, ['SHA256SUMS.txt', Buffer.from(sums, 'utf8')]]);
+  zipSha = createHash('sha256').update(zipBytes).digest('hex');
+  await assert.rejects(
+    f.core.exportOriginmanCpuBundle({ runId: '8bda4c0d' }),
+    (err) => err.code === 'CPU_BUNDLE_DIGEST_MISMATCH',
+  );
+});
