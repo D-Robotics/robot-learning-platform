@@ -1416,3 +1416,123 @@ test('free choreography restores only the matching account draft and needs a fre
   const unauthenticated = await open(undefined, other.storage);
   assert.equal(unauthenticated.get('motion-sequence').children.length, 0);
 });
+
+test('unauthenticated visitors can browse and preview preset dances while training controls stay gated', async (t) => {
+  const page = await fs.readFile(
+    new URL('./public/originman-reference.html', import.meta.url),
+    'utf8',
+  );
+  const digest = 'b'.repeat(64);
+  const requested = [];
+  const url = new URL('https://platform.test/course/originman-reference.html?mode=preset');
+  const { get } = referencePageFixture(t, page, url, async (target, init) => {
+    const route = target.pathname.split('/api/v1/duck/')[1];
+    requested.push(route);
+    assert.notEqual(
+      route,
+      'compute-resources',
+      'guests must not trigger 401 compute-resource fetches',
+    );
+    if (route === 'originman-reference') {
+      return Response.json({
+        ok: true,
+        authenticated: false,
+        calibration: {
+          robot: { jointOrder: ['left_shoulder_pitch_joint'], massKg: 4.5 },
+          source: { name: 'OriginMan 标定', date: '2026-11-27' },
+          servoMap: [
+            {
+              joint: 'left_shoulder_pitch_joint',
+              servo: 1,
+              pwm_zero: 500,
+              sign: 1,
+              evidence: 'measured',
+            },
+          ],
+        },
+        example: {
+          schemaVersion: 1,
+          fps: 50,
+          joint_names: ['left_shoulder_pitch_joint'],
+          joint_pos: [[0]],
+          joint_vel: [[0]],
+        },
+        resources: [],
+      });
+    }
+    if (route === 'originman-motion/catalog') {
+      return Response.json({
+        ok: true,
+        catalogSource: 'configured-library',
+        presets: [
+          {
+            id: 'f3_routine',
+            displayName: '标准套路',
+            bpm: 100,
+            seconds: 42.1,
+            referenceMode: 'source-exact',
+          },
+          {
+            id: 'kit-v11-preset18',
+            displayName: '参考舞蹈 18',
+            bpm: 100,
+            seconds: 164.58,
+            referenceMode: 'source-exact',
+          },
+        ],
+        motions: [{ id: 'wave', displayName: '挥手', category: '上肢', frames: 120 }],
+        limits: { maxBlocks: 128, maxSeconds: 240, maxRepeats: 8 },
+      });
+    }
+    if (route === 'originman-motion/preview') {
+      assert.deepEqual(JSON.parse(init.body), { presetId: 'f3_routine' });
+      return Response.json({
+        ok: true,
+        preview: {
+          frames: 2105,
+          seconds: 42.1,
+          bpm: 100,
+          beats: 70.2,
+          referenceMode: 'source-exact',
+          trajectorySha256: digest,
+          joints: [
+            { name: 'left_shoulder_pitch_joint', min: -0.2, max: 0.4, values: [0, 0.2, 0.4] },
+          ],
+        },
+      });
+    }
+    throw new Error('Unexpected route: ' + route);
+  });
+
+  await import('./public/originman-reference-page.mjs?guest-preset-browse=1');
+  await settle();
+
+  assert.deepEqual(requested, ['originman-reference', 'originman-motion/catalog']);
+  assert.equal(get('login').hidden, false);
+  assert.equal(
+    get('login-link').href,
+    'https://platform.test/course/login?returnTo=%2Fcourse%2Foriginman-reference.html%3Fmode%3Dpreset',
+  );
+  assert.equal(get('training-error').hidden, true);
+  assert.equal(get('motion-retry').hidden, true);
+  assert.equal(get('motion-source').textContent, '2 支预置 · 1 个动作');
+  assert.equal(get('motion-preset').disabled, false);
+  assert.deepEqual(
+    [...get('motion-preset').options].map((option) => option.value),
+    ['f3_routine', 'kit-v11-preset18'],
+  );
+  assert.equal(get('motion-show-preset').disabled, false);
+  assert.equal(get('motion-prepare').disabled, false);
+  assert.equal(get('worker').disabled, true);
+  assert.equal(get('compute-link').hidden, true);
+  assert.match(get('worker-hint').textContent, /登录后可选择算力/);
+  assert.equal(get('file').disabled, true);
+  assert.equal(get('example').disabled, true);
+  assert.equal(get('example-download').disabled, false);
+  assert.equal(get('joints').children.length, 1);
+
+  get('motion-prepare').click();
+  await settle();
+  assert.equal(get('motion-result').hidden, false);
+  assert.equal(get('submit').disabled, true);
+});

@@ -112,6 +112,10 @@ export function registerSim2RealWorkshopRoutes(
   router: Router,
   deps: {
     requestOwner: (r: Request, s: Response) => string | undefined | null;
+    requestOptionalOwner?: (
+      r: Request,
+      s: Response,
+    ) => { authenticated: boolean; owner: string | undefined } | null;
     requireOriginmanReferenceWorker: (
       id: string,
       owner?: string,
@@ -121,19 +125,29 @@ export function registerSim2RealWorkshopRoutes(
 ) {
   const { sessions, experiments } = createPlatformWorkshopSessions();
   const api = (p: string) => options.prefix + '/workshop-sessions' + p;
+  const respond = async (s: Response, fn: () => Promise<unknown>) => {
+    s.setHeader('Cache-Control', 'no-store');
+    try {
+      s.json({ ok: true, schemaVersion: 1, ...((await fn()) as object) });
+    } catch (e) {
+      if (e instanceof ExperimentError) sendApiError(s, e.status, e.code, e.message);
+      else if (e instanceof OriginmanMotionError)
+        sendApiError(s, e.status, 'ORIGINMAN_MOTION_INVALID', e.message);
+      else sendApiError(s, 503, 'WORKSHOP_UNAVAILABLE', '课程暂不可用，保留原实验，不重新提交。');
+    }
+  };
   const handle = (fn: (r: Request, owner: string | undefined) => Promise<unknown>) =>
     wrapAsync(async (r, s) => {
       const owner = deps.requestOwner(r, s);
       if (owner === null) return;
-      s.setHeader('Cache-Control', 'no-store');
-      try {
-        s.json({ ok: true, schemaVersion: 1, ...((await fn(r, owner)) as object) });
-      } catch (e) {
-        if (e instanceof ExperimentError) sendApiError(s, e.status, e.code, e.message);
-        else if (e instanceof OriginmanMotionError)
-          sendApiError(s, e.status, 'ORIGINMAN_MOTION_INVALID', e.message);
-        else sendApiError(s, 503, 'WORKSHOP_UNAVAILABLE', '课程暂不可用，保留原实验，不重新提交。');
-      }
+      await respond(s, () => fn(r, owner));
+    });
+  // Shared read-only OriginMan motion library and baked preview routes carry no
+  // account state and trigger no worker execution; guests may browse and preview
+  // presets before signing in to train.
+  const handlePublic = (fn: (r: Request) => Promise<unknown>) =>
+    wrapAsync(async (r, s) => {
+      await respond(s, () => fn(r));
     });
   const requireActiveCourse = () => {
     if (isWebCloudDeployment())
@@ -146,41 +160,62 @@ export function registerSim2RealWorkshopRoutes(
   const motionApi = options.prefix + '/originman-motion';
   router.get(
     motionApi + '/catalog',
-    handle(async () => listOriginmanMotion()),
+    handlePublic(async () => listOriginmanMotion()),
   );
   router.post(
     motionApi + '/preview',
-    handle(async (request) => ({
+    handlePublic(async (request) => ({
       preview: summarizeOriginmanMotion(await prepareOriginmanMotion(request.body)),
     })),
   );
   router.get(
     motionApi + '/visual-scene',
-    handle(async () => readOriginmanMotionScene()),
+    handlePublic(async () => readOriginmanMotionScene()),
   );
   router.post(
     motionApi + '/playback',
-    handle(async (request) => readOriginmanMotionPlayback(request.body)),
+    handlePublic(async (request) => readOriginmanMotionPlayback(request.body)),
   );
   const referenceApi = options.prefix + '/originman-reference';
   router.get(
     referenceApi,
-    handle(async (_request, owner) => ({
-      draftScope: createHash('sha256')
-        .update(`originman-choreography:${owner === undefined ? 'local' : 'account:' + owner}`)
-        .digest('hex'),
-      calibration: originmanReferenceCalibration,
-      example: originmanReferenceExample(),
-      resources: (await listSim2RealComputeResources(owner))
-        .filter(
-          ({ status, source, mock, engines }) =>
-            status === 'online' &&
-            source !== 'local-agent' &&
-            mock === false &&
-            engines?.includes(ORIGINMAN_REFERENCE_ENGINE),
-        )
-        .map(({ id, name, cuda }) => ({ id, name, cuda })),
-    })),
+    wrapAsync(async (r, s) => {
+      const resolved = deps.requestOptionalOwner
+        ? deps.requestOptionalOwner(r, s)
+        : (() => {
+            const owner = deps.requestOwner(r, s);
+            return owner === null ? null : { authenticated: true, owner };
+          })();
+      if (resolved === null) return;
+      await respond(s, async () => {
+        if (!resolved.authenticated) {
+          return {
+            authenticated: false,
+            calibration: originmanReferenceCalibration,
+            example: originmanReferenceExample(),
+            resources: [],
+          };
+        }
+        const { owner } = resolved;
+        return {
+          authenticated: true,
+          draftScope: createHash('sha256')
+            .update(`originman-choreography:${owner === undefined ? 'local' : 'account:' + owner}`)
+            .digest('hex'),
+          calibration: originmanReferenceCalibration,
+          example: originmanReferenceExample(),
+          resources: (await listSim2RealComputeResources(owner))
+            .filter(
+              ({ status, source, mock, engines }) =>
+                status === 'online' &&
+                source !== 'local-agent' &&
+                mock === false &&
+                engines?.includes(ORIGINMAN_REFERENCE_ENGINE),
+            )
+            .map(({ id, name, cuda }) => ({ id, name, cuda })),
+        };
+      });
+    }),
   );
   router.post(
     referenceApi + '/validate',
