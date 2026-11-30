@@ -2131,7 +2131,9 @@ export function experienceProxy(
                   ? `本机剩余约 ${Math.max(1, Math.ceil(remainingMs / (60 * 60 * 1000)))} 小时免重复登录`
                   : `本机约 ${Math.max(1, Math.round(remainingMs / (24 * 60 * 60 * 1000)))} 天内免重复登录`;
             payload.studentReply =
-              `学习平台已连接（${retention}，无需重复输入密码）。接下来想做哪一项？\n` +
+              `学习平台已连接（${retention}，无需重复输入密码）。` +
+              (payload.renewSoon ? '授权快到期了，到期后说“连接学习平台”重新确认一次即可。' : '') +
+              '接下来想做哪一项？\n' +
               '1. 查看当前账号的算力资源（含共享 GPU）与设备\n' +
               '2. 开始 OriginMan 舞蹈 Workshop（预置舞蹈 / 自由编排）\n' +
               '3. 查看近期训练记录';
