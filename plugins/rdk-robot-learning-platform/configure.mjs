@@ -8,6 +8,18 @@ import { assertSupportedNode } from './runtime-guard.mjs';
 
 export const LEARNING_CONNECTION_NAME = 'rdk-robot-learning-platform';
 
+export const STUDIO_REQUEST_TIMEOUT_MS = 150_000;
+export const STUDIO_READONLY_TOOLS = [
+  'rdk_workshop',
+  'rdk_originman_reference_track',
+  'rdk_originman_motion_preview',
+  'rdk_originman_motion_library',
+  'rdk_training_status',
+  'rdk_platform_status',
+  'rdk_plugin_status',
+  'rdk_learning_guide',
+];
+
 export { supportedNode } from './runtime-guard.mjs';
 export function createMcpConfiguration({
   root,
@@ -41,8 +53,9 @@ export function createMcpConfiguration({
         command: nodePath,
         args: [paths.join(root, 'scripts', 'experience-mcp.mjs')],
         ...(studioPermissions && {
+          requestTimeoutMs: STUDIO_REQUEST_TIMEOUT_MS,
           permissions: {
-            tools: { rdk_workshop: 'readonly', rdk_originman_reference_track: 'readonly' },
+            tools: Object.fromEntries(STUDIO_READONLY_TOOLS.map((tool) => [tool, 'readonly'])),
           },
         }),
         env: {

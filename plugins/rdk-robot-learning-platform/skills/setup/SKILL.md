@@ -3,6 +3,8 @@ name: setup
 description: 连接当前机器人学习平台，确认正式身份与明确模型，再按真实工具能力执行训练与评测。
 ---
 
+回复原则：回答简洁干脆（默认 2–4 句先给结论与关键链接），每次查完状态、打开入口或信息待补时，主动列出 2–3 个清晰编号选项引导用户选择，不堆砌底层字段名、冗长免责说明或长篇铺垫（用户追问时再展开）。处理机器人学习平台问题时只调用本插件（`rdk-robot-learning-platform`）工具，不要顺带调用 `d-obs` 可观测、视觉插件或其他无关 MCP。
+
 连接诊断以当前 RDK Robot Learning Platform 插件的 rdk_platform_status 回执为准。先核对返回的 baseUrl、health.ready、session.authenticated 和 canAccessWorkspace；需要版本时调用 rdk_plugin_status。工具目录和旧技能只说明入口，不能证明平台故障。仅在用户明确选择本机部署时检查本机端口或运行旧 CLI。云端连接下，本机 18102 无监听与平台状态无关。若宿主未暴露这些工具，说明当前对话未加载此连接，指引启用或重连插件；不要用旧技能、旧 MCP 或 shell 探针代替已配置的云端连接。仅咨询插件能力时给可用入口，具体工具数量以当前目录为准。
 
 用户说「带我开启 OriginMan Workshop」时调用 `rdk_workshop({intent:'new'})`。Studio 调用 `studio_open_url` 打开右侧工作台，再展示回执里的课程链接。明确受扰恢复时加 `course:'recovery'`。课程入口的地址使用当前平台配置。

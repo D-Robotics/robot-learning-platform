@@ -1823,8 +1823,17 @@ export function experienceProxy(
               note: '宿主名称与版本由客户端自行报告，不是原生窗口验收；宿主模型未执行工具时本接口无法替它证明就绪。',
             },
             studentReply: runtime.loadedSourcesMatch
-              ? `当前实际运行插件 ${runtime.version}，加载源码核对一致。此项未验证平台连接或实机效果。`
+              ? `机器人学习插件已就绪（当前版本 ${runtime.version}，本地源码核对一致；尚未检查平台连接与设备）。`
               : '当前进程与分发记录未核对通过，请刷新插件连接后再检查；暂不执行训练或实体操作。',
+            nextChoices: runtime.loadedSourcesMatch
+              ? [
+                  '检查学习平台连通与登录状态',
+                  '开始 OriginMan 舞蹈 Workshop（预置舞蹈 / 自由编排）',
+                  '选择机型开始仿真、训练或真机部署预检',
+                ]
+              : ['刷新插件连接后重新核对版本'],
+            delivery:
+              '回答简洁干脆（2–3 句）：先报版本号和核对结论，再列出 nextChoices 编号选项引导用户选择。不要展开 diagnostics.note 等内部字段，不要顺带调用可观测或视觉等无关插件。',
           };
         } else if (params.name === DEVELOPMENT_TARGET_TOOL.name) {
           payload = await developmentTargets(params.arguments ?? {}, {

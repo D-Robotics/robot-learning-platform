@@ -1,9 +1,10 @@
-# RDK Robot Learning 插件（Qoder / Studio） 0.6.90
+# RDK Robot Learning 插件（Qoder / Studio） 0.7.17
 
 **安装先运行对应的 setup。** 根目录的 `.mcp.json` 在安装前是待配置入口，安装后导入该文件。通用 MCP/DSH 宿主可复制它的命令、参数和平台地址。`mcp/source-checkout.example.json` 是平台源码开发者使用的示例。旧版 0.6.33 的传输诊断有限，遇到 `fetch failed` 请升级并调用 `rdk_platform_status` 核对平台地址、健康和登录状态。
 
 自建算力请看 [Worker 接入协议](references/runner-contract.md)，包括 `GET /healthz` 和 `POST /train`。
 
+0.7.17 对齐 Studio 安装器与打包器的只读工具白名单和 150s 超时配置，补充 `rdk_platform_status` / `rdk_plugin_status` / `rdk_learning_guide` 只读权限；精简自检与入口回执，增加明确编号选项引导用户选择，并约束不串调可观测或视觉等无关插件。
 
 0.6.90 OriginMan 舞蹈自动迭代使用目标和总预算启动。平台后台负责训练、独立评测和预算。Studio 自首轮起在右侧实时展示进度、每轮改动、回放和 ONNX；关闭 Studio 后，原实验仍由平台接续。
 

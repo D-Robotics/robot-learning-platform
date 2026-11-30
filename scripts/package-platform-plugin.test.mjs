@@ -178,6 +178,7 @@ with zipfile.ZipFile(portable) as archive:
     assert config['permissions']['tools'] == dict.fromkeys([
         'rdk_workshop', 'rdk_originman_reference_track', 'rdk_originman_motion_library',
         'rdk_originman_motion_preview', 'rdk_training_status',
+        'rdk_platform_status', 'rdk_plugin_status', 'rdk_learning_guide',
     ], 'readonly')
     guide = archive.read(root + 'STUDIO-SETUP.md').decode()
     for launcher in ['setup-studio-windows.cmd', 'setup-studio-macos.command']:
