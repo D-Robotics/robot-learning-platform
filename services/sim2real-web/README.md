@@ -255,9 +255,15 @@ sudo install -d -o sim2real -g sim2real -m 0700 /var/lib/rdk-robot-learning-plat
    # DSH 是显式启用的可选运行时；只有设置 RDK_SIM2REAL_DSH_RUNTIME=1
    # 并配置 provider credential 后才需要这个会话目录，unit 只开放此目录。
    sudo install -d -o sim2real -g sim2real -m 0700 /var/lib/sim2real/dsh
+   # 备份目录必须先于首次运行存在：unit 的 ReadWritePaths 只对已存在的路径开放写权限。
+   sudo install -d -o root -g root -m 0700 /var/backups/rdk-sim2real
    sudo systemctl daemon-reload
    sudo systemctl enable --now sim2real-backup.timer
    ```
+
+   备份脚本会短暂停止 `sim2real-web`（默认 03:15 触发，保留 14 天已校验快照）；
+   安装后可先手动执行一次 `sudo systemctl start sim2real-backup.service`，在
+   `journalctl -u sim2real-backup.service` 看到 `verified snapshot=` 即表示链路可用。
 
    `sim2real-backup.timer` 默认备份 standalone 台账；备份脚本会自动跟随当前 active 的
    `studio-integrated-sim2real.service`。如果主机同时安装了两个版本，使用 root-only

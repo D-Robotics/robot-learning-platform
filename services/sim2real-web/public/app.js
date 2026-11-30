@@ -2107,7 +2107,43 @@ function friendlyError(error, fallback = '操作失败') {
   return raw.replace(/contract\.jointCount must be a positive number/gi, '关节数量必须是大于 0 的数字').replace(/must be a positive number/gi, '必须是大于 0 的数字').replace(/is required/gi, '为必填项');
 }
 
+// The trusted-proxy adapter signs each mutating request per wall-clock second
+// and rejects a replayed signature as unauthenticated. Two submits to the same
+// endpoint inside one second therefore look like a login failure to the user;
+// space identical mutating requests just over one second apart instead. Only a
+// request that actually has to wait goes through an await, so a cold request
+// still starts its fetch synchronously like before.
+const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const lastMutationSentAt = new Map();
+const MUTATION_SPACING_MS = 1100;
+
+function mutationSlotDelay(path, method) {
+  const elapsed = Date.now() - (lastMutationSentAt.get(`${method} ${path}`) || 0);
+  return Math.max(0, MUTATION_SPACING_MS - elapsed);
+}
+
+function sleepBeforeMutation(delay, signal) {
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, delay);
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 async function request(path, options = {}) {
+  const method = String(options.method || 'GET').toUpperCase();
+  if (MUTATING_METHODS.has(method)) {
+    const delay = mutationSlotDelay(path, method);
+    if (delay > 0) await sleepBeforeMutation(delay, options.signal);
+    lastMutationSentAt.set(`${method} ${path}`, Date.now());
+  }
   const headers = Object.assign(
     options.body ? { 'content-type': 'application/json' } : {},
     options.headers || {},

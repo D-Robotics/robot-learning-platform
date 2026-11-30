@@ -54,6 +54,16 @@ try {
     '{"id":"audit-0","at":"2026-09-12T00:00:00.000Z","action":"POST /api/models","resourceType":"models","outcome":"succeeded","status":201}\n',
     { mode: 0o600 },
   );
+  // Deployment state beside the ledger must travel with the snapshot: the device
+  // registries and the admin-edited hot-apply configuration.
+  const platformConfig = `${JSON.stringify({
+    schemaVersion: 2,
+    values: { RDK_SIM2REAL_MAX_ACTIVE_RUNS: '6' },
+    audit: [],
+  })}\n`;
+  await writeFile(path.join(storage, 'devices.json'), '{"devices":[]}\n', { mode: 0o600 });
+  await writeFile(path.join(storage, 'device-connections.json'), '[]', { mode: 0o600 });
+  await writeFile(path.join(storage, 'platform-config.json'), platformConfig, { mode: 0o600 });
 
   const video = Buffer.from('verified dance fixture');
   const digest = createHash('sha256').update(video).digest('hex');
@@ -90,9 +100,14 @@ try {
   const first = await createBackup({ storageDir: storage, output: snapshot });
   assert.equal(first.manifest.consistency, 'quiesced');
   const verified = await verifySnapshot(snapshot);
-  assert.equal(verified.files, 9);
+  assert.equal(verified.files, 12);
   assert.ok(verified.manifest.files.some((file) => file.path === tracePath));
   assert.ok(verified.manifest.files.some((file) => file.path === session));
+  assert.ok(
+    verified.manifest.files.some(
+      (file) => file.path === 'platform-config.json' && file.kind === 'state',
+    ),
+  );
   assert.ok(
     verified.manifest.files.every((file) => !file.path.startsWith('dance-evaluation-staging/')),
   );
@@ -130,6 +145,8 @@ try {
   assert.deepEqual(await readFile(path.join(restored, tracePath)), trace);
   assert.equal(await readFile(path.join(restored, reportPath), 'utf8'), report);
   assert.equal(await readFile(path.join(restored, session), 'utf8'), '{}');
+  assert.equal(await readFile(path.join(restored, 'platform-config.json'), 'utf8'), platformConfig);
+  assert.equal(await readFile(path.join(restored, 'device-connections.json'), 'utf8'), '[]');
   assert.equal(JSON.parse(await readFile(path.join(restored, 'sim2real.json'), 'utf8')).version, 1);
   const restoredLedger = JSON.parse(await readFile(path.join(restored, 'sim2real.json'), 'utf8'));
   assert.equal(restoredLedger.artifacts[0].id, 'artifact-1');

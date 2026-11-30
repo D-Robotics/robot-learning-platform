@@ -1814,7 +1814,9 @@ describe('station device manager before board readiness', () => {
     releaseHealth?.({ available: false, state: 'offline' });
     await new Promise((resolve) => setTimeout(resolve, 20));
     pair.click();
-    await vi.waitFor(() => expect(pairingPosts(requests)).toHaveLength(2));
+    // The workbench spaces identical mutating requests just over a second apart so the
+    // trusted-proxy replay guard cannot report the second initialization as a login failure.
+    await vi.waitFor(() => expect(pairingPosts(requests)).toHaveLength(2), { timeout: 3000 });
     expect(errors).toEqual([]);
   });
 });
