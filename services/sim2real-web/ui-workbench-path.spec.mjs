@@ -246,7 +246,7 @@ for (const key of ['robot', 'workshop']) {
   link.searchParams.set('ref', 'plugin');
   link.hash = 'train/prepare';
   await page.goto(link.href, { waitUntil: 'domcontentloaded' });
-  const product = page.locator('#product-select');
+  const product = page.locator('#topbar-product-select');
   record(`${key} bookmark opens OriginMan`, (await product.inputValue()) === 'originman');
   await product.selectOption('microduck');
   const updated = new URL(page.url());
