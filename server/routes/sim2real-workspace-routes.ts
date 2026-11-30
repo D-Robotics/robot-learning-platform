@@ -696,6 +696,53 @@ export function registerSim2RealWorkspaceRoutes(
     }),
   );
 
+  const WORKBENCH_VIEWS: Record<string, { label: string; fragment: string; entryPath?: string }> = {
+    overview: { label: '工作台', fragment: '#overview' },
+    simulate: { label: '数据与仿真', fragment: '#simulate' },
+    train: { label: '训练与策略', fragment: '#train' },
+    evaluate: { label: '评测与证据', fragment: '#evaluate' },
+    deploy: { label: '设备与发布', fragment: '#deploy' },
+    resources: { label: '执行资源', fragment: '#resources' },
+    records: { label: '证据与记录', fragment: '#records' },
+    station: { label: '设备与发布', fragment: '#station' },
+    classroom: {
+      label: 'OriginMan 舞蹈 Workshop',
+      fragment: '#classroom',
+      entryPath: '/workshop.html?course=dance',
+    },
+  };
+
+  router.get(
+    api('/workbench'),
+    wrapAsync(async (request, response) => {
+      const owner = deps.requestOwner(request, response);
+      if (owner === null) return;
+      response.setHeader('Cache-Control', 'no-store');
+      const rawView = cleanText(request.query.view, 64).toLowerCase().replace(/^#/, '');
+      const view = rawView || 'overview';
+      const entry = WORKBENCH_VIEWS[view];
+      if (!entry) {
+        sendApiError(
+          response,
+          400,
+          'SIM2REAL_INVALID_WORKBENCH_VIEW',
+          `不支持的工作台视图「${rawView}」，可选：${Object.keys(WORKBENCH_VIEWS).join(' / ')}。`,
+          { retryable: false },
+        );
+        return;
+      }
+      response.json({
+        ok: true,
+        workbench: {
+          view,
+          label: entry.label,
+          fragment: entry.fragment,
+          ...(entry.entryPath ? { entryPath: entry.entryPath } : {}),
+        },
+      });
+    }),
+  );
+
   router.get(
     api('/artifacts'),
     wrapAsync(async (request, response) => {

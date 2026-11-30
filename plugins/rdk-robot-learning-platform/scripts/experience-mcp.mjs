@@ -25,7 +25,7 @@ import {
   prepareTraining,
   readOriginmanEvaluation,
 } from './workflow-inspection.mjs';
-import { enrichToolError, workshopEvidenceMessage } from './plugin-errors.mjs';
+import { PluginRequestError, enrichToolError, workshopEvidenceMessage } from './plugin-errors.mjs';
 import { AUTH_TOOLS } from './plugin-auth.mjs';
 import { SHORT_TRAINING_TOOLS, shortTraining } from './short-training.mjs';
 import { EXPERIMENT_TOOLS, experimentContext } from './experiment-context.mjs';
@@ -774,6 +774,84 @@ export function withDancePreview(payload, audience) {
   };
 }
 
+const WORKBENCH_VIEWS = Object.freeze({
+  overview: { label: '工作台', fragment: '#overview' },
+  simulate: { label: '数据与仿真', fragment: '#simulate' },
+  train: { label: '训练与策略', fragment: '#train' },
+  evaluate: { label: '评测与证据', fragment: '#evaluate' },
+  deploy: { label: '设备与发布', fragment: '#deploy' },
+  resources: { label: '执行资源', fragment: '#resources' },
+  records: { label: '证据与记录', fragment: '#records' },
+  station: { label: '设备与发布', fragment: '#station' },
+  classroom: {
+    label: 'OriginMan 舞蹈 Workshop',
+    fragment: '#classroom',
+    pathname: '/workshop.html',
+    search: '?course=dance',
+  },
+});
+const DOCS_FORUM_ALIASES = new Set(['forum', '社区', '论坛', 'discourse']);
+const PHYSICAL_EVAL_UNAVAILABLE = Object.freeze({
+  rdk_physical_evaluation_logs: {
+    message: '当前平台未提供独立物理评测日志接口。',
+    nextAction:
+      '请用 rdk_physical_evaluation_status 查看评测报告，或用 rdk_run_logs 查看原训练 Run 日志。',
+  },
+  rdk_physical_evaluation_status: {
+    message: '当前平台未提供物理评测自动对比接口。',
+    nextAction:
+      '请不带 compareWithEvaluationId 分别调用 rdk_physical_evaluation_status 读取两份评测报告，或在工作台「结果对比」页查看。',
+  },
+  rdk_physical_evaluation_submit: {
+    message: '当前平台未提供独立物理评测提交接口。',
+    nextAction:
+      'OriginMan 舞蹈请用 rdk_originman_dance_evaluate / rdk_originman_dance_acceptance，其他任务请在工作台评测页发起。',
+  },
+  rdk_physical_evaluation_cancel: {
+    message: '当前平台未提供独立物理评测取消接口。',
+    nextAction: '请先调用 rdk_physical_evaluation_status 核对当前评测状态。',
+  },
+});
+
+export function resolveWorkbenchEntry(baseUrl, args = {}) {
+  const input = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
+  const unknown = Object.keys(input).filter((k) => k !== 'view');
+  if (unknown.length > 0 || (input.view !== undefined && typeof input.view !== 'string'))
+    throw new PluginRequestError(
+      'INVALID_WORKBENCH_VIEW',
+      'rdk_workbench_open 仅接受字符串参数 view（可省略，默认 overview）。',
+      { httpStatus: 400 },
+    );
+  const raw = (input.view ?? '').trim().toLowerCase().replace(/^#/, '');
+  const view = raw || 'overview';
+  const target = WORKBENCH_VIEWS[view];
+  if (!target)
+    throw new PluginRequestError(
+      'INVALID_WORKBENCH_VIEW',
+      `不支持的工作台视图「${input.view}」，可选：${Object.keys(WORKBENCH_VIEWS).join(' / ')}。`,
+      { httpStatus: 400 },
+    );
+  const root = baseUrl.replace(/\/+$/, '');
+  const url = target.pathname
+    ? new URL(root + target.pathname + (target.search ?? ''))
+    : new URL(root + '/');
+  if (!target.pathname) url.hash = target.fragment;
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
+    throw new PluginRequestError('INVALID_WORKBENCH_URL', '平台地址无效，无法构造工作台链接。', {
+      httpStatus: 400,
+    });
+  return {
+    ok: true,
+    view,
+    label: target.label,
+    fragment: target.fragment,
+    url: url.href,
+    hostAction: { tool: 'studio_open_url', arguments: { url: url.href } },
+    ...workshopPageNavigation(url.href),
+    studentReply: `[打开学习工作台 · ${target.label}](${url.href})`,
+  };
+}
+
 export function experienceProxy(
   upstream,
   {
@@ -786,6 +864,7 @@ export function experienceProxy(
 ) {
   let workflow = null;
   let danceFlow = null;
+  let docsManualIndex = null;
   const confirmedDancePlans = new Map();
   const referenceDancePlans = new Map();
   const baseUrl = authentication?.audience ?? env.RDK_SIM2REAL_MCP_BASE_URL;
@@ -1620,12 +1699,15 @@ export function experienceProxy(
     if (
       method === 'tools/call' &&
       (EXPERIENCE_TOOLS.some((t) => t.name === params.name) ||
-        (params.name === 'rdk_datasets_list' && upstream.readDatasets))
+        (params.name === 'rdk_datasets_list' && upstream.readDatasets) ||
+        (params.name === 'rdk_workbench_open' && baseUrl))
     ) {
       try {
         let payload;
         const operationId = 'om-' + randomUUID().replaceAll('-', '').slice(0, 20);
-        if (params.name === ORIGINMAN_REFERENCE_TOOL.name) {
+        if (params.name === 'rdk_workbench_open') {
+          payload = resolveWorkbenchEntry(baseUrl, params.arguments ?? {});
+        } else if (params.name === ORIGINMAN_REFERENCE_TOOL.name) {
           if (
             Object.keys(input).some((name) => !['runId', 'mode'].includes(name)) ||
             (input.mode !== undefined &&
@@ -2139,7 +2221,9 @@ export function experienceProxy(
                   ? `本机剩余约 ${Math.max(1, Math.ceil(remainingMs / (60 * 60 * 1000)))} 小时免重复登录`
                   : `本机约 ${Math.max(1, Math.round(remainingMs / (24 * 60 * 60 * 1000)))} 天内免重复登录`;
             payload.studentReply =
-              `学习平台已连接（${retention}，无需重复输入密码）。接下来想做哪一项？\n` +
+              `学习平台已连接（${retention}，无需重复输入密码）。` +
+              (payload.renewSoon ? '授权快到期了，到期后说“连接学习平台”重新确认一次即可。' : '') +
+              '接下来想做哪一项？\n' +
               '1. 查看当前账号的算力资源（含共享 GPU）与设备\n' +
               '2. 开始 OriginMan 舞蹈 Workshop（预置舞蹈 / 自由编排）\n' +
               '3. 查看近期训练记录';
@@ -2542,7 +2626,74 @@ export function experienceProxy(
         signal?.throwIfAborted();
       }
     }
-    const response = await upstream.request(method, params, { signal });
+    let effectiveParams = params;
+    if (
+      method === 'tools/call' &&
+      params.name === 'rdk_docs_toc' &&
+      typeof params.arguments?.manual === 'string' &&
+      params.arguments.manual.trim()
+    ) {
+      const rawManual = params.arguments.manual.trim();
+      const lower = rawManual.toLowerCase();
+      const dashed = lower.replace(/[\s_]+/g, '-');
+      if (!DOCS_FORUM_ALIASES.has(lower)) {
+        if (!docsManualIndex) {
+          try {
+            const listed = readToolResult(
+              await upstream.request(
+                'tools/call',
+                { name: 'rdk_docs_manuals', arguments: {} },
+                { signal },
+              ),
+            );
+            if (Array.isArray(listed?.manuals) && listed.manuals.length > 0) {
+              const lookup = new Map();
+              const ids = [];
+              for (const m of listed.manuals) {
+                if (typeof m?.id !== 'string' || !m.id) continue;
+                ids.push(m.id);
+                lookup.set(m.id.toLowerCase(), m.id);
+                lookup.set(m.id.toLowerCase().replace(/[\s_]+/g, '-'), m.id);
+                for (const alias of Array.isArray(m.aliases) ? m.aliases : []) {
+                  if (typeof alias !== 'string' || !alias) continue;
+                  lookup.set(alias.toLowerCase(), m.id);
+                  lookup.set(alias.toLowerCase().replace(/[\s_]+/g, '-'), m.id);
+                }
+              }
+              docsManualIndex = { lookup, ids };
+            }
+          } catch {
+            signal?.throwIfAborted();
+          }
+        }
+        if (docsManualIndex) {
+          const resolved = docsManualIndex.lookup.get(lower) ?? docsManualIndex.lookup.get(dashed);
+          if (resolved) {
+            if (resolved !== rawManual)
+              effectiveParams = { ...params, arguments: { ...params.arguments, manual: resolved } };
+          } else {
+            const payload = {
+              ok: false,
+              error: {
+                platformCode: 'INVALID_DOCS_MANUAL',
+                httpStatus: 400,
+                message: `未识别的手册 ID「${rawManual}」，可选：${docsManualIndex.ids.join(' / ')}（或 forum）。`,
+                nextAction: '先调用 rdk_docs_manuals 查看可用手册 ID 和别名，再调用 rdk_docs_toc。',
+              },
+            };
+            return enrichToolError(
+              {
+                isError: true,
+                structuredContent: payload,
+                content: [{ type: 'text', text: JSON.stringify(payload) }],
+              },
+              params.name,
+            );
+          }
+        }
+      }
+    }
+    const response = await upstream.request(method, effectiveParams, { signal });
     if (method === 'tools/call' && params.name === 'rdk_runs_replay' && !response.isError) {
       try {
         const original = readToolResult(response);
@@ -2612,32 +2763,121 @@ export function experienceProxy(
       const referenceOnly =
         Object.keys(args).every((key) => key === 'robot') &&
         (args.robot === undefined || args.robot === 'microduck');
-      if (referenceOnly) {
+      const runScopedMicroduck =
+        Object.keys(args).every((key) => key === 'robot' || key === 'runId') &&
+        (args.robot === undefined || args.robot === 'microduck') &&
+        typeof args.runId === 'string' &&
+        args.runId.trim().length > 0 &&
+        Boolean(baseUrl);
+      if (referenceOnly || runScopedMicroduck) {
         try {
           readToolResult(response);
         } catch (error) {
           if (error.platformCode !== 'SIM2REAL_API_NOT_FOUND' || error.httpStatus !== 404)
             return response;
-          try {
-            const overview = readToolResult(
-              await upstream.request(
-                method,
-                {
-                  name: 'rdk_workspace_overview',
-                  arguments: {},
-                },
-                { signal },
-              ),
+          if (referenceOnly) {
+            try {
+              const overview = readToolResult(
+                await upstream.request(
+                  method,
+                  {
+                    name: 'rdk_workspace_overview',
+                    arguments: {},
+                  },
+                  { signal },
+                ),
+              );
+              const entry = workspaceReferenceEntry(overview);
+              if (entry)
+                return {
+                  structuredContent: entry,
+                  content: [{ type: 'text', text: JSON.stringify(entry) }],
+                };
+            } catch {
+              signal?.throwIfAborted();
+            }
+          } else {
+            const runId = args.runId.trim();
+            const statusResp = await upstream.request(
+              method,
+              { name: 'rdk_training_status', arguments: { runId } },
+              { signal },
             );
-            const entry = workspaceReferenceEntry(overview);
-            if (entry)
-              return {
-                structuredContent: entry,
-                content: [{ type: 'text', text: JSON.stringify(entry) }],
+            if (statusResp.isError) return enrichToolError(statusResp, params.name);
+            const run = readToolResult(statusResp);
+            const taskId = String(run?.taskId ?? run?.run?.taskId ?? '');
+            if (/^originman/i.test(taskId)) {
+              const payload = {
+                ok: false,
+                error: {
+                  platformCode: 'ORIGINMAN_SIMULATOR_UNSUPPORTED',
+                  httpStatus: 400,
+                  message: `Run ${runId} 属于 OriginMan 任务（${taskId}），不使用 MicroDuck 浏览器仿真器。`,
+                  nextAction:
+                    '请用 rdk_originman_dance_replay_read 或 rdk_training_status 查看该 Run 的仿真回放链接。',
+                },
               };
-          } catch {
-            signal?.throwIfAborted();
+              return enrichToolError(
+                {
+                  isError: true,
+                  structuredContent: payload,
+                  content: [{ type: 'text', text: JSON.stringify(payload) }],
+                },
+                params.name,
+              );
+            }
+            const simUrl = new URL(baseUrl.replace(/\/+$/, '') + '/');
+            simUrl.searchParams.set('simulatorRun', runId);
+            simUrl.hash = 'simulate';
+            const entryPath = simUrl.pathname.replace(/\/$/, '') + '/mujoco/microduck/';
+            const entry = {
+              ok: true,
+              robot: 'microduck',
+              runId,
+              fragment: '#simulate',
+              entryUrl: entryPath,
+              url: simUrl.href,
+              hostAction: { tool: 'studio_open_url', arguments: { url: simUrl.href } },
+              ...workshopPageNavigation(simUrl.href),
+              note: '当前平台未提供按 Run 直接预载策略的调试接口；已核验该训练记录存在，可在工作台仿真页打开参考仿真或查看原 Run 回放。',
+            };
+            return {
+              structuredContent: entry,
+              content: [{ type: 'text', text: JSON.stringify(entry) }],
+            };
           }
+        }
+      }
+    }
+    if (
+      method === 'tools/call' &&
+      response.isError &&
+      Object.hasOwn(PHYSICAL_EVAL_UNAVAILABLE, params.name) &&
+      (params.name !== 'rdk_physical_evaluation_status' ||
+        Boolean(params.arguments?.compareWithEvaluationId))
+    ) {
+      try {
+        readToolResult(response);
+      } catch (error) {
+        if (error.platformCode === 'SIM2REAL_API_NOT_FOUND' && error.httpStatus === 404) {
+          const info = PHYSICAL_EVAL_UNAVAILABLE[params.name];
+          const payload = {
+            ok: false,
+            error: {
+              platformCode: 'PLATFORM_FEATURE_UNAVAILABLE',
+              httpStatus: 501,
+              message: info.message,
+              nextAction: info.nextAction,
+            },
+          };
+          return enrichToolError(
+            {
+              isError: true,
+              structuredContent: payload,
+              content: [{ type: 'text', text: JSON.stringify(payload) }],
+            },
+            params.name,
+          );
         }
       }
     }

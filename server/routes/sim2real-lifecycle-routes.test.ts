@@ -269,4 +269,43 @@ describe('Sim2Real lifecycle registry routes', () => {
     );
     expect(Array.isArray(payload.evaluations)).toBe(true);
   });
+
+  it('resolves workbench views and rejects unknown views on /api/sim2real/workbench', async () => {
+    const router = createSim2RealRouter();
+    const def = await invoke(router, 'get', '/api/sim2real/workbench', {});
+    expect(def.statusCode).toBe(200);
+    expect(def.body).toEqual({
+      ok: true,
+      workbench: { view: 'overview', label: '工作台', fragment: '#overview' },
+    });
+
+    const train = await invoke(router, 'get', '/api/sim2real/workbench', {
+      query: { view: 'train' },
+    });
+    expect(train.statusCode).toBe(200);
+    expect(train.body).toEqual({
+      ok: true,
+      workbench: { view: 'train', label: '训练与策略', fragment: '#train' },
+    });
+
+    const classroom = await invoke(router, 'get', '/api/sim2real/workbench', {
+      query: { view: 'classroom' },
+    });
+    expect(classroom.statusCode).toBe(200);
+    expect(classroom.body).toEqual({
+      ok: true,
+      workbench: {
+        view: 'classroom',
+        label: 'OriginMan 舞蹈 Workshop',
+        fragment: '#classroom',
+        entryPath: '/workshop.html?course=dance',
+      },
+    });
+
+    const bad = await invoke(router, 'get', '/api/sim2real/workbench', {
+      query: { view: 'nonexistent' },
+    });
+    expect(bad.statusCode).toBe(400);
+    expect((bad.body as { error: string }).error).toBe('SIM2REAL_INVALID_WORKBENCH_VIEW');
+  });
 });

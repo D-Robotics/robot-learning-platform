@@ -223,6 +223,42 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/OverviewResponse" }
         "401": { $ref: "#/components/responses/AuthRequired" }
+  /api/v1/duck/workbench:
+    get:
+      tags: [workspace]
+      summary: Resolve a workbench view entry fragment for embedded hosts
+      operationId: getWorkbenchEntry
+      description: >-
+        Returns the canonical view metadata and hash fragment for a workbench
+        sub-page so MCP hosts and embedded Studio clients can open it without
+        hardcoding routes.
+      parameters:
+        - in: query
+          name: view
+          schema:
+            type: string
+            enum: [overview, simulate, train, evaluate, deploy, resources, records, station, classroom]
+          description: Target workbench view; defaults to overview.
+      responses:
+        "200":
+          description: Resolved workbench view descriptor.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, workbench]
+                properties:
+                  ok: { const: true }
+                  workbench:
+                    type: object
+                    required: [view, label, fragment]
+                    properties:
+                      view: { type: string }
+                      label: { type: string }
+                      fragment: { type: string }
+                      entryPath: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthRequired" }
   /api/v1/duck/workspace-summary:
     get:
       tags: [workspace]
