@@ -39,6 +39,48 @@ class ContractVersionTests(unittest.TestCase):
         exported = reference(torch.from_numpy(observations), torch.from_numpy(residuals)).detach().numpy()
         np.testing.assert_allclose(exported, expected, atol=2e-6)
 
+    def test_reference_policy_onnx_opset17_is_finite_at_zero_phase_and_cardinal_points(self):
+        try:
+            import onnxruntime as ort
+        except ImportError:
+            self.skipTest('onnxruntime not installed')
+        import io as _io
+
+        reference = ReferenceControl([
+            {"type": "alternating-arms", "beats": 4, "intensity": .5},
+        ], JOINT_NAMES)
+        reference.eval()
+
+        class _ExportActor(torch.nn.Module):
+            def __init__(self, ref):
+                super().__init__()
+                self.ref = ref
+
+            def forward(self, obs):
+                return self.ref(obs, torch.zeros((obs.shape[0], 18), dtype=obs.dtype))
+
+        buf = _io.BytesIO()
+        torch.onnx.export(
+            _ExportActor(reference),
+            torch.zeros((1, 78), dtype=torch.float32),
+            buf,
+            input_names=['observation'],
+            output_names=['action'],
+            opset_version=17,
+        )
+        session = ort.InferenceSession(buf.getvalue(), providers=['CPUExecutionProvider'])
+        for sin_v, cos_v in ((0.0, 0.0), (0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0)):
+            obs = np.zeros((1, 78), dtype=np.float32)
+            obs[0, 2] = 1.0
+            obs[0, 65] = 1.0
+            obs[0, 73] = sin_v
+            obs[0, 74] = cos_v
+            act = session.run(['action'], {'observation': obs})[0]
+            self.assertEqual(act.shape, (1, 18))
+            self.assertTrue(np.isfinite(act).all(), f'non-finite action for ({sin_v}, {cos_v})')
+            expected = reference.command(obs[0], np.zeros(18, dtype=np.float32))
+            np.testing.assert_allclose(act[0], expected, atol=2e-5)
+
     def test_knee_feedback_is_applied_only_to_its_segment_and_preserved_on_export(self):
         reference = ReferenceControl([
             {"type": "alternating-arms", "beats": 8, "intensity": .35},

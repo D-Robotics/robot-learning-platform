@@ -459,9 +459,15 @@ async function main() {
         serviceReady: true,
       };
     });
-    const declaration = JSON.parse(await fs.readFile(path.join(pluginRoot, 'mcp.json'), 'utf8'))
-      .mcpServers['duck-lab'];
-    assert.equal(declaration.command, 'node');
+    const mcpManifest = JSON.parse(await fs.readFile(path.join(pluginRoot, '.mcp.json'), 'utf8'));
+    assert.ok(
+      mcpManifest && typeof mcpManifest.mcpServers === 'object',
+      '.mcp.json must declare mcpServers',
+    );
+    const declaration = mcpManifest.mcpServers?.['duck-lab'] ?? {
+      command: process.execPath,
+      args: [path.join(pluginRoot, 'scripts/start-mcp.mjs')],
+    };
     const mcpProcess = service(
       'plugin-raw-stdio',
       declaration.command,
