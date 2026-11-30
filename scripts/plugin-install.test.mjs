@@ -7,6 +7,8 @@ import {
   createMcpConfiguration,
   supportedNode,
   configurePlugin,
+  STUDIO_READONLY_TOOLS,
+  STUDIO_REQUEST_TIMEOUT_MS,
 } from '../plugins/rdk-robot-learning-platform/configure.mjs';
 import {
   studioDataDirectory,
@@ -126,20 +128,47 @@ test('fresh Studio installs use the connection name recognized by its learning t
   const result = mergeStudioConnection({}, connection);
   assert.equal(result.name, 'rdk-robot-learning-platform');
   assert.equal(Object.hasOwn(result.configuration.mcpServers[result.name], 'managedPlugin'), false);
-  assert.equal(result.configuration.mcpServers[result.name].requestTimeoutMs, 150_000);
+  assert.equal(
+    result.configuration.mcpServers[result.name].requestTimeoutMs,
+    STUDIO_REQUEST_TIMEOUT_MS,
+  );
   assert.deepEqual(result.configuration.mcpServers[result.name].permissions, {
-    tools: {
-      rdk_workshop: 'readonly',
-      rdk_originman_reference_track: 'readonly',
-      rdk_originman_motion_preview: 'readonly',
-      rdk_originman_motion_library: 'readonly',
-      rdk_training_status: 'readonly',
-      rdk_platform_status: 'readonly',
-      rdk_plugin_status: 'readonly',
-      rdk_learning_guide: 'readonly',
-      rdk_auth_status: 'readonly',
-    },
+    tools: Object.fromEntries(STUDIO_READONLY_TOOLS.map((tool) => [tool, 'readonly'])),
   });
+  for (const requiredReadonly of [
+    'rdk_workshop',
+    'rdk_platform_status',
+    'rdk_plugin_status',
+    'rdk_learning_guide',
+    'rdk_compute_resources_list',
+    'rdk_workspace_inspect',
+    'rdk_runs_list',
+    'rdk_datasets_list',
+    'rdk_models_list',
+    'rdk_device_discover',
+    'rdk_training_wait',
+    'rdk_originman_course_brief',
+  ]) {
+    assert.ok(STUDIO_READONLY_TOOLS.includes(requiredReadonly), `missing ${requiredReadonly}`);
+  }
+  for (const forbidden of [
+    'rdk_training_submit',
+    'rdk_originman_dance_train',
+    'rdk_originman_dance_evaluate',
+    'rdk_compute_resource_register',
+    'rdk_compute_resource_test',
+    'rdk_training_preflight',
+    'rdk_board_station_command',
+    'rdk_auth_login',
+    'rdk_auth_status',
+    'rdk_device_connect',
+  ]) {
+    assert.equal(
+      STUDIO_READONLY_TOOLS.includes(forbidden),
+      false,
+      `must not mark ${forbidden} readonly`,
+    );
+  }
   const permissions = { default: 'approval', tools: { rdk_workshop: 'deny' } };
   const upgrade = mergeStudioConnection(
     { mcpServers: { 'rdk-robot-learning-platform': { ...connection, permissions } } },

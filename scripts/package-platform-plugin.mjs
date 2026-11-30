@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -46,6 +46,9 @@ if (studioTarget && universalRuntimeDirectory) {
   throw new Error('Choose either single-target or universal Studio packaging.');
 }
 const pluginRoot = path.join(repositoryRoot, 'plugins', 'rdk-robot-learning-platform');
+const { STUDIO_READONLY_TOOLS, STUDIO_REQUEST_TIMEOUT_MS } = await import(
+  pathToFileURL(path.join(pluginRoot, 'configure.mjs')).href
+);
 const manifest = JSON.parse(fs.readFileSync(path.join(pluginRoot, 'plugin.json'), 'utf8'));
 if (!/^[a-z][a-z0-9-]+$/.test(manifest.name) || !/^\d+\.\d+\.\d+$/.test(manifest.version)) {
   throw new Error('Invalid plugin archive identity.');
@@ -155,7 +158,13 @@ if (studioTarget || universalRuntimeDirectory) {
         mode: 0o100755,
       })),
     ],
-    studio: { name: manifest.name, universal, runtimes },
+    studio: {
+      name: manifest.name,
+      universal,
+      runtimes,
+      requestTimeoutMs: STUDIO_REQUEST_TIMEOUT_MS,
+      readonlyTools: STUDIO_READONLY_TOOLS,
+    },
   });
   archiveNames.push(studioArchive);
 }
@@ -232,12 +241,8 @@ def write_studio_entries(add, studio):
         'command': './mcp/runtime/node' if studio['universal'] else next(iter(commands.values())),
         'commandByPlatform': commands,
         'args': ['./scripts/experience-mcp.mjs'],
-        'requestTimeoutMs': 150000,
-        'permissions': {'tools': {tool: 'readonly' for tool in (
-            'rdk_workshop', 'rdk_originman_reference_track', 'rdk_originman_motion_preview',
-            'rdk_originman_motion_library', 'rdk_training_status',
-            'rdk_platform_status', 'rdk_plugin_status', 'rdk_learning_guide', 'rdk_auth_status',
-        )}},
+        'requestTimeoutMs': studio['requestTimeoutMs'],
+        'permissions': {'tools': {tool: 'readonly' for tool in studio['readonlyTools']}},
         'env': {'RDK_SIM2REAL_MCP_BASE_URL': 'https://rdkstudio.d-robotics.cc/robotics-learning'},
     }}}), 0o100644)
     if studio['universal']:

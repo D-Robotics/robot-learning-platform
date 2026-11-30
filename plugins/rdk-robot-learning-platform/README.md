@@ -1,10 +1,12 @@
-# RDK Robot Learning 插件（Qoder / Studio） 0.7.18
+# RDK Robot Learning 插件（Qoder / Studio） 0.7.19
 
 **安装先运行对应的 setup。** 根目录的 `.mcp.json` 在安装前是待配置入口，安装后导入该文件。通用 MCP/DSH 宿主可复制它的命令、参数和平台地址。`mcp/source-checkout.example.json` 是平台源码开发者使用的示例。旧版 0.6.33 的传输诊断有限，遇到 `fetch failed` 请升级并调用 `rdk_platform_status` 核对平台地址、健康和登录状态。
 
 自建算力请看 [Worker 接入协议](references/runner-contract.md)，包括 `GET /healthz` 和 `POST /train`。
 
-0.7.18 优化免改 Studio 客户端的一次授权 14 天免登闭环：`rdk_auth_login` 返回 `studioNavigation` 支持在 Studio 右侧面板直接完成授权；`rdk_auth_status` 纳入只读工具白名单并展示剩余免登天数；浏览器确认授权后任意后续请求自动领取 14 天会话，不再强制手动补查一次登录状态。同步在工作台 DSH 与 `duck-lab-mcp` 补齐 `rdk_compute_resource_register`（按 SSO 账号隔离登记私有算力资源）并补全算力列表的状态/显卡/队列字段。
+0.7.19 优化免改 Studio 客户端的一次授权 14 天免登闭环：`rdk_auth_login` 返回 `studioNavigation` 支持在 Studio 右侧面板直接完成授权；浏览器确认授权后任意后续查询或写请求自动领取 14 天会话，不再强制手动补查一次登录状态；已登录回执展示剩余免登天数与编号选项。同步在工作台 DSH 与 `duck-lab-mcp` 补齐 `rdk_compute_resource_register`（按 SSO 账号隔离登记私有算力资源）并补全算力列表的状态/显卡/队列字段。
+
+0.7.18 扩展 Studio `permissions.tools` 只读白名单至全部 47 个纯只读平台查询/引导工具（算力、运行、模型、数据集、设备列表、评测、制品、回放与课程引导），并由 `configure.mjs` 作为唯一真源同步至打包器，使未改动客户端的 Studio 常规对话也可直接按需加载这些纯只读查询工具；同时补齐 `rdk_workshop` 文本回执中的 `nextChoices` 透传并精简无 `studio_open_url` 时的链接回退指引。
 
 0.7.17 对齐 Studio 安装器与打包器的只读工具白名单和 150s 超时配置，补充 `rdk_platform_status` / `rdk_plugin_status` / `rdk_learning_guide` 只读权限；精简自检与入口回执，增加明确编号选项引导用户选择，并约束不串调可观测或视觉等无关插件。
 

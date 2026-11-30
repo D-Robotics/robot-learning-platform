@@ -7,6 +7,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
+import {
+  STUDIO_READONLY_TOOLS,
+  STUDIO_REQUEST_TIMEOUT_MS,
+} from '../plugins/rdk-robot-learning-platform/configure.mjs';
+
 const source = fileURLToPath(new URL('./package-platform-plugin.mjs', import.meta.url));
 const name = 'rdk-robot-learning-platform';
 const python = process.env.PYTHON || 'python3';
@@ -43,6 +48,12 @@ function fixture(testContext, target) {
     'scripts/experience-mcp.mjs',
   ])
     write(path.join(plugin, file), 'fixture file');
+  for (const runtimeHelper of ['configure.mjs', 'runtime-guard.mjs']) {
+    write(
+      path.join(plugin, runtimeHelper),
+      fs.readFileSync(new URL(`../plugins/${name}/${runtimeHelper}`, import.meta.url)),
+    );
+  }
   write(path.join(plugin, '.mcp.json'), '{"mcpServers":{}}');
   write(path.join(root, '.agents/plugins/marketplace.json'), '{}');
 
@@ -164,7 +175,7 @@ test('exports one Studio ZIP for Windows x64 and Apple Silicon with complete pro
     '-c',
     String.raw`
 import hashlib, json, sys, zipfile
-portable, root = sys.argv[1:]
+portable, root, expected_timeout, expected_readonly = sys.argv[1:]
 with zipfile.ZipFile(portable) as archive:
     assert archive.testzip() is None
     config = json.loads(archive.read(root + '.mcp.json'))['mcpServers'][root.rstrip('/')]
@@ -174,12 +185,8 @@ with zipfile.ZipFile(portable) as archive:
         'win32-x64': './mcp/runtime/node.exe',
     }
     assert config['args'] == ['./scripts/experience-mcp.mjs']
-    assert config['requestTimeoutMs'] == 150000
-    assert config['permissions']['tools'] == dict.fromkeys([
-        'rdk_workshop', 'rdk_originman_reference_track', 'rdk_originman_motion_library',
-        'rdk_originman_motion_preview', 'rdk_training_status',
-        'rdk_platform_status', 'rdk_plugin_status', 'rdk_learning_guide', 'rdk_auth_status',
-    ], 'readonly')
+    assert config['requestTimeoutMs'] == int(expected_timeout)
+    assert config['permissions']['tools'] == dict.fromkeys(json.loads(expected_readonly), 'readonly')
     guide = archive.read(root + 'STUDIO-SETUP.md').decode()
     for launcher in ['setup-studio-windows.cmd', 'setup-studio-macos.command']:
         assert root + launcher in archive.namelist()
@@ -208,6 +215,8 @@ with zipfile.ZipFile(portable) as archive:
 `,
     portable,
     `${name}/`,
+    String(STUDIO_REQUEST_TIMEOUT_MS),
+    JSON.stringify(STUDIO_READONLY_TOOLS),
   ]);
 });
 
