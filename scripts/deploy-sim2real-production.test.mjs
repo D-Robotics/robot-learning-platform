@@ -50,13 +50,16 @@ try {
   // are appended, absent units leave every expectation below untouched.
   const selectUnits = functionSource('select_deploy_units');
   const starterUnit = 'sim2real-starter-worker.service';
-  const selectBody = `HOST=fixture; WEB_UNIT=sim2real-web.service; WORKER_UNIT=sim2real-mock-worker.service; CPU_WORKER_UNIT=sim2real-cpu-worker.service; STARTER_WORKER_UNIT=${starterUnit}
+  const referenceUnit = 'sim2real-originman-reference-worker.service';
+  const selectBody = `HOST=fixture; WEB_UNIT=sim2real-web.service; WORKER_UNIT=sim2real-mock-worker.service; CPU_WORKER_UNIT=sim2real-cpu-worker.service; STARTER_WORKER_UNIT=${starterUnit}; REFERENCE_WORKER_UNIT=${referenceUnit}
 ssh() {
-  if [[ "$*" == *${starterUnit}* ]]; then printf '%s' "$MOCK_STARTER_STATE"; else printf '%s' "$MOCK_LOAD_STATE"; fi
+  if [[ "$*" == *${starterUnit}* ]]; then printf '%s' "$MOCK_STARTER_STATE"
+  elif [[ "$*" == *${referenceUnit}* ]]; then printf '%s' "$MOCK_REFERENCE_STATE"
+  else printf '%s' "$MOCK_LOAD_STATE"; fi
 }
 ${selectUnits}
 select_deploy_units`;
-  const selectEnv = { MOCK_STARTER_STATE: 'not-found' };
+  const selectEnv = { MOCK_STARTER_STATE: 'not-found', MOCK_REFERENCE_STATE: 'not-found' };
   assert.equal(
     bash(selectBody, [], { ...selectEnv, MOCK_LOAD_STATE: 'not-found' }).stdout.trim(),
     'sim2real-web.service sim2real-mock-worker.service',
@@ -68,14 +71,27 @@ select_deploy_units`;
   assert.notEqual(bash(selectBody, [], { ...selectEnv, MOCK_LOAD_STATE: 'error' }).status, 0);
   assert.equal(
     bash(selectBody, [], {
+      ...selectEnv,
       MOCK_STARTER_STATE: 'loaded',
       MOCK_LOAD_STATE: 'not-found',
     }).stdout.trim(),
     `sim2real-web.service sim2real-mock-worker.service ${starterUnit}`,
   );
   assert.equal(
-    bash(selectBody, [], { MOCK_STARTER_STATE: 'loaded', MOCK_LOAD_STATE: 'loaded' }).stdout.trim(),
+    bash(selectBody, [], {
+      ...selectEnv,
+      MOCK_STARTER_STATE: 'loaded',
+      MOCK_LOAD_STATE: 'loaded',
+    }).stdout.trim(),
     `sim2real-web.service sim2real-mock-worker.service sim2real-cpu-worker.service ${starterUnit}`,
+  );
+  assert.equal(
+    bash(selectBody, [], {
+      MOCK_STARTER_STATE: 'loaded',
+      MOCK_REFERENCE_STATE: 'loaded',
+      MOCK_LOAD_STATE: 'loaded',
+    }).stdout.trim(),
+    `sim2real-web.service sim2real-mock-worker.service sim2real-cpu-worker.service ${starterUnit} ${referenceUnit}`,
   );
   assert.notEqual(
     bash(selectBody, [], { ...selectEnv, MOCK_STARTER_STATE: 'error' }).status,
@@ -83,11 +99,20 @@ select_deploy_units`;
     'an unreadable starter worker unit state must stop the deployment',
   );
   assert.notEqual(
+    bash(selectBody, [], { ...selectEnv, MOCK_REFERENCE_STATE: 'error' }).status,
+    0,
+    'an unreadable reference worker unit state must stop the deployment',
+  );
+  assert.notEqual(
     bash(selectBody.replace('printf \'%s\' "$MOCK_LOAD_STATE"', 'return 255')).status,
     0,
   );
   assert.notEqual(
     bash(selectBody.replace('printf \'%s\' "$MOCK_STARTER_STATE"', 'return 255')).status,
+    0,
+  );
+  assert.notEqual(
+    bash(selectBody.replace('printf \'%s\' "$MOCK_REFERENCE_STATE"', 'return 255')).status,
     0,
   );
 
@@ -101,9 +126,10 @@ read_cpu_activation_state`;
   for (const state of ['activating', 'deactivating', 'reloading', 'unknown'])
     assert.notEqual(bash(activationBody, [], { MOCK_ACTIVE_STATE: state }).status, 0);
 
-  const externalSelection = `HOST=fixture; WEB_UNIT=sim2real-web.service; WORKER_UNIT=sim2real-mock-worker.service; CPU_WORKER_UNIT=sim2real-cpu-worker.service; STARTER_WORKER_UNIT=${starterUnit}
+  const externalSelection = `HOST=fixture; WEB_UNIT=sim2real-web.service; WORKER_UNIT=sim2real-mock-worker.service; CPU_WORKER_UNIT=sim2real-cpu-worker.service; STARTER_WORKER_UNIT=${starterUnit}; REFERENCE_WORKER_UNIT=${referenceUnit}
 ssh() {
   if [[ "$*" == *${starterUnit}* ]]; then printf '%s' "$MOCK_STARTER_STATE"
+  elif [[ "$*" == *${referenceUnit}* ]]; then printf '%s' "$MOCK_REFERENCE_STATE"
   elif [[ "$*" == *ActiveState* ]]; then printf '%s' "$MOCK_ACTIVE_STATE"; else printf '%s' "$MOCK_LOAD_STATE"; fi
 }
 ${functionSource('read_cpu_activation_state')}
@@ -114,6 +140,7 @@ select_deploy_units`;
     MOCK_LOAD_STATE: 'loaded',
     MOCK_ACTIVE_STATE: 'inactive',
     MOCK_STARTER_STATE: 'not-found',
+    MOCK_REFERENCE_STATE: 'not-found',
   };
   assert.equal(
     bash(externalSelection, [], external).stdout.trim(),
@@ -127,6 +154,11 @@ select_deploy_units`;
     bash(externalSelection, [], { ...external, MOCK_STARTER_STATE: 'loaded' }).stdout.trim(),
     `sim2real-web.service sim2real-mock-worker.service ${starterUnit}`,
     'the external CPU worker mode must not drop the installed starter worker',
+  );
+  assert.equal(
+    bash(externalSelection, [], { ...external, MOCK_REFERENCE_STATE: 'loaded' }).stdout.trim(),
+    `sim2real-web.service sim2real-mock-worker.service ${referenceUnit}`,
+    'the external CPU worker mode must not drop the installed reference worker',
   );
 
   // A clean source overlay must ship new common helpers and retain configs,
@@ -337,6 +369,7 @@ export async function tryLockExclusive(fd) {
     sim2real-mock-worker.service) printf 'ExecStart=/fixture/node %s/current/mock-local-worker.mjs\\n' "$BASE" ;;
     sim2real-cpu-worker.service) printf 'ExecStart=/fixture/node %s/current/local-training-worker.mjs\\n' "$BASE" ;;
     sim2real-starter-worker.service) printf 'ExecStart=/fixture/node %s/current/local-training-worker.mjs\\n' "$BASE" ;;
+    sim2real-originman-reference-worker.service) printf 'ExecStart=/fixture/old-node /legacy/worker.mjs\\nExecStart=\\nExecStart=/fixture/node %s/current/local-training-worker.mjs\\n' "$BASE" ;;
     *) return 1 ;;
   esac
 }`;
@@ -375,10 +408,15 @@ ${remoteEntrySection}`,
     bash(`${unitFixture}\n${remoteBlocks[1]}`, [base, 'next', ...threeUnits.split(' ')]).status,
     0,
   );
-  // An installed starter worker is part of the same unit list everywhere.
+  // An installed starter and OriginMan reference worker join the same unit list everywhere.
   const fourUnits = `${threeUnits} ${starterUnit}`;
+  const fiveUnits = `${fourUnits} ${referenceUnit}`;
   assert.equal(
     bash(`${unitFixture}\n${remoteBlocks[1]}`, [base, 'next', ...fourUnits.split(' ')]).status,
+    0,
+  );
+  assert.equal(
+    bash(`${unitFixture}\n${remoteBlocks[1]}`, [base, 'next', ...fiveUnits.split(' ')]).status,
     0,
   );
   const publicDir = 'dist-server/services/sim2real-web/public';
@@ -492,6 +530,11 @@ case "$endpoint" in
     elif [ -n "\${STARTER_HEALTH_BODY:-}" ]; then printf '%s' "$STARTER_HEALTH_BODY";
     else printf '%s' '{"ok":true,"configured":true,"mode":"external-engine","engines":["starter-ppo"]}'; fi ;;
   *:19092/train) printf '%s' "\${STARTER_CODE:-400}" ;;
+  *:19188/healthz)
+    if [ "$code_only" = 1 ]; then printf '%s' "\${REFERENCE_HEALTH_CODE:-200}";
+    elif [ -n "\${REFERENCE_HEALTH_BODY:-}" ]; then printf '%s' "$REFERENCE_HEALTH_BODY";
+    else printf '%s' '{"ok":true,"configured":true,"mode":"external-engine","engines":["originman-reference-ppo"]}'; fi ;;
+  *:19188/train) printf '%s' "\${REFERENCE_CODE:-401}" ;;
   *) printf '200' ;;
 esac
 `,
@@ -509,6 +552,7 @@ esac
       assert.ok(calls.includes(endpoint));
     assert.ok(!calls.includes(':19091/'), 'an absent CPU unit must never be probed');
     assert.ok(!calls.includes(':19092/'), 'an absent starter unit must never be probed');
+    assert.ok(!calls.includes(':19188/'), 'an absent reference unit must never be probed');
   }
   for (const code of ['000', '200', '404', '500']) {
     const probes = bash(remoteBlocks[4], probeArgs, { ...probeEnv, WORKER_CODE: code });
@@ -597,6 +641,39 @@ esac
       bash(remoteBlocks[4], starterArgs, { ...probeEnv, ...env }).status,
       0,
       `starter worker probe must fail release acceptance for ${JSON.stringify(env)}`,
+    );
+
+  // An installed OriginMan reference worker is probed on 19188 in the same release transaction.
+  const referenceArgs = [process.execPath, ...fiveUnits.split(' ')];
+  fs.writeFileSync(trace, '');
+  const referenceProbes = bash(remoteBlocks[4], referenceArgs, probeEnv);
+  assert.equal(referenceProbes.status, 0, referenceProbes.stderr);
+  const referenceCalls = fs.readFileSync(trace, 'utf8');
+  for (const endpoint of [
+    ':19091/healthz',
+    ':19091/train',
+    ':19092/healthz',
+    ':19092/train',
+    ':19188/healthz',
+    ':19188/train',
+  ])
+    assert.ok(referenceCalls.includes(endpoint), `${endpoint} must be probed`);
+  for (const env of [
+    { REFERENCE_HEALTH_CODE: '503' },
+    { REFERENCE_CODE: '000' },
+    { REFERENCE_CODE: '200' },
+    { REFERENCE_CODE: '403' },
+    { REFERENCE_CODE: '500' },
+    { REFERENCE_HEALTH_BODY: '{"ok":true,"configured":true,"mode":"mock","engines":["smoke"]}' },
+    {
+      REFERENCE_HEALTH_BODY: '{"ok":true,"configured":true,"mode":"external-engine","engines":[]}',
+    },
+    { REFERENCE_HEALTH_BODY: 'invalid-json' },
+  ])
+    assert.notEqual(
+      bash(remoteBlocks[4], referenceArgs, { ...probeEnv, ...env }).status,
+      0,
+      `reference worker probe must fail release acceptance for ${JSON.stringify(env)}`,
     );
 
   // Test the top-level failure branches with a shell-function SSH stub. A
