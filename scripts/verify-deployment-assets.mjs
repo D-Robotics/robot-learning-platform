@@ -229,7 +229,7 @@ assertUnit(backupUnitPath, {
     /RDK_SIM2REAL_RELEASE_ROOT/,
     /opt\/rdk-robot-learning-platform\/current\/dist-server\/scripts\/sim2real-nightly-backup\.sh/,
     /opt\/sim2real-web\/current\/dist-server\/scripts\/sim2real-nightly-backup\.sh/,
-    /ReadWritePaths=\/var\/lib\/rdk-robot-learning-platform\/sim2real \/opt\/sim2real-web\/data \/var\/backups\/rdk-sim2real/,
+    /ReadWritePaths=-\/var\/lib\/rdk-robot-learning-platform\/sim2real -\/opt\/sim2real-web\/data -\/var\/backups\/rdk-sim2real/,
   ],
 });
 assert.doesNotMatch(

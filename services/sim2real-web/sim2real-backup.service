@@ -19,6 +19,8 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
 ProtectSystem=strict
-# The standalone path is the default; the legacy path is retained only so a
-# reviewed compatibility override can keep working without weakening the unit.
-ReadWritePaths=/var/lib/rdk-robot-learning-platform/sim2real /opt/sim2real-web/data /var/backups/rdk-sim2real
+# Each layout root is optional: a host that never had the legacy standalone or
+# Studio-integrated tree must still be able to start the unit (systemd refuses
+# to build the mount namespace when a listed path is missing). The backup leaf
+# itself is created by the install steps in README.md before the first run.
+ReadWritePaths=-/var/lib/rdk-robot-learning-platform/sim2real -/opt/sim2real-web/data -/var/backups/rdk-sim2real

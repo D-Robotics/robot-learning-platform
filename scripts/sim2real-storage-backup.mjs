@@ -54,10 +54,15 @@ export const WRITER_LEASE_FILE_NAME = 'writer-lease.json';
 export const AUDIT_FILE_NAME = 'audit.ndjson';
 export const AUDIT_ROTATED_FILE_NAME = `${AUDIT_FILE_NAME}.1`;
 export const AUDIT_ENV_NAME = 'RDK_SIM2REAL_AUDIT_FILE';
-// Device registry files are part of the standalone deployment state. Keep
-// them in the same checksum manifest as the ledger so a restore does not
-// resurrect models/runs while silently dropping board ownership metadata.
-const EXTRA_ROOT_FILES = new Set(['devices.json', 'device-connections.json']);
+// Device registry files and the admin-edited platform configuration are part
+// of the standalone deployment state. Keep them in the same checksum manifest
+// as the ledger so a restore does not resurrect models/runs while silently
+// dropping board ownership metadata or the hot-apply operational overrides.
+const EXTRA_ROOT_FILES = new Set([
+  'devices.json',
+  'device-connections.json',
+  'platform-config.json',
+]);
 // DSH keeps resumable conversation fragments in this cache directory. It is
 // intentionally ephemeral and may contain files with an application-owned
 // layout, so the ledger backup must not fail just because the cache exists.
