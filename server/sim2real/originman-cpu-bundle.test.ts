@@ -12,6 +12,7 @@ import { BUILTIN_MICRODUCK_MODEL } from '../../shared/sim2real.js';
 import { createSim2RealRouter } from '../routes/sim2real-routes.js';
 import { buildOriginmanX5CpuBundle } from './originman-cpu-bundle.js';
 import { prepareOriginmanMotion } from './originman-motion.js';
+import { retainOriginmanReferenceTrajectory } from './originman-reference-store.js';
 import { retainPolicyArtifact } from './policy-artifact-store.js';
 import {
   createSim2RealComputeResource,
@@ -276,9 +277,105 @@ print("ZIP_AND_NPZ_OK")
       expect(createHash('sha256').update(body).digest('hex')).toBe(
         response.headers.get('x-bundle-sha256'),
       );
+
+      // Once backfilled from Worker, subsequent exports must succeed even if Worker goes offline.
+      fetchSpy.mockImplementation(async (input, init) => {
+        const url = new URL(String(input));
+        if (url.hostname === '127.0.0.1' && url.port === '19199') {
+          return new Response(null, { status: 502 });
+        }
+        return realFetch(input, init);
+      });
+      const offlineExport = await realFetch(
+        `http://127.0.0.1:${port}/api/v1/duck/runs/${run.id}/originman-cpu-bundle`,
+      );
+      expect(offlineExport.status).toBe(200);
+      expect(offlineExport.headers.get('x-trajectory-sha256')).toBe(
+        prepared.provenance.trajectorySha256,
+      );
     } finally {
       fetchSpy.mockRestore();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  it('exports uploaded reference trajectories directly from platform archive when Worker is unreachable and enforces owner isolation', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'originman-cpu-upload-retained-'));
+    tempDirs.push(root);
+    process.env.RDK_SIM2REAL_STORAGE_DIR = root;
+    process.env.RDK_SIM2REAL_DEPLOYMENT = 'local';
+    invalidateSim2RealStoreCacheForTest();
+
+    const prepared = await prepareOriginmanMotion({ presetId: 'example-arms-preset' });
+    const onnxBytes = Buffer.from('originman-uploaded-offline-onnx');
+    const policySha256 = createHash('sha256').update(onnxBytes).digest('hex');
+    await retainPolicyArtifact(policySha256, onnxBytes, 'student-upload');
+    expect(
+      await retainOriginmanReferenceTrajectory(
+        prepared.provenance.trajectorySha256,
+        prepared.trajectory,
+        'student-upload',
+      ),
+    ).toBe(true);
+
+    const run = await createSim2RealRun(
+      {
+        modelId: BUILTIN_MICRODUCK_MODEL.id,
+        backend: 'local',
+        status: 'completed',
+        mock: false,
+        taskId: 'originman-reference-track',
+        contractId: 'custom-policy-originman-reference-v2',
+        externalRunId: 'worker-offline-upload-1',
+        summary: 'completed',
+        training: {
+          profile: 'smoke',
+          engine: 'originman-reference-ppo',
+          algorithm: 'ppo',
+          video: false,
+          originmanReferenceComposition: {
+            ...prepared.provenance,
+            source: 'upload',
+          },
+          originmanReferenceSummary: {
+            trainingSteps: 65536,
+            seed: 7,
+            frames: prepared.trajectory.joint_pos.length,
+            fps: prepared.trajectory.fps,
+            trajectorySha256: prepared.provenance.trajectorySha256,
+          },
+        },
+        artifact: {
+          artifactId: 'policy',
+          artifactRef: 'artifact://policy.onnx',
+          kind: 'compiled',
+          format: 'onnx',
+          sha256: policySha256,
+          deployable: false,
+        },
+        metrics: {
+          engine: 'originman-reference-ppo',
+          contractValid: true,
+          observationSize: 78,
+          actionSize: 18,
+          originmanReference: {
+            trajectorySha256: prepared.provenance.trajectorySha256,
+            sceneSha256: MESH_SCENE,
+            referenceLeadFrames: 4,
+            qualityGatePassed: true,
+          },
+        },
+      },
+      'student-upload',
+    );
+
+    const exported = await buildOriginmanX5CpuBundle(run, 'student-upload', 'student-upload');
+    expect(exported.ok).toBe(true);
+
+    // Different owner with retained policy must NOT see student-upload's archived upload trajectory.
+    await retainPolicyArtifact(policySha256, onnxBytes, 'student-other');
+    const crossOwner = await buildOriginmanX5CpuBundle(run, 'student-other', 'student-other');
+    expect(crossOwner.ok).toBe(false);
+    if (!crossOwner.ok) expect(crossOwner.code).toBe('ORIGINMAN_CPU_BUNDLE_TRAJECTORY_UNAVAILABLE');
   });
 });
