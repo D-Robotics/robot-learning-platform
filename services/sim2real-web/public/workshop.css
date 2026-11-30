@@ -454,9 +454,6 @@
 .workshop-action-primary:hover {
   background: var(--accent);
 }
-  font-weight: 700;
-  text-decoration: none;
-}
 
 #dance-reference figure { margin-inline: 0; }
 #dance-reference video {
