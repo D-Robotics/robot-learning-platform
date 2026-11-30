@@ -228,7 +228,7 @@ export async function fetchLocalRunArtifact(input: {
   runnerUrl?: string;
   runnerToken?: string;
   timeoutMs?: number;
-  kind?: 'dance-video' | 'workshop-video';
+  kind?: 'dance-video' | 'workshop-video' | 'reference';
 }): Promise<{ bytes: Buffer; sha256: string } | null> {
   const accountId = safeAccountId(input.accountId);
   let runnerUrl: string;
@@ -257,12 +257,18 @@ export async function fetchLocalRunArtifact(input: {
     const parsedRunner = new URL(runnerUrl);
     const runnerPath = parsedRunner.pathname.replace(/\/+$/, '');
     if (runnerPath.endsWith('/train')) parsedRunner.pathname = runnerPath.slice(0, -6);
+    const expectedType =
+      input.kind === 'reference'
+        ? 'application/json'
+        : input.kind
+          ? 'video/mp4'
+          : 'application/octet-stream';
     const response = await (input.fetchImpl ?? fetch)(
       `${parsedRunner.toString().replace(/\/+$/, '')}/runs/${encodeURIComponent(input.externalRunId)}/${input.kind ?? 'artifact'}`,
       {
         method: 'GET',
         headers: {
-          accept: input.kind ? 'video/mp4' : 'application/octet-stream',
+          accept: expectedType,
           'x-sim2real-account': accountId,
           ...(token ? { authorization: `Bearer ${token}` } : {}),
         },
@@ -270,7 +276,10 @@ export async function fetchLocalRunArtifact(input: {
         signal: controller.signal,
       },
     );
-    if (!response.ok || (input.kind && response.headers.get('content-type') !== 'video/mp4'))
+    if (
+      !response.ok ||
+      (input.kind && !(response.headers.get('content-type') || '').startsWith(expectedType))
+    )
       return null;
     const declared = Number(response.headers.get('content-length') || 0);
     // Same ceiling the worker enforces (50 MB). A lie or an absent header is

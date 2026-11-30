@@ -948,3 +948,122 @@ test('reference Run discloses the delivered baseline and compares the evaluated 
   t.after(() => incomplete.dispose());
   assert.equal(byId('reference-rmse-comparison').hidden, true);
 });
+
+test('reference Run exposes the X5 CPU deployment zip link and runs 50 Hz X5 CPU rehearsal on demand', async (t) => {
+  const template = fs.readFileSync(
+    new URL('./public/originman-reference-run.html', import.meta.url),
+    'utf8',
+  );
+  const dom = new JSDOM(template, {
+    url: 'https://platform.test/robotics-learning/originman-reference-run.html?runId=run_cpu_1',
+  });
+  t.after(() => dom.window.close());
+  dom.window.HTMLMediaElement.prototype.pause = () => {};
+  dom.window.HTMLMediaElement.prototype.load = () => {};
+  const { document, location } = dom.window;
+  const sha = 'a'.repeat(64);
+  const trajSha = 'b'.repeat(64);
+  const sceneSha = 'bfc52f6ebd4ecdb81f1e62dc4ec337c268aff3f89760c29ebafcab33c94cd7f8';
+  const calls = [];
+  const detail = await startRunDetail({
+    document,
+    location,
+    fetchImpl: async (url, init) => {
+      const parsed = new URL(url);
+      calls.push([parsed.pathname + parsed.search, init?.method ?? 'GET']);
+      if (parsed.pathname.endsWith('/runs/run_cpu_1')) {
+        return Response.json({
+          run: {
+            id: 'run_cpu_1',
+            status: 'completed',
+            backend: 'local',
+            mock: false,
+            taskId: 'originman-reference-track',
+            contractId: 'custom-policy-originman-reference-v2',
+            externalRunId: 'worker_job_1',
+            training: {
+              engine: 'originman-reference-ppo',
+              originmanReferenceSummary: {
+                trainingSteps: 65536,
+                seed: 7,
+                frames: 200,
+                fps: 50,
+                trajectorySha256: trajSha,
+              },
+            },
+            artifact: { format: 'onnx', sha256: sha, deployable: false },
+            metrics: {
+              engine: 'originman-reference-ppo',
+              contractValid: true,
+              observationSize: 78,
+              actionSize: 18,
+              originmanReference: {
+                trajectorySha256: trajSha,
+                sceneSha256: sceneSha,
+                framesExpected: 200,
+                framesEvaluated: 200,
+                qualityGatePassed: true,
+                selectedPolicy: 'ppo',
+                trackingRmseRad: 0.031,
+                zeroResidualRmseRad: 0.035,
+                zeroResidualFramesEvaluated: 200,
+                maxTiltDeg: 12.5,
+              },
+            },
+          },
+        });
+      }
+      if (parsed.pathname.endsWith('/board-station/devices')) {
+        return Response.json({
+          ok: true,
+          devices: [
+            { id: 'x5-offline', name: '离线板', boardPlatform: 'rdk-x5', status: 'disconnected' },
+            {
+              id: 'x5-classroom-1',
+              name: '教室演示 X5',
+              boardPlatform: 'rdk-x5',
+              status: 'connected',
+            },
+          ],
+        });
+      }
+      if (parsed.pathname.endsWith('/board-station/originman-dance-cpu-rehearsal')) {
+        assert.equal(parsed.searchParams.get('deviceId'), 'x5-classroom-1');
+        assert.deepEqual(JSON.parse(init.body), { runId: 'run_cpu_1' });
+        return Response.json({
+          ok: true,
+          runId: 'run_cpu_1',
+          deviceId: 'x5-classroom-1',
+          timing: {
+            cycles: 100,
+            deadlineMisses: 0,
+            inferenceMs: { p95: 0.42, p99: 0.58, max: 0.71 },
+          },
+        });
+      }
+      throw new Error('Unexpected fetch ' + url);
+    },
+  });
+  t.after(() => detail.dispose());
+  const bundleLink = document.getElementById('run-cpu-bundle-download');
+  const panel = document.getElementById('run-x5-cpu-panel');
+  assert.equal(bundleLink.hidden, false);
+  assert.equal(
+    bundleLink.href,
+    'https://platform.test/robotics-learning/api/v1/duck/runs/run_cpu_1/originman-cpu-bundle',
+  );
+  assert.equal(panel.hidden, false);
+  assert.equal(document.getElementById('run-x5-rehearse').disabled, true);
+
+  document.getElementById('run-x5-refresh').click();
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  assert.equal(document.getElementById('run-x5-device').value, 'x5-classroom-1');
+  assert.equal(document.getElementById('run-x5-rehearse').disabled, false);
+
+  document.getElementById('run-x5-rehearse').click();
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  assert.match(
+    document.getElementById('run-x5-status').textContent,
+    /P95 0\.42 ms.*峰值 0\.71 ms.*发送舵机指令 0 条/,
+  );
+});

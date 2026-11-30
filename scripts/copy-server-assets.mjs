@@ -178,6 +178,10 @@ try {
     path.join('services', 'sim2real-web', 'local-board-agent.mjs'),
     path.join('dist-server', 'services', 'sim2real-web', 'local-board-agent.mjs'),
   );
+  copyFile(
+    path.join('services', 'sim2real-web', 'originman-act-onnx.py'),
+    path.join('dist-server', 'services', 'sim2real-web', 'originman-act-onnx.py'),
+  );
 
   // The web installer serves this dependency-free agent to user machines.
   copyFile(

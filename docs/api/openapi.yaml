@@ -881,6 +881,29 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { description: The run cannot provide a verified artifact. }
         "502": { description: The worker cannot return the artifact bytes. }
+  /api/v1/duck/runs/{runId}/originman-cpu-bundle:
+    parameters:
+      - $ref: "#/components/parameters/RunId"
+    get:
+      tags: [runs]
+      summary: Download a digest-verified RDK X5 CPU deployment zip for an OriginMan reference-v2 Run
+      description: >-
+        Bundles the verified policy.onnx, ref.npz, reference.json, manifest.json,
+        joint_map.json, SHA256SUMS.txt, and the self-contained CPUExecutionProvider
+        runner act_onnx.py (no BPU quantization required).
+      operationId: getOriginmanRunCpuBundle
+      responses:
+        "200":
+          description: ZIP archive containing the X5 CPU deployment kit.
+          headers:
+            X-Bundle-Sha256: { schema: { type: string, pattern: "^[a-f0-9]{64}$" } }
+            X-Policy-Sha256: { schema: { type: string, pattern: "^[a-f0-9]{64}$" } }
+            X-Trajectory-Sha256: { schema: { type: string, pattern: "^[a-f0-9]{64}$" } }
+          content: { application/zip: { schema: { type: string, format: binary } } }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: The run is not a completed OriginMan reference-v2 ONNX run. }
+        "502": { description: The policy or reference trajectory could not be verified. }
   /api/v1/duck/runs/{runId}/reference-replay:
     parameters:
       - $ref: "#/components/parameters/RunId"

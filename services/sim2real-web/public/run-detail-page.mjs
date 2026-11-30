@@ -665,6 +665,32 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
     download.removeAttribute('href');
   }
   download.hidden = !canDownload;
+  const cpuBundleDownload = document.getElementById('run-cpu-bundle-download');
+  const canCpuBundle =
+    canDownload &&
+    tracking &&
+    run.contractId === 'custom-policy-originman-reference-v2' &&
+    SHA256_PATTERN.test(
+      reference?.trajectorySha256 ?? run.training?.originmanReferenceSummary?.trajectorySha256 ?? '',
+    );
+  if (cpuBundleDownload) {
+    if (canCpuBundle) {
+      cpuBundleDownload.href = new URL(
+        `./api/v1/duck/runs/${encodeURIComponent(runId)}/originman-cpu-bundle`,
+        location.href,
+      ).href;
+    } else {
+      cpuBundleDownload.removeAttribute('href');
+    }
+    cpuBundleDownload.hidden = !canCpuBundle;
+  }
+  const x5CpuPanel = document.getElementById('run-x5-cpu-panel');
+  const canX5CpuRehearse =
+    canDownload &&
+    ['custom-policy-originman-dance-v2', 'custom-policy-originman-reference-v2'].includes(
+      run.contractId ?? '',
+    );
+  if (x5CpuPanel) x5CpuPanel.hidden = !canX5CpuRehearse;
   text(document, 'run-summary', run.summary ?? '平台未提供本次运行摘要。');
   const logs = document.getElementById('run-logs');
   if (logs) logs.hidden = !(tracking || recovery || isDance) || run.backend !== 'local' || run.mock === true || !run.externalRunId;
@@ -673,7 +699,7 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
     hardware.hidden = !(isDance || tracking) || run.status !== 'completed';
     hardware.textContent = run.artifact?.deployable === true
       ? '真机迁移需核对同源评测、已发布制品、目标设备和部署预检。'
-      : '当前策略用于仿真。真机迁移还需板端契约、关节标定和可部署制品。';
+      : '当前策略采用 X5 CPU 直接推理（无需 BPU 编译），尚未登记为受控自动加载的可部署制品；可下载上方 X5 CPU 完整部署包由讲师现场扶机确认启动，或连接实体 X5 执行零致动推理时延验收。';
     if (Array.isArray(artifactRegistry)) {
       const published = artifactRegistry.filter((item) => item.status === 'published').length;
       hardware.textContent += artifactRegistry.length
@@ -1027,6 +1053,92 @@ export async function startRunDetail({
     }
   };
   logsButton?.addEventListener('click', loadLogs);
+  const x5DeviceSelect = document.getElementById('run-x5-device');
+  const x5RefreshButton = document.getElementById('run-x5-refresh');
+  const x5RehearseButton = document.getElementById('run-x5-rehearse');
+  const syncX5RehearseState = () => {
+    if (x5RehearseButton) x5RehearseButton.disabled = !x5DeviceSelect?.value;
+  };
+  const loadX5Devices = async () => {
+    if (!x5DeviceSelect || !x5RefreshButton) return;
+    x5RefreshButton.disabled = true;
+    text(document, 'run-x5-status', '正在查询当前账号已接通的 RDK X5 设备…');
+    try {
+      const url = new URL('./api/v1/duck/board-station/devices', location.href);
+      const response = await fetchImpl(url.href, { credentials: 'same-origin', cache: 'no-store' });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok || !Array.isArray(payload?.devices)) {
+        throw Error(payload?.message || '暂时无法读取板端设备列表。');
+      }
+      const connected = payload.devices.filter(
+        (item) => item?.boardPlatform === 'rdk-x5' && item.status === 'connected',
+      );
+      const makeOption = (label, value) => {
+        const option = document.createElement('option');
+        option.value = value;
+        option.textContent = label;
+        return option;
+      };
+      x5DeviceSelect.replaceChildren();
+      if (!connected.length) {
+        x5DeviceSelect.append(makeOption('暂无已接通的 RDK X5', ''));
+        text(
+          document,
+          'run-x5-status',
+          '当前账号暂无已接通的 RDK X5。若无在线板卡，可直接下载上方 X5 CPU 完整部署包拷贝到板上执行。',
+        );
+      } else {
+        for (const dev of connected) {
+          x5DeviceSelect.append(makeOption(`${dev.name || dev.id}（${dev.id}）`, dev.id));
+        }
+        x5DeviceSelect.value = connected[0].id;
+        text(document, 'run-x5-status', `已发现 ${connected.length} 台在线 RDK X5，可执行 50 Hz 零致动推理验收。`);
+      }
+    } catch (cause) {
+      text(document, 'run-x5-status', cause.message || '读取 X5 设备列表失败。');
+    } finally {
+      x5RefreshButton.disabled = false;
+      syncX5RehearseState();
+    }
+  };
+  const runX5CpuRehearsal = async () => {
+    const deviceId = x5DeviceSelect?.value;
+    if (!deviceId || !x5RehearseButton) return;
+    x5RehearseButton.disabled = true;
+    if (x5RefreshButton) x5RefreshButton.disabled = true;
+    text(document, 'run-x5-status', `正在将原始 ONNX 发送至 ${deviceId} 执行 100 周期 50 Hz CPU 零致动验收…`);
+    try {
+      const url = new URL('./api/v1/duck/board-station/originman-dance-cpu-rehearsal', location.href);
+      url.searchParams.set('deviceId', deviceId);
+      const response = await fetchImpl(url.href, {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ runId }),
+      });
+      const receipt = await response.json().catch(() => null);
+      if (!response.ok || receipt?.ok !== true) {
+        throw Error(receipt?.message || '板端未完成 X5 CPU 零致动验收。');
+      }
+      const p95 = receipt.timing?.inferenceMs?.p95;
+      const maxMs = receipt.timing?.inferenceMs?.max;
+      const misses = receipt.timing?.deadlineMisses ?? 0;
+      text(
+        document,
+        'run-x5-status',
+        `X5 CPU 零致动验收完成（${deviceId}）：50 Hz × ${receipt.timing?.cycles ?? 100} 周期，单步推理 P95 ${p95 ?? '—'} ms / 峰值 ${maxMs ?? '—'} ms，超期 ${misses} 次，发送舵机指令 0 条。真机闭环请下载上方部署包由讲师现场确认启动。`,
+      );
+    } catch (cause) {
+      text(document, 'run-x5-status', cause.message || 'X5 CPU 验收请求失败。');
+    } finally {
+      if (x5RefreshButton) x5RefreshButton.disabled = false;
+      syncX5RehearseState();
+    }
+  };
+  x5DeviceSelect?.addEventListener('change', syncX5RehearseState);
+  x5RefreshButton?.addEventListener('click', loadX5Devices);
+  x5RehearseButton?.addEventListener('click', runX5CpuRehearsal);
   const schedule = () => {
     if (disposed || !active || timer !== null || document.visibilityState === 'hidden') return;
     timer = setTimeoutImpl(() => {
@@ -1143,6 +1255,9 @@ export async function startRunDetail({
       logsButton?.removeEventListener('click', loadLogs);
       replayRetry?.removeEventListener('click', retryReplay);
       independentButton?.removeEventListener('click', startIndependentReview);
+      x5DeviceSelect?.removeEventListener('change', syncX5RehearseState);
+      x5RefreshButton?.removeEventListener('click', loadX5Devices);
+      x5RehearseButton?.removeEventListener('click', runX5CpuRehearsal);
       if (replayTimer !== null) clearTimeoutImpl(replayTimer);
       for (const event of playbackEvents) video?.removeEventListener(event, onPlayback);
       for (const event of ['loadedmetadata', 'timeupdate']) video?.removeEventListener(event, onPlaybackTime);

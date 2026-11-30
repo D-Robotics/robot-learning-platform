@@ -44,6 +44,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { getRunPolicyRetention, resolveRunPolicyDownload } from '../sim2real/run-policy.js';
+import { buildOriginmanX5CpuBundle } from '../sim2real/originman-cpu-bundle.js';
 import { readPolicyArtifact } from '../sim2real/policy-artifact-store.js';
 import type { Device } from '../../shared/types.js';
 import type {
@@ -4848,6 +4849,41 @@ export function createSim2RealRouter(
       response.setHeader('Cache-Control', 'no-store');
       response.setHeader('Content-Disposition', `attachment; filename="policy-${run.id}.onnx"`);
       response.end(fetched.bytes);
+    }),
+  );
+
+  router.get(
+    api('/runs/:id/originman-cpu-bundle'),
+    wrapAsync(async (request, response) => {
+      const owner = requestOwner(request, response, auth);
+      if (owner === null) return;
+      const run = await getSim2RealRun(String(request.params.id || ''), owner);
+      if (!run) {
+        sendApiError(response, 404, 'SIM2REAL_RUN_NOT_FOUND', '运行记录不存在。', {
+          retryable: false,
+        });
+        return;
+      }
+      const accountId = String(
+        auth.resolvePrincipal(request)?.accountId ??
+          owner ??
+          (!auth.isMultiUserDeployment() ? 'local-dev' : ''),
+      ).trim();
+      const bundle = await buildOriginmanX5CpuBundle(run, owner, accountId);
+      if (!bundle.ok) {
+        sendApiError(response, bundle.status, bundle.code, bundle.message, {
+          retryable: bundle.status === 502,
+        });
+        return;
+      }
+      response.setHeader('Content-Type', 'application/zip');
+      response.setHeader('Content-Length', String(bundle.bytes.length));
+      response.setHeader('X-Bundle-Sha256', bundle.sha256);
+      response.setHeader('X-Policy-Sha256', bundle.policySha256);
+      response.setHeader('X-Trajectory-Sha256', bundle.trajectorySha256);
+      response.setHeader('Cache-Control', 'no-store');
+      response.setHeader('Content-Disposition', `attachment; filename="${bundle.filename}"`);
+      response.end(bundle.bytes);
     }),
   );
 

@@ -2147,6 +2147,66 @@ async function handleArtifact(request, response) {
 
 // A recovery renders the already recorded simulation, using the original engine environment.
 const recoveredReplayDir = 'reference-replay-recovery';
+async function handleReferenceTrajectory(request, response) {
+  await ensureJobsLoaded();
+  const runId = decodeURIComponent(
+    (request.url || '').slice('/runs/'.length, -'/reference'.length),
+  );
+  let owner;
+  try {
+    owner = accountId(request, {});
+  } catch {
+    json(response, 401, { ok: false, error: 'account_required' });
+    return;
+  }
+  const job = await readWorkerJob(runId, owner);
+  if (!job) {
+    json(response, 404, { ok: false, error: 'run_not_found' });
+    return;
+  }
+  const expectedSha = job.metrics?.originmanReference?.referenceSha256;
+  if (
+    job.status !== 'completed' ||
+    job.mock !== false ||
+    job.engine !== REFERENCE_ENGINE ||
+    typeof expectedSha !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(expectedSha)
+  ) {
+    json(response, 409, { ok: false, error: 'reference_trajectory_unavailable' });
+    return;
+  }
+  const filePath = path.join(job.dir, 'reference.json');
+  const handle = await open(filePath, 'r').catch(() => null);
+  if (!handle) {
+    json(response, 404, { ok: false, error: 'reference_trajectory_missing' });
+    return;
+  }
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size < 2 || info.size > MAX_REFERENCE_BODY) {
+      json(response, 409, { ok: false, error: 'reference_trajectory_invalid' });
+      return;
+    }
+    const bytes = Buffer.alloc(info.size);
+    const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
+    if (
+      bytesRead !== info.size ||
+      createHash('sha256').update(bytes).digest('hex') !== expectedSha
+    ) {
+      json(response, 409, { ok: false, error: 'reference_trajectory_digest_mismatch' });
+      return;
+    }
+    response.writeHead(200, {
+      'content-type': 'application/json; charset=utf-8',
+      'content-length': bytes.length,
+      'x-artifact-sha256': expectedSha,
+    });
+    response.end(bytes);
+  } finally {
+    await handle.close();
+  }
+}
+
 let replayRecovery;
 let replayRecoveryFailure;
 
@@ -2721,6 +2781,14 @@ export function createLocalTrainingWorkerServer({ probeGpu } = {}) {
         request.url.endsWith('/artifact')
       ) {
         await handleArtifact(request, response);
+        return;
+      }
+      if (
+        request.method === 'GET' &&
+        request.url?.startsWith('/runs/') &&
+        request.url.endsWith('/reference')
+      ) {
+        await handleReferenceTrajectory(request, response);
         return;
       }
       if (
