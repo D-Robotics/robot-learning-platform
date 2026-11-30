@@ -506,8 +506,8 @@ describe('duck-lab-mcp protocol surface', () => {
       result?: { tools?: Array<Record<string, unknown>> };
     };
     const tools = response.result?.tools ?? [];
-    // The embedded catalog (59 rdk_* tools) plus rdk_platform_status.
-    expect(tools).toHaveLength(60);
+    // The embedded catalog (60 rdk_* tools) plus rdk_platform_status.
+    expect(tools).toHaveLength(61);
     const byName = new Map(tools.map((tool) => [tool.name as string, tool]));
     expect(byName.get('rdk_workspace_overview')).toMatchObject({
       annotations: { readOnlyHint: true, destructiveHint: false },
@@ -712,6 +712,52 @@ describe('duck-lab-mcp tools over the live platform', () => {
     expect((unknownTool as { error?: { code: number } }).error?.code).toBe(
       RPC_ERROR_CODES.INVALID_PARAMS,
     );
+  });
+
+  it('registers a compute resource via rdk_compute_resource_register and lists it without leaking the token', async () => {
+    const base = await fixture();
+    const { call } = makeDispatcher(base);
+    const token = 'r'.repeat(40);
+    const registered = (await call('tools/call', {
+      name: 'rdk_compute_resource_register',
+      arguments: {
+        name: 'Lab 5090',
+        runnerUrl: 'http://127.0.0.1:19091/train',
+        runnerToken: token,
+        maxConcurrentJobs: 2,
+      },
+    })) as { result?: { structuredContent?: Record<string, unknown>; isError?: boolean } };
+    expect(registered.result?.isError).toBeFalsy();
+    const resource = (registered.result?.structuredContent?.computeResource ?? {}) as Record<
+      string,
+      unknown
+    >;
+    expect(resource).toMatchObject({
+      name: 'Lab 5090',
+      runnerUrl: 'http://127.0.0.1:19091/train',
+      tokenConfigured: true,
+      maxConcurrentJobs: 2,
+    });
+    expect(registered.result?.structuredContent?.nextTool).toBe('rdk_compute_resource_test');
+    expect(JSON.stringify(registered)).not.toContain(token);
+
+    const listed = (await call('tools/call', {
+      name: 'rdk_compute_resources_list',
+      arguments: {},
+    })) as {
+      result?: { structuredContent?: { computeResources?: Array<Record<string, unknown>> } };
+    };
+    const found = listed.result?.structuredContent?.computeResources?.find(
+      (item) => item.id === resource.id,
+    );
+    expect(found).toMatchObject({
+      id: resource.id,
+      name: 'Lab 5090',
+      status: 'unknown',
+      tokenConfigured: true,
+      maxConcurrentJobs: 2,
+    });
+    expect(JSON.stringify(listed)).not.toContain(token);
   });
 
   it('exposes platform health and session identity through rdk_platform_status', async () => {

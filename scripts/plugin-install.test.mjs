@@ -155,6 +155,7 @@ test('fresh Studio installs use the connection name recognized by its learning t
     'rdk_training_submit',
     'rdk_originman_dance_train',
     'rdk_originman_dance_evaluate',
+    'rdk_compute_resource_register',
     'rdk_compute_resource_test',
     'rdk_training_preflight',
     'rdk_board_station_command',

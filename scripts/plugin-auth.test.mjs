@@ -6,7 +6,18 @@ import path from 'node:path';
 const authModuleUrl =
   process.env.RDK_PLUGIN_AUTH_TEST_MODULE ||
   new URL('../plugins/rdk-robot-learning-platform/scripts/plugin-auth.mjs', import.meta.url).href;
-const { createPluginAuth } = await import(authModuleUrl);
+const { createPluginAuth, normalizePluginRoot } = await import(authModuleUrl);
+function assertPrivateCacheFile(file, secrets = []) {
+  const raw = fs.readFileSync(file, 'utf8');
+  if (process.platform === 'win32') {
+    const parsed = JSON.parse(raw);
+    assert.equal(typeof parsed.protected, 'string');
+    assert.ok(parsed.protected.length > 0);
+    for (const secret of secrets) assert.ok(!raw.includes(secret));
+  } else {
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  }
+}
 const origin = 'https://studio.example';
 const base = origin + '/robotics-learning';
 function fixture(t) {
@@ -96,7 +107,7 @@ test('generic host starts browser guidance, keeps secret out of results, persist
   assert.equal((await a.status()).authenticated, false);
   f.approve();
   assert.equal((await a.status()).accountId, 'alice');
-  assert.equal(fs.statSync(path.join(f.dir, fs.readdirSync(f.dir)[0])).mode & 0o777, 0o600);
+  assertPrivateCacheFile(path.join(f.dir, fs.readdirSync(f.dir)[0]), ['private-cookie']);
   const b = createPluginAuth(options);
   assert.equal((await b.status()).authenticated, true);
   assert.ok(!JSON.stringify(await b.status()).includes('private-cookie'));
@@ -397,7 +408,7 @@ test('pending confirmations are private, do not leak their secret, and survive t
     f.dir,
     fs.readdirSync(f.dir).find((x) => x.endsWith('.pending.json')),
   );
-  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  assertPrivateCacheFile(file, ['s'.repeat(43)]);
   assert.ok(!JSON.stringify(first).includes('s'.repeat(43)));
   offline = true;
   const unavailable = await createPluginAuth(options).status();
@@ -583,6 +594,69 @@ test('unconnected requests and disabled Studio inheritance never start browser o
   await assert.rejects(auth.cookie(), /连接学习平台/);
   assert.equal((await auth.status()).authenticated, false);
   assert.equal(f.seen.length, 0);
+});
+
+test('cookie() automatically claims an approved browser authorization without requiring a prior status() call', async (t) => {
+  const f = fixture(t);
+  const options = {
+    env: { RDK_SIM2REAL_MCP_BASE_URL: base },
+    cacheDirectory: f.dir,
+    fetchImpl: f.fetchImpl,
+    now: f.now,
+    openUrl: async () => {},
+  };
+  const starter = createPluginAuth(options);
+  await starter.call('rdk_auth_login', { openBrowser: false });
+  f.approve('alice');
+  // A fresh auth owner (simulating the next request or restarted MCP process)
+  // can immediately call cookie() without a separate rdk_auth_status step.
+  const next = createPluginAuth(options);
+  const claimed = await next.cookie();
+  assert.equal(claimed, 'rdk_sso_web_session=private-cookie');
+  assert.equal(fs.readdirSync(f.dir).filter((x) => x.endsWith('.pending.json')).length, 0);
+  const savedFiles = fs.readdirSync(f.dir);
+  assert.equal(savedFiles.length, 1);
+  assertPrivateCacheFile(path.join(f.dir, savedFiles[0]), ['private-cookie']);
+  assert.equal((await createPluginAuth(options).status()).accountId, 'alice');
+});
+
+test('normalizePluginRoot uppercases Windows drive letters without altering POSIX paths', () => {
+  assert.equal(
+    normalizePluginRoot('c:\\Users\\Alice\\插件\\', 'win32'),
+    'C:\\Users\\Alice\\插件\\',
+  );
+  assert.equal(
+    normalizePluginRoot('C:\\Users\\Alice\\插件\\', 'win32'),
+    'C:\\Users\\Alice\\插件\\',
+  );
+  assert.equal(normalizePluginRoot('/Users/alice/plugin/', 'darwin'), '/Users/alice/plugin/');
+  assert.equal(normalizePluginRoot('/home/alice/plugin/', 'linux'), '/home/alice/plugin/');
+});
+
+test('concurrent cookie() auto-claims share one poll and clean pending without ENOENT', async (t) => {
+  const f = fixture(t);
+  let polls = 0;
+  const options = {
+    env: { RDK_SIM2REAL_MCP_BASE_URL: base },
+    cacheDirectory: f.dir,
+    now: f.now,
+    openUrl: async () => {},
+    fetchImpl: async (...args) => {
+      if (String(args[0]).endsWith('/poll')) {
+        polls++;
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      return f.fetchImpl(...args);
+    },
+  };
+  const auth = createPluginAuth(options);
+  await auth.call('rdk_auth_login', { openBrowser: false });
+  f.approve('alice');
+  const [first, second] = await Promise.all([auth.cookie(), auth.cookie()]);
+  assert.equal(first, 'rdk_sso_web_session=private-cookie');
+  assert.equal(second, 'rdk_sso_web_session=private-cookie');
+  assert.equal(polls, 1);
+  assert.equal(fs.readdirSync(f.dir).filter((x) => x.endsWith('.pending.json')).length, 0);
 });
 
 test('course readiness distinguishes a retired course from a rejected resource', async () => {

@@ -184,6 +184,16 @@ export const TOOL_PARAM_HINTS: Record<string, ToolParamHint> = {
   },
   ...MANUAL_PARAM_HINT_OVERRIDES,
   rdk_compute_resources_list: { required: [], properties: {} },
+  rdk_compute_resource_register: {
+    required: ['name', 'runnerUrl'],
+    properties: {
+      name: { type: 'string' },
+      runnerUrl: { type: 'string' },
+      runnerToken: { type: 'string' },
+      source: { type: 'string' },
+      maxConcurrentJobs: { type: 'number' },
+    },
+  },
   rdk_compute_resource_update: {
     required: ['computeResourceId'],
     properties: {
