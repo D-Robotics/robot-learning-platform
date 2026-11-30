@@ -462,6 +462,28 @@ assert.match(
   /guide\.showModal\(\)/,
   'the modal guide uses native focus and background handling',
 );
+assert.match(
+  usageGuide,
+  /usage-route-grid[\s\S]*usage-glossary[\s\S]*usage-guide-agent-walkthrough/,
+  'usage guide must provide start-point routes, concept glossary, and Agent walkthrough',
+);
+assert.match(
+  html,
+  /id="onboarding-help-button"[\s\S]{0,200}aria-controls="usage-guide"/,
+  'topbar must expose a persistent guide trigger button',
+);
+for (const tipView of ['train', 'evaluate', 'deploy', 'resources', 'station']) {
+  assert.match(
+    html,
+    new RegExp(`data-view-tip="${tipView}"`),
+    `complex view "${tipView}" must include a dismissible inline tip bar`,
+  );
+}
+assert.match(
+  html,
+  /class="deploy-readonly-note"/,
+  'deploy view must highlight NO MOTOR read-only safety above actions',
+);
 
 // ---- a11y baseline ----
 assert.match(html, /class="skip-link"/, 'workspace must expose a keyboard skip link');

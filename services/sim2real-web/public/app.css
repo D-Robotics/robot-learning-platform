@@ -5671,7 +5671,7 @@ html.theme-dark .agent-assistant-health { max-width: 150px; }
 
 .onboarding-overlay[hidden] { display: none; }
 .onboarding-card {
-  width: min(740px, calc(100% - 32px));
+  width: min(820px, calc(100% - 32px));
   max-height: calc(100dvh - 32px);
   overflow: auto;
   padding: 24px;
@@ -5790,16 +5790,164 @@ html.theme-dark .agent-assistant-health { max-width: 150px; }
   text-underline-offset: 3px;
 }
 
+.usage-section-label {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.usage-routes {
+  margin-bottom: 16px;
+}
+
+.usage-route-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.usage-route-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--panel-soft) 84%, var(--accent-soft));
+  color: var(--text);
+  text-decoration: none;
+  transition: border-color .15s ease, background .15s ease;
+}
+
+.usage-route-card:hover {
+  border-color: var(--accent);
+  background: var(--panel);
+}
+
+.usage-route-tag {
+  display: inline-flex;
+  align-self: flex-start;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+}
+
+.usage-route-card strong {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.usage-route-card p {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+}
+
+.usage-guide-io {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--bg-soft);
+  color: var(--muted-strong);
+  font-size: var(--fs-meta);
+  font-weight: 500;
+}
+
+.usage-glossary {
+  margin-top: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel-soft);
+}
+
+.usage-glossary > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 16px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.usage-glossary > summary::-webkit-details-marker {
+  display: none;
+}
+
+.usage-glossary > summary strong {
+  font-size: var(--fs-body);
+  font-weight: 650;
+}
+
+.usage-glossary > summary small {
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.usage-glossary-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 16px;
+  margin: 0;
+  padding: 0 16px 16px;
+  border-top: 1px solid var(--line);
+}
+
+.usage-glossary-list > div {
+  padding-top: 10px;
+}
+
+.usage-glossary-list dt {
+  margin-bottom: 4px;
+  color: var(--text);
+  font-size: var(--fs-meta);
+  font-weight: 650;
+}
+
+.usage-glossary-list dd {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+}
+
 .usage-guide-foot {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 10px;
   margin-top: 16px;
   padding-top: 12px;
   border-top: 1px solid var(--line);
   color: var(--muted);
   font-size: var(--fs-meta);
+}
+
+.usage-guide-foot-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.usage-restore-tips {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-text);
+  font: inherit;
+  font-size: var(--fs-meta);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
 }
 
 .usage-guide-foot kbd {
@@ -5950,6 +6098,8 @@ html.theme-dark .agent-assistant-health { max-width: 150px; }
 
 @media (max-width: 720px) {
   .onboarding-card { padding: 16px; }
+  .usage-route-grid,
+  .usage-glossary-list,
   .usage-guide-grid { grid-template-columns: 1fr; }
   .usage-manual:not([hidden]) {
     inset: auto 0 0 0;
@@ -12261,4 +12411,178 @@ body.has-guest-gate .view-section:not([hidden]) {
 .platform-config-audit ul {
   margin: 4px 0 0;
   padding-left: 16px;
+}
+
+/* Progressive onboarding: topbar guide trigger, dismissible view tips, layered forms */
+.studio-guide-btn {
+  min-width: 32px;
+  padding-inline: 8px;
+  font-weight: 700;
+}
+
+.view-tip-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--line));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--panel) 90%, var(--accent-soft));
+}
+
+.view-tip-bar[hidden] {
+  display: none;
+}
+
+.view-tip-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: var(--fs-meta);
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.view-tip-text {
+  flex: 1 1 260px;
+  margin: 0;
+  color: var(--muted-strong);
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+}
+
+.view-tip-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+
+.view-tip-dismiss {
+  padding: 4px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--fs-meta);
+  cursor: pointer;
+}
+
+.view-tip-dismiss:hover {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.train-field-hint {
+  margin: 4px 0 8px;
+}
+
+.train-advanced-fold {
+  margin-top: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-soft);
+}
+
+.train-advanced-fold > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.train-advanced-fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.train-advanced-fold > summary strong {
+  font-size: var(--fs-meta);
+  font-weight: 650;
+  color: var(--muted-strong);
+}
+
+.train-advanced-fold > summary small {
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.dance-goal-fields-advanced {
+  padding: 0 12px 12px;
+}
+
+.training-resume-fold {
+  grid-column: 1 / -1;
+}
+
+.training-resume-fold > .training-field-group {
+  border-top: 1px solid var(--line);
+  padding: 12px;
+}
+
+.deploy-readonly-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--line));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--panel-soft) 88%, var(--accent-soft));
+  color: var(--muted-strong);
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+}
+
+.deploy-safe-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-family: var(--font-label);
+  font-size: var(--fs-mono-micro);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.quick-connect-card {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 12px 16px;
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--line));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--panel-soft) 88%, var(--accent-soft));
+}
+
+.quick-connect-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.quick-connect-head strong {
+  font-size: var(--fs-body);
+  font-weight: 650;
+}
+
+.quick-connect-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }

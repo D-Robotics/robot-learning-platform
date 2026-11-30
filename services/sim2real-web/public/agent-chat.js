@@ -1931,6 +1931,20 @@ window.setAgentDrawerOpen = (open) => {
   if (open) input?.focus();
 };
 
+window.openAgentWithPrompt = (prompt, options = {}) => {
+  renderContextPromptChips();
+  setAgentDrawer(true);
+  const text = typeof prompt === 'string' ? prompt.trim() : '';
+  if (input && text) {
+    input.value = text;
+    if (options.submit !== false && !input.disabled && form) {
+      form.requestSubmit();
+      return;
+    }
+  }
+  input?.focus();
+};
+
 try {
   const saved = JSON.parse(window.localStorage?.getItem(AGENT_POSITION_KEY) || 'null');
   if (saved && Number.isFinite(saved.right) && Number.isFinite(saved.bottom)) {

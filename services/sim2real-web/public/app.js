@@ -2718,9 +2718,11 @@ function setTrainModule(module, { persist = true } = {}) {
   if (persist) {
     try { window.localStorage?.setItem('rdk-lab-train-module-v2', wanted); } catch { /* optional */ }
   }
-  // Keep only the active train tabpanel exposed in the accessibility tree.
+  // Keep the active train tabpanel (and any ancestor tabpanel hosting it) exposed in the accessibility tree.
   section?.querySelectorAll('[role="tabpanel"][data-train-module]').forEach((panel) => {
-    const active = panel.dataset.trainModule === wanted;
+    const active =
+      panel.dataset.trainModule === wanted ||
+      Boolean(panel.querySelector(`[role="tabpanel"][data-train-module="${wanted}"]`));
     if (active) panel.removeAttribute('aria-hidden');
     else panel.setAttribute('aria-hidden', 'true');
   });
@@ -3366,10 +3368,11 @@ async function autoDetectLocalGpuAgent() {
   const resource = payload?.resource;
   $('compute-resource-name').value = resource?.name || '本机 GPU Agent';
   $('compute-resource-url').value = `${agentBase}/proxy/train`;
+  document.querySelector('.compute-resource-add')?.setAttribute('open', '');
   if (resource) {
-    setText('compute-resource-form-status', '已发现本机 Agent，点击“添加 GPU”完成接入。');
+    setText('compute-resource-form-status', '已发现本机 Agent，点击下方「添加 GPU」完成接入。');
   } else {
-    setText('compute-resource-form-status', '已发现 Agent，但本机 Worker 尚未连接；先启动 Local Worker，再点击“添加 GPU”。');
+    setText('compute-resource-form-status', '已发现 Agent，但本机 Worker 尚未连接；先启动 Local Worker，再点击下方「添加 GPU」。');
   }
 }
 
@@ -4443,12 +4446,12 @@ function renderBoard() {
         : !canWrite
           ? '当前工作区台账暂不可写'
           : '生成当前模型与板卡的只读预检计划';
-  create.textContent = plan ? '重新生成计划' : '生成预检计划';
+  create.textContent = plan ? '② 重新生成计划' : '② 生成预检计划';
   execute.disabled = Boolean(busy || !canWrite || !plan || ['running', 'completed'].includes(plan.status) || agent?.available !== true);
   execute.title = guestBoard
     ? '请先登录工作区并生成预检计划'
     : !plan
-      ? '请先点击“生成预检计划”'
+      ? '请先点击“② 生成预检计划”'
       : agent?.available !== true
         ? '板端检查通道暂不可用，请确认板卡在线'
         : '执行只读硬件与环境预检（不会驱动电机）';
@@ -4456,7 +4459,7 @@ function renderBoard() {
   create.classList.toggle('button-ghost', Boolean(plan));
   execute.classList.toggle('button-primary', Boolean(plan));
   execute.classList.toggle('button-ghost', !plan);
-  execute.textContent = boardPassed || boardBlocked ? '重新执行板端检查' : '执行只读预检';
+  execute.textContent = boardPassed || boardBlocked ? '③ 重新执行板端检查' : '③ 执行只读预检';
 }
 
 const RECORD_TYPE_LABELS = Object.freeze({
@@ -8890,7 +8893,7 @@ function renderOnboardChecklist() {
   const nav = document.querySelector('.nav-subitem[data-flow-child="simulate"]');
   if (nav) nav.textContent = originman ? '舞蹈课堂' : '仿真与录制';
   const stepMeta = {
-    simulate: { view: 'simulate', cta: '打开仿真 →', copy: `运行 ${productName} 仿真并录制轨迹`, originman: '在舞蹈 Workshop 查看动作示意' },
+    simulate: { view: 'simulate', cta: '打开仿真 →', copy: `运行 ${productName} 仿真并录制轨迹`, originman: '在课堂页预览动作库并选择跟跳任务' },
     train: { view: 'train', cta: '去发起训练 →', copy: '用入门模板发起训练，跟踪奖励曲线', originman: '选择预置舞蹈、自由编排或参考轨迹跟跳' },
     evaluate: { view: 'evaluate', cta: '查看评测 →', copy: '检查成功率、跌倒率与控制延迟', originman: '按 Run 查看训练评测、策略与仿真回放' },
     deploy: { view: 'deploy', cta: '生成预检 →', copy: '只读预检通过后，把策略推进 RDK 板卡', originman: '选择设备并检查该任务的发布条件' },
@@ -9019,8 +9022,9 @@ function renderOriginmanTrainingWorkbench() {
   const danceGoal = trainingPlans?.hasDance();
   const contractType = active ? originmanContractType() : '';
   const generic = $('browser-run-button')?.parentElement;
-  if (generic) generic.hidden = active && (danceGoal || !selectedModel() || Boolean(contractType));
-  $('training-config-submit-panel')?.toggleAttribute('hidden', Boolean(generic?.hidden));
+  const hideGenericSubmit = active && (danceGoal || !selectedModel() || Boolean(contractType) || !$('originman-goal-editor')?.hidden);
+  if (generic) generic.hidden = hideGenericSubmit;
+  $('training-config-submit-panel')?.toggleAttribute('hidden', hideGenericSubmit);
   const genericHint = $('run-action-hint');
   if (genericHint) genericHint.hidden = Boolean(generic?.hidden);
   $('training-basic-settings').hidden = Boolean(active && danceGoal);
