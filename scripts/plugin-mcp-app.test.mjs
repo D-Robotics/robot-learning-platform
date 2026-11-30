@@ -8,7 +8,7 @@ import {
 } from '../plugins/rdk-robot-learning-platform/scripts/mcp-app-resource.mjs';
 
 const html = '<!doctype html><html lang="zh-CN"><body>本次实验</body></html>';
-function fixture(resources = false) {
+function fixture(resources = false, env = { RDK_MCP_TOOLSETS: 'legacy' }) {
   const calls = [];
   const proxy = experienceProxy(
     {
@@ -27,7 +27,7 @@ function fixture(resources = false) {
         return { original: true };
       },
     },
-    { uiHtml: html },
+    { uiHtml: html, env },
   );
   return { proxy, calls };
 }

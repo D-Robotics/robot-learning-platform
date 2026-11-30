@@ -486,7 +486,7 @@ test('only a reference API-not-found may use the same workspace simulator entry'
 });
 
 test('experience MCP preserves upstream tools, results and errors and exposes guide without host skills', async () => {
-  const { experienceProxy, EXPERIENCE_TOOLS } =
+  const { experienceProxy, EXPERIENCE_TOOLS, isToolExposed, resolveToolsets } =
     await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
   const original = { name: 'existing_write_tool', annotations: { readOnlyHint: false } };
   const proxy = experienceProxy({
@@ -514,10 +514,15 @@ test('experience MCP preserves upstream tools, results and errors and exposes gu
     init.instructions,
     /先rdk_auth_status显示实际版本|默认先一次流程检查并展示状态表/,
   );
+  const defaultSets = resolveToolsets({});
+  const defaultExtension = EXPERIENCE_TOOLS.filter((t) => isToolExposed(t.name, defaultSets));
   const list = await proxy('tools/list');
   assert.deepEqual(list.tools[0], original);
-  assert.equal(list.tools.length, 1 + EXPERIENCE_TOOLS.length);
-  assert.ok(list.tools.some((t) => t.name === 'rdk_originman_evaluation_read'));
+  assert.equal(list.tools.length, 1 + defaultExtension.length);
+  assert.equal(
+    list.tools.some((t) => t.name === 'rdk_originman_evaluation_read'),
+    false,
+  );
   assert.ok(list.tools.some((t) => t.name === 'rdk_training_wait'));
   const guide = await proxy('tools/call', { name: 'rdk_experience_guide' });
   assert.match(guide.structuredContent.guide, /场景准备/);
@@ -657,7 +662,7 @@ test('packaging coverage accepts discovered optional tools but still rejects inv
 });
 
 test('experience tools appear once on the final upstream catalog page and preserve opaque cursors', async () => {
-  const { experienceProxy, EXPERIENCE_TOOLS } =
+  const { experienceProxy, EXPERIENCE_TOOLS, isToolExposed, resolveToolsets } =
     await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
   const cursor = 'opaque+/token= with spaces';
   const calls = [];
@@ -670,10 +675,12 @@ test('experience tools appear once on the final upstream catalog page and preser
       return params.cursor === cursor ? last : first;
     },
   });
+  const defaultSets = resolveToolsets({});
+  const defaultExtension = EXPERIENCE_TOOLS.filter((t) => isToolExposed(t.name, defaultSets));
   assert.deepEqual(await proxy('tools/list', {}), first);
   assert.deepEqual(await proxy('tools/list', { cursor }), {
     ...last,
-    tools: [...last.tools, ...EXPERIENCE_TOOLS],
+    tools: [...last.tools, ...defaultExtension],
   });
   assert.deepEqual(calls, [{}, { cursor }]);
 });
@@ -1631,33 +1638,36 @@ test('Studio and Qoder expose and use the same non-actuating OriginMan CPU tool'
   const args = { runId: 'dance-run-v2', deviceId: 'x5-real-001' };
   for (const host of ['RDK Studio', 'Qoder']) {
     const requests = [];
-    const proxy = experienceProxy({
-      async request(method) {
-        if (method === 'initialize') return { capabilities: {}, serverInfo: { name: 'fixture' } };
-        assert.equal(method, 'tools/list');
-        return { tools: [] };
-      },
-      async rehearseOriginmanDanceCpu(args) {
-        requests.push(args);
-        const evidence = { runId: args.runId, run: { trainingSteps: 503808 } };
-        if (!args.deviceId)
+    const proxy = experienceProxy(
+      {
+        async request(method) {
+          if (method === 'initialize') return { capabilities: {}, serverInfo: { name: 'fixture' } };
+          assert.equal(method, 'tools/list');
+          return { tools: [] };
+        },
+        async rehearseOriginmanDanceCpu(args) {
+          requests.push(args);
+          const evidence = { runId: args.runId, run: { trainingSteps: 503808 } };
+          if (!args.deviceId)
+            return {
+              ...evidence,
+              phase: 'preflight',
+              stopWorkflow: true,
+              blocker: 'x5-not-connected',
+              nextAction: '当前没有已接通的 RDK X5。',
+            };
           return {
             ...evidence,
-            phase: 'preflight',
-            stopWorkflow: true,
-            blocker: 'x5-not-connected',
-            nextAction: '当前没有已接通的 RDK X5。',
+            phase: 'rehearsal',
+            staged: true,
+            loaded: true,
+            motionAuthorized: false,
+            timing: { syntheticCyclePassed: true },
           };
-        return {
-          ...evidence,
-          phase: 'rehearsal',
-          staged: true,
-          loaded: true,
-          motionAuthorized: false,
-          timing: { syntheticCyclePassed: true },
-        };
+        },
       },
-    });
+      { env: { RDK_MCP_TOOLSETS: 'hardware' } },
+    );
     const { instructions } = await proxy('initialize', {
       clientInfo: { name: host, version: '1.0' },
     });
@@ -2189,4 +2199,150 @@ test('0.7.22 workbench_open resolves views locally, simulator(runId) falls back 
   assert.equal(tocUnknown.isError, true);
   assert.equal(tocUnknown.structuredContent.error.platformCode, 'INVALID_DOCS_MANUAL');
   assert.equal(tocUnknown.structuredContent.error.httpStatus, 400);
+});
+
+test('0.7.23 curates default tools/list to core surface, supports RDK_MCP_TOOLSETS opt-in, auto-gates studio tools, and removes dangling refs', async () => {
+  const { experienceProxy, MCP_TOOLSETS, resolveToolsets } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
+  const upstreamTools = [
+    'rdk_workspace_overview',
+    'rdk_workbench_open',
+    'rdk_workspace_summary',
+    'rdk_golden_path',
+    'rdk_projects_list',
+    'rdk_project_create',
+    'rdk_datasets_list',
+    'rdk_dataset_register',
+    'rdk_models_list',
+    'rdk_model_validate',
+    'rdk_model_register',
+    'rdk_runs_list',
+    'rdk_artifacts_list',
+    'rdk_evaluations_list',
+    'rdk_lineage_get',
+    'rdk_compute_resources_list',
+    'rdk_compute_resource_register',
+    'rdk_compute_resource_update',
+    'rdk_compute_resource_remove',
+    'rdk_compute_resource_test',
+    'rdk_device_discover',
+    'rdk_device_register',
+    'rdk_device_remove',
+    'rdk_device_connect',
+    'rdk_device_disconnect',
+    'rdk_board_health',
+    'rdk_board_onboarding_preflight',
+    'rdk_board_station_status',
+    'rdk_board_station_command',
+    'rdk_board_policy_status',
+    'rdk_board_policy_files',
+    'rdk_training_submit',
+    'rdk_training_preflight',
+    'rdk_training_cancel',
+    'rdk_training_status',
+    'rdk_runs_replay',
+    'rdk_telemetry_list',
+    'rdk_board_sessions',
+    'rdk_run_logs',
+    'rdk_retraining_advice',
+    'rdk_replay_video',
+    'rdk_workshop_catalog',
+    'rdk_simulator_open',
+    'rdk_evaluation_summarize',
+    'rdk_physical_evaluation_submit',
+    'rdk_physical_evaluation_status',
+    'rdk_physical_evaluation_logs',
+    'rdk_physical_evaluation_cancel',
+    'rdk_feedback_summary',
+    'rdk_artifact_promote',
+    'rdk_deployment_preflight',
+    'rdk_deployment_status',
+    'rdk_deployment_history',
+    'rdk_deployment_version_switch',
+    'rdk_deployment_cancel',
+    'rdk_board_policy_stage',
+    'rdk_board_policy_load',
+    'rdk_board_policy_start',
+    'rdk_board_policy_reset',
+    'rdk_board_arm_status',
+    'rdk_board_arm_move',
+    'rdk_board_arm_gripper',
+    'rdk_board_arm_stop',
+    'rdk_board_stop',
+    'rdk_docs_search',
+    'rdk_docs_manuals',
+    'rdk_docs_toc',
+    'rdk_docs_page',
+    'rdk_web_search',
+    'rdk_platform_status',
+    'rdk_studio_compute_connect',
+    'rdk_studio_compute_status',
+    'rdk_studio_compute_disconnect',
+  ].map((name) => ({
+    name,
+    description: `${name} desc`,
+    inputSchema: { type: 'object', properties: {} },
+    annotations: { readOnlyHint: true, destructiveHint: false },
+  }));
+
+  const make = (env) =>
+    experienceProxy(
+      {
+        request: async (method) => {
+          if (method === 'initialize') return { capabilities: {}, serverInfo: { name: 'core' } };
+          if (method === 'tools/list') return { tools: upstreamTools };
+          return { structuredContent: { ok: true } };
+        },
+      },
+      { env },
+    );
+
+  // 1. Default curated surface: exactly 39 tools, zero unavailable/studio/hardware/deploy/legacy/advanced
+  const defaultProxy = make({});
+  const defaultCatalog = (await defaultProxy('tools/list')).tools;
+  const defaultNames = new Set(defaultCatalog.map((t) => t.name));
+  assert.equal(defaultCatalog.length, 39);
+  for (const bucket of ['hardware', 'deploy', 'advanced', 'legacy', 'studio', 'unavailable']) {
+    for (const hidden of MCP_TOOLSETS[bucket]) {
+      assert.equal(defaultNames.has(hidden), false, `Default must hide ${bucket}:${hidden}`);
+    }
+  }
+  // Zero dead tool references in exposed descriptions (specifically no deleted rdk_originman_train/evaluate)
+  const submitTool = defaultCatalog.find((t) => t.name === 'rdk_training_submit');
+  assert.doesNotMatch(submitTool.description, /\brdk_originman_(?:short_)?(?:train|evaluate)\b/);
+  assert.match(submitTool.description, /rdk_originman_dance_iterate/);
+  // rdk_plugin_status reports active toolsets
+  const pluginStatus = (
+    await defaultProxy('tools/call', { name: 'rdk_plugin_status', arguments: {} })
+  ).structuredContent;
+  assert.deepEqual(pluginStatus.diagnostics.toolsets.active, ['core']);
+
+  // 2. Desktop Studio relay env automatically enables studio compute tools (39 -> 42)
+  const studioProxy = make({
+    RDK_LEARNING_STUDIO_HOST_ORIGIN: 'http://127.0.0.1:19999',
+    RDK_LEARNING_STUDIO_HOST_TOKEN: 'studio-secret',
+  });
+  const studioNames = new Set((await studioProxy('tools/list')).tools.map((t) => t.name));
+  assert.equal(studioNames.size, 42);
+  for (const name of MCP_TOOLSETS.studio) assert.ok(studioNames.has(name));
+
+  // 3. Opt-in toolsets: hardware (+23), deploy (+6), all (98 working, still excluding 5 unavailable)
+  const hwDeploy = (await make({ RDK_MCP_TOOLSETS: 'hardware,deploy' })('tools/list')).tools;
+  assert.equal(hwDeploy.length, 39 + MCP_TOOLSETS.hardware.length + MCP_TOOLSETS.deploy.length);
+  const allWorking = (await make({ RDK_MCP_TOOLSETS: 'all' })('tools/list')).tools;
+  assert.equal(allWorking.length, 98);
+  for (const broken of MCP_TOOLSETS.unavailable) {
+    assert.equal(
+      allWorking.some((t) => t.name === broken),
+      false,
+      `all must still exclude unavailable tool ${broken}`,
+    );
+  }
+  const fullRaw = (await make({ RDK_MCP_TOOLSETS: 'all,studio,unavailable' })('tools/list')).tools;
+  assert.equal(fullRaw.length, 106);
+
+  // 4. Alias resolution works cleanly (board -> hardware, deployment -> deploy)
+  const aliased = resolveToolsets({ RDK_MCP_TOOLSETS: 'board,deployment' });
+  assert.ok(aliased.has('hardware'));
+  assert.ok(aliased.has('deploy'));
 });

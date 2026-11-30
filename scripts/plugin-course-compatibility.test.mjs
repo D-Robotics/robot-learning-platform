@@ -136,7 +136,12 @@ test('workshop replay applicability is clarified without changing core schemas, 
   };
   const other = { ...structuredClone(original), name: 'other_tool' };
   const snapshot = structuredClone(original);
-  const proxy = experienceProxy({ request: async () => ({ tools: [original, other] }) });
+  const proxy = experienceProxy(
+    {
+      request: async () => ({ tools: [original, other] }),
+    },
+    { env: { RDK_MCP_TOOLSETS: 'hardware' } },
+  );
   const tools = (await proxy('tools/list', {})).tools;
   assert.match(tools[0].description, /仅用于真机遥测/);
   assert.match(tools[0].description, /OriginMan/);
@@ -144,4 +149,11 @@ test('workshop replay applicability is clarified without changing core schemas, 
   assert.deepEqual({ ...tools[0], description: snapshot.description }, snapshot);
   assert.deepEqual(original, snapshot);
   assert.deepEqual(tools[1], other);
+  const defaultProxy = experienceProxy({ request: async () => ({ tools: [original, other] }) });
+  const defaultTools = (await defaultProxy('tools/list', {})).tools;
+  assert.equal(
+    defaultTools.some((t) => t.name === 'rdk_replay_video'),
+    false,
+  );
+  assert.deepEqual(defaultTools[0], other);
 });
