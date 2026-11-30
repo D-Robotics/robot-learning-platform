@@ -134,8 +134,12 @@ export function computeWorkerHealthPatch(
     engines: payload?.engines ?? [],
     mock: payload?.mock,
     ...(payload?.cuda == null ? {} : { cuda: payload.cuda }),
-    ...(payload?.gpuName ? { gpuName: payload.gpuName } : {}),
-    ...(payload?.vramMb == null ? {} : { vramMb: payload.vramMb }),
+    ...(payload?.cuda === false
+      ? { gpuName: undefined, vramMb: undefined }
+      : {
+          ...(payload?.gpuName ? { gpuName: payload.gpuName } : {}),
+          ...(payload?.vramMb == null ? {} : { vramMb: payload.vramMb }),
+        }),
     ...(payload?.maxConcurrentJobs == null ? {} : { maxConcurrentJobs: payload.maxConcurrentJobs }),
     activeJobs: payload?.activeJobs,
     queuedJobs: payload?.queuedJobs,

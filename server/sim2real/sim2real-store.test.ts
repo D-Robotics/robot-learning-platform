@@ -24,9 +24,12 @@ import {
   decideSim2RealDeploymentApproval,
   evaluateSim2RealRun,
   findSim2RealRunByIdempotency,
+  getSim2RealComputeResource,
+  getSim2RealComputeResourceSecret,
   getSim2RealModel,
   getSim2RealRun,
   invalidateSim2RealStoreCacheForTest,
+  listSim2RealComputeResources,
   listSim2RealTelemetry,
   listSim2RealModels,
   listSim2RealRuns,
@@ -34,6 +37,7 @@ import {
   reserveSim2RealRun,
   storeSim2RealRelayArtifact,
   updateSim2RealArtifactStatus,
+  updateSim2RealComputeResource,
   updateSim2RealRun,
   SIM2REAL_LEDGER_MAX_BYTES,
   SIM2REAL_TELEMETRY_RECORD_CAP,
@@ -1574,5 +1578,184 @@ describe('Sim2Real browser relay runs', () => {
     expect(compacted.runs.find((item) => item.id === reserved.run.id)?._requestFingerprint).toBe(
       expectedDigest,
     );
+  });
+
+  it('hydrates shared classroom GPU cuda and gpuName from verified runs when /healthz omits cuda, while live /healthz stays authoritative', async () => {
+    await useTempStorage();
+    const gpuUrl = 'http://127.0.0.1:19197/train';
+    const cpuUrl = 'http://127.0.0.1:19198/train';
+    const offlineUrl = 'http://127.0.0.1:19199/train';
+    const token = 'a'.repeat(40);
+    const gpuId = 'c1a55-' + createHash('sha256').update(gpuUrl).digest('hex').slice(0, 24);
+    const cpuId = 'c1a55-' + createHash('sha256').update(cpuUrl).digest('hex').slice(0, 24);
+    const offlineId = 'c1a55-' + createHash('sha256').update(offlineUrl).digest('hex').slice(0, 24);
+
+    vi.stubEnv('RDK_SIM2REAL_SHARED_GPU_URL', '');
+    vi.stubEnv('RDK_SIM2REAL_SHARED_GPU_TOKEN', '');
+    vi.stubEnv('RDK_SIM2REAL_SHARED_GPU_NAME', '');
+    vi.stubEnv(
+      'RDK_SIM2REAL_SHARED_GPU_POOL_JSON',
+      JSON.stringify([
+        { name: 'Classroom GPU 7', runnerUrl: gpuUrl, runnerToken: token },
+        { name: 'Classroom CPU', runnerUrl: cpuUrl, runnerToken: token },
+        { name: 'Classroom Offline', runnerUrl: offlineUrl, runnerToken: token },
+      ]),
+    );
+
+    const manifest = structuredClone(BUILTIN_MICRODUCK_MODEL.manifest);
+    manifest.modelId = 'shared-gpu-telemetry-model';
+    manifest.displayName = 'Shared GPU telemetry model';
+    manifest.version = '1.0.0';
+    const model = await createSim2RealModel(manifest, 'alice');
+
+    // Completed real CUDA run on GPU 7.
+    await createSim2RealRun(
+      {
+        modelId: model.id,
+        backend: 'local',
+        computeResourceId: gpuId,
+        status: 'completed',
+        mock: false,
+        summary: 'completed cuda run',
+        metrics: {
+          cuda: true,
+          trainingDevice: 'cuda',
+          trainingDeviceName: 'NVIDIA GeForce RTX 5090',
+        },
+        finishedAt: '2026-11-30T08:00:00.000Z',
+      },
+      'alice',
+    );
+    // Newer mock run must be ignored as hardware evidence.
+    await createSim2RealRun(
+      {
+        modelId: model.id,
+        backend: 'local',
+        computeResourceId: gpuId,
+        status: 'completed',
+        mock: true,
+        summary: 'mock run ignored',
+        metrics: { cuda: false, trainingDevice: 'cpu', trainingDeviceName: 'mock-cpu' },
+        finishedAt: '2026-11-30T09:00:00.000Z',
+      },
+      'alice',
+    );
+    // Completed real CPU run must set cuda: false without leaking "cpu" into gpuName.
+    await createSim2RealRun(
+      {
+        modelId: model.id,
+        backend: 'local',
+        computeResourceId: cpuId,
+        status: 'completed',
+        mock: false,
+        summary: 'completed cpu run',
+        metrics: { cuda: false, trainingDevice: 'cpu', trainingDeviceName: 'cpu' },
+        finishedAt: '2026-11-30T08:10:00.000Z',
+      },
+      'alice',
+    );
+    // Completed run on an offline worker must not hydrate while the worker is offline.
+    await createSim2RealRun(
+      {
+        modelId: model.id,
+        backend: 'local',
+        computeResourceId: offlineId,
+        status: 'completed',
+        mock: false,
+        summary: 'completed offline worker run',
+        metrics: { cuda: true, trainingDevice: 'cuda', trainingDeviceName: 'NVIDIA RTX 4090' },
+        finishedAt: '2026-11-30T08:20:00.000Z',
+      },
+      'alice',
+    );
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const target = String(input);
+      if (target.includes(':19199/')) {
+        return new Response(JSON.stringify({ ok: false }), { status: 503 });
+      }
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          mock: false,
+          engines: ['originman-reference-ppo'],
+          cuda: null,
+          maxConcurrentJobs: 2,
+          activeJobs: 0,
+          queuedJobs: 0,
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    });
+
+    try {
+      const listed = await listSim2RealComputeResources('bob', { refreshShared: true });
+      const gpu = listed.find((item) => item.id === gpuId);
+      const cpu = listed.find((item) => item.id === cpuId);
+      const offline = listed.find((item) => item.id === offlineId);
+
+      expect(gpu).toMatchObject({
+        status: 'online',
+        cuda: true,
+        gpuName: 'NVIDIA GeForce RTX 5090',
+      });
+      expect(cpu).toMatchObject({
+        status: 'online',
+        cuda: false,
+      });
+      expect(cpu?.gpuName).toBeUndefined();
+      expect(offline?.status).toBe('offline');
+      expect(offline?.cuda).toBeUndefined();
+      expect(offline?.gpuName).toBeUndefined();
+
+      expect(await getSim2RealComputeResource(gpuId, 'bob')).toMatchObject({
+        cuda: true,
+        gpuName: 'NVIDIA GeForce RTX 5090',
+      });
+      expect((await getSim2RealComputeResourceSecret(gpuId, 'bob'))?.resource).toMatchObject({
+        cuda: true,
+        gpuName: 'NVIDIA GeForce RTX 5090',
+      });
+
+      // Live /healthz explicit cuda: false must override observed ledger telemetry and clear gpuName.
+      const downgraded = await updateSim2RealComputeResource(
+        gpuId,
+        {
+          status: 'online',
+          mock: false,
+          cuda: false,
+          gpuName: undefined,
+          vramMb: undefined,
+          lastCheckedAt: new Date().toISOString(),
+        },
+        'bob',
+        { runnerUrl: gpuUrl, runnerToken: token },
+      );
+      expect(downgraded?.cuda).toBe(false);
+      expect(downgraded?.gpuName).toBeUndefined();
+
+      // Live /healthz explicit cuda: true + gpuName + vramMb must win over older ledger evidence.
+      const upgraded = await updateSim2RealComputeResource(
+        gpuId,
+        {
+          status: 'online',
+          mock: false,
+          cuda: true,
+          gpuName: 'NVIDIA H100',
+          vramMb: 81920,
+          lastCheckedAt: new Date().toISOString(),
+        },
+        'bob',
+        { runnerUrl: gpuUrl, runnerToken: token },
+      );
+      expect(upgraded).toMatchObject({
+        cuda: true,
+        gpuName: 'NVIDIA H100',
+        vramMb: 81920,
+      });
+    } finally {
+      fetchSpy.mockRestore();
+      vi.unstubAllEnvs();
+    }
   });
 });
