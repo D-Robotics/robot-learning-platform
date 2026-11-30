@@ -787,11 +787,53 @@ export function createDshCapabilityHandlers(
           'id',
           'name',
           'source',
+          'status',
           'runnerUrl',
+          'gpuName',
+          'cuda',
+          'engines',
+          'activeJobs',
+          'maxConcurrentJobs',
+          'queuedJobs',
           'health',
           'tokenConfigured',
+          'lastCheckedAt',
           'updatedAt',
         ]),
+      };
+    },
+
+    async rdk_compute_resource_register(args: unknown, exec: ToolRunContext) {
+      const input = argsRecord(args);
+      const name = requiredArg(input, 'name', '请提供算力资源名称。');
+      const runnerUrl = requiredArg(input, 'runnerUrl', '请提供 Worker 的 /train 地址。');
+      const runnerToken = argString(input, 'runnerToken');
+      const source = argString(input, 'source');
+      const maxConcurrentJobs = argNumber(input, 'maxConcurrentJobs');
+      if (source && source !== 'server-runner' && source !== 'local-agent') {
+        throw new CapabilityError(
+          'DSH_CAPABILITY_REJECTED',
+          'source 仅支持 server-runner 或 local-agent。',
+        );
+      }
+      const payload: Record<string, unknown> = {
+        name,
+        runnerUrl,
+        ...(runnerToken ? { runnerToken } : {}),
+        ...(source ? { source } : {}),
+        ...(maxConcurrentJobs === undefined ? {} : { maxConcurrentJobs }),
+      };
+      const result = await run(exec.signal).fetch('/api/sim2real/compute-resources', {
+        method: 'POST',
+        idempotencyKey: dshIdempotencyKey('compute-resource'),
+        json: payload,
+      });
+      if (!result.ok) fail(result.status, result.body, '算力资源登记失败');
+      const resource = objectValue(result.body.computeResource ?? result.body.resource);
+      return {
+        computeResource: resource,
+        nextTool: 'rdk_compute_resource_test',
+        note: '算力资源已登记到当前账号名下；请先调用 rdk_compute_resource_test 测通后再用于训练。',
       };
     },
 

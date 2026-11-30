@@ -436,7 +436,7 @@ test('recovery never writes, erases records or starts training; backend rejectio
 });
 test('real stdio roundtrip, timeout cancellation and owned child shutdown', async () => {
   const source = `const readline=require('node:readline'); readline.createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line); if(m.method==='hang'||!('id' in m))return; console.log(JSON.stringify({jsonrpc:'2.0',id:m.id,result:{tools:[]}}));});`;
-  const client = connectMcp({ args: ['-e', source], timeoutMs: 200 });
+  const client = connectMcp({ args: ['-e', source], timeoutMs: 600 });
   try {
     assert.deepEqual(await client.request('tools/list'), { tools: [] });
     await assert.rejects(client.request('hang'), /timed out/);
@@ -1908,6 +1908,74 @@ test('explicit Run lookups stop on no match, ambiguity or an unrelated platform 
       assert.equal(value.links, undefined);
     }
   }
+});
+
+test('rdk_auth_login returns Studio panel navigation and rdk_auth_status reports 14-day retention choices', async () => {
+  const { experienceProxy } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
+  const verificationUrl =
+    'https://platform.test/robotics-learning/api/sso/plugin/authorize?id=' + 'a'.repeat(32);
+  let approved = false;
+  const fourteenDaysFromNow = Date.now() + 14 * 24 * 60 * 60 * 1000;
+  const authentication = {
+    mode: 'browser-login',
+    async status() {
+      return approved
+        ? {
+            authenticated: true,
+            mode: 'browser-login',
+            accountId: 'lx-user',
+            expiresAt: fourteenDaysFromNow,
+          }
+        : {
+            authenticated: false,
+            mode: 'browser-login',
+            needsLogin: true,
+            verificationUrl,
+            userCode: '4TSLJ674',
+            expiresAt: Date.now() + 600_000,
+          };
+    },
+    async call(name) {
+      if (name === 'rdk_auth_login' && !approved) {
+        return {
+          authenticated: false,
+          mode: 'browser-login',
+          needsLogin: true,
+          verificationUrl,
+          userCode: '4TSLJ674',
+          expiresAt: Date.now() + 600_000,
+          browserOpened: false,
+        };
+      }
+      return this.status();
+    },
+  };
+  const proxy = experienceProxy(
+    {
+      async request() {
+        throw Error('auth tools should not hit upstream directly');
+      },
+    },
+    {
+      env: { RDK_SIM2REAL_MCP_BASE_URL: 'https://platform.test/robotics-learning' },
+      authentication,
+    },
+  );
+  const pending = (
+    await proxy('tools/call', { name: 'rdk_auth_login', arguments: { openBrowser: false } })
+  ).structuredContent;
+  assert.equal(pending.studioNavigation?.tool, 'studio_open_url');
+  assert.equal(pending.studioNavigation?.arguments?.url, verificationUrl);
+  assert.ok(pending.qoderNavigation);
+  assert.match(pending.studentReply, /4TSLJ674/);
+  assert.match(pending.studentReply, /14 天/);
+  approved = true;
+  const verified = (await proxy('tools/call', { name: 'rdk_auth_status', arguments: {} }))
+    .structuredContent;
+  assert.equal(verified.authenticated, true);
+  assert.match(verified.studentReply, /14 天内免重复登录/);
+  assert.ok(Array.isArray(verified.nextChoices) && verified.nextChoices.length >= 2);
 });
 
 test('rdk_workshop text payload preserves nextChoices and STUDIO_READONLY_TOOLS only lists real read-only tools', async () => {

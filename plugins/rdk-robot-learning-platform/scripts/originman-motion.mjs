@@ -36,14 +36,14 @@ export const ORIGINMAN_MOTION_TOOLS = [
   {
     name: 'rdk_originman_motion_library',
     description:
-      '只读查询平台的 OriginMan 参考动作库和预置舞蹈，返回可用 ID、时长、分类与限幅状态，也会列出暂不可训练的素材和原因。',
+      '只读查询平台的 OriginMan 参考动作库和预置舞蹈（共享素材，免登录可用），返回可用 ID、时长、分类与限幅状态，也会列出暂不可训练的素材和原因。',
     inputSchema: { type: 'object', additionalProperties: false, properties: {} },
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
   },
   {
     name: 'rdk_originman_motion_preview',
     description:
-      '只读校验预置舞蹈或动作组，返回轨迹预览和本轮提交参数。已选 Worker 时带 computeResourceId，可同时指定步数和并行环境数。用户明确要求开始后，在同一对话按 nextArguments 提交。',
+      '只读校验预置舞蹈或动作组（共享素材，免登录可预览），返回轨迹预览和本轮提交参数。已选 Worker 时带 computeResourceId，可同时指定步数和并行环境数。用户明确要求开始后，在同一对话按 nextArguments 提交。',
     inputSchema: {
       type: 'object',
       additionalProperties: false,

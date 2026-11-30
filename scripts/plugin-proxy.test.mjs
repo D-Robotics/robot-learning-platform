@@ -587,3 +587,77 @@ test('network and permission failures do not masquerade as unsupported recording
     assert.equal(f.invalidations(), 0);
   }
 });
+test('shared OriginMan motion catalog and preview work without login while pinned previews and submits stay fail-closed', async (t) => {
+  const seen = [];
+  const authError = Object.assign(Error('请先连接学习平台。'), {
+    code: 'LOGIN_REQUIRED',
+    needsLogin: true,
+    httpStatus: 401,
+  });
+  const core = await connectAuthenticatedCore({
+    authentication: {
+      audience: 'https://studio.example/robotics-learning',
+      mode: 'browser-login',
+      cookie: async () => {
+        throw authError;
+      },
+      status: async () => ({ authenticated: false, needsLogin: true }),
+      invalidate: async () => {},
+    },
+    fetchImpl: async (url, init) => {
+      const pathname = new URL(url).pathname;
+      seen.push({ pathname, method: init.method ?? 'GET', cookie: init.headers?.cookie });
+      if (pathname === '/robotics-learning/api/v1/duck/originman-motion/catalog') {
+        return Response.json({
+          ok: true,
+          catalogSource: 'configured-library',
+          presets: [{ id: 'f3_routine', displayName: '标准套路' }],
+          motions: [{ id: 'arms', displayName: '交替摆臂' }],
+        });
+      }
+      if (pathname === '/robotics-learning/api/v1/duck/originman-motion/preview') {
+        return Response.json({
+          ok: true,
+          preview: { frames: 100, seconds: 2, trajectorySha256: 'a'.repeat(64) },
+        });
+      }
+      throw new Error('Unexpected fetch: ' + pathname);
+    },
+    connect: () => ({ request: async () => ({}), notify() {}, close: async () => {} }),
+  });
+  t.after(() => core.close());
+
+  const library = await core.listOriginmanMotion();
+  assert.equal(library.presets[0].id, 'f3_routine');
+  const preview = await core.previewOriginmanMotion({ presetId: 'f3_routine' });
+  assert.equal(preview.preview.trajectorySha256, 'a'.repeat(64));
+  assert.equal(preview.workspaceAccountId, undefined);
+  assert.deepEqual(seen, [
+    {
+      pathname: '/robotics-learning/api/v1/duck/originman-motion/catalog',
+      method: 'GET',
+      cookie: undefined,
+    },
+    {
+      pathname: '/robotics-learning/api/v1/duck/originman-motion/preview',
+      method: 'POST',
+      cookie: undefined,
+    },
+  ]);
+
+  await assert.rejects(
+    core.previewOriginmanMotion({ presetId: 'f3_routine' }, { expectedAccountId: 'alice' }),
+    (error) => error.needsLogin === true,
+  );
+  await assert.rejects(
+    core.submitOriginmanMotion({
+      contextId: 'motion-1',
+      computeResourceId: 'gpu-1',
+      numEnvs: 1,
+      composition: { presetId: 'f3_routine' },
+      trainingSteps: 8192,
+      expectedTrajectorySha256: 'a'.repeat(64),
+    }),
+    (error) => error.needsLogin === true,
+  );
+});

@@ -217,8 +217,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - name: Run the Windows installer, Qoder ZIP and DPAPI checks
-        run: node --test scripts/plugin-windows.test.mjs scripts/plugin-install.test.mjs scripts/plugin-qoder-import.test.mjs
+      - name: Run the Windows installer, auth DPAPI, and Qoder ZIP checks
+        run: node --test scripts/plugin-windows.test.mjs scripts/plugin-install.test.mjs scripts/plugin-qoder-import.test.mjs scripts/plugin-auth.test.mjs
 
   summary:
     name: verify summary

@@ -83,10 +83,14 @@ it('requires the displayed browser account and code, and only yields its origina
     ).toContain(`name="returnTo" value="${basePath + view}"`);
     const page = await fetch(api + view, { headers: { cookie: alice } });
     expect(page.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+    expect(page.headers.get('content-security-policy')).toContain("default-src 'none'");
     // A browser-initiated form POST needs a non-opaque Origin. Only the
     // origin should appear in Referer, never the page URL with its flow ID.
     expect(page.headers.get('referrer-policy')).toBe('strict-origin');
-    expect(await page.text()).toContain('&lt;alice&gt;');
+    const pageHtml = await page.text();
+    expect(pageHtml).toContain('&lt;alice&gt;');
+    expect(pageHtml).toContain(`${basePath}/tokens.css`);
+    expect(pageHtml).toContain('14 天');
     const confirm = (
       code: string,
       origin: string | undefined,
@@ -113,7 +117,10 @@ it('requires the displayed browser account and code, and only yields its origina
     expect((await confirm(flow.userCode, undefined, alice)).status).toBe(403);
     expect((await poll(flow.secret)).status).toBe(202);
     expect((await confirm('00000000', publicOrigin, alice)).status).toBe(403);
-    expect((await confirm(flow.userCode, publicOrigin, alice)).status).toBe(200);
+    const spacedCode = ` ${flow.userCode.slice(0, 4)}-${flow.userCode.slice(4).toLowerCase()} `;
+    const approved = await confirm(spacedCode, publicOrigin, alice);
+    expect(approved.status).toBe(200);
+    expect(await approved.text()).toContain('14 天');
     expect((await confirm(flow.userCode, publicOrigin, bob)).status).toBe(200);
     expect((await poll('Z'.repeat(43))).status).toBe(403);
     expect(await (await poll(flow.secret)).json()).toEqual({

@@ -1409,7 +1409,7 @@ export function experienceProxy(
           STUDIO_WORKSHOP_NAVIGATION +
           ' 新 Workshop 只走舞蹈入口。预算由页面确认。纯咨询用课程说明。' +
           '\n课堂新学员或新机离线准备：rdk_classroom_guide携带已知answers，只展示studentReply，每次一个中文问题，不重复问已知项。要求依据才detail=full。阶段标准读robot_onboarding_guide，证据读robot_acceptance_assess；needs-input不是通过。离线知识不要求平台登录，不因离线准备启动训练。' +
-          '\n默认离线可了解课程，不主动授权、测试算力或连接板卡。需要账号才能继续时，提示“连接学习平台”，等用户明确要求连接才调用rdk_auth_login，浏览器确认后用rdk_auth_status。只在宿主已显式配置绑定账号时复用该身份，不索取密码或Cookie。' +
+          '\n默认离线可了解课程，不主动授权、测试算力或连接板卡。需要账号才能继续时，提示“连接学习平台”，等用户明确要求连接才调用rdk_auth_login（Studio 下优先传 openBrowser:false 并按 studioNavigation 用 studio_open_url 在右侧打开授权页）；一次授权后本机 14 天内免重复登录，用户确认后可直接继续原任务或用 rdk_auth_status 核对。只在宿主已显式配置绑定账号时复用该身份，不索取密码或Cookie。' +
           '\n换学习平台账号用rdk_auth_switch_account。查看开发机先用rdk_development_targets list。用户明确选算力机开始Workshop时，按唯一名称匹配算力机ID，传rdk_workshop intent:new、当前课程和computeResourceId。新 Workshop 使用舞蹈；仅用户明确受扰恢复时传recovery。用户明确要求连接某台板卡时才按板卡列表匹配ID并用connect-board。名称有歧义时让用户选择，不在聊天收集凭据。' +
           '\n任务意图优先：当前对话已明确OriginMan强化学习跳舞时，“带我开始/重新开始Workshop”沿 danceTraining 流程取得新 contextId并继续已确认编舞；执行已确认的舞蹈方案，并按本轮 Run 展示结果。继续或查看原舞蹈结果，用 rdk_workshop 传 intent:continue 或 results 和原 runId。提交、等待和状态查询回执的qoderNavigation/visualization必须打开并聚焦到本轮Run；宿主不支持导航时给可点击链接。' +
           '\n简短咨询预算用途、计数单位或流程/效果/回放完成标准：优先rdk_originman_course_brief，逐字展示studentReply两句即结束，不加载整份指南和历史证据。实际成绩另读原评测；明确问依据才按需读引用。不编造计数倍率。' +
@@ -2112,14 +2112,44 @@ export function experienceProxy(
           ) {
             const label =
               params.name === 'rdk_auth_switch_account' ? '授权另一个账号' : '确认学习平台授权';
-            payload.studentReply = `[${label}](${payload.verificationUrl})。确认页面显示正确的账号后，输入连接码 **${payload.userCode}**，回来继续 Workshop。`;
-            payload.delivery = '把链接和连接码展示给学员。浏览器确认后，调用 rdk_auth_status。';
+            Object.assign(payload, workshopPageNavigation(payload.verificationUrl));
+            payload.studentReply = `[${label}](${payload.verificationUrl})。在页面核对账号后输入连接码 **${payload.userCode}**（授权一次后本机 14 天内免重复登录）。确认完成后直接告诉我下一步想做什么即可。`;
+            payload.delivery =
+              '在 Studio 中优先调用 studio_open_url 打开 studioNavigation.arguments.url，并清晰展示链接和 8 位连接码；不要向用户索取密码或 Cookie。学员确认后可直接继续原任务，或调用 rdk_auth_status 核对。';
+          } else if (
+            ['rdk_auth_login', 'rdk_auth_status'].includes(params.name) &&
+            payload.authenticated === true
+          ) {
+            const remainingMs = Number.isFinite(payload.expiresAt)
+              ? payload.expiresAt - Date.now()
+              : Number.NaN;
+            const retention = !Number.isFinite(remainingMs)
+              ? '当前会话有效'
+              : remainingMs <= 0
+                ? '会话即将过期'
+                : remainingMs < 24 * 60 * 60 * 1000
+                  ? `本机剩余约 ${Math.max(1, Math.ceil(remainingMs / (60 * 60 * 1000)))} 小时免重复登录`
+                  : `本机约 ${Math.max(1, Math.round(remainingMs / (24 * 60 * 60 * 1000)))} 天内免重复登录`;
+            payload.studentReply =
+              `学习平台已连接（${retention}，无需重复输入密码）。接下来想做哪一项？\n` +
+              '1. 查看当前账号的算力资源（含共享 GPU）与设备\n' +
+              '2. 开始 OriginMan 舞蹈 Workshop（预置舞蹈 / 自由编排）\n' +
+              '3. 查看近期训练记录';
+            payload.nextChoices = [
+              '查看当前账号的算力资源（含共享 GPU）与设备',
+              '开始 OriginMan 舞蹈 Workshop（预置舞蹈 / 自由编排）',
+              '查看近期训练记录',
+            ];
+            payload.delivery =
+              '回答简洁干脆（2–3 句），直接复用 studentReply 和编号选项引导用户选择；不要展示 Cookie 或内部字段。';
           } else if (params.name === 'rdk_auth_switch_account') {
             const link = payload.verificationUrl;
+            if (link) Object.assign(payload, workshopPageNavigation(link));
             payload.studentReply = link
-              ? `[授权另一个学习平台账号](${link})。在浏览器确认后，回来继续 Workshop。`
+              ? `[授权另一个学习平台账号](${link})。在页面确认后即可切换到新账号（14 天内免重复登录）。`
               : payload.nextAction;
-            payload.delivery = '只展示 studentReply。授权后用 rdk_auth_status 确认账号。';
+            payload.delivery =
+              '只展示 studentReply。授权后可直接继续任务或用 rdk_auth_status 确认账号。';
           }
         } else if (params.name === 'rdk_training_wait') {
           payload = await waitForRun(params.arguments ?? {}, signal);

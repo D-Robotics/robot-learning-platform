@@ -28,6 +28,11 @@ const names: Array<[string, string, boolean]> = [
   ['rdk_evaluations_list', '列出训练和真机评测记录', true],
   ['rdk_lineage_get', '读取运行、制品、评测或项目的血缘关系', true],
   ['rdk_compute_resources_list', '列出本地、远程和云端训练资源', true],
+  [
+    'rdk_compute_resource_register',
+    '为当前账号登记一台私有训练算力资源（本地或远程 GPU Worker，登记后配合 rdk_compute_resource_test 测通即可用于训练）',
+    false,
+  ],
   ['rdk_compute_resource_update', '更新当前账号已登记的训练资源地址或凭据', false],
   ['rdk_training_preflight', '检查指定资源的训练环境', true],
   ['rdk_training_cancel', '取消当前账号的排队或运行中训练', false],

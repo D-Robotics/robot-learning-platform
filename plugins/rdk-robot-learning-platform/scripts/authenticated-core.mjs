@@ -127,13 +127,14 @@ export async function connectAuthenticatedCore({
     res.end(JSON.stringify(value));
   };
   const fetchPlatform = async (pathname, options = {}, accountId) => {
-    const sessionProbe = pathname === '/api/sim2real/auth/session' && options.method === 'GET';
+    const { allowAnonymous = false, ...fetchOptions } = options;
+    const sessionProbe = pathname === '/api/sim2real/auth/session' && fetchOptions.method === 'GET';
     let cookie = null;
     if (pathname !== '/healthz') {
       try {
         cookie = await auth.cookie({ accountId });
       } catch (error) {
-        if (!sessionProbe || error.needsLogin !== true) throw error;
+        if ((!sessionProbe && !allowAnonymous) || error.needsLogin !== true) throw error;
       }
     }
     if (bridgeSession && bridgeSession.accountCookie !== cookie) bridgeSession = null;
@@ -144,11 +145,11 @@ export async function connectAuthenticatedCore({
     const requestCookie =
       cookie && boardRoute && bridgeSession ? `${cookie}; ${bridgeSession.deviceCookie}` : cookie;
     const response = await fetchImpl(auth.audience + pathname, {
-      ...options,
-      headers: { ...options.headers, ...(requestCookie ? { cookie: requestCookie } : {}) },
+      ...fetchOptions,
+      headers: { ...fetchOptions.headers, ...(requestCookie ? { cookie: requestCookie } : {}) },
       redirect: 'error',
       signal: AbortSignal.any([
-        ...(options.signal ? [options.signal] : []),
+        ...(fetchOptions.signal ? [fetchOptions.signal] : []),
         AbortSignal.timeout(120000),
       ]),
     });
@@ -732,15 +733,23 @@ export async function connectAuthenticatedCore({
       return { datasets, studentReply };
     },
     async listOriginmanMotion({ signal } = {}) {
-      return readWorkspaceJson(
-        '/originman-motion/catalog',
-        signal,
-        await verifiedWorkspaceAccount(),
-      );
+      // Shared motion catalog is public on the platform; attach an account cookie
+      // when already signed in (keeping older servers compatible) and fall back
+      // to an anonymous read when unauthenticated or expired.
+      return readWorkspaceJson('/originman-motion/catalog', signal, undefined, {
+        allowAnonymous: true,
+      });
     },
     async previewOriginmanMotion(composition, { signal, expectedAccountId } = {}) {
-      const workspaceAccountId = await verifiedWorkspaceAccount();
-      assertMotionAccount(workspaceAccountId, expectedAccountId);
+      let workspaceAccountId;
+      if (expectedAccountId !== undefined) {
+        workspaceAccountId = await verifiedWorkspaceAccount();
+        assertMotionAccount(workspaceAccountId, expectedAccountId);
+      } else {
+        const session = await auth.status().catch(() => null);
+        workspaceAccountId =
+          session?.authenticated === true && session.accountId ? session.accountId : undefined;
+      }
       const preview = await readWorkspaceJson(
         '/originman-motion/preview',
         signal,
@@ -749,9 +758,10 @@ export async function connectAuthenticatedCore({
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(composition),
+          allowAnonymous: workspaceAccountId === undefined && expectedAccountId === undefined,
         },
       );
-      return { ...preview, workspaceAccountId };
+      return { ...preview, ...(workspaceAccountId !== undefined && { workspaceAccountId }) };
     },
     async submitOriginmanMotion(args, { signal, expectedAccountId } = {}) {
       const accountId = await verifiedWorkspaceAccount();
