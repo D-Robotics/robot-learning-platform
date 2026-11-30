@@ -1,5 +1,17 @@
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { type Request, type Response, type Router } from 'express';
+
+import {
+  persistBoardDanceReplay,
+  validateBoardDanceReplayReceipt,
+  type BoardDanceReplayReceipt,
+} from './board-dance-replay-routes.js';
 
 import { sendApiError, wrapAsync } from '../sim2real/http-helpers.js';
 import { isBoardAgentConfigured, safeStudioOrigin } from '../sim2real/standalone-adapters.js';
@@ -217,6 +229,90 @@ export interface Sim2RealBoardStationRouteDeps {
     run: Sim2RealRunRecord,
     owner?: string,
   ) => Promise<{ bytes: Buffer; sha256: string } | null>;
+  /**
+   * Optional runner override for OriginMan X5 closed-loop dance replay.
+   * Defaults to spawning `engines/originman-dance-ppo/board_closed_loop_eval.py`.
+   */
+  runOriginManBoardClosedLoop?: (input: {
+    runId: string;
+    deviceId: string;
+    deviceName: string;
+    contractId: 'custom-policy-originman-dance-v2';
+    sceneSha256: string;
+    policySha256: string;
+    policyBytes: Buffer;
+    dance: Record<string, unknown>;
+    boardUrl: string;
+    boardToken: string;
+  }) => Promise<{ receipt: BoardDanceReplayReceipt; videoBytes: Buffer }>;
+}
+
+const execFileAsync = promisify(execFile);
+
+function defaultBoardClosedLoopEvalScript(): string {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    path.resolve(here, '..', '..', 'engines', 'originman-dance-ppo', 'board_closed_loop_eval.py'),
+    path.resolve(process.cwd(), 'engines', 'originman-dance-ppo', 'board_closed_loop_eval.py'),
+  ];
+  return candidates[0];
+}
+
+async function runDefaultOriginManBoardClosedLoop(input: {
+  runId: string;
+  deviceId: string;
+  deviceName: string;
+  contractId: 'custom-policy-originman-dance-v2';
+  sceneSha256: string;
+  policySha256: string;
+  policyBytes: Buffer;
+  dance: Record<string, unknown>;
+  boardUrl: string;
+  boardToken: string;
+}): Promise<{ receipt: BoardDanceReplayReceipt; videoBytes: Buffer } | { unavailable: true }> {
+  const python = process.env.RDK_ORIGINMAN_SIM_PYTHON?.trim();
+  const bundleDir = process.env.RDK_ORIGINMAN_DANCE_BUNDLE_DIR?.trim();
+  if (!python || !bundleDir) return { unavailable: true };
+  const workDir = await mkdtemp(path.join(tmpdir(), 'rdk-board-closed-loop-'));
+  try {
+    await writeFile(path.join(workDir, 'policy.onnx'), input.policyBytes, { mode: 0o600 });
+    await writeFile(
+      path.join(workDir, 'input.json'),
+      JSON.stringify({
+        runId: input.runId,
+        contractId: input.contractId,
+        sceneSha256: input.sceneSha256,
+        policySha256: input.policySha256,
+        dance: input.dance,
+        boardUrl: input.boardUrl,
+        boardTokenEnv: input.boardToken ? 'RDK_BOARD_CLOSED_LOOP_TOKEN' : '',
+      }),
+      { mode: 0o600 },
+    );
+    const childEnv: NodeJS.ProcessEnv = { ...process.env };
+    if (input.boardToken) childEnv.RDK_BOARD_CLOSED_LOOP_TOKEN = input.boardToken;
+    else delete childEnv.RDK_BOARD_CLOSED_LOOP_TOKEN;
+    if (process.env.RDK_ORIGINMAN_SIM_GL?.trim()) {
+      childEnv.MUJOCO_GL = process.env.RDK_ORIGINMAN_SIM_GL.trim();
+    }
+    await execFileAsync(python, [defaultBoardClosedLoopEvalScript(), workDir, bundleDir], {
+      env: childEnv,
+      timeout: 180_000,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    const rawReport = JSON.parse(await readFile(path.join(workDir, 'report.json'), 'utf8'));
+    const videoBytes = await readFile(path.join(workDir, 'replay.mp4'));
+    const receipt: BoardDanceReplayReceipt = {
+      ...rawReport,
+      runId: input.runId,
+      deviceId: input.deviceId,
+      deviceName: input.deviceName,
+      recordedAt: new Date().toISOString(),
+    };
+    return { receipt, videoBytes };
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
+  }
 }
 
 export interface Sim2RealBoardStationRouteOptions {
@@ -1650,6 +1746,178 @@ export function registerSim2RealBoardStationRoutes(
         return;
       }
       response.json({ ...agent.payload, runId, deviceId: station.device.id });
+    }),
+  );
+
+  // Plan A closed-loop replay: sends verified ONNX bytes to the selected RDK X5
+  // disposable CPU inference session, steps OriginMan MuJoCo physics from real
+  // board actions, renders an H.264 replay video, and persists verified evidence.
+  router.post(
+    api('/board-station/originman-dance-board-closed-loop'),
+    wrapAsync(async (request, response) => {
+      noStore(response);
+      const { runId } = request.body ?? {};
+      const deviceId = request.query.deviceId;
+      const reject = (status: number, code: string, message: string, retryable = false) =>
+        sendApiError(response, status, code, message, { retryable });
+      if (
+        typeof runId !== 'string' ||
+        !/^[\w.-]{1,120}$/.test(runId) ||
+        typeof deviceId !== 'string' ||
+        !deviceId.trim()
+      ) {
+        reject(
+          400,
+          'ORIGINMAN_DANCE_CLOSED_LOOP_TARGET_REQUIRED',
+          '请选择明确的 OriginMan 舞蹈训练 Run 和 RDK X5 设备。',
+        );
+        return;
+      }
+      const station = await resolveStation(request, response);
+      if (!station || !requirePermission(request, response, 'edit-or-operate')) return;
+      if (station.device.boardPlatform !== 'rdk-x5') {
+        reject(409, 'ORIGINMAN_DANCE_CLOSED_LOOP_X5_REQUIRED', '请选择已识别为 RDK X5 的设备。');
+        return;
+      }
+      const options = stationOptions(request, { deviceTunnelOnly: true });
+      if (!options.baseUrl) {
+        reject(
+          503,
+          'ORIGINMAN_DANCE_CLOSED_LOOP_TUNNEL_REQUIRED',
+          '请先在设备管理连接所选 RDK X5。',
+          true,
+        );
+        return;
+      }
+      if (!deps.getRun || !deps.fetchRunArtifact) {
+        reject(501, 'ORIGINMAN_DANCE_CLOSED_LOOP_UNAVAILABLE', '当前平台未接入训练制品来源。');
+        return;
+      }
+      const run = await deps.getRun(runId, station.owner);
+      if (!run) {
+        reject(404, 'SIM2REAL_RUN_NOT_FOUND', '训练运行不存在，或不属于当前账号。');
+        return;
+      }
+      const digest = run.artifact?.sha256;
+      const supportedScenes = new Set([
+        'eac60475eb622c2731b36d9957a0c0445f8b00d4d588de7b1b4f25d518a56ad4',
+        '8b38982c3b1789b13702b370b60ab14df240a4051a75a9a545bd50ba31ed680a',
+        'bfc52f6ebd4ecdb81f1e62dc4ec337c268aff3f89760c29ebafcab33c94cd7f8',
+      ]);
+      const sceneSha256 = run.metrics?.originmanDance?.sceneProvenance?.sceneSha256;
+      const dance = run.training?.originmanDance;
+      if (
+        run.taskId !== 'originman-dance' ||
+        run.contractId !== 'custom-policy-originman-dance-v2' ||
+        (run.training?.engine !== 'originman-dance-ppo' &&
+          run.metrics?.engine !== 'originman-dance-ppo') ||
+        !dance ||
+        run.status !== 'completed' ||
+        run.mock === true ||
+        run.metrics?.contractValid !== true ||
+        run.metrics.observationSize !== 78 ||
+        run.metrics.actionSize !== 18 ||
+        !sceneSha256 ||
+        !supportedScenes.has(sceneSha256) ||
+        run.artifact?.format !== 'onnx' ||
+        !digest ||
+        !/^[a-f0-9]{64}$/.test(digest)
+      ) {
+        reject(
+          409,
+          'ORIGINMAN_DANCE_CLOSED_LOOP_RUN_INCOMPATIBLE',
+          '需要真实完成、含编舞配方且场景可核对的 OriginMan dance-v2（78→18）原始 ONNX。',
+        );
+        return;
+      }
+      const artifact = await deps.fetchRunArtifact(run, station.owner);
+      if (!artifact) {
+        reject(
+          502,
+          'ORIGINMAN_DANCE_CLOSED_LOOP_ARTIFACT_UNAVAILABLE',
+          '无法取回该 Run 的原始 ONNX。',
+          true,
+        );
+        return;
+      }
+      const { bytes, sha256 } = artifact;
+      if (
+        bytes.length === 0 ||
+        bytes.length > 512 * 1024 ||
+        sha256 !== digest ||
+        createHash('sha256').update(bytes).digest('hex') !== digest
+      ) {
+        reject(
+          409,
+          'ORIGINMAN_DANCE_CLOSED_LOOP_ARTIFACT_MISMATCH',
+          '原始 ONNX 的大小或 SHA-256 校验失败。',
+        );
+        return;
+      }
+      let output: { receipt: BoardDanceReplayReceipt; videoBytes: Buffer };
+      try {
+        const boardToken = platformSetting('RDK_SIM2REAL_BOARD_AGENT_TOKEN') ?? '';
+        const inputPayload = {
+          runId,
+          deviceId: station.device.id,
+          deviceName: station.device.name || station.device.id,
+          contractId: 'custom-policy-originman-dance-v2' as const,
+          sceneSha256,
+          policySha256: sha256,
+          policyBytes: bytes,
+          dance: { ...dance } as Record<string, unknown>,
+          boardUrl: options.baseUrl,
+          boardToken,
+        };
+        const executed = deps.runOriginManBoardClosedLoop
+          ? await deps.runOriginManBoardClosedLoop(inputPayload)
+          : await runDefaultOriginManBoardClosedLoop(inputPayload);
+        if ('unavailable' in executed) {
+          reject(
+            501,
+            'ORIGINMAN_DANCE_CLOSED_LOOP_UNAVAILABLE',
+            '当前服务端未配置 OriginMan MuJoCo 闭环渲染环境（RDK_ORIGINMAN_SIM_PYTHON / RDK_ORIGINMAN_DANCE_BUNDLE_DIR）。',
+          );
+          return;
+        }
+        output = executed;
+      } catch (err) {
+        const text = err instanceof Error ? err.message : String(err);
+        const busy = text.includes('ORIGINMAN_DANCE_REHEARSAL_BUSY') || text.includes('BOARD_BUSY');
+        reject(
+          busy ? 409 : 502,
+          busy ? 'ORIGINMAN_DANCE_REHEARSAL_BUSY' : 'ORIGINMAN_DANCE_CLOSED_LOOP_FAILED',
+          busy
+            ? '所选 RDK X5 正在执行其他策略或推理任务，请稍后再试。'
+            : '板端闭环推理与仿真回放渲染未完成，请核对 X5 BoardAgent 版本与仿真环境。',
+          true,
+        );
+        return;
+      }
+      const verified = validateBoardDanceReplayReceipt(output.receipt, {
+        runId,
+        policySha256: sha256,
+        sceneSha256,
+      });
+      if (!verified || !(await persistBoardDanceReplay(verified, output.videoBytes))) {
+        reject(
+          502,
+          'ORIGINMAN_DANCE_CLOSED_LOOP_RECEIPT_MISMATCH',
+          '板端闭环回执或渲染视频的摘要校验未通过，未写入结果。',
+        );
+        return;
+      }
+      response.json({
+        ok: true,
+        runId,
+        deviceId: station.device.id,
+        deviceName: station.device.name || station.device.id,
+        receipt: verified,
+        links: {
+          video: `${prefix}/runs/${encodeURIComponent(runId)}/board-dance-video`,
+          receipt: `${prefix}/runs/${encodeURIComponent(runId)}/board-dance-receipt`,
+        },
+      });
     }),
   );
 

@@ -959,6 +959,41 @@ paths:
         "401": { $ref: "#/components/responses/AuthRequired" }
         "404": { $ref: "#/components/responses/NotFound" }
         "416": { description: Requested byte range is unsatisfiable. }
+  /api/v1/duck/runs/{runId}/board-dance-receipt:
+    parameters:
+      - $ref: "#/components/parameters/RunId"
+    get:
+      tags: [runs]
+      summary: Read the verified X5 board closed-loop dance replay receipt
+      operationId: getBoardDanceReplayReceipt
+      responses:
+        "200":
+          description: Verified X5 closed-loop inference and simulation replay receipt.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, receipt]
+                properties:
+                  ok: { type: boolean }
+                  receipt: { type: object }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/duck/runs/{runId}/board-dance-video:
+    parameters:
+      - $ref: "#/components/parameters/RunId"
+    get:
+      tags: [runs]
+      summary: Stream the MP4 dance replay driven by real RDK X5 CPU ONNX inference
+      operationId: getBoardDanceReplayVideo
+      responses:
+        "200":
+          description: MP4 generated in MuJoCo closed-loop from real X5 board inference actions.
+          content: { video/mp4: { schema: { type: string, format: binary } } }
+        "206": { description: Requested byte range of the board closed-loop replay MP4. }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "416": { description: Requested byte range is unsatisfiable. }
   /api/v1/duck/runs/{runId}/reconcile:
     post:
       tags: [runs]
@@ -2249,6 +2284,40 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { description: Run, X5, artifact or board runtime is incompatible. }
         "502": { description: Artifact source, board agent or receipt unavailable. }
+        "503": { description: No active tunnel for the selected X5. }
+  /api/v1/duck/board-station/originman-dance-board-closed-loop:
+    post:
+      tags: [board-station]
+      summary: Drive OriginMan MuJoCo closed-loop dance replay using real RDK X5 CPU inference
+      description: >-
+        Verifies the retained OriginMan dance-v2 ONNX policy, runs real X5 CPU
+        ONNX inference step-by-step in closed loop against MuJoCo physics
+        without enabling motors, renders an H.264 replay MP4, and persists the
+        SHA-256 bound receipt and video.
+      operationId: runOriginManDanceBoardClosedLoop
+      parameters:
+        - in: query
+          name: deviceId
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [runId]
+              properties:
+                runId: { type: string }
+      responses:
+        "200":
+          description: Verified X5 closed-loop receipt and links to the rendered MP4 and receipt.
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: Run, X5, artifact, or board state is incompatible or busy. }
+        "501": { description: Closed-loop MuJoCo renderer is not configured on this host. }
+        "502": { description: Artifact retrieval, board session, or receipt verification failed. }
         "503": { description: No active tunnel for the selected X5. }
   /api/v1/duck/board-station/policy/stage:
     post:

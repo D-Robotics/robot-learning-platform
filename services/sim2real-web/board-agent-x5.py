@@ -2446,6 +2446,43 @@ class Handler(BaseHTTPRequestHandler):
             result = rehearse(payload)
             self._json(200 if result.get("ok") else 409, {**result, "boardModel": model})
             return
+        if path == "/v1/station/originman-dance-cpu-rehearsal/session/start":
+            from board_originman_dance_cpu import MAX_REQUEST_BYTES, start_session
+
+            payload = self._read_json_bounded(MAX_REQUEST_BYTES)
+            if payload is None:
+                self._json(400, {"ok": False, "error": "BOARD_AGENT_INVALID_JSON"})
+                return
+            model = read_file("/proc/device-tree/model").replace("\x00", "").strip()
+            if not re.search(r"\bRDK\s*X5\b", model, re.IGNORECASE):
+                self._json(409, {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_X5_REQUIRED"})
+                return
+            if _policy_runtime_alive() or drive_status().get("active"):
+                self._json(409, {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_BOARD_BUSY"})
+                return
+            result = start_session(payload)
+            self._json(200 if result.get("ok") else 409, {**result, "boardModel": model})
+            return
+        if path == "/v1/station/originman-dance-cpu-rehearsal/session/step":
+            from board_originman_dance_cpu import MAX_STEP_REQUEST_BYTES, step_session
+
+            payload = self._read_json_bounded(MAX_STEP_REQUEST_BYTES)
+            if payload is None:
+                self._json(400, {"ok": False, "error": "BOARD_AGENT_INVALID_JSON"})
+                return
+            result = step_session(payload)
+            self._json(200 if result.get("ok") else 409, result)
+            return
+        if path == "/v1/station/originman-dance-cpu-rehearsal/session/close":
+            from board_originman_dance_cpu import MAX_STEP_REQUEST_BYTES, close_session
+
+            payload = self._read_json_bounded(MAX_STEP_REQUEST_BYTES)
+            if payload is None:
+                self._json(400, {"ok": False, "error": "BOARD_AGENT_INVALID_JSON"})
+                return
+            result = close_session(payload)
+            self._json(200 if result.get("ok") else 409, result)
+            return
         if path == "/v1/station/policy/upload":
             # Bounded body (a whole base64'd ONNX), token-gated, and verified
             # against the declared SHA-256 before any byte touches the pinned

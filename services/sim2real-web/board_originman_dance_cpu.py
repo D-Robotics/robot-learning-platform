@@ -5,6 +5,8 @@ import binascii
 import hashlib
 import math
 import re
+import secrets
+import shutil
 import tempfile
 import time
 from pathlib import Path
@@ -21,6 +23,10 @@ SUPPORTED_SCENE_SHA256S = frozenset({
 })
 MAX_ARTIFACT_BYTES = 512 * 1024
 MAX_REQUEST_BYTES = (MAX_ARTIFACT_BYTES + 2) // 3 * 4 + 1024
+MAX_BATCH_STEPS = 16
+MAX_SESSION_STEPS = 12_000
+SESSION_TTL_SECONDS = 60.0
+MAX_STEP_REQUEST_BYTES = 128 * 1024
 CONTROL_HZ = 50
 CYCLES = 100
 PERIOD_NS = 1_000_000_000 // CONTROL_HZ
@@ -53,18 +59,36 @@ ACTION_LAYOUT = (
     "r_sho_pitch", "r_sho_roll", "r_el", "r_hand",
 )
 REHEARSAL_LOCK = Lock()
+_SESSION_STATE = None
 
 
 def _summary_ms(samples):
     ordered = sorted(samples)
+    if not ordered:
+        return {"p50": 0.0, "p95": 0.0, "p99": 0.0, "max": 0.0}
     return {
+        "p50": round(ordered[math.ceil(len(ordered) * 0.50) - 1] / 1e6, 4),
         "p95": round(ordered[math.ceil(len(ordered) * 0.95) - 1] / 1e6, 4),
         "p99": round(ordered[math.ceil(len(ordered) * 0.99) - 1] / 1e6, 4),
         "max": round(ordered[-1] / 1e6, 4),
     }
 
 
-def _compute(path, contract_id=CONTRACT):
+def _warmup_observation(width):
+    import numpy as np
+
+    obs = np.zeros((1, width), dtype=np.float32)
+    obs[0, 2] = 1.0
+    # Valid unit-circle cosines for beat/phrase/section phase so opset-17 atan2 never sees (0, 0).
+    obs[0, 7] = 1.0
+    obs[0, 9] = 1.0
+    obs[0, 65] = 1.0
+    obs[0, 74] = 1.0
+    obs[0, 76] = 1.0
+    return obs
+
+
+def _load_verified_session(path, contract_id):
     import numpy as np
     import onnxruntime as ort
 
@@ -100,12 +124,18 @@ def _compute(path, contract_id=CONTRACT):
             raise ValueError("invalid OriginMan action")
         return action[0], elapsed
 
+    return session, ort, layout, width, action_size, infer
+
+
+def _compute(path, contract_id=CONTRACT):
+    import numpy as np
+
+    _session, ort, layout, width, action_size, infer = _load_verified_session(path, contract_id)
+
     # Synthetic upright observation, a 116 BPM beat, and gradual prior
     # actions. This exercises the tensor and policy loop without reading IMU,
     # opening a serial port, or constructing an actuator command.
-    obs = np.zeros((1, width), dtype=np.float32)
-    obs[0, 2] = 1
-    obs[0, 65] = 1
+    obs = _warmup_observation(width)
     action = np.zeros(action_size, dtype=np.float32)
     observation_features = obs[0]
     infer(obs)
@@ -158,7 +188,9 @@ def _compute(path, contract_id=CONTRACT):
     }
 
 
-def rehearse(payload):
+def _validate_artifact_payload(payload):
+    if not isinstance(payload, dict):
+        return None, {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_INVALID_ARTIFACT"}
     contract_id = payload.get("contractId")
     scene_sha = payload.get("sceneSha256")
     digest = payload.get("sha256")
@@ -166,16 +198,40 @@ def rehearse(payload):
     if (contract_id not in OBSERVATION_LAYOUTS or scene_sha not in SUPPORTED_SCENE_SHA256S
             or not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest)
             or not isinstance(encoded, str) or len(encoded) > (MAX_ARTIFACT_BYTES + 2) // 3 * 4):
-        return {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_INVALID_ARTIFACT"}
+        return None, {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_INVALID_ARTIFACT"}
     try:
         data = base64.b64decode(encoded, validate=True)
     except (binascii.Error, ValueError):
-        return {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_INVALID_ARTIFACT"}
+        return None, {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_INVALID_ARTIFACT"}
     if not data or len(data) > MAX_ARTIFACT_BYTES or hashlib.sha256(data).hexdigest() != digest:
-        return {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_DIGEST_MISMATCH"}
+        return None, {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_DIGEST_MISMATCH"}
+    return (contract_id, scene_sha, digest, data), None
+
+
+def _cleanup_expired_session_locked():
+    global _SESSION_STATE
+    if _SESSION_STATE is not None and time.monotonic() > _SESSION_STATE["expiresAt"]:
+        shutil.rmtree(_SESSION_STATE["dir"], ignore_errors=True)
+        _SESSION_STATE = None
+
+
+def has_active_session():
+    with REHEARSAL_LOCK:
+        _cleanup_expired_session_locked()
+        return _SESSION_STATE is not None
+
+
+def rehearse(payload):
+    parsed, err = _validate_artifact_payload(payload)
+    if err is not None:
+        return err
+    contract_id, scene_sha, digest, data = parsed
     if not REHEARSAL_LOCK.acquire(blocking=False):
         return {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_BUSY"}
     try:
+        _cleanup_expired_session_locked()
+        if _SESSION_STATE is not None:
+            return {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_BUSY"}
         with tempfile.TemporaryDirectory(prefix="rdk-originman-dance-cpu-") as directory:
             path = Path(directory) / "policy.onnx"
             with path.open("xb") as staged:
@@ -194,3 +250,188 @@ def rehearse(payload):
         "bytes": len(data), "staged": True, "loaded": True, "temporaryArtifactRemoved": True,
         "authorizesDeployment": False, "motionAuthorized": False, **result,
     }
+
+
+def start_session(payload):
+    """Open one disposable, zero-actuation CPU inference session for closed-loop sim replay."""
+    global _SESSION_STATE
+    parsed, err = _validate_artifact_payload(payload)
+    if err is not None:
+        return err
+    contract_id, scene_sha, digest, data = parsed
+    if not REHEARSAL_LOCK.acquire(blocking=False):
+        return {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_BUSY"}
+    directory = None
+    try:
+        _cleanup_expired_session_locked()
+        if _SESSION_STATE is not None:
+            return {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_BUSY"}
+        directory = tempfile.mkdtemp(prefix="rdk-originman-dance-session-")
+        path = Path(directory) / "policy.onnx"
+        with path.open("xb") as staged:
+            staged.write(data)
+        if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            shutil.rmtree(directory, ignore_errors=True)
+            return {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_DIGEST_MISMATCH"}
+        session, ort, layout, width, action_size, infer = _load_verified_session(path, contract_id)
+        infer(_warmup_observation(width))
+        session_id = secrets.token_hex(16)
+        runtime = {
+            "name": "onnxruntime",
+            "version": ort.__version__,
+            "provider": "CPUExecutionProvider",
+            "threads": 1,
+        }
+        _SESSION_STATE = {
+            "id": session_id,
+            "dir": directory,
+            "contractId": contract_id,
+            "sceneSha256": scene_sha,
+            "sha256": digest,
+            "bytes": len(data),
+            "width": width,
+            "actionSize": action_size,
+            "runtime": runtime,
+            "session": session,
+            "infer": infer,
+            "latencies": [],
+            "overBudgetSteps": 0,
+            "expiresAt": time.monotonic() + SESSION_TTL_SECONDS,
+        }
+        directory = None
+        return {
+            "ok": True,
+            "sessionId": session_id,
+            "contractId": contract_id,
+            "sceneSha256": scene_sha,
+            "sha256": digest,
+            "bytes": len(data),
+            "staged": True,
+            "loaded": True,
+            "temporaryArtifactRemoved": False,
+            "authorizesDeployment": False,
+            "motionAuthorized": False,
+            "runtime": runtime,
+            "observation": {
+                "size": width,
+                "source": "external-closed-loop-simulation",
+                "layout": [{"name": name, "size": size} for name, size in layout],
+                "physicalSensorsVerified": False,
+            },
+            "action": {
+                "size": action_size,
+                "layout": [{"index": idx, "simulatorJoint": name} for idx, name in enumerate(ACTION_LAYOUT)],
+                "physicalServoMappingVerified": False,
+                "sent": 0,
+            },
+        }
+    except ImportError:
+        if directory:
+            shutil.rmtree(directory, ignore_errors=True)
+        return {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_ONNXRUNTIME_UNAVAILABLE"}
+    except (OSError, ValueError, RuntimeError) as exc:
+        if directory:
+            shutil.rmtree(directory, ignore_errors=True)
+        return {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_LOAD_FAILED", "detail": str(exc)[:240]}
+    finally:
+        REHEARSAL_LOCK.release()
+
+
+def step_session(payload):
+    """Run 1..16 real CPU ONNX inference steps inside an active closed-loop session."""
+    import numpy as np
+
+    if not isinstance(payload, dict):
+        return {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_INVALID_STEP"}
+    session_id = payload.get("sessionId")
+    observations = payload.get("observations")
+    if (not isinstance(session_id, str) or not re.fullmatch(r"[a-f0-9]{32}", session_id)
+            or not isinstance(observations, list) or not 1 <= len(observations) <= MAX_BATCH_STEPS):
+        return {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_INVALID_STEP"}
+    with REHEARSAL_LOCK:
+        _cleanup_expired_session_locked()
+        state = _SESSION_STATE
+        if state is None or state["id"] != session_id:
+            return {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_SESSION_NOT_FOUND"}
+        if len(state["latencies"]) + len(observations) > MAX_SESSION_STEPS:
+            return {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_STEP_LIMIT_EXCEEDED"}
+        width = state["width"]
+        parsed_rows = []
+        for row in observations:
+            if not isinstance(row, list) or len(row) != width:
+                return {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_INVALID_STEP"}
+            try:
+                arr = np.asarray(row, dtype=np.float32).reshape(1, width)
+            except (TypeError, ValueError):
+                return {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_INVALID_STEP"}
+            if not np.isfinite(arr).all():
+                return {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_INVALID_STEP"}
+            parsed_rows.append(arr)
+        actions = []
+        elapsed_list = []
+        try:
+            for arr in parsed_rows:
+                act, elapsed = state["infer"](arr)
+                actions.append([float(v) for v in np.clip(act, -1.0, 1.0)])
+                elapsed_list.append(int(elapsed))
+                state["latencies"].append(int(elapsed))
+                if elapsed > PERIOD_NS:
+                    state["overBudgetSteps"] += 1
+        except (ValueError, RuntimeError) as exc:
+            return {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_INFERENCE_FAILED", "detail": str(exc)[:240]}
+        state["expiresAt"] = time.monotonic() + SESSION_TTL_SECONDS
+        return {
+            "ok": True,
+            "sessionId": session_id,
+            "actions": actions,
+            "inferenceNs": elapsed_list,
+            "steps": len(state["latencies"]),
+            "authorizesDeployment": False,
+            "motionAuthorized": False,
+        }
+
+
+def close_session(payload):
+    """Tear down the active closed-loop session, remove the temp ONNX, and return timing summary."""
+    global _SESSION_STATE
+    if not isinstance(payload, dict):
+        return {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_INVALID_STEP"}
+    session_id = payload.get("sessionId")
+    if not isinstance(session_id, str) or not re.fullmatch(r"[a-f0-9]{32}", session_id):
+        return {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_INVALID_STEP"}
+    with REHEARSAL_LOCK:
+        _cleanup_expired_session_locked()
+        state = _SESSION_STATE
+        if state is None or state["id"] != session_id:
+            return {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_SESSION_NOT_FOUND"}
+        latencies = list(state["latencies"])
+        over_budget = int(state["overBudgetSteps"])
+        directory = state["dir"]
+        contract_id = state["contractId"]
+        scene_sha = state["sceneSha256"]
+        digest = state["sha256"]
+        runtime = dict(state["runtime"])
+        _SESSION_STATE = None
+        shutil.rmtree(directory, ignore_errors=True)
+        removed = not Path(directory).exists()
+        return {
+            "ok": True,
+            "sessionId": session_id,
+            "closed": True,
+            "contractId": contract_id,
+            "sceneSha256": scene_sha,
+            "sha256": digest,
+            "temporaryArtifactRemoved": removed,
+            "authorizesDeployment": False,
+            "motionAuthorized": False,
+            "runtime": runtime,
+            "timing": {
+                "targetHz": CONTROL_HZ,
+                "periodMs": PERIOD_NS / 1e6,
+                "steps": len(latencies),
+                "inferenceMs": _summary_ms(latencies),
+                "overBudgetSteps": over_budget,
+                "budgetMet": len(latencies) > 0 and over_budget == 0,
+                "physicalControlCycleVerified": False,
+            },
+        }
