@@ -1601,50 +1601,33 @@ export function experienceProxy(
           : {}),
         instructions:
           (result.instructions ?? '').replace(/[（(]Duck Lab[）)]/gi, '') +
-          '\n用户明确提到 OriginMan「参考轨迹跟跳」、导入 NPZ、跟跳的标定或原 Run 回放时调用 rdk_originman_reference_track。在 Studio 中先从当前工具目录用 load_tools query 查找，并调用实际返回的完整工具名。选整舞传 mode=preset，自由编排传 mode=blocks，导入传 mode=upload。查结果传原 runId，按 studioNavigation 打开 Studio 右侧。查询只读。' +
-          '\n查询已知 Run 的留存、归档、ONNX/策略下载、制品可用性或已有回放时，第一步调用 rdk_training_status，传原 runId，展示 artifactRetention、links.policyDownload 和已核验的 links.replay。用户追问刚才那条 Run 时，在当前轮按需登记后重新查询，不用历史回执代替实时读取。只有用户明确要求等待正在运行的任务时才用 rdk_training_wait。已有结果查询不调用独立评测、验收、训练或渲染工具。\n' +
-          '\n连接诊断以当前 RDK Robot Learning Platform 插件的 rdk_platform_status 回执为准。先核对返回的 baseUrl、health.ready、session.authenticated 和 canAccessWorkspace；需要版本时调用 rdk_plugin_status。工具目录和旧技能只说明入口，不能证明平台故障。仅在用户明确选择本机部署时检查本机端口或运行旧 CLI。云端连接下，本机 18102 无监听与平台状态无关。若宿主未暴露这些工具，说明当前对话未加载此连接，指引启用或重连插件；不要用旧技能、旧 MCP 或 shell 探针代替已配置的云端连接。仅咨询插件能力时给可用入口，具体工具数量以当前目录为准。' +
-          '\n面向用户统一称为 RDK Robot Learning Platform（RDK 机器人学习平台）。介绍能力时先给课程、训练、评测与回放入口；仅在用户追问时展开底层服务、协议与部署细节。' +
-          '\n用户说“带我开启/开始 OriginMan Workshop”时，直接调用 rdk_workshop({intent:"new"})。在 Studio 通过 load_tools 查询「打开 Workshop」；旧宿主若未识别短名，使用完整名 mcp__rdk-robot-learning-platform__rdk_workshop。按回执导航，再展示 studentReply。如果只拿到旧课程目录，使用回执的绝对链接。127.0.0.1 可能是 MCP 内部转发地址，诊断网页必须依据插件配置的平台 URL。' +
-          '\n用户问插件能做什么时，调用 rdk_platform_status 后直接使用 studentReply；仅在追问时展开工具名、数量、接口地址或设备门槛。' +
-          '\n这是通用机器人学习插件。先按用户的机型与目标使用 rdk_learning_guide；打开工作台传 task:overview，强化学习或模仿学习有通用入口，只有明确选择课程时才使用 OriginMan 专用工具。开始新实验传 intent:new；查看结果传 intent:results 和原 Run；改参传 intent:retry、原 Run 与 changes，等确认再使用 nextArguments。Studio 优先用 studio_open_url 打开已验证的工作台链接，仍保留可点击地址。已打开不表示已播放。' +
+          '\n面向用户统一称为 RDK Robot Learning Platform（RDK 机器人学习平台）。连接诊断以 rdk_platform_status 为准（核对 baseUrl、health.ready、session.authenticated、canAccessWorkspace）；核对版本用 rdk_plugin_status；云端连接下本机 18102 无监听与平台无关。问插件能力先调 rdk_platform_status 并直接用 studentReply。' +
+          '\n入口路由：通用任务先用 rdk_learning_guide（工作台 task:overview，托管数据集 task:datasets，新实验 intent:new，查结果 intent:results，改参 intent:retry，单段改参 sectionEdits）。“带我开启/开始 OriginMan Workshop”直接调 rdk_workshop({intent:"new"})（Studio 可 load_tools 搜「打开 Workshop」），使用 rdk_workshop 打开舞蹈工作台并在页面选预算；继续或查看结果传 intent:continue/results 与原 runId。' +
+          '\n参考跟跳（preset/blocks/upload）：调 rdk_originman_reference_track；对话预览/提交跟跳先调 rdk_originman_motion_preview，确认后把 nextArguments 原样传给 rdk_originman_dance_train。' +
+          '\n舞蹈自动迭代最高优先：只给舞蹈目标与总预算并要求自动调奖时，直接调 rdk_originman_dance_iterate（遇旧回执原样接续 nextArguments，禁止改调 rdk_originman_dance_train/rdk_training_submit 或换 contextId）；收到后台实验回执立刻按 studioNavigation 打开右侧并保留链接。一键仿真验收沿原 runId 调 rdk_originman_dance_acceptance，对比用 rdk_originman_dance_compare。' +
+          '\n算力与开发机：问「算力资源 / GPU / Worker」优先调 rdk_compute_resources_list 或 rdk_workspace_inspect({scope:"compute"})，勿误落到板卡诊断；查看全部开发机用 rdk_development_targets。' +
+          '\nRun 留存与回放：查询已知 Run 的留存、ONNX/策略下载或已有回放，第一步调 rdk_training_status，展示 artifactRetention、links.policyDownload 与已核验 links.replay；追问刚跑的 Run 时在当前轮按需登记后重新查询；只有用户明确要求等待正在运行的任务时才用 rdk_training_wait。舞蹈回放须经策略与轨迹 SHA 核验后由页面播放器播放，不做原始媒体抓取探测。' +
           '\n' +
           RUN_LOOKUP_INSTRUCTIONS +
-          '\n最高优先的舞蹈路由：只给舞蹈仿真目标和总预算、要求未达标自动调奖励或预算耗尽停止，第一步直接加载并调用 rdk_originman_dance_iterate。输入示例 {"totalSteps":524288,"dance":{"bpm":130,"sections":[{"type":"weight-shift","beats":4,"intensity":0.9}]}}。插件选择 4090、64 并行、登记原实验。无需查本地台账、询问确认或预先提交。评测慢或调用失败时只重试原 nextArguments，禁止调用 rdk_originman_dance_train、rdk_training_submit 或换 contextId 重交。首次收到后台实验回执立刻按 studioNavigation 打开右侧并保留原链接，页面自动更新；无需继续轮询工具。若曾使用旧版回执，仍按 nextArguments 接续。' +
-          '\n版本检查分别报告插件实际加载版本、宿主登记与平台连接；工具不可用、读失败和已确认空列表分别报告。舞蹈仿真通过不具备部署资格。部署预检被拒绝或设备工具缺失时保留阻断，不使用终端、SSH 或设备执行工具替代受控部署。' +
-          '\n' +
-          '\n提交 OriginMan 舞蹈或收到一键仿真验收请求后，沿原 runId 调用 rdk_originman_dance_acceptance。每次待运行回执继续传 nextArguments，终态自动同源评测；验收出判定后按 studioNavigation 打开 Studio 右侧。比较两条记录用 rdk_originman_dance_compare。' +
           WORKSPACE_EVIDENCE_INSTRUCTIONS +
-          '\n用户说「看下我的算力资源」「算力资源都有哪些」或询问训练 GPU / Worker 时，优先调用 rdk_compute_resources_list 或 rdk_workspace_inspect({scope:"compute"})，不要误判为未连接板卡的设备诊断。' +
-          '\nOriginMan 原 Run 的 X5 CPU 零致动验收使用 rdk_originman_dance_cpu_rehearse。Studio 中先看本轮工具目录；工具未出现时，调用 load_tools({"query":"rdk_originman_dance_cpu_rehearse"})，从返回结果或下一步可用工具中取得真实的完整名称。使用目录中的完整名称调用，只有唯一匹配时才继续；有多个连接则请用户选择，无匹配则说明本轮未加载该工具并停住。不要把短名放进 load_tools.names，也不要猜测连接前缀。传完整 runId，未明确指定设备时省略 deviceId。只用回执 run.trainingSteps 报告步数，收到 stopWorkflow=true 就展示 studentReply 并停住。' +
-          '\n若用户在 RDK Studio 中要求将参考跟跳（reference-v2）训练结果导出、上传或部署到已连接的 RDK X5 板端自检/运行，优先调用 rdk_originman_cpu_bundle_export（若工具未出现在本轮目录，先 load_tools({"query":"rdk_originman_cpu_bundle_export"})）。拿到 bundleDir 后，如当前宿主已连接 RDK X5 开发板，可自动上传至板上 targetBoardDir 并依次执行 sha256sum -c SHA256SUMS.txt、--dry-synthetic 与 --selftest（测电压/倾角/20路舵机），随后必须停下汇报自检数据并提示讲师扶稳机器人；只有在下一轮收到用户明确人工确认后，才允许执行带 --confirm YES 的半速启动命令。' +
-          '\n用户要上传、下载或管理托管数据集时，调用 rdk_learning_guide({intent:"start",task:"datasets"})，展示证据与记录入口。上传走「上传数据集」，下载走数据集详情中的「下载托管文件」。' +
+          '\n物理部署与硬件边界：部署预检与板端动作工具仅在用户明确要求对应硬件任务时调用，不因仿真完成自动触发；预检拒绝或设备工具缺失时保留阻断，不用终端/SSH 绕过安全开关。OriginMan 节拍舞（dance-v2）仅支持仿真、X5 CPU 零致动验收（rdk_originman_dance_cpu_rehearse，Studio 未出现时先 load_tools({"query":"rdk_originman_dance_cpu_rehearse"})，使用目录中的完整名称调用，只有唯一匹配时才继续；传完整 runId，未指定设备时省略 deviceId，stopWorkflow=true 即展示 studentReply 结束）及板端闭环仿真回放。' +
+          '\nOriginMan 参考跟跳（reference-v2，含 preset/blocks/upload）RDK Studio 自然语言上板：优先调 rdk_originman_cpu_bundle_export（未出现在目录先 load_tools({"query":"rdk_originman_cpu_bundle_export"})）。拿到 bundleDir 后，若宿主已连 RDK X5，可自动上传至 targetBoardDir 并依次执行 sha256sum -c SHA256SUMS.txt、--dry-synthetic 与只读 --selftest（无需 --confirm YES，2s JSON 汇报 originman.service 串口占用、电池 ≥12.75V、IMU 直立角与 18 路舵机）；随后必须停下汇报自检结果并提醒扶稳机器人；仅在下一轮收到明确人工确认后，才执行带 --confirm YES 的半速启动（默认按总帧数自动跑满整支舞，无需 --seconds）。' +
           '\n' +
           STUDIO_WORKSHOP_NAVIGATION +
-          ' 新 Workshop 只走舞蹈入口。预算由页面确认。' +
-          (enabledToolsets.has('legacy')
-            ? '\n课堂新学员或新机离线准备：rdk_classroom_guide携带已知answers，只展示studentReply，每次一个中文问题，不重复问已知项。要求依据才detail=full。阶段标准读robot_onboarding_guide，证据读robot_acceptance_assess；needs-input不是通过。离线知识不要求平台登录，不因离线准备启动训练。'
-            : '') +
-          '\n默认离线可了解课程，不主动授权、测试算力或连接板卡。需要账号才能继续时，提示“连接学习平台”，等用户明确要求连接才调用rdk_auth_login（Studio 下优先传 openBrowser:false 并按 studioNavigation 用 studio_open_url 在右侧打开授权页）；一次授权后本机 14 天内免重复登录，用户确认后可直接继续原任务或用 rdk_auth_status 核对。只在宿主已显式配置绑定账号时复用该身份，不索取密码或Cookie。' +
-          '\n换学习平台账号用rdk_auth_switch_account。查看开发机先用rdk_development_targets list。用户明确选算力机开始Workshop时，按唯一名称匹配算力机ID，传rdk_workshop intent:new、当前课程和computeResourceId。新 Workshop 使用舞蹈；仅用户明确受扰恢复时传recovery。用户明确要求连接某台板卡时才按板卡列表匹配ID并用connect-board。名称有歧义时让用户选择，不在聊天收集凭据。' +
-          '\n任务意图优先：当前对话已明确OriginMan强化学习跳舞时，“带我开始/重新开始Workshop”沿 danceTraining 流程取得新 contextId并继续已确认编舞；执行已确认的舞蹈方案，并按本轮 Run 展示结果。继续或查看原舞蹈结果，用 rdk_workshop 传 intent:continue 或 results 和原 runId。提交、等待和状态查询回执的qoderNavigation/visualization必须打开并聚焦到本轮Run；宿主不支持导航时给可点击链接。' +
-          (enabledToolsets.has('legacy')
-            ? '\n简短咨询预算用途、计数单位或流程/效果/回放完成标准：优先rdk_originman_course_brief，逐字展示studentReply两句即结束，不加载整份指南和历史证据。实际成绩另读原评测；明确问依据才按需读引用。不编造计数倍率。'
-            : '') +
-          '\n默认暴露完整闭环核心工具集（训练、迭代、评测、制品晋级、部署预检、板卡 Sim2Real 与 X5 验收）；如需 D6A 机械臂、板端冷门运维、低频台账 CRUD 或旧课程工具，在 MCP 环境变量设置 RDK_MCP_TOOLSETS=arm,board-extra,advanced,legacy（或 all）。' +
-          '\n交互约定：默认简短中文，按“当前进度→本次结果→下一步”回答。认证、版本、契约和资源校验在后台完成，正常时不逐项播报。只在阶段变化、阻断或需要用户选择时更新；不重复播报running，不展示内部推理。UUID、工具名、摘要和错误码仅在用户查看诊断时展开。正常结果优先给曲线、对比图和回放入口；宿主能打开工作台则在工作台展示，否则给可点击链接。没有实际渲染能力不伪装交互卡片，没有播放器观测不称已播放。' +
-          '\n高级独立训练才使用预算选择与原子训练工具：按用户已选预算执行，不重复问。使用rdk_workshop打开舞蹈工作台，在页面选择预算；只咨询或先不要开始时不提交。高级手动提交仍核对当前账号、完整manifest、同源父Run与权重，失败不改标识重交。' +
-          '\n等待：沿用同一Run及nextPollArguments，正常等待窗口结束继续读；不启动shell sleep。失败或stopWorkflow=true停止所有自动提交，不换标识、资源或参数重交；仍可只读查询原Run、日志及恢复已有引用。SUBMISSION_REFERENCE_SAVE_FAILED表示任务已经提交，保留回执并恢复，绝不能说尚未提交。' +
-          '\n实验接续：通用流程提交后用明确contextId保存训练及同源评测引用；专用短训工具已保存，无需重复。跨聊天或软件继续时使用明确实验标识调用experiment_resume，并重新验证当前平台和账号；不选择全局最新Run，不扫描其他账号。本机引用不等于跨机器同步。404、网络失败和断线不触发重交。新实验使用新contextId，调参须用户明确提出。' +
-          '\n找不到原实验引用时，用rdk_learning_guide的intent:results列出近期记录，展示工具给出的可点击名称、时间和状态，请用户选一次。舞蹈失败先给确切段号和检查项，再给本轮详情链接。用户只改一段时用sectionEdits，按studentReply和unchangedSections回显。用户问算力离线后怎么做时，沿用已有编舞和预算调用rdk_learning_guide，展示返回的算力或执行资源链接；无需重复整理草案。选择算力或改参预览不代表用户已确认提交。' +
-          '\n对话训练 OriginMan 预置舞蹈或动作组，用 rdk_originman_motion_preview 生成同一对话的提交参数。选好支持 originman-reference-ppo 的 Worker，用户明确要求开始后将 nextArguments 原样传给 rdk_originman_dance_train。等训练结束，按 Run ID 打开评测和回放。' +
-          '\n结果：只展示本次Run的真实original/tuned/rl对比；执行完成、质量提升和真机资格分别判断，短训不承诺提升。提交、等待或状态查询新Run后立刻按回执的qoderNavigation在内置浏览器打开并置前，或使用visualization.url；没有导航能力时保留可点击链接。舞蹈训练排队或运行时，跳转到工作台 Run 与进度并选中本次 Run；终态在 run-detail.html 按 Run ID 读取详情，账号无权查看时明确提示，不改看全局最新Run。舞蹈回放须先通过本次策略和轨迹SHA核验，再由页面内播放器播放；不调用真机rdk_replay_video或evaluationId接口；媒体链接不做正文抓取、HEAD、curl或独立浏览器认证探测。没有观测就报告播放待验证。一般流程用workflow_inspect按需看证据，不默认打印整张技术状态表；新训练前training_prepare刷新资源。默认GPU，CPU须明确选择，不自动降级、不操作真机。\n本次原生计算配置：' +
+          ' 新 Workshop 只走舞蹈入口，预算由页面确认。' +
+          '\n认证：离线可看课程与共享预置舞蹈；需登录时提示「连接学习平台」，待用户明确要求后调 rdk_auth_login（Studio 优先 openBrowser:false 并用 studio_open_url 在右侧打开授权页），一次授权 14 天内免重复登录，核对用 rdk_auth_status，换号用 rdk_auth_switch_account，不索取密码或 Cookie。' +
+          '\n交互约定：简短中文，按“当前进度→本次结果→下一步”回答，优先直接展示 studentReply 与可点击链接/导航，正常校验不逐项播报，UUID/摘要/错误码按需展开；没有播放器观测不宣称已播放。失败或 stopWorkflow=true 停止自动提交，仍可只读查询原Run；SUBMISSION_REFERENCE_SAVE_FAILED 表示已提交，绝不能说未提交；等待不启动 shell sleep。默认核心闭环工具集；需额外工具集可设 RDK_MCP_TOOLSETS=arm,board-extra,advanced,legacy（或 all）。本次原生计算配置：' +
           clientContext().nativeCompute.configuration +
-          '。宿主接口缺失时不要要求已经在桌面中的用户重复“去桌面操作”；用指南中的 clientContext 说明实际缺口。' +
-          '\nOriginMan Workshop 以舞蹈为训练课程。先打开页面，再选预置舞蹈或从空作品自由编排，确认预算和共享 GPU 后由用户提交。跟跳使用独立入口。' +
-          '\n用户明确要求助手自动播放已有结果时，保留0.5.5能力：按experiment_resume.playbackPlan使用内置页面工具，list_pages取实际pageId，select_page({pageId,bringToFront:true})，核对可见性与本次来源后只执行startScript一次，再观察真实时间推进与ended。计划不等于执行；禁止seek、伪造进度、改安全设置或重交任务。默认按钮课程仍由页面推进，不主动调用此高级计划。' +
-          '\n历史实验只查看已有结果。已有 contextId 时按原实验定位；已有 Run ID 时读取原 Run。Qoder 按返回的 qoderNavigation 操作。' +
-          '\n普通Workshop回执：优先使用工具studentReply，默认入口不播报加载和打开过程，导航后仅一句中文加一个实验页链接。页面已显示曲线和对比时不重复抄技术表；账号、UUID、英文套件名、摘要、video字节和部署细节按用户明确要求再展开。明确要求播放才尝试播放器操作；没有播放观察时说明回放待播放。只报告完成的四个主阶段；单变量调参是可选后续，不算本轮未完成项。',
+          '。' +
+          (enabledToolsets.has('legacy')
+            ? '\n[legacy工具集] 离线课堂用 rdk_classroom_guide，阶段标准读 rdk_robot_onboarding_guide，证据读 rdk_robot_acceptance_assess；预算简答用 rdk_originman_course_brief；跨会话接续用 rdk_experiment_resume（支持 playbackPlan 真实播放核验）；按需证据表用 rdk_workflow_inspect。'
+            : '') +
+          (enabledToolsets.has('advanced')
+            ? '\n[advanced工具集] 高级独立训练前可用 rdk_training_prepare 刷新资源并核对环境，元数据登记用 rdk_dataset_register。'
+            : '') +
+          (enabledToolsets.has('board-extra')
+            ? '\n[board-extra工具集] 仅真机遥测运行视频渲染使用 rdk_replay_video（舞蹈仿真回放不得调用）。'
+            : ''),
       };
     }
     if (method === 'resources/read' && params.uri === UI_URI) {
@@ -2009,8 +1992,8 @@ export function experienceProxy(
               `若当前宿主（如 RDK Studio）已连接 RDK X5 开发板并具备板端文件上传与命令执行能力，请继续将 bundleDir 上传到板端 ${payload.targetBoardDir}，依次执行：` +
               `(1) sha256sum -c SHA256SUMS.txt；` +
               `(2) python3 act_onnx.py --bundle . --dry-synthetic；` +
-              `(3) python3 act_onnx.py --bundle . --selftest。` +
-              `完成自检后必须立即停下，向用户报告电池电压、IMU 倾角、20 路舵机读取结果和 50 Hz CPU 推理耗时，并提醒讲师扶稳机器人、确认周围无遮挡；未收到用户下一轮明确回复确认前，严禁执行带 --confirm YES 的上电运动命令。若当前宿主未连接开发板 SSH，请告知本地 bundleDir / zipPath 路径及上述四步命令。`;
+              `(3) python3 act_onnx.py --bundle . --selftest（纯只读自检无需 --confirm YES，自动检测 originman.service 串口占用、电池 ≥12.75V、IMU 直立倾角与 18 路舵机回读；若回报 originman_service_active，先提示并执行 sudo systemctl stop originman.service 后复跑 --selftest）。` +
+              `完成自检后必须立即停下，向用户报告电池电压、IMU 倾角、舵机读取结果、50 Hz CPU 推理耗时和推荐全舞运行时长，并提醒讲师扶稳机器人、确认周围无遮挡；未收到用户下一轮明确回复确认前，严禁执行带 --confirm YES 的上电运动命令（收到确认后执行 --speed 0.5 --alpha 0.25 --confirm YES，默认按总帧数自动跑满整支舞，无需额外传 --seconds）。若当前宿主未连接开发板 SSH，请告知本地 bundleDir / zipPath 路径及上述步骤。`;
           }
         } else if (params.name === DANCE_REPLAY_READ_TOOL.name) {
           payload = await readDanceReplay(params.arguments ?? {}, signal);

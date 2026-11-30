@@ -1182,9 +1182,10 @@ export async function connectAuthenticatedCore({
           step1UploadBundle: `将 ${bundleDir} 下的文件上传到已连接 RDK X5 的 ${targetBoardDir}`,
           step2VerifyHashes: 'sha256sum -c SHA256SUMS.txt',
           step3DrySynthetic: 'python3 act_onnx.py --bundle . --dry-synthetic',
-          step4HardwareSelftest: 'python3 act_onnx.py --bundle . --selftest',
+          step4HardwareSelftest:
+            'python3 act_onnx.py --bundle . --selftest（纯只读免 --confirm YES，2s JSON 汇报串口占用/电池 ≥12.75V/IMU 直立角/舵机）',
           step5SupervisedStartAfterHumanConfirm:
-            'python3 act_onnx.py --bundle . --speed 0.5 --alpha 0.25 --confirm YES',
+            'python3 act_onnx.py --bundle . --speed 0.5 --alpha 0.25 --confirm YES（默认自动跑满整支舞，无需 --seconds）',
         },
       };
     },
