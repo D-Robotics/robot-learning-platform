@@ -20,7 +20,7 @@
          theme x view screenshots). See services/sim2real-web/ui-layout-invariants.mjs
          for the guards that keep new overrides from re-introducing layering. -->
     <link rel="stylesheet" href="./tokens.css?v=4" />
-    <link rel="stylesheet" href="./app.css?v=79" />
+    <link rel="stylesheet" href="./app.css?v=80" />
     <link rel="stylesheet" href="./originman-scene.css?v=1" />
   </head>
   <body>
@@ -823,7 +823,7 @@
               <details class="panel guide-panel workspace-inspector" open>
                 <summary class="workspace-inspector-summary">
                   <span><small>Inspector</small><strong>任务与动作设置</strong></span>
-                  <span class="workspace-inspector-toggle">展开 <i aria-hidden="true">⌄</i></span>
+                  <span class="workspace-inspector-toggle"><span class="inspector-toggle-open">展开</span><span class="inspector-toggle-close">收起</span> <i aria-hidden="true">⌄</i></span>
                 </summary>
                 <div class="sim-context-panel">
                   <label class="field-label" for="task-select">当前动作任务</label>
@@ -1374,7 +1374,7 @@
                 <p class="small-note" id="eval-metrics-note">指标由训练 worker 或 X5 Agent 回写。</p>
               </article>
               <details class="panel comparison-panel workspace-inspector">
-                <summary class="panel-heading panel-heading-lean workspace-inspector-summary"><span><small>Inspector</small><h2>效果对比</h2></span><span class="workspace-inspector-toggle">展开 <i aria-hidden="true">⌄</i></span></summary>
+                <summary class="panel-heading panel-heading-lean workspace-inspector-summary"><span><small>Inspector</small><h2>效果对比</h2></span><span class="workspace-inspector-toggle"><span class="inspector-toggle-open">展开</span><span class="inspector-toggle-close">收起</span> <i aria-hidden="true">⌄</i></span></summary>
                 <div class="comparison-chart" aria-label="仿真与真机效果对比">
                   <div class="chart-row">
                     <span>仿真</span>
@@ -1400,7 +1400,7 @@
               <details class="panel originbot-compare-panel workspace-inspector" id="originbot-compare-panel">
                 <summary class="panel-heading panel-heading-lean workspace-inspector-summary"><span><small>Inspector</small><h2>真机实时对照</h2></span>
                   <a class="panel-caption" id="originbot-dashboard-link" href="./originbot-dashboard.html" target="_blank" rel="noreferrer">完整看板 ↗</a>
-                  <span class="workspace-inspector-toggle">展开 <i aria-hidden="true">⌄</i></span>
+                  <span class="workspace-inspector-toggle"><span class="inspector-toggle-open">展开</span><span class="inspector-toggle-close">收起</span> <i aria-hidden="true">⌄</i></span>
                 </summary>
                 <div class="originbot-compare-body">
                   <div class="originbot-compare-metrics" id="originbot-compare-metrics">
@@ -1479,7 +1479,7 @@
             <details class="panel telemetry-panel workspace-inspector" id="evaluation-telemetry" aria-labelledby="telemetry-title" hidden open>
               <summary class="panel-heading panel-heading-lean workspace-inspector-summary"><span><small>Inspector</small><h2 id="telemetry-title">遥测回放与证据</h2></span>
                 <span class="state-badge state-neutral" id="telemetry-state">尚未导入</span>
-                <span class="workspace-inspector-toggle">展开 <i aria-hidden="true">⌄</i></span>
+                <span class="workspace-inspector-toggle"><span class="inspector-toggle-open">展开</span><span class="inspector-toggle-close">收起</span> <i aria-hidden="true">⌄</i></span>
               </summary>
               <div class="telemetry-intro">
                 <p>导入 X5 Agent 或浏览器录制的 JSONL（单文件 ≤32 MiB），本地解析、不上传。</p>
@@ -1734,7 +1734,7 @@
                 </p>
               </article>
               <details class="panel deploy-flow-panel workspace-inspector" id="feedback-panel">
-                <summary class="panel-heading panel-heading-lean workspace-inspector-summary"><span><small>Inspector</small><h2>上线闸门</h2></span><span class="panel-caption" id="deploy-flow-caption">按证据推进</span><span class="workspace-inspector-toggle">展开 <i aria-hidden="true">⌄</i></span></summary>
+                <summary class="panel-heading panel-heading-lean workspace-inspector-summary"><span><small>Inspector</small><h2>上线闸门</h2></span><span class="panel-caption" id="deploy-flow-caption">按证据推进</span><span class="workspace-inspector-toggle"><span class="inspector-toggle-open">展开</span><span class="inspector-toggle-close">收起</span> <i aria-hidden="true">⌄</i></span></summary>
                 <p class="small-note deploy-source-meta" id="deploy-release-identity" hidden></p>
                 <div class="release-steps">
                   <div class="release-step is-ready" data-release-step="contract">
@@ -1822,7 +1822,7 @@
               <details class="panel robogo-panel workspace-inspector" id="train-module-run-robogo">
                 <summary class="panel-heading panel-heading-lean workspace-inspector-summary"><span><small>Inspector</small><h2>算力后端</h2></span>
                   <span id="robogo-state-badge" class="state-badge state-neutral">检查中</span>
-                  <span class="workspace-inspector-toggle">展开 <i aria-hidden="true">⌄</i></span>
+                  <span class="workspace-inspector-toggle"><span class="inspector-toggle-open">展开</span><span class="inspector-toggle-close">收起</span> <i aria-hidden="true">⌄</i></span>
                 </summary>
                 <div class="backend-choice">
                   <div class="backend-choice-card is-primary">
@@ -1886,7 +1886,7 @@
                     <label class="field-label">并发任务<input id="compute-resource-concurrency" type="number" min="1" max="32" value="1" /></label>
                   </div>
                   <div class="compute-resource-form-actions"><button class="button button-primary button-small" type="submit" id="compute-resource-save">添加 GPU</button><button class="button button-ghost button-small" type="button" id="compute-resource-cancel" hidden>取消编辑</button></div>
-                  <details class="compute-resource-remote-connect"><summary>连接远程 GPU 服务器（SSH）</summary><div class="compute-resource-remote-grid"><label class="field-label">服务器地址<input id="compute-resource-ssh-host" placeholder="gpu.example.com 或 192.168.1.20" /></label><label class="field-label">SSH 用户<input id="compute-resource-ssh-user" value="root" /></label><label class="field-label">SSH 端口<input id="compute-resource-ssh-port" type="number" min="1" max="65535" value="22" /></label><label class="field-label">远程 Agent 端口<input id="compute-resource-remote-port" type="number" min="1" max="65535" value="19091" /></label><label class="field-label">Worker Token<input id="compute-resource-remote-token" type="password" autocomplete="new-password" /></label><label class="field-label">资源名称<input id="compute-resource-ssh-name" placeholder="我的远程 GPU" /></label></div><button class="button button-ghost button-small" type="button" id="compute-resource-ssh-connect">通过 Agent 建立 SSH 连接</button><span class="small-note">服务器需要已安装 Worker，SSH 密钥由用户电脑上的 Agent 使用；不保存 SSH 密码。</span></details>
+                  <details class="compute-resource-remote-connect"><summary>连接远程 GPU 服务器（SSH）</summary><div class="compute-resource-remote-grid"><label class="field-label">服务器地址<input id="compute-resource-ssh-host" placeholder="gpu.example.com 或 192.168.1.20" /></label><label class="field-label">SSH 用户<input id="compute-resource-ssh-user" value="root" /></label><label class="field-label">SSH 端口<input id="compute-resource-ssh-port" type="number" min="1" max="65535" value="22" /></label><label class="field-label">远程 Agent 端口<input id="compute-resource-remote-port" type="number" min="1" max="65535" value="19091" /></label><label class="field-label">Worker Token<input id="compute-resource-remote-token" type="password" autocomplete="new-password" /></label><label class="field-label">资源名称<input id="compute-resource-ssh-name" placeholder="我的远程 GPU" /></label></div><div class="compute-resource-remote-actions"><button class="button button-ghost button-small" type="button" id="compute-resource-ssh-connect">通过 Agent 建立 SSH 连接</button><span class="small-note">服务器需要已安装 Worker，SSH 密钥由用户电脑上的 Agent 使用；不保存 SSH 密码。</span></div></details>
                 </form>
                 </details>
               </article>
@@ -2039,10 +2039,12 @@
                       <select id="station-device-profile"><option value="microduck-x5">MicroDuck · X5</option><option value="originbot-x5">OriginBot · X5</option><option value="originman-x5">OriginMan · X5</option><option value="rdk-duck-x5">RDK Duck · X5</option><option value="custom">通用 RDK / 自定义设备</option></select>
                       <small class="station-device-profile-note" id="station-device-profile-note">按当前产品线自动推荐，可手动改成板端实际档案。</small>
                     </label>
-                    <button class="button button-primary station-device-add-btn" type="button" id="station-device-add-btn">
-                      添加设备
-                    </button>
-                    <button class="button button-ghost station-device-script-btn" type="button" id="station-device-script-btn">生成配对脚本</button>
+                    <div class="station-device-add-actions">
+                      <button class="button button-primary station-device-add-btn" type="button" id="station-device-add-btn">
+                        添加设备
+                      </button>
+                      <button class="button button-ghost station-device-script-btn" type="button" id="station-device-script-btn">生成配对脚本</button>
+                    </div>
                   </div>
                   <div class="station-connect-script" id="station-connect-script" hidden>
                     <div><strong>首次配对脚本</strong><small>在可访问板卡的终端粘贴运行一次；运行后设备会自动出现在下方列表（本页约每 3 秒刷新），配对完成后的连接、检测和预检均在平台内完成。脚本含一次性配对凭据，请勿转发。</small></div>
@@ -2171,7 +2173,7 @@
               <details class="panel station-camera-panel workspace-inspector" id="station-module-telemetry-camera" data-station-module="telemetry" role="tabpanel" aria-labelledby="station-tab-telemetry">
                 <summary class="panel-heading panel-heading-lean workspace-inspector-summary"><span><small>Inspector</small><h2>板载相机</h2></span>
                   <span class="panel-caption">MJPEG 流（只读）</span>
-                  <span class="workspace-inspector-toggle">展开 <i aria-hidden="true">⌄</i></span>
+                  <span class="workspace-inspector-toggle"><span class="inspector-toggle-open">展开</span><span class="inspector-toggle-close">收起</span> <i aria-hidden="true">⌄</i></span>
                 </summary>
                 <div class="station-camera-frame">
                   <img

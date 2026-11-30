@@ -8,7 +8,7 @@ const base = new URL(process.env.RDK_SIM2REAL_BASE_URL || 'http://127.0.0.1:1810
 const evidence =
   process.env.RDK_ORIGINMAN_UI_EVIDENCE || join(tmpdir(), `rdk-originman-ui-${process.pid}`);
 const browser = await chromium.launch({
-  executablePath: process.env.RDK_PLAYWRIGHT_CHROMIUM_EXECUTABLE,
+  executablePath: process.env.RDK_CHROMIUM_PATH || process.env.RDK_PLAYWRIGHT_CHROMIUM_EXECUTABLE,
   args: ['--enable-unsafe-swiftshader'],
 });
 try {
@@ -28,7 +28,9 @@ try {
         (url) => url.searchParams.get('robot') === 'originman' && url.hash === '#simulate',
       );
       await page.locator('#studio-originman-dance').waitFor({ state: 'visible' });
-      await page.locator('a[href="./originman-reference.html?mode=preset"]').click();
+      await page
+        .locator('#studio-originman-dance a[href="./originman-reference.html?mode=preset"]')
+        .click();
       await page.waitForURL(
         (url) =>
           url.pathname.endsWith('/originman-reference.html') &&
