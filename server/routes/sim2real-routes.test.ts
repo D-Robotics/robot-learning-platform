@@ -1494,6 +1494,20 @@ describe('Sim2Real HTTP routes', () => {
     expect(workbenchRun.statusCode).toBe(201);
     expect(workbenchRun.body.run.requestedVia).toBeUndefined();
 
+    // The compact summary list must keep provenance so agents can tell an
+    // agent-submitted Run apart from the learner's own workbench submission.
+    const summaryList = await invoke(router, 'get', '/api/sim2real/runs', {
+      query: { view: 'summary', limit: '10' },
+    });
+    expect(summaryList.statusCode).toBe(200);
+    const summaryRuns = (summaryList.body as { runs: Array<Record<string, unknown>> }).runs;
+    expect(summaryRuns.find((item) => item.id === agentRun.body.run.id)?.requestedVia).toBe(
+      'agent',
+    );
+    expect(
+      summaryRuns.find((item) => item.id === workbenchRun.body.run.id)?.requestedVia,
+    ).toBeUndefined();
+
     const invalid = await invoke(router, 'post', '/api/sim2real/runs', {
       body: {
         modelId: BUILTIN_MICRODUCK_MODEL.id,

@@ -3823,13 +3823,19 @@ test('0.7.32 Studio host deduplicates rdk_docs_* tools, forwards catalog kind, a
         ],
       }),
     },
-    { env: { RDK_SIM2REAL_MCP_BASE_URL: 'https://rdkstudio.d-robotics.cc/robotics-learning' } },
+    {
+      env: {
+        RDK_SIM2REAL_MCP_BASE_URL: 'https://rdkstudio.d-robotics.cc/robotics-learning',
+        RDK_DISPLAY_TIMEZONE: 'Asia/Shanghai',
+      },
+    },
   );
   const directRuns = (await directRunsProxy('tools/call', { name: 'rdk_runs_list', arguments: {} }))
     .structuredContent;
   assert.equal(directRuns.runs[0].danceName, '敬礼动作');
   assert.match(
     directRuns.studentReply,
-    /1\. 敬礼动作（`2c2825ec` · 11-30 14:47） — 已完成 · 可导出 X5 部署包/,
+    // createdAt is UTC; learners see their local time (UTC+8 here), never the raw UTC slice.
+    /1\. 敬礼动作（`2c2825ec` · 11-30 22:47） — 已完成 · 可导出 X5 部署包/,
   );
 });

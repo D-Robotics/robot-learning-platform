@@ -1259,6 +1259,7 @@ function publicRunSummary(
     status: enriched.status,
     ...(typeof enriched.mock === 'boolean' ? { mock: enriched.mock } : {}),
     summary: enriched.summary,
+    ...(enriched.requestedVia ? { requestedVia: enriched.requestedVia } : {}),
     createdAt: enriched.createdAt,
     ...(enriched.finishedAt ? { finishedAt: enriched.finishedAt } : {}),
     ...(enriched.computeResourceId ? { computeResourceId: enriched.computeResourceId } : {}),

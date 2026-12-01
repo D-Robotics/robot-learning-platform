@@ -1018,7 +1018,11 @@ export async function connectAuthenticatedCore({
           ...(typeof trainingSteps === 'number' ? { trainingSteps } : {}),
           ...(typeof qualityGatePassed === 'boolean' ? { qualityGatePassed } : {}),
           ...(item.artifact?.format ? { artifactFormat: item.artifact.format } : {}),
+          ...(item.requestedVia === 'agent' || item.requestedVia === 'workbench'
+            ? { requestedVia: item.requestedVia }
+            : {}),
           ...(item.createdAt ? { createdAt: item.createdAt } : {}),
+          ...(item.finishedAt ? { finishedAt: item.finishedAt } : {}),
         };
       });
       const total = Number.isSafeInteger(payload.available)
@@ -1028,6 +1032,7 @@ export async function connectAuthenticatedCore({
           : compactRuns.length;
       return {
         ok: true,
+        ...(typeof accountId === 'string' && accountId ? { accountId } : {}),
         runs: compactRuns,
         total,
         returned: compactRuns.length,

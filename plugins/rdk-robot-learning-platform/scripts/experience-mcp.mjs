@@ -394,6 +394,67 @@ function compactStatusRun(run) {
   return changed ? out : run;
 }
 
+/** Learner-facing time zone: explicit override, then TZ, then the host default. */
+export function displayTimeZone(env = process.env) {
+  for (const raw of [env?.RDK_DISPLAY_TIMEZONE, env?.TZ]) {
+    const zone = typeof raw === 'string' ? raw.trim() : '';
+    if (!zone) continue;
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: zone });
+      return zone;
+    } catch {
+      // Ignore invalid overrides and fall through to the host default.
+    }
+  }
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  } catch {
+    return 'UTC';
+  }
+}
+
+/** Platform timestamps are UTC ISO strings; learners must see them in their local zone. */
+export function formatRunLocalTime(iso, timeZone) {
+  if (typeof iso !== 'string' || !iso.trim()) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  try {
+    const parts = Object.fromEntries(
+      new Intl.DateTimeFormat('en-US', {
+        timeZone,
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      })
+        .formatToParts(date)
+        .map((part) => [part.type, part.value]),
+    );
+    return `${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
+  } catch {
+    return '';
+  }
+}
+
+function runAgeMinutes(iso, now = Date.now()) {
+  const at = Date.parse(typeof iso === 'string' ? iso : '');
+  return Number.isFinite(at) ? Math.max(0, Math.round((now - at) / 60000)) : null;
+}
+
+const RUN_REQUESTED_VIA_LABEL = { agent: 'Agent 代提交', workbench: '工作台提交' };
+
+const RUNS_LIST_TOOL_GUIDANCE =
+  '盘点近期训练记录、回答“我提交的训练进度如何/有哪些训练好的模型”时首选本工具（严禁用 rdk-docs 文档工具或 SSH 扫描服务器目录代替）。用户说刚提交了训练时先不带 status 过滤列最新记录，再按回执里的本机时间（createdAtLocal）与提交方式（requestedVia：工作台/Agent）判断哪条是用户本次提交。';
+
+const MODELS_LIST_TOOL_GUIDANCE =
+  '查询平台上有哪些模型/训练好的模型时首选本工具，已完成的训练 Run 用 rdk_runs_list 盘点；严禁用 rdk-docs 文档工具查平台业务数据。';
+
+const RUNS_LIST_DELIVERY =
+  'Studio 可用 studio_open_url 时按 studioNavigation 打开运行记录页；若用户只是盘点近期训练记录或可用模型，直接基于 studentReply 简洁列出并保留末尾“本轮为只读盘点，尚未执行新训练或真机部署，等待你确认目标记录”的真实边界，给 2–3 个编号下一步即可结束本轮，不要逐条追查 rdk_training_status / rdk_artifacts_list 或用 SSH 扫描服务器目录。' +
+  '时间一律使用 createdAtLocal / studentReply 中的本机时间，严禁直接截取 createdAt 的 UTC 字符串。' +
+  '用户说“我刚提交了训练/我提交的训练怎么样”时：只有 requestedVia=workbench 或创建时间（minutesAgo）与用户提交时间吻合的记录才算用户本次提交；没有这样的记录时必须如实说“在该学习平台账号下没找到你刚提交的训练”，再说明最新一条的提交时间与提交方式，并请用户确认工作台是否显示提交成功、右侧页面登录的账号是否与回执 accountId 一致；严禁把更早或 Agent 代提交的 Run 说成用户刚提交的。';
+
 function compactLineageRunSummary(item) {
   if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
   const keys = [
@@ -1953,6 +2014,16 @@ export function experienceProxy(
           tool = {
             ...tool,
             description: RUN_LOOKUP_INSTRUCTIONS + '\n' + (tool.description ?? ''),
+          };
+        if (tool.name === 'rdk_runs_list')
+          tool = {
+            ...tool,
+            description: RUNS_LIST_TOOL_GUIDANCE + '\n' + (tool.description ?? ''),
+          };
+        if (tool.name === 'rdk_models_list')
+          tool = {
+            ...tool,
+            description: MODELS_LIST_TOOL_GUIDANCE + '\n' + (tool.description ?? ''),
           };
         const danceType = (schema) =>
           schema?.properties?.originmanDance?.properties?.sections?.items?.properties?.type;
@@ -3787,9 +3858,37 @@ export function experienceProxy(
         const nav = workbenchViewNavigation(targetBase, '#records', 'records');
         if (nav.studioNavigation) {
           let studentReply = value.studentReply;
+          let listingFacts = {};
           if (!studentReply && Array.isArray(value.runs)) {
-            const runs = value.runs;
+            const timeZone = displayTimeZone(env);
+            const now = Date.now();
+            const runs = value.runs.map((r) => {
+              if (!r || typeof r !== 'object' || Array.isArray(r)) return r;
+              const createdAtLocal = formatRunLocalTime(r.createdAt, timeZone);
+              const finishedAtLocal = formatRunLocalTime(r.finishedAt, timeZone);
+              const minutesAgo = runAgeMinutes(r.createdAt, now);
+              return {
+                ...r,
+                ...(createdAtLocal ? { createdAtLocal } : {}),
+                ...(finishedAtLocal ? { finishedAtLocal } : {}),
+                ...(minutesAgo !== null ? { minutesAgo } : {}),
+              };
+            });
             const total = Number.isSafeInteger(value.total) ? value.total : runs.length;
+            let accountId =
+              typeof value.accountId === 'string' && value.accountId.trim()
+                ? value.accountId.trim()
+                : '';
+            if (!accountId) {
+              try {
+                const session = await authentication?.status?.();
+                if (session?.authenticated === true && typeof session.accountId === 'string')
+                  accountId = session.accountId.trim();
+              } catch {
+                signal?.throwIfAborted();
+              }
+            }
+            const accountLabel = accountId ? `学习平台账号 ${accountId} ` : '当前学习平台账号';
             const completed = runs.filter((r) => r?.status === 'completed');
             const running = runs.filter((r) => ['running', 'queued'].includes(r?.status));
             const statusText = {
@@ -3831,34 +3930,76 @@ export function experienceProxy(
                     '训练记录';
               const shortId = typeof r.id === 'string' ? r.id.slice(0, 8) : '';
               const st = statusText[r.status] ?? r.status ?? '未知';
-              const timeTag =
-                typeof r.createdAt === 'string' && r.createdAt.length >= 16
-                  ? r.createdAt.slice(5, 16).replace('T', ' ')
-                  : '';
+              const timeTag = r.createdAtLocal ?? '';
+              const viaTag = RUN_REQUESTED_VIA_LABEL[r.requestedVia] ?? '';
               const deployTag =
                 r.taskId === REFERENCE_TRACKING_TASK && r.status === 'completed'
                   ? ' · 可导出 X5 部署包'
                   : '';
-              const meta = [shortId ? `\`${shortId}\`` : '', timeTag].filter(Boolean).join(' · ');
+              const meta = [shortId ? `\`${shortId}\`` : '', timeTag, viaTag]
+                .filter(Boolean)
+                .join(' · ');
               return `${i + 1}. ${title}${meta ? `（${meta}）` : ''} — ${st}${deployTag}`;
             });
+            const listArgs =
+              params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
+            const filterParts = [];
+            const statusFilter = typeof listArgs.status === 'string' ? listArgs.status.trim() : '';
+            if (statusFilter) filterParts.push(`状态：${statusText[statusFilter] ?? statusFilter}`);
+            for (const [key, label] of [
+              ['taskId', '任务'],
+              ['modelId', '模型'],
+              ['projectId', '项目'],
+              ['backend', '后端'],
+              ['query', '关键词'],
+            ]) {
+              const filterValue = typeof listArgs[key] === 'string' ? listArgs[key].trim() : '';
+              if (filterValue) filterParts.push(`${label}：${filterValue}`);
+            }
+            const filterLabel = filterParts.join('，');
+            const countText = `本次返回 ${runs.length} 条：已完成 ${completed.length} 条${running.length ? `，进行中 ${running.length} 条` : ''}`;
+            const header = filterLabel
+              ? `${accountLabel}中符合「${filterLabel}」的训练记录（${countText}）：`
+              : `${accountLabel}共 ${total} 条训练记录（${countText}）：`;
+            const emptyReply = filterLabel
+              ? `${accountLabel}中没有符合「${filterLabel}」的训练记录${total > 0 ? `（账号内共 ${total} 条记录，去掉筛选可查看最新一条）` : ''}（本轮为只读查询，尚未执行训练）。`
+              : `${accountLabel}暂无训练记录（本轮为只读查询，尚未执行训练）。`;
             studentReply =
               (runs.length
-                ? `当前账号共 ${total} 条训练记录（本次返回 ${runs.length} 条：已完成 ${completed.length} 条${running.length ? `，进行中 ${running.length} 条` : ''}）：\n` +
+                ? header +
+                  '\n' +
                   lines.join('\n') +
-                  '\n本轮为只读盘点，尚未执行新训练或真机部署，等待你确认目标记录。'
-                : '当前账号暂无训练记录（本轮为只读查询，尚未执行训练）。') +
-              `\n[打开运行记录页](${nav.links.records})`;
+                  `\n时间为本机时区（${timeZone}）。本轮为只读盘点，尚未执行新训练或真机部署，等待你确认目标记录。`
+                : emptyReply) + `\n[打开运行记录页](${nav.links.records})`;
+            const latest = runs.find((r) => r && typeof r === 'object' && r.id);
+            listingFacts = {
+              runs,
+              ...(accountId ? { accountId } : {}),
+              timeZone,
+              ...(filterParts.length ? { filters: filterLabel } : {}),
+              ...(latest && !filterLabel
+                ? {
+                    latestRun: {
+                      id: latest.id,
+                      status: latest.status,
+                      ...(latest.createdAtLocal ? { createdAtLocal: latest.createdAtLocal } : {}),
+                      ...(typeof latest.minutesAgo === 'number'
+                        ? { minutesAgo: latest.minutesAgo }
+                        : {}),
+                      ...(latest.requestedVia ? { requestedVia: latest.requestedVia } : {}),
+                    },
+                  }
+                : {}),
+            };
           }
           const enriched = applyHostSurface({
             ...value,
+            ...listingFacts,
             links: { ...value.links, ...nav.links },
             studioNavigation: nav.studioNavigation,
             qoderNavigation: nav.qoderNavigation,
             ...(studentReply && { studentReply }),
-            delivery:
-              value.delivery ??
-              'Studio 可用 studio_open_url 时按 studioNavigation 打开运行记录页；若用户只是盘点近期训练记录或可用模型，直接基于 studentReply 简洁列出并保留末尾“本轮为只读盘点，尚未执行新训练或真机部署，等待你确认目标记录”的真实边界，给 2–3 个编号下一步即可结束本轮，不要逐条追查 rdk_training_status / rdk_artifacts_list 或用 SSH 扫描服务器目录。',
+            delivery: value.delivery ?? RUNS_LIST_DELIVERY,
           });
           return {
             ...response,
@@ -3912,7 +4053,36 @@ export function experienceProxy(
       const compactedRun = value.run ? compactStatusRun(value.run) : value.run;
       const runCompacted = compactedRun !== value.run;
       if (runCompacted) value = { ...value, run: compactedRun };
-      if (runCompacted || value.stopWorkflow || value.links?.danceVideo || value.visualization)
+      const timeZone = displayTimeZone(env);
+      const statusRun = value.run && typeof value.run === 'object' ? value.run : {};
+      const localTimes = Object.fromEntries(
+        [
+          ['createdAt', statusRun.createdAt ?? value.createdAt],
+          ['finishedAt', statusRun.finishedAt ?? value.finishedAt],
+          ['latestProgressAt', value.latestProgress?.at],
+        ]
+          .map(([key, iso]) => [key, formatRunLocalTime(iso, timeZone)])
+          .filter(([, text]) => text),
+      );
+      const requestedVia = statusRun.requestedVia ?? value.requestedVia;
+      const hasLocalTimes = Object.keys(localTimes).length > 0;
+      if (hasLocalTimes)
+        value = {
+          ...value,
+          localTimes: { timeZone, ...localTimes },
+          ...(RUN_REQUESTED_VIA_LABEL[requestedVia]
+            ? { requestedViaLabel: RUN_REQUESTED_VIA_LABEL[requestedVia] }
+            : {}),
+          timeDelivery:
+            '向用户说明提交/完成时间时使用 localTimes（本机时区）并注明提交方式，严禁直接截取 UTC 的 createdAt；该 Run 若为 Agent 代提交，不要说成用户自己在工作台提交的。',
+        };
+      if (
+        hasLocalTimes ||
+        runCompacted ||
+        value.stopWorkflow ||
+        value.links?.danceVideo ||
+        value.visualization
+      )
         return {
           ...response,
           structuredContent: value,
