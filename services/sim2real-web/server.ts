@@ -1886,6 +1886,30 @@ export function createSim2RealWebApp(): Express {
     response.redirect(302, publicPath('/run-detail.html') + '?' + query);
   });
 
+  app.get('/originman-reference.html', (request, response) => {
+    const query = new URLSearchParams({ robot: 'originman' });
+    const mode = typeof request.query.mode === 'string' ? request.query.mode : '';
+    query.set('mode', ['preset', 'blocks', 'upload'].includes(mode) ? mode : 'preset');
+    for (const [key, pattern] of [
+      ['presetId', /^[a-z0-9][a-z0-9_-]{0,63}$/],
+      ['motionId', /^[a-z0-9][a-z0-9_-]{0,63}$/],
+      ['trajectorySha256', /^[a-f0-9]{64}$/],
+      ['computeResourceId', /^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$/],
+    ] as const) {
+      const value = typeof request.query[key] === 'string' ? request.query[key] : '';
+      if (pattern.test(value)) query.set(key, value);
+    }
+    const budget =
+      typeof request.query.budget === 'string'
+        ? request.query.budget
+        : typeof request.query.danceBudget === 'string'
+          ? request.query.danceBudget
+          : '';
+    if (budget === 'quick' || budget === 'formal') query.set('budget', budget);
+    response.setHeader('Cache-Control', 'no-store');
+    response.redirect(302, `${publicPath('/')}?${query}#train/configure`);
+  });
+
   app.get('/workshop.html', (request, response, next) => {
     const context = typeof request.query.context === 'string' ? request.query.context : '';
     if (/^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$/.test(context)) {

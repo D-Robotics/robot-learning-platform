@@ -9,7 +9,7 @@ export function mountMotionPlayback({ document, api }) {
   const speed = panel.querySelector('select');
   const time = panel.querySelector('output');
   const status = panel.querySelector('[role=status]');
-  const title = panel.querySelector('h3');
+  const title = panel.querySelector('#motion-playback-title, h3, h4');
   const controls = panel.querySelector('.motion-playback-controls');
   let generation = 0;
   let controller;

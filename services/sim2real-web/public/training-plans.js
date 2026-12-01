@@ -39,6 +39,15 @@ window.TrainingPlans = (() => {
 
   function mountDanceEditor(onChange) {
     const root = byId('originman-goal-editor');
+    if (!root) {
+      return {
+        enabled: () => false,
+        read: () => null,
+        numEnvs: () => 64,
+        syncProduct() {},
+        load() {},
+      };
+    }
     const goal = byId('originman-training-goal');
     const presetPicker = byId('originman-dance-preset');
     const fields = byId('originman-dance-fields');
@@ -434,6 +443,7 @@ window.TrainingPlans = (() => {
     const sourceRunId = params.get('fromRun');
     const preset = params.get('danceBudget');
     const useWorkshopPreset = !linked && !sourceRunId && readContext().productId === 'originman' &&
+      Boolean(byId('originman-training-goal')) &&
       (preset === 'quick' || preset === 'formal');
     if (useWorkshopPreset) {
       byId('originman-training-goal').value = 'originman-dance';

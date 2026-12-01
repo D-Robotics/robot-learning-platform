@@ -304,7 +304,7 @@ test('invalid, missing, and inaccessible Run IDs do not fall back to another rec
   page.dispose();
 });
 
-test('copying a dance Run prepares its exact parameters without submitting or saving', async (t) => {
+test('copying a historical dance Run still links cleanly to workbench training without breaking retired forms', async (t) => {
   const runId = '693b5e1a-dfb4-41c1-b3f6-327c0e60caa0';
   const page = fixture('https://platform.test/robotics-learning/run-detail.html?runId=' + runId);
   t.after(page.close);
@@ -346,39 +346,22 @@ test('copying a dance Run prepares its exact parameters without submitting or sa
   workspace.window.eval(
     fs.readFileSync(new URL('./public/training-plans.js', import.meta.url), 'utf8'),
   );
-  const requests = [];
   const planner = workspace.window.TrainingPlans.mount({
-    request: async (route, options) => {
-      requests.push([route, options]);
-      return { run };
-    },
+    request: async () => ({ run }),
     readContext: () => ({ productId: 'originman' }),
-    applyContext: (config) => assert.equal(config.modelId, run.modelId),
+    applyContext() {},
     refreshControls() {},
     onDraftChange() {},
-    hasDanceContract: () => true,
+    hasDanceContract: () => false,
   });
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(requests, [['/sim2real/runs/' + runId, undefined]]);
-  const actionSelect = workspace.window.document.querySelector('[data-dance-type]');
-  assert.deepEqual(
-    Array.from(actionSelect.options, (option) => option.value),
-    ['', ...ORIGINMAN_DANCE_SECTION_TYPES],
-  );
-  assert.deepEqual(
-    JSON.parse(JSON.stringify(planner.dance().sections)),
-    training.originmanDance.sections,
-  );
-  assert.equal(planner.dance().bpm, 120);
-  assert.equal(planner.dance().compositionMode, 'custom');
-  assert.equal(planner.danceNumEnvs(), 4);
-  assert.equal(
-    workspace.window.document.getElementById('training-plan-save').textContent,
-    '保存为新方案',
-  );
+  assert.equal(workspace.window.document.getElementById('originman-goal-editor'), null);
+  assert.ok(workspace.window.document.getElementById('originman-reference-workbench'));
+  assert.equal(planner.hasDance(), false);
+  assert.equal(planner.dance(), null);
 });
 
-test('preset and custom compositions keep independent drafts and can reorder all selected actions', (t) => {
+test('main workbench exposes unified reference choreography controls without legacy beat dance inputs', (t) => {
   const workspace = new JSDOM(
     fs.readFileSync(new URL('./public/index.html', import.meta.url), 'utf8'),
     {
@@ -387,50 +370,16 @@ test('preset and custom compositions keep independent drafts and can reorder all
     },
   );
   t.after(() => workspace.window.close());
-  workspace.window.eval(
-    fs.readFileSync(new URL('./public/training-plans.js', import.meta.url), 'utf8'),
-  );
-  const planner = workspace.window.TrainingPlans.mount({
-    request: async () => ({ plans: [] }),
-    readContext: () => ({ productId: 'originman' }),
-    refreshControls() {},
-    onDraftChange() {},
-  });
-  const { document, Event } = workspace.window;
-  const input = (element, value) => {
-    element.value = value;
-    element.dispatchEvent(new Event('input', { bubbles: true }));
-  };
-  const mode = document.getElementById('originman-training-goal');
-  const preset = document.getElementById('originman-dance-preset');
-  const title = document.getElementById('originman-dance-title');
-  const add = document.getElementById('originman-dance-add');
-  const rows = document.getElementById('originman-dance-sections');
-  input(preset, 'rhythm-and-pose');
-  assert.equal(planner.dance().compositionMode, 'preset');
-  assert.equal(planner.dance().sections.length, 4);
-  input(mode, 'originman-dance-custom');
-  assert.equal(title.value, '');
-  assert.equal(rows.childElementCount, 0);
-  assert.equal(planner.dance(), null);
-  input(title, '自编开场');
-  add.click();
-  assert.equal(planner.dance(), null);
-  input(rows.lastElementChild.querySelector('[data-dance-type]'), 'single-arm-wave');
-  add.click();
-  input(rows.lastElementChild.querySelector('[data-dance-type]'), 'side-tap');
-  rows.lastElementChild.querySelector('[data-dance-up]').click();
+  const { document } = workspace.window;
+  assert.equal(document.getElementById('originman-training-goal'), null);
+  assert.equal(document.getElementById('originman-dance-preset'), null);
+  const mode = document.getElementById('reference-mode');
+  assert.ok(mode);
   assert.deepEqual(
-    Array.from(planner.dance().sections, ({ type }) => type),
-    ['side-tap', 'single-arm-wave'],
+    Array.from(mode.options, (option) => option.value),
+    ['preset', 'blocks', 'upload'],
   );
-  input(mode, 'originman-dance');
-  assert.equal(planner.dance().sections.length, 4);
-  input(mode, 'originman-dance-custom');
-  assert.equal(planner.dance().title, '自编开场');
-  assert.equal(planner.dance().compositionMode, 'custom');
-  for (const row of Array.from(rows.children)) row.querySelector('[data-dance-remove]').click();
-  assert.equal(planner.dance(), null);
+  assert.equal(mode.value, 'preset');
 });
 
 test('dance reference page and replay assets cover every supported action', (t) => {
@@ -487,46 +436,62 @@ test('dance reference page and replay assets cover every supported action', (t) 
   }
 });
 
-test('dance Workshop links fill the requested draft without submitting or saving', async (t) => {
-  for (const [preset, steps] of [
-    ['quick', 8192],
-    ['formal', 500000],
+test('reference Workshop budget params prefill training steps on unified workbench without submitting', async (t) => {
+  const { mountOriginmanReference } = await import('./public/originman-reference-workbench.mjs');
+  for (const [preset, expectedSteps] of [
+    ['quick', '8192'],
+    ['formal', '503808'],
   ]) {
     const workspace = new JSDOM(
       fs.readFileSync(new URL('./public/index.html', import.meta.url), 'utf8'),
       {
         url: `https://platform.test/robotics-learning/?robot=originman&danceBudget=${preset}&computeResourceId=course-worker#train/configure`,
-        runScripts: 'outside-only',
       },
     );
     t.after(() => workspace.window.close());
-    workspace.window.eval(
-      fs.readFileSync(new URL('./public/training-plans.js', import.meta.url), 'utf8'),
-    );
-    const selected = [];
-    const planner = workspace.window.TrainingPlans.mount({
-      request: async (route, options) => {
-        assert.equal(options, undefined, 'opening a draft must only read');
-        assert.equal(route, '/v1/duck/training-plans');
-        return { plans: [] };
+    const controller = mountOriginmanReference({
+      document: workspace.window.document,
+      location: workspace.window.location,
+      history: workspace.window.history,
+      fetchImpl: async (target) => {
+        const route = target.pathname.split('/api/v1/duck/')[1];
+        if (route === 'originman-reference') {
+          return Response.json({
+            ok: true,
+            authenticated: true,
+            calibration: { robot: { jointOrder: [], massKg: 1 }, source: {}, servoMap: [] },
+          });
+        }
+        if (route === 'compute-resources') {
+          return Response.json({
+            ok: true,
+            computeResources: [
+              {
+                id: 'course-worker',
+                name: 'Course GPU',
+                source: 'server-runner',
+                status: 'online',
+                mock: false,
+                cuda: true,
+                engines: ['originman-reference-ppo'],
+              },
+            ],
+          });
+        }
+        if (route === 'originman-motion/catalog') {
+          return Response.json({ ok: true, presets: [], motions: [] });
+        }
+        throw new Error('Unexpected route: ' + route);
       },
-      readContext: () => ({ productId: 'originman' }),
-      applyContext() {},
-      refreshControls() {},
-      onDraftChange() {},
-      selectWorkshopResource: (id) => {
-        selected.push(id);
-      },
-      hasDanceContract: () => true,
+      embedded: true,
     });
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(planner.dance().trainingSteps, steps);
-    assert.equal(planner.danceNumEnvs(), 64);
+    await controller.start();
+    assert.equal(workspace.window.document.getElementById('reference-steps').value, expectedSteps);
     assert.equal(
-      workspace.window.TrainingPlans.danceIterations(steps, 64),
-      preset === 'quick' ? 2 : 123,
+      workspace.window.document.getElementById('reference-worker').value,
+      'course-worker',
     );
-    assert.deepEqual(selected, ['course-worker']);
+    assert.equal(workspace.window.document.getElementById('reference-envs').value, '64');
   }
 });
 
@@ -617,34 +582,23 @@ test('completed recovery Run shows the same receipt diagnosis as the plugin and 
   );
 });
 
-test('changing a Worker inside the dance editor preserves the selection until change is handled', async (t) => {
+test('training-plans mounts cleanly on the unified workbench without legacy dance DOM', async (t) => {
   const f = new JSDOM(fs.readFileSync(new URL('./public/index.html', import.meta.url), 'utf8'), {
-    url: 'https://platform.test/learning/?robot=originman#train/configure',
+    url: 'https://platform.test/learning/?robot=microduck#train/configure',
     runScripts: 'outside-only',
   });
   t.after(() => f.window.close());
   f.window.eval(fs.readFileSync(new URL('./public/training-plans.js', import.meta.url), 'utf8'));
-  const resource = f.window.document.getElementById('compute-resource-select');
-  f.window.document.getElementById('originman-dance-resource').append(resource);
-  resource.add(new f.window.Option('课堂共享 GPU', 'gpu'));
-  let selected = '';
-  resource.addEventListener('change', () => {
-    selected = resource.value;
-  });
-  f.window.TrainingPlans.mount({
+  const planner = f.window.TrainingPlans.mount({
     request: async () => ({ plans: [] }),
-    readContext: () => ({ productId: 'originman' }),
+    readContext: () => ({ productId: 'microduck' }),
     applyContext() {},
     refreshControls() {},
-    hasDanceContract: () => true,
-    onDraftChange() {
-      resource.value = selected;
-    },
+    hasDanceContract: () => false,
+    onDraftChange() {},
   });
-  resource.value = 'gpu';
-  resource.dispatchEvent(new f.window.Event('input', { bubbles: true }));
-  resource.dispatchEvent(new f.window.Event('change', { bubbles: true }));
-  assert.equal(selected, 'gpu');
+  assert.equal(planner.hasDance(), false);
+  assert.equal(f.window.document.getElementById('compute-resource-select')?.disabled, false);
 });
 
 test('queued reference Run displays Worker evidence and offers a read-only check of compatible capacity', async (t) => {

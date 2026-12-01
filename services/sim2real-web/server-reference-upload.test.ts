@@ -333,3 +333,43 @@ it('admits long reference uploads only through the bounded signed-account transp
     await fs.rm(root, { recursive: true, force: true });
   }
 }, 30_000);
+
+it('redirects legacy /originman-reference.html into the unified workbench training view with allowlisted params', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'rdk-reference-redirect-'));
+  vi.stubEnv('RDK_SIM2REAL_AUTH_MODE', 'none');
+  vi.stubEnv('RDK_SIM2REAL_DEPLOYMENT', 'local');
+  vi.stubEnv('RDK_SIM2REAL_PUBLIC_BASE_PATH', '/robotics-learning');
+  vi.stubEnv('RDK_SIM2REAL_STORAGE_DIR', path.join(root, 'ledger'));
+  vi.stubEnv('RDK_DATA_DIR', path.join(root, 'data'));
+  let web: http.Server | undefined;
+  try {
+    const { createSim2RealWebApp } = await import('./server.js');
+    web = http.createServer(createSim2RealWebApp());
+    const origin = await listen(web);
+
+    const response = await fetch(
+      `${origin}/originman-reference.html?mode=blocks&presetId=g1_show&computeResourceId=gpu-1&budget=formal&evil=1`,
+      { redirect: 'manual' },
+    );
+    expect(response.status).toBe(302);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(response.headers.get('location')).toBe(
+      '/robotics-learning/?robot=originman&mode=blocks&presetId=g1_show&computeResourceId=gpu-1&budget=formal#train/configure',
+    );
+
+    const fallback = await fetch(`${origin}/originman-reference.html?mode=invalid`, {
+      redirect: 'manual',
+    });
+    expect(fallback.status).toBe(302);
+    expect(fallback.headers.get('location')).toBe(
+      '/robotics-learning/?robot=originman&mode=preset#train/configure',
+    );
+  } finally {
+    if (web?.listening) {
+      await new Promise<void>((resolve) => web!.close(() => resolve()));
+    }
+    await flushSim2RealAudit();
+    vi.unstubAllEnvs();
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});

@@ -5,6 +5,10 @@ import { JSDOM } from 'jsdom';
 import { startWorkshop } from './public/workshop-page.mjs';
 import { showWorkshopEntry, workshopRedirect } from './public/workshop-entry-page.mjs';
 import { mountOriginmanMotion } from './public/originman-motion-editor.mjs';
+import {
+  mountOriginmanReference,
+  originmanReferenceRedirect,
+} from './public/originman-reference-workbench.mjs';
 const html = await fs.readFile(new URL('./fixtures/workshop-legacy.html', import.meta.url), 'utf8');
 const settle = () => new Promise((r) => setTimeout(r, 25));
 function fixture({
@@ -1057,11 +1061,64 @@ test('public Workshop plays the catalog replay and keeps training available if p
   assert.equal(status.hidden, true);
 });
 
+test('legacy originman-reference.html redirects into the unified workbench training view with allowlisted params', async (t) => {
+  assert.equal(
+    originmanReferenceRedirect(
+      'https://platform.test/course/originman-reference.html?mode=blocks&presetId=g1_show&computeResourceId=gpu-1&budget=formal&evil=1',
+    ),
+    'https://platform.test/course/?robot=originman&mode=blocks&presetId=g1_show&computeResourceId=gpu-1&budget=formal#train/configure',
+  );
+  assert.equal(
+    originmanReferenceRedirect(
+      'https://platform.test/course/originman-reference.html?mode=invalid',
+    ),
+    'https://platform.test/course/?robot=originman&mode=preset#train/configure',
+  );
+  const stubHtml = await fs.readFile(
+    new URL('./public/originman-reference.html', import.meta.url),
+    'utf8',
+  );
+  const { window } = new JSDOM(stubHtml, {
+    url: 'https://platform.test/course/originman-reference.html?mode=upload&computeResourceId=gpu-2',
+  });
+  const replaced = [];
+  const globals = {
+    window,
+    document: window.document,
+    location: {
+      href: window.location.href,
+      replace: (value) => replaced.push(value),
+    },
+  };
+  const original = Object.fromEntries(
+    Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
+  );
+  for (const [key, value] of Object.entries(globals))
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  t.after(() => {
+    for (const [key, descriptor] of Object.entries(original)) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+    window.close();
+  });
+  await import('./public/originman-reference-page.mjs?redirect-test=1');
+  assert.deepEqual(replaced, [
+    'https://platform.test/course/?robot=originman&mode=upload&computeResourceId=gpu-2#train/configure',
+  ]);
+  assert.equal(
+    window.document.getElementById('reference-redirect-link').href,
+    'https://platform.test/course/?robot=originman&mode=upload&computeResourceId=gpu-2#train/configure',
+  );
+});
+
 test('reference choreography submit errors stay visible when trajectory import is hidden', async (t) => {
-  const page = new URL('./public/originman-reference.html', import.meta.url);
+  const page = new URL('./public/index.html', import.meta.url);
   const dom = new JSDOM(await fs.readFile(page, 'utf8'));
   t.after(() => dom.window.close());
   const { document } = dom.window;
+  document.getElementById('originman-reference-workbench').hidden = false;
+  document.querySelector('[data-view-section="train"]').hidden = false;
   const importer = document.getElementById('reference-import-section');
   importer.hidden = true;
   const fileError = document.getElementById('reference-error');
@@ -1076,32 +1133,25 @@ test('reference choreography submit errors stay visible when trajectory import i
 function referencePageFixture(t, page, url, fetchImpl) {
   const { window } = new JSDOM(page, { url });
   const navigations = [];
-  const globals = {
-    document: window.document,
-    location: {
-      href: window.location.href,
-      search: window.location.search,
-      assign: (value) => navigations.push(value),
-    },
-    Option: window.Option,
-    Event: window.Event,
-    fetch: fetchImpl,
+  const location = {
+    href: window.location.href,
+    search: window.location.search,
+    assign: (value) => navigations.push(value),
   };
-  const original = Object.fromEntries(
-    Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
-  );
-  for (const [key, value] of Object.entries(globals))
-    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-  t.after(() => {
-    for (const [key, descriptor] of Object.entries(original)) {
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else delete globalThis[key];
-    }
-    window.close();
-  });
+  t.after(() => window.close());
   return {
     window,
+    location,
     navigations,
+    mount: (options = {}) =>
+      mountOriginmanReference({
+        document: window.document,
+        location,
+        history: window.history,
+        fetchImpl,
+        embedded: true,
+        ...options,
+      }),
     get: (name) => window.document.getElementById('reference-' + name),
   };
 }
@@ -1117,10 +1167,7 @@ const readyReferenceWorker = {
 };
 
 test('reference choreography keeps an eligible linked Worker and never substitutes a rejected selection', async (t) => {
-  const page = await fs.readFile(
-    new URL('./public/originman-reference.html', import.meta.url),
-    'utf8',
-  );
+  const page = await fs.readFile(new URL('./public/index.html', import.meta.url), 'utf8');
   const ready = readyReferenceWorker;
   const incomplete = { ...ready, id: 'offline', status: 'offline' };
   const starter = { ...ready, id: 'starter', engines: ['starter-ppo'] };
@@ -1133,7 +1180,7 @@ test('reference choreography keeps an eligible linked Worker and never substitut
   ];
   for (const { id, resources, selected, rejected } of expected) {
     await t.test(id || 'no preselection', async (testContext) => {
-      const url = new URL('https://platform.test/course/originman-reference.html');
+      const url = new URL('https://platform.test/course/?robot=originman#train/configure');
       if (id) url.searchParams.set('computeResourceId', id);
       const fixtures = {
         'originman-reference': {
@@ -1142,12 +1189,18 @@ test('reference choreography keeps an eligible linked Worker and never substitut
         'compute-resources': { computeResources: resources },
         'originman-motion/catalog': { motions: [], presets: [] },
       };
-      const { window, get } = referencePageFixture(testContext, page, url, async (target) => {
-        const endpoint = target.pathname.split('/api/v1/duck/')[1];
-        assert.ok(fixtures[endpoint], 'Unexpected request to ' + endpoint);
-        return Response.json({ ok: true, ...fixtures[endpoint] });
-      });
-      await import('./public/originman-reference-page.mjs?worker-preselection=' + id);
+      const { window, get, mount } = referencePageFixture(
+        testContext,
+        page,
+        url,
+        async (target) => {
+          const endpoint = target.pathname.split('/api/v1/duck/')[1];
+          assert.ok(fixtures[endpoint], 'Unexpected request to ' + endpoint);
+          return Response.json({ ok: true, ...fixtures[endpoint] });
+        },
+      );
+      const controller = mount();
+      await controller.start();
       await settle();
       const select = get('worker');
       const hint = get('worker-hint');
@@ -1165,10 +1218,7 @@ test('reference choreography keeps an eligible linked Worker and never substitut
 });
 
 test('preset and free choreography submit a verified preview directly and keep it on a screening rejection', async (t) => {
-  const page = await fs.readFile(
-    new URL('./public/originman-reference.html', import.meta.url),
-    'utf8',
-  );
+  const page = await fs.readFile(new URL('./public/index.html', import.meta.url), 'utf8');
   const digest = 'a'.repeat(64);
   const blockFrames = 625;
   const catalog = {
@@ -1194,10 +1244,10 @@ test('preset and free choreography submit a verified preview directly and keep i
           ? '算力正在筛查另一条轨迹，请稍后重试。'
           : '编排未通过物理筛查，请调整当前轨迹。';
       const url =
-        'https://platform.test/course/originman-reference.html?mode=' +
+        'https://platform.test/course/?robot=originman&mode=' +
         mode +
-        '&computeResourceId=classroom';
-      const { window, get, navigations } = referencePageFixture(
+        '&computeResourceId=classroom#train/configure';
+      const { window, get, navigations, mount } = referencePageFixture(
         context,
         page,
         url,
@@ -1253,7 +1303,8 @@ test('preset and free choreography submit a verified preview directly and keep i
           return Response.json({ ok: true, ...fixtures[route] });
         },
       );
-      await import('./public/originman-reference-page.mjs?direct-screen-submit=' + mode);
+      const controller = mount();
+      await controller.start();
       await settle();
 
       const submit = get('submit');
@@ -1356,10 +1407,7 @@ test('preset and free choreography submit a verified preview directly and keep i
 });
 
 test('free choreography restores only the matching account draft and needs a fresh preview', async (t) => {
-  const page = await fs.readFile(
-    new URL('./public/originman-reference.html', import.meta.url),
-    'utf8',
-  );
+  const page = await fs.readFile(new URL('./public/index.html', import.meta.url), 'utf8');
   const api = async (route) => {
     assert.equal(route, 'originman-motion/catalog');
     return {
@@ -1371,7 +1419,9 @@ test('free choreography restores only the matching account draft and needs a fre
     };
   };
   const open = async (scope, storage = {}) => {
-    const { window } = new JSDOM(page, { url: 'https://platform.test/originman-reference.html' });
+    const { window } = new JSDOM(page, {
+      url: 'https://platform.test/?robot=originman#train/configure',
+    });
     t.after(() => window.close());
     for (const [key, value] of Object.entries(storage)) window.localStorage.setItem(key, value);
     const get = (id) => window.document.getElementById('reference-' + id);
@@ -1432,14 +1482,11 @@ test('free choreography restores only the matching account draft and needs a fre
 });
 
 test('unauthenticated visitors can browse and preview preset dances while training controls stay gated', async (t) => {
-  const page = await fs.readFile(
-    new URL('./public/originman-reference.html', import.meta.url),
-    'utf8',
-  );
+  const page = await fs.readFile(new URL('./public/index.html', import.meta.url), 'utf8');
   const digest = 'b'.repeat(64);
   const requested = [];
-  const url = new URL('https://platform.test/course/originman-reference.html?mode=preset');
-  const { get } = referencePageFixture(t, page, url, async (target, init) => {
+  const url = new URL('https://platform.test/course/?robot=originman&mode=preset#train/configure');
+  const { get, mount } = referencePageFixture(t, page, url, async (target, init) => {
     const route = target.pathname.split('/api/v1/duck/')[1];
     requested.push(route);
     assert.notEqual(
@@ -1518,7 +1565,8 @@ test('unauthenticated visitors can browse and preview preset dances while traini
     throw new Error('Unexpected route: ' + route);
   });
 
-  await import('./public/originman-reference-page.mjs?guest-preset-browse=1');
+  const controller = mount();
+  await controller.start();
   await settle();
 
   assert.deepEqual(requested, ['originman-reference', 'originman-motion/catalog']);
