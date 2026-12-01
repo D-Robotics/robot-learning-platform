@@ -206,6 +206,7 @@ async function boot(
     devices?: unknown[];
     localBridgeStatus?: unknown;
     sshConnections?: unknown[];
+    studioDevices?: unknown[];
     pairingCommand?: string;
     /** Frames the replay endpoint returns; drives the aligned camera frame tests. */
     replayFrames?: unknown[];
@@ -354,8 +355,14 @@ async function boot(
         });
       } else if (url.includes('/board-station/status/stream') && options.stationStream) {
         return options.stationStream();
-      } else if (url.endsWith('/device-connections') && options.sshConnections) {
-        payload = { connections: options.sshConnections };
+      } else if (
+        url.endsWith('/device-connections') &&
+        (options.sshConnections || options.studioDevices)
+      ) {
+        payload = {
+          connections: options.sshConnections || [],
+          ...(options.studioDevices ? { studioDevices: options.studioDevices } : {}),
+        };
       } else if (url.includes('/local-bridge/status') && options.localBridgeStatus) {
         payload = options.localBridgeStatus;
       } else if (url.includes('/local-bridge/pairing-code') && options.pairingCommand) {
@@ -1859,6 +1866,103 @@ describe('station device manager before board readiness', () => {
     // The workbench spaces identical mutating requests just over a second apart so the
     // trusted-proxy replay guard cannot report the second initialization as a login failure.
     await vi.waitFor(() => expect(pairingPosts(requests)).toHaveLength(2), { timeout: 3000 });
+    expect(errors).toEqual([]);
+  });
+
+  it('explains offline Bridge status and offers one-click re-pair prefill for registered boards', async () => {
+    const { window, errors } = await boot({
+      url: stationUrl,
+      stationHealth: { available: false, agent: { mock: false } },
+      studioDevices: [
+        {
+          id: 'bridge-ssh:root-192.168.127.10:22',
+          name: 'RDK 192.168.127.10',
+          host: '192.168.127.10',
+          port: 22,
+          username: 'root',
+          transport: 'ssh',
+          bridgeId: 'bridge-old',
+          bridgeDeviceId: 'ssh:root@192.168.127.10:22',
+          provider: 'studio-local-bridge',
+          status: 'registered',
+        },
+      ],
+      localBridgeStatus: { ok: true, bridges: [] },
+    });
+
+    const badge = window.document.querySelector('#station-device-list .station-device-badge');
+    const meta = window.document.querySelector('#station-device-list .station-device-item-meta');
+    expect(badge?.textContent).toBe('已登记 · Bridge 离线');
+    expect(meta?.textContent).toContain('桌面端直连不会自动同步');
+
+    const repairBtn = window.document.querySelector<HTMLButtonElement>(
+      '#station-device-list [data-action="bridge-repair"]',
+    );
+    expect(repairBtn?.textContent).toBe('重新配对');
+    repairBtn!.click();
+
+    const addressDetails =
+      window.document.querySelector<HTMLDetailsElement>('#station-address-entry');
+    expect(addressDetails?.open).toBe(true);
+    expect(window.document.querySelector<HTMLInputElement>('#station-device-host')?.value).toBe(
+      '192.168.127.10',
+    );
+    expect(window.document.querySelector<HTMLInputElement>('#station-device-user')?.value).toBe(
+      'root',
+    );
+    expect(window.document.querySelector<HTMLInputElement>('#station-device-port')?.value).toBe(
+      '22',
+    );
+    expect(window.document.querySelector('#station-device-pairing-hint')?.textContent).toContain(
+      '生成配对脚本',
+    );
+    expect(errors).toEqual([]);
+  });
+
+  it('shows verified SSH badge from authStatus and warns when adding private IP via direct SSH', async () => {
+    const { window, errors } = await boot({
+      url: stationUrl,
+      stationHealth: { available: false, agent: { mock: false } },
+      localBridgeStatus: {
+        ok: true,
+        bridges: [
+          {
+            bridgeId: 'bridge-live',
+            online: true,
+            devices: [
+              {
+                bridgeDeviceId: 'ssh:root@192.168.127.10:22',
+                name: 'RDK 192.168.127.10',
+                host: '192.168.127.10',
+                port: 22,
+                username: 'root',
+                transport: 'ssh',
+                boardPlatform: 'rdk-x5',
+                authStatus: 'verified',
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+    const meta = window.document.querySelector('#station-device-list .station-device-item-meta');
+    expect(meta?.textContent).toContain('SSH 已验证');
+    expect(meta?.textContent).toContain('rdk-x5');
+
+    window.document.querySelector<HTMLInputElement>('#station-device-host')!.value =
+      '192.168.127.10';
+    window.document.querySelector<HTMLInputElement>('#station-device-password')!.value = 'root';
+    window.document.querySelector<HTMLButtonElement>('#station-device-add-btn')!.click();
+
+    await vi.waitFor(() =>
+      expect(window.document.querySelector('#station-device-pairing-hint')?.textContent).toContain(
+        '不使用密码框',
+      ),
+    );
+    expect(window.document.querySelector('#station-device-pairing-hint')?.textContent).toContain(
+      '生成配对脚本（推荐）',
+    );
     expect(errors).toEqual([]);
   });
 });

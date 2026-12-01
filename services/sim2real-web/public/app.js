@@ -12572,15 +12572,40 @@ function stationDeviceRow(connection) {
   return item;
 }
 
+function stationBridgeAuthLabel(device) {
+  if (device.probeOk === true || device.authStatus === 'verified') return 'SSH 已验证';
+  if (device.authStatus === 'failed') {
+    return device.authError ? `SSH 认证失败（${device.authError}）` : 'SSH 认证失败（请填密码重新生成配对脚本）';
+  }
+  return '等待验证';
+}
+
+function isPrivateOrLocalHost(host) {
+  const value = String(host || '').trim().toLowerCase();
+  if (!value) return false;
+  if (value === 'localhost' || value === '127.0.0.1' || value === '::1' || value.endsWith('.local')) return true;
+  if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(value)) return true;
+  if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(value)) return true;
+  if (/^169\.254\.\d{1,3}\.\d{1,3}$/.test(value)) return true;
+  const m172 = /^172\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(value);
+  if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) return true;
+  return false;
+}
+
 function stationBridgeRow(bridge, device) {
   const item = document.createElement('div');
   item.className = 'station-device-item';
   item.dataset.bridgeDeviceId = device.bridgeDeviceId || device.id || '';
   item.dataset.bridgeId = bridge.bridgeId || '';
+  item.dataset.bridgeHost = device.host || '';
+  item.dataset.bridgeUser = device.username || 'root';
+  item.dataset.bridgePort = String(device.port || 22);
+  if (device.bridgeSessionStale === true) item.dataset.bridgeSessionStale = '1';
   const registered = (state.overview?.devices || []).find((candidate) => candidate.bridgeDeviceId && candidate.bridgeDeviceId === device.bridgeDeviceId);
   item.innerHTML = '<div class="station-device-item-main"><span class="station-device-item-title"></span><span class="station-device-item-meta"></span></div><span class="station-device-badge live">Bridge 在线</span><div class="station-device-item-actions"><button class="button station-device-connect" type="button" data-action="bridge-connect"></button></div>';
   item.querySelector('.station-device-item-title').textContent = device.name || device.host || '本地板卡';
-  item.querySelector('.station-device-item-meta').textContent = `${device.username || 'root'}@${device.host || '本机网络'} · ${device.transport || 'ssh'} · ${device.probeOk === true ? 'SSH 已验证' : '等待验证'}`;
+  const platformTag = device.boardPlatform ? ` · ${device.boardPlatform}` : '';
+  item.querySelector('.station-device-item-meta').textContent = `${device.username || 'root'}@${device.host || '本机网络'} · ${device.transport || 'ssh'}${platformTag} · ${stationBridgeAuthLabel(device)}`;
   const button = item.querySelector('.station-device-connect');
   if (bridge.provider === 'studio-desktop') {
     const live = device.status === 'connected';
@@ -12658,14 +12683,25 @@ async function stationDeviceManagerLoad() {
   for (const { bridge, device } of bridgeDevices) list.append(stationBridgeRow(bridge, device));
   for (const device of registeredDevices) {
     const row = stationBridgeRow({ bridgeId: device.bridgeId }, device);
+    row.dataset.bridgeOffline = '1';
     const badge = row.querySelector('.station-device-badge');
     badge.textContent = '已登记 · Bridge 离线';
     badge.classList.replace('live', 'down');
+    row.querySelector('.station-device-item-meta').textContent =
+      `${device.username || 'root'}@${device.host || '本机网络'} · Local Bridge 未在线（桌面端直连不会自动同步，点「重新配对」在本机电脑终端启动）`;
     const button = row.querySelector('.station-device-connect');
     button.dataset.action = 'bridge-select';
     button.dataset.deviceId = device.id;
     button.textContent = '设为目标';
     row.querySelector('[data-action="bridge-connect"]')?.remove();
+    if (device.host) {
+      const repair = document.createElement('button');
+      repair.className = 'button button-quiet';
+      repair.type = 'button';
+      repair.dataset.action = 'bridge-repair';
+      repair.textContent = '重新配对';
+      row.querySelector('.station-device-item-actions').prepend(repair);
+    }
     list.append(row);
   }
   if (bridgeStatus?.provider === 'studio-desktop' && bridgeStatus.state !== 'ready') {
@@ -12714,22 +12750,22 @@ function devicePairingHint(message) {
   if (/ECONNREFUSED|连接被拒绝|refused/i.test(text)) {
     return '板卡端口不通：确认板卡已开机联网，且 IP 与 SSH 端口填写正确。';
   }
-  if (/ETIMEDOUT|timed? ?out|超时/i.test(text)) {
-    return '连接超时：确认板卡与本机在同一网络，且防火墙已放行该 SSH 端口。';
+  if (/ETIMEDOUT|timed? ?out|超时|code=null|signal=/i.test(text)) {
+    return '服务器直连超时或被中断：若板卡通过 Type-C（如 192.168.127.10）或局域网接在您本机电脑上，云端服务器无法直接访问该 IP，请改点「生成配对脚本（推荐）」并在本机电脑终端运行 Local Bridge。';
   }
   if (/ENOTFOUND|getaddrinfo|not known|无法解析/i.test(text)) {
     return '主机名无法解析：改用板卡的 IP 地址再试一次。';
   }
   if (/authentication|password|Permission denied|密码|认证/i.test(text)) {
-    return 'SSH 认证失败：确认用户名与密码；只允许密钥登录的板卡请改用配对脚本。';
+    return 'SSH 认证失败：「添加直连设备」仅使用服务端免密 SSH 密钥，不会读取密码框；需要用密码连接本机/内网板卡请点「生成配对脚本（推荐）」。';
   }
   if (/agent/i.test(text)) {
-    return '板端 agent 未就绪：先在板卡上运行一键配对脚本安装 agent，再回来添加。';
+    return '板端 BoardAgent 未就绪：请先在板卡上确认 rdk-board-agent（19100 端口）已启动后再重试。';
   }
   if (/studio|bridge|桥/i.test(text)) {
-    return '暂时无法生成配对脚本。可使用板卡地址添加设备。';
+    return '暂时无法生成配对脚本：请确认已登录 RDK Studio 同账号；独立局域网部署也可改用「添加直连设备」。';
   }
-  return `${text || '未知错误'}（可重试一次；仍失败请查看服务端日志定位。）`;
+  return `${text || '未知错误'}（可重试一次；本机 Type-C / 内网板卡请优先使用「生成配对脚本（推荐）」。）`;
 }
 
 function showPairingHint(text) {
@@ -12768,7 +12804,10 @@ function wireDeviceManagerEvents() {
         body: JSON.stringify({ host, username, port, label, profile, transport }),
       });
       stationLog(`已添加 SSH 备用设备 ${created?.connection?.label || host}，仅在服务器可达板卡时使用`, 'ok');
-      showPairingHint('设备已添加。请在设备列表点击「连接」，验证板卡是否可达。');
+      const localOrPasswordHint = password || isPrivateOrLocalHost(host)
+        ? `设备已添加（仅限服务器直连且免密 SSH，不使用密码框）。若 ${host} 是插在您本机电脑上的 Type-C / 局域网板卡，云端服务器无法直连，请改点「生成配对脚本（推荐）」在本机电脑终端启动 Local Bridge。`
+        : '设备已添加。请在设备列表点击「连接」，验证板卡是否可达。';
+      showPairingHint(localOrPasswordHint);
       try { localStorage.setItem(`rdk-device-profile:${created?.connection?.id || host}`, JSON.stringify({ profile, transport })); } catch {}
       $('station-device-host').value = '';
       await stationDeviceManagerLoad();
@@ -12805,7 +12844,7 @@ function wireDeviceManagerEvents() {
     const text = $('station-connect-script-text');
     if (text) text.value = script;
     output?.removeAttribute('hidden');
-    showPairingHint('脚本已生成。在板卡终端运行脚本后，设备会出现在列表中。');
+    showPairingHint('脚本已生成。请粘贴到能访问板卡的本机电脑终端（Mac / Linux / WSL，需 Node.js 22+）运行一次，约 3 秒后设备会变为「Bridge 在线」并与 RDK Studio 网页版联动。');
     try { await navigator.clipboard?.writeText(script); showToast('连接脚本已生成并复制。', 'success'); } catch { showToast('连接脚本已生成，请手动复制。', 'normal'); }
   });
   $('station-connect-script-copy')?.addEventListener('click', async () => {
@@ -12819,6 +12858,20 @@ function wireDeviceManagerEvents() {
     const item = button.closest('.station-device-item');
     const connectionId = item?.dataset?.connectionId;
     const action = button.dataset.action;
+    if (action === 'bridge-repair') {
+      const host = item?.dataset?.bridgeHost || '';
+      const user = item?.dataset?.bridgeUser || 'root';
+      const port = item?.dataset?.bridgePort || '22';
+      const addressDetails = $('station-address-entry');
+      if (addressDetails) addressDetails.open = true;
+      if ($('station-device-host') && host) $('station-device-host').value = host;
+      if ($('station-device-user')) $('station-device-user').value = user;
+      if ($('station-device-port')) $('station-device-port').value = port;
+      showPairingHint(`已自动填入 ${host || '板卡地址'}（${user}，端口 ${port}）。输入板卡 SSH 密码后点「生成配对脚本（推荐）」，在本机电脑终端运行一次即可让 Bridge 恢复在线并与 RDK Studio 网页版联动。`);
+      addressDetails?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+      $('station-device-password')?.focus();
+      return;
+    }
     if (action === 'bridge-connect') {
       button.disabled = true;
       button.textContent = '接入中…';
@@ -12830,19 +12883,55 @@ function wireDeviceManagerEvents() {
         const result = await request(`/sim2real/local-bridge/devices/${encodeURIComponent(bridgeDeviceId)}/connect`, { method: 'POST', body: JSON.stringify({ bridgeId }) });
         const payload = result || {};
         if (!result.ok) throw new Error(payload.message || 'Bridge 设备连接失败');
+        if (payload.device?.id) {
+          selectStationDevice(payload.device.id);
+          saveWorkspaceContext();
+        }
         stationLog('Bridge 设备已连接，目标设备列表已更新。', 'ok');
         showToast('设备已接入 Sim2Real，可以进行预检。', 'success');
         await loadOverview({ quiet: true });
         stationInit();
-      } catch (error) { const message = error instanceof Error ? error.message : 'Bridge 设备连接失败'; stationLog(message, 'error'); showToast(message, 'error'); }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Bridge 设备连接失败';
+        stationLog(message, 'error');
+        showPairingHint(message);
+        showToast(message, 'error');
+      }
       finally { button.disabled = false; await stationDeviceManagerLoad(); }
       return;
     }
     if (action === 'bridge-select') {
+      if (item?.dataset?.bridgeSessionStale === '1' && item?.dataset?.bridgeDeviceId) {
+        button.disabled = true;
+        try {
+          const result = await request(`/sim2real/local-bridge/devices/${encodeURIComponent(item.dataset.bridgeDeviceId)}/connect`, {
+            method: 'POST',
+            body: JSON.stringify({ bridgeId: item.dataset.bridgeId || undefined }),
+          });
+          if (result?.device?.id) selectStationDevice(result.device.id);
+          else selectStationDevice(button.dataset.deviceId || '');
+          saveWorkspaceContext();
+          await loadOverview({ quiet: true });
+          renderAll();
+          showToast('已同步最新 Bridge 会话并设为目标设备。', 'success');
+        } catch (error) {
+          const message = error instanceof Error ? error.message : '同步 Bridge 会话失败';
+          stationLog(message, 'error');
+          showToast(message, 'error');
+        } finally {
+          button.disabled = false;
+          await stationDeviceManagerLoad();
+        }
+        return;
+      }
       selectStationDevice(button.dataset.deviceId || '');
       saveWorkspaceContext();
       renderAll();
-      showToast('已选择目标设备；现在可继续做预检或部署。', 'success');
+      if (item?.dataset?.bridgeOffline === '1') {
+        showToast('已设为目标，但当前 Local Bridge 离线：请点「重新配对」在本机电脑终端启动 Bridge。', 'normal');
+      } else {
+        showToast('已选择目标设备；现在可继续做预检或部署。', 'success');
+      }
       button.disabled = false;
       return;
     }
@@ -12886,7 +12975,13 @@ function wireDeviceManagerEvents() {
         stationInit();
       }
     } catch (error) {
-      stationLog(`操作失败：${error instanceof Error ? error.message : '未知错误'}`, 'error');
+      const raw = error instanceof Error ? error.message : '未知错误';
+      stationLog(`操作失败：${raw}`, 'error');
+      if (action === 'connect') {
+        const hint = devicePairingHint(raw);
+        showPairingHint(hint);
+        showToast(hint, 'error');
+      }
     } finally {
       button.disabled = false;
       await stationDeviceManagerLoad();

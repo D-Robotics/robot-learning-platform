@@ -2204,45 +2204,46 @@
               <div class="panel-heading panel-heading-lean"><h2>连接设备</h2></div>
               <p class="station-entry-status" id="station-device-manager-note" role="status">正在查找工作区设备…</p>
               <details class="station-entry-option" id="station-studio-entry" name="station-connection-method">
-                <summary><strong>① 推荐 · 从 RDK Studio 自动同步</strong><small>免填 IP / SSH，板卡由 Studio 统一管理</small></summary>
+                <summary><strong>① 推荐 · 从 RDK Studio 网页版自动同步</strong><small>复用同账号网页版 Local Bridge，免填 IP / SSH</small></summary>
                 <div class="station-entry-body">
-                  <p>在 RDK Studio 的设备列表中连接板卡后回到这里点刷新，即可直接设为预检与控制台目标。</p>
+                  <p>在 RDK Studio 网页版通过「本地 Bridge」连接板卡后回到这里点刷新，设备会变为「Bridge 在线」并自动同步。</p>
+                  <p class="station-device-ssh-hint">提示：RDK Studio 桌面客户端的本机直连（USB / SSH）不会自动同步到网页端。如需连接插在本机电脑上的板卡（如 192.168.127.10），请展开下方「② 本地 Bridge 配对脚本 / 独立直连」生成配对脚本并在本机电脑终端运行一次。</p>
                   <button class="button button-primary button-small" id="station-device-refresh" type="button">刷新设备列表</button>
                 </div>
               </details>
               <details class="station-entry-option" id="station-address-entry" name="station-connection-method">
-                <summary><strong>② 高级 · 板卡直连 / 一键配对脚本</strong><small>独立部署或手动输入 IP / SSH</small></summary>
+                <summary><strong>② 本地 Bridge 配对脚本 / 独立直连</strong><small>本机 Type-C / 内网板卡优先用配对脚本（与 RDK Studio 网页版联动）</small></summary>
                 <div class="station-entry-body">
-                  <p class="station-device-ssh-hint" id="station-device-ssh-path">输入板卡 IP 或主机名，添加后在设备列表中点击「连接」。配对脚本可在板卡终端执行。</p>
+                  <p class="station-device-ssh-hint" id="station-device-ssh-path">本机 Type-C（如 192.168.127.10）或局域网板卡：填写 IP、SSH 用户与密码后点「生成配对脚本」，在能访问板卡的本机电脑终端（需 Node.js 22+）运行一次即可上线并与 RDK Studio 网页版联动。「添加直连设备」仅适用于服务器与板卡直接网络互通且已配置免密 SSH 密钥的独立部署（不使用密码框）。</p>
                   <div class="station-device-add" id="station-device-add">
                     <label for="station-device-host">板卡 IP / 主机名
-                      <input type="text" id="station-device-host" placeholder="例如 board-host.example.internal" spellcheck="false" autocomplete="off" aria-describedby="station-device-pairing-hint" />
+                      <input type="text" id="station-device-host" placeholder="例如 192.168.127.10" spellcheck="false" autocomplete="off" aria-describedby="station-device-pairing-hint" />
                     </label>
                     <label for="station-device-user">SSH 用户
                       <input type="text" id="station-device-user" value="root" spellcheck="false" autocomplete="off" />
                     </label>
-                    <label for="station-device-password">SSH 密码（仅本次配对）
-                      <input type="password" id="station-device-password" placeholder="不会保存" autocomplete="new-password" />
+                    <label for="station-device-password">SSH 密码（仅配对脚本用）
+                      <input type="password" id="station-device-password" placeholder="仅用于生成配对脚本，不保存" autocomplete="new-password" />
                     </label>
                     <label for="station-device-port">SSH 端口
                       <input type="number" id="station-device-port" value="22" min="1" max="65535" />
                     </label>
                     <label for="station-device-label">备注（可选）
-                      <input type="text" id="station-device-label" placeholder="OriginBot 演示机" maxlength="120" />
+                      <input type="text" id="station-device-label" placeholder="OriginMan 演示机" maxlength="120" />
                     </label>
                     <label for="station-device-profile">设备档案
                       <select id="station-device-profile"><option value="microduck-x5">MicroDuck · X5</option><option value="originbot-x5">OriginBot · X5</option><option value="originman-x5">OriginMan · X5</option><option value="rdk-duck-x5">RDK Duck · X5</option><option value="custom">通用 RDK / 自定义设备</option></select>
                       <small class="station-device-profile-note" id="station-device-profile-note">按当前产品线自动推荐，可手动改成板端实际档案。</small>
                     </label>
                     <div class="station-device-add-actions">
-                      <button class="button button-primary station-device-add-btn" type="button" id="station-device-add-btn">
-                        添加设备
+                      <button class="button button-primary station-device-script-btn" type="button" id="station-device-script-btn">生成配对脚本（推荐）</button>
+                      <button class="button button-ghost station-device-add-btn" type="button" id="station-device-add-btn">
+                        添加直连设备（免密 SSH）
                       </button>
-                      <button class="button button-ghost station-device-script-btn" type="button" id="station-device-script-btn">生成配对脚本</button>
                     </div>
                   </div>
                   <div class="station-connect-script" id="station-connect-script" hidden>
-                    <div><strong>首次配对脚本</strong><small>在可访问板卡的终端粘贴运行一次；运行后设备会自动出现在下方列表（本页约每 3 秒刷新），配对完成后的连接、检测和预检均在平台内完成。脚本含一次性配对凭据，请勿转发。</small></div>
+                    <div><strong>本机 Local Bridge 配对脚本</strong><small>在能访问板卡的本机电脑终端（Mac / Linux / WSL，需 Node.js 22+）粘贴运行一次，请勿在断网板卡内运行。启动后 3 秒内设备会在本页变为「Bridge 在线」，并同步到 RDK Studio 网页版；运行期间保持终端开启。脚本含一次性配对凭据（5 分钟有效），请勿转发。</small></div>
                     <textarea id="station-connect-script-text" readonly aria-label="设备连接脚本"></textarea>
                     <button class="button button-ghost button-small" type="button" id="station-connect-script-copy">复制脚本</button>
                   </div>

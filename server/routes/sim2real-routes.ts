@@ -527,8 +527,24 @@ function studioBridgeDeviceProjection(
     rawTransport === 'ssh' || rawTransport === 'usb-ethernet' || rawTransport === 'serial'
       ? rawTransport
       : undefined;
-  const boardPlatform = studioSafeText(source.boardPlatform, 80);
-  const boardModel = studioSafeText(source.boardModel, 120);
+  const boardPlatform =
+    studioSafeText(source.boardPlatform, 80) || studioSafeText(source.platform, 80);
+  const boardModel = studioSafeText(source.boardModel, 120) || studioSafeText(source.model, 120);
+  const authStatus =
+    source.authStatus === 'verified' ||
+    source.authStatus === 'failed' ||
+    source.authStatus === 'unknown'
+      ? source.authStatus
+      : undefined;
+  const authError = studioSafeText(source.authError, 240);
+  const probeOk =
+    typeof source.probeOk === 'boolean'
+      ? source.probeOk
+      : authStatus === 'verified'
+        ? true
+        : authStatus === 'failed'
+          ? false
+          : undefined;
   return {
     bridgeDeviceId,
     ...(id ? { id } : {}),
@@ -539,7 +555,9 @@ function studioBridgeDeviceProjection(
     ...(port === undefined ? {} : { port }),
     ...(username ? { username } : {}),
     ...(transport ? { transport } : {}),
-    ...(typeof source.probeOk === 'boolean' ? { probeOk: source.probeOk } : {}),
+    ...(typeof probeOk === 'boolean' ? { probeOk } : {}),
+    ...(authStatus ? { authStatus } : {}),
+    ...(authError ? { authError } : {}),
     ...(boardPlatform ? { boardPlatform } : {}),
     ...(boardModel ? { boardModel } : {}),
   };
@@ -616,6 +634,47 @@ function studioBridgeUpstreamError(response: Response): void {
     'Studio Bridge 暂时不可用，请稍后重试。',
     { retryable: true },
   );
+}
+
+function studioBridgeConnectError(
+  response: Response,
+  upstream: StudioBridgeJsonResponse | null,
+): void {
+  const code = typeof upstream?.payload?.error === 'string' ? upstream.payload.error : '';
+  if (upstream?.status === 400 && code === 'LOCAL_BRIDGE_AUTH_REQUIRED') {
+    noStore(response);
+    sendApiError(
+      response,
+      400,
+      'SIM2REAL_STUDIO_BRIDGE_AUTH_REQUIRED',
+      '本地 Bridge SSH 尚未通过验证：请在「② 本地 Bridge 配对脚本」中填写正确的板卡 SSH 密码，重新生成配对脚本并在本机终端运行。',
+      { retryable: true },
+    );
+    return;
+  }
+  if (upstream?.status === 404 && code === 'BRIDGE_DEVICE_NOT_FOUND') {
+    noStore(response);
+    sendApiError(
+      response,
+      404,
+      'SIM2REAL_STUDIO_BRIDGE_DEVICE_NOT_FOUND',
+      '本地 Bridge 暂未发现这台设备，请确认本机 Bridge 终端仍在运行且板卡已连通，然后刷新重试。',
+      { retryable: true },
+    );
+    return;
+  }
+  if (upstream?.status === 400 && code === 'LOCAL_BRIDGE_WEB_ONLY') {
+    noStore(response);
+    sendApiError(
+      response,
+      400,
+      'SIM2REAL_STUDIO_BRIDGE_WEB_ONLY',
+      '本地 Bridge 仅用于网页版连接；请从浏览器打开学习平台并通过本机终端运行配对脚本。',
+      { retryable: false },
+    );
+    return;
+  }
+  studioBridgeUpstreamError(response);
 }
 
 function studioBridgeConfigError(response: Response): void {
@@ -1066,15 +1125,19 @@ async function annotateRegisteredBridgeDevices(
   allowRegistration: boolean,
   origin: string,
   request: Request,
-) {
-  const registered = new Map<string, string>();
+): Promise<string[]> {
+  const registered = new Map<string, { id: string; bridgeId?: string }>();
+  const deviceCookies: string[] = [];
+  const hasDeviceCookie = /(?:^|;\s*)rdk_studio_devices=/.test(
+    String(request.headers?.cookie ?? ''),
+  );
   for (const device of await readDevices()) {
     if (
       device.bridgeOwnerKey === registryOwner &&
       device.connectionMode === 'bridge' &&
       device.bridgeDeviceId
     )
-      registered.set(device.bridgeDeviceId, device.id);
+      registered.set(device.bridgeDeviceId, { id: device.id, bridgeId: device.bridgeId });
   }
   for (const bridge of bridges) {
     for (const device of bridge.devices) {
@@ -1082,11 +1145,12 @@ async function annotateRegisteredBridgeDevices(
       if (!bridgeDeviceId) continue;
       const known = registered.get(bridgeDeviceId);
       if (known) {
-        device.registeredDeviceId = known;
-        continue;
+        device.registeredDeviceId = known.id;
+        if (known.bridgeId === bridge.bridgeId && hasDeviceCookie) continue;
+        if (known.bridgeId !== bridge.bridgeId) device.bridgeSessionStale = true;
       }
       if (!allowRegistration || !bridge.online || device.probeOk !== true || !device.host) continue;
-      const key = JSON.stringify([registryOwner, bridgeDeviceId]);
+      const key = JSON.stringify([registryOwner, bridgeDeviceId, bridge.bridgeId]);
       if (bridgeRegistrationsInFlight.has(key)) continue;
       bridgeRegistrationsInFlight.add(key);
       try {
@@ -1098,14 +1162,17 @@ async function annotateRegisteredBridgeDevices(
         );
         const projected = upstream?.ok ? projectStudioConnect(upstream.payload) : null;
         if (!projected) continue;
+        const resolvedBridgeId = studioSafeId(projected.device.bridgeId) ?? bridge.bridgeId;
         const stored = await registerStudioBridgeDevice(
           registryOwner,
-          studioSafeId(projected.device.bridgeId) ?? bridge.bridgeId,
+          resolvedBridgeId,
           bridgeDeviceId,
           projected,
         );
-        registered.set(bridgeDeviceId, stored.id);
+        registered.set(bridgeDeviceId, { id: stored.id, bridgeId: resolvedBridgeId });
         device.registeredDeviceId = stored.id;
+        delete device.bridgeSessionStale;
+        for (const cookie of upstream?.deviceCookies ?? []) deviceCookies.push(cookie);
       } catch {
         // Leave the manual connect action available if the upstream refuses or storage fails.
       } finally {
@@ -1113,6 +1180,7 @@ async function annotateRegisteredBridgeDevices(
       }
     }
   }
+  return deviceCookies;
 }
 
 function findVisibleDevice(devices: readonly OwnedDevice[], id: string): OwnedDevice | null {
@@ -4288,13 +4356,14 @@ export function createSim2RealRouter(
       noStore(response);
       if (owner) {
         const principal = auth.resolvePrincipal(request);
-        await annotateRegisteredBridgeDevices(
+        const deviceCookies = await annotateRegisteredBridgeDevices(
           projected.bridges,
           ownerKey(owner)!,
           Boolean(principal && principalCan(principal, SIM2REAL_PERMISSIONS.operate)),
           origin,
           request,
         );
+        for (const cookie of deviceCookies) response.append('Set-Cookie', cookie);
       }
       response.status(200).json(projected);
     }),
@@ -4363,7 +4432,7 @@ export function createSim2RealRouter(
         { method: 'POST', body },
       );
       if (!upstream || !upstream.ok) {
-        studioBridgeUpstreamError(response);
+        studioBridgeConnectError(response, upstream);
         return;
       }
       const projected = projectStudioConnect(upstream.payload);

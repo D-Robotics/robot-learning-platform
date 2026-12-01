@@ -617,20 +617,24 @@ async function openDeviceConnectionTunnelInternal(
   });
 
   // Wait until ssh either establishes the forward (process keeps running) or
-  // exits. ExitOnForwardFailure turns a failed forward into a quick exit.
+  // closes. Listening on `close` instead of `exit` ensures buffered stderr
+  // flushes before we build the diagnostic message.
   const exited = await new Promise<null | { code: number | null; signal: NodeJS.Signals | null }>(
     (resolve) => {
       const timer = setTimeout(() => resolve(null), TUNNEL_SSH_CONNECT_TIMEOUT_SEC * 1000 + 1500);
-      const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
+      const onClose = (code: number | null, signal: NodeJS.Signals | null) => {
         clearTimeout(timer);
         resolve({ code, signal });
       };
-      child.once('exit', onExit);
+      child.once('close', onClose);
     },
   );
   if (exited) {
     if (tunnels.get(key)?.process === child) tunnels.delete(key);
-    const reason = stderrTail.trim() || `ssh 退出（code=${exited.code}）`;
+    const fallbackReason = exited.signal
+      ? `ssh 被信号终止（signal=${exited.signal}）`
+      : `ssh 退出（code=${exited.code}）`;
+    const reason = stderrTail.trim() || fallbackReason;
     return { error: `SSH 连接失败：${reason}` };
   }
 

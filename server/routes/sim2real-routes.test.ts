@@ -5077,6 +5077,182 @@ describe('Sim2Real HTTP routes', () => {
     }
   });
 
+  it('maps real Studio authStatus/platform/model fields, refreshes stale bridgeId on reconnect, and forwards Set-Cookie', async () => {
+    process.env.RDK_SIM2REAL_STUDIO_ORIGIN = 'https://studio.example.test';
+    const refreshedStudioId = '64001b63-1bb6-45fd-aff3-4b5f8c98e20a';
+    const originalFetch = globalThis.fetch;
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    globalThis.fetch = (async (input, init) => {
+      const url = String(input);
+      calls.push({ url, init });
+      if (url.endsWith('/api/local-bridge/status')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            bridges: [
+              {
+                bridgeId: 'bridge-new-session',
+                online: true,
+                devices: [
+                  {
+                    bridgeDeviceId: 'ssh:root@192.168.127.10:22',
+                    name: 'RDK 192.168.127.10',
+                    host: '192.168.127.10',
+                    port: 22,
+                    username: 'root',
+                    transport: 'ssh',
+                    platform: 'rdk-x5',
+                    model: 'RDK X5',
+                    authStatus: 'verified',
+                  },
+                ],
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          device: {
+            id: refreshedStudioId,
+            name: 'RDK 192.168.127.10',
+            host: '192.168.127.10',
+            port: 22,
+            username: 'root',
+            bridgeId: 'bridge-new-session',
+            bridgeDeviceId: 'ssh:root@192.168.127.10:22',
+            bridgeTransport: 'ssh',
+            boardPlatform: 'rdk-x5',
+            boardModel: 'RDK X5',
+          },
+        }),
+        {
+          status: 200,
+          headers: {
+            'content-type': 'application/json',
+            'set-cookie':
+              'rdk_studio_devices=refreshed-session; Path=/; HttpOnly; Secure; SameSite=Lax',
+          },
+        },
+      );
+    }) as typeof fetch;
+    try {
+      await fixture();
+      const dir = process.env.RDK_SIM2REAL_STORAGE_DIR!;
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(
+        path.join(dir, 'devices.json'),
+        JSON.stringify([
+          {
+            id: 'bridge-ssh:root-192.168.127.10:22',
+            name: 'RDK 192.168.127.10',
+            host: '192.168.127.10',
+            port: 22,
+            username: 'root',
+            status: 'connected',
+            lastCheckedAt: '2026-11-18T11:15:42.014Z',
+            connectionMode: 'bridge',
+            bridgeId: 'bridge-stale-session',
+            bridgeDeviceId: 'ssh:root@192.168.127.10:22',
+            studioDeviceId: 'old-studio-device-id',
+            bridgeOwnerKey: 'sso:bridge-owner:web',
+          },
+        ]),
+      );
+      const auth: Sim2RealAuthPort = {
+        isMultiUserDeployment: () => true,
+        resolvePrincipal: (request) => {
+          const accountId = String(request.headers['x-test-account'] || '').trim();
+          return accountId ? { accountId, role: 'operator' } : null;
+        },
+        resolveAccessToken: () => null,
+      };
+      const router = createSim2RealRouter({ auth });
+      const response = await invoke(router, 'get', '/api/sim2real/local-bridge/status', {
+        headers: {
+          cookie: 'studio_session=abc123; rdk_studio_devices=old-session',
+          'x-test-account': 'bridge-owner',
+        },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.headers['set-cookie']).toBe(
+        'rdk_studio_devices=refreshed-session; Path=/; HttpOnly; Secure; SameSite=Lax',
+      );
+      expect(response.body).toMatchObject({
+        ok: true,
+        bridges: [
+          {
+            bridgeId: 'bridge-new-session',
+            online: true,
+            devices: [
+              {
+                bridgeDeviceId: 'ssh:root@192.168.127.10:22',
+                probeOk: true,
+                authStatus: 'verified',
+                boardPlatform: 'rdk-x5',
+                boardModel: 'RDK X5',
+                registeredDeviceId: 'bridge-ssh:root-192.168.127.10:22',
+              },
+            ],
+          },
+        ],
+      });
+      expect(
+        (response.body as { bridges: Array<{ devices: Array<Record<string, unknown>> }> })
+          .bridges[0]!.devices[0]!.bridgeSessionStale,
+      ).toBeUndefined();
+      expect(calls).toHaveLength(2);
+      expect(calls[1]?.url).toBe(
+        'https://studio.example.test/api/local-bridge/devices/ssh%3Aroot%40192.168.127.10%3A22/connect',
+      );
+      expect(JSON.parse(String(calls[1]?.init?.body))).toEqual({ bridgeId: 'bridge-new-session' });
+      const stored = await readDevices();
+      expect(stored[0]).toMatchObject({
+        id: 'bridge-ssh:root-192.168.127.10:22',
+        bridgeId: 'bridge-new-session',
+        studioDeviceId: refreshedStudioId,
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('maps Studio LOCAL_BRIDGE_AUTH_REQUIRED to an actionable 400 recovery error', async () => {
+    process.env.RDK_SIM2REAL_STUDIO_ORIGIN = 'https://studio.example.test';
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          error: 'LOCAL_BRIDGE_AUTH_REQUIRED',
+          message: 'raw upstream auth detail',
+        }),
+        { status: 400, headers: { 'content-type': 'application/json' } },
+      )) as typeof fetch;
+    try {
+      const router = await fixture();
+      const response = await invoke(
+        router,
+        'post',
+        '/api/sim2real/local-bridge/devices/:bridgeDeviceId/connect',
+        {
+          params: { bridgeDeviceId: 'ssh:root@192.168.127.10:22' },
+          body: { bridgeId: 'bridge-a' },
+        },
+      );
+      expect(response.statusCode).toBe(400);
+      expect(response.body).toMatchObject({
+        code: 'SIM2REAL_STUDIO_BRIDGE_AUTH_REQUIRED',
+        retryable: true,
+      });
+      expect(String((response.body as { message: string }).message)).toContain('配对脚本');
+      expect(JSON.stringify(response.body)).not.toContain('raw upstream auth detail');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it('maps a storage writer-lease conflict to an actionable, non-retryable 503', async () => {
     const router = await fixture();
     const storageRoot = process.env.RDK_SIM2REAL_STORAGE_DIR as string;
