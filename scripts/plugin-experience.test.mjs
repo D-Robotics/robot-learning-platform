@@ -3325,3 +3325,63 @@ test('0.7.30 rdk_originman_motion_library returns 3-tier presetGroups and plain 
   assert.match(res.studentReply, /完整长曲目（45 秒以上，进阶）.*参考舞蹈 16 · 仿真适配（51\.4s）/);
   assert.match(res.delivery, /严禁提及内部 A\/B 资产割裂、服务器 \/root\/\.\.\./);
 });
+
+test('0.7.31 rdk_originman_cpu_bundle_export attaches #records and run-detail studioNavigation + WorkBuddy browser link', async () => {
+  const { experienceProxy } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
+  const domain = 'https://rdkstudio.d-robotics.cc/robotics-learning';
+  const makeProxy = () =>
+    experienceProxy(
+      {
+        request: async () => ({}),
+        exportOriginmanCpuBundle: async (args) =>
+          !args.runId
+            ? {
+                status: 'select-run',
+                stopWorkflow: true,
+                candidates: [{ id: 'run-x5-1', label: '开场秀', frames: 1686 }],
+              }
+            : {
+                status: 'exported',
+                runId: 'run-x5-1',
+                frames: 1686,
+                bundleDir: '/tmp/b',
+                targetBoardDir: '/root/b',
+              },
+      },
+      { env: { RDK_SIM2REAL_MCP_BASE_URL: domain } },
+    );
+
+  const studioProxy = makeProxy();
+  const selectRes = (
+    await studioProxy('tools/call', { name: 'rdk_originman_cpu_bundle_export', arguments: {} })
+  ).structuredContent;
+  assert.equal(selectRes.studioNavigation.arguments.url, `${domain}/#records`);
+  assert.equal(selectRes.qoderNavigation.steps.length, 3);
+  assert.match(selectRes.studentReply, /\[在工作台查看运行记录\]/);
+
+  const exportRes = (
+    await studioProxy('tools/call', {
+      name: 'rdk_originman_cpu_bundle_export',
+      arguments: { runId: 'run-x5-1' },
+    })
+  ).structuredContent;
+  assert.equal(
+    exportRes.studioNavigation.arguments.url,
+    `${domain}/originman-reference-run.html?runId=run-x5-1`,
+  );
+  assert.equal(exportRes.qoderNavigation.steps.length, 3);
+  assert.match(exportRes.studentReply, /\[查看该 Run 评测与回放详情\]/);
+
+  const wbProxy = makeProxy();
+  await wbProxy('initialize', { clientInfo: { name: 'WorkBuddy', version: '1.0.0' } });
+  const wbExport = (
+    await wbProxy('tools/call', {
+      name: 'rdk_originman_cpu_bundle_export',
+      arguments: { runId: 'run-x5-1' },
+    })
+  ).structuredContent;
+  assert.equal(wbExport.studioNavigation, undefined);
+  assert.equal(wbExport.qoderNavigation, undefined);
+  assert.equal(wbExport.links.browser, `${domain}/originman-reference-run.html?runId=run-x5-1`);
+});

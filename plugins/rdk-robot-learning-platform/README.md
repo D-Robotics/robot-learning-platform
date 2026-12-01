@@ -1,8 +1,10 @@
-# RDK Robot Learning 插件（Qoder / Studio） 0.7.30
+# RDK Robot Learning 插件（Qoder / Studio） 0.7.31
 
 **安装先运行对应的 setup。** 根目录的 `.mcp.json` 在安装前是待配置入口，安装后导入该文件。通用 MCP/DSH 宿主可复制它的命令、参数和平台地址。`mcp/source-checkout.example.json` 是平台源码开发者使用的示例。旧版 0.6.33 的传输诊断有限，遇到 `fetch failed` 请升级并调用 `rdk_platform_status` 核对平台地址、健康和登录状态。
 
 自建算力请看 [Worker 接入协议](references/runner-contract.md)，包括 `GET /healthz` 和 `POST /train`。
+
+0.7.31 补齐 `rdk_originman_cpu_bundle_export`（候选清单 `#records` 与导出单条 `originman-reference-run.html?runId=...`）的 `studioNavigation` / `qoderNavigation` / WorkBuddy 浏览器链接，并同步修复上游 `cross-spawn` 依赖安全通告（`GHSA-ghv9-86vm-4v8m`）。
 
 0.7.30 全面补齐工作台自动界面跳转、训练结论/失败原因清晰化、Studio 对话“说人话”与防旁路/防误判修复：1）参考跟跳结果（`rdk_training_status` / `rdk_training_wait` / `rdk_originman_dance_acceptance` / `rdk_originman_dance_replay_read` / `rdk_workspace_inspect`）新增结构化 `verdict` / `verdictLabel` / `failureReasons` / `nextStep` / `nextChoices`，明确区分「仿真达标并改善」「快检链路通过（已保底参考基线）」「正式预算保底基线」与「仿真未达标（列出倾角 ≥ 32°、偏航超 ±5°、未完帧、非足触地或高度过低等具体原因）」，同步平台后端与 Run 详情页摘要；2）修复 `rdk_workspace_inspect` 漏掉 `metrics.originmanReference` 导致将跟跳 Run 误判为“评审欠账”的缺陷，过滤 `rdk_platform_status` `navigation.workflows` 中已下线的 `rdk_physical_evaluation_*` 等屏蔽工具，并修正参考跟跳达标 Run 的 `runDelivery.deployment` 为 `x5-cpu-bundle`（不再与 `rdk_originman_cpu_bundle_export` 冲突误报“仅用于仿真”）；3）补全 `rdk_originman_dance_train`、`rdk_originman_motion_library`、`rdk_originman_motion_preview`、`rdk_workspace_inspect`、`rdk_runs_list`、`rdk_compute_resources_list`、`rdk_compute_resource_register` 与 `rdk_development_targets` 的 `studioNavigation` / `qoderNavigation`；4）在 `initialize.instructions` 与核心技能中补齐 Studio `load_tools` 首选加载指引、严禁本地 JSON-RPC 旁路插件或绕过平台 SSH 裸跑训练脚本，并强约束用简洁自然中文回答（不向普通用户堆砌底层 JSON 字段名、长哈希或内部技能名）。
 
