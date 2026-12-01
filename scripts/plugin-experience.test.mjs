@@ -2377,7 +2377,15 @@ test('0.7.24 rdk_originman_cpu_bundle_export guides candidate selection and enfo
           motionAuthorized: false,
           stopWorkflow: true,
           candidates: [
-            { id: '8bda4c0d-065d-4f7c-9628-bcc12674c8f8', label: '开场秀', frames: 1686 },
+            {
+              id: '8bda4c0d-065d-4f7c-9628-bcc12674c8f8',
+              label: '开场秀',
+              frames: 1686,
+              durationSeconds: 33.72,
+              referenceSource: 'blocks',
+              trainingSteps: 65536,
+              policySha256: 'a'.repeat(64),
+            },
           ],
         };
       }
@@ -2402,6 +2410,10 @@ test('0.7.24 rdk_originman_cpu_bundle_export guides candidate selection and enfo
   assert.equal(selectRes.status, 'select-run');
   assert.equal(selectRes.stopWorkflow, true);
   assert.match(selectRes.studentReply, /开场秀.*1686 帧/);
+  assert.match(selectRes.studentReply, /33\.72s/);
+  assert.match(selectRes.studentReply, /65536 步/);
+  assert.match(selectRes.studentReply, /ONNX aaaaaaaaaaaa/);
+  assert.match(selectRes.instructions, /禁止继续调用 rdk_runs_list/);
 
   const exportRes = (
     await proxy('tools/call', {
@@ -2413,6 +2425,8 @@ test('0.7.24 rdk_originman_cpu_bundle_export guides candidate selection and enfo
   assert.equal(exportRes.motionAuthorized, false);
   assert.equal(exportRes.requiresHumanHoldConfirmation, true);
   assert.match(exportRes.instructions, /--dry-synthetic/);
+  assert.match(exportRes.instructions, /onnxruntime_missing/);
+  assert.match(exportRes.instructions, /step2bOfflineOnnxruntimeFallback/);
   assert.match(exportRes.instructions, /--selftest/);
   assert.match(exportRes.instructions, /严禁执行带 --confirm YES/);
   assert.deepEqual(calls, [{}, { runId: '8bda4c0d' }]);
@@ -2499,7 +2513,7 @@ test('0.7.26 rdk_platform_status reports pluginUpdate availability from health.l
   assert.match(newer.structuredContent.pluginUpdate.downloadUrl, /studio-universal-latest\.zip$/);
   assert.match(newer.structuredContent.studentReply, /发现新版插件 9\.9\.9/);
 
-  const current = await makeProxy('0.7.27')('tools/call', {
+  const current = await makeProxy('0.7.28')('tools/call', {
     name: 'rdk_platform_status',
     arguments: {},
   });

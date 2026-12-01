@@ -999,18 +999,34 @@ export async function connectAuthenticatedCore({
               item.status === 'completed' &&
               item.mock === false &&
               item.taskId === 'originman-reference-track' &&
-              item.contractId === 'custom-policy-originman-reference-v2',
+              item.contractId === 'custom-policy-originman-reference-v2' &&
+              (item.artifact?.format === undefined || item.artifact.format === 'onnx'),
           )
           .slice(0, 6)
-          .map((item) => ({
-            id: item.id,
-            label:
-              item.label ??
-              item.training?.originmanReferenceComposition?.displayName ??
-              'OriginMan 参考跟跳',
-            createdAt: item.createdAt ?? null,
-            frames: item.training?.originmanReferenceSummary?.frames ?? null,
-          }));
+          .map((item) => {
+            const frames = item.training?.originmanReferenceSummary?.frames ?? null;
+            const fps = item.training?.originmanReferenceSummary?.fps ?? 50;
+            return {
+              id: item.id,
+              label:
+                item.label ??
+                item.training?.originmanReferenceComposition?.displayName ??
+                'OriginMan 参考跟跳',
+              createdAt: item.createdAt ?? null,
+              contractId: item.contractId,
+              profile: item.training?.profile ?? null,
+              trainingSteps: item.training?.originmanReferenceSummary?.trainingSteps ?? null,
+              referenceSource: item.training?.originmanReferenceComposition?.source ?? null,
+              frames,
+              fps,
+              durationSeconds:
+                typeof frames === 'number' && typeof fps === 'number' && fps > 0
+                  ? Number((frames / fps).toFixed(2))
+                  : null,
+              policySha256: item.artifact?.sha256 ?? null,
+              exportable: true,
+            };
+          });
         if (!candidates.length) {
           return {
             status: 'blocked',
@@ -1026,7 +1042,7 @@ export async function connectAuthenticatedCore({
           stopWorkflow: true,
           candidates,
           nextAction:
-            '请从当前账号已完成的跟跳 Run 中确认一条明确 ID，再调用 rdk_originman_cpu_bundle_export({ runId })。',
+            '候选清单已包含完整 Run ID、帧数、训练配置与 policy.onnx 摘要，无需再调用 rdk_runs_list / rdk_artifacts_list / rdk_lineage_get；请直接展示给用户确认一条明确 ID 后再调用 rdk_originman_cpu_bundle_export({ runId })。',
         };
       }
       const allowPrefix = runId.length >= 8;
@@ -1181,6 +1197,8 @@ export async function connectAuthenticatedCore({
         boardWorkflow: {
           step1UploadBundle: `将 ${bundleDir} 下的文件上传到已连接 RDK X5 的 ${targetBoardDir}`,
           step2VerifyHashes: 'sha256sum -c SHA256SUMS.txt',
+          step2bOfflineOnnxruntimeFallback:
+            '若板端回报 onnxruntime_missing：有外网时执行 python3 -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple "onnxruntime<1.22"；仅接 Type-C 无外网时，在宿主本机下载 cp310 aarch64 wheel（python3 -m pip download -i https://pypi.tuna.tsinghua.edu.cn/simple --dest /tmp/x5-ort-wheels --only-binary=:all: --platform manylinux_2_27_aarch64 --platform manylinux_2_28_aarch64 --platform manylinux2014_aarch64 --python-version 310 --implementation cp --abi cp310 "onnxruntime==1.20.1" "numpy==1.26.4" && rm -f /tmp/x5-ort-wheels/numpy-*.whl），scp 传至板端 /tmp/x5-ort-wheels/ 后执行 python3 -m pip install --no-index --find-links /tmp/x5-ort-wheels onnxruntime && rm -rf /tmp/x5-ort-wheels',
           step3DrySynthetic: 'python3 act_onnx.py --bundle . --dry-synthetic',
           step4HardwareSelftest:
             'python3 act_onnx.py --bundle . --selftest（纯只读免 --confirm YES，2s JSON 汇报串口占用/电池 ≥12.75V/IMU 直立角/舵机）',

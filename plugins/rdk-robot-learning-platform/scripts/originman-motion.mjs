@@ -174,9 +174,9 @@ export async function prepareReferenceDance(input, contextId, upstream, signal) 
         ? '参考舞蹈已预览。请选择一个支持跟跳的 Worker。'
         : '参考舞蹈和训练配置已准备好。',
       delivery:
-        '先展示轨迹和训练配置。在同一对话里，等用户明确要求开始后再提交 nextArguments。' +
+        '先展示轨迹（帧数、时长、BPM 与轨迹摘要）和配置；若用户本轮明确只要预览或暂不训练，展示完预览（以及如有 studioNavigation 则打开页面）后直接结束本轮，不要再额外调用 rdk_originman_dance_draft、rdk_runs_list 或本机 exec。等用户明确要求开始训练后再在同一对话按 nextArguments 提交。' +
         (workerSelectionRequired
-          ? '从 workerLookup 取得当前账号的算力，使用用户选定的准确 computeResourceId 补齐参数。'
+          ? '需要提交训练前再从 workerLookup 取得当前账号的算力，使用用户选定的准确 computeResourceId 补齐参数。'
           : ''),
     },
   };

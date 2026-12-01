@@ -1,8 +1,10 @@
-# RDK Robot Learning 插件（Qoder / Studio） 0.7.27
+# RDK Robot Learning 插件（Qoder / Studio） 0.7.28
 
 **安装先运行对应的 setup。** 根目录的 `.mcp.json` 在安装前是待配置入口，安装后导入该文件。通用 MCP/DSH 宿主可复制它的命令、参数和平台地址。`mcp/source-checkout.example.json` 是平台源码开发者使用的示例。旧版 0.6.33 的传输诊断有限，遇到 `fetch failed` 请升级并调用 `rdk_platform_status` 核对平台地址、健康和登录状态。
 
 自建算力请看 [Worker 接入协议](references/runner-contract.md)，包括 `GET /healthz` 和 `POST /train`。
+
+0.7.28 优化 Studio 多轮对话响应速度并补齐离线 RDK X5 装包兜底：1）`rdk_originman_cpu_bundle_export` 省略 `runId` 时直接在候选列表返回帧数、时长、参考来源、训练步数与 `policy.onnx` SHA-256 摘要，并强制要求收到 `stopWorkflow: true` 后直接展示给用户停手（避免模型连调 `rdk_runs_list` / `rdk_artifacts_list` / 多次 `rdk_lineage_get` 拖慢响应）；2）`rdk_originman_motion_preview` 明确「仅预览不训练」时展示完立即结束本轮，避免多余 `rdk_originman_dance_draft` / `exec` 调用；3）为 `devices-board` 技能与导出回执补充仅接 Type-C 离线 RDK X5 缺 `onnxruntime` 时的宿主代下 `cp310 aarch64` wheel 离线安装指引（保留板端现有 `numpy 1.26.4`）。
 
 0.7.27 补齐线上版本检查透传与历史部署计划文案规范化：1）`rdk_platform_status` 在保留核心未透传 `latestPluginVersion` 时自动回退探测 `/healthz`（2.5s 非阻塞）并同步更新 `duck-lab-mcp` 源码，使线上 `pluginUpdate` 实时生效；2）Web 工作台 `#deploy` 兼容历史持久化计划中的空板名记录，统一展示 RDK X5 CPU 离线部署包与只读自检指引。
 

@@ -647,7 +647,7 @@ const ORIGINMAN_CPU_BUNDLE_EXPORT_TOOL = {
   name: 'rdk_originman_cpu_bundle_export',
   title: 'OriginMan · 导出 RDK X5 CPU 部署包',
   description:
-    '免手工网页下载，直接用当前插件登录态从平台拉取、解压并逐文件校验 OriginMan 参考跟跳 v2（custom-policy-originman-reference-v2，CPUExecutionProvider 50 Hz，无需 BPU 量化）的 RDK X5 CPU 完整部署包（policy.onnx、ref.npz、act_onnx.py、joint_map.json、SHA256SUMS.txt），落入本机隔离临时目录。传完整 Run ID 或至少 8 位前缀；未指定 runId 时只列出当前账号已完成的跟跳候选请用户确认，不自动猜测最新 Run。',
+    '免手工网页下载，直接用当前插件登录态从平台拉取、解压并逐文件校验 OriginMan 参考跟跳 v2（custom-policy-originman-reference-v2，CPUExecutionProvider 50 Hz，无需 BPU 量化）的 RDK X5 CPU 完整部署包（policy.onnx、ref.npz、act_onnx.py、joint_map.json、SHA256SUMS.txt），落入本机隔离临时目录。传完整 Run ID 或至少 8 位前缀；省略 runId 时直接返回已完成且核验可导出的候选清单（含帧数、时长、来源、训练步数与 policy.onnx 摘要），拿到 stopWorkflow=true 后直接展示给用户确认即可，无需再调 rdk_runs_list / rdk_artifacts_list / rdk_lineage_get 复查。',
   inputSchema: {
     type: 'object',
     properties: {
@@ -1972,14 +1972,21 @@ export function experienceProxy(
           );
           if (payload.status === 'select-run') {
             const rows = payload.candidates
-              .map(
-                (item, index) =>
-                  `${index + 1}. ${item.label}（Run \`${item.id}\`${item.frames ? `，${item.frames} 帧` : ''}）`,
-              )
+              .map((item, index) => {
+                const details = [
+                  item.frames
+                    ? `${item.frames} 帧${item.durationSeconds ? ` / ${item.durationSeconds}s` : ''}`
+                    : null,
+                  item.referenceSource ? `来源 ${item.referenceSource}` : null,
+                  item.trainingSteps ? `${item.trainingSteps} 步` : null,
+                  item.policySha256 ? `ONNX ${String(item.policySha256).slice(0, 12)}` : null,
+                ].filter(Boolean);
+                return `${index + 1}. ${item.label}（Run \`${item.id}\`${details.length ? `，${details.join('，')}` : ''}）`;
+              })
               .join('\n');
-            payload.studentReply = `找到以下已完成的 OriginMan 跟跳记录，请确认要部署上板的是哪一条：\n${rows}`;
+            payload.studentReply = `找到以下已核验可导出 RDK X5 CPU 部署包的 OriginMan 跟跳记录（契约 custom-policy-originman-reference-v2，50 Hz CPUExecutionProvider），请确认要部署上板的是哪一条：\n${rows}`;
             payload.instructions =
-              '展示 studentReply 请用户确认具体 Run ID，确认前不要猜测或上传。';
+              '候选清单已由平台完成契约与 ONNX 核验，包含完整 Run ID、帧数、训练配置与 policy.onnx 摘要。请直接向用户展示 studentReply 并立即结束本轮，等待用户确认具体 Run ID；禁止继续调用 rdk_runs_list、rdk_artifacts_list、rdk_lineage_get 或其他查询工具，也不要自动猜测或上传。';
           } else if (payload.status === 'blocked') {
             payload.studentReply = payload.nextAction;
             payload.instructions = '直接把 studentReply 告知用户并结束本轮。';
@@ -1991,7 +1998,7 @@ export function experienceProxy(
             payload.instructions =
               `若当前宿主（如 RDK Studio）已连接 RDK X5 开发板并具备板端文件上传与命令执行能力，请继续将 bundleDir 上传到板端 ${payload.targetBoardDir}，依次执行：` +
               `(1) sha256sum -c SHA256SUMS.txt；` +
-              `(2) python3 act_onnx.py --bundle . --dry-synthetic；` +
+              `(2) python3 act_onnx.py --bundle . --dry-synthetic（若回报 onnxruntime_missing：板端联网时先执行 python3 -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple "onnxruntime<1.22"；若仅插 Type-C 离线，按 boardWorkflow.step2bOfflineOnnxruntimeFallback 在宿主代下 cp310 aarch64 wheel 删去 numpy 包后 scp 离线安装，再重跑）；` +
               `(3) python3 act_onnx.py --bundle . --selftest（纯只读自检无需 --confirm YES，自动检测 originman.service 串口占用、电池 ≥12.75V、IMU 直立倾角与 18 路舵机回读；若回报 originman_service_active，先提示并执行 sudo systemctl stop originman.service 后复跑 --selftest）。` +
               `完成自检后必须立即停下，向用户报告电池电压、IMU 倾角、舵机读取结果、50 Hz CPU 推理耗时和推荐全舞运行时长，并提醒讲师扶稳机器人、确认周围无遮挡；未收到用户下一轮明确回复确认前，严禁执行带 --confirm YES 的上电运动命令（收到确认后执行 --speed 0.5 --alpha 0.25 --confirm YES，默认按总帧数自动跑满整支舞，无需额外传 --seconds）。若当前宿主未连接开发板 SSH，请告知本地 bundleDir / zipPath 路径及上述步骤。`;
           }
