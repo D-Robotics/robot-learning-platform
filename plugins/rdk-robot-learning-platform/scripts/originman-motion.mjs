@@ -36,8 +36,32 @@ export const ORIGINMAN_MOTION_TOOLS = [
   {
     name: 'rdk_originman_motion_library',
     description:
-      '只读查询平台的 OriginMan 参考动作库和预置舞蹈（共享素材，免登录可用），返回可用 ID、时长、分类与限幅状态，也会列出暂不可训练的素材和原因。',
-    inputSchema: { type: 'object', additionalProperties: false, properties: {} },
+      '只读查询平台的 OriginMan 参考动作库和预置舞蹈（共享素材，免登录可用），返回可用 ID、时长、分类与限幅状态，也会列出暂不可训练的素材和原因。支持按 kind（all/presets/motions）、category 或 query 过滤以精简输出。',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        kind: {
+          type: 'string',
+          enum: ['all', 'presets', 'motions'],
+          description: '可选：all（默认）、presets（仅预置舞蹈）或 motions（仅原子动作）。',
+        },
+        category: {
+          type: 'string',
+          maxLength: 64,
+          description: '可选：按分类关键字筛选原子动作（例如「步伐与转身」「手势」）。',
+        },
+        query: {
+          type: 'string',
+          maxLength: 64,
+          description: '可选：按 ID 或中文名称关键字模糊筛选预置与原子动作。',
+        },
+        includeUnavailable: {
+          type: 'boolean',
+          description: '可选：是否包含暂不可训练素材，未过滤时默认 true，过滤查询时默认 false。',
+        },
+      },
+    },
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
   },
   {
@@ -63,6 +87,82 @@ export const ORIGINMAN_MOTION_TOOLS = [
 ];
 
 const id = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const libraryKeys = new Set(['kind', 'category', 'query', 'includeUnavailable']);
+
+export function filterOriginmanMotionCatalog(catalog, input = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw Error('动作库过滤参数必须为对象。');
+  }
+  const keys = Object.keys(input);
+  if (keys.some((key) => !libraryKeys.has(key))) {
+    throw Error('动作库查询仅支持可选参数 kind、category、query、includeUnavailable。');
+  }
+  if (!keys.length) return catalog;
+  const kind = input.kind ?? 'all';
+  if (!['all', 'presets', 'motions'].includes(kind)) {
+    throw Error('kind 仅支持 all、presets 或 motions。');
+  }
+  for (const field of ['category', 'query']) {
+    if (
+      input[field] !== undefined &&
+      (typeof input[field] !== 'string' || input[field].length > 64)
+    ) {
+      throw Error(`${field} 必须为不超过 64 字符的字符串。`);
+    }
+  }
+  if (input.includeUnavailable !== undefined && typeof input.includeUnavailable !== 'boolean') {
+    throw Error('includeUnavailable 必须为布尔值。');
+  }
+  const query = typeof input.query === 'string' ? input.query.trim().toLowerCase() : '';
+  const category = typeof input.category === 'string' ? input.category.trim().toLowerCase() : '';
+  const hasFilter = kind !== 'all' || Boolean(query) || Boolean(category);
+  const includeUnavailable = input.includeUnavailable ?? !hasFilter;
+  const matchesQuery = (item) =>
+    !query ||
+    [item?.id, item?.displayName, item?.category]
+      .filter((v) => typeof v === 'string')
+      .some((v) => v.toLowerCase().includes(query));
+  const rawPresets = Array.isArray(catalog?.presets) ? catalog.presets : [];
+  const rawMotions = Array.isArray(catalog?.motions) ? catalog.motions : [];
+  const rawUnavailable = Array.isArray(catalog?.unavailableMotions)
+    ? catalog.unavailableMotions
+    : [];
+  const presets = kind === 'motions' ? [] : rawPresets.filter(matchesQuery);
+  const motions =
+    kind === 'presets'
+      ? []
+      : rawMotions.filter(
+          (item) =>
+            matchesQuery(item) &&
+            (!category ||
+              String(item?.category ?? '')
+                .toLowerCase()
+                .includes(category)),
+        );
+  const unavailableMotions = includeUnavailable ? rawUnavailable.filter(matchesQuery) : [];
+  return {
+    ...catalog,
+    presets,
+    motions,
+    unavailableMotions,
+    filtered: true,
+    totalPresets: rawPresets.length,
+    totalMotions: rawMotions.length,
+    returnedPresets: presets.length,
+    returnedMotions: motions.length,
+  };
+}
+
+export function compactMotionPreview(preview) {
+  if (!preview || typeof preview !== 'object' || Array.isArray(preview)) return preview;
+  const { joints, frameIndices, ...rest } = preview;
+  return {
+    ...rest,
+    ...(Array.isArray(joints) ? { jointCount: joints.length } : {}),
+    ...(Array.isArray(frameIndices) || Array.isArray(joints) ? { waveformOmitted: true } : {}),
+  };
+}
+
 export function isReferenceDance(dance) {
   return !!dance && (Object.hasOwn(dance, 'presetId') || Object.hasOwn(dance, 'blocks'));
 }
@@ -159,6 +259,7 @@ export async function prepareReferenceDance(input, contextId, upstream, signal) 
     plan: { arguments: nextArguments, workspaceAccountId },
     response: {
       ...previewResult,
+      preview: compactMotionPreview(preview),
       contextId,
       trainingSubmitted: false,
       workerSelectionRequired,
