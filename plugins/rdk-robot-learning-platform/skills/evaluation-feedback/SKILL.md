@@ -5,7 +5,7 @@ description: 汇总和比较 RDK 学习平台的训练与真机评测、遥测�
 
 # 评测与反馈闭环
 
-交付评测结果、证据来源和可执行的下一步。读 [训练/评测/部署契约](../../references/workflow-contracts.md)，参数查 [工具目录](../../references/tool-catalog.md)。
+交付评测结果、证据来源和可执行的下一步。回复第一句先给明确判定（达标并改善 / 快检仅验链路已保底基线 / 未达标并点名具体超限指标如倾角 ≥ 32°、偏航超 ±5°、未完帧或跌倒），严禁隐藏未达标或把仅误差下降但失稳的结果写成成功；同时用自然中文给出 2–3 条具体可执行的下一步建议（不堆砌原始 JSON 字段名或长哈希），并按 `studioNavigation` 打开对应结果页。注意：OriginMan 舞蹈/参考跟跳的仿真评测已内嵌在 Run 指标内，顶层评测列表为空并非“评测欠账”，且不要提及已下线的物理评测接口。读 [训练/评测/部署契约](../../references/workflow-contracts.md)，参数查 [工具目录](../../references/tool-catalog.md)。
 
 针对新用户的学习/Sim2Real/部署调优测试见 [用户工作流](../../references/user-journeys.md)。按明确任务、数据摘要和协议比较 baseline/调优 Run；只改单变量并保留两次配置、seed/split、episodes/envelope。缺证据时说明未完成的阶段，不能用目录加载或模拟样本替代真实学习/板端验证。
 

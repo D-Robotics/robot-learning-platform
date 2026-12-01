@@ -11,7 +11,7 @@ description: 用户说“带我开始 Workshop”“继续”“看看效果”�
 
 舞蹈独立评测、回放和策略下载从本轮 Run 详情进入。独立评测的来源由舞蹈结果页核对，`rdk_experiment_remember` 的评测关联仅用于具备该实验协议回执的任务。
 
-舞蹈训练提交后沿回执的 `nextTool` 和 `nextArguments` 自动完成仿真验收。用户对已知舞蹈 Run 要求一键验收时，直接调用 `rdk_originman_dance_acceptance`，达标、未达标或待核对分别按回执说明。有 `studioNavigation` 时直接在 Studio 右侧打开本轮。
+舞蹈训练提交后**先立即按 `studioNavigation` 在 Studio 右侧打开本轮训练可视化页**，再沿回执的 `nextTool` 和 `nextArguments` 等待或完成仿真验收。用户对已知舞蹈 Run 要求一键验收时，直接调用 `rdk_originman_dance_acceptance`，第一句先给清晰结论（达标并改善 / 快检仅验链路已保底基线 / 未达标及具体失败原因 / 待核对），再给具体下一步建议。绝不绕过学习平台用 SSH 跑远端离线脚本或跳过界面跳转。
 
 
 开始 Workshop 使用 `rdk_workshop({intent:"new"})` 打开舞蹈准备页。历史实验用原 `contextId` 查看结果。
@@ -19,7 +19,7 @@ description: 用户说“带我开始 Workshop”“继续”“看看效果”�
 
 本课程的教学边界见[舞蹈 Workshop 课程范围](../../references/workshop-course.md)。
 
-用户问 OriginMan 舞蹈训练或要自定义舞段时，按[舞蹈插件状态与证据](../../references/originman-dance-status.md)区分已接入代码与已验收运行环境；幅度、限幅和证据边界见[舞蹈幅度与有效限幅](../../references/originman-dance-envelope.md)，准确参数结构见[训练技能的舞蹈分支](../training-runs/SKILL.md)。只设计舞蹈时调用`rdk_originman_dance_draft`；明确要训练并确认配方后，用引导返回的 `nextArguments` 调用 `rdk_originman_dance_train`。提交使用[独立的OriginMan 78→18舞蹈模型契约](../../references/originman-dance-manifest.json)，不可替换成受扰恢复的14→2模型。资源或Worker未通过检查时停止，不切到恢复任务。提交后立即打开本轮Run的只读详情页，训练期间等待和每次状态查询继续指向同一Run；终态再读取qualityGate、制品与回放。舞蹈“继续/看看效果”直接读取已知舞蹈Run，不重新提交。详情页逐项展示本次配置、曲线与质量门；只有平台返回同源本次Run视频链接且策略、轨迹摘要匹配时才播放。训练completed不代表风格质量通过；当前流程不允许真机部署。
+用户问 OriginMan 舞蹈训练或要自定义舞段时，按[舞蹈插件状态与证据](../../references/originman-dance-status.md)区分已接入代码与已验收运行环境；幅度、限幅和证据边界见[舞蹈幅度与有效限幅](../../references/originman-dance-envelope.md)，准确参数结构见[训练技能的舞蹈分支](../training-runs/SKILL.md)。只设计舞蹈时调用`rdk_originman_dance_draft`；明确要训练并确认配方后，用引导返回的 `nextArguments` 调用 `rdk_originman_dance_train`。提交使用[独立的OriginMan 78→18舞蹈模型契约](../../references/originman-dance-manifest.json)，不可替换成受扰恢复的14→2模型。资源或Worker未通过检查时停止，不切到恢复任务。提交后立即打开本轮Run的只读详情页，训练期间等待和每次状态查询继续指向同一Run；终态再读取qualityGate、制品与回放。舞蹈“继续/看看效果”直接读取已知舞蹈Run，不重新提交。详情页逐项展示本次配置、曲线与质量门；只有平台返回同源本次Run视频链接且策略、轨迹摘要匹配时才播放。训练 completed 不代表风格或跟踪质量达标；节拍舞（`dance-v2`）仅支持仿真与 X5 零致动推理验收，参考跟跳（`reference-v2`）仿真达标后支持通过 `rdk_originman_cpu_bundle_export` 导出 RDK X5 CPU 部署包并在板端自检与人工扶机确认后运行。
 
 以下按钮工作台规则仅用于明确选择的受扰恢复课程：只展示返回的studentReply，有 links.workshop 才打开工作台。未授权或未选算力时等待用户明确连接或选择。预算、参考观察、训练、等待、评测、回放和保存都在页面，不再先问预算、不调用旧experience_guide或替学员提交训练。Qoder普通开始入口：只调用rdk_workshop后立即展示studentReply里的可点击链接，不调用浏览器工具；学员点击链接进入课程。只有明确要求“替我打开页面”才按qoderNavigation导航：navigate_page({url})→list_pages({})→按完整URL匹配真实编号→select_page({pageId:真实编号,bringToFront:true})。navigate_page成功文字不含编号，不能直接无pageId调用select_page。不要调用外部Browser Connector，也不用截图工具反复证明面板打开。Studio 开始、继续或查看结果时，先调用返回的 `studioNavigation`，直接打开右侧工作台。用户只要链接时按其要求执行。导航不可用时给一个可点击入口。
 

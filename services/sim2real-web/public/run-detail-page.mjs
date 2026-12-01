@@ -251,11 +251,146 @@ function renderDance(document, run) {
   text(document, 'run-kind', 'OriginMan · PPO 舞蹈仿真');
 }
 
+const REFERENCE_MAX_TILT_DEG = 32;
+const REFERENCE_MAX_FINAL_YAW_DEG = 5;
+const REFERENCE_QUICK_CHECK_MAX_STEPS = 32_768;
+
+function referenceFailureReasons(evidence) {
+  if (!evidence) return [];
+  const reasons = [];
+  if (
+    Number.isSafeInteger(evidence.framesEvaluated) &&
+    Number.isSafeInteger(evidence.framesExpected) &&
+    evidence.framesEvaluated < evidence.framesExpected
+  ) {
+    reasons.push(
+      `仅完成 ${evidence.framesEvaluated}/${evidence.framesExpected} 帧` +
+        (Number.isSafeInteger(evidence.firstFailedFrame)
+          ? `（第 ${evidence.firstFailedFrame} 帧失稳）`
+          : ''),
+    );
+  }
+  const tiltLimit = Number.isFinite(evidence.failure?.tilt?.limitDeg)
+    ? evidence.failure.tilt.limitDeg
+    : REFERENCE_MAX_TILT_DEG;
+  if (Number.isFinite(evidence.maxTiltDeg) && evidence.maxTiltDeg >= tiltLimit) {
+    reasons.push(`峰值倾角 ${evidence.maxTiltDeg.toFixed(1)}° ≥ ${tiltLimit}°`);
+  }
+  if (Number.isFinite(evidence.finalYawDeg) && Math.abs(evidence.finalYawDeg) >= REFERENCE_MAX_FINAL_YAW_DEG) {
+    reasons.push(`末尾偏航 ${evidence.finalYawDeg.toFixed(1)}° 超出 ±${REFERENCE_MAX_FINAL_YAW_DEG}°`);
+  }
+  if (Array.isArray(evidence.failure?.nonFootContacts) && evidence.failure.nonFootContacts.length) {
+    reasons.push(`非足部触地（${evidence.failure.nonFootContacts.slice(0, 3).join('、')}）`);
+  }
+  if (evidence.failure?.height && Number.isFinite(evidence.failure.height.actualM)) {
+    reasons.push(
+      `机身高度过低（${evidence.failure.height.actualM.toFixed(3)} m < ${evidence.failure.height.limitM.toFixed(3)} m）`,
+    );
+  }
+  return reasons;
+}
+
+function referenceVerdict(run, reference) {
+  if (!reference || typeof reference.qualityGatePassed !== 'boolean') return null;
+  const policy = referencePolicyLabel(reference);
+  const steps =
+    run?.metrics?.trainingSteps ??
+    run?.training?.originmanReferenceSummary?.trainingSteps ??
+    run?.training?.originmanReference?.trainingSteps;
+  const isQuickCheck = Number.isFinite(steps) && steps > 0 && steps <= REFERENCE_QUICK_CHECK_MAX_STEPS;
+  if (reference.qualityGatePassed === false) {
+    const reasons = referenceFailureReasons(reference);
+    const reasonText = reasons.length ? reasons.join('，') : '完整度或稳定性未通过门禁';
+    return {
+      kind: 'failed',
+      reasons,
+      summaryLead: `结论：仿真未达标（不能算训练成功，原因：${reasonText}）。`,
+      nextStep: (hasReplay, canDownload) =>
+        `结论：仿真未达标（${reasonText}）。建议：不要部署该策略；先查看本轮日志` +
+        (hasReplay ? '与上方回放' : '') +
+        '定位失稳帧，改选通过物理筛查的预置舞或调整动作/步数后重训。' +
+        (canDownload ? '（交付 ONNX 仅作排障留档。）' : ''),
+    };
+  }
+  const isBaseline = reference.policySelection === 'reference-baseline';
+  const isPpo = reference.policySelection === 'ppo';
+  const baseline = reference.zeroResidualRmseRad;
+  const ppo = reference.ppoTrackingRmseRad ?? (isPpo ? reference.trackingRmseRad : undefined);
+  const ppoFrames = reference.ppoFramesEvaluated ?? (isPpo ? reference.framesEvaluated : undefined);
+  const comparable =
+    Number.isSafeInteger(reference.framesExpected) &&
+    reference.framesExpected > 0 &&
+    reference.zeroResidualFramesEvaluated === reference.framesExpected &&
+    ppoFrames === reference.framesExpected &&
+    Number.isFinite(baseline) &&
+    baseline > 0 &&
+    Number.isFinite(ppo) &&
+    ppo >= 0 &&
+    reference.ppoStabilityPassed !== false;
+  const improvementPct = comparable ? (1 - ppo / baseline) * 100 : null;
+  if (isBaseline) {
+    if (isQuickCheck) {
+      return {
+        kind: 'quick-check',
+        reasons: [],
+        summaryLead: `结论：链路快检通过（${steps.toLocaleString('zh-CN')} 步仅验证流程、不判定训练效果；已保底交付${policy || '参考基线'}）。`,
+        nextStep: (hasReplay, canDownload) =>
+          `结论：链路快检通过（已保底交付${policy || '参考基线'}，低步数尚未出正式训练效果）。` +
+          '建议：回到 Workshop 将预算提升到正式训练（如 50 万–200 万步）以获取 PPO 跟踪增益。' +
+          (hasReplay ? '当前可播放本次回放确认动作。' : '') +
+          (canDownload ? '可下载基线 ONNX。' : ''),
+      };
+    }
+    const whyBaseline =
+      reference.ppoStabilityPassed === false
+        ? '本轮 PPO 候选未通过仿真稳定性检查'
+        : improvementPct !== null && improvementPct <= 0
+          ? `本轮 PPO 候选跟踪误差比基线高 ${Math.abs(improvementPct).toFixed(2)}%`
+          : '本轮 PPO 候选尚未超过基线';
+    return {
+      kind: 'baseline-fallback',
+      reasons: [],
+      summaryLead: `结论：仿真通过（已保底交付${policy || '参考基线'}，${whyBaseline}）。`,
+      nextStep: (hasReplay, canDownload) =>
+        `结论：仿真通过（交付保底${policy || '参考基线'}，${whyBaseline}）。` +
+        '建议：查看下方评测明细与分段误差，可增大训练步数或换预置舞对照重训。' +
+        (hasReplay ? '可播放本轮回放。' : '') +
+        (canDownload ? '可下载交付 ONNX。' : ''),
+    };
+  }
+  if (improvementPct !== null && improvementPct > 0.05) {
+    return {
+      kind: 'passed-improved',
+      reasons: [],
+      summaryLead: `结论：仿真达标，PPO 训练有效（跟踪 RMSE 较基线下降 ${improvementPct.toFixed(2)}%）。`,
+      nextStep: (hasReplay, canDownload) =>
+        `结论：仿真达标，PPO 跟踪误差较基线下降 ${improvementPct.toFixed(2)}%。建议：` +
+        (hasReplay ? '先播放上方仿真回放确认动作连贯度，' : '') +
+        (canDownload
+          ? '可下载交付 ONNX 或 X5 CPU 部署包做零致动自检。'
+          : '可查看下方同源评测与训练曲线。'),
+    };
+  }
+  return {
+    kind: 'passed',
+    reasons: [],
+    summaryLead: '结论：仿真完整度与稳定性达标。',
+    nextStep: (hasReplay, canDownload) =>
+      '结论：仿真达标。建议：' +
+      (hasReplay ? '先播放上方仿真回放核对动作，' : '') +
+      (canDownload ? '可下载交付 ONNX 或查看同源评测。' : '可查看下方同源评测与曲线。'),
+  };
+}
+
 function referenceQualityRows(evidence, composition) {
   if (!evidence) return [];
   const frameCount = (count) => Number.isSafeInteger(count) && Number.isSafeInteger(evidence.framesExpected)
     ? `${count}/${evidence.framesExpected} 帧` : '';
   const rows = [['轨迹完成度', frameCount(evidence.framesEvaluated)]].filter(([, value]) => value);
+  if (Number.isSafeInteger(evidence.firstFailedFrame))
+    rows.push(['首个异常帧', `第 ${evidence.firstFailedFrame} 帧`]);
+  const failureReasons = evidence.qualityGatePassed === false ? referenceFailureReasons(evidence) : [];
+  if (failureReasons.length) rows.push(['未通过原因', failureReasons.join('；')]);
   const measurements = [
     ['平均关节跟踪误差', evidence.trackingMaeRad, 4, ' rad'],
     ['峰值倾角（通过标准 < 32°）', evidence.maxTiltDeg, 2, '°'],
@@ -374,11 +509,13 @@ function renderQuality(document, run) {
   const gateLabel = tracking ? (policy ? '交付策略' : '跟跳评测') : '风格门';
   text(document, 'quality-status', referenceMismatch ? '评测来源不一致' :
     passed === true ? gateLabel + '通过' : passed === false ? gateLabel + '未通过' : '待核验');
+  const trackingVerdict = tracking && reference ? referenceVerdict(run, reference) : null;
   text(document, 'quality-summary', tracking
     ? referenceMismatch
       ? 'Worker 回执与本轮训练的参考轨迹或初始站姿不一致。请核对本轮日志与训练配置。'
       : reference
-      ? (policy ? `本轮交付的 ONNX 使用${policy}。` : '本轮记录未注明交付策略的选择来源。') +
+      ? (trackingVerdict ? trackingVerdict.summaryLead : '') +
+        (policy ? `本轮交付的 ONNX 使用${policy}。` : '本轮记录未注明交付策略的选择来源。') +
         '下列评测使用交付策略和本次参考轨迹，表格另列 Worker 提供的候选指标。'
       : run.status === 'failed'
         ? '训练或训练前物理筛查失败，请查看本轮日志。'
@@ -720,6 +857,11 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
   }
   const replayUrl = (isDance || tracking) ? danceVideoUrl(location, run, runId) : null;
   const replayVerified = (isDance || tracking) && verifiedDanceVideo(run);
+  const hasVerifiedReplay = Boolean(replayVerified && replayUrl);
+  const trackingVerdict =
+    run.status === 'completed' && tracking && !referenceEvidenceMismatch(run)
+      ? referenceVerdict(run, reference)
+      : null;
   text(document, 'run-next-action', evidenceMessage || (run.status === 'queued'
     ? '本次训练正在排队；页面会继续查询同一 Run。'
     : run.status === 'running'
@@ -727,9 +869,11 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
       : run.status === 'completed' && tracking
         ? referenceEvidenceMismatch(run)
           ? '本次跟跳训练已结束。请先核对评测来源。'
-          : ['本次跟跳训练已结束。', reference ? '查看同源评测。' : '评测暂不可用。',
-              replayVerified && replayUrl ? '可播放本轮回放。' : '本轮回放暂不可用。',
-              canDownload ? '可下载交付 ONNX。' : 'ONNX 暂不可下载。'].join('')
+          : trackingVerdict
+            ? trackingVerdict.nextStep(hasVerifiedReplay, canDownload)
+            : ['本次跟跳训练已结束。', reference ? '查看同源评测。' : '评测暂不可用。',
+                hasVerifiedReplay ? '可播放本轮回放。' : '本轮回放暂不可用。',
+                canDownload ? '可下载交付 ONNX。' : 'ONNX 暂不可下载。'].join('')
       : run.status === 'completed' && isDance && replayVerified && replayUrl
         ? '本次舞蹈训练已结束；风格门结果已显示，可以播放已核验的本次仿真回放。'
         : run.status === 'completed' && isDance
@@ -738,7 +882,13 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
             ? '本次训练已结束；请查看本次运行结果。'
             : run.status === 'cancelling'
               ? '正在等待 Worker 确认停止。'
-              : '已打开本次 Run 的只读详情。'));
+              : run.status === 'failed'
+                ? '结论：本次训练失败。建议：展开下方引擎日志核对具体报错与算力状态，修正后再开新一轮。'
+                : run.status === 'blocked'
+                  ? '结论：本次运行被平台门禁阻断。建议：查看运行摘要与算力/轨迹筛查原因，修复后重新提交。'
+                  : run.status === 'cancelled' || run.status === 'canceled'
+                    ? '结论：本次运行已取消。建议：如需继续可返回 Workshop 重新配置并提交。'
+                    : '已打开本次 Run 的只读详情。'));
   const config = run.training ?? {};
   const table = document.getElementById('run-config-table');
   const body = document.getElementById('run-config-body');

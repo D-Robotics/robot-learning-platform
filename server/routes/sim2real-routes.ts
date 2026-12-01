@@ -27,6 +27,7 @@ import referenceManifest from '../../plugins/rdk-robot-learning-platform/referen
 import {
   ORIGINMAN_REFERENCE_ENGINE,
   ORIGINMAN_REFERENCE_TASK,
+  originmanReferenceCalibration,
 } from '../../shared/originman-reference-training.js';
 import { registerSim2RealDanceEvaluationRoutes } from './sim2real-dance-evaluation-routes.js';
 import { setupDanceGoals } from '../sim2real/dance-goals.mjs';
@@ -2693,17 +2694,79 @@ export function createSim2RealRouter(
     }
   };
 
+  const resolveWorkerRunSummary = (
+    run: Sim2RealRunRecord,
+    latest: Sim2RealRobogoRunResult,
+  ): string | undefined => {
+    const ref = latest.metrics?.originmanReference;
+    if (latest.status === 'completed' && run.taskId === ORIGINMAN_REFERENCE_TASK && ref) {
+      const limits = originmanReferenceCalibration.evaluation;
+      const steps =
+        latest.metrics?.trainingSteps ?? run.training?.originmanReferenceSummary?.trainingSteps;
+      const quickCheck = typeof steps === 'number' && steps <= 32_768;
+      if (!ref.qualityGatePassed) {
+        const reasons: string[] = [];
+        if (ref.framesEvaluated < ref.framesExpected) {
+          reasons.push(
+            `仅完成 ${ref.framesEvaluated}/${ref.framesExpected} 帧` +
+              (ref.firstFailedFrame ? `（第 ${ref.firstFailedFrame} 帧失稳）` : ''),
+          );
+        }
+        if (ref.maxTiltDeg >= limits.maxTiltDeg) {
+          reasons.push(`峰值倾角 ${ref.maxTiltDeg.toFixed(1)}° ≥ ${limits.maxTiltDeg}°`);
+        }
+        if (Math.abs(ref.finalYawDeg) >= limits.maxAbsFinalYawDeg) {
+          reasons.push(`末尾偏航 ${ref.finalYawDeg.toFixed(1)}° 超 ±${limits.maxAbsFinalYawDeg}°`);
+        }
+        if (ref.failure?.nonFootContacts?.length) {
+          reasons.push(`非足触地（${ref.failure.nonFootContacts.slice(0, 3).join('、')}）`);
+        }
+        if (ref.failure?.height) {
+          reasons.push('机身高度低于站立下限');
+        }
+        return `仿真未达标：${reasons.length ? reasons.join('，') : '完整度或稳定性未通过门禁'}。`;
+      }
+      const ppoRmse =
+        ref.ppoTrackingRmseRad ?? (ref.policySelection === 'ppo' ? ref.trackingRmseRad : undefined);
+      const baseRmse = ref.zeroResidualRmseRad;
+      const sameFrames =
+        ref.zeroResidualFramesEvaluated === ref.framesExpected &&
+        (ref.ppoFramesEvaluated ?? ref.framesEvaluated) === ref.framesExpected;
+      const improvementPct =
+        sameFrames &&
+        ref.ppoStabilityPassed !== false &&
+        typeof baseRmse === 'number' &&
+        baseRmse > 0 &&
+        typeof ppoRmse === 'number'
+          ? (1 - ppoRmse / baseRmse) * 100
+          : null;
+      if (ref.policySelection === 'reference-baseline') {
+        return quickCheck
+          ? `链路快检通过（${ref.framesEvaluated}/${ref.framesExpected} 帧，已保底交付参考基线；低步数仅验链路，建议提升预算做正式训练）。`
+          : ref.ppoStabilityPassed === false
+            ? `仿真通过（已保底交付参考基线，${ref.framesEvaluated}/${ref.framesExpected} 帧；本轮 PPO 候选未通过稳定性检查）。`
+            : `仿真通过（已保底交付参考基线，${ref.framesEvaluated}/${ref.framesExpected} 帧；本轮 PPO 候选未优于基线）。`;
+      }
+      if (improvementPct !== null && improvementPct > 0.05) {
+        return `仿真达标，PPO 训练有效（${ref.framesEvaluated}/${ref.framesExpected} 帧，峰值倾角 ${ref.maxTiltDeg.toFixed(1)}°，跟踪 RMSE 较基线下降 ${improvementPct.toFixed(1)}%）。`;
+      }
+      return `仿真达标（${ref.framesEvaluated}/${ref.framesExpected} 帧，峰值倾角 ${ref.maxTiltDeg.toFixed(1)}°）。`;
+    }
+    return latest.message || undefined;
+  };
+
   const recordWorkerStatus = async (
     run: Sim2RealRunRecord,
     latest: Sim2RealRobogoRunResult,
     owner: string | undefined,
     accountId: string,
   ) => {
+    const resolvedSummary = resolveWorkerRunSummary(run, latest);
     const current = await updateSim2RealRun(
       run.id,
       {
         status: latest.status,
-        ...(latest.message ? { summary: latest.message } : {}),
+        ...(resolvedSummary ? { summary: resolvedSummary } : {}),
         ...(latest.failureDetail ? { failureDetail: latest.failureDetail } : {}),
         ...(run.mock === true || latest.mock === true
           ? { mock: true }
@@ -5349,10 +5412,11 @@ export function createSim2RealRouter(
           );
           return;
         }
+        const resolvedSummary = resolveWorkerRunSummary(run, latest);
         const update = {
           externalRunId,
           status: latest.status,
-          ...(latest.message ? { summary: latest.message } : {}),
+          ...(resolvedSummary ? { summary: resolvedSummary } : {}),
           ...(latest.failureDetail ? { failureDetail: latest.failureDetail } : {}),
           ...(run.mock === true || latest.mock === true
             ? { mock: true }

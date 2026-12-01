@@ -28,14 +28,10 @@ export const WORKSPACE_EVIDENCE_TOOL = {
 };
 
 export const WORKSPACE_EVIDENCE_INSTRUCTIONS =
-  '账号资产全貌、运行数、最近训练效果、Worker 可用性、设备状态或历史部署失败，先用 rdk_workspace_inspect，按用户范围选 scope。' +
-  '设备列表用 scope=devices；仅用户询问指定设备的 BoardAgent 状态时传 deviceId。数据集用 scope=datasets 或 rdk_datasets_list，并展示 studentReply 中的托管状态和下载链接。Run 结果展示部署资格、回放和策略下载，按同一 Run 的回执报告。' +
-  '按用户指定范围读完证据再回答；全貌给统计时间、范围、最近 Run 的指标/评测/制品和最近失败部署的步骤。' +
-  'runCountScope=owner-ledger 时说明 Run 数和进行中数量覆盖当前账号的全部台账，按 runStatuses 给状态分布。runCountScope=recent-window 时把 Run 数和进行中数量标为近期列表统计。保留关键记录完整 ID 与时间。' +
-  '列表有上限时给返回数和查询范围；counts 缺字段、部分查询失败、空列表分别说明。旧平台缺少制品或评测总数时直接说明总数未知，同时给已关联的记录。' +
-  '区分训练完成、评测通过、制品发布、部署通过。成功率为 0 仅说明本项指标为 0；效果结论依据质量门与适用的评测。缺少指标时说明未知。区分设备连接状态、已识别板型和 BoardAgent 探测。' +
-  'Worker 只据记录的 status、lastCheckedAt、message、engines 描述；并发上限不表示空闲槽位，回环地址不能判定隧道或进程状态。' +
-  '无探测结果时保留失败步骤、平台回执和根因待确认，查询历史时无需重试预检或刷新 Worker 状态。';
+  '账号资产全貌、运行数、最近训练效果、算力可用性、设备状态或部署诊断，先用 rdk_workspace_inspect，按范围选 scope（全貌 all / 算力 compute / 训练 training / 设备 devices / 部署 deployments / 数据集 datasets）。' +
+  '向用户汇报时必须翻译为简洁自然中文（先给明确结论与状态，再列 2–3 个编号下一步），禁止照搬 runCountScope、evaluationId=null、taskEvaluation=null、deployable=false、agentConfigured 等底层 JSON 字段名或冗长 SHA 摘要（用户追问明细或需指定记录时再按需给出 ID）。' +
+  'OriginMan 舞蹈/参考跟跳的仿真评测已内嵌在 run.metrics（originmanReference/originmanDance）中，顶层 evaluations 为空属正常现象，绝不能误判成“评审欠账/未评测”；参考跟跳仿真达标后走 rdk_originman_cpu_bundle_export（X5 CPU 部署包），不要求先在平台登记设备或走 BoardAgent/制品晋级。' +
+  '同时守住事实边界：区分训练完成、仿真达标与真机可运行；列表有上限、缺字段或分项失败时用白话如实说明未知；Worker 并发上限不等于空闲槽位。';
 
 function pick(record, fields) {
   return Object.fromEntries(
@@ -192,6 +188,7 @@ async function readSection(fn, signal) {
 
 function runEvidence(run) {
   const dance = run.metrics?.originmanDance;
+  const reference = run.metrics?.originmanReference;
   return {
     ...pick(
       run,
@@ -207,6 +204,12 @@ function runEvidence(run) {
         'engine physicsBackend sourceCommit reward successRate fallRate evaluationEpisodes meanReturn iterations trainingSteps trainingDevice trainingDeviceName cuda syntheticData trainChunkMse validationChunkMse controlLatencyMs measurementStage',
       ),
       ...(dance && { originmanDance: pick(dance, 'qualityGatePassed') }),
+      ...(reference && {
+        originmanReference: pick(
+          reference,
+          'qualityGatePassed completed framesEvaluated framesExpected maxTiltDeg finalYawDeg trackingRmseRad zeroResidualRmseRad zeroResidualFramesEvaluated ppoTrackingRmseRad ppoFramesEvaluated ppoStabilityPassed policySelection failure',
+        ),
+      }),
     },
     artifact: pick(run.artifact, 'format sha256 sizeBytes deployable'),
     failureDetail: pick(run.failureDetail, 'errorCode exitCode'),
@@ -361,12 +364,38 @@ export async function inspectWorkspace(args, read, { signal, baseUrl } = {}) {
             signal,
           ),
         ]);
+        const runRecord = detail.run ?? (summaryRun ? runEvidence(summaryRun) : null);
+        const embeddedOriginmanEval = Boolean(
+          runRecord &&
+          (typeof runRecord.metrics?.originmanReference?.qualityGatePassed === 'boolean' ||
+            typeof runRecord.metrics?.originmanDance?.qualityGatePassed === 'boolean'),
+        );
+        const referenceCpuBundleEligible = Boolean(
+          runRecord &&
+          runRecord.taskId === 'originman-reference-track' &&
+          runRecord.contractId === 'custom-policy-originman-reference-v2' &&
+          runRecord.status === 'completed' &&
+          runRecord.mock === false &&
+          runRecord.artifact?.format === 'onnx' &&
+          /^[a-f0-9]{64}$/.test(runRecord.artifact?.sha256 ?? '') &&
+          runRecord.metrics?.originmanReference?.qualityGatePassed === true,
+        );
         return {
-          run: detail.run ?? (summaryRun ? runEvidence(summaryRun) : null),
+          run: runRecord,
           detailStatus: detail.status,
           ...(detail.error && { detailError: detail.error }),
           evaluations,
           artifacts,
+          ...(embeddedOriginmanEval && {
+            evaluationMode: 'embedded-in-run',
+            evaluationNote:
+              'OriginMan 舞蹈/参考跟跳的仿真评测已随训练结果内嵌在 run.metrics 中；顶层 evaluations 列表为空是正常现象，并非“未评测/评审欠账”。',
+          }),
+          ...(referenceCpuBundleEligible && {
+            deploymentChannel: 'x5-cpu-bundle',
+            deploymentNote:
+              '本轮参考跟跳仿真已达标，支持通过 rdk_originman_cpu_bundle_export 导出 RDK X5 CPU 离线部署包并经板端只读自检与人工扶机确认后运行（无需先在平台登记设备、制品晋级或走 BoardAgent）。',
+          }),
         };
       },
     }),

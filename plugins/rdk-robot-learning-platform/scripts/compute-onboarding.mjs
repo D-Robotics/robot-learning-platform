@@ -51,7 +51,7 @@ export function readWorkerConnection(filename) {
   }
 }
 
-export async function registerExistingWorker(connectionFile, { authentication, request }) {
+export async function registerExistingWorker(connectionFile, { authentication, request, baseUrl }) {
   const state = await authentication.status();
   if (!state.authenticated || !state.accountId) throw Error('请先连接学习平台账号。');
   const accountId = state.accountId;
@@ -80,15 +80,23 @@ export async function registerExistingWorker(connectionFile, { authentication, r
   await assertAccount();
   if (checked.computeResource?.id !== resource.id) throw Error('平台未确认这台开发机的连接结果。');
   const worker = checked.computeResource;
+  const resources = baseUrl ? new URL(baseUrl.replace(/\/+$/, '') + '/#resources').href : null;
   return {
     computeResourceId: resource.id,
     connected: checked.connected === true,
     engines: Array.isArray(worker.engines) ? worker.engines : [],
+    ...(resources && {
+      links: { resources },
+      studioNavigation: { tool: 'studio_open_url', arguments: { url: resources } },
+    }),
     studentReply:
-      checked.connected === true
+      (checked.connected === true
         ? `${input.name}已登记，连接测试通过。`
-        : `${input.name}已登记，连接测试未通过。请检查 Worker 和平台之间的网络后测试原资源。`,
-    delivery: '展示 studentReply 和资源标识。凭据只从私有配置读取。',
+        : `${input.name}已登记，连接测试未通过。请检查 Worker 和平台之间的网络后测试原资源。`) +
+      (resources ? `\n[打开执行资源](${resources})` : ''),
+    delivery: resources
+      ? '按 studioNavigation 打开执行资源页，展示 studentReply 和资源标识。凭据只从私有配置读取。'
+      : '展示 studentReply 和资源标识。凭据只从私有配置读取。',
   };
 }
 

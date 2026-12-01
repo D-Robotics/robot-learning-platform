@@ -2,6 +2,66 @@ import { mountMotionPlayback } from './originman-motion-playback.mjs?v=2';
 
 const FPS = 50;
 
+const PRESET_TIERS = [
+  {
+    id: 'quick',
+    label: '入门快检（4–12 秒）',
+    matches: (seconds) => Number.isFinite(seconds) && seconds < 14,
+    sortBySeconds: true,
+  },
+  {
+    id: 'standard',
+    label: '标准编排套路（14–35 秒 · 推荐主力）',
+    matches: (seconds) => !Number.isFinite(seconds) || (seconds >= 14 && seconds < 45),
+    sortBySeconds: true,
+  },
+  {
+    id: 'long',
+    label: '完整长曲目（45 秒以上 · 进阶）',
+    matches: (seconds) => Number.isFinite(seconds) && seconds >= 45,
+    sortBySeconds: false,
+  },
+];
+
+export function formatPresetOptionLabel({ displayName, seconds, bpm: tempo, referenceMode }) {
+  const name = String(displayName ?? '').trim();
+  const sec = Number(seconds);
+  const duration = Number.isFinite(sec) ? sec.toFixed(1) + ' 秒' : '';
+  if (referenceMode === 'timing-preserved') {
+    const adaptedTag = /仿真适配/.test(name) ? '' : ' · 仿真适配';
+    return [name + adaptedTag, duration].filter(Boolean).join(' · ');
+  }
+  if (referenceMode === 'source-exact') {
+    return [name, duration].filter(Boolean).join(' · ');
+  }
+  const approx = Number.isFinite(sec) ? '约 ' + sec.toFixed(1) + ' 秒' : '';
+  const bpmTag = Number.isFinite(Number(tempo)) ? tempo + ' BPM' : '';
+  return [name, approx, bpmTag].filter(Boolean).join(' · ');
+}
+
+export function groupOriginmanPresets(presets = []) {
+  if (!Array.isArray(presets) || !presets.length) return [];
+  const indexed = presets.map((item, order) => ({ item, order }));
+  const groups = [];
+  for (const tier of PRESET_TIERS) {
+    const matched = indexed.filter(({ item }) => tier.matches(Number(item?.seconds)));
+    if (!matched.length) continue;
+    if (tier.sortBySeconds) {
+      matched.sort((a, b) => {
+        const sa = Number.isFinite(Number(a.item?.seconds)) ? Number(a.item.seconds) : Infinity;
+        const sb = Number.isFinite(Number(b.item?.seconds)) ? Number(b.item.seconds) : Infinity;
+        return sa !== sb ? sa - sb : a.order - b.order;
+      });
+    }
+    groups.push({
+      id: tier.id,
+      label: tier.label,
+      presets: matched.map(({ item }) => item),
+    });
+  }
+  return groups;
+}
+
 export function mountOriginmanMotion({ api, changed, initialMode, initialSelection, document = globalThis.document }) {
   const byId = (name) => document.getElementById('reference-' + name);
   const { Option } = document.defaultView;
@@ -250,12 +310,25 @@ export function mountOriginmanMotion({ api, changed, initialMode, initialSelecti
       catalogSource.textContent = catalog.catalogSource === 'built-in-example'
         ? '当前提供教学示例。已有动作文件可在「导入自己的轨迹」中使用。'
         : catalog.presets.length + ' 支预置 · ' + catalog.motions.length + ' 个动作';
-      preset.replaceChildren(...catalog.presets.map(({ id, displayName, seconds, bpm: tempo, referenceMode }) =>
-        new Option(referenceMode === 'source-exact'
-          ? displayName + ' · 原版 ' + seconds.toFixed(2) + ' 秒'
-          : referenceMode === 'timing-preserved'
-            ? displayName + ' · 原节奏 ' + seconds.toFixed(2) + ' 秒'
-            : displayName + ' · 约 ' + seconds.toFixed(1) + ' 秒 · ' + tempo + ' BPM', id)));
+      const presetGroups = groupOriginmanPresets(catalog.presets);
+      if (presetGroups.length > 1) {
+        preset.replaceChildren(
+          ...presetGroups.map((group) => {
+            const optgroup = document.createElement('optgroup');
+            optgroup.label = group.label;
+            optgroup.append(
+              ...group.presets.map((entry) => new Option(formatPresetOptionLabel(entry), entry.id)),
+            );
+            return optgroup;
+          }),
+        );
+      } else {
+        const flatPresets = presetGroups[0]?.presets ?? catalog.presets;
+        preset.replaceChildren(
+          ...flatPresets.map((entry) => new Option(formatPresetOptionLabel(entry), entry.id)),
+        );
+      }
+      if (catalog.presets[0]?.id) preset.value = catalog.presets[0].id;
       const categories = [...new Set(catalog.motions.map((item) => item.category))];
       category.replaceChildren(new Option('全部分类', ''), ...categories.map((item) => new Option(item, item)));
       restoreDraft();

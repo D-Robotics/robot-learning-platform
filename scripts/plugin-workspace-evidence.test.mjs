@@ -597,3 +597,49 @@ test('legacy connector errors distinguish input from an unavailable platform cap
   );
   assert.match((await call('rdk_models_register')).structuredContent.recovery, /参数/);
 });
+
+test('OriginMan 参考跟跳 Run 在 workspace_inspect 中保留内嵌评测证据与 X5 CPU 部署包指引，不误判评审欠账', async (t) => {
+  const sha = 'd'.repeat(64);
+  const refRun = {
+    id: 'run-ref-pass',
+    taskId: 'originman-reference-track',
+    contractId: 'custom-policy-originman-reference-v2',
+    status: 'completed',
+    mock: false,
+    evaluationId: null,
+    artifact: { format: 'onnx', sha256: sha, deployable: false },
+    metrics: {
+      trainingSteps: 503808,
+      originmanReference: {
+        qualityGatePassed: true,
+        completed: true,
+        framesEvaluated: 1451,
+        framesExpected: 1451,
+        maxTiltDeg: 18.4,
+        finalYawDeg: 0.9,
+        trackingRmseRad: 0.014,
+        zeroResidualRmseRad: 0.019,
+        zeroResidualFramesEvaluated: 1451,
+        ppoTrackingRmseRad: 0.014,
+        ppoFramesEvaluated: 1451,
+        ppoStabilityPassed: true,
+        policySelection: 'ppo',
+      },
+    },
+  };
+  const { inspect } = await fixture(t, {
+    '/runs/run-ref-pass': { run: refRun },
+    '/evaluations?runId=run-ref-pass&limit=11': { evaluations: [] },
+    '/artifacts?runId=run-ref-pass&limit=11': { artifacts: [] },
+  });
+  const evidence = await inspect({ scope: 'training', runId: 'run-ref-pass' });
+  assert.equal(evidence.training.run.metrics.originmanReference.qualityGatePassed, true);
+  assert.equal(evidence.training.run.metrics.originmanReference.framesEvaluated, 1451);
+  assert.equal(evidence.training.evaluationMode, 'embedded-in-run');
+  assert.match(evidence.training.evaluationNote, /并非“未评测\/评审欠账”/);
+  assert.equal(evidence.training.deploymentChannel, 'x5-cpu-bundle');
+  assert.match(evidence.training.deploymentNote, /rdk_originman_cpu_bundle_export/);
+  assert.equal(evidence.training.runDelivery.deployment, 'x5-cpu-bundle');
+  assert.equal(evidence.verdict, 'passed-improved');
+  assert.doesNotMatch(evidence.studentReply, /本轮策略仅用于仿真|不可部署到真机/);
+});

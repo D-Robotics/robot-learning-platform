@@ -2513,7 +2513,7 @@ test('0.7.26 rdk_platform_status reports pluginUpdate availability from health.l
   assert.match(newer.structuredContent.pluginUpdate.downloadUrl, /studio-universal-latest\.zip$/);
   assert.match(newer.structuredContent.studentReply, /发现新版插件 9\.9\.9/);
 
-  const current = await makeProxy('0.7.29')('tools/call', {
+  const current = await makeProxy('0.7.30')('tools/call', {
     name: 'rdk_platform_status',
     arguments: {},
   });
@@ -2776,4 +2776,552 @@ test('0.7.29 compacts heavy MCP payloads (motion preview, lineage, training stat
   assert.match(tsRes.run.failureDetail.stderr, /TAIL_MARKER$/);
   assert.equal(tsRes.run.progress.length, 3);
   assert.equal(tsRes.run.progressTotal, 12);
+});
+
+test('0.7.30 adds unambiguous reference verdicts, complete studioNavigation, and anti-SSH-bypass guardrails', async () => {
+  const { experienceProxy } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
+  const { developmentTargets } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/development-targets.mjs');
+  const domain = 'https://rdkstudio.d-robotics.cc/robotics-learning';
+  const digest = 'a'.repeat(64);
+  const runs = new Map([
+    [
+      'run-failed-tilt',
+      {
+        id: 'run-failed-tilt',
+        taskId: 'originman-reference-track',
+        status: 'completed',
+        mock: false,
+        contractId: 'custom-policy-originman-reference-v2',
+        artifact: { format: 'onnx', sha256: digest, deployable: false },
+        metrics: {
+          trainingSteps: 2_000_000,
+          originmanReference: {
+            qualityGatePassed: false,
+            completed: false,
+            framesExpected: 2570,
+            framesEvaluated: 1200,
+            firstFailedFrame: 1200,
+            failure: {
+              tilt: { actualDeg: 34.48, limitDeg: 32 },
+              nonFootContacts: ['body_link'],
+            },
+            maxTiltDeg: 34.48,
+            finalYawDeg: 1.2,
+            trackingRmseRad: 0.01514,
+            zeroResidualRmseRad: 0.01893,
+            zeroResidualFramesEvaluated: 2570,
+            policySelection: 'ppo',
+            referenceSha256: 'b'.repeat(64),
+            sceneSha256: 'c'.repeat(64),
+          },
+        },
+      },
+    ],
+    [
+      'run-quick-check',
+      {
+        id: 'run-quick-check',
+        taskId: 'originman-reference-track',
+        status: 'completed',
+        mock: false,
+        contractId: 'custom-policy-originman-reference-v2',
+        artifact: { format: 'onnx', sha256: digest, deployable: false },
+        metrics: {
+          trainingSteps: 8192,
+          originmanReference: {
+            qualityGatePassed: true,
+            completed: true,
+            framesExpected: 2570,
+            framesEvaluated: 2570,
+            maxTiltDeg: 18.2,
+            finalYawDeg: 0.8,
+            trackingRmseRad: 0.01893,
+            zeroResidualRmseRad: 0.01893,
+            zeroResidualFramesEvaluated: 2570,
+            ppoTrackingRmseRad: 0.01918,
+            ppoFramesEvaluated: 2570,
+            ppoStabilityPassed: true,
+            policySelection: 'reference-baseline',
+            referenceSha256: 'b'.repeat(64),
+            sceneSha256: 'c'.repeat(64),
+          },
+        },
+      },
+    ],
+    [
+      'run-passed-improved',
+      {
+        id: 'run-passed-improved',
+        taskId: 'originman-reference-track',
+        status: 'completed',
+        mock: false,
+        contractId: 'custom-policy-originman-reference-v2',
+        artifact: { format: 'onnx', sha256: digest, deployable: false },
+        metrics: {
+          trainingSteps: 2_000_000,
+          originmanReference: {
+            qualityGatePassed: true,
+            completed: true,
+            framesExpected: 2570,
+            framesEvaluated: 2570,
+            maxTiltDeg: 19.4,
+            finalYawDeg: -1.1,
+            trackingRmseRad: 0.01514,
+            zeroResidualRmseRad: 0.01893,
+            zeroResidualFramesEvaluated: 2570,
+            ppoTrackingRmseRad: 0.01514,
+            ppoFramesEvaluated: 2570,
+            ppoStabilityPassed: true,
+            policySelection: 'ppo',
+            referenceSha256: 'b'.repeat(64),
+            sceneSha256: 'c'.repeat(64),
+          },
+        },
+      },
+    ],
+  ]);
+
+  const makeProxy = () =>
+    experienceProxy(
+      {
+        async request(method, params) {
+          if (method === 'initialize') {
+            return { serverInfo: { name: 'duck-lab-mcp', version: '0.1.0' }, instructions: 'base' };
+          }
+          if (params.name === 'rdk_training_status') {
+            const run = runs.get(params.arguments.runId);
+            return {
+              structuredContent: { runId: run.id, status: run.status, taskId: run.taskId, run },
+            };
+          }
+          if (params.name === 'rdk_compute_resources_list') {
+            return {
+              structuredContent: {
+                ok: true,
+                computeResources: [
+                  {
+                    id: 'gpu-1',
+                    name: '课堂共享 GPU 1',
+                    status: 'online',
+                    mock: false,
+                    gpuName: 'RTX 5090',
+                  },
+                ],
+              },
+            };
+          }
+          if (params.name === 'rdk_runs_list') {
+            return {
+              structuredContent: {
+                ok: true,
+                runs: [{ id: 'run-passed-improved', status: 'completed' }],
+              },
+            };
+          }
+          return { structuredContent: { ok: true } };
+        },
+        async readTrainingRun(id) {
+          return runs.get(id);
+        },
+        async readLearningRuns() {
+          return [
+            {
+              id: 'run-passed-improved',
+              taskId: 'originman-reference-track',
+              status: 'completed',
+              label: '预设21',
+            },
+          ];
+        },
+        async listOriginmanMotion() {
+          return {
+            presets: [{ id: 'g1_show', displayName: '开场秀', seconds: 33.7 }],
+            motions: [{ id: 'wave', displayName: '挥手', category: '手势' }],
+            unavailableMotions: [],
+          };
+        },
+        async previewOriginmanMotion(composition) {
+          return {
+            ok: true,
+            workspaceAccountId: 'u1',
+            preview: { trajectorySha256: digest, composition },
+          };
+        },
+        async submitOriginmanMotion() {
+          return {
+            taskId: 'originman-reference-track',
+            run: { id: 'run-submitted-1', taskId: 'originman-reference-track', status: 'queued' },
+          };
+        },
+        async inspectWorkspace(args) {
+          if (args.scope === 'compute') return { scope: 'compute', compute: { items: [] } };
+          if (args.scope === 'training') {
+            return {
+              scope: 'training',
+              training: { detailStatus: 'read', run: runs.get('run-passed-improved') },
+            };
+          }
+          return { scope: 'all' };
+        },
+        async verifyPolicyDownload() {
+          return true;
+        },
+      },
+      { env: { RDK_SIM2REAL_MCP_BASE_URL: domain, RDK_STUDIO_INHERIT_LOGIN: '1' } },
+    );
+
+  const proxy = makeProxy('rdk-studio');
+  const init = await proxy('initialize', { clientInfo: { name: 'rdk-studio', version: '1.6.0' } });
+  assert.match(init.instructions, /当前进度→本次结果→下一步/);
+  assert.match(init.instructions, /严禁把训练算力机当成普通板卡.*device_connect_ssh/);
+  assert.match(init.instructions, /train_motion\.py/);
+
+  // 1. Failed gate verdict surfaces explicit reasons (tilt >= 32, incomplete frames, non-foot contact) and actionable nextStep
+  const failedStatus = (
+    await proxy('tools/call', {
+      name: 'rdk_training_status',
+      arguments: { runId: 'run-failed-tilt' },
+    })
+  ).structuredContent;
+  assert.equal(failedStatus.verdict, 'failed');
+  assert.equal(failedStatus.verdictLabel, '仿真未达标');
+  assert.ok(failedStatus.failureReasons.some((r) => /34\.5° ≥ 32°/.test(r)));
+  assert.ok(failedStatus.failureReasons.some((r) => /1200\/2570 帧（第 1200 帧失稳）/.test(r)));
+  assert.ok(failedStatus.failureReasons.some((r) => /body_link/.test(r)));
+  assert.match(failedStatus.studentReply, /结论：仿真未达标（不能算训练成功/);
+  assert.match(failedStatus.studentReply, /不要部署该策略/);
+  assert.ok(failedStatus.nextChoices.length >= 2);
+
+  // 2. Quick-check baseline fallback clearly distinguishes pipeline check from formal training
+  const quickStatus = (
+    await proxy('tools/call', {
+      name: 'rdk_training_status',
+      arguments: { runId: 'run-quick-check' },
+    })
+  ).structuredContent;
+  assert.equal(quickStatus.verdict, 'passed-quick-check');
+  assert.match(quickStatus.studentReply, /链路快检通过.*8,192 步仅验证流程/);
+  assert.match(quickStatus.nextStep, /50 万–200 万步/);
+
+  // 3. Passed PPO improvement clearly states gain and concrete next steps (also via acceptance tool)
+  const passedAcceptance = (
+    await proxy('tools/call', {
+      name: 'rdk_originman_dance_acceptance',
+      arguments: { runId: 'run-passed-improved' },
+    })
+  ).structuredContent;
+  assert.equal(passedAcceptance.verdict, 'passed-improved');
+  assert.equal(passedAcceptance.simulationAcceptance.verdict, 'passed-improved');
+  assert.match(passedAcceptance.studentReply, /仿真达标，PPO 训练有效.*20\.0%/);
+  assert.match(passedAcceptance.nextStep, /仿真回放/);
+
+  // 4. Complete studioNavigation + strong delivery across library, preview, train, compute, runs, workspace inspect
+  const libPreset = (
+    await proxy('tools/call', { name: 'rdk_originman_motion_library', arguments: {} })
+  ).structuredContent;
+  assert.equal(
+    libPreset.studioNavigation.arguments.url,
+    `${domain}/originman-reference.html?mode=preset`,
+  );
+  assert.ok(libPreset.qoderNavigation.steps.length === 3);
+  assert.match(libPreset.studentReply, /1 支预置舞蹈/);
+
+  const libMotions = (
+    await proxy('tools/call', {
+      name: 'rdk_originman_motion_library',
+      arguments: { kind: 'motions' },
+    })
+  ).structuredContent;
+  assert.equal(
+    libMotions.studioNavigation.arguments.url,
+    `${domain}/originman-reference.html?mode=blocks`,
+  );
+
+  const preview = (
+    await proxy('tools/call', {
+      name: 'rdk_originman_motion_preview',
+      arguments: {
+        presetId: 'g1_show',
+        computeResourceId: 'gpu-1',
+        numEnvs: 8,
+        referenceTrainingSteps: 8192,
+      },
+    })
+  ).structuredContent;
+  assert.ok(preview.qoderNavigation.steps.length === 3);
+  assert.match(preview.delivery, /立即按 studioNavigation/);
+
+  const submitted = (
+    await proxy('tools/call', {
+      name: 'rdk_originman_dance_train',
+      arguments: preview.nextArguments,
+    })
+  ).structuredContent;
+  assert.match(
+    submitted.studioNavigation.arguments.url,
+    /originman-reference-run\.html\?runId=run-submitted-1/,
+  );
+  assert.equal(submitted.nextTool, 'rdk_training_wait');
+  assert.match(submitted.delivery, /立即先调用 studioNavigation.*不要跳过开页直接轮询/);
+  assert.match(submitted.delivery, /严禁使用 shell sleep 或 SSH 裸跑/);
+
+  const computeList = (
+    await proxy('tools/call', { name: 'rdk_compute_resources_list', arguments: {} })
+  ).structuredContent;
+  assert.equal(computeList.studioNavigation.arguments.url, `${domain}/#resources`);
+  assert.match(computeList.studentReply, /已有 1 台在线真实算力机.*课堂共享 GPU 1/);
+
+  const runsList = (await proxy('tools/call', { name: 'rdk_runs_list', arguments: {} }))
+    .structuredContent;
+  assert.equal(runsList.studioNavigation.arguments.url, `${domain}/#records`);
+
+  const inspectCompute = (
+    await proxy('tools/call', { name: 'rdk_workspace_inspect', arguments: { scope: 'compute' } })
+  ).structuredContent;
+  assert.equal(inspectCompute.studioNavigation.arguments.url, `${domain}/#resources`);
+
+  const inspectTraining = (
+    await proxy('tools/call', { name: 'rdk_workspace_inspect', arguments: { scope: 'training' } })
+  ).structuredContent;
+  assert.match(
+    inspectTraining.studioNavigation.arguments.url,
+    /originman-reference-run\.html\?runId=run-passed-improved/,
+  );
+
+  const guideResults = (
+    await proxy('tools/call', { name: 'rdk_learning_guide', arguments: { intent: 'results' } })
+  ).structuredContent;
+  assert.equal(guideResults.studioNavigation.arguments.url, `${domain}/#records`);
+
+  const devTargets = await developmentTargets(
+    { action: 'list-compute' },
+    {
+      baseUrl: domain,
+      authentication: { status: async () => ({ authenticated: true, accountId: 'u1' }) },
+      request: async () => ({
+        computeResources: [
+          {
+            id: 'gpu-1',
+            name: '课堂共享 GPU 1',
+            status: 'online',
+            mock: false,
+            engines: ['originman-reference-ppo'],
+            gpuName: 'RTX 5090',
+          },
+        ],
+      }),
+    },
+  );
+  assert.equal(devTargets.studioNavigation.arguments.url, `${domain}/#resources`);
+
+  // 5. WorkBuddy strips studioNavigation/qoderNavigation on upstream post-hooks too
+  const wbProxy = makeProxy('workbuddy');
+  await wbProxy('initialize', { clientInfo: { name: 'WorkBuddy', version: '1.0.0' } });
+  const wbCompute = (
+    await wbProxy('tools/call', { name: 'rdk_compute_resources_list', arguments: {} })
+  ).structuredContent;
+  assert.equal(wbCompute.studioNavigation, undefined);
+  assert.equal(wbCompute.qoderNavigation, undefined);
+  assert.equal(wbCompute.links.browser, `${domain}/#resources`);
+
+  // 6. Passing reference-v2 run exposes x5-cpu-bundle deployment (not simulation-only/ineligible), while failed run remains ineligible
+  const passedStatus = (
+    await proxy('tools/call', {
+      name: 'rdk_training_status',
+      arguments: { runId: 'run-passed-improved' },
+    })
+  ).structuredContent;
+  assert.equal(passedStatus.runDelivery.deployment, 'x5-cpu-bundle');
+  assert.match(passedStatus.studentReply, /RDK X5 CPU 部署包/);
+  assert.doesNotMatch(passedStatus.studentReply, /本轮策略仅用于仿真|不可部署到真机/);
+  assert.equal(failedStatus.runDelivery.deployment, 'ineligible');
+  assert.match(failedStatus.studentReply, /不要部署该策略/);
+
+  // 7. rdk_workspace_inspect(scope=training) propagates structured verdict and x5-cpu-bundle delivery
+  assert.equal(inspectTraining.verdict, 'passed-improved');
+  assert.equal(inspectTraining.training.verdict, 'passed-improved');
+  assert.equal(inspectTraining.training.runDelivery.deployment, 'x5-cpu-bundle');
+  assert.ok(inspectTraining.nextChoices.length >= 2);
+
+  // 8. initialize.instructions enforces Studio load_tools, anti-JSON-RPC-bypass, and plain-Chinese anti-jargon rules
+  assert.match(init.instructions, /load_tools/);
+  assert.match(init.instructions, /严禁自己写本机脚本或直连 JSON-RPC 旁路/);
+  assert.match(init.instructions, /严禁把底层 JSON 字段名/);
+  assert.ok(Buffer.byteLength(init.instructions, 'utf8') < 9500);
+});
+
+test('0.7.30 rdk_platform_status filters unavailable and hidden toolset entries from navigation.workflows', async () => {
+  const { experienceProxy } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
+  const proxy = experienceProxy(
+    {
+      request: async (_method, params) =>
+        params?.name === 'rdk_platform_status'
+          ? {
+              structuredContent: {
+                ok: true,
+                canAccessWorkspace: true,
+                health: { ready: true },
+                navigation: {
+                  guideTool: 'rdk_learning_guide',
+                  workflows: [
+                    {
+                      view: 'evaluate',
+                      tools: [
+                        { name: 'rdk_evaluations_list', readOnly: true, required: [] },
+                        { name: 'rdk_evaluation_summarize', readOnly: true, required: [] },
+                        { name: 'rdk_physical_evaluation_submit', readOnly: false, required: [] },
+                        { name: 'rdk_physical_evaluation_status', readOnly: true, required: [] },
+                      ],
+                    },
+                    {
+                      view: 'records',
+                      tools: [
+                        { name: 'rdk_recordings_list', readOnly: true, required: [] },
+                        { name: 'rdk_recording_read', readOnly: true, required: [] },
+                      ],
+                    },
+                  ],
+                },
+              },
+            }
+          : {},
+    },
+    { env: { RDK_SIM2REAL_MCP_BASE_URL: 'https://rdkstudio.d-robotics.cc/robotics-learning' } },
+  );
+  const res = (await proxy('tools/call', { name: 'rdk_platform_status', arguments: {} }))
+    .structuredContent;
+  assert.equal(res.navigation.workflows.length, 1);
+  assert.equal(res.navigation.workflows[0].view, 'evaluate');
+  assert.deepEqual(
+    res.navigation.workflows[0].tools.map((t) => t.name),
+    ['rdk_evaluations_list'],
+  );
+  assert.doesNotMatch(JSON.stringify(res), /rdk_physical_evaluation_submit|rdk_recordings_list/);
+  assert.match(res.delivery, /简洁自然中文/);
+});
+
+test('0.7.30 rdk_artifact_promote 404 stops catalog loops and branches OriginMan vs generic registry', async () => {
+  const { experienceProxy } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
+  const proxy = experienceProxy(
+    {
+      request: async (_method, params) => {
+        if (params?.name === 'rdk_artifact_promote' && params.arguments?.artifactId === 'unreg-1') {
+          return {
+            isError: true,
+            structuredContent: {
+              ok: false,
+              error: {
+                platformCode: 'RESOURCE_NOT_FOUND',
+                httpStatus: 404,
+                message: 'Artifact not found',
+              },
+            },
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({
+                  ok: false,
+                  error: {
+                    platformCode: 'RESOURCE_NOT_FOUND',
+                    httpStatus: 404,
+                    message: 'Artifact not found',
+                  },
+                }),
+              },
+            ],
+          };
+        }
+        return {
+          isError: true,
+          structuredContent: {
+            ok: false,
+            error: {
+              platformCode: 'DSH_STATE_CONFLICT',
+              httpStatus: 409,
+              message: 'Already published',
+            },
+          },
+          content: [{ type: 'text', text: '[DSH_STATE_CONFLICT] Already published' }],
+        };
+      },
+    },
+    { env: { RDK_SIM2REAL_MCP_BASE_URL: 'https://rdkstudio.d-robotics.cc/robotics-learning' } },
+  );
+
+  const notFound = await proxy('tools/call', {
+    name: 'rdk_artifact_promote',
+    arguments: { artifactId: 'unreg-1', status: 'validated' },
+  });
+  assert.equal(notFound.isError, true);
+  assert.equal(notFound.structuredContent.stopWorkflow, true);
+  assert.match(notFound.structuredContent.recovery, /rdk_originman_cpu_bundle_export/);
+  assert.match(notFound.structuredContent.recovery, /没有 rdk_artifact_register/);
+  assert.match(notFound.structuredContent.studentReply, /unreg-1.*尚未在平台制品库登记/);
+  assert.match(notFound.structuredContent.delivery, /立即停止搜索不存在的 rdk_artifact_register/);
+
+  const conflict = await proxy('tools/call', {
+    name: 'rdk_artifact_promote',
+    arguments: { artifactId: 'reg-1', status: 'published' },
+  });
+  assert.equal(conflict.isError, true);
+  assert.equal(conflict.structuredContent.stopWorkflow, undefined);
+  assert.equal(conflict.structuredContent.error.category, 'state-conflict');
+});
+
+test('0.7.30 rdk_originman_motion_library returns 3-tier presetGroups and plain grouped summary', async () => {
+  const { experienceProxy } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
+  const proxy = experienceProxy(
+    {
+      request: async () => ({}),
+      listOriginmanMotion: async () => ({
+        presets: [
+          {
+            id: 'f3_routine',
+            displayName: '标准套路',
+            seconds: 18.36,
+            referenceMode: 'source-exact',
+          },
+          { id: 'verified-reach', displayName: '左右伸手与收势', seconds: 11.36 },
+          { id: 'example-arms-preset', displayName: '交替摆臂示例', seconds: 4.0 },
+          { id: 'g1_show', displayName: '开场秀', seconds: 33.72, referenceMode: 'source-exact' },
+          {
+            id: 'kit-v11-preset16',
+            displayName: '参考舞蹈 16 · 仿真适配',
+            seconds: 51.4,
+            referenceMode: 'timing-preserved',
+          },
+          {
+            id: 'kit-v11-preset18',
+            displayName: '参考舞蹈 18',
+            seconds: 164.58,
+            referenceMode: 'source-exact',
+          },
+        ],
+        motions: [{ id: 'wave', displayName: '挥手', category: '手势' }],
+        unavailableMotions: [],
+      }),
+    },
+    { env: { RDK_SIM2REAL_MCP_BASE_URL: 'https://rdkstudio.d-robotics.cc/robotics-learning' } },
+  );
+
+  const res = (await proxy('tools/call', { name: 'rdk_originman_motion_library', arguments: {} }))
+    .structuredContent;
+  assert.deepEqual(
+    res.presetGroups.map((g) => ({ id: g.id, count: g.count, presetIds: g.presetIds })),
+    [
+      { id: 'quick', count: 2, presetIds: ['example-arms-preset', 'verified-reach'] },
+      { id: 'standard', count: 2, presetIds: ['f3_routine', 'g1_show'] },
+      { id: 'long', count: 2, presetIds: ['kit-v11-preset16', 'kit-v11-preset18'] },
+    ],
+  );
+  assert.match(res.studentReply, /6 支预置舞蹈、1 个原子动作/);
+  assert.match(res.studentReply, /入门快检（4–12 秒）.*交替摆臂示例（4\.0s）/);
+  assert.match(res.studentReply, /标准编排套路（14–35 秒，推荐主力）.*标准套路（18\.4s）/);
+  assert.match(res.studentReply, /完整长曲目（45 秒以上，进阶）.*参考舞蹈 16 · 仿真适配（51\.4s）/);
+  assert.match(res.delivery, /严禁提及内部 A\/B 资产割裂、服务器 \/root\/\.\.\./);
 });

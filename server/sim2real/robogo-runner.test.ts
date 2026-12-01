@@ -529,6 +529,44 @@ describe('RoboGo Sim2Real runner adapter', () => {
       ).toMatchObject({ sections, qualityGatePassed: false });
     });
 
+    it('retains validated failure diagnostics (completed, firstFailedFrame, tilt/height/nonFootContacts) and drops invalid ones', async () => {
+      const failed = await poll([], {
+        framesExpected: 2570,
+        framesEvaluated: 1200,
+        completed: false,
+        firstFailedFrame: 1200,
+        maxTiltDeg: 34.48,
+        qualityGatePassed: false,
+        failure: {
+          tilt: { actualDeg: 34.48, limitDeg: 32 },
+          nonFootContacts: ['body_link', 'l_hand_link'],
+          height: { actualM: 0.12, limitM: 0.148 },
+        },
+      });
+      expect(failed).toMatchObject({
+        completed: false,
+        firstFailedFrame: 1200,
+        qualityGatePassed: false,
+        failure: {
+          tilt: { actualDeg: 34.48, limitDeg: 32 },
+          nonFootContacts: ['body_link', 'l_hand_link'],
+          height: { actualM: 0.12, limitM: 0.148 },
+        },
+      });
+
+      const sanitized = await poll([], {
+        framesExpected: 200,
+        framesEvaluated: 200,
+        firstFailedFrame: 999,
+        failure: {
+          tilt: { actualDeg: 10, limitDeg: 32 },
+          nonFootContacts: ['bad name with spaces'],
+        },
+      });
+      expect(sanitized?.firstFailedFrame).toBeUndefined();
+      expect(sanitized?.failure).toBeUndefined();
+    });
+
     it.each([
       ['expected frame count', [segment('open', 8000), segment('close', 4001)], {}],
       [
