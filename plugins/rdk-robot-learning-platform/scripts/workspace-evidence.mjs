@@ -227,6 +227,25 @@ function deploymentEvidence(item) {
   };
 }
 
+function deploymentListItem(item) {
+  const blocking = (Array.isArray(item.steps) ? item.steps : []).filter((step) =>
+    ['failed', 'blocked'].includes(step?.status),
+  );
+  const failedSteps = blocking
+    .filter((step) => step?.status === 'failed')
+    .slice(0, 3)
+    .map((step) => pick(step, 'id label status detail'));
+  return {
+    ...pick(
+      item,
+      'id runId modelId artifactId evaluationId deviceId targetPlatform mode status summary createdAt updatedAt executedAt',
+    ),
+    ...(failedSteps.length ? { failedSteps } : {}),
+    ...(blocking.length ? { blockingStepCount: blocking.length } : {}),
+    verification: pick(item.verification, 'passed checkedAt mock'),
+  };
+}
+
 export async function inspectWorkspace(args, read, { signal, baseUrl } = {}) {
   const { scope = 'all', runId, deploymentId, deviceId, datasetId } = args;
   const idScope = {
@@ -435,7 +454,7 @@ export async function inspectWorkspace(args, read, { signal, baseUrl } = {}) {
             }, signal)
           : null;
         return {
-          ...sample(recent, deploymentEvidence),
+          ...sample(recent, deploymentListItem),
           latest: latest ? deploymentEvidence(latest) : null,
           latestFailure: failure ? deploymentEvidence(failure) : null,
           latestBlocked: blocked ? deploymentEvidence(blocked) : null,

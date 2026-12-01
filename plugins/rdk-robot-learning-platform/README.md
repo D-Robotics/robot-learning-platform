@@ -1,8 +1,10 @@
-# RDK Robot Learning 插件（Qoder / Studio） 0.7.28
+# RDK Robot Learning 插件（Qoder / Studio） 0.7.29
 
 **安装先运行对应的 setup。** 根目录的 `.mcp.json` 在安装前是待配置入口，安装后导入该文件。通用 MCP/DSH 宿主可复制它的命令、参数和平台地址。`mcp/source-checkout.example.json` 是平台源码开发者使用的示例。旧版 0.6.33 的传输诊断有限，遇到 `fetch failed` 请升级并调用 `rdk_platform_status` 核对平台地址、健康和登录状态。
 
 自建算力请看 [Worker 接入协议](references/runner-contract.md)，包括 `GET /healthz` 和 `POST /train`。
+
+0.7.29 全面压缩高频 MCP 工具回执体积（降低多轮对话上下文开销并消除工具溢写），补齐按需筛选与下载发布一致性：1）`rdk_originman_motion_preview` 剔除 11 KB 浏览器波形浮点数组（`preview.joints` / `frameIndices`），保留完整帧数、时长、BPM、摘要与 `jointCount`，单次预览体积下降约 87%；2）`rdk_workspace_inspect` 精简历史部署列表重复的阻塞说明，保留完整 `latest` / `latestFailure` / `latestBlocked` 诊断，总体下降约 40–55%；3）`rdk_lineage_get` 去除 `runs[0]` 与 `run` 重复并精简历史部署明细（约 -65%）；4）`rdk_training_status` 截断超长 `failureDetail` 栈与历史进度数组（保留完整 `rdk_run_logs` 入口）；5）`rdk_docs_toc` 默认返回前 80 条并支持 `query` / `section` / `limit` 筛选（不再一次倾倒 48 KB 全目录），`rdk_originman_motion_library` 支持按 `kind` / `category` / `query` 过滤，`rdk_workshop_catalog` 省略 `robot` 时默认按 `originman` 查询；6）新增原子化公网下载发布脚本 `scripts/publish-plugin-downloads.mjs`，自动校验 SHA-256、切换 `-latest.zip` 软链并核对 `marketplace.json` 与 `/healthz`。
 
 0.7.28 优化 Studio 多轮对话响应速度并补齐离线 RDK X5 装包兜底：1）`rdk_originman_cpu_bundle_export` 省略 `runId` 时直接在候选列表返回帧数、时长、参考来源、训练步数与 `policy.onnx` SHA-256 摘要，并强制要求收到 `stopWorkflow: true` 后直接展示给用户停手（避免模型连调 `rdk_runs_list` / `rdk_artifacts_list` / 多次 `rdk_lineage_get` 拖慢响应）；2）`rdk_originman_motion_preview` 明确「仅预览不训练」时展示完立即结束本轮，避免多余 `rdk_originman_dance_draft` / `exec` 调用；3）为 `devices-board` 技能与导出回执补充仅接 Type-C 离线 RDK X5 缺 `onnxruntime` 时的宿主代下 `cp310 aarch64` wheel 离线安装指引（保留板端现有 `numpy 1.26.4`）。
 

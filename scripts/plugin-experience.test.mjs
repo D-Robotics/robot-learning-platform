@@ -2513,10 +2513,267 @@ test('0.7.26 rdk_platform_status reports pluginUpdate availability from health.l
   assert.match(newer.structuredContent.pluginUpdate.downloadUrl, /studio-universal-latest\.zip$/);
   assert.match(newer.structuredContent.studentReply, /发现新版插件 9\.9\.9/);
 
-  const current = await makeProxy('0.7.28')('tools/call', {
+  const current = await makeProxy('0.7.29')('tools/call', {
     name: 'rdk_platform_status',
     arguments: {},
   });
   assert.equal(current.structuredContent.pluginUpdate.updateAvailable, false);
   assert.doesNotMatch(current.structuredContent.studentReply, /发现新版插件/);
+});
+
+test('0.7.29 compacts heavy MCP payloads (motion preview, lineage, training status, docs toc), filters motion library, and defaults workshop catalog robot', async () => {
+  const { experienceProxy } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
+  const digest = 'c'.repeat(64);
+  const longStderr = 'line\n'.repeat(300) + 'TAIL_MARKER';
+  const upstreamCalls = [];
+  const proxy = experienceProxy(
+    {
+      async listOriginmanMotion() {
+        return {
+          ok: true,
+          presets: [
+            { id: 'f3_routine', displayName: '标准套路', bpm: 100, seconds: 18.36 },
+            { id: 'wave_show', displayName: '挥手表演', bpm: 110, seconds: 6.0 },
+          ],
+          motions: [
+            { id: 'wave', displayName: '挥手', category: '手势', frames: 60, seconds: 1.2 },
+            { id: 'bow', displayName: '鞠躬', category: '礼仪', frames: 80, seconds: 1.6 },
+          ],
+          unavailableMotions: [{ id: 'broken_flip', reason: 'exceeds limit' }],
+        };
+      },
+      async previewOriginmanMotion() {
+        return {
+          ok: true,
+          preview: {
+            frames: 200,
+            seconds: 4,
+            bpm: 100,
+            beats: 6.67,
+            maxJointRad: 2.8,
+            trajectorySha256: digest,
+            trajectoryDigestVersion: 'v1',
+            stanceProfile: 'source-neutral-v1',
+            frameIndices: Array.from({ length: 48 }, (_, i) => i * 4),
+            joints: Array.from({ length: 20 }, (_, j) => ({
+              name: `joint_${j}`,
+              min: -1,
+              max: 1,
+              values: Array.from({ length: 48 }, () => 0.12345678),
+            })),
+          },
+        };
+      },
+      async request(method, params) {
+        upstreamCalls.push([method, params?.name, params?.arguments]);
+        if (method === 'tools/list') {
+          return {
+            tools: [
+              {
+                name: 'rdk_workshop_catalog',
+                description: 'Workshop catalog',
+                inputSchema: {
+                  type: 'object',
+                  required: ['robot'],
+                  properties: { robot: { type: 'string' } },
+                },
+              },
+              {
+                name: 'rdk_docs_toc',
+                description: 'Docs TOC',
+                inputSchema: {
+                  type: 'object',
+                  required: ['manual'],
+                  properties: { manual: { type: 'string' } },
+                },
+              },
+            ],
+          };
+        }
+        if (params.name === 'rdk_workshop_catalog') {
+          assert.equal(params.arguments.robot, 'originman');
+          return { structuredContent: { ok: true, robot: 'originman' } };
+        }
+        if (params.name === 'rdk_docs_manuals') {
+          return { structuredContent: { manuals: [{ id: 'rdk-x', aliases: ['rdk-x5'] }] } };
+        }
+        if (params.name === 'rdk_docs_toc') {
+          assert.deepEqual(Object.keys(params.arguments), ['manual']);
+          return {
+            structuredContent: {
+              manual: params.arguments.manual,
+              pages: Array.from({ length: 120 }, (_, i) => ({
+                title: i === 5 ? 'BPU 量化指南' : `Page ${i}`,
+                url: `https://developer.d-robotics.cc/rdk_x_doc/page_${i}`,
+                breadcrumbs: [
+                  i === 5 ? '算法工具链' : '基础开发',
+                  i === 5 ? 'BPU 量化指南' : `Page ${i}`,
+                ],
+              })),
+            },
+          };
+        }
+        if (params.name === 'rdk_lineage_get') {
+          const heavyRun = {
+            id: 'run-12345678',
+            label: 'heavy run',
+            modelId: 'model-1',
+            projectId: 'proj-1',
+            taskId: 'originman-reference-track',
+            status: 'failed',
+            mock: false,
+            failureDetail: { errorCode: 'TRAIN_FAILED', stderr: longStderr },
+            metrics: { reward: 1.5, bigBlob: 'x'.repeat(2000) },
+          };
+          return {
+            structuredContent: {
+              lineage: {
+                run: heavyRun,
+                runs: [heavyRun],
+                deployments: [
+                  {
+                    id: 'dep-1',
+                    runId: 'run-12345678',
+                    status: 'failed',
+                    summary: 'preflight failed',
+                    steps: [
+                      { id: 's1', label: 'passport', status: 'failed', detail: 'no probe' },
+                      {
+                        id: 's2',
+                        label: 'stage',
+                        status: 'blocked',
+                        detail: 'blocked boilerplate',
+                      },
+                      { id: 's3', label: 'live', status: 'blocked', detail: 'blocked boilerplate' },
+                    ],
+                    history: [
+                      { id: 'h1', summary: 'x' },
+                      { id: 'h2', summary: 'y' },
+                    ],
+                    compatibility: { reasons: ['long compatibility detail'] },
+                  },
+                ],
+                artifacts: [],
+                evaluations: [],
+              },
+            },
+          };
+        }
+        if (params.name === 'rdk_training_status') {
+          return {
+            structuredContent: {
+              runId: 'run-12345678',
+              status: 'failed',
+              run: {
+                id: 'run-12345678',
+                status: 'failed',
+                failureDetail: { errorCode: 'OOM', stderr: longStderr },
+                progress: Array.from({ length: 12 }, (_, i) => ({ step: i * 1000 })),
+              },
+            },
+          };
+        }
+        return { structuredContent: { ok: true } };
+      },
+    },
+    {
+      env: {
+        RDK_SIM2REAL_MCP_BASE_URL: 'https://rdkstudio.d-robotics.cc/robotics-learning',
+        RDK_MCP_TOOLSETS: 'all',
+      },
+    },
+  );
+
+  // 1. motion preview strips 20x48 raw joint waveforms while keeping metadata + jointCount
+  const previewRes = (
+    await proxy('tools/call', {
+      name: 'rdk_originman_motion_preview',
+      arguments: { presetId: 'f3_routine' },
+    })
+  ).structuredContent;
+  assert.equal(previewRes.preview.trajectorySha256, digest);
+  assert.equal(previewRes.preview.jointCount, 20);
+  assert.equal(previewRes.preview.waveformOmitted, true);
+  assert.equal(previewRes.preview.joints, undefined);
+  assert.equal(previewRes.preview.frameIndices, undefined);
+
+  // 2. motion library supports optional filtering and keeps {} backward-compatible
+  const libAll = (
+    await proxy('tools/call', { name: 'rdk_originman_motion_library', arguments: {} })
+  ).structuredContent;
+  assert.equal(libAll.presets.length, 2);
+  assert.equal(libAll.motions.length, 2);
+  const libPresets = (
+    await proxy('tools/call', {
+      name: 'rdk_originman_motion_library',
+      arguments: { kind: 'presets' },
+    })
+  ).structuredContent;
+  assert.equal(libPresets.filtered, true);
+  assert.equal(libPresets.presets.length, 2);
+  assert.equal(libPresets.motions.length, 0);
+  assert.equal(libPresets.unavailableMotions.length, 0);
+  const libQuery = (
+    await proxy('tools/call', {
+      name: 'rdk_originman_motion_library',
+      arguments: { query: '挥手' },
+    })
+  ).structuredContent;
+  assert.equal(libQuery.presets.length, 1);
+  assert.equal(libQuery.motions.length, 1);
+  const libBad = await proxy('tools/call', {
+    name: 'rdk_originman_motion_library',
+    arguments: { badKey: 1 },
+  });
+  assert.equal(libBad.isError, true);
+
+  // 3. rdk_workshop_catalog({}) defaults robot=originman while preserving forwarded inputSchema
+  const listed = await proxy('tools/list', {});
+  const wcTool = listed.tools.find((t) => t.name === 'rdk_workshop_catalog');
+  assert.match(wcTool.description, /默认 originman/);
+  const wcRes = await proxy('tools/call', { name: 'rdk_workshop_catalog', arguments: {} });
+  assert.notEqual(wcRes.isError, true);
+  assert.match(wcRes.structuredContent.entryUrl, /workshop\.html\?course=dance&start=1$/);
+
+  // 4. rdk_docs_toc caps default 120->80 pages and supports query filtering without leaking extra args upstream
+  const tocDefault = (
+    await proxy('tools/call', { name: 'rdk_docs_toc', arguments: { manual: 'rdk_x5' } })
+  ).structuredContent;
+  assert.equal(tocDefault.totalPages, 120);
+  assert.equal(tocDefault.returnedPages, 80);
+  assert.equal(tocDefault.truncated, true);
+  assert.deepEqual(tocDefault.pages[0].breadcrumbs, ['基础开发']);
+  const tocFiltered = (
+    await proxy('tools/call', {
+      name: 'rdk_docs_toc',
+      arguments: { manual: 'rdk_x5', query: 'BPU' },
+    })
+  ).structuredContent;
+  assert.equal(tocFiltered.matchedPages, 1);
+  assert.equal(tocFiltered.returnedPages, 1);
+  assert.equal(tocFiltered.truncated, undefined);
+  assert.equal(tocFiltered.pages[0].title, 'BPU 量化指南');
+
+  // 5. rdk_lineage_get deduplicates runs[] and compacts deployments & failureDetail
+  const linRes = (
+    await proxy('tools/call', { name: 'rdk_lineage_get', arguments: { runId: 'run-12345678' } })
+  ).structuredContent;
+  assert.equal(linRes.lineage.run.id, 'run-12345678');
+  assert.equal(linRes.lineage.runs[0].id, 'run-12345678');
+  assert.equal(linRes.lineage.runs[0].metrics, undefined);
+  assert.ok(linRes.lineage.run.failureDetail.stderr.length < 500);
+  assert.match(linRes.lineage.run.failureDetail.stderr, /TAIL_MARKER$/);
+  assert.equal(linRes.lineage.deployments[0].steps, undefined);
+  assert.equal(linRes.lineage.deployments[0].failedSteps.length, 1);
+  assert.equal(linRes.lineage.deployments[0].stepCount, 3);
+
+  // 6. rdk_training_status compacts failureDetail stderr & caps progress array
+  const tsRes = (
+    await proxy('tools/call', { name: 'rdk_training_status', arguments: { runId: 'run-12345678' } })
+  ).structuredContent;
+  assert.ok(tsRes.run.failureDetail.stderr.length < 500);
+  assert.match(tsRes.run.failureDetail.stderr, /TAIL_MARKER$/);
+  assert.equal(tsRes.run.progress.length, 3);
+  assert.equal(tsRes.run.progressTotal, 12);
 });

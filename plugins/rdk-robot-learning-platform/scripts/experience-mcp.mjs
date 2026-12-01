@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import {
   ORIGINMAN_MOTION_TOOLS,
+  filterOriginmanMotionCatalog,
   isReferenceDance,
   prepareReferenceDance,
   trainReferenceDance,
@@ -277,6 +278,180 @@ function nominalDanceEvidence(training, dance) {
             },
           ],
     ),
+  };
+}
+
+const MAX_INLINE_DETAIL_CHARS = 400;
+const DEFAULT_DOCS_TOC_LIMIT = 80;
+const MAX_DOCS_TOC_LIMIT = 200;
+
+function truncateRunText(value, limit = MAX_INLINE_DETAIL_CHARS) {
+  if (typeof value !== 'string' || value.length <= limit) return value;
+  return '…(已截断前部，完整日志请调 rdk_run_logs)\n' + value.slice(value.length - limit);
+}
+
+function compactFailureDetailRecord(detail) {
+  if (!detail || typeof detail !== 'object' || Array.isArray(detail)) return detail;
+  const out = {};
+  for (const [key, value] of Object.entries(detail)) {
+    if (typeof value === 'string' && value.length > MAX_INLINE_DETAIL_CHARS) {
+      out[key] = truncateRunText(value);
+    } else if (Array.isArray(value) && value.length > 6) {
+      out[key] = value
+        .slice(-6)
+        .map((item) => (typeof item === 'string' ? truncateRunText(item, 200) : item));
+      out[key + 'Total'] = value.length;
+    } else {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+function compactStatusRun(run) {
+  if (!run || typeof run !== 'object' || Array.isArray(run)) return run;
+  let changed = false;
+  const out = { ...run };
+  if (run.failureDetail && typeof run.failureDetail === 'object') {
+    const compacted = compactFailureDetailRecord(run.failureDetail);
+    if (JSON.stringify(compacted) !== JSON.stringify(run.failureDetail)) {
+      out.failureDetail = compacted;
+      changed = true;
+    }
+  }
+  if (Array.isArray(run.progress) && run.progress.length > 3) {
+    out.progress = run.progress.slice(-3);
+    out.progressTotal = run.progress.length;
+    changed = true;
+  }
+  if (Array.isArray(run.logs) && run.logs.length > 5) {
+    out.logs = run.logs.slice(-5);
+    out.logsTotal = run.logs.length;
+    changed = true;
+  }
+  return changed ? out : run;
+}
+
+function compactLineageRunSummary(item) {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+  const keys = [
+    'id',
+    'label',
+    'modelId',
+    'projectId',
+    'taskId',
+    'status',
+    'mock',
+    'createdAt',
+    'finishedAt',
+  ];
+  return Object.fromEntries(keys.filter((k) => item[k] !== undefined).map((k) => [k, item[k]]));
+}
+
+function compactLineageDeployment(dep) {
+  if (!dep || typeof dep !== 'object' || Array.isArray(dep)) return dep;
+  const keys = [
+    'id',
+    'runId',
+    'modelId',
+    'artifactId',
+    'evaluationId',
+    'deviceId',
+    'targetPlatform',
+    'mode',
+    'status',
+    'summary',
+    'createdAt',
+    'updatedAt',
+    'executedAt',
+    'verification',
+  ];
+  const out = Object.fromEntries(keys.filter((k) => dep[k] !== undefined).map((k) => [k, dep[k]]));
+  if (Array.isArray(dep.steps)) {
+    const failedSteps = dep.steps
+      .filter((s) => s?.status === 'failed')
+      .slice(0, 3)
+      .map((s) => ({
+        id: s.id,
+        label: s.label,
+        status: s.status,
+        detail: truncateRunText(s.detail, 200),
+      }));
+    if (failedSteps.length) out.failedSteps = failedSteps;
+    out.stepCount = dep.steps.length;
+  }
+  if (Array.isArray(dep.history)) out.historyCount = dep.history.length;
+  return out;
+}
+
+function compactLineageResponse(payload) {
+  if (
+    !payload ||
+    typeof payload !== 'object' ||
+    !payload.lineage ||
+    typeof payload.lineage !== 'object'
+  ) {
+    return payload;
+  }
+  const lineage = { ...payload.lineage };
+  let changed = false;
+  if (lineage.run && typeof lineage.run === 'object') {
+    const compactedRun = compactStatusRun(lineage.run);
+    if (compactedRun !== lineage.run) {
+      lineage.run = compactedRun;
+      changed = true;
+    }
+    if (Array.isArray(lineage.runs) && lineage.runs.length) {
+      lineage.runs = lineage.runs.map(compactLineageRunSummary);
+      changed = true;
+    }
+  }
+  if (Array.isArray(lineage.deployments) && lineage.deployments.length) {
+    lineage.deployments = lineage.deployments.map(compactLineageDeployment);
+    changed = true;
+  }
+  return changed ? { ...payload, lineage } : payload;
+}
+
+function compactDocsToc(payload, args = {}) {
+  if (!payload || typeof payload !== 'object' || !Array.isArray(payload.pages)) return payload;
+  const query = typeof args.query === 'string' ? args.query.trim().toLowerCase() : '';
+  const section = typeof args.section === 'string' ? args.section.trim().toLowerCase() : '';
+  const requestedLimit = Number.isInteger(args.limit) ? args.limit : DEFAULT_DOCS_TOC_LIMIT;
+  const limit = Math.max(1, Math.min(MAX_DOCS_TOC_LIMIT, requestedLimit));
+  const rawPages = payload.pages;
+  if (!rawPages.length && !query && !section) return payload;
+  const matched = rawPages.filter((page) => {
+    const title = String(page?.title ?? '').toLowerCase();
+    const url = String(page?.url ?? '').toLowerCase();
+    const crumbs = Array.isArray(page?.breadcrumbs) ? page.breadcrumbs.join(' ').toLowerCase() : '';
+    if (query && !title.includes(query) && !url.includes(query) && !crumbs.includes(query))
+      return false;
+    if (section && !crumbs.includes(section) && !url.includes(section)) return false;
+    return true;
+  });
+  const sliced = matched.slice(0, limit).map((page) => {
+    if (!page || typeof page !== 'object') return page;
+    if (Array.isArray(page.breadcrumbs) && page.breadcrumbs.length > 0) {
+      const last = page.breadcrumbs[page.breadcrumbs.length - 1];
+      const breadcrumbs = last === page.title ? page.breadcrumbs.slice(0, -1) : page.breadcrumbs;
+      return breadcrumbs.length ? { ...page, breadcrumbs } : { title: page.title, url: page.url };
+    }
+    return page;
+  });
+  const truncated = matched.length > sliced.length;
+  return {
+    ...payload,
+    pages: sliced,
+    totalPages: rawPages.length,
+    ...(query || section ? { matchedPages: matched.length } : {}),
+    returnedPages: sliced.length,
+    ...(truncated
+      ? {
+          truncated: true,
+          hint: '目录条目较多，已截断；可传 query/section 筛选，或直接用 rdk_docs_search 精准检索。',
+        }
+      : {}),
   };
 }
 
@@ -1699,22 +1874,29 @@ export function experienceProxy(
               ? {
                   ...t,
                   description:
-                    '查询 OriginMan 课程资料。用户要打开 Workshop 时优先调用 rdk_workshop。\n' +
+                    '查询 OriginMan 课程资料（robot 省略时默认 originman）。用户要打开 Workshop 时优先调用 rdk_workshop。\n' +
                     (t.description ?? ''),
                 }
-              : t.name === 'rdk_compute_resources_list'
+              : t.name === 'rdk_docs_toc'
                 ? {
                     ...t,
                     description:
-                      '只读查询当前账号可用的机器人学习训练算力资源（本地/远程/共享 GPU 与 Worker 状态、显卡、引擎与队列）。用户说「看下我的算力资源」「算力资源都有哪些」时优先调用。\n' +
+                      `读取 RDK 手册目录（默认返回前 ${DEFAULT_DOCS_TOC_LIMIT} 条；查具体主题优先用 rdk_docs_search）。\n` +
                       (t.description ?? ''),
                   }
-                : courseToolHint(t.name)
+                : t.name === 'rdk_compute_resources_list'
                   ? {
                       ...t,
-                      description: courseToolHint(t.name) + (t.description ?? ''),
+                      description:
+                        '只读查询当前账号可用的机器人学习训练算力资源（本地/远程/共享 GPU 与 Worker 状态、显卡、引擎与队列）。用户说「看下我的算力资源」「算力资源都有哪些」时优先调用。\n' +
+                        (t.description ?? ''),
                     }
-                  : t,
+                  : courseToolHint(t.name)
+                    ? {
+                        ...t,
+                        description: courseToolHint(t.name) + (t.description ?? ''),
+                      }
+                    : t,
         )
         .map(forUi);
       const visibleExtension = EXPERIENCE_TOOLS.filter((t) =>
@@ -1886,9 +2068,11 @@ export function experienceProxy(
                 }[input.mode ?? 'preset'],
           };
         } else if (params.name === 'rdk_originman_motion_library') {
-          if (Object.keys(input).length) throw Error('动作库查询不需要参数。');
           if (!upstream.listOriginmanMotion) throw Error('请先连接机器人学习平台。');
-          payload = await upstream.listOriginmanMotion({ signal });
+          payload = filterOriginmanMotionCatalog(
+            await upstream.listOriginmanMotion({ signal }),
+            input,
+          );
         } else if (params.name === 'rdk_originman_motion_preview') {
           const prepared = await prepareReferenceDance(input, operationId, upstream, signal);
           referenceDancePlans.set(operationId, prepared.plan);
@@ -2871,7 +3055,49 @@ export function experienceProxy(
         }
       }
     }
+    if (
+      method === 'tools/call' &&
+      params.name === 'rdk_workshop_catalog' &&
+      (params.arguments?.robot === undefined || params.arguments?.robot === '')
+    ) {
+      effectiveParams = {
+        ...effectiveParams,
+        arguments: { ...(effectiveParams.arguments ?? {}), robot: 'originman' },
+      };
+    }
+    if (method === 'tools/call' && params.name === 'rdk_docs_toc' && effectiveParams.arguments) {
+      const { query: _q, section: _s, limit: _l, ...upstreamDocsArgs } = effectiveParams.arguments;
+      effectiveParams = { ...effectiveParams, arguments: upstreamDocsArgs };
+    }
     const response = await upstream.request(method, effectiveParams, { signal });
+    if (method === 'tools/call' && params.name === 'rdk_docs_toc' && !response.isError) {
+      try {
+        const original = readToolResult(response);
+        const value = compactDocsToc(original, params.arguments ?? {});
+        if (value !== original)
+          return {
+            ...response,
+            structuredContent: value,
+            content: [{ type: 'text', text: JSON.stringify(value) }],
+          };
+      } catch {
+        signal?.throwIfAborted();
+      }
+    }
+    if (method === 'tools/call' && params.name === 'rdk_lineage_get' && !response.isError) {
+      try {
+        const original = readToolResult(response);
+        const value = compactLineageResponse(original);
+        if (value !== original)
+          return {
+            ...response,
+            structuredContent: value,
+            content: [{ type: 'text', text: JSON.stringify(value) }],
+          };
+      } catch {
+        signal?.throwIfAborted();
+      }
+    }
     if (method === 'tools/call' && params.name === 'rdk_runs_replay' && !response.isError) {
       try {
         const original = readToolResult(response);
@@ -3154,7 +3380,10 @@ export function experienceProxy(
         runId,
         authentication?.audience ?? env.RDK_SIM2REAL_MCP_BASE_URL,
       );
-      if (value.stopWorkflow || value.links?.danceVideo || value.visualization)
+      const compactedRun = value.run ? compactStatusRun(value.run) : value.run;
+      const runCompacted = compactedRun !== value.run;
+      if (runCompacted) value = { ...value, run: compactedRun };
+      if (runCompacted || value.stopWorkflow || value.links?.danceVideo || value.visualization)
         return {
           ...response,
           structuredContent: value,

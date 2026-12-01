@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "rdk-robot-learning-platform",
-  "version": "0.7.28",
+  "version": "0.7.29",
   "description": "通用机器人学习插件，支持按机型和任务进入仿真与录制、强化学习与模仿学习、Sim2Real 评测与回放、制品管理和受控部署。OriginMan Workshop 提供预置舞蹈、动作组自由编排和舞蹈仿真回放。",
   "composition": "retained-core-with-host-neutral-workflow-extension",
   "coreBundleSha256": "fe7e5f440cbc357b47de476bee5b8b15facc7940d7bbcc7a8975adbd4e1bfca5",
@@ -14,7 +14,7 @@
     "scripts/dance-evaluation.mjs": "d5227cb13986bff1f6b6f921702a963d67495a88a3a9e99dbc48a733ae37d84d",
     "scripts/dance-iteration.mjs": "6438e96b50f5c8dd6695805d7bc5aefc9b1fbaa902cde48dd682f29171ed380c",
     "scripts/originman-dance-config.mjs": "6566534557dc88e635cc378ada52d3426cfbbf1e762b52baf28155b05c8bb85c",
-    "scripts/originman-motion.mjs": "952afe729b9edd9efd98e8e6e82ac9b220c3b2505eae4de5ca5d72ab9abacbc6",
+    "scripts/originman-motion.mjs": "8321eeb149672822acdf398a2dd765ace5c88ff2e6f64ee56a787fbbededadd3",
     "scripts/workshop-entry.mjs": "42c7631a56e87a341d7043c8680842346484ba025c51cc60b018a23ab55d9e9f",
     "scripts/development-targets.mjs": "c5e0aaa9aacc4eb00f38a4bac052b8af889f1285f1a0ebf9408b94d501d751cc",
     "scripts/compute-onboarding.mjs": "08886f5dce9323b93cfb09095148c0505e28f4f5c509abb1cf8ac3d5b93962d3",
@@ -25,9 +25,9 @@
     "scripts/robot-onboarding.mjs": "c8ac06adf47bed664194b513332226249c5c6a33d7646f94dff7af994c2c6421",
     "scripts/qoder-install.mjs": "76a8bc2e2383f31d81e32ff6e8c5ca0316d9baa14e02778bed551d2768d8ef07",
     "scripts/experience.mjs": "cc66d31e44f4fb09286e840896288d7225afbe0c41b6a2b71c97d219cef08e8f",
-    "scripts/experience-mcp.mjs": "eff8d6f8848e8133a80df042844ee09229a7b0949f0bf790c035bb35d0b86b03",
+    "scripts/experience-mcp.mjs": "b6dcefd7b2f6c998f4294c972515364653742e44dbd44b4e479f88779e276f12",
     "scripts/workflow-inspection.mjs": "fcc0ae25513cf3c71a2a6b29cc14e9d3aa246ae79aa206037c72e8cb2b6642a8",
-    "scripts/workspace-evidence.mjs": "aa7b30431212e9c9eca1a865e2c71557c5875281ff0bf621170c73545a6a5c7f",
+    "scripts/workspace-evidence.mjs": "60f302b7eb5cb316c2d74f287f3cc8fc43286901801d0fa208d9154944916463",
     "scripts/experiment-context.mjs": "59bd3dc740d3229c6c8a1567f3275bc8bfa1a9af8b40a616a7fc1027bd25ce87",
     "scripts/short-training.mjs": "9c93eab6d2876c1435498895a5be4cb0e02cbc8fccbbf3e204051e42b5fed85e",
     "scripts/plugin-auth.mjs": "ec32bf9691b67df5d168732157a10e653ae1a91ba0da9f1405987b5227861f34",
@@ -50,7 +50,7 @@
     "setup-qoder-macos.command": "93df7254bf6dcc25ff206ebdc3d135333fb4b1528f340cfc2544da34b2ef7516",
     "setup-qoder-windows.cmd": "d4046e68bd62a40bf919c4755411fd294a483758f8ddcf493073863b4a3f834b",
     "runtime-downloads.json": "73ac7276ca81776aa1680cfdb94a817c4c33ecb3e41c024aeaf27663e281f999",
-    "ui/experiment.html": "6f5b51198fb90a27bf631ce55ff775158b76afa7713be640ef4f1f62afebd066",
+    "ui/experiment.html": "6df67a5021b082613ac9424a3e98c4b65ba15e2b1a3610caa6aec4dc9f1fbbdf",
     "ui/licenses.json": "a599a96d9a7c8019ff6aa53694023adf50221e4d878542e3437799cdaac3cdd5"
   },
   "uiBuild": {
@@ -63,7 +63,7 @@
     "inputs": {
       "node_modules/@modelcontextprotocol/ext-apps/dist/src/app-with-deps.js": "d24b6ae50dbc989539db8287e217f41f0833f2b0a81ac4c6dbde444715ef5cd0",
       "services/sim2real-web/public/experiment-view.mjs": "6ae4b713e6ede204eab364a04e8398b56085f6a953fb81472ef057a0af733796",
-      "plugins/rdk-robot-learning-platform/plugin.json": "d3e4ca4f1ac8a18316f8552f83e33420f2c4fc9a7b442cf6d931cea57c7164b1",
+      "plugins/rdk-robot-learning-platform/plugin.json": "d0fb8ef2fdbe6d5e2ab232a8f70d3139eb3a73ba4c772a02c0e5395b71c0dfb6",
       "plugins/rdk-robot-learning-platform/ui/experiment-app.mjs": "d735263c46f20143ec8fee49c5f50a0129685e7ae522a32d11390b00fe2a2996",
       "services/sim2real-web/public/tokens.css": "24d201823263378877ab0f4e2342b24c94069eef663d22073346241e75eed21e",
       "services/sim2real-web/public/experiment.css": "8246b925a1619eb31dbc4269ebceebc2ede6c681b2e281947c6223101ab40434",
