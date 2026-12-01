@@ -193,6 +193,66 @@ describe('studio direct-login relay', () => {
     expect(cookies).not.toContain('other=skip-me');
   });
 
+  it('preserves rdk_sso_web_session when Studio returns multiple session cookies and enforces Path=/', async () => {
+    setTestEnv(configuredEnv());
+    for (const mode of ['json', 'form'] as const) {
+      const app = makeApp(
+        async () =>
+          studioResponse({
+            setCookie: [
+              'rdk_sso_web_session=v1.new-account.b.c; HttpOnly',
+              'rdk_sso_session=sid-new; Path=/; HttpOnly',
+              'token=jwt-new; Path=/',
+            ],
+          }),
+        mode,
+        '/robotics-learning',
+      );
+      const base = await listen(app);
+      const response =
+        mode === 'json'
+          ? await fetch(`${base}/api/sim2real/auth/studio-direct/login`, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ userName: 'new-user', password: 'pw' }),
+            })
+          : await fetch(`${base}/api/sim2real/auth/studio-direct/login`, {
+              method: 'POST',
+              headers: { 'content-type': 'application/x-www-form-urlencoded' },
+              body: new URLSearchParams({ userName: 'new-user', password: 'pw' }).toString(),
+              redirect: 'manual',
+            });
+      expect(response.status).toBe(mode === 'json' ? 200 : 302);
+      const cookies = response.headers.getSetCookie();
+      expect(cookies).toHaveLength(3);
+      const webSession = cookies.find((c) => c.startsWith('rdk_sso_web_session='));
+      expect(webSession).toBeTruthy();
+      expect(webSession).toContain('rdk_sso_web_session=v1.new-account.b.c');
+      expect(webSession).toContain('Path=/');
+      expect(webSession).toContain('HttpOnly');
+      expect(webSession).toContain('SameSite=Lax');
+      expect(cookies.some((c) => c.startsWith('rdk_sso_session=sid-new'))).toBe(true);
+      expect(cookies.some((c) => c.startsWith('token=jwt-new'))).toBe(true);
+    }
+  });
+
+  it('fails closed with 502 if Studio omits rdk_sso_web_session so an old cookie cannot survive', async () => {
+    setTestEnv(configuredEnv());
+    const app = makeApp(async () =>
+      studioResponse({
+        setCookie: ['rdk_sso_session=sid-only; Path=/; HttpOnly', 'token=jwt-only; Path=/'],
+      }),
+    );
+    const base = await listen(app);
+    const response = await fetch(`${base}/api/sim2real/auth/studio-direct/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ userName: 'new-user', password: 'pw' }),
+    });
+    expect(response.status).toBe(502);
+    expect(response.headers.getSetCookie()).toHaveLength(0);
+  });
+
   it('maps wrong credentials to 401 and upstream failures to 502', async () => {
     setTestEnv(configuredEnv());
     for (const upstreamStatus of [401, 403, 409]) {

@@ -1749,3 +1749,74 @@ test('originman motion editor groups presets into 3 tiers with deduped labels an
   const preset16Option = [...select.options].find((o) => o.value === 'kit-v11-preset16');
   assert.equal(preset16Option?.textContent, '参考舞蹈 16 · 仿真适配 · 51.4 秒');
 });
+
+test('reference choreography forwards compatible projectId with empty datasetIds when submitting', async (t) => {
+  const page = await fs.readFile(new URL('./public/index.html', import.meta.url), 'utf8');
+  const digest = 'c'.repeat(64);
+  const submitted = [];
+  const { get, mount } = referencePageFixture(
+    t,
+    page,
+    'https://platform.test/course/?robot=originman&mode=preset&computeResourceId=classroom#train/configure',
+    async (target, init) => {
+      const route = target.pathname.split('/api/v1/duck/')[1];
+      if (route === 'originman-reference') {
+        return Response.json({
+          ok: true,
+          authenticated: true,
+          calibration: {
+            robot: { jointOrder: ['left_shoulder_pitch_joint'], massKg: 4.5 },
+            source: {},
+            servoMap: [],
+          },
+        });
+      }
+      if (route === 'compute-resources') {
+        return Response.json({ ok: true, computeResources: [readyReferenceWorker] });
+      }
+      if (route === 'originman-motion/catalog') {
+        return Response.json({
+          ok: true,
+          catalogSource: 'configured-library',
+          presets: [{ id: 'wave_short', displayName: '挥手入门', category: '入门', frames: 50 }],
+          motions: [{ id: 'wave', displayName: '挥手', category: '手势', frames: 50 }],
+          limits: { maxBlocks: 128, maxSeconds: 240, maxRepeats: 8 },
+        });
+      }
+      if (route === 'originman-motion/preview') {
+        return Response.json({
+          ok: true,
+          preview: {
+            trajectorySha256: digest,
+            stanceProfile: 'default',
+            frames: 50,
+            seconds: 1,
+            beats: 2,
+            joints: [{ name: '肩关节', min: 0, max: 0.2, values: [0, 0.2] }],
+          },
+        });
+      }
+      if (route === 'originman-reference/model') {
+        return Response.json({ ok: true, modelId: 'ref-model-1' });
+      }
+      if (route === 'runs') {
+        submitted.push(JSON.parse(init.body));
+        return Response.json({ ok: true, run: { id: 'run-proj-1' } });
+      }
+      throw new Error('Unexpected route: ' + route);
+    },
+  );
+  const controller = mount({
+    resolveProjectId: (modelId) => (modelId === 'ref-model-1' ? 'proj-originman' : ''),
+  });
+  await controller.start();
+  await settle();
+  get('motion-prepare').click();
+  await settle();
+  get('submit').click();
+  await settle();
+  assert.equal(submitted.length, 1);
+  assert.equal(submitted[0].projectId, 'proj-originman');
+  assert.deepEqual(submitted[0].datasetIds, []);
+  assert.equal(submitted[0].taskId, 'originman-reference-track');
+});

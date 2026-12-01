@@ -43,6 +43,7 @@ export function mountOriginmanReference({
   fetchImpl = globalThis.fetch,
   embedded = false,
   defaultMode = embedded ? 'preset' : 'upload',
+  resolveProjectId,
   onOpenResources,
   onRequestLogin,
 } = {}) {
@@ -634,13 +635,16 @@ export function mountOriginmanReference({
     const computeResourceId = worker.value;
     const trainingSteps = Number(steps.value);
     const numEnvs = Number(envs.value);
-    const key = JSON.stringify([computeResourceId, trainingSteps, numEnvs,
-      reference.composition, reference.expectedTrajectorySha256 ?? trajectoryDigest, reference.expectedStanceProfile]);
-    const id = submissionId(key);
     try {
       const { modelId } = await api('originman-reference/model', { computeResourceId });
+      const projectId = String(resolveProjectId?.(modelId) || '').trim();
+      const key = JSON.stringify([computeResourceId, trainingSteps, numEnvs,
+        reference.composition, reference.expectedTrajectorySha256 ?? trajectoryDigest,
+        reference.expectedStanceProfile, ...(projectId ? [projectId] : [])]);
+      const id = submissionId(key);
       const result = await api('runs', {
         requestedVia: 'workbench', modelId, computeResourceId, backend: 'local',
+        ...(projectId ? { projectId, datasetIds: [] } : {}),
         taskId: 'originman-reference-track', label: 'OriginMan · 参考轨迹跟跳',
         training: {
           profile: trainingSteps === 8192 ? 'smoke' : 'standard', algorithm: 'ppo',

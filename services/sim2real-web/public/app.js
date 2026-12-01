@@ -9142,6 +9142,13 @@ function ensureOriginmanReferenceWorkbench() {
     fetchImpl: (...args) => window.fetch(...args),
     embedded: true,
     defaultMode: 'preset',
+    resolveProjectId(modelId) {
+      const project = selectedProject();
+      if (!project) return '';
+      const linked = projectModelIds(project);
+      if (linked && linked.size > 0 && !linked.has(String(modelId))) return '';
+      return String(project.id || '');
+    },
     onOpenResources() {
       setView('resources');
       $('compute-resources-panel')?.focus();
@@ -9210,17 +9217,18 @@ function selectRegisteredDanceModel() {
   return true;
 }
 
-function originmanTrainingRuns() {
+function originmanTrainingRuns({ ignoreProject = false } = {}) {
   const originmanModelIds = new Set(
     (state.overview?.models || [])
       .filter((model) => model.manifest?.robot?.id === 'originman')
       .map((model) => model.id),
   );
   return (state.overview?.runs || []).filter((run) =>
-    projectIncludesRecord(run) &&
+    (ignoreProject || projectIncludesRecord(run)) &&
     (run.taskId === 'originman-reference-track' ||
       run.taskId === 'originman-dance' ||
       run.taskId === 'originman-recovery' ||
+      run.productId === 'originman' ||
       originmanModelIds.has(run.modelId)) &&
     ['local', 'robogo'].includes(run.backend) &&
     run.training?.originmanWorkshop?.phase !== 'evaluate',
@@ -9269,11 +9277,16 @@ function renderOriginmanTrainingWorkbench() {
   const controller = active ? ensureOriginmanReferenceWorkbench() : originmanReferenceController;
   controller?.setActive(active);
   if (!active) return;
-  const run = originmanTrainingRuns().find((item) => item.id === originmanRunState.id);
+  const runs = originmanTrainingRuns();
+  const project = selectedProject();
+  const hiddenByProject = project
+    ? Math.max(0, originmanTrainingRuns({ ignoreProject: true }).length - runs.length)
+    : 0;
+  const run = runs.find((item) => item.id === originmanRunState.id);
   const picker = $('originman-run-select');
   syncSelect(picker, [
     { value: '', textContent: '请选择 Run' },
-    ...originmanTrainingRuns().map((item) => ({
+    ...runs.map((item) => ({
       value: item.id,
       textContent: [
         item.training?.originmanReferenceComposition?.displayName ||
@@ -9289,10 +9302,14 @@ function renderOriginmanTrainingWorkbench() {
   if (run) {
     open.href = recordedRunLink(run);
   } else open.removeAttribute('href');
+  const projectHiddenNote = hiddenByProject > 0 && project
+    ? `当前项目「${projectDisplayName(project)}」隐藏了另外 ${hiddenByProject} 条账号内 OriginMan 训练记录；顶部切回「全部项目」可查看全部。`
+    : '';
   setText('originman-run-selection-hint', run
-    ? '进度、权重、评测和回放均按该 Run 查询。'
-    : originmanRunState.id && state.overview ? '当前项目或账号没有这条 Run。请选择列表中的记录。'
-      : '先选择一条已提交的 Run，再查看本轮结果。');
+    ? ['进度、权重、评测和回放均按该 Run 查询。', projectHiddenNote].filter(Boolean).join(' ')
+    : originmanRunState.id && state.overview
+      ? ['当前项目或账号没有这条 Run。请选择列表中的记录。', projectHiddenNote].filter(Boolean).join(' ')
+      : projectHiddenNote || '先选择一条已提交的 Run，再查看本轮结果。');
   setText('originman-run-action-hint', '在「训练配置」中用参考动作库编舞并提交仿真训练；提交后可在此切换查看各轮结果。');
 }
 

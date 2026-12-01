@@ -212,7 +212,10 @@ export function createStudioDirectRelay(deps: StudioDirectRelayDeps = {}) {
     const setCookies = (upstream.headers.getSetCookie?.() ?? []).filter((cookie) =>
       /^(rdk_sso_web_session|rdk_sso_session|token)=/i.test(cookie.trim()),
     );
-    if (setCookies.length === 0) {
+    const hasWebSession = setCookies.some((cookie) =>
+      /^rdk_sso_web_session=[^;\s]+/i.test(cookie.trim()),
+    );
+    if (!hasWebSession) {
       return {
         status: 502,
         setCookies: [],
@@ -224,14 +227,17 @@ export function createStudioDirectRelay(deps: StudioDirectRelayDeps = {}) {
         redirect: loginRedirect('unavailable'),
       };
     }
-    // 保障安全属性：上游缺省时补齐；Secure 按本服务到达协议对齐，
-    // 避免登录时缺 Secure 而登出时带 Secure 的不对称。
+    // 保障安全属性：上游缺省时补齐 Path=/、HttpOnly、SameSite=Lax；Secure 按
+    // 本服务到达协议对齐，避免登录时缺 Path/Secure 导致旧 Cookie 覆盖或与登出不对称。
     const hardened = setCookies.map((cookie) => {
-      const withHttponly = /httponly/i.test(cookie) ? cookie : `${cookie}; HttpOnly`;
-      const withSameSite = /samesite/i.test(withHttponly)
+      const withPath = /;\s*path=/i.test(cookie) ? cookie : `${cookie}; Path=/`;
+      const withHttponly = /;\s*httponly\b/i.test(withPath) ? withPath : `${withPath}; HttpOnly`;
+      const withSameSite = /;\s*samesite=/i.test(withHttponly)
         ? withHttponly
         : `${withHttponly}; SameSite=Lax`;
-      return secure && !/;\s*secure/i.test(withSameSite) ? `${withSameSite}; Secure` : withSameSite;
+      return secure && !/;\s*secure\b/i.test(withSameSite)
+        ? `${withSameSite}; Secure`
+        : withSameSite;
     });
     return { status: 200, setCookies: hardened, redirect: `${basePath}/` };
   }
@@ -262,7 +268,15 @@ export function createStudioDirectRelay(deps: StudioDirectRelayDeps = {}) {
   }
 
   function applyCookies(response: Response, outcome: RelayOutcome): void {
-    for (const cookie of outcome.setCookies) response.setHeader('set-cookie', cookie);
+    if (outcome.setCookies.length === 0) return;
+    const existing = response.getHeader('set-cookie');
+    const list =
+      existing === undefined
+        ? []
+        : Array.isArray(existing)
+          ? existing.map(String)
+          : [String(existing)];
+    response.setHeader('set-cookie', [...list, ...outcome.setCookies]);
   }
 
   return {
