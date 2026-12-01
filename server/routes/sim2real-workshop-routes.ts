@@ -163,7 +163,7 @@ export function registerSim2RealWorkshopRoutes(
   const motionApi = options.prefix + '/originman-motion';
   router.get(
     motionApi + '/catalog',
-    handlePublic(async () => listOriginmanMotion()),
+    handlePublic(async (request) => listOriginmanMotion({ kind: request.query.kind })),
   );
   router.post(
     motionApi + '/preview',

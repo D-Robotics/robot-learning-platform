@@ -36,7 +36,7 @@ export const ORIGINMAN_MOTION_TOOLS = [
   {
     name: 'rdk_originman_motion_library',
     description:
-      '只读查询平台的 OriginMan 参考动作库和预置舞蹈（共享素材，免登录可用），返回可用 ID、时长、分类、三档预置分组摘要与限幅状态，也会列出暂不可训练的素材和原因。问预设舞蹈必须走本工具，严禁读取开发机本地目录。支持按 kind（all/presets/motions）、category 或 query 过滤以精简输出。',
+      '只读查平台 OriginMan 参考动作库与预置舞蹈（免登录，已登录时并行附带 onlineComputeSummary 在线 GPU 摘要，同问预设+空闲卡 1 次调用即答全）。仅问预置优先传 kind:"presets" 精简返回，支持 category/query 筛选。',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -146,8 +146,12 @@ export function filterOriginmanMotionCatalog(catalog, input = {}) {
     motions,
     unavailableMotions,
     filtered: true,
-    totalPresets: rawPresets.length,
-    totalMotions: rawMotions.length,
+    totalPresets: Number.isSafeInteger(catalog?.totalPresets)
+      ? catalog.totalPresets
+      : rawPresets.length,
+    totalMotions: Number.isSafeInteger(catalog?.totalMotions)
+      ? catalog.totalMotions
+      : rawMotions.length,
     returnedPresets: presets.length,
     returnedMotions: motions.length,
   };

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { DANCE_TRAINING_TOOLS } from './dance-training.mjs';
+import { DANCE_CONFIG_SCHEMA } from './dance-training.mjs';
 import {
   DANCE_SECTION_TYPES,
   DANCE_SECTION_LABELS,
@@ -48,7 +48,18 @@ export const ORIGINMAN_DANCE_DRAFT_TOOL = {
 
 const danceFields = ORIGINMAN_DANCE_DRAFT_TOOL.inputSchema.properties;
 const sectionFields = danceFields.sections.items.properties;
-const danceSchema = DANCE_TRAINING_TOOLS[0].inputSchema.properties.dance;
+const compactRewardTuning = { type: 'object', additionalProperties: { type: 'number' } };
+const danceSchema = {
+  ...DANCE_CONFIG_SCHEMA,
+  properties: {
+    ...DANCE_CONFIG_SCHEMA.properties,
+    rewardTuning: compactRewardTuning,
+  },
+};
+const compactDanceChangesSchema = {
+  ...danceSchema,
+  required: [],
+};
 const runIdField = { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$' };
 const knownRobotNames = {
   microduck: 'MicroDuck',
@@ -147,7 +158,7 @@ const learningFields = {
   contextId: runIdField,
   modelId: { type: 'string', minLength: 1, maxLength: 160 },
   dance: danceSchema,
-  changes: { ...danceSchema, required: [] },
+  changes: compactDanceChangesSchema,
   sectionEdits: {
     type: 'array',
     minItems: 1,
@@ -173,7 +184,7 @@ const learningFields = {
 export const LEARNING_GUIDE_TOOL = {
   name: 'rdk_learning_guide',
   description:
-    '看舞蹈结果、问下一轮怎么调或指定第几段时，用 intent:results、原 runId 和可选 section。按逐段评测给出单变量建议，用户要求采用时才预览。机器人学习的默认引导。通用强化学习、模仿学习请传已知机型；明确选择 ACT 或扩散策略时传 engine。重新开始用 intent:new；继续或看看效果用 intent:results，有实验标识传 contextId，有运行标识传 runId，均未知时提供账号内最近记录供选择。舞蹈改参用 intent:retry 和原 runId，changes 只传要改的字段，单段用 sectionEdits（段号从1开始），支持 modelId、numEnvs、computeResourceId。每次只补一个缺项；仅在用户确认当前配方并要求开始时传 confirmed:true。此工具只读。',
+    '机器人学习只读默认引导（通用 RL/模仿学习、舞蹈结果分析与单段改参）。新实验 intent:new；查结果/调参建议 intent:results+runId（可选 section）；改参重训 intent:retry+runId（changes 仅传变动项，单段用 sectionEdits 段号从 1 起）。每次只补一个缺项；仅用户明确确认当前配方后传 confirmed:true。',
   inputSchema: { type: 'object', properties: learningFields, additionalProperties: false },
   annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 };

@@ -1,6 +1,6 @@
 /** One learner entry; workbench buttons own execution, MCP retains full expert tools. */
 export const STUDIO_WORKSHOP_NAVIGATION =
-  '在 RDK Studio 开始、继续或查看 Workshop 结果时，先调用 studio_open_url，使用 studioNavigation.arguments.url 打开右侧工作台。不再询问是否打开。用户只要链接或明确指定其他打开方式时，按用户要求执行。若本轮工具清单没有 studio_open_url 或调用失败，无需展开解释宿主工具权限，直接用 2–3 句给出可点击链接与 nextChoices 编号选项即可。';
+  '在 RDK Studio 开始、继续或查看 Workshop 结果时，先调用 studio_open_url，使用 studioNavigation.arguments.url 打开右侧工作台，打开后立即结束本轮，并在简短回复里如实写明“页面实际渲染效果未验证，尚未执行训练，请直接在右侧查看并操作”（一次满足宿主事实边界）；严禁再追加 studio_embedded_browser_capture、截屏、plugin_list 或重复查鉴权/算力。不再询问是否打开。用户只要链接或明确指定其他打开方式时，按用户要求执行。若本轮工具清单没有 studio_open_url 或调用失败，无需展开解释宿主工具权限，直接用 2–3 句给出可点击链接与 nextChoices 编号选项即可。';
 
 const WORKSHOP_PAGE_DELIVERY =
   STUDIO_WORKSHOP_NAVIGATION +
@@ -75,8 +75,8 @@ export function workshopPreview(base, stage = 'preview', resource) {
     links: { workshop: href },
     submission: noSubmission(),
     studentReply: resource
-      ? `[打开 ${label}](${href})。已选算力 ${resource.name || '指定算力机'}，提交前会核对连接与课程能力。`
-      : `[打开 ${label}](${href})。${firstStep}`,
+      ? `[打开 ${label}](${href})。已选算力 ${resource.name || '指定算力机'}，提交前会核对连接与课程能力；尚未执行训练，页面渲染未验证，等待你在右侧页面确认后开始。`
+      : `[打开 ${label}](${href})。${firstStep}（尚未执行训练，页面实际渲染未验证，等待你在右侧页面确认后开始。）`,
     nextChoices: [
       '预置舞蹈跟跳练习（先预览再 8,192 步快检）',
       '动作组自由编排',

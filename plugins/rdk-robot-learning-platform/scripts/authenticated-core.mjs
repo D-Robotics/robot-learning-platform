@@ -275,13 +275,13 @@ export async function connectAuthenticatedCore({
     });
     res.end(JSON.stringify(value));
   };
-  const fetchPlatform = async (pathname, options = {}, accountId) => {
-    const { allowAnonymous = false, ...fetchOptions } = options;
+  const fetchPlatform = async (pathname, options = {}, accountId, verifiedCookie = null) => {
+    const { allowAnonymous = false, skipAuth = false, ...fetchOptions } = options;
     const sessionProbe = pathname === '/api/sim2real/auth/session' && fetchOptions.method === 'GET';
-    let cookie = null;
-    if (pathname !== '/healthz') {
+    let cookie = verifiedCookie;
+    if (!cookie && !skipAuth && pathname !== '/healthz') {
       try {
-        cookie = await auth.cookie({ accountId });
+        cookie = await auth.cookie({ accountId, verifySession: sessionProbe });
       } catch (error) {
         if ((!sessionProbe && !allowAnonymous) || error.needsLogin !== true) throw error;
       }
@@ -358,7 +358,24 @@ export async function connectAuthenticatedCore({
         { httpStatus: 409 },
       );
   }
-  async function readWorkspaceJson(route, signal, accountId, request = {}) {
+  async function verifiedWorkspaceSession({ verifySession = false } = {}) {
+    if (typeof auth.verifiedIdentity === 'function') {
+      try {
+        const verified = await auth.verifiedIdentity({ verifySession });
+        if (verified?.accountId && verified?.cookie) return verified;
+      } catch (error) {
+        if (error?.needsLogin === true) {
+          throw loginRequired('LOGIN_REQUIRED', error.message, {
+            nextAction: error.nextAction ?? auth.recovery,
+          });
+        }
+        throw error;
+      }
+    }
+    const accountId = await verifiedWorkspaceAccount();
+    return { accountId, cookie: null };
+  }
+  async function readWorkspaceJson(route, signal, accountId, request = {}, verifiedCookie = null) {
     const response = await fetchPlatform(
       '/api/v1/duck' + route,
       {
@@ -368,6 +385,7 @@ export async function connectAuthenticatedCore({
         signal,
       },
       accountId,
+      verifiedCookie,
     );
     const chunks = [];
     let size = 0;
@@ -871,15 +889,19 @@ export async function connectAuthenticatedCore({
   return {
     authentication: auth,
     async inspectWorkspace(args, { signal } = {}) {
-      const accountId = await verifiedWorkspaceAccount();
-      return inspectWorkspace(args, (route) => readWorkspaceJson(route, signal, accountId), {
-        signal,
-        baseUrl: auth.audience,
-      });
+      const { accountId, cookie } = await verifiedWorkspaceSession();
+      return inspectWorkspace(
+        args,
+        (route) => readWorkspaceJson(route, signal, accountId, {}, cookie),
+        {
+          signal,
+          baseUrl: auth.audience,
+        },
+      );
     },
     async readDatasets({ signal } = {}) {
-      const accountId = await verifiedWorkspaceAccount();
-      const value = await readWorkspaceJson('/datasets', signal, accountId);
+      const { accountId, cookie } = await verifiedWorkspaceSession();
+      const value = await readWorkspaceJson('/datasets', signal, accountId, {}, cookie);
       const { items: datasets, studentReply } = datasetEvidenceList(
         value,
         auth.audience,
@@ -888,13 +910,129 @@ export async function connectAuthenticatedCore({
       );
       return { datasets, studentReply };
     },
-    async listOriginmanMotion({ signal } = {}) {
-      // Shared motion catalog is public on the platform; attach an account cookie
-      // when already signed in (keeping older servers compatible) and fall back
-      // to an anonymous read when unauthenticated or expired.
-      return readWorkspaceJson('/originman-motion/catalog', signal, undefined, {
-        allowAnonymous: true,
+    async listOriginmanMotion({ kind, signal } = {}) {
+      // Shared motion catalog is public on the platform: try anonymous first so we
+      // avoid an extra /api/sso/session round-trip; fall back once with a session
+      // cookie only when talking to legacy pre-public servers that return 401.
+      const suffix =
+        kind === 'presets' || kind === 'motions' ? `?kind=${encodeURIComponent(kind)}` : '';
+      const route = '/originman-motion/catalog' + suffix;
+      try {
+        return await readWorkspaceJson(route, signal, undefined, { skipAuth: true });
+      } catch (error) {
+        if (error?.httpStatus !== 401 && error?.code !== 'LOGIN_REQUIRED') throw error;
+        return readWorkspaceJson(route, signal, undefined, { allowAnonymous: true });
+      }
+    },
+    async readOnlineComputeSummary({ signal } = {}) {
+      if (typeof auth.verifiedIdentity !== 'function') return null;
+      const probeSignal = signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(2000)])
+        : AbortSignal.timeout(2000);
+      try {
+        const verified = await auth.verifiedIdentity({ allowClaim: false, verifySession: false });
+        if (!verified?.cookie) return null;
+        const value = await readWorkspaceJson(
+          '/compute-resources',
+          probeSignal,
+          verified.accountId,
+          {},
+          verified.cookie,
+        );
+        const list = Array.isArray(value?.computeResources) ? value.computeResources : [];
+        const onlineReal = list.filter((item) => item?.status === 'online' && item?.mock !== true);
+        if (!onlineReal.length) return null;
+        const referenceReady = onlineReal.filter(
+          (item) =>
+            !Array.isArray(item.engines) ||
+            item.engines.includes('originman-reference-ppo') ||
+            item.engines.includes('originman-dance-ppo'),
+        );
+        return {
+          onlineCount: onlineReal.length,
+          readyForReferenceCount: referenceReady.length,
+          resources: onlineReal.slice(0, 8).map((item) => ({
+            id: item.id,
+            name: item.name,
+            ...(item.gpuName ? { gpuName: item.gpuName } : {}),
+            ...(Number.isSafeInteger(item.maxConcurrentJobs)
+              ? { maxConcurrentJobs: item.maxConcurrentJobs }
+              : {}),
+          })),
+        };
+      } catch {
+        signal?.throwIfAborted();
+        return null;
+      }
+    },
+    async readRunsList(args = {}, { signal } = {}) {
+      const { accountId, cookie } = await verifiedWorkspaceSession();
+      const params = new URLSearchParams();
+      params.set('view', 'summary');
+      const allowedStringFields = ['modelId', 'projectId', 'status', 'backend', 'taskId'];
+      for (const field of allowedStringFields) {
+        if (typeof args?.[field] === 'string' && args[field].trim()) {
+          params.set(field, args[field].trim());
+        }
+      }
+      if (typeof args?.query === 'string' && args.query.trim()) {
+        params.set('q', args.query.trim());
+      }
+      const rawLimit = Number(args?.limit ?? 12);
+      const limit = Number.isFinite(rawLimit)
+        ? Math.max(1, Math.min(50, Math.trunc(rawLimit)))
+        : 12;
+      params.set('limit', String(limit));
+      const payload = await readWorkspaceJson(
+        `/runs?${params.toString()}`,
+        signal,
+        accountId,
+        {},
+        cookie,
+      );
+      const rawRuns = Array.isArray(payload.runs) ? payload.runs : [];
+      const compactRuns = rawRuns.slice(0, limit).map((item) => {
+        const refCompName = item?.training?.originmanReferenceComposition?.displayName;
+        const danceName =
+          typeof refCompName === 'string' && refCompName.trim() ? refCompName.trim() : undefined;
+        const trainingSteps =
+          item?.metrics?.trainingSteps ??
+          item?.training?.originmanReferenceSummary?.trainingSteps ??
+          undefined;
+        const qualityGatePassed =
+          item?.metrics?.originmanReference?.qualityGatePassed ??
+          item?.metrics?.originmanDance?.qualityGatePassed;
+        return {
+          id: item.id,
+          status: item.status,
+          modelId: item.modelId,
+          ...(item.projectId ? { projectId: item.projectId } : {}),
+          backend: item.backend,
+          ...(item.taskId ? { taskId: item.taskId } : {}),
+          ...(item.contractId ? { contractId: item.contractId } : {}),
+          ...(typeof item.label === 'string' && item.label.trim()
+            ? { label: item.label.trim() }
+            : {}),
+          ...(danceName ? { danceName } : {}),
+          ...(typeof item.summary === 'string' ? { summary: item.summary } : {}),
+          ...(typeof trainingSteps === 'number' ? { trainingSteps } : {}),
+          ...(typeof qualityGatePassed === 'boolean' ? { qualityGatePassed } : {}),
+          ...(item.artifact?.format ? { artifactFormat: item.artifact.format } : {}),
+          ...(item.createdAt ? { createdAt: item.createdAt } : {}),
+        };
       });
+      const total = Number.isSafeInteger(payload.available)
+        ? payload.available
+        : Number.isSafeInteger(payload.total)
+          ? payload.total
+          : compactRuns.length;
+      return {
+        ok: true,
+        runs: compactRuns,
+        total,
+        returned: compactRuns.length,
+        truncated: total > compactRuns.length,
+      };
     },
     async previewOriginmanMotion(composition, { signal, expectedAccountId } = {}) {
       let workspaceAccountId;
@@ -920,7 +1058,7 @@ export async function connectAuthenticatedCore({
       return { ...preview, ...(workspaceAccountId !== undefined && { workspaceAccountId }) };
     },
     async submitOriginmanMotion(args, { signal, expectedAccountId } = {}) {
-      const accountId = await verifiedWorkspaceAccount();
+      const { accountId, cookie } = await verifiedWorkspaceSession();
       assertMotionAccount(accountId, expectedAccountId);
       const {
         contextId,
@@ -932,11 +1070,17 @@ export async function connectAuthenticatedCore({
         expectedStanceProfile,
       } = args;
       const post = (route, body, headers) =>
-        readWorkspaceJson(route, signal, accountId, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', ...headers },
-          body: JSON.stringify(body),
-        });
+        readWorkspaceJson(
+          route,
+          signal,
+          accountId,
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', ...headers },
+            body: JSON.stringify(body),
+          },
+          cookie,
+        );
       const { modelId } = await post('/originman-reference/model', { computeResourceId });
       const taskId = 'originman-reference-track';
       const result = await post(
@@ -977,16 +1121,18 @@ export async function connectAuthenticatedCore({
       return { ...result, taskId };
     },
     async exportOriginmanCpuBundle({ runId } = {}, { signal } = {}) {
-      const accountId = await verifiedWorkspaceAccount();
+      const { accountId, cookie: sessionCookie } = await verifiedWorkspaceSession();
       const requestSignal = AbortSignal.any([
         AbortSignal.timeout(30_000),
         ...(signal ? [signal] : []),
       ]);
       if (!runId) {
         const { runs } = await readWorkspaceJson(
-          '/runs?limit=12&taskId=originman-reference-track',
+          '/runs?limit=12&taskId=originman-reference-track&view=summary',
           requestSignal,
           accountId,
+          {},
+          sessionCookie,
         );
         if (!Array.isArray(runs))
           throw new PluginRequestError('WORKSPACE_INVALID_RESPONSE', '平台未返回跟跳运行列表。', {
@@ -1046,10 +1192,15 @@ export async function connectAuthenticatedCore({
         };
       }
       const allowPrefix = runId.length >= 8;
-      const runResponse = await fetchPlatform('/api/v1/duck/runs/' + encodeURIComponent(runId), {
-        headers: { accept: 'application/json' },
-        signal: requestSignal,
-      });
+      const runResponse = await fetchPlatform(
+        '/api/v1/duck/runs/' + encodeURIComponent(runId),
+        {
+          headers: { accept: 'application/json' },
+          signal: requestSignal,
+        },
+        accountId,
+        sessionCookie,
+      );
       const runPayload = await runResponse.json();
       const runErrCode = runPayload?.code ?? runPayload?.error;
       if (
@@ -1091,6 +1242,8 @@ export async function connectAuthenticatedCore({
           headers: { accept: 'application/zip, application/json' },
           signal: requestSignal,
         },
+        accountId,
+        sessionCookie,
       );
       if (!bundleResponse.ok) {
         const failure = await bundleResponse.json().catch(() => null);
@@ -1176,6 +1329,14 @@ export async function connectAuthenticatedCore({
       const zipPath = path.join(finalDir, `originman-x5-cpu-${run.id}.zip`);
       const bundleDir = path.join(finalDir, 'bundle');
       const targetBoardDir = `/root/originman-x5-cpu-${run.id}`;
+      const remoteZipPath = `/tmp/originman-x5-cpu-${run.id}.zip`;
+      const runnerText = entries.get('act_onnx.py')?.toString('utf8') ?? '';
+      const supportsPreflight =
+        runnerText.includes("'--preflight'") || runnerText.includes('"--preflight"');
+      const preflightTail = supportsPreflight
+        ? 'python3 act_onnx.py --bundle . --preflight'
+        : 'sha256sum -c SHA256SUMS.txt && python3 act_onnx.py --bundle . --dry-synthetic && python3 act_onnx.py --bundle . --selftest';
+      const oneShotPreflightCommand = `mkdir -p '${targetBoardDir}' && python3 -c "import zipfile; zipfile.ZipFile('${remoteZipPath}').extractall('${targetBoardDir}')" && rm -f '${remoteZipPath}' && cd '${targetBoardDir}' && ${preflightTail}`;
       return {
         status: 'exported',
         runId: run.id,
@@ -1183,6 +1344,7 @@ export async function connectAuthenticatedCore({
         runtime: manifest.runtime ?? { provider: 'CPUExecutionProvider', controlHz: 50 },
         motionAuthorized: false,
         requiresHumanHoldConfirmation: true,
+        supportsPreflight,
         bundleSha256,
         policySha256: manifest.policySha256,
         trajectorySha256: manifest.trajectorySha256,
@@ -1194,26 +1356,36 @@ export async function connectAuthenticatedCore({
         bundleDir,
         files: [...CPU_BUNDLE_ALLOWED_ENTRIES],
         targetBoardDir,
+        remoteZipPath,
         boardWorkflow: {
-          step1UploadBundle: `将 ${bundleDir} 下的文件上传到已连接 RDK X5 的 ${targetBoardDir}`,
-          step2VerifyHashes: 'sha256sum -c SHA256SUMS.txt',
+          preflightMode: supportsPreflight ? 'one-shot-flag' : 'legacy-chained',
+          oneShotUploadZip: `仅上传单个压缩包 ${zipPath} 到板端 ${remoteZipPath}（1 次上传即可，勿逐个上传 bundleDir 内文件）`,
+          oneShotPreflightCommand,
+          step1UploadBundle: `优先单文件上传 ${zipPath} 到 ${remoteZipPath} 并执行 oneShotPreflightCommand（或在无法解压时将 ${bundleDir} 下的文件上传到已连接 RDK X5 的 ${targetBoardDir}）`,
+          step2VerifyHashes: supportsPreflight
+            ? 'sha256sum -c SHA256SUMS.txt（已内置于 --preflight）'
+            : 'sha256sum -c SHA256SUMS.txt（已串联进 oneShotPreflightCommand）',
           step2bOfflineOnnxruntimeFallback:
             '若板端回报 onnxruntime_missing：有外网时执行 python3 -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple "onnxruntime<1.22"；仅接 Type-C 无外网时，在宿主本机下载 cp310 aarch64 wheel（python3 -m pip download -i https://pypi.tuna.tsinghua.edu.cn/simple --dest /tmp/x5-ort-wheels --only-binary=:all: --platform manylinux_2_27_aarch64 --platform manylinux_2_28_aarch64 --platform manylinux2014_aarch64 --python-version 310 --implementation cp --abi cp310 "onnxruntime==1.20.1" "numpy==1.26.4" && rm -f /tmp/x5-ort-wheels/numpy-*.whl），scp 传至板端 /tmp/x5-ort-wheels/ 后执行 python3 -m pip install --no-index --find-links /tmp/x5-ort-wheels onnxruntime && rm -rf /tmp/x5-ort-wheels',
-          step3DrySynthetic: 'python3 act_onnx.py --bundle . --dry-synthetic',
-          step4HardwareSelftest:
-            'python3 act_onnx.py --bundle . --selftest（纯只读免 --confirm YES，2s JSON 汇报串口占用/电池 ≥12.75V/IMU 直立角/舵机）',
+          step3DrySynthetic: supportsPreflight
+            ? 'python3 act_onnx.py --bundle . --dry-synthetic（已内置于 --preflight）'
+            : 'python3 act_onnx.py --bundle . --dry-synthetic（已串联进 oneShotPreflightCommand）',
+          step4HardwareSelftest: supportsPreflight
+            ? 'python3 act_onnx.py --bundle . --selftest（已内置于 --preflight；纯只读免 --confirm YES，2s JSON 汇报串口占用/电池 ≥12.75V/IMU 直立角/舵机）'
+            : 'python3 act_onnx.py --bundle . --selftest（已串联进 oneShotPreflightCommand；纯只读免 --confirm YES，2s JSON 汇报串口占用/电池 ≥12.75V/IMU 直立角/舵机）',
           step5SupervisedStartAfterHumanConfirm:
             'python3 act_onnx.py --bundle . --speed 0.5 --alpha 0.25 --confirm YES（默认自动跑满整支舞，无需 --seconds）',
         },
       };
     },
     async rehearseOriginmanDanceCpu({ runId, deviceId }, { signal } = {}) {
-      const accountId = await verifiedWorkspaceAccount();
+      const { accountId, cookie: sessionCookie } = await verifiedWorkspaceSession();
       const requestSignal = AbortSignal.any([
         AbortSignal.timeout(30_000),
         ...(signal ? [signal] : []),
       ]);
-      const read = (route, options) => readWorkspaceJson(route, requestSignal, accountId, options);
+      const read = (route, options) =>
+        readWorkspaceJson(route, requestSignal, accountId, options, sessionCookie);
       const { run } = await read('/runs/' + encodeURIComponent(runId));
       if (run?.id !== runId)
         throw new PluginRequestError('WORKSPACE_EVIDENCE_MISMATCH', '平台未确认指定的原 Run。', {

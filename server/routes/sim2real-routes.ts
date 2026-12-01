@@ -1136,9 +1136,10 @@ function publicModel(model: Sim2RealModelRecord): Sim2RealModelRecord {
 
 function publicRun(
   run: Sim2RealRunRecord,
-  models: readonly Sim2RealModelRecord[],
+  models: readonly Sim2RealModelRecord[] | ReadonlyMap<string, Sim2RealModelRecord>,
 ): Sim2RealRunRecord {
-  const model = models.find((item) => item.id === run.modelId);
+  const model =
+    'get' in models ? models.get(run.modelId) : models.find((item) => item.id === run.modelId);
   return {
     ...run,
     ...(model
@@ -1152,15 +1153,110 @@ function publicRun(
 
 function publicDeployment(
   deployment: Sim2RealDeploymentRecord,
-  models: readonly Sim2RealModelRecord[],
+  models: readonly Sim2RealModelRecord[] | ReadonlyMap<string, Sim2RealModelRecord>,
 ): Sim2RealDeploymentRecord & { productId?: Sim2RealRobotId; contractId?: string } {
-  const model = models.find((item) => item.id === deployment.modelId);
+  const model =
+    'get' in models
+      ? models.get(deployment.modelId)
+      : models.find((item) => item.id === deployment.modelId);
   return {
     ...deployment,
     ...(model
       ? {
           productId: model.manifest.robot.id,
           contractId: model.manifest.contract.id,
+        }
+      : {}),
+  };
+}
+
+function publicRunSummary(
+  run: Sim2RealRunRecord,
+  models: readonly Sim2RealModelRecord[] | ReadonlyMap<string, Sim2RealModelRecord>,
+): Record<string, unknown> {
+  const enriched = publicRun(run, models);
+  const comp = enriched.training?.originmanReferenceComposition;
+  const refSummary = enriched.training?.originmanReferenceSummary;
+  const refMetrics = enriched.metrics?.originmanReference as Record<string, unknown> | undefined;
+  const danceMetrics = enriched.metrics?.originmanDance as Record<string, unknown> | undefined;
+  return {
+    id: enriched.id,
+    modelId: enriched.modelId,
+    ...(enriched.productId ? { productId: enriched.productId } : {}),
+    ...(enriched.contractId ? { contractId: enriched.contractId } : {}),
+    ...(enriched.projectId ? { projectId: enriched.projectId } : {}),
+    ...(enriched.taskId ? { taskId: enriched.taskId } : {}),
+    ...(enriched.label ? { label: enriched.label } : {}),
+    backend: enriched.backend,
+    status: enriched.status,
+    ...(typeof enriched.mock === 'boolean' ? { mock: enriched.mock } : {}),
+    summary: enriched.summary,
+    createdAt: enriched.createdAt,
+    ...(enriched.finishedAt ? { finishedAt: enriched.finishedAt } : {}),
+    ...(enriched.computeResourceId ? { computeResourceId: enriched.computeResourceId } : {}),
+    ...(enriched.artifact
+      ? {
+          artifact: {
+            ...(enriched.artifact.format ? { format: enriched.artifact.format } : {}),
+            ...(enriched.artifact.sha256 ? { sha256: enriched.artifact.sha256 } : {}),
+            ...(typeof enriched.artifact.deployable === 'boolean'
+              ? { deployable: enriched.artifact.deployable }
+              : {}),
+          },
+        }
+      : {}),
+    ...(enriched.training
+      ? {
+          training: {
+            ...(enriched.training.profile ? { profile: enriched.training.profile } : {}),
+            ...(enriched.training.engine ? { engine: enriched.training.engine } : {}),
+            ...(refSummary ? { originmanReferenceSummary: refSummary } : {}),
+            ...(comp
+              ? {
+                  originmanReferenceComposition: {
+                    source: comp.source,
+                    displayName: comp.displayName,
+                    ...(typeof comp.bpm === 'number' ? { bpm: comp.bpm } : {}),
+                  },
+                }
+              : {}),
+          },
+        }
+      : {}),
+    ...(enriched.metrics
+      ? {
+          metrics: {
+            ...(typeof enriched.metrics.trainingSteps === 'number'
+              ? { trainingSteps: enriched.metrics.trainingSteps }
+              : {}),
+            ...(refMetrics
+              ? {
+                  originmanReference: {
+                    ...(typeof refMetrics.qualityGatePassed === 'boolean'
+                      ? { qualityGatePassed: refMetrics.qualityGatePassed }
+                      : {}),
+                    ...(typeof refMetrics.framesExpected === 'number'
+                      ? { framesExpected: refMetrics.framesExpected }
+                      : {}),
+                    ...(typeof refMetrics.framesEvaluated === 'number'
+                      ? { framesEvaluated: refMetrics.framesEvaluated }
+                      : {}),
+                    ...(typeof refMetrics.maxTiltDeg === 'number'
+                      ? { maxTiltDeg: refMetrics.maxTiltDeg }
+                      : {}),
+                  },
+                }
+              : {}),
+            ...(danceMetrics
+              ? {
+                  originmanDance: {
+                    ...(typeof danceMetrics.qualityGatePassed === 'boolean'
+                      ? { qualityGatePassed: danceMetrics.qualityGatePassed }
+                      : {}),
+                  },
+                }
+              : {}),
+          },
         }
       : {}),
   };
@@ -3064,6 +3160,7 @@ export function createSim2RealRouter(
         listSim2RealArtifacts(owner),
         listSim2RealEvaluations(owner),
       ]);
+      const modelsById = new Map(models.map((item) => [item.id, item]));
       const contractRegistry = availableContractsFor(models);
       const selectedContracts = contractRegistry.contracts[selectedProductId];
       // MicroDuck has one fixed, built-in contract.  RDK Duck is
@@ -3097,8 +3194,8 @@ export function createSim2RealRouter(
         // Duck does not inherit these dimensions.
         contract: MICRODUCK_SIM2REAL_CONTRACT,
         models: models.map(publicModel),
-        runs: runs.map((run) => publicRun(run, models)),
-        deployments: deployments.map((deployment) => publicDeployment(deployment, models)),
+        runs: runs.map((run) => publicRun(run, modelsById)),
+        deployments: deployments.map((deployment) => publicDeployment(deployment, modelsById)),
         // Promotion-flow surfaces: the first-class registry (artifact
         // lifecycle) and evaluation evidence are what the deploy view's
         // candidate → validated → published chain renders. Capped like the
@@ -6063,8 +6160,11 @@ export function createSim2RealRouter(
       const owner = requestOwner(request, response, auth);
       if (owner === null) return;
       noStore(response);
-      const models = await listSim2RealModels(owner);
-      const allRuns = await listSim2RealRuns(owner);
+      const [models, allRuns] = await Promise.all([
+        listSim2RealModels(owner),
+        listSim2RealRuns(owner),
+      ]);
+      const modelsById = new Map(models.map((item) => [item.id, item]));
       const taskId = queryText(request.query.taskId);
       const modelId = queryText(request.query.modelId);
       const projectId = queryText(request.query.projectId);
@@ -6087,9 +6187,13 @@ export function createSim2RealRouter(
               `${run.id} ${run.label ?? ''} ${run.summary}`.toLowerCase().includes(search)),
         )
         .slice(0, limit);
+      const view = queryText(request.query.view);
+      const summaryView = view === 'summary';
       response.json({
         ok: true,
-        runs: runs.map((run) => publicRun(run, models)),
+        runs: runs.map((run) =>
+          summaryView ? publicRunSummary(run, modelsById) : publicRun(run, modelsById),
+        ),
         total: runs.length,
         available: allRuns.length,
       });
@@ -6414,11 +6518,14 @@ export function createSim2RealRouter(
       const owner = requestOwner(request, response, auth);
       if (owner === null) return;
       noStore(response);
-      const models = await listSim2RealModels(owner);
-      const deployments = await listSim2RealDeployments(owner);
+      const [models, deployments] = await Promise.all([
+        listSim2RealModels(owner),
+        listSim2RealDeployments(owner),
+      ]);
+      const modelsById = new Map(models.map((item) => [item.id, item]));
       response.json({
         ok: true,
-        deployments: deployments.map((deployment) => publicDeployment(deployment, models)),
+        deployments: deployments.map((deployment) => publicDeployment(deployment, modelsById)),
       });
     }),
   );

@@ -243,6 +243,16 @@ function buildJointMapDocument() {
   };
 }
 
+let cachedJointMapBytes: Buffer | null = null;
+function loadJointMapBytes(): Buffer {
+  if (cachedJointMapBytes) return cachedJointMapBytes;
+  cachedJointMapBytes = Buffer.from(
+    JSON.stringify(buildJointMapDocument(), null, 2) + '\n',
+    'utf8',
+  );
+  return cachedJointMapBytes;
+}
+
 let cachedRunnerScript: Buffer | null = null;
 async function loadCpuRunnerScript(): Promise<Buffer> {
   if (cachedRunnerScript) return cachedRunnerScript;
@@ -353,10 +363,20 @@ export async function buildOriginmanX5CpuBundle(
     };
   }
 
-  const policy = await resolveRunPolicyDownload(run, owner, accountId, {
-    timeoutMs: 15_000,
-    retain: true,
-  });
+  const [policy, trajectory, runnerScriptBytes] = await Promise.all([
+    resolveRunPolicyDownload(run, owner, accountId, {
+      timeoutMs: 15_000,
+      retain: true,
+    }),
+    resolveRunReferenceTrajectory(
+      run,
+      trajectorySha256,
+      typeof refMetrics?.referenceSha256 === 'string' ? refMetrics.referenceSha256 : undefined,
+      owner,
+      accountId,
+    ),
+    loadCpuRunnerScript(),
+  ]);
   if (!policy.ok) {
     return {
       ok: false as const,
@@ -365,14 +385,6 @@ export async function buildOriginmanX5CpuBundle(
       message: policy.message,
     };
   }
-
-  const trajectory = await resolveRunReferenceTrajectory(
-    run,
-    trajectorySha256,
-    typeof refMetrics?.referenceSha256 === 'string' ? refMetrics.referenceSha256 : undefined,
-    owner,
-    accountId,
-  );
   if (trajectory === 'trajectory-unavailable') {
     return {
       ok: false as const,
@@ -403,11 +415,7 @@ export async function buildOriginmanX5CpuBundle(
   const refNpzBytes = encodeReferenceNpz(trajectory);
   const refNpzSha256 = sha256Hex(refNpzBytes);
   const referenceJsonBytes = Buffer.from(JSON.stringify(trajectory) + '\n', 'utf8');
-  const jointMapBytes = Buffer.from(
-    JSON.stringify(buildJointMapDocument(), null, 2) + '\n',
-    'utf8',
-  );
-  const runnerScriptBytes = await loadCpuRunnerScript();
+  const jointMapBytes = loadJointMapBytes();
 
   const manifest = {
     schemaVersion: 1,
@@ -458,15 +466,16 @@ export async function buildOriginmanX5CpuBundle(
 ## 在 RDK X5 上的四步执行流程（讲师现场扶机确认）
 
 \`\`\`bash
-# 1) 解压并校验全部文件摘要 + 纯软件 50Hz CPU 推理自检（不动电机）
-unzip originman-x5-cpu-${run.id}.zip -d originman-cpu-${run.id.slice(0, 8)}
+# 1) 解压并一键执行文件摘要校验 + 50Hz CPU 推理 + 硬件只读自检（不动电机，无需 --confirm YES）
+unzip -o originman-x5-cpu-${run.id}.zip -d originman-cpu-${run.id.slice(0, 8)}
 cd originman-cpu-${run.id.slice(0, 8)}
-sha256sum -c SHA256SUMS.txt
-python3 act_onnx.py --dry-synthetic
+python3 act_onnx.py --bundle . --preflight
 
-# 2) 停掉独占 /dev/ttyS1 串口的后台服务，做只读舵机回读 + IMU 直立角 + 电池电压自检（不动电机，无需 --confirm YES）
+# （如需分步排查，也可单独执行：sha256sum -c SHA256SUMS.txt / python3 act_onnx.py --dry-synthetic / sudo systemctl stop originman.service && python3 act_onnx.py --selftest）
+
+# 2) 若 --preflight 提示 originman_service_active，停掉串口服务后复跑一次 --preflight
 sudo systemctl stop originman.service
-python3 act_onnx.py --selftest
+python3 act_onnx.py --bundle . --preflight
 
 # 3) 有人扶机保护下，先半速（--speed 0.5）低幅度（--alpha 0.3）跑完完整舞段（默认按总帧数自动计算时长，无需手写 --seconds）
 python3 act_onnx.py --speed 0.5 --alpha 0.3 --confirm YES --csv /tmp/run-half.csv

@@ -5574,6 +5574,22 @@ describe('admin platform-config routes', () => {
       const passedRun = (passedResp.body as { run: { summary: string } }).run;
       expect(passedRun.summary).toContain('仿真达标，PPO 训练有效');
       expect(passedRun.summary).toContain('20.0%');
+
+      const summaryListResp = await invoke(router, 'get', '/api/sim2real/runs', {
+        query: { view: 'summary', limit: '10' },
+      });
+      expect(summaryListResp.statusCode).toBe(200);
+      const summaryRuns = (summaryListResp.body as { runs: Array<Record<string, unknown>> }).runs;
+      const summaryPassed = summaryRuns.find((item) => item.id === runPassed.id) as
+        | {
+            metrics?: { originmanReference?: Record<string, unknown> };
+            training?: Record<string, unknown>;
+          }
+        | undefined;
+      expect(summaryPassed).toBeTruthy();
+      expect(summaryPassed?.metrics?.originmanReference?.qualityGatePassed).toBe(true);
+      expect(summaryPassed?.metrics?.originmanReference?.referenceSha256).toBeUndefined();
+      expect(summaryPassed?.training?.algorithm).toBeUndefined();
     } finally {
       globalThis.fetch = originalFetch;
     }

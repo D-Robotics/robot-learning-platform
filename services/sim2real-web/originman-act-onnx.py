@@ -38,6 +38,40 @@ def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def verify_sha256sums(bundle_dir: Path) -> dict:
+    sums_path = bundle_dir / "SHA256SUMS.txt"
+    if not sums_path.is_file():
+        return {"present": False, "ok": True, "verifiedFiles": 0, "mismatches": []}
+    verified = 0
+    mismatches = []
+    for raw_line in sums_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        parts = line.split(None, 1)
+        if len(parts) != 2 or len(parts[0]) != 64:
+            mismatches.append({"file": line, "reason": "malformed_row"})
+            continue
+        expected_hex, rel_name = parts[0].lower(), parts[1].strip()
+        if rel_name.startswith("/") or ".." in Path(rel_name).parts or "/" in rel_name or "\\" in rel_name:
+            mismatches.append({"file": rel_name, "reason": "invalid_path"})
+            continue
+        target = bundle_dir / rel_name
+        if not target.is_file():
+            mismatches.append({"file": rel_name, "reason": "missing"})
+            continue
+        if sha256_file(target) != expected_hex:
+            mismatches.append({"file": rel_name, "reason": "digest_mismatch"})
+            continue
+        verified += 1
+    return {
+        "present": True,
+        "ok": len(mismatches) == 0 and verified > 0,
+        "verifiedFiles": verified,
+        "mismatches": mismatches,
+    }
+
+
 def load_verified_bundle(bundle_dir: Path):
     manifest = json.loads((bundle_dir / "manifest.json").read_text(encoding="utf-8"))
     if manifest.get("contractId") != "custom-policy-originman-reference-v2":
@@ -133,7 +167,7 @@ def step_residual_target(
     return action.astype(np.float32), target18.astype(np.float32)
 
 
-def run_dry_synthetic(manifest, session, joint_pos, fps, cycles: int = 100):
+def run_dry_synthetic(manifest, session, joint_pos, fps, cycles: int = 100, quiet: bool = False):
     stance20 = np.asarray(manifest["stanceRad20"], dtype=np.float32)
     neutral18 = stance20[2:]
     residual_scale18 = np.asarray(manifest["residualScale18"], dtype=np.float32)
@@ -179,7 +213,8 @@ def run_dry_synthetic(manifest, session, joint_pos, fps, cycles: int = 100):
         },
         "motorsTouched": False,
     }
-    print("DRY_SYNTHETIC_PASS " + json.dumps(summary))
+    if not quiet:
+        print("DRY_SYNTHETIC_PASS " + json.dumps(summary))
     return summary
 
 
@@ -364,6 +399,11 @@ def main():
     ap.add_argument("--serial", default="/dev/ttyS1", help="Bus servo serial device on X5")
     ap.add_argument("--dry-synthetic", action="store_true", help="Verify ONNX + ref.npz on CPU without hardware")
     ap.add_argument("--selftest", action="store_true", help="Read-only 18-servo + IMU + battery + serial check (no motor writes, no --confirm YES required)")
+    ap.add_argument(
+        "--preflight",
+        action="store_true",
+        help="Read-only one-shot preflight: SHA256SUMS + --dry-synthetic + --selftest in one command (no motor writes, no --confirm YES required)",
+    )
     ap.add_argument("--dry", action="store_true", help="Read real sensors and run CPU inference without writing servos")
     ap.add_argument("--confirm", default="", help="Pass YES to authorize live motor actuation")
     ap.add_argument("--alpha", type=float, default=0.3, help="Authority blend from stance (0.3 cautious .. 1.0 full)")
@@ -389,21 +429,77 @@ def main():
     a = ap.parse_args()
 
     bundle_dir = Path(a.bundle).resolve()
-    manifest, policy_bytes, joint_pos, _joint_vel, fps, jm = load_verified_bundle(bundle_dir)
+    sha_check = verify_sha256sums(bundle_dir) if a.preflight else None
+    if a.preflight and sha_check is not None and sha_check["present"] and not sha_check["ok"]:
+        print(
+            "PREFLIGHT_FAIL "
+            + json.dumps(
+                {
+                    "ok": False,
+                    "mode": "preflight",
+                    "motorsTouched": False,
+                    "sha256Check": sha_check,
+                    "blockers": ["sha256_mismatch"],
+                    "action": "Re-upload bundle zip and verify SHA256SUMS.txt",
+                }
+            )
+        )
+        sys.exit(4)
+    try:
+        manifest, policy_bytes, joint_pos, _joint_vel, fps, jm = load_verified_bundle(bundle_dir)
+    except Exception as exc:
+        if a.preflight:
+            print(
+                "PREFLIGHT_FAIL "
+                + json.dumps(
+                    {
+                        "ok": False,
+                        "mode": "preflight",
+                        "motorsTouched": False,
+                        "sha256Check": sha_check,
+                        "blockers": ["bundle_invalid"],
+                        "detail": str(exc),
+                        "action": "Re-export and re-upload bundle zip",
+                    }
+                )
+            )
+            sys.exit(4)
+        raise
 
-    read_only_mode = bool(a.selftest or a.dry)
+    read_only_mode = bool(a.selftest or a.preflight or a.dry)
     if not a.dry_synthetic and not read_only_mode and a.confirm != "YES":
         print("REFUSED: pass --confirm YES after stopping originman.service and preparing a spotter.")
         sys.exit(2)
 
     recommended_run_seconds = compute_run_seconds(len(joint_pos), fps, a.speed, None, selftest=False)
-    effective_seconds = compute_run_seconds(len(joint_pos), fps, a.speed, a.seconds, selftest=bool(a.selftest))
+    effective_seconds = compute_run_seconds(
+        len(joint_pos), fps, a.speed, a.seconds, selftest=bool(a.selftest or a.preflight)
+    )
+    recommended_start_cmd = "python3 act_onnx.py --bundle . --speed 0.5 --alpha 0.25 --confirm YES"
 
     try:
         session = create_cpu_session(policy_bytes)
     except ModuleNotFoundError as exc:
         if exc.name == "onnxruntime":
-            if a.selftest:
+            if a.preflight:
+                print(
+                    "PREFLIGHT_FAIL "
+                    + json.dumps(
+                        {
+                            "ok": False,
+                            "mode": "preflight",
+                            "motorsTouched": False,
+                            "runId": manifest.get("runId"),
+                            "sha256Check": sha_check,
+                            "originmanServiceActive": probe_originman_service_active(),
+                            "recommendedRunSeconds": recommended_run_seconds,
+                            "recommendedStartCommand": recommended_start_cmd,
+                            "blockers": ["onnxruntime_missing"],
+                            "action": "python3 -m pip install onnxruntime",
+                        }
+                    )
+                )
+            elif a.selftest:
                 print(
                     "SELFTEST_FAIL "
                     + json.dumps(
@@ -430,9 +526,30 @@ def main():
         run_dry_synthetic(manifest, session, joint_pos, fps)
         return
 
+    dry_summary = run_dry_synthetic(manifest, session, joint_pos, fps, quiet=True) if a.preflight else None
+
     service_active = probe_originman_service_active()
     if service_active is True:
-        if a.selftest:
+        if a.preflight:
+            print(
+                "PREFLIGHT_FAIL "
+                + json.dumps(
+                    {
+                        "ok": False,
+                        "mode": "preflight",
+                        "motorsTouched": False,
+                        "runId": manifest.get("runId"),
+                        "sha256Check": sha_check,
+                        "drySynthetic": dry_summary,
+                        "originmanServiceActive": True,
+                        "recommendedRunSeconds": recommended_run_seconds,
+                        "recommendedStartCommand": recommended_start_cmd,
+                        "blockers": ["originman_service_active"],
+                        "action": "sudo systemctl stop originman.service",
+                    }
+                )
+            )
+        elif a.selftest:
             print(
                 "SELFTEST_FAIL "
                 + json.dumps(
@@ -473,7 +590,27 @@ def main():
     try:
         board = open_hardware_board(a.serial)
     except Exception as exc:
-        if a.selftest:
+        if a.preflight:
+            print(
+                "PREFLIGHT_FAIL "
+                + json.dumps(
+                    {
+                        "ok": False,
+                        "mode": "preflight",
+                        "motorsTouched": False,
+                        "runId": manifest.get("runId"),
+                        "sha256Check": sha_check,
+                        "drySynthetic": dry_summary,
+                        "originmanServiceActive": service_active,
+                        "recommendedRunSeconds": recommended_run_seconds,
+                        "recommendedStartCommand": recommended_start_cmd,
+                        "blockers": ["hardware_controller_unavailable"],
+                        "detail": str(exc),
+                        "action": f"Connect OriginMan robot controller on {a.serial} with hiwonder SDK installed",
+                    }
+                )
+            )
+        elif a.selftest:
             print(
                 "SELFTEST_FAIL "
                 + json.dumps(
@@ -498,7 +635,28 @@ def main():
         if p is not None:
             pos0[ch] = p
     if len(pos0) < 16:
-        if a.selftest:
+        if a.preflight:
+            print(
+                "PREFLIGHT_FAIL "
+                + json.dumps(
+                    {
+                        "ok": False,
+                        "mode": "preflight",
+                        "motorsTouched": False,
+                        "runId": manifest.get("runId"),
+                        "sha256Check": sha_check,
+                        "drySynthetic": dry_summary,
+                        "originmanServiceActive": service_active,
+                        "servosResponded": len(pos0),
+                        "servosExpected": len(servo),
+                        "recommendedRunSeconds": recommended_run_seconds,
+                        "recommendedStartCommand": recommended_start_cmd,
+                        "blockers": ["servos_insufficient"],
+                        "action": "sudo systemctl stop originman.service",
+                    }
+                )
+            )
+        elif a.selftest:
             print(
                 "SELFTEST_FAIL "
                 + json.dumps(
@@ -521,7 +679,8 @@ def main():
                 "(did you run `sudo systemctl stop originman.service`?)"
             )
         sys.exit(3)
-    print(f"PREFLIGHT ok={len(pos0)}/{len(servo)} rad_per_pwm={rad_per_pwm}", flush=True)
+    if not a.preflight:
+        print(f"PREFLIGHT ok={len(pos0)}/{len(servo)} rad_per_pwm={rad_per_pwm}", flush=True)
 
     channels = sorted(servo)
     snap = {ch: pos0.get(ch) for ch in channels}
@@ -550,7 +709,7 @@ def main():
     reader.start()
 
     try:
-        if a.selftest:
+        if a.selftest or a.preflight:
             ok, summary = run_hardware_selftest(
                 board=board,
                 channels=channels,
@@ -560,7 +719,22 @@ def main():
                 service_active=service_active,
                 recommended_run_seconds=recommended_run_seconds,
             )
-            print(f"SELFTEST_{'PASS' if ok else 'FAIL'} " + json.dumps(summary))
+            if a.preflight:
+                combined = {
+                    "ok": ok,
+                    "mode": "preflight",
+                    "motorsTouched": False,
+                    "runId": manifest.get("runId"),
+                    "sha256Check": sha_check,
+                    "drySynthetic": dry_summary,
+                    "selftest": summary,
+                    "recommendedRunSeconds": recommended_run_seconds,
+                    "recommendedStartCommand": recommended_start_cmd,
+                    "blockers": summary["blockers"],
+                }
+                print(f"PREFLIGHT_{'PASS' if ok else 'FAIL'} " + json.dumps(combined))
+            else:
+                print(f"SELFTEST_{'PASS' if ok else 'FAIL'} " + json.dumps(summary))
             sys.exit(0 if ok else 4)
 
         accs = []

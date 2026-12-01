@@ -287,6 +287,32 @@ it('shared OriginMan motion catalog and previews work without login while accoun
       motions: [{ id: 'arms', displayName: '摆臂' }],
     });
 
+    const presetsOnlyRes = await fetch(base + '/originman-motion/catalog?kind=presets');
+    expect(presetsOnlyRes.status).toBe(200);
+    const presetsOnly = await presetsOnlyRes.json();
+    expect(presetsOnly).toMatchObject({
+      ok: true,
+      catalogSource: 'configured-library',
+      presets: [{ id: 'shared-show', displayName: '共享预置舞' }],
+      totalPresets: 1,
+      totalMotions: 1,
+    });
+    expect(presetsOnly.motions).toBeUndefined();
+
+    const motionsOnlyRes = await fetch(base + '/originman-motion/catalog?kind=motions');
+    expect(motionsOnlyRes.status).toBe(200);
+    const motionsOnly = await motionsOnlyRes.json();
+    expect(motionsOnly).toMatchObject({
+      ok: true,
+      motions: [{ id: 'arms', displayName: '摆臂' }],
+      totalPresets: 1,
+      totalMotions: 1,
+    });
+    expect(motionsOnly.presets).toBeUndefined();
+
+    const invalidKindRes = await fetch(base + '/originman-motion/catalog?kind=bogus');
+    expect(invalidKindRes.status).toBe(400);
+
     const previewRes = await fetch(base + '/originman-motion/preview', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

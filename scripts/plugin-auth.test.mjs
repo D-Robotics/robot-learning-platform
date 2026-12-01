@@ -773,3 +773,81 @@ test('login recovery text follows the configured Studio inheritance mode', async
       else delete process.env[key];
   }
 });
+
+test('concurrent cookie() calls coalesce /api/sso/session while sequential revocation remains immediate', async (t) => {
+  const f = fixture(t);
+  let sessionHits = 0;
+  let releaseSession;
+  const wrappedFetch = async (...args) => {
+    if (String(args[0]) === base + '/api/sso/session') {
+      sessionHits += 1;
+      if (releaseSession) {
+        const wait = releaseSession;
+        releaseSession = null;
+        await wait;
+      }
+    }
+    return f.fetchImpl(...args);
+  };
+  const a = createPluginAuth({
+    env: { RDK_SIM2REAL_MCP_BASE_URL: base },
+    cacheDirectory: f.dir,
+    fetchImpl: wrappedFetch,
+    now: f.now,
+    openUrl: async () => {},
+  });
+  // Unauthenticated verifiedIdentity({ allowClaim: false }) returns null with 0 network calls.
+  assert.equal(await a.verifiedIdentity({ allowClaim: false }), null);
+  assert.equal(f.seen.length, 0);
+
+  await a.call('rdk_auth_login', { openBrowser: false });
+  f.approve('alice');
+  assert.equal((await a.status()).authenticated, true);
+  sessionHits = 0;
+
+  // 4 concurrent cookie() calls share 1 single in-flight /api/sso/session verification.
+  let resolveGate;
+  releaseSession = new Promise((resolve) => {
+    resolveGate = resolve;
+  });
+  const pendingCookies = Promise.all([a.cookie(), a.cookie(), a.cookie(), a.cookie()]);
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  resolveGate();
+  const cookies = await pendingCookies;
+  assert.equal(sessionHits, 1);
+  assert.equal(new Set(cookies).size, 1);
+
+  // Sequential revocation is still caught immediately (no post-flight stale caching).
+  f.revoke();
+  assert.equal((await a.status()).authenticated, false);
+  assert.equal(sessionHits, 2);
+
+  // verifySession: false skips redundant /api/sso/session within 30s window after first verification,
+  // while still clearing immediately on invalidate() or default cookie() / status().
+  const f2 = fixture(t);
+  let sessionHits2 = 0;
+  const a2 = createPluginAuth({
+    env: { RDK_SIM2REAL_MCP_BASE_URL: base },
+    cacheDirectory: f2.dir,
+    fetchImpl: async (...args) => {
+      if (String(args[0]) === base + '/api/sso/session') sessionHits2 += 1;
+      return f2.fetchImpl(...args);
+    },
+    now: f2.now,
+    openUrl: async () => {},
+  });
+  await a2.call('rdk_auth_login', { openBrowser: false });
+  f2.approve('alice');
+  assert.equal((await a2.status()).authenticated, true);
+  const hitsAfterLogin = sessionHits2;
+  const c1 = await a2.cookie({ verifySession: false });
+  const c2 = await a2.cookie({ verifySession: false });
+  assert.equal(c1, c2);
+  assert.equal(
+    sessionHits2,
+    hitsAfterLogin,
+    'verifySession:false must reuse recent verified cookie',
+  );
+  await a2.invalidate(c1);
+  await assert.rejects(a2.cookie({ verifySession: false }), /连接学习平台/);
+});

@@ -173,19 +173,37 @@ function presetReference(value: unknown): PresetReference {
   };
 }
 
+let catalogCache: {
+  file: string;
+  mtimeMs: number;
+  size: number;
+  catalog: Catalog;
+} | null = null;
+
 async function loadCatalog(): Promise<Catalog> {
   const directory = process.env.RDK_ORIGINMAN_MOTION_DIR?.trim();
   if (!directory) return builtIn;
   try {
     if (!path.isAbsolute(directory)) throw Error('Motion directory must be absolute');
+    const catalogFile = path.join(directory, 'catalog.json');
+    const stat = await lstat(catalogFile);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 256 * 1024) {
+      throw Error('Invalid catalog file');
+    }
+    if (
+      catalogCache &&
+      catalogCache.file === catalogFile &&
+      catalogCache.mtimeMs === stat.mtimeMs &&
+      catalogCache.size === stat.size
+    ) {
+      return catalogCache.catalog;
+    }
     const {
       schemaVersion,
       motions,
       presets,
       unavailableMotions = [],
-    } = record(
-      JSON.parse((await readBounded(path.join(directory, 'catalog.json'), 256 * 1024)).toString()),
-    );
+    } = record(JSON.parse((await readBounded(catalogFile, 256 * 1024)).toString()));
     if (
       schemaVersion !== 1 ||
       !Array.isArray(motions) ||
@@ -285,12 +303,19 @@ async function loadCatalog(): Promise<Catalog> {
       new Set(safePresets.map(({ id }) => id)).size !== safePresets.length
     )
       throw Error('Duplicate catalog identifier');
-    return {
+    const loaded: Catalog = {
       motions: safeMotions,
       presets: safePresets,
       unavailableMotions: safeUnavailable,
       directory,
     };
+    catalogCache = {
+      file: catalogFile,
+      mtimeMs: stat.mtimeMs,
+      size: stat.size,
+      catalog: loaded,
+    };
+    return loaded;
   } catch {
     throw new OriginmanMotionError('动作库配置不可用，请联系管理员检查素材目录。', 503);
   }
@@ -303,15 +328,27 @@ function minimumFrames(sequence: Block[], transitionSeconds: number, catalog: Ca
   return frames + (count - 1) * Math.max(0, Math.round(transitionSeconds * FPS) - 1);
 }
 
-export async function listOriginmanMotion() {
+export async function listOriginmanMotion(options: { kind?: unknown } = {}) {
+  const rawKind = options.kind;
+  const kind =
+    rawKind === undefined || rawKind === null || rawKind === ''
+      ? 'all'
+      : typeof rawKind === 'string'
+        ? rawKind.trim().toLowerCase()
+        : '';
+  if (kind !== 'all' && kind !== 'presets' && kind !== 'motions') {
+    throw new OriginmanMotionError('动作库筛选参数 kind 仅支持 all、presets 或 motions。', 400);
+  }
   const catalog = await loadCatalog();
-  return {
-    catalogSource: catalog.directory ? 'configured-library' : 'built-in-example',
-    motions: catalog.motions.map(({ sha256: _sha, ...motion }) => ({
+  const catalogSource = catalog.directory ? 'configured-library' : 'built-in-example';
+  const limits = { maxBlocks: MAX_BLOCKS, maxSeconds: MAX_SECONDS, maxRepeats: MAX_REPEATS };
+  const buildMotions = () =>
+    catalog.motions.map(({ sha256: _sha, ...motion }) => ({
       ...motion,
       seconds: motion.frames / FPS,
-    })),
-    presets: catalog.presets.map((preset) => ({
+    }));
+  const buildPresets = () =>
+    catalog.presets.map((preset) => ({
       id: preset.id,
       displayName: preset.displayName,
       bpm: preset.bpm,
@@ -322,9 +359,34 @@ export async function listOriginmanMotion() {
       blocks: preset.blocks.reduce((sum, block) => sum + block.repeats, 0),
       ...(preset.reference && { referenceMode: preset.reference.mode }),
       ...(preset.reference?.stanceProfile && { stanceProfile: preset.reference.stanceProfile }),
-    })),
+    }));
+  if (kind === 'presets') {
+    return {
+      catalogSource,
+      presets: buildPresets(),
+      totalPresets: catalog.presets.length,
+      totalMotions: catalog.motions.length,
+      limits,
+    };
+  }
+  if (kind === 'motions') {
+    return {
+      catalogSource,
+      motions: buildMotions(),
+      ...(catalog.unavailableMotions?.length && {
+        unavailableMotions: catalog.unavailableMotions,
+      }),
+      totalPresets: catalog.presets.length,
+      totalMotions: catalog.motions.length,
+      limits,
+    };
+  }
+  return {
+    catalogSource,
+    motions: buildMotions(),
+    presets: buildPresets(),
     ...(catalog.unavailableMotions?.length && { unavailableMotions: catalog.unavailableMotions }),
-    limits: { maxBlocks: MAX_BLOCKS, maxSeconds: MAX_SECONDS, maxRepeats: MAX_REPEATS },
+    limits,
   };
 }
 

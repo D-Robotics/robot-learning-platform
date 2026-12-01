@@ -3385,3 +3385,451 @@ test('0.7.31 rdk_originman_cpu_bundle_export attaches #records and run-detail st
   assert.equal(wbExport.qoderNavigation, undefined);
   assert.equal(wbExport.links.browser, `${domain}/originman-reference-run.html?runId=run-x5-1`);
 });
+
+test('fast-path optimizations: Studio discovery, motion-library GPU summary, runs-list summary, workshop anti-capture, and one-shot X5 zip preflight', async () => {
+  const { experienceProxy } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
+  const domain = 'https://rdkstudio.d-robotics.cc/robotics-learning';
+  const proxy = experienceProxy(
+    {
+      request: async (method, params) => {
+        if (method === 'initialize') return { instructions: 'base', serverInfo: { name: 'core' } };
+        if (method === 'tools/list') return { tools: [] };
+        if (method === 'tools/call' && params.name === 'rdk_compute_resources_list') {
+          return {
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({
+                  computeResources: [
+                    {
+                      id: 'gpu-0',
+                      name: '课堂共享 GPU 0',
+                      status: 'online',
+                      mock: false,
+                      gpuName: 'RTX 5090',
+                      maxConcurrentJobs: 2,
+                      engines: ['originman-reference-ppo'],
+                    },
+                    {
+                      id: 'gpu-off',
+                      name: '离线机',
+                      status: 'offline',
+                      mock: false,
+                    },
+                  ],
+                }),
+              },
+            ],
+          };
+        }
+        if (method === 'tools/call' && params.name === 'rdk_runs_list') {
+          return {
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({
+                  total: 2,
+                  runs: [
+                    {
+                      id: 'run-ref-12345678',
+                      status: 'completed',
+                      taskId: 'originman-reference-track',
+                      label: '开场秀',
+                    },
+                    {
+                      id: 'run-train-87654321',
+                      status: 'running',
+                      taskId: 'originman-dance',
+                      summary: '交替摆臂',
+                    },
+                  ],
+                }),
+              },
+            ],
+          };
+        }
+        if (method === 'tools/call' && params.name === 'rdk_training_status') {
+          return {
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({ run: { id: 'run-wait-1', status: 'running' } }),
+              },
+            ],
+          };
+        }
+        return {};
+      },
+      listOriginmanMotion: async () => ({
+        presets: [{ id: 'g1_show', displayName: '开场秀', seconds: 33.72 }],
+        motions: [],
+        unavailableMotions: [],
+      }),
+      exportOriginmanCpuBundle: async () => ({
+        status: 'exported',
+        runId: 'run-ref-12345678',
+        frames: 1686,
+        zipPath: '/tmp/originman-x5-cpu-run-ref-12345678.zip',
+        remoteZipPath: '/tmp/originman-x5-cpu-run-ref-12345678.zip',
+        bundleDir: '/tmp/bundle',
+        targetBoardDir: '/root/originman-x5-cpu-run-ref-12345678',
+        boardWorkflow: {
+          oneShotPreflightCommand:
+            "mkdir -p '/root/originman-x5-cpu-run-ref-12345678' && python3 act_onnx.py --bundle . --preflight",
+        },
+      }),
+    },
+    {
+      env: { RDK_SIM2REAL_MCP_BASE_URL: domain },
+      waitBudgetMs: 1,
+      authentication: {
+        audience: domain,
+        status: async () => ({ authenticated: true, accountId: 'tester' }),
+      },
+    },
+  );
+
+  // 1. initialize.instructions names both Studio discovery tools and blocks capability_invoke / rdk-docs detours
+  const init = await proxy('initialize', { clientInfo: { name: 'RDK Studio', version: '1.6.0' } });
+  assert.match(init.instructions, /mcp__studio__discover_configured_tools/);
+  assert.match(init.instructions, /严禁把 rdk_\*(?: MCP 名)?传给 capability_invoke/);
+  assert.match(init.instructions, /oneShotPreflightCommand/);
+
+  // 2. rdk_workshop forbids post-open studio_embedded_browser_capture / plugin_list detours and includes honest acceptance disclosure
+  const ws = (await proxy('tools/call', { name: 'rdk_workshop', arguments: { intent: 'new' } }))
+    .structuredContent;
+  assert.match(ws.delivery, /严禁再追加 studio_embedded_browser_capture/);
+  assert.match(ws.delivery, /未验证.*尚未执行训练/);
+  assert.match(ws.studentReply, /尚未执行训练.*未验证/);
+
+  // 3. rdk_originman_motion_library advertises built-in GPU summary and returns onlineComputeSummary + honest disclosure
+  const catalogList = await proxy('tools/list', {});
+  const motionTool = catalogList.tools.find((t) => t.name === 'rdk_originman_motion_library');
+  assert.match(motionTool.description, /onlineComputeSummary/);
+  assert.match(motionTool.description, /kind:"presets"/);
+  const lib = (await proxy('tools/call', { name: 'rdk_originman_motion_library', arguments: {} }))
+    .structuredContent;
+  assert.equal(lib.onlineComputeSummary.onlineCount, 1);
+  assert.equal(lib.onlineComputeSummary.resources[0].id, 'gpu-0');
+  assert.match(lib.studentReply, /已有 1 台在线真实算力机.*课堂共享 GPU 0（RTX 5090）/);
+  assert.match(lib.studentReply, /尚未执行训练，等待你确认/);
+
+  // 4. rdk_runs_list returns ready-to-present studentReply & anti-loop delivery with honest disclosure
+  const runs = (await proxy('tools/call', { name: 'rdk_runs_list', arguments: {} }))
+    .structuredContent;
+  assert.match(runs.studentReply, /共 2 条训练记录.*已完成 1 条，进行中 1 条/);
+  assert.match(runs.studentReply, /开场秀.*可导出 X5 部署包/);
+  assert.match(runs.studentReply, /尚未执行新训练或真机部署，等待你确认/);
+  assert.match(runs.delivery, /不要逐条追查 rdk_training_status/);
+
+  // 5. rdk_originman_cpu_bundle_export guides 2-step single-zip + --preflight while keeping safety gates
+  const exported = (
+    await proxy('tools/call', {
+      name: 'rdk_originman_cpu_bundle_export',
+      arguments: { runId: 'run-ref-12345678' },
+    })
+  ).structuredContent;
+  assert.match(exported.studentReply, /单文件压缩包/);
+  assert.match(exported.studentReply, /尚未上电运行，需要你确认扶稳/);
+  assert.match(exported.instructions, /单文件上传 zipPath/);
+  assert.match(exported.instructions, /oneShotPreflightCommand/);
+  assert.match(exported.instructions, /--preflight/);
+
+  // 6. rdk_training_wait returns anti-sleep delivery when still running
+  const waited = (
+    await proxy('tools/call', { name: 'rdk_training_wait', arguments: { runId: 'run-wait-1' } })
+  ).structuredContent;
+  assert.equal(waited.waiting, true);
+  assert.match(waited.delivery, /最多 45 秒/);
+  assert.match(waited.delivery, /严禁用 shell sleep 轮询/);
+});
+
+test('0.7.32 Studio host deduplicates rdk_docs_* tools, forwards catalog kind, and falls back legacy X5 preflight', async () => {
+  const { experienceProxy } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
+  const { connectAuthenticatedCore } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/authenticated-core.mjs');
+  const { createHash } = await import('node:crypto');
+  const { deflateRawSync } = await import('node:zlib');
+
+  const docsTools = [
+    'rdk_docs_search',
+    'rdk_docs_manuals',
+    'rdk_docs_toc',
+    'rdk_docs_page',
+    'rdk_runs_list',
+  ].map((name) => ({
+    name,
+    description: `${name} desc`,
+    inputSchema: { type: 'object', properties: {} },
+    annotations: { readOnlyHint: true, destructiveHint: false },
+  }));
+
+  const receivedMotionCalls = [];
+  const makeProxy = (env = {}) =>
+    experienceProxy(
+      {
+        request: async (method) => {
+          if (method === 'initialize') return { capabilities: {}, serverInfo: { name: 'core' } };
+          if (method === 'tools/list') return { tools: docsTools };
+          return { structuredContent: { ok: true } };
+        },
+        listOriginmanMotion: async (args) => {
+          receivedMotionCalls.push(args);
+          return {
+            catalogSource: 'configured-library',
+            presets: [{ id: 'g1_show', displayName: '开场秀', seconds: 33.72 }],
+            totalPresets: 1,
+            totalMotions: 42,
+          };
+        },
+        readOnlineComputeSummary: async () => ({
+          onlineCount: 2,
+          readyForReferenceCount: 2,
+          resources: [{ id: 'gpu-0', name: 'GPU 0', gpuName: 'RTX 5090' }],
+        }),
+        exportOriginmanCpuBundle: async () => ({
+          status: 'exported',
+          runId: 'run-legacy-12345678',
+          frames: 500,
+          supportsPreflight: false,
+          zipPath: '/tmp/legacy.zip',
+          remoteZipPath: '/tmp/legacy.zip',
+          bundleDir: '/tmp/legacy-bundle',
+          targetBoardDir: '/root/originman-x5-cpu-run-legacy-12345678',
+          boardWorkflow: {
+            preflightMode: 'legacy-chained',
+            oneShotPreflightCommand:
+              "mkdir -p '/root/originman-x5-cpu-run-legacy-12345678' && sha256sum -c SHA256SUMS.txt && python3 act_onnx.py --bundle . --dry-synthetic && python3 act_onnx.py --bundle . --selftest",
+          },
+        }),
+      },
+      {
+        env: {
+          RDK_SIM2REAL_MCP_BASE_URL: 'https://rdkstudio.d-robotics.cc/robotics-learning',
+          ...env,
+        },
+      },
+    );
+
+  // 1. Studio host auto-hides 4 duplicate rdk_docs_* tools; non-Studio and RDK_MCP_TOOLSETS=docs keep them
+  const studioProxy = makeProxy();
+  await studioProxy('initialize', { clientInfo: { name: 'RDK Studio', version: '1.6.0' } });
+  const studioNames = new Set((await studioProxy('tools/list')).tools.map((t) => t.name));
+  assert.equal(studioNames.has('rdk_docs_search'), false);
+  assert.equal(studioNames.has('rdk_docs_page'), false);
+  assert.equal(studioNames.has('rdk_runs_list'), true);
+
+  const studioWithDocs = makeProxy({ RDK_MCP_TOOLSETS: 'docs' });
+  await studioWithDocs('initialize', { clientInfo: { name: 'RDK Studio', version: '1.6.0' } });
+  const studioDocsNames = new Set((await studioWithDocs('tools/list')).tools.map((t) => t.name));
+  assert.equal(studioDocsNames.has('rdk_docs_search'), true);
+
+  const genericProxy = makeProxy();
+  await genericProxy('initialize', { clientInfo: { name: 'claude-desktop', version: '1.0.0' } });
+  const genericNames = new Set((await genericProxy('tools/list')).tools.map((t) => t.name));
+  assert.equal(genericNames.has('rdk_docs_search'), true);
+
+  // 2. kind:"presets" forwards kind to listOriginmanMotion, uses readOnlineComputeSummary, and avoids "0 个原子动作"
+  const presetsOnly = (
+    await studioProxy('tools/call', {
+      name: 'rdk_originman_motion_library',
+      arguments: { kind: 'presets' },
+    })
+  ).structuredContent;
+  assert.equal(receivedMotionCalls[0]?.kind, 'presets');
+  assert.equal(presetsOnly.totalMotions, 42);
+  assert.equal(presetsOnly.onlineComputeSummary.onlineCount, 2);
+  assert.match(presetsOnly.studentReply, /平台预置舞蹈当前可用：1 支/);
+  assert.doesNotMatch(presetsOnly.studentReply, /0 个原子动作/);
+
+  // 3. Legacy server export surfaces compatible instructions
+  const legacyExport = (
+    await studioProxy('tools/call', {
+      name: 'rdk_originman_cpu_bundle_export',
+      arguments: { runId: 'run-legacy-12345678' },
+    })
+  ).structuredContent;
+  assert.equal(legacyExport.supportsPreflight, false);
+  assert.match(legacyExport.instructions, /兼容模式/);
+
+  // 4. authenticated-core exportOriginmanCpuBundle detects --preflight vs legacy runner inside real ZIP
+  const buildStoredZip = (files) => {
+    const locals = [];
+    const centrals = [];
+    let offset = 0;
+    for (const [name, raw] of Object.entries(files)) {
+      const nameBuf = Buffer.from(name, 'utf8');
+      const dataBuf = Buffer.from(raw);
+      const compBuf = deflateRawSync(dataBuf);
+      const local = Buffer.alloc(30 + nameBuf.length);
+      local.writeUInt32LE(0x04034b50, 0);
+      local.writeUInt16LE(20, 4);
+      local.writeUInt16LE(8, 8);
+      local.writeUInt32LE(compBuf.length, 18);
+      local.writeUInt32LE(dataBuf.length, 22);
+      local.writeUInt16LE(nameBuf.length, 26);
+      nameBuf.copy(local, 30);
+      locals.push(local, compBuf);
+
+      const central = Buffer.alloc(46 + nameBuf.length);
+      central.writeUInt32LE(0x02014b50, 0);
+      central.writeUInt16LE(20, 4);
+      central.writeUInt16LE(20, 6);
+      central.writeUInt16LE(8, 10);
+      central.writeUInt32LE(compBuf.length, 20);
+      central.writeUInt32LE(dataBuf.length, 24);
+      central.writeUInt16LE(nameBuf.length, 28);
+      central.writeUInt32LE(offset, 42);
+      nameBuf.copy(central, 46);
+      centrals.push(central);
+      offset += local.length + compBuf.length;
+    }
+    const cd = Buffer.concat(centrals);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(centrals.length, 8);
+    eocd.writeUInt16LE(centrals.length, 10);
+    eocd.writeUInt32LE(cd.length, 12);
+    eocd.writeUInt32LE(offset, 16);
+    return Buffer.concat([...locals, cd, eocd]);
+  };
+  const makeBundleZip = (runId, policySha, runnerCode) => {
+    const manifest = JSON.stringify({
+      runId,
+      policySha256: policySha,
+      trajectorySha256: 'b'.repeat(64),
+      frames: 100,
+      fps: 50,
+    });
+    const baseFiles = {
+      'manifest.json': manifest,
+      'policy.onnx': 'onnx-bytes',
+      'ref.npz': 'npz-bytes',
+      'reference.json': '{}',
+      'joint_map.json': '{}',
+      'act_onnx.py': runnerCode,
+      'README.md': '# bundle',
+    };
+    const sums = Object.entries(baseFiles)
+      .map(([k, v]) => `${createHash('sha256').update(v).digest('hex')}  ${k}`)
+      .join('\n');
+    return buildStoredZip({ ...baseFiles, 'SHA256SUMS.txt': sums + '\n' });
+  };
+
+  const policySha = 'a'.repeat(64);
+  let runnerVariant = 'legacy';
+  let identityCalls = 0;
+  const core = await connectAuthenticatedCore({
+    env: { RDK_SIM2REAL_MCP_BASE_URL: 'https://rdkstudio.d-robotics.cc/robotics-learning' },
+    connect: () => ({ request: async () => ({ tools: [] }), close: async () => {} }),
+    authentication: {
+      audience: 'https://rdkstudio.d-robotics.cc/robotics-learning',
+      mode: 'browser-login',
+      recovery: 'relogin',
+      cookie: async () => 'rdk_sso_web_session=tok',
+      status: async () => ({ authenticated: true, accountId: 'alice' }),
+      verifiedIdentity: async () => {
+        identityCalls += 1;
+        return { accountId: 'alice', cookie: 'rdk_sso_web_session=tok' };
+      },
+      invalidate: async () => {},
+    },
+    fetchImpl: async (url) => {
+      const target = String(url);
+      if (target.endsWith('/originman-cpu-bundle')) {
+        const runnerCode =
+          runnerVariant === 'preflight'
+            ? "parser.add_argument('--preflight', action='store_true')\n"
+            : "parser.add_argument('--selftest', action='store_true')\n";
+        const zip = makeBundleZip('run-zip-compat-1', policySha, runnerCode);
+        return new Response(zip, {
+          status: 200,
+          headers: {
+            'content-type': 'application/zip',
+            'x-bundle-sha256': createHash('sha256').update(zip).digest('hex'),
+            'x-policy-sha256': policySha,
+          },
+        });
+      }
+      if (target.includes('/runs/run-zip-compat-1')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            run: {
+              id: 'run-zip-compat-1',
+              status: 'completed',
+              mock: false,
+              taskId: 'originman-reference-track',
+              contractId: 'custom-policy-originman-reference-v2',
+              artifact: { format: 'onnx', sha256: policySha },
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    },
+  });
+  try {
+    runnerVariant = 'legacy';
+    const legacyRes = await core.exportOriginmanCpuBundle({ runId: 'run-zip-compat-1' });
+    assert.equal(legacyRes.supportsPreflight, false);
+    assert.equal(legacyRes.boardWorkflow.preflightMode, 'legacy-chained');
+    assert.match(
+      legacyRes.boardWorkflow.oneShotPreflightCommand,
+      /sha256sum -c SHA256SUMS\.txt && python3 act_onnx\.py --bundle \. --dry-synthetic && python3 act_onnx\.py --bundle \. --selftest$/,
+    );
+    assert.equal(identityCalls, 1, 'exportOriginmanCpuBundle must verify identity once per call');
+
+    runnerVariant = 'preflight';
+    const modernRes = await core.exportOriginmanCpuBundle({ runId: 'run-zip-compat-1' });
+    assert.equal(modernRes.supportsPreflight, true);
+    assert.equal(modernRes.boardWorkflow.preflightMode, 'one-shot-flag');
+    assert.match(
+      modernRes.boardWorkflow.oneShotPreflightCommand,
+      /python3 act_onnx\.py --bundle \. --preflight$/,
+    );
+    assert.equal(identityCalls, 2);
+  } finally {
+    await core.close();
+  }
+
+  // 5. Direct readRunsList fast path preserves danceName + label + contractId and renders real dance title
+  const directRunsProxy = experienceProxy(
+    {
+      request: async () => {
+        throw Error('must not fall back to upstream.request when readRunsList exists');
+      },
+      readRunsList: async () => ({
+        ok: true,
+        total: 1,
+        returned: 1,
+        truncated: false,
+        runs: [
+          {
+            id: '2c2825ec-1111-2222-3333-444444444444',
+            status: 'completed',
+            modelId: 'm-1',
+            backend: 'local',
+            taskId: 'originman-reference-track',
+            contractId: 'custom-policy-originman-reference-v2',
+            label: 'OriginMan · 参考舞蹈',
+            danceName: '敬礼动作',
+            summary: '本地训练引擎已完成并返回受控制品引用。',
+            createdAt: '2026-11-30T14:47:00.000Z',
+          },
+        ],
+      }),
+    },
+    { env: { RDK_SIM2REAL_MCP_BASE_URL: 'https://rdkstudio.d-robotics.cc/robotics-learning' } },
+  );
+  const directRuns = (await directRunsProxy('tools/call', { name: 'rdk_runs_list', arguments: {} }))
+    .structuredContent;
+  assert.equal(directRuns.runs[0].danceName, '敬礼动作');
+  assert.match(
+    directRuns.studentReply,
+    /1\. 敬礼动作（`2c2825ec` · 11-30 14:47） — 已完成 · 可导出 X5 部署包/,
+  );
+});

@@ -1753,6 +1753,43 @@ describe('Sim2Real browser relay runs', () => {
         gpuName: 'NVIDIA H100',
         vramMb: 81920,
       });
+
+      // Stale-while-revalidate: warm resource (checked 10s ago, within 60s window) must not stall
+      // GET /compute-resources when the background /healthz probe is slow.
+      const tenSecondsAgo = new Date(Date.now() - 10_000).toISOString();
+      await updateSim2RealComputeResource(
+        gpuId,
+        {
+          status: 'online',
+          mock: false,
+          cuda: true,
+          gpuName: 'NVIDIA H100',
+          lastCheckedAt: tenSecondsAgo,
+        },
+        'bob',
+        { runnerUrl: gpuUrl, runnerToken: token },
+      );
+      let releaseSlowProbe: (() => void) | undefined;
+      let slowProbeStarted = false;
+      fetchSpy.mockImplementation(async (input) => {
+        if (String(input).includes(gpuUrl.replace('/train', '/healthz'))) {
+          slowProbeStarted = true;
+          await new Promise<void>((resolve) => {
+            releaseSlowProbe = resolve;
+          });
+        }
+        return new Response(JSON.stringify({ ok: true, mock: false, cuda: true }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      });
+      const startedAt = Date.now();
+      const swrListed = await listSim2RealComputeResources('bob', { refreshShared: true });
+      const elapsedMs = Date.now() - startedAt;
+      expect(elapsedMs).toBeLessThan(500);
+      expect(slowProbeStarted).toBe(true);
+      expect(swrListed.find((item) => item.id === gpuId)?.status).toBe('online');
+      releaseSlowProbe?.();
     } finally {
       fetchSpy.mockRestore();
       vi.unstubAllEnvs();

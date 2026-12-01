@@ -686,6 +686,7 @@ export function createDshCapabilityHandlers(
         available: defined(result.body.available),
         runs: compactRecords(result.body.runs, [
           'id',
+          'label',
           'status',
           'modelId',
           'projectId',

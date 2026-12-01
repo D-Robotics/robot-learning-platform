@@ -730,7 +730,10 @@ function attachRunVisualization(payload, runId, baseUrl, section) {
     studentReply: `${studentReply}\n[在机器人学习平台查看本轮运行](${url})`,
     delivery:
       (isActive
-        ? '立即先按 studioNavigation（studio_open_url）在 Studio 右侧打开本轮训练可视化页（实时查看进度与曲线），不要跳过开页；Qoder 按 qoderNavigation 打开并置前。工具不可用时展示可点击链接，严禁用 shell sleep 轮询。'
+        ? '立即先按 studioNavigation（studio_open_url）在 Studio 右侧打开本轮训练可视化页（实时查看进度与曲线），不要跳过开页；Qoder 按 qoderNavigation 打开并置前。工具不可用时展示可点击链接，严禁用 shell sleep 轮询。' +
+          (payload.waiting
+            ? '仅在用户明确要求阻塞等待完成时，使用 nextPollArguments 续调 rdk_training_wait（每次最多 45 秒）；未要求持续等待时告知右侧实时刷新即可结束本轮。'
+            : '')
         : '立即按 studioNavigation（studio_open_url）在 Studio 右侧打开本轮详情页；Qoder 按 qoderNavigation 打开并置前。工具不可用时展示可点击链接。回答第一句先明确结论（是否达标及原因），再给具体下一步建议（可列 nextChoices），打开页面后仍按实际观察区分页面打开、媒体可用和视频已经播放。') +
       (danceRun
         ? '舞蹈独立评测和回放沿本次原 Run 读取。打开 links.runDetail 里的「下载策略文件（ONNX）」供学员下载。不要调用 rdk_experiment_remember 关联舞蹈评测。'
@@ -849,7 +852,7 @@ export function pluginRuntimeIdentity() {
 }
 
 const RUN_LOOKUP_INSTRUCTIONS =
-  '收到完整 Run ID 或至少 8 位的 Run ID 前缀（包括只发一个 ID），或追问同一会话里刚刚确认的 Run 时，用 rdk_training_status({runId}) 实时查询原记录。Studio 尚未加载时，用 load_tools.names 按目录返回的完整名登记，默认 mcp__rdk-robot-learning-platform__rdk_training_status；登记后在当前轮调用。唯一匹配时只用回执的完整 Run ID 和 studioNavigation 在右侧打开原结果。回执 stopWorkflow=true 时展示 studentReply 后结束，不查最新 Run、不列近期记录、不改查其他任务。';
+  '收到完整 Run ID 或至少 8 位的 Run ID 前缀（包括只发一个 ID），或追问同一会话里刚刚确认的 Run 时，用 rdk_training_status({runId}) 实时查询原记录。Studio 尚未加载时，先用 mcp__studio__discover_configured_tools 或 load_tools.names 按目录返回的完整名登记，默认 mcp__rdk-robot-learning-platform__rdk_training_status；登记后在当前轮调用。唯一匹配时只用回执的完整 Run ID 和 studioNavigation 在右侧打开原结果。回执 stopWorkflow=true 时展示 studentReply 后结束，不查最新 Run、不列近期记录、不改查其他任务。';
 
 function runLookupFailure(identifier, code, httpStatus) {
   const messages = {
@@ -911,7 +914,7 @@ const ORIGINMAN_CPU_BUNDLE_EXPORT_TOOL = {
   name: 'rdk_originman_cpu_bundle_export',
   title: 'OriginMan · 导出 RDK X5 CPU 部署包',
   description:
-    '免手工网页下载，直接用当前插件登录态从平台拉取、解压并逐文件校验 OriginMan 参考跟跳 v2（custom-policy-originman-reference-v2，CPUExecutionProvider 50 Hz，无需 BPU 量化）的 RDK X5 CPU 完整部署包（policy.onnx、ref.npz、act_onnx.py、joint_map.json、SHA256SUMS.txt），落入本机隔离临时目录。传完整 Run ID 或至少 8 位前缀；省略 runId 时直接返回已完成且核验可导出的候选清单（含帧数、时长、来源、训练步数与 policy.onnx 摘要），拿到 stopWorkflow=true 后直接展示给用户确认即可，无需再调 rdk_runs_list / rdk_artifacts_list / rdk_lineage_get 复查。',
+    '直接从平台拉取并逐文件校验 OriginMan 参考跟跳 v2（50 Hz CPUExecutionProvider，免 BPU 量化）的 RDK X5 CPU 完整部署包到本机临时目录。传完整 Run ID 或 ≥8 位前缀；省略 runId 返回已完成候选清单（含帧数/步数/摘要），遇到 stopWorkflow=true 直接展示请用户确认即可，勿再追查 rdk_runs_list/rdk_artifacts_list/rdk_lineage_get。',
   inputSchema: {
     type: 'object',
     properties: {
@@ -1132,7 +1135,30 @@ export function resolveToolsets(env = process.env) {
   return enabled;
 }
 
-export function isToolExposed(name, enabledToolsets) {
+const STUDIO_NATIVE_DUPLICATE_TOOLS = new Set([
+  'rdk_docs_search',
+  'rdk_docs_manuals',
+  'rdk_docs_toc',
+  'rdk_docs_page',
+]);
+
+function explicitDocsToolsetRequested(env = process.env) {
+  const raw = typeof env?.RDK_MCP_TOOLSETS === 'string' ? env.RDK_MCP_TOOLSETS.trim() : '';
+  if (!raw) return false;
+  return raw
+    .split(',')
+    .map((token) => token.trim().toLowerCase())
+    .some((token) => token === 'all' || token === 'docs');
+}
+
+export function isToolExposed(name, enabledToolsets, { hostFamily, env } = {}) {
+  if (
+    hostFamily === 'studio' &&
+    STUDIO_NATIVE_DUPLICATE_TOOLS.has(name) &&
+    !explicitDocsToolsetRequested(env)
+  ) {
+    return false;
+  }
   const bucket = TOOL_TO_TOOLSET.get(name);
   if (!bucket) return true;
   return enabledToolsets.has(bucket);
@@ -1254,7 +1280,7 @@ export function experienceProxy(
     env = process.env,
     authentication,
     contextDirectory,
-    waitBudgetMs = 20000,
+    waitBudgetMs = 45000,
     uiHtml = UI_HTML,
   } = {},
 ) {
@@ -1507,7 +1533,7 @@ export function experienceProxy(
         Error('续查游标不属于当前 Run 或已更新；重连后可省略游标重新查询同一 Run。'),
         { platformCode: 'WAIT_CURSOR_MISMATCH' },
       );
-    const deadline = Date.now() + Math.max(1, Math.min(20000, budget));
+    const deadline = Date.now() + Math.max(1, Math.min(45000, budget));
     for (;;) {
       signal?.throwIfAborted();
       const value = await readRun(args.runId, signal);
@@ -1525,6 +1551,8 @@ export function experienceProxy(
           observedAt: new Date().toISOString(),
           nextPollArguments: { runId: args.runId, pollCursor: cursor },
           nextAction: '同一 Run 仍在运行。使用 nextPollArguments 接续查询。',
+          delivery:
+            '仅在用户明确要求阻塞等到训练完成时，用 nextPollArguments 继续调用 rdk_training_wait（每次单调等待最多 45 秒）；严禁改用 shell sleep 轮询。若用户未要求持续等待，告知右侧详情页已实时刷新进度并结束本轮。',
         };
       }
       await new Promise((resolve, reject) => {
@@ -1869,31 +1897,27 @@ export function experienceProxy(
           : {}),
         instructions:
           (result.instructions ?? '').replace(/[（(]Duck Lab[）)]/gi, '') +
-          '\n面向用户统一称为 RDK Robot Learning Platform（RDK 机器人学习平台）。Studio 下本插件工具按需延迟加载，工具暂未出现在目录时先用 load_tools 检索或按 mcp__rdk-robot-learning-platform__<工具名> 加载；严禁自己写本机脚本或直连 JSON-RPC 旁路插件进程。连接诊断以 rdk_platform_status 为准，核对版本用 rdk_plugin_status；云端连接下本机 18102 无监听与平台无关。问插件能力先调 rdk_platform_status 并直接用 studentReply。' +
-          '\n入口路由：通用任务用 rdk_learning_guide（工作台 task:overview，托管数据集 task:datasets，新实验 intent:new，查结果 intent:results，改参 intent:retry，单段改参 sectionEdits）。“带我开启/开始 OriginMan Workshop”直接调 rdk_workshop({intent:"new"})，使用 rdk_workshop 打开舞蹈工作台并在页面选预算；继续或看结果传 intent:continue/results 与原 runId。' +
-          '\n参考跟跳（preset/blocks/upload）：调 rdk_originman_reference_track；查预置舞蹈必须调 rdk_originman_motion_library（按三档分组展示真实名称与时长，严禁翻找本机 /root/... 目录或编造无口径指标）；预览先调 rdk_originman_motion_preview，确认后把 nextArguments 原样传给 rdk_originman_dance_train（提交后先立刻按 studioNavigation 打开训练可视化页再等待）。' +
-          '\n舞蹈自动迭代最高优先：只给目标与总预算并要求自动调奖时，直接调 rdk_originman_dance_iterate（按 nextArguments 续调，禁换工具或 contextId）；后台回执立刻按 studioNavigation 打开右侧。一键仿真验收沿原 runId 调 rdk_originman_dance_acceptance，对比用 rdk_originman_dance_compare。' +
-          '\n算力与开发机（防绕过红线）：问算力/GPU/Worker 或提供算力机 IP 时，先调 rdk_compute_resources_list 或 rdk_workspace_inspect({scope:"compute"}) 核对平台已有在线共享 GPU；新增算力机走 rdk_development_targets 或 #resources 页面。严禁把训练算力机当成普通板卡用 device_connect_ssh / switch_device 切走会话，更严禁绕过平台 SSH 裸跑离线脚本（如 train_motion.py）或用 shell sleep 轮询。' +
-          '\nRun 留存与回放：查已知 Run 留存、ONNX 下载或已有回放，先调 rdk_training_status，展示 artifactRetention、links.policyDownload 与已核验 links.replay；追问刚跑的 Run 时在当前轮按需登记后重新查询；只有用户明确要求等待正在运行的任务时才用 rdk_training_wait。舞蹈回放须经核验后由页面播放器播放，不做原始媒体抓取。' +
+          '\n面向用户统一称 RDK Robot Learning Platform（RDK 机器人学习平台）。Studio 下本插件工具按需加载：若当前工具表缺本插件工具，先调 mcp__studio__discover_configured_tools 或 load_tools 按 mcp__rdk-robot-learning-platform__<工具名> 加载；严禁把 rdk_* MCP 名传给 capability_invoke、用 rdk-docs 盲翻平台业务数据，也严禁自己写本机脚本或直连 JSON-RPC 旁路插件进程。连接诊断用 rdk_platform_status，版本用 rdk_plugin_status（云端连接下本机 18102 无监听无关）。' +
+          '\n入口路由：通用任务用 rdk_learning_guide；“带我开始 OriginMan Workshop”直接调 rdk_workshop({intent:"new"}) 打开舞蹈工作台。查预置舞蹈用 rdk_originman_motion_library（仅问预置传 kind:"presets"；已登录时并行附带 onlineComputeSummary 在线 GPU 摘要，同问“预设+空闲卡”1 次答全，无需再调 rdk_compute_resources_list；严禁扫本机 /root/）；预览用 rdk_originman_motion_preview，确认后原样传 nextArguments 给 rdk_originman_dance_train（提交后先按 studioNavigation 打开训练可视化页再等待）。自动调奖迭代直接用 rdk_originman_dance_iterate；一键仿真验收用 rdk_originman_dance_acceptance；对比用 rdk_originman_dance_compare。' +
+          '\n算力与 Run：查在线共享 GPU 用 rdk_compute_resources_list 或 rdk_workspace_inspect({scope:"compute"})，新增开发机用 rdk_development_targets；严禁把训练算力机当成普通板卡用 device_connect_ssh / switch_device，也严禁绕过平台 SSH 裸跑离线脚本（如 train_motion.py）或 sleep 轮询。查已知 Run 留存/ONNX/回放用 rdk_training_status，展示 artifactRetention、links.policyDownload 与已核验 links.replay（追问刚跑的 Run 时在当前轮按需登记后重新查询）；只有用户明确要求等待正在运行的任务时才用 rdk_training_wait。' +
           '\n' +
           RUN_LOOKUP_INSTRUCTIONS +
           WORKSPACE_EVIDENCE_INSTRUCTIONS +
-          '\n物理部署与硬件边界：部署预检与板端动作工具仅在用户明确要求对应硬件任务时调用；预检拒绝或设备工具缺失时保留阻断，不用终端/SSH 绕过。OriginMan 节拍舞（dance-v2）仅支持仿真与 X5 CPU 零致动验收（rdk_originman_dance_cpu_rehearse，Studio 未出现时先 load_tools({"query":"rdk_originman_dance_cpu_rehearse"})，使用目录中的完整名称调用，只有唯一匹配时才继续）；参考跟跳（reference-v2，含 preset/blocks/upload）仿真达标后走 rdk_originman_cpu_bundle_export（无需先登记平台设备或走 BoardAgent）：导出并核验部署包后，若 Studio 已连 RDK X5，可传板依次跑 sha256sum、--dry-synthetic 与只读 --selftest（2s JSON 汇报串口占用/电池≥12.75V/IMU/18 路舵机），随后必须停下汇报自检结果并请讲师扶稳，仅在下一轮收到明确确认后才执行带 --confirm YES 的半速启动（自动跑满整支舞）。' +
+          '\n硬件与部署边界：硬件工具仅按明确请求调用，不绕过阻断。节拍舞（dance-v2）板端零致动验收用 rdk_originman_dance_cpu_rehearse（未加载时先调 load_tools({"query":"rdk_originman_dance_cpu_rehearse"})，使用目录中的完整名称调用，只有唯一匹配时才继续）；参考跟跳（reference-v2）上 RDK X5 直接用 rdk_originman_cpu_bundle_export（免登记设备/BoardAgent）：单文件上传 zipPath + 执行 boardWorkflow.oneShotPreflightCommand 完成解压与只读自检，随后必须停下汇报结果请讲师扶稳，仅下一轮确认后才执行 --confirm YES 半速启动。' +
           '\n' +
           STUDIO_WORKSHOP_NAVIGATION +
-          ' 新 Workshop 只走舞蹈入口，预算由页面确认。' +
-          '\n认证：离线可看课程与共享预置舞蹈；需登录时提示「连接学习平台」，待用户明确要求后调 rdk_auth_login（Studio 优先 openBrowser:false 并用 studio_open_url 在右侧打开授权页），一次授权 14 天免登，核对用 rdk_auth_status，换号用 rdk_auth_switch_account，不索取密码或 Cookie。' +
-          '\n交互与人话铁律：简短自然中文，按“当前进度→本次结果→下一步”回答；汇报训练/评测结果第一句先给明确判定（仿真达标并改善 / 快检仅验链路已保底基线 / 仿真未达标及倾角 ≥ 32°、未完帧、失稳等具体原因），绝不隐瞒未达标，再给 2–3 条具体编号下一步。严禁把底层 JSON 字段名（health.ready、evaluationId=null、taskEvaluation=null、deployable=false、runCountScope、agentConfigured）、长 SHA-256、内部技能名（如 platform-development）或内部工具名堆给普通用户（用户追问技术明细时再展开）。收到 studioNavigation 立刻调用 studio_open_url 打开右侧页；优先用 studentReply，无播放器观测不宣称已播放。失败或 stopWorkflow=true 停止自动提交，仍可只读查询原Run；SUBMISSION_REFERENCE_SAVE_FAILED 表示已提交。默认核心闭环工具集，可选 RDK_MCP_TOOLSETS=arm,board-extra,advanced,legacy（或 all）。原生计算配置：' +
+          ' 认证：需登录时提示「连接学习平台」，确认后调 rdk_auth_login（Studio 优先 openBrowser:false + studio_open_url），一次授权 14 天免登，不索取密码/Cookie。' +
+          '\n回复铁律：简短自然中文，按“当前进度→本次结果→下一步”回答；训练/评测首句给明确判定不隐瞒未达标，再给 2–3 条编号下一步；只读查询或打开页面末尾带一句真实边界（如“本轮为只读查询，尚未执行训练/页面渲染未验证，等待你确认后再开始”）；严禁把底层 JSON 字段名、长 SHA-256 或内部工具名堆给普通用户；收到 studioNavigation 立即调 studio_open_url，优先用 studentReply；失败或 stopWorkflow=true 停止自动提交，仍可只读查询原Run（SUBMISSION_REFERENCE_SAVE_FAILED 表示已提交）。默认核心工具集，可选 RDK_MCP_TOOLSETS=arm,board-extra,advanced,legacy,docs（或 all）。原生计算配置：' +
           clientContext().nativeCompute.configuration +
           '。' +
           (enabledToolsets.has('legacy')
-            ? '\n[legacy工具集] 离线课堂用 rdk_classroom_guide，阶段标准读 rdk_robot_onboarding_guide，证据读 rdk_robot_acceptance_assess；预算简答用 rdk_originman_course_brief；跨会话接续用 rdk_experiment_resume（支持 playbackPlan 真实播放核验）；按需证据表用 rdk_workflow_inspect。'
+            ? '\n[legacy] 离线课堂 rdk_classroom_guide，新机 rdk_robot_onboarding_guide/rdk_robot_acceptance_assess，预算 rdk_originman_course_brief，跨会话 rdk_experiment_resume，证据表 rdk_workflow_inspect。'
             : '') +
           (enabledToolsets.has('advanced')
-            ? '\n[advanced工具集] 高级独立训练前可用 rdk_training_prepare 刷新资源并核对环境，元数据登记用 rdk_dataset_register。'
+            ? '\n[advanced] 高级独立训练预检 rdk_training_prepare，元数据登记 rdk_dataset_register。'
             : '') +
           (enabledToolsets.has('board-extra')
-            ? '\n[board-extra工具集] 仅真机遥测运行视频渲染使用 rdk_replay_video（舞蹈仿真回放不得调用）。'
+            ? '\n[board-extra] 仅真机遥测渲染用 rdk_replay_video（舞蹈仿真回放禁用）。'
             : ''),
       };
     }
@@ -1953,7 +1977,7 @@ export function experienceProxy(
       };
       // Preserve upstream paging; advertise the extension exactly once, on the final page.
       const visibleUpstream = result.tools
-        .filter((t) => isToolExposed(t.name, enabledToolsets))
+        .filter((t) => isToolExposed(t.name, enabledToolsets, { hostFamily: host.family, env }))
         .map((t) =>
           t.name === 'rdk_replay_video'
             ? {
@@ -1992,7 +2016,7 @@ export function experienceProxy(
         )
         .map(forUi);
       const visibleExtension = EXPERIENCE_TOOLS.filter((t) =>
-        isToolExposed(t.name, enabledToolsets),
+        isToolExposed(t.name, enabledToolsets, { hostFamily: host.family, env }),
       ).map((t) =>
         uiEnabled && UI_TOOLS.has(t.name)
           ? {
@@ -2161,10 +2185,62 @@ export function experienceProxy(
           };
         } else if (params.name === 'rdk_originman_motion_library') {
           if (!upstream.listOriginmanMotion) throw Error('请先连接机器人学习平台。');
-          const catalog = filterOriginmanMotionCatalog(
-            await upstream.listOriginmanMotion({ signal }),
-            input,
-          );
+          const probeOnlineCompute = async () => {
+            if (typeof upstream.readOnlineComputeSummary === 'function') {
+              return upstream.readOnlineComputeSummary({ signal });
+            }
+            if (!upstream.request) return null;
+            if (authentication?.status) {
+              const authState = await authentication.status().catch(() => null);
+              if (authState?.authenticated === false) return null;
+            }
+            const probeSignal = signal
+              ? AbortSignal.any([signal, AbortSignal.timeout(2000)])
+              : AbortSignal.timeout(2000);
+            try {
+              const reply = await upstream.request(
+                'tools/call',
+                { name: 'rdk_compute_resources_list', arguments: {} },
+                { signal: probeSignal },
+              );
+              if (!reply || reply.isError) return null;
+              const value = readToolResult(reply);
+              const list = Array.isArray(value?.computeResources) ? value.computeResources : [];
+              const onlineReal = list.filter(
+                (item) => item?.status === 'online' && item?.mock !== true,
+              );
+              if (!onlineReal.length) return null;
+              const referenceReady = onlineReal.filter(
+                (item) =>
+                  !Array.isArray(item.engines) ||
+                  item.engines.includes('originman-reference-ppo') ||
+                  item.engines.includes('originman-dance-ppo'),
+              );
+              return {
+                onlineCount: onlineReal.length,
+                readyForReferenceCount: referenceReady.length,
+                resources: onlineReal.slice(0, 8).map((item) => ({
+                  id: item.id,
+                  name: item.name,
+                  ...(item.gpuName ? { gpuName: item.gpuName } : {}),
+                  ...(Number.isSafeInteger(item.maxConcurrentJobs)
+                    ? { maxConcurrentJobs: item.maxConcurrentJobs }
+                    : {}),
+                })),
+              };
+            } catch {
+              signal?.throwIfAborted();
+              return null;
+            }
+          };
+          const [rawCatalog, onlineComputeSummary] = await Promise.all([
+            upstream.listOriginmanMotion({
+              ...(input.kind === 'presets' || input.kind === 'motions' ? { kind: input.kind } : {}),
+              signal,
+            }),
+            probeOnlineCompute(),
+          ]);
+          const catalog = filterOriginmanMotionCatalog(rawCatalog, input);
           const mode = input.kind === 'motions' ? 'blocks' : 'preset';
           const nav = workbenchViewNavigation(
             baseUrl,
@@ -2177,6 +2253,23 @@ export function experienceProxy(
           const groupLines = presetGroups.map(
             (group) => `- ${group.label}（${group.count} 支，${group.hint}）：${group.summary}`,
           );
+          const computeLine = onlineComputeSummary
+            ? `平台当前已有 ${onlineComputeSummary.onlineCount} 台在线真实算力机可直接训练：` +
+              onlineComputeSummary.resources
+                .slice(0, 4)
+                .map((item) => `${item.name}${item.gpuName ? `（${item.gpuName}）` : ''}`)
+                .join('、') +
+              (onlineComputeSummary.onlineCount > 4
+                ? ` 等共 ${onlineComputeSummary.onlineCount} 台`
+                : '') +
+              '（无需再调 rdk_compute_resources_list 或 SSH 查卡）。'
+            : '';
+          const catalogHeadline =
+            input.kind === 'presets'
+              ? `平台预置舞蹈当前可用：${presetCount} 支（均为平台托管参考轨迹，可直接 3D 预览与提交跟跳训练）。`
+              : input.kind === 'motions'
+                ? `平台原子动作当前可用：${motionCount} 个（支持自由编排并 3D 预览与训练）。`
+                : `平台参考动作库当前可用：${presetCount} 支预置舞蹈、${motionCount} 个原子动作（均为平台托管参考轨迹，可直接 3D 预览与提交跟跳训练）。`;
           payload = {
             ...catalog,
             ...(presetGroups.length
@@ -2184,17 +2277,20 @@ export function experienceProxy(
                   presetGroups: presetGroups.map(({ summary: _summary, ...rest }) => rest),
                 }
               : {}),
+            ...(onlineComputeSummary ? { onlineComputeSummary } : {}),
             ...nav,
             studentReply: [
-              `平台参考动作库当前可用：${presetCount} 支预置舞蹈、${motionCount} 个原子动作（均为平台托管参考轨迹，可直接 3D 预览与提交跟跳训练）。`,
+              catalogHeadline,
               ...groupLines,
+              computeLine,
+              '本轮为只读查询，尚未执行训练，等待你确认预置舞蹈与算力后再开始。',
               nav.links?.workbench ? `[在工作台浏览并 3D 预览动作库](${nav.links.workbench})` : '',
             ]
               .filter(Boolean)
               .join('\n'),
             ...(nav.studioNavigation && {
               delivery:
-                '立即按 studioNavigation（studio_open_url）在 Studio 右侧打开预置舞蹈/动作库页面；按 presetGroups 的三档（入门快检 / 标准编排套路 / 完整长曲目）向用户简洁展示全部可用预置的名称与时长，明确它们均可直接在平台预览并训练，严禁提及内部 A/B 资产割裂、服务器 /root/... 本地路径或无口径百分比指标，最后给 2–3 个清晰编号选项（如选一支预置预览并 8,192 步快检、或动作组自由编排）。',
+                '立即按 studioNavigation（studio_open_url）在 Studio 右侧打开预置舞蹈/动作库页面；按 presetGroups 的三档（入门快检 / 标准编排套路 / 完整长曲目）向用户简洁展示全部可用预置的名称与时长（若回执已含 onlineComputeSummary 直接一并说明在线 GPU，无需再追查 rdk_compute_resources_list），末尾如实写明“本轮为只读查询，尚未执行训练，页面渲染未验证，等待你确认后再开始”（避免触发宿主重复验收），严禁提及内部 A/B 资产割裂、服务器 /root/... 本地路径或无口径百分比指标，最后给 2–3 个清晰编号选项（如选一支预置预览并 8,192 步快检、或动作组自由编排）。',
             }),
           };
         } else if (params.name === 'rdk_originman_motion_preview') {
@@ -2302,7 +2398,7 @@ export function experienceProxy(
               ...nav,
               links: { ...payload.links, ...nav.links },
               studentReply:
-                `找到以下已核验可导出 RDK X5 CPU 部署包的 OriginMan 跟跳记录（契约 custom-policy-originman-reference-v2，50 Hz CPUExecutionProvider），请确认要部署上板的是哪一条：\n${rows}` +
+                `找到以下已核验可导出 RDK X5 CPU 部署包的 OriginMan 跟跳记录（契约 custom-policy-originman-reference-v2，50 Hz CPUExecutionProvider），尚未执行导出或上板，需要你确认要部署哪一条：\n${rows}` +
                 (nav.links?.records ? `\n[在工作台查看运行记录](${nav.links.records})` : ''),
               instructions:
                 '候选清单已由平台完成契约与 ONNX 核验，包含完整 Run ID、帧数、训练配置与 policy.onnx 摘要。请直接向用户展示 studentReply（Studio 可按 studioNavigation 打开运行记录页）并立即结束本轮，等待用户确认具体 Run ID；禁止继续调用 rdk_runs_list、rdk_artifacts_list、rdk_lineage_get 或其他查询工具，也不要自动猜测或上传。',
@@ -2323,18 +2419,19 @@ export function experienceProxy(
               ...nav,
               ...(nav.links ? { links: { ...payload.links, ...nav.links } } : {}),
               studentReply:
-                `已拉取并逐文件核验 Run \`${payload.runId}\` 的 RDK X5 CPU 部署包（50 Hz CPUExecutionProvider，免 BPU 量化，共 ${payload.frames ?? '—'} 帧）。\n` +
+                `已拉取并逐文件核验 Run \`${payload.runId}\` 的 RDK X5 CPU 部署包（50 Hz CPUExecutionProvider，免 BPU 量化，共 ${payload.frames ?? '—'} 帧；尚未上电运行，需要你确认扶稳后再启动）。\n` +
+                (payload.zipPath ? `单文件压缩包：\`${payload.zipPath}\`\n` : '') +
                 `本机解压目录：\`${payload.bundleDir}\`\n` +
                 `目标板端目录：\`${payload.targetBoardDir}\`` +
                 (nav.links?.runDetail
                   ? `\n[查看该 Run 评测与回放详情](${nav.links.runDetail})`
                   : ''),
               instructions:
-                `若当前宿主（如 RDK Studio）已连接 RDK X5 开发板并具备板端文件上传与命令执行能力，请继续将 bundleDir 上传到板端 ${payload.targetBoardDir}，依次执行：` +
-                `(1) sha256sum -c SHA256SUMS.txt；` +
-                `(2) python3 act_onnx.py --bundle . --dry-synthetic（若回报 onnxruntime_missing：板端联网时先执行 python3 -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple "onnxruntime<1.22"；若仅插 Type-C 离线，按 boardWorkflow.step2bOfflineOnnxruntimeFallback 在宿主代下 cp310 aarch64 wheel 删去 numpy 包后 scp 离线安装，再重跑）；` +
-                `(3) python3 act_onnx.py --bundle . --selftest（纯只读自检无需 --confirm YES，自动检测 originman.service 串口占用、电池 ≥12.75V、IMU 直立倾角与 18 路舵机回读；若回报 originman_service_active，先提示并执行 sudo systemctl stop originman.service 后复跑 --selftest）。` +
-                `完成自检后必须立即停下，向用户报告电池电压、IMU 倾角、舵机读取结果、50 Hz CPU 推理耗时和推荐全舞运行时长，并提醒讲师扶稳机器人、确认周围无遮挡；未收到用户下一轮明确回复确认前，严禁执行带 --confirm YES 的上电运动命令（收到确认后执行 --speed 0.5 --alpha 0.25 --confirm YES，默认按总帧数自动跑满整支舞，无需额外传 --seconds）。若当前宿主未连接开发板 SSH，请告知本地 bundleDir / zipPath 路径及上述步骤。` +
+                `若当前宿主（如 RDK Studio）已连接 RDK X5 开发板并具备板端文件上传与命令执行能力，请按最简 2 步完成第一阶段零致动核验（不要逐个上传散文件，也不要手敲目录名防拼写错）：` +
+                `【步骤 1】单文件上传 zipPath（${payload.zipPath ?? payload.bundleDir}）到板端 ${payload.remoteZipPath ?? payload.targetBoardDir}；` +
+                `【步骤 2】在板端执行 1 条聚合命令 boardWorkflow.oneShotPreflightCommand（自动解压并完成 SHA256SUMS.txt + --dry-synthetic 50 Hz 推理核验 + 只读 --selftest 串口占用/电池 ≥12.75V/IMU 直立角/18 路舵机检测，不动电机无需 --confirm YES${payload.supportsPreflight === false ? '；当前服务端为兼容模式，已自动串联 sha256sum && --dry-synthetic && --selftest' : '，单进程 --preflight 模式'}）。` +
+                `异常处理：① 若回报 onnxruntime_missing，板端联网时先执行 python3 -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple "onnxruntime<1.22"；仅插 Type-C 离线时按 boardWorkflow.step2bOfflineOnnxruntimeFallback 离线安装后重跑原自检命令；② 若回报 originman_service_active，先执行 sudo systemctl stop originman.service 再复跑自检。` +
+                `完成自检后必须立即停下，向用户报告电池电压、IMU 倾角、舵机读取结果、50 Hz CPU 推理耗时和推荐全舞运行时长，并提醒讲师扶稳机器人、确认周围无遮挡；未收到用户下一轮明确回复确认前，严禁执行带 --confirm YES 的上电运动命令（收到确认后执行 --speed 0.5 --alpha 0.25 --confirm YES，默认按总帧数自动跑满整支舞，无需额外传 --seconds）。若当前宿主未连接开发板 SSH，请告知本地 zipPath / bundleDir 路径及上述步骤。` +
                 (nav.studioNavigation
                   ? '（Studio 可按 studioNavigation 在右侧打开该 Run 详情页供用户核对回放与摘要。）'
                   : ''),
@@ -2467,7 +2564,7 @@ export function experienceProxy(
                 ? {}
                 : {
                     delivery:
-                      'Studio 可用 studio_open_url 时按 studioNavigation 打开对应工作台视图；用简洁自然中文先给结论与状态摘要（不堆砌 evaluationId=null、deployable=false、runCountScope 等底层字段名或长哈希，也不把 OriginMan 舞蹈/参考跟跳的内嵌仿真评测误判成未评测），再列出 2–3 个清晰编号下一步选项。',
+                      'Studio 可用 studio_open_url 时按 studioNavigation 打开对应工作台视图；用简洁自然中文先给结论与状态摘要（不堆砌 evaluationId=null、deployable=false、runCountScope 等底层字段名或长哈希，也不把 OriginMan 舞蹈/参考跟跳的内嵌仿真评测误判成未评测），末尾如实写明“本轮为只读盘点，尚未执行新训练或上板动作，等待你确认下一步”，再列出 2–3 个清晰编号下一步选项。',
                   }),
             };
           }
@@ -3294,7 +3391,42 @@ export function experienceProxy(
       const { query: _q, section: _s, limit: _l, ...upstreamDocsArgs } = effectiveParams.arguments;
       effectiveParams = { ...effectiveParams, arguments: upstreamDocsArgs };
     }
-    const response = await upstream.request(method, effectiveParams, { signal });
+    let response;
+    if (
+      method === 'tools/call' &&
+      params.name === 'rdk_runs_list' &&
+      typeof upstream.readRunsList === 'function'
+    ) {
+      try {
+        const value = await upstream.readRunsList(effectiveParams.arguments ?? {}, { signal });
+        response = {
+          structuredContent: value,
+          content: [{ type: 'text', text: JSON.stringify(value) }],
+        };
+      } catch (error) {
+        signal?.throwIfAborted();
+        const failure = {
+          ok: false,
+          error: {
+            message: error?.message ?? '无法读取训练记录列表。',
+            platformCode: error?.platformCode ?? error?.code ?? null,
+            httpStatus: error?.httpStatus ?? null,
+            ...(error?.needsLogin !== undefined ? { needsLogin: error.needsLogin } : {}),
+            ...(error?.nextAction ? { nextAction: error.nextAction } : {}),
+          },
+        };
+        return enrichToolError(
+          {
+            isError: true,
+            structuredContent: failure,
+            content: [{ type: 'text', text: JSON.stringify(failure) }],
+          },
+          params.name,
+        );
+      }
+    } else {
+      response = await upstream.request(method, effectiveParams, { signal });
+    }
     if (method === 'tools/call' && params.name === 'rdk_docs_toc' && !response.isError) {
       try {
         const original = readToolResult(response);
@@ -3624,8 +3756,8 @@ export function experienceProxy(
                     .map((item) => `${item.name}${item.gpuName ? `（${item.gpuName}）` : ''}`)
                     .join('、') +
                   (onlineReal.length > 6 ? ` 等共 ${onlineReal.length} 台` : '') +
-                  '。'
-                : `平台当前登记了 ${list.length} 条算力记录，暂无已确认在线的真实算力机。`) +
+                  '。本轮为只读查询，尚未执行训练，等待你确认算力后再开始。'
+                : `平台当前登记了 ${list.length} 条算力记录，暂无已确认在线的真实算力机（本轮尚未执行训练，待确认算力状态）。`) +
               `\n[打开执行资源页](${nav.links.resources})`;
           }
           const enriched = applyHostSurface({
@@ -3636,7 +3768,7 @@ export function experienceProxy(
             ...(studentReply && { studentReply }),
             delivery:
               value.delivery ??
-              'Studio 可用 studio_open_url 时按 studioNavigation 打开执行资源页；平台已有在线共享 GPU 时直接引导在平台选用，禁止把算力机当成普通板卡走 SSH 手动跑离线脚本。',
+              'Studio 可用 studio_open_url 时按 studioNavigation 打开执行资源页；平台已有在线共享 GPU 时直接引导在平台选用，回复末尾如实注明“本轮为只读查询，尚未执行训练，等待你确认”，禁止把算力机当成普通板卡走 SSH 手动跑离线脚本。',
           });
           return {
             ...response,
@@ -3654,14 +3786,79 @@ export function experienceProxy(
         const targetBase = authentication?.audience ?? env.RDK_SIM2REAL_MCP_BASE_URL;
         const nav = workbenchViewNavigation(targetBase, '#records', 'records');
         if (nav.studioNavigation) {
+          let studentReply = value.studentReply;
+          if (!studentReply && Array.isArray(value.runs)) {
+            const runs = value.runs;
+            const total = Number.isSafeInteger(value.total) ? value.total : runs.length;
+            const completed = runs.filter((r) => r?.status === 'completed');
+            const running = runs.filter((r) => ['running', 'queued'].includes(r?.status));
+            const statusText = {
+              completed: '已完成',
+              running: '训练中',
+              queued: '排队中',
+              failed: '失败',
+              blocked: '已阻断',
+              cancelled: '已取消',
+            };
+            const taskLabel = {
+              [REFERENCE_TRACKING_TASK]: 'OriginMan 参考跟跳',
+              'originman-dance': 'OriginMan 节拍舞蹈',
+              'originman-recovery': 'OriginMan 受扰恢复',
+              'microduck-walking': 'MicroDuck 行走',
+            };
+            const genericSummary = /^本地训练引擎已完成/;
+            const genericLabel = /^OriginMan\s*[·・]\s*参考舞蹈$/;
+            const lines = runs.slice(0, 8).map((r, i) => {
+              const rawSummary =
+                typeof r.summary === 'string' && !genericSummary.test(r.summary.trim())
+                  ? r.summary.trim()
+                  : '';
+              const cleanLabel =
+                typeof r.label === 'string' && r.label.trim() && !genericLabel.test(r.label.trim())
+                  ? r.label.trim()
+                  : '';
+              const danceTag =
+                typeof r.danceName === 'string' && r.danceName.trim() ? r.danceName.trim() : '';
+              const title =
+                danceTag && rawSummary && !rawSummary.includes(danceTag)
+                  ? `${danceTag}（${rawSummary}）`
+                  : danceTag ||
+                    cleanLabel ||
+                    rawSummary ||
+                    taskLabel[r.taskId] ||
+                    r.taskId ||
+                    r.modelId ||
+                    '训练记录';
+              const shortId = typeof r.id === 'string' ? r.id.slice(0, 8) : '';
+              const st = statusText[r.status] ?? r.status ?? '未知';
+              const timeTag =
+                typeof r.createdAt === 'string' && r.createdAt.length >= 16
+                  ? r.createdAt.slice(5, 16).replace('T', ' ')
+                  : '';
+              const deployTag =
+                r.taskId === REFERENCE_TRACKING_TASK && r.status === 'completed'
+                  ? ' · 可导出 X5 部署包'
+                  : '';
+              const meta = [shortId ? `\`${shortId}\`` : '', timeTag].filter(Boolean).join(' · ');
+              return `${i + 1}. ${title}${meta ? `（${meta}）` : ''} — ${st}${deployTag}`;
+            });
+            studentReply =
+              (runs.length
+                ? `当前账号共 ${total} 条训练记录（本次返回 ${runs.length} 条：已完成 ${completed.length} 条${running.length ? `，进行中 ${running.length} 条` : ''}）：\n` +
+                  lines.join('\n') +
+                  '\n本轮为只读盘点，尚未执行新训练或真机部署，等待你确认目标记录。'
+                : '当前账号暂无训练记录（本轮为只读查询，尚未执行训练）。') +
+              `\n[打开运行记录页](${nav.links.records})`;
+          }
           const enriched = applyHostSurface({
             ...value,
             links: { ...value.links, ...nav.links },
             studioNavigation: nav.studioNavigation,
             qoderNavigation: nav.qoderNavigation,
+            ...(studentReply && { studentReply }),
             delivery:
               value.delivery ??
-              'Studio 可用 studio_open_url 时按 studioNavigation 打开运行记录页；列出关键 Run 的状态与结论，并给出可点击入口。',
+              'Studio 可用 studio_open_url 时按 studioNavigation 打开运行记录页；若用户只是盘点近期训练记录或可用模型，直接基于 studentReply 简洁列出并保留末尾“本轮为只读盘点，尚未执行新训练或真机部署，等待你确认目标记录”的真实边界，给 2–3 个编号下一步即可结束本轮，不要逐条追查 rdk_training_status / rdk_artifacts_list 或用 SSH 扫描服务器目录。',
           });
           return {
             ...response,

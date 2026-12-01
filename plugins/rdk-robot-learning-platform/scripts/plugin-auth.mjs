@@ -107,6 +107,8 @@ export function createPluginAuth({
     loginPromise = null,
     startPromise = null,
     pollPromise = null,
+    verifyFlight = null,
+    lastVerified = null,
     expiredSession = null,
     revision = 0;
   const assertRevision = (expected) => {
@@ -393,6 +395,7 @@ export function createPluginAuth({
   async function clear() {
     revision++;
     pending = null;
+    lastVerified = null;
     expiredSession = null;
     startPromise = null;
     pollPromise = null;
@@ -402,6 +405,7 @@ export function createPluginAuth({
     }
   }
   async function clearIfCurrent(expectedCookie) {
+    if (lastVerified?.cookie === expectedCookie) lastVerified = null;
     const saved = await read();
     if (saved && saved.cookie === expectedCookie) await clear();
   }
@@ -451,7 +455,7 @@ export function createPluginAuth({
       if (pollPromise === flight) pollPromise = null;
     }
   }
-  async function cookie({ accountId } = {}) {
+  async function cookie({ accountId, verifySession = true } = {}) {
     const expectedRevision = revision;
     if (disconnected) throw relogin('LOGIN_REQUIRED', '插件已退出，请调用rdk_auth_login重新连接。');
     if (native) {
@@ -491,12 +495,38 @@ export function createPluginAuth({
     }
     if (accountId && saved?.accountId !== accountId) throw accountChanged();
     if (saved) {
+      if (
+        verifySession === false &&
+        lastVerified &&
+        lastVerified.cookie === saved.cookie &&
+        lastVerified.accountId === saved.accountId &&
+        lastVerified.revision === expectedRevision &&
+        now() - lastVerified.at < 30_000
+      ) {
+        return saved.cookie;
+      }
       try {
-        const { value } = await request('/api/sso/session', { headers: { cookie: saved.cookie } });
+        let flight = verifyFlight;
+        if (!flight || flight.cookie !== saved.cookie || flight.revision !== expectedRevision) {
+          const promise = request('/api/sso/session', {
+            headers: { cookie: saved.cookie },
+          }).finally(() => {
+            if (verifyFlight?.promise === promise) verifyFlight = null;
+          });
+          flight = { cookie: saved.cookie, revision: expectedRevision, promise };
+          verifyFlight = flight;
+        }
+        const { value } = await flight.promise;
         assertRevision(expectedRevision);
         if (value.ok === true && value.identity?.accountId === saved.accountId) {
           if ((await read())?.cookie !== saved.cookie) throw accountChanged();
           assertRevision(expectedRevision);
+          lastVerified = {
+            cookie: saved.cookie,
+            accountId: saved.accountId,
+            at: now(),
+            revision: expectedRevision,
+          };
           return saved.cookie;
         }
         throw new PluginRequestError(
@@ -576,12 +606,26 @@ export function createPluginAuth({
       return unavailable(error);
     }
   }
+  async function verifiedIdentity({ allowClaim = true, verifySession = true } = {}) {
+    if (disconnected) return null;
+    if (!native && !allowClaim) {
+      if (startPromise) return null;
+      const saved = await read();
+      if (!saved) return null;
+    }
+    const validated = await cookie({ verifySession });
+    if (native) return { accountId: env.RDK_STUDIO_LOGIN_ACCOUNT, cookie: validated };
+    const saved = await read();
+    if (saved?.cookie !== validated) throw accountChanged();
+    return { accountId: saved.accountId, cookie: validated };
+  }
   return {
     audience,
     mode,
     recovery,
     cookie,
     status,
+    verifiedIdentity,
     async call(name, args = {}) {
       if (
         Object.keys(args).some((key) => key !== 'openBrowser') ||

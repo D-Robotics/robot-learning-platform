@@ -111,7 +111,7 @@ export const DANCE_TRAINING_TOOLS = [
   {
     name: 'rdk_originman_dance_train',
     description:
-      '选定预置 ID 或动作块时走参考轨迹跟跳，先调用 rdk_originman_motion_preview，用户明确要求开始后使用同一对话的 nextArguments，选择支持跟跳的 Worker。旧 sections 配方用原舞蹈引擎。仅当用户明确要求单轮时提交已确认的 OriginMan 舞蹈 PPO 仿真配方。按目标和总预算自动调奖励，请直接调用 rdk_originman_dance_iterate。可选算力、模型、并行环境数（1–64），可改舞段、节拍、拍数、幅度、seed、训练预算及参数表列出的奖励项。默认 50 万步和 64 个并行环境；8192 步只用于流程快检。新手或改参重训优先调用 rdk_learning_guide，按其 nextArguments 提交；同一 contextId 用于重试或查原 Run。提交前重新检查指定 Worker。舞蹈仅仿真',
+      '提交已确认的 OriginMan 舞蹈单轮仿真训练（仅仿真）。presetId/blocks 走参考跟跳：先经 rdk_originman_motion_preview 预览，用户确认后原样传 nextArguments。旧 sections 配方经 rdk_learning_guide 确认；默认 50 万步、64 个并行环境（8192 步仅快检）。自动调奖用 rdk_originman_dance_iterate。',
     inputSchema: {
       ...schema,
       properties: {

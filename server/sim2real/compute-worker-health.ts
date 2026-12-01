@@ -220,7 +220,11 @@ async function resolvedAddresses(host: string): Promise<string[]> {
   }
 }
 
-export async function probeComputeWorker(runnerUrl: string, token: string) {
+export async function probeComputeWorker(
+  runnerUrl: string,
+  token: string,
+  options: { timeoutMs?: number; skipDnsLookup?: boolean } = {},
+) {
   let endpoint: URL;
   try {
     endpoint = new URL(normalizeComputeRunnerUrl(runnerUrl, 'server-runner'));
@@ -241,7 +245,13 @@ export async function probeComputeWorker(runnerUrl: string, token: string) {
     accept: 'application/json',
     ...(token ? { authorization: 'Bearer ' + token } : {}),
   };
-  const signal = AbortSignal.timeout(5_000);
+  const timeoutMs =
+    typeof options.timeoutMs === 'number' &&
+    Number.isFinite(options.timeoutMs) &&
+    options.timeoutMs > 0
+      ? options.timeoutMs
+      : 5_000;
+  const signal = AbortSignal.timeout(timeoutMs);
   let diagnostic: Diagnostic;
   let payload: ComputeHealthPayload | null = null;
   try {
@@ -299,7 +309,9 @@ export async function probeComputeWorker(runnerUrl: string, token: string) {
         port,
         path: endpoint.pathname,
         resolvedAddresses:
-          diagnostic.code === 'WORKER_DNS_FAILED' ? [] : await resolvedAddresses(host),
+          options.skipDnsLookup || diagnostic.code === 'WORKER_DNS_FAILED'
+            ? []
+            : await resolvedAddresses(host),
       },
     },
   };

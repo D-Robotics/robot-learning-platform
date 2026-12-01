@@ -2501,17 +2501,24 @@ function configuredSharedGpus(): ReadonlyMap<string, SharedGpu> {
 
 const sharedGpuHealthChecks = new WeakMap<SharedGpu, Promise<void>>();
 const SHARED_GPU_HEALTH_TTL_MS = 5_000;
+const SHARED_GPU_HEALTH_STALE_MS = 60_000;
+const SHARED_GPU_PROBE_TIMEOUT_MS = 2_500;
 
 async function refreshSharedGpuHealth() {
-  await Promise.all(
-    [...configuredSharedGpus().values()].map((shared) => {
-      const pending = sharedGpuHealthChecks.get(shared);
-      if (pending) return pending;
-      const resource = shared.resource;
-      const lastChecked = Date.parse(resource.lastCheckedAt ?? '');
-      if (Date.now() - lastChecked < SHARED_GPU_HEALTH_TTL_MS) return;
+  const now = Date.now();
+  const blocking: Promise<void>[] = [];
+  for (const shared of configuredSharedGpus().values()) {
+    const resource = shared.resource;
+    const lastChecked = Date.parse(resource.lastCheckedAt ?? '');
+    const ageMs = Number.isFinite(lastChecked) ? now - lastChecked : Infinity;
+    if (ageMs < SHARED_GPU_HEALTH_TTL_MS) continue;
+    let pending = sharedGpuHealthChecks.get(shared);
+    if (!pending) {
       const checkedAt = new Date().toISOString();
-      const result = probeComputeWorker(resource.runnerUrl, shared.runnerToken)
+      pending = probeComputeWorker(resource.runnerUrl, shared.runnerToken, {
+        timeoutMs: SHARED_GPU_PROBE_TIMEOUT_MS,
+        skipDnsLookup: true,
+      })
         .then((checked) => {
           // A user may have actively tested this resource since this probe started.
           if (shared.resource.lastCheckedAt !== resource.lastCheckedAt) return;
@@ -2521,11 +2528,18 @@ async function refreshSharedGpuHealth() {
             updatedAt: new Date().toISOString(),
           };
         })
+        .catch(() => undefined)
         .finally(() => sharedGpuHealthChecks.delete(shared));
-      sharedGpuHealthChecks.set(shared, result);
-      return result;
-    }),
-  );
+      sharedGpuHealthChecks.set(shared, pending);
+    }
+    // Cold start or >60s expired entries block so callers see live status;
+    // warm entries (5–60s) refresh in the background (stale-while-revalidate)
+    // so one slow/offline shared GPU cannot stall GET /compute-resources.
+    if (ageMs >= SHARED_GPU_HEALTH_STALE_MS) {
+      blocking.push(pending);
+    }
+  }
+  if (blocking.length) await Promise.all(blocking);
 }
 
 const GENERIC_COMPUTE_DEVICE_NAME_RE = /^(cpu|mps|cuda(?::[0-9]{1,3})?)$/i;

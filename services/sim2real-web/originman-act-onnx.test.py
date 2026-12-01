@@ -272,6 +272,44 @@ class OriginmanActOnnxTests(unittest.TestCase):
             self.assertIn("REFUSED PREFLIGHT onnxruntime is not installed", dry.stdout)
             self.assertEqual(dry.stderr.strip(), "")
 
+            # One-shot --preflight verifies SHA256SUMS.txt before loading onnxruntime and reports structured JSON.
+            (bundle / "SHA256SUMS.txt").write_text(
+                f"{manifest['policySha256']}  policy.onnx\n{manifest['refNpzSha256']}  ref.npz\n",
+                encoding="utf-8",
+            )
+            preflight_missing = subprocess.run(
+                [sys.executable, str(HERE / "originman-act-onnx.py"), "--bundle", str(bundle), "--preflight"],
+                capture_output=True,
+                text=True,
+                env=env,
+                check=False,
+            )
+            self.assertEqual(preflight_missing.returncode, 3, preflight_missing.stderr)
+            self.assertTrue(preflight_missing.stdout.startswith("PREFLIGHT_FAIL "), preflight_missing.stdout)
+            pf_payload = json.loads(preflight_missing.stdout.split("PREFLIGHT_FAIL ", 1)[1])
+            self.assertEqual(pf_payload["mode"], "preflight")
+            self.assertFalse(pf_payload["ok"])
+            self.assertFalse(pf_payload["motorsTouched"])
+            self.assertTrue(pf_payload["sha256Check"]["ok"])
+            self.assertEqual(pf_payload["sha256Check"]["verifiedFiles"], 2)
+            self.assertIn("onnxruntime_missing", pf_payload["blockers"])
+            self.assertEqual(preflight_missing.stderr.strip(), "")
+
+            # Corrupted SHA256SUMS.txt must fail closed in --preflight with sha256_mismatch.
+            (bundle / "SHA256SUMS.txt").write_text("0" * 64 + "  policy.onnx\n", encoding="utf-8")
+            preflight_bad_sha = subprocess.run(
+                [sys.executable, str(HERE / "originman-act-onnx.py"), "--bundle", str(bundle), "--preflight"],
+                capture_output=True,
+                text=True,
+                env=env,
+                check=False,
+            )
+            self.assertEqual(preflight_bad_sha.returncode, 4, preflight_bad_sha.stderr)
+            bad_payload = json.loads(preflight_bad_sha.stdout.split("PREFLIGHT_FAIL ", 1)[1])
+            self.assertIn("sha256_mismatch", bad_payload["blockers"])
+            self.assertFalse(bad_payload["sha256Check"]["ok"])
+            self.assertFalse(bad_payload["motorsTouched"])
+
 
 if __name__ == "__main__":
     unittest.main()
