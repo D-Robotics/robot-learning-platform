@@ -5,7 +5,7 @@ description: 查询指定 Run 的训练状态、ONNX 策略留存与下载、已
 
 ## 只读查询原 Run
 
-用户只发 Run ID，或明确要查一个 Run（支持至少 8 位的 ID 前缀）时，用 `rdk_training_status` 并原样传入 `runId`。Studio 用 `load_tools` 搜索工具短名，从目录取得实际完整名后调用。唯一匹配才按 `studioNavigation` 在右侧打开对应的完整 Run。若 `stopWorkflow=true`，展示 `studentReply` 就结束，不改查最新记录。
+用户只发 Run ID，或明确要查一个 Run（支持至少 8 位的 ID 前缀）时，用 `rdk_training_status` 并原样传入 `runId`。Studio 中若该工具未出现在当前工具表，先用 `load_tools` 搜索工具短名，从目录取得实际完整名后调用（严禁用本地脚本或 JSON-RPC 旁路插件进程）。唯一匹配才按 `studioNavigation` 在右侧打开对应的完整 Run。若 `stopWorkflow=true`，展示 `studentReply` 就结束，不改查最新记录。
 
 用回执的 `artifactRetention`、`links.policyDownload` 和 `links.replay` 说明当前留存与下载状态。只有用户明确要求等正在运行的任务完成时，才用 `rdk_training_wait` 跟踪已确认的完整 Run ID。
 
@@ -14,7 +14,7 @@ description: 查询指定 Run 的训练状态、ONNX 策略留存与下载、已
 
 ## OriginMan 自定义舞蹈
 
-预置参考舞蹈和动作组自由编排先用 `rdk_originman_motion_library` 取得当前平台的动作或预置 ID，再用 `rdk_originman_motion_preview` 预览。已选 Worker 时传 `computeResourceId`，也可明确指定训练步数和并行环境数。需要选算力时，用回执的 `workerLookup` 查询，补上用户选定的 Worker。用户明确要求开始后，在同一个对话里把 `nextArguments` 传给 `rdk_originman_dance_train`。参数变化时要重新预览。按回执打开 Studio 右侧原 Run，用 `rdk_training_wait` 等待，分别报告仿真稳定性和跟踪误差对照。新参考轨迹训练使用平台下发的 [78→18 契约](../../references/originman-reference-manifest.json)。已有 96→18 Run 按[历史契约](../../references/originman-reference-legacy-manifest.json)查询。旧式 `sections` 配方沿用原入口。只提供文件时打开 `rdk_originman_reference_track`，由用户在页面导入。
+预置参考舞蹈和动作组自由编排先用 `rdk_originman_motion_library` 取得当前平台的动作或预置 ID（并按 `studioNavigation` 打开预置/动作库页面，按返回的三档分组展示真实名称与时长；**严禁翻找开发机本地 `/root/...` 目录、暴露离线脚本路径或编造无口径指标**），再用 `rdk_originman_motion_preview` 预览。已选 Worker 时传 `computeResourceId`，也可明确指定训练步数和并行环境数。需要选算力时，先用回执的 `workerLookup` 或 `rdk_compute_resources_list` 查平台已在线的共享 GPU / Worker，补上用户选定的 Worker；**严禁绕过平台用 SSH / `device_exec` 在远端手动跑离线训练脚本（如 `train_motion.py`）或用 `sleep` 阻塞轮询**，否则平台无 Run 记录、无法跳转可视化页且产物进不了平台评测与制品库。用户明确要求开始后，在同一个对话里把 `nextArguments` 传给 `rdk_originman_dance_train`。参数变化时要重新预览。提交成功后**立即先按 `studioNavigation` 在 Studio 右侧打开本轮训练可视化页**，再用 `rdk_training_wait` 等待；结束时第一句先给明确判定（达标并改善 / 快检仅验链路已保底基线 / 未达标及倾角、偏航或未完帧等具体原因），再分别报告仿真稳定性、跟踪误差对照和 2–3 条具体下一步建议。新参考轨迹训练使用平台下发的 [78→18 契约](../../references/originman-reference-manifest.json)。已有 96→18 Run 按[历史契约](../../references/originman-reference-legacy-manifest.json)查询。旧式 `sections` 配方沿用原入口。只提供文件时打开 `rdk_originman_reference_track`，由用户在页面导入。
 
 舞蹈新手先调用 `rdk_learning_guide`，每轮只收集一个缺项。算力未选时展示当前账号的可选算力和执行资源入口，按 `resumeArguments` 保留已有编舞和预算。明确确认编舞、算力和预算后，将引导返回的 `nextArguments` 原样传给 `rdk_originman_dance_train`。改参重训用 `intent:"retry"` 和原 Run。只改一段时传 `sectionEdits`，段号从 1 开始。学员可明确选择模型或算力，确认前先展示变化。`modelId` 可省略，工具按专用契约查找或登记。
 
@@ -110,7 +110,7 @@ MCP 无训练取消/续训专用工具。用户取消时停止继续提交和轮
 
 回放优先打开 `experiment_resume.links.experiment`；旧平台没有此链接时才用 `links.workbench`，按 `selection` 核对训练与评测 Run 并展开播放器；不要把原始 WebM/MP4 当新网页导航。页面不保证自动选择本次Run，不能用全局最新结果代替。用户要求先看参考时，先在课程仿真页启动并观察基础PD，再训练；页面打不开先排查。截图与诊断日志写入独立验收目录，不写入学员项目，也不清理无关文件。
 
-普通课堂结果优先使用工具 `studentReply`，详细数据在实验页查看；用户要求技术明细时再展开，不默认输出参数、摘要和英文套件表。
+普通结果与对话优先使用简洁自然中文和工具 `studentReply`，详细曲线/参数在实验页查看；不要默认把 `evaluationId=null`、`taskEvaluation=null`、`deployable=false`、SHA-256 摘要或英文套件表直接倒给普通用户（用户追问技术明细时再展开）。
 
 用户明确要求给定目标后自动训练时，先直接调用 `rdk_originman_dance_iterate`，参数是 `totalSteps`（总步数）和 `dance`（`bpm`、`sections`，每段含 `type`、`beats`、`intensity`）。插件选择 4090 和 64 并行，从零开启原实验。独立评测超时就续查同一个 Run；所有错误都沿自动迭代入口修正，禁止改走单轮提交。无需学员提供已有 Run。已有 Run 续训仍支持 `goal: "original-quality-gate"`、`runId` 和 `additionalSteps`。两种模式均使用 64 并行，按真实采样批次计入预算；立即原样传回每次的 `nextArguments` 继续调用，通常只含 `resumeContextId` 和 `pollAfter`。首轮回执没有 Run 或链接时也自动接续。每轮无需确认。独立评测核对原策略与各节拍门槛，首轮快检未达标且预算足够时，先在同等步数下做单个奖励参数对照。后续以既有成绩最好的配置为基线，再分配步数或试新的奖励参数；达标、预算不足或证据阻塞时停止。按 `studioNavigation` 在右侧显示每轮参数、独立评测、回放和策略下载。插件持久保存初始实验和剩余预算。需要恢复时沿用原实验标识，预算和编舞由插件读取。此模式只执行仿真。
 

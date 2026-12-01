@@ -674,4 +674,19 @@ describe('DSH web search tool (free Bing tier)', () => {
       ),
     ).rejects.toMatchObject({ code: 'DSH_CAPABILITY_REJECTED' });
   });
+
+  it('gives stop-loop OriginMan/registry guidance when rdk_artifact_promote hits 404', async () => {
+    const { fetchImpl } = fakeLoopback([
+      () => ({ status: 404, body: { code: 'SIM2REAL_ARTIFACT_NOT_FOUND', message: 'not found' } }),
+    ]);
+    const handlers = createDshCapabilityHandlers({ fetchImpl });
+    const exec = { signal: new AbortController().signal } as never;
+    await expect(
+      handlers.rdk_artifact_promote({ artifactId: 'missing-onnx', status: 'validated' }, exec),
+    ).rejects.toMatchObject({
+      code: 'SIM2REAL_ARTIFACT_NOT_FOUND',
+      httpStatus: 404,
+      recovery: expect.stringMatching(/rdk_originman_cpu_bundle_export.*rdk_artifacts_list/),
+    });
+  });
 });

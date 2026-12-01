@@ -105,6 +105,8 @@ const specificRecovery = {
     '在算力配置中填写和 Worker 一致的 bearer token，再测试连接。',
   SIM2REAL_COMPUTE_RESOURCE_NOT_FOUND:
     '先调用 rdk_compute_resources_list，从当前账号复制有效的 computeResourceId。',
+  SIM2REAL_ARTIFACT_NOT_FOUND:
+    '该制品尚未在平台制品库登记（404）。OriginMan 参考跟跳上 RDK X5 请直接走 rdk_originman_cpu_bundle_export，无需制品晋级；通用任务无 rdk_artifact_register MCP 工具，请最多查一次 rdk_artifacts_list 后即停止并引导用户在工作台或 POST /api/sim2real/artifacts 登记。',
   SIM2REAL_RUN_NOT_FOUND: '在运行列表核对完整 Run ID 和当前账号，再查询原 Run。',
   SIM2REAL_PREFLIGHT_NOT_SUPPORTED: '请平台管理员核对 Worker 的任务和预检能力，再选择支持的资源。',
 };

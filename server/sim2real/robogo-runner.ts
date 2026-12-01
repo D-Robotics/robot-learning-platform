@@ -661,6 +661,9 @@ function safeReferenceMetrics(
   const {
     framesExpected,
     framesEvaluated,
+    completed,
+    firstFailedFrame,
+    failure,
     trackingMaeRad,
     trackingRmseRad,
     zeroResidualRmseRad,
@@ -711,9 +714,23 @@ function safeReferenceMetrics(
   )
     return undefined;
   const sections = safeReferenceSections(rawSections, framesExpected, framesEvaluated);
+  const parsedFailure = referenceFailure(failure);
+  const hasFailure = Boolean(parsedFailure && Object.keys(parsedFailure).length > 0);
+  const safeFirstFailedFrame =
+    typeof firstFailedFrame === 'number' &&
+    Number.isSafeInteger(firstFailedFrame) &&
+    firstFailedFrame >= 1 &&
+    firstFailedFrame <= framesExpected
+      ? firstFailedFrame
+      : firstFailedFrame === null
+        ? null
+        : undefined;
   return {
     framesExpected,
     framesEvaluated,
+    ...(typeof completed === 'boolean' && { completed }),
+    ...(safeFirstFailedFrame !== undefined && { firstFailedFrame: safeFirstFailedFrame }),
+    ...(hasFailure && { failure: parsedFailure }),
     trackingMaeRad,
     ...(typeof trackingRmseRad === 'number' &&
       Number.isFinite(trackingRmseRad) &&

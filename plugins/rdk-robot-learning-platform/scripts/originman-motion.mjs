@@ -36,7 +36,7 @@ export const ORIGINMAN_MOTION_TOOLS = [
   {
     name: 'rdk_originman_motion_library',
     description:
-      '只读查询平台的 OriginMan 参考动作库和预置舞蹈（共享素材，免登录可用），返回可用 ID、时长、分类与限幅状态，也会列出暂不可训练的素材和原因。支持按 kind（all/presets/motions）、category 或 query 过滤以精简输出。',
+      '只读查询平台的 OriginMan 参考动作库和预置舞蹈（共享素材，免登录可用），返回可用 ID、时长、分类、三档预置分组摘要与限幅状态，也会列出暂不可训练的素材和原因。问预设舞蹈必须走本工具，严禁读取开发机本地目录。支持按 kind（all/presets/motions）、category 或 query 过滤以精简输出。',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -151,6 +151,64 @@ export function filterOriginmanMotionCatalog(catalog, input = {}) {
     returnedPresets: presets.length,
     returnedMotions: motions.length,
   };
+}
+
+export const ORIGINMAN_PRESET_TIERS = [
+  {
+    id: 'quick',
+    label: '入门快检（4–12 秒）',
+    hint: '适合首次跑通 8,192 步快检链路',
+    matches: (seconds) => Number.isFinite(seconds) && seconds < 14,
+    sortBySeconds: true,
+  },
+  {
+    id: 'standard',
+    label: '标准编排套路（14–35 秒，推荐主力）',
+    hint: '时长适中、主题明确，适合教学与主力训练',
+    matches: (seconds) => !Number.isFinite(seconds) || (seconds >= 14 && seconds < 45),
+    sortBySeconds: true,
+  },
+  {
+    id: 'long',
+    label: '完整长曲目（45 秒以上，进阶）',
+    hint: '长序列跟跳，适合更高预算训练',
+    matches: (seconds) => Number.isFinite(seconds) && seconds >= 45,
+    sortBySeconds: false,
+  },
+];
+
+export function summarizeOriginmanPresetTiers(presets = []) {
+  if (!Array.isArray(presets) || !presets.length) return [];
+  const indexed = presets
+    .filter((item) => item && typeof item.id === 'string')
+    .map((item, order) => ({ item, order }));
+  const groups = [];
+  for (const tier of ORIGINMAN_PRESET_TIERS) {
+    const matched = indexed.filter(({ item }) => tier.matches(Number(item.seconds)));
+    if (!matched.length) continue;
+    if (tier.sortBySeconds) {
+      matched.sort((a, b) => {
+        const sa = Number.isFinite(Number(a.item.seconds)) ? Number(a.item.seconds) : Infinity;
+        const sb = Number.isFinite(Number(b.item.seconds)) ? Number(b.item.seconds) : Infinity;
+        return sa !== sb ? sa - sb : a.order - b.order;
+      });
+    }
+    groups.push({
+      id: tier.id,
+      label: tier.label,
+      hint: tier.hint,
+      count: matched.length,
+      presetIds: matched.map(({ item }) => item.id),
+      summary: matched
+        .map(({ item }) => {
+          const name = String(item.displayName ?? item.id).trim();
+          const sec = Number(item.seconds);
+          return Number.isFinite(sec) ? `${name}（${sec.toFixed(1)}s）` : name;
+        })
+        .join('、'),
+    });
+  }
+  return groups;
 }
 
 export function compactMotionPreview(preview) {

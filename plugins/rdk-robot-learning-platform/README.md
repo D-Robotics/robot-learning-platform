@@ -1,8 +1,10 @@
-# RDK Robot Learning 插件（Qoder / Studio） 0.7.29
+# RDK Robot Learning 插件（Qoder / Studio） 0.7.30
 
 **安装先运行对应的 setup。** 根目录的 `.mcp.json` 在安装前是待配置入口，安装后导入该文件。通用 MCP/DSH 宿主可复制它的命令、参数和平台地址。`mcp/source-checkout.example.json` 是平台源码开发者使用的示例。旧版 0.6.33 的传输诊断有限，遇到 `fetch failed` 请升级并调用 `rdk_platform_status` 核对平台地址、健康和登录状态。
 
 自建算力请看 [Worker 接入协议](references/runner-contract.md)，包括 `GET /healthz` 和 `POST /train`。
+
+0.7.30 全面补齐工作台自动界面跳转、训练结论/失败原因清晰化、Studio 对话“说人话”与防旁路/防误判修复：1）参考跟跳结果（`rdk_training_status` / `rdk_training_wait` / `rdk_originman_dance_acceptance` / `rdk_originman_dance_replay_read` / `rdk_workspace_inspect`）新增结构化 `verdict` / `verdictLabel` / `failureReasons` / `nextStep` / `nextChoices`，明确区分「仿真达标并改善」「快检链路通过（已保底参考基线）」「正式预算保底基线」与「仿真未达标（列出倾角 ≥ 32°、偏航超 ±5°、未完帧、非足触地或高度过低等具体原因）」，同步平台后端与 Run 详情页摘要；2）修复 `rdk_workspace_inspect` 漏掉 `metrics.originmanReference` 导致将跟跳 Run 误判为“评审欠账”的缺陷，过滤 `rdk_platform_status` `navigation.workflows` 中已下线的 `rdk_physical_evaluation_*` 等屏蔽工具，并修正参考跟跳达标 Run 的 `runDelivery.deployment` 为 `x5-cpu-bundle`（不再与 `rdk_originman_cpu_bundle_export` 冲突误报“仅用于仿真”）；3）补全 `rdk_originman_dance_train`、`rdk_originman_motion_library`、`rdk_originman_motion_preview`、`rdk_workspace_inspect`、`rdk_runs_list`、`rdk_compute_resources_list`、`rdk_compute_resource_register` 与 `rdk_development_targets` 的 `studioNavigation` / `qoderNavigation`；4）在 `initialize.instructions` 与核心技能中补齐 Studio `load_tools` 首选加载指引、严禁本地 JSON-RPC 旁路插件或绕过平台 SSH 裸跑训练脚本，并强约束用简洁自然中文回答（不向普通用户堆砌底层 JSON 字段名、长哈希或内部技能名）。
 
 0.7.29 全面压缩高频 MCP 工具回执体积（降低多轮对话上下文开销并消除工具溢写），补齐按需筛选与下载发布一致性：1）`rdk_originman_motion_preview` 剔除 11 KB 浏览器波形浮点数组（`preview.joints` / `frameIndices`），保留完整帧数、时长、BPM、摘要与 `jointCount`，单次预览体积下降约 87%；2）`rdk_workspace_inspect` 精简历史部署列表重复的阻塞说明，保留完整 `latest` / `latestFailure` / `latestBlocked` 诊断，总体下降约 40–55%；3）`rdk_lineage_get` 去除 `runs[0]` 与 `run` 重复并精简历史部署明细（约 -65%）；4）`rdk_training_status` 截断超长 `failureDetail` 栈与历史进度数组（保留完整 `rdk_run_logs` 入口）；5）`rdk_docs_toc` 默认返回前 80 条并支持 `query` / `section` / `limit` 筛选（不再一次倾倒 48 KB 全目录），`rdk_originman_motion_library` 支持按 `kind` / `category` / `query` 过滤，`rdk_workshop_catalog` 省略 `robot` 时默认按 `originman` 查询；6）新增原子化公网下载发布脚本 `scripts/publish-plugin-downloads.mjs`，自动校验 SHA-256、切换 `-latest.zip` 软链并核对 `marketplace.json` 与 `/healthz`。
 
@@ -74,7 +76,7 @@ Studio 用户：解压到最终目录后，Windows 双击 setup-windows.cmd，ma
 
 - OriginMan 舞蹈使用独立 78→18 契约、`originman-dance-ppo` 和 PPO 仿真入口，不复用平衡/受扰恢复参数。资源与引擎检查失败时停止，不改跑恢复任务。
 - 每次训练提交、等待和状态查询都带本轮 Run 的平台链接；Qoder 会打开并置前内置页面，其他宿主可点击链接。只读详情页直接按 Run ID 查询当前账号可见的运行、编排、曲线与质量门；找不到时说明账号无权访问或记录不存在。
-- 舞蹈 Run 详情页按 Run ID 展示配置、训练曲线和风格质量门；只有平台返回同源且绑定本 Run 的视频链接，并通过策略/轨迹摘要核对时才显示回放。训练完成、风格质量通过和视频实际播放分别报告。当前舞蹈流程不提供真机部署。
+- 舞蹈 Run 详情页按 Run ID 展示配置、训练曲线和风格质量门；只有平台返回同源且绑定本 Run 的视频链接，并通过策略/轨迹摘要核对时才显示回放。训练完成、风格质量通过和视频实际播放分别报告。节拍舞（`dance-v2`）仅支持仿真与 X5 零致动推理验收；参考跟跳（`reference-v2`）仿真达标后支持导出 RDK X5 CPU 部署包并在板端自检与人工扶机确认后运行。
 
 Studio 打开 Workshop 后，在训练配置里选择共享 GPU 和训练预算，再提交。已有实验可凭原 Run 查看曲线、策略和回放。
 

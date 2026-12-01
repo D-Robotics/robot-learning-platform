@@ -111,6 +111,13 @@ export interface Sim2RealRunMetrics {
     trainingFramesObserved?: number;
     framesExpected: number;
     framesEvaluated: number;
+    completed?: boolean;
+    firstFailedFrame?: number | null;
+    failure?: {
+      nonFootContacts?: string[];
+      tilt?: { actualDeg: number; limitDeg: number };
+      height?: { actualM: number; limitM: number };
+    };
     trackingMaeRad: number;
     trackingRmseRad?: number;
     zeroResidualRmseRad?: number;

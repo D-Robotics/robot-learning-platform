@@ -54,7 +54,7 @@ export async function developmentTargets(args, { authentication, request, baseUr
       !request
     )
       throw Error('登记已有 Worker 时仅传私有配置文件的绝对路径。');
-    return registerExistingWorker(args.connectionFile, { authentication, request });
+    return registerExistingWorker(args.connectionFile, { authentication, request, baseUrl });
   }
   const { action = 'list', targetId, engine, local } = args;
   if (
@@ -80,12 +80,31 @@ export async function developmentTargets(args, { authentication, request, baseUr
     if (current.authenticated !== true || current.accountId !== accountId)
       throw Error('当前账号已变化，请重新查看开发机。');
   };
-  const delivery = '只展示 studentReply。使用列表中对应类别的唯一目标，名称重复时请用户选择。';
+  const resourcesUrl = baseUrl ? new URL(baseUrl.replace(/\/+$/, '') + '/#resources').href : null;
+  const resourceNav = resourcesUrl
+    ? {
+        links: { resources: resourcesUrl },
+        studioNavigation: { tool: 'studio_open_url', arguments: { url: resourcesUrl } },
+        qoderNavigation: {
+          surface: 'Qoder 内置浏览器',
+          steps: [
+            { tool: 'navigate_page', arguments: { url: resourcesUrl } },
+            { tool: 'list_pages', arguments: {} },
+            {
+              tool: 'select_page',
+              argumentsFrom:
+                '按完整 URL 匹配刚打开的页面，使用实际 pageId 并传 bringToFront:true。',
+            },
+          ],
+        },
+      }
+    : {};
+  const delivery = resourcesUrl
+    ? 'Studio 可用 studio_open_url 时按 studioNavigation 打开执行资源页；展示 studentReply。使用列表中对应类别的唯一目标，名称重复时请用户选择。切勿将训练算力机当作板卡 SSH 手动跑离线脚本。'
+    : '只展示 studentReply。使用列表中对应类别的唯一目标，名称重复时请用户选择。';
   const computeStatus = (status) =>
     ({ online: '在线', offline: '离线', unknown: '未检查' })[status] ?? '状态未知';
-  const resourceLink = baseUrl
-    ? `[打开执行资源](${new URL(baseUrl.replace(/\/+$/, '') + '/#resources').href})`
-    : null;
+  const resourceLink = resourcesUrl ? `[打开执行资源](${resourcesUrl})` : null;
   const list = async (kind) => {
     const body = await request(kind, { accountId });
     const records = kind === 'compute' ? body.computeResources : body.connections;
@@ -131,11 +150,14 @@ export async function developmentTargets(args, { authentication, request, baseUr
       ({ name, source, gpuName, cuda }) =>
         `${name}（${source === 'local-agent' ? '本机 Agent' : '平台可访问的 Runner'}${gpuName ? ' · ' + gpuName : cuda === true ? ' · 支持 CUDA' : ' · 设备待确认'}）`,
     );
-    const resources = baseUrl ? new URL(baseUrl.replace(/\/+$/, '') + '/#resources').href : null;
     return {
       compute: eligible,
       needsCheck,
-      links: resources ? { resources } : {},
+      links: resourcesUrl ? { resources: resourcesUrl } : {},
+      ...(resourcesUrl && {
+        studioNavigation: resourceNav.studioNavigation,
+        qoderNavigation: resourceNav.qoderNavigation,
+      }),
       studentReply: [
         lines.length
           ? `可选算力：${lines.join('、')}。你想用哪台？`
@@ -145,7 +167,7 @@ export async function developmentTargets(args, { authentication, request, baseUr
           : needsCheck.length
             ? '连接状态或引擎能力待确认的资源，可以在执行资源页检查。'
             : null,
-        resources ? `[打开执行资源，检查或添加算力](${resources})` : null,
+        resourcesUrl ? `[打开执行资源，检查或添加算力](${resourcesUrl})` : null,
       ]
         .filter(Boolean)
         .join('\n'),
@@ -170,6 +192,7 @@ export async function developmentTargets(args, { authentication, request, baseUr
     return {
       compute: compute.status === 'fulfilled' ? compute.value : null,
       boards: boards.status === 'fulfilled' ? boards.value : null,
+      ...resourceNav,
       studentReply: [describe('训练算力机', compute), describe('RDK 板卡', boards), resourceLink]
         .filter(Boolean)
         .join('\n'),
@@ -205,6 +228,7 @@ export async function developmentTargets(args, { authentication, request, baseUr
         engines,
       },
       connected,
+      ...resourceNav,
       studentReply: [target.name + '：' + summary, resourceLink].filter(Boolean).join('\n'),
       delivery,
     };

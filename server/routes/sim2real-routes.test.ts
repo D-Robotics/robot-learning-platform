@@ -5419,4 +5419,163 @@ describe('admin platform-config routes', () => {
       { key: 'RDK_SIM2REAL_MAX_ACTIVE_RUNS', before: '6', after: '默认值' },
     ]);
   });
+
+  it('persists clear verdict summaries on completed originman-reference-track runs', async () => {
+    await fixture();
+    const owner = 'user-ref-summary';
+    const router = createSim2RealRouter({
+      auth: {
+        isMultiUserDeployment: () => true,
+        resolvePrincipal: () => ({ accountId: owner }),
+        resolveAccessToken: () => null,
+      },
+    });
+    const worker = await createSim2RealComputeResource(
+      {
+        name: 'Reference Summary Worker',
+        runnerUrl: 'http://127.0.0.1:19197/train',
+        source: 'server-runner',
+        status: 'online',
+        mock: false,
+        engines: ['originman-reference-ppo'],
+      },
+      owner,
+    );
+    const runFailed = await createSim2RealRun(
+      {
+        modelId: BUILTIN_MICRODUCK_MODEL.id,
+        taskId: 'originman-reference-track',
+        backend: 'local',
+        externalRunId: 'ext-ref-failed',
+        computeResourceId: worker.id,
+        status: 'running',
+        mock: false,
+        summary: 'Training running',
+        training: {
+          engine: 'originman-reference-ppo',
+          algorithm: 'ppo',
+          originmanReferenceSummary: {
+            trainingSteps: 2_000_000,
+            seed: 7,
+            frames: 2570,
+            seconds: 51.4,
+            trajectorySha256: 'a'.repeat(64),
+          },
+        },
+      },
+      owner,
+    );
+    const runPassed = await createSim2RealRun(
+      {
+        modelId: BUILTIN_MICRODUCK_MODEL.id,
+        taskId: 'originman-reference-track',
+        backend: 'local',
+        externalRunId: 'ext-ref-passed',
+        computeResourceId: worker.id,
+        status: 'running',
+        mock: false,
+        summary: 'Training running',
+        training: {
+          engine: 'originman-reference-ppo',
+          algorithm: 'ppo',
+          originmanReferenceSummary: {
+            trainingSteps: 2_000_000,
+            seed: 7,
+            frames: 2570,
+            seconds: 51.4,
+            trajectorySha256: 'a'.repeat(64),
+          },
+        },
+      },
+      owner,
+    );
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (url) => {
+      const pathname = new URL(String(url)).pathname;
+      if (pathname.endsWith('/runs/ext-ref-failed')) {
+        return Response.json({
+          status: 'completed',
+          runId: 'ext-ref-failed',
+          message: 'Local training completed',
+          mock: false,
+          metrics: {
+            engine: 'originman-reference-ppo',
+            contractValid: true,
+            observationSize: 78,
+            actionSize: 18,
+            trainingSteps: 2_000_000,
+            originmanReference: {
+              framesExpected: 2570,
+              framesEvaluated: 1200,
+              completed: false,
+              firstFailedFrame: 1200,
+              failure: { tilt: { actualDeg: 34.48, limitDeg: 32 }, nonFootContacts: ['body_link'] },
+              trackingMaeRad: 0.0091,
+              trackingRmseRad: 0.0151,
+              maxTiltDeg: 34.48,
+              finalYawDeg: 1.0,
+              qualityGatePassed: false,
+              referenceSha256: 'b'.repeat(64),
+              sceneSha256: 'c'.repeat(64),
+            },
+          },
+        });
+      }
+      if (pathname.endsWith('/runs/ext-ref-passed')) {
+        return Response.json({
+          status: 'completed',
+          runId: 'ext-ref-passed',
+          message: 'Local training completed',
+          mock: false,
+          metrics: {
+            engine: 'originman-reference-ppo',
+            contractValid: true,
+            observationSize: 78,
+            actionSize: 18,
+            trainingSteps: 2_000_000,
+            originmanReference: {
+              framesExpected: 2570,
+              framesEvaluated: 2570,
+              completed: true,
+              trackingMaeRad: 0.0091,
+              trackingRmseRad: 0.01514,
+              zeroResidualRmseRad: 0.01893,
+              zeroResidualFramesEvaluated: 2570,
+              ppoTrackingRmseRad: 0.01514,
+              ppoFramesEvaluated: 2570,
+              ppoStabilityPassed: true,
+              policySelection: 'ppo',
+              maxTiltDeg: 19.2,
+              finalYawDeg: 0.5,
+              qualityGatePassed: true,
+              referenceSha256: 'b'.repeat(64),
+              sceneSha256: 'c'.repeat(64),
+            },
+          },
+        });
+      }
+      return new Response(null, { status: 404 });
+    }) as typeof fetch;
+    try {
+      const failedResp = await invoke(router, 'get', '/api/sim2real/runs/:id', {
+        params: { id: runFailed.id },
+      });
+      expect(failedResp.statusCode).toBe(200);
+      const failedRun = (failedResp.body as { run: { summary: string } }).run;
+      expect(failedRun.summary).toContain('仿真未达标');
+      expect(failedRun.summary).toContain('仅完成 1200/2570 帧（第 1200 帧失稳）');
+      expect(failedRun.summary).toContain('峰值倾角 34.5° ≥ 32°');
+      expect(failedRun.summary).toContain('body_link');
+
+      const passedResp = await invoke(router, 'get', '/api/sim2real/runs/:id', {
+        params: { id: runPassed.id },
+      });
+      expect(passedResp.statusCode).toBe(200);
+      const passedRun = (passedResp.body as { run: { summary: string } }).run;
+      expect(passedRun.summary).toContain('仿真达标，PPO 训练有效');
+      expect(passedRun.summary).toContain('20.0%');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

@@ -1632,3 +1632,120 @@ test('anotherWorkshopWorker spreads equal-capacity classroom GPUs while keeping 
     assert.equal(anotherWorkshopWorker(uneven, '', now, { spreadSeed: seed })?.id, 'gpu-7');
   }
 });
+
+test('originman motion editor groups presets into 3 tiers with deduped labels and keeps default selection', async (t) => {
+  const { formatPresetOptionLabel, groupOriginmanPresets } =
+    await import('./public/originman-motion-editor.mjs');
+  assert.equal(
+    formatPresetOptionLabel({
+      displayName: '参考舞蹈 16 · 仿真适配',
+      seconds: 51.4,
+      referenceMode: 'timing-preserved',
+    }),
+    '参考舞蹈 16 · 仿真适配 · 51.4 秒',
+  );
+  assert.equal(
+    formatPresetOptionLabel({
+      displayName: '标准套路',
+      seconds: 18.36,
+      referenceMode: 'source-exact',
+    }),
+    '标准套路 · 18.4 秒',
+  );
+  assert.equal(
+    formatPresetOptionLabel({
+      displayName: '挥手与鞠躬',
+      seconds: 7.48,
+      bpm: 100,
+    }),
+    '挥手与鞠躬 · 约 7.5 秒 · 100 BPM',
+  );
+
+  const presets = [
+    { id: 'f3_routine', displayName: '标准套路', seconds: 18.36, referenceMode: 'source-exact' },
+    { id: 'verified-reach', displayName: '左右伸手与收势', seconds: 11.36, bpm: 100 },
+    { id: 'example-arms-preset', displayName: '交替摆臂示例', seconds: 4.0, bpm: 100 },
+    { id: 'g1_show', displayName: '开场秀', seconds: 33.72, referenceMode: 'source-exact' },
+    {
+      id: 'kit-v11-preset16',
+      displayName: '参考舞蹈 16 · 仿真适配',
+      seconds: 51.4,
+      referenceMode: 'timing-preserved',
+    },
+    {
+      id: 'kit-v11-preset18',
+      displayName: '参考舞蹈 18',
+      seconds: 164.58,
+      referenceMode: 'source-exact',
+    },
+  ];
+  const groups = groupOriginmanPresets(presets);
+  assert.deepEqual(
+    groups.map((g) => ({ id: g.id, ids: g.presets.map((p) => p.id) })),
+    [
+      { id: 'quick', ids: ['example-arms-preset', 'verified-reach'] },
+      { id: 'standard', ids: ['f3_routine', 'g1_show'] },
+      { id: 'long', ids: ['kit-v11-preset16', 'kit-v11-preset18'] },
+    ],
+  );
+
+  const page = await fs.readFile(new URL('./public/index.html', import.meta.url), 'utf8');
+  const { get, mount } = referencePageFixture(
+    t,
+    page,
+    'https://platform.test/course/?robot=originman&mode=preset#train/configure',
+    async (target) => {
+      const route = target.pathname.split('/api/v1/duck/')[1];
+      if (route === 'originman-reference') {
+        return Response.json({
+          ok: true,
+          authenticated: false,
+          calibration: {
+            robot: { jointOrder: ['left_shoulder_pitch_joint'], massKg: 4.5 },
+            source: { name: 'OriginMan 标定', date: '2026-11-27' },
+            servoMap: [
+              {
+                joint: 'left_shoulder_pitch_joint',
+                servo: 1,
+                pwm_zero: 500,
+                sign: 1,
+                evidence: 'measured',
+              },
+            ],
+          },
+          example: {
+            schemaVersion: 1,
+            fps: 50,
+            joint_names: ['left_shoulder_pitch_joint'],
+            joint_pos: [[0]],
+            joint_vel: [[0]],
+          },
+          resources: [],
+        });
+      }
+      if (route === 'originman-motion/catalog') {
+        return Response.json({
+          ok: true,
+          catalogSource: 'configured-library',
+          presets,
+          motions: [{ id: 'wave', displayName: '挥手', category: '手势', frames: 50 }],
+          limits: { maxBlocks: 128, maxSeconds: 240, maxRepeats: 8 },
+        });
+      }
+      throw new Error('Unexpected route: ' + route);
+    },
+  );
+  const controller = mount();
+  await controller.start();
+  await settle();
+  const select = get('motion-preset');
+  const optgroups = [...select.querySelectorAll('optgroup')];
+  assert.equal(optgroups.length, 3);
+  assert.match(optgroups[0].label, /入门快检/);
+  assert.match(optgroups[1].label, /标准编排套路/);
+  assert.match(optgroups[2].label, /完整长曲目/);
+  // Default selection preserves catalog.presets[0] (f3_routine)
+  assert.equal(select.value, 'f3_routine');
+  const preset16Option = [...select.options].find((o) => o.value === 'kit-v11-preset16');
+  assert.equal(preset16Option?.textContent, '参考舞蹈 16 · 仿真适配 · 51.4 秒');
+});

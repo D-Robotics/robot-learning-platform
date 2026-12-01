@@ -1380,7 +1380,24 @@ export function createDshCapabilityHandlers(
         json: status === 'revoked' ? { reason: argText(input, 'reason', 500) } : { status },
         idempotencyKey: dshIdempotencyKey('artifact'),
       });
-      if (!result.ok) fail(result.status, result.body, '制品生命周期操作失败');
+      if (!result.ok) {
+        if (result.status === 404) {
+          const routeMessage =
+            typeof result.body.message === 'string' ? result.body.message.trim() : '';
+          const routeCode = result.body.code ?? result.body.error;
+          const code =
+            typeof routeCode === 'string' && /^[A-Z][A-Z0-9_]{1,100}$/.test(routeCode)
+              ? routeCode
+              : 'SIM2REAL_ARTIFACT_NOT_FOUND';
+          throw new CapabilityError(
+            code,
+            routeMessage || '该制品尚未在平台制品台账登记（404），无法直接晋级。',
+            404,
+            '若为 OriginMan 参考跟跳（reference-v2）模型上 RDK X5，无需走制品登记或晋级，请直接调用 rdk_originman_cpu_bundle_export({ runId }) 导出 X5 CPU 离线部署包；若属通用/MicroDuck 任务，平台无 rdk_artifact_register MCP 工具——请最多调用一次 rdk_artifacts_list 核对已登记 ID，若不存在请立即停止搜索并引导用户在工作台或 POST /api/sim2real/artifacts 登记后再晋级。',
+          );
+        }
+        fail(result.status, result.body, '制品生命周期操作失败');
+      }
       const artifact = objectValue(result.body.artifact);
       return {
         artifactId,
