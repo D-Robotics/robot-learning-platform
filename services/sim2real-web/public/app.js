@@ -1921,6 +1921,7 @@ function setAuthGate(payload) {
   renderPlatformScorecard();
   renderResearchLoop();
   renderOnboardChecklist();
+  originmanReferenceController?.syncAuth(false);
   if (!state.authNoticeShown) {
     state.authNoticeShown = true;
     // 区分「从未登录」与「登录已过期」：后者换个口径，提示重新登录即可恢复
@@ -2007,6 +2008,7 @@ function clearAuthGate() {
   syncServicePill();
   syncScopedPolls();
   connectEventStream();
+  originmanReferenceController?.syncAuth(true);
 }
 
 function syncServicePill() {
@@ -3736,11 +3738,15 @@ function renderIntegrations() {
   $('local-run-button')?.toggleAttribute('disabled', state.runSubmitting || !model || !storageReady || (!localConfigured && !selectedComputeResource));
   const configSubmit = $('training-config-submit');
   if (configSubmit) {
-    setText('training-config-context', guestWorkspace
-      ? `游客模式 · ${selectedProductProfile().displayName}（登录后可提交训练）`
-      : model
-        ? `${model.manifest?.displayName || model.id} · ${selectedTask().label}`
-        : '尚未选择模型');
+    setText('training-config-context', state.productId === 'originman'
+      ? (guestWorkspace
+        ? '游客模式 · OriginMan 参考动作库编舞（可先 3D 预览，登录后提交训练）'
+        : 'OriginMan · 参考动作库编舞与跟跳训练（50 Hz · PPO）')
+      : guestWorkspace
+        ? `游客模式 · ${selectedProductProfile().displayName}（登录后可提交训练）`
+        : model
+          ? `${model.manifest?.displayName || model.id} · ${selectedTask().label}`
+          : '尚未选择模型');
     configSubmit.textContent = state.runSubmitting ? '正在提交…' : '检查并提交训练';
     const resource = localTrainingResource($('training-engine')?.value);
     setText('training-config-submit-hint', guestWorkspace
@@ -8369,9 +8375,11 @@ function syncGuestViewGate() {
   if (!gate) return;
   const view = document.body.dataset.activeView || 'overview';
   const gatedViews = new Set(['train', 'deploy', 'station', 'resources']);
+  const originmanTrainPreview = view === 'train' && state.productId === 'originman';
   const needsGate =
     state.authRequired === true &&
     !state.guestBrowseReadonly &&
+    !originmanTrainPreview &&
     (gatedViews.has(view) || (view === 'evaluate' && state.productId !== 'microduck'));
   gate.hidden = !needsGate;
   document.body.classList.toggle('has-guest-gate', needsGate);
@@ -9008,10 +9016,11 @@ function onboardingProgress() {
   const evaluationReady = runHasCompletedEvaluation(latest);
   const deployReady = deploymentsForCurrentModel().some((deployment) => deployment.status === 'completed');
   const guest = state.authRequired === true;
+  const guestTrainPreview = guest && state.productId === 'originman';
   const guestEvalPreview = guest && state.productId === 'microduck';
   const steps = [
     { key: 'simulate', done: replayReady, locked: false },
-    { key: 'train', done: trainingReady, locked: guest && !contractReady },
+    { key: 'train', done: trainingReady, locked: guest && !contractReady && !guestTrainPreview, previewable: guestTrainPreview },
     { key: 'evaluate', done: evaluationReady, locked: guest && !guestEvalPreview, previewable: guestEvalPreview },
     { key: 'deploy', done: deployReady, locked: guest },
   ];
@@ -9099,11 +9108,65 @@ function renderOnboardChecklist() {
 }
 
 let trainingPlans = null;
+let originmanReferenceController = null;
+let pendingOriginmanReferenceOpen = null;
 const originmanRunState = {
   id: new URL(location.href).searchParams.get('trainingRun') || '', attempt: null,
   choosingContract: false, checkingResource: false, templates: null,
 };
 const originmanEngine = 'originman-dance-ppo';
+
+function ensureOriginmanReferenceWorkbench() {
+  if (originmanReferenceController) return originmanReferenceController;
+  const api = window.OriginmanReferenceWorkbench;
+  if (!api || !$('originman-reference-workbench')) return null;
+  originmanReferenceController = api.mount({
+    document,
+    location,
+    history,
+    fetchImpl: (...args) => window.fetch(...args),
+    embedded: true,
+    defaultMode: 'preset',
+    onOpenResources() {
+      setView('resources');
+      $('compute-resources-panel')?.focus();
+    },
+    onRequestLogin() {
+      const gate = $('auth-gate');
+      const toggle = $('auth-gate-toggle');
+      if (gate && !gate.hidden && toggle) {
+        if ($('auth-gate-panel')?.hidden) toggle.click();
+        gate.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        $('auth-gate-panel')?.querySelector('input')?.focus();
+        return true;
+      }
+      return false;
+    },
+  });
+  if (originmanReferenceController && state.productId === 'originman') {
+    originmanReferenceController.setActive(true);
+    if (pendingOriginmanReferenceOpen) {
+      const pending = pendingOriginmanReferenceOpen;
+      pendingOriginmanReferenceOpen = null;
+      originmanReferenceController.openMode(pending.mode, pending.options);
+    }
+  }
+  return originmanReferenceController;
+}
+
+window.__rdkOnOriginmanReferenceReady = () => {
+  ensureOriginmanReferenceWorkbench();
+};
+
+function openOriginmanReference(mode, options = {}) {
+  const controller = ensureOriginmanReferenceWorkbench();
+  if (controller) {
+    controller.setActive(true);
+    controller.openMode(mode, options);
+  } else {
+    pendingOriginmanReferenceOpen = { mode, options };
+  }
+}
 
 function originmanContractType(model = selectedModel()) {
   const id = model?.manifest?.contract?.id || '';
@@ -9133,8 +9196,19 @@ function selectRegisteredDanceModel() {
 }
 
 function originmanTrainingRuns() {
-  return runsForCurrentModel().filter((run) =>
-    ['local', 'robogo'].includes(run.backend) && run.training?.originmanWorkshop?.phase !== 'evaluate',
+  const originmanModelIds = new Set(
+    (state.overview?.models || [])
+      .filter((model) => model.manifest?.robot?.id === 'originman')
+      .map((model) => model.id),
+  );
+  return (state.overview?.runs || []).filter((run) =>
+    projectIncludesRecord(run) &&
+    (run.taskId === 'originman-reference-track' ||
+      run.taskId === 'originman-dance' ||
+      run.taskId === 'originman-recovery' ||
+      originmanModelIds.has(run.modelId)) &&
+    ['local', 'robogo'].includes(run.backend) &&
+    run.training?.originmanWorkshop?.phase !== 'evaluate',
   ).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
 }
 
@@ -9163,29 +9237,36 @@ function renderOriginmanTrainingWorkbench() {
   panel.hidden = !active;
   templates.hidden = !active;
   trainingPlans?.syncProduct(state.productId);
-  const danceGoal = trainingPlans?.hasDance();
-  const contractType = active ? originmanContractType() : '';
+  const referenceWorkbench = $('originman-reference-workbench');
+  if (referenceWorkbench) referenceWorkbench.hidden = !active;
+  const configPanel = $('train-module-config');
+  if (configPanel) configPanel.classList.toggle('is-dance-goal', active);
   const generic = $('browser-run-button')?.parentElement;
-  const hideGenericSubmit = active && (danceGoal || !selectedModel() || Boolean(contractType) || !$('originman-goal-editor')?.hidden);
+  const hideGenericSubmit = active;
   if (generic) generic.hidden = hideGenericSubmit;
   $('training-config-submit-panel')?.toggleAttribute('hidden', hideGenericSubmit);
   const genericHint = $('run-action-hint');
   if (genericHint) genericHint.hidden = Boolean(generic?.hidden);
-  $('training-basic-settings').hidden = Boolean(active && danceGoal);
-  const resourceField = $('training-resource-field');
-  const resourceSlot = $(active && danceGoal ? 'originman-dance-resource' : 'training-resource-slot');
-  if (resourceField.parentElement !== resourceSlot) resourceSlot.append(resourceField);
-  $('originman-check-compute').hidden = true;
+  if ($('training-basic-settings')) $('training-basic-settings').hidden = active;
+  if ($('training-resume-fold')) $('training-resume-fold').hidden = active;
+  if ($('training-plans')) $('training-plans').hidden = active;
+  if ($('originman-check-compute')) $('originman-check-compute').hidden = true;
+  const controller = active ? ensureOriginmanReferenceWorkbench() : originmanReferenceController;
+  controller?.setActive(active);
   if (!active) return;
-  const dance = typeof trainingPlans !== 'undefined' && trainingPlans?.dance?.();
   const run = originmanTrainingRuns().find((item) => item.id === originmanRunState.id);
   const picker = $('originman-run-select');
   syncSelect(picker, [
     { value: '', textContent: '请选择 Run' },
     ...originmanTrainingRuns().map((item) => ({
       value: item.id,
-      textContent: [item.training?.originmanDance?.title || item.label || (item.taskId === 'originman-recovery' ? '受扰恢复' : item.taskId || '训练'),
-        statusLabel(item.status), formatDate(item.createdAt), item.id.slice(0, 8)].join(' · '),
+      textContent: [
+        item.training?.originmanReferenceComposition?.displayName ||
+          item.training?.originmanDance?.title ||
+          item.label ||
+          (item.taskId === 'originman-reference-track' ? '参考轨迹跟跳' : item.taskId === 'originman-recovery' ? '受扰恢复' : item.taskId || '训练'),
+        statusLabel(item.status), formatDate(item.createdAt), item.id.slice(0, 8),
+      ].join(' · '),
     })),
   ], run?.id || '');
   const open = $('originman-run-open');
@@ -9197,38 +9278,7 @@ function renderOriginmanTrainingWorkbench() {
     ? '进度、权重、评测和回放均按该 Run 查询。'
     : originmanRunState.id && state.overview ? '当前项目或账号没有这条 Run。请选择列表中的记录。'
       : '先选择一条已提交的 Run，再查看本轮结果。');
-  const submit = $('originman-submit-dance');
-  const showDance = danceGoal || contractType === 'dance';
-  const resource = (state.overview?.computeResources || []).find((item) => item.id === state.selectedComputeResourceId);
-  const needsContract = showDance && contractType !== 'dance';
-  const blockers = [];
-  if (showDance && !dance) blockers.push('完善作品和训练参数');
-  if (needsContract) blockers.push('准备舞蹈模型');
-  if (showDance && !supportsOriginmanDance(resource)) {
-    const compatible = (state.overview?.computeResources || []).filter(canCheckOriginmanDance);
-    if (!state.overview) blockers.push('等待读取算力状态');
-    else if (resource?.status === 'offline' || (compatible.length && compatible.every((item) => item.status === 'offline')))
-      blockers.push('恢复舞蹈 Worker 的连接，或在执行资源中接入一台可用机器');
-    else if (canCheckOriginmanDance(resource)) blockers.push('检查所选 Worker');
-    else if (compatible.length) blockers.push('选择一台舞蹈训练资源');
-    else blockers.push('在执行资源中接入支持舞蹈训练的 Worker');
-  }
-  const busy = state.runSubmitting || originmanRunState.checkingResource || originmanRunState.choosingContract;
-  submit.hidden = !showDance;
-  submit.disabled = busy || !showDance || blockers.length > 0;
-  const chooseContract = $('originman-configure-contract');
-  chooseContract.hidden = !needsContract;
-  chooseContract.disabled = busy || !state.overview;
-  chooseContract.textContent = '准备默认舞蹈模型';
-  $('originman-configure-run').disabled = submit.disabled;
-  const check = $('originman-check-compute');
-  check.hidden = !canCheckOriginmanDance(resource);
-  check.disabled = busy;
-  const hint = !showDance ? '' : blockers.length ? '提交前请' + blockers.join('、') + '。'
-    : `可提交。舞蹈模型 ${selectedModel()?.manifest?.version || '已选'} · ${resource.name}。`;
-  setText('originman-dance-readiness', state.authRequired ? '登录工作区后可检查模型和训练算力。' : hint);
-  if ($('originman-dance-login')) $('originman-dance-login').hidden = !state.authRequired;
-  setText('originman-run-action-hint', showDance ? hint : '打开训练配置选择 OriginMan 任务。');
+  setText('originman-run-action-hint', '在「训练配置」中用参考动作库编舞并提交仿真训练；提交后可在此切换查看各轮结果。');
 }
 
 async function originmanTemplates() {
@@ -14462,14 +14512,14 @@ function wireInteractiveUXEnhancements() {
     const requestedResource = new URLSearchParams(window.location.search).get('computeResourceId');
     if (/^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$/.test(requestedResource ?? '')) {
       state.selectedComputeResourceId = requestedResource;
-      document.querySelectorAll('#studio-originman-dance a[href*="originman-reference.html"]').forEach((link) => {
+      document.querySelectorAll('#studio-originman-dance a[data-studio-reference-mode]').forEach((link) => {
         const dest = new URL(link.getAttribute('href'), window.location.href);
         dest.searchParams.set('computeResourceId', requestedResource);
         link.href = dest.href;
       });
     }
   } catch { /* ignore invalid URL in file:// */ }
-  // 站内 OriginMan 舞蹈课堂：10 套动作切换 + 一键进入快检/正式训练配置。
+  // 站内 OriginMan 舞蹈课堂：10 套动作切换 + 统一进入主工作台参考动作库编舞配置。
   document.querySelectorAll('[data-dance-studio-motion]').forEach((button) => {
     button.addEventListener('click', () => {
       const motion = button.dataset.danceStudioMotion;
@@ -14490,9 +14540,22 @@ function wireInteractiveUXEnhancements() {
   document.querySelectorAll('[data-studio-dance-train]').forEach((button) => {
     button.addEventListener('click', () => {
       const budget = button.dataset.studioDanceTrain === 'formal' ? 'formal' : 'quick';
-      const profile = $('training-profile');
-      if (profile) profile.value = budget === 'formal' ? 'standard' : 'smoke';
       showTrainStep('configure');
+      openOriginmanReference('preset', {
+        budget,
+        computeResourceId: state.selectedComputeResourceId || undefined,
+      });
+    });
+  });
+  document.querySelectorAll('[data-studio-reference-mode]').forEach((link) => {
+    link.addEventListener('click', (event) => {
+      const mode = link.dataset.studioReferenceMode;
+      if (!mode) return;
+      event.preventDefault();
+      showTrainStep('configure');
+      openOriginmanReference(mode, {
+        computeResourceId: state.selectedComputeResourceId || undefined,
+      });
     });
   });
   $('studio-guest-login-btn')?.addEventListener('click', () => {

@@ -1,4 +1,4 @@
-import { mountMotionPlayback } from './originman-motion-playback.mjs?v=1';
+import { mountMotionPlayback } from './originman-motion-playback.mjs?v=2';
 
 const FPS = 50;
 
@@ -190,7 +190,12 @@ export function mountOriginmanMotion({ api, changed, initialMode, initialSelecti
       });
       const button = (name, disabled, onClick) => {
         const control = document.createElement('button');
-        Object.assign(control, { type: 'button', textContent: name, disabled: locked || disabled });
+        Object.assign(control, {
+          type: 'button',
+          className: 'button button-ghost button-small',
+          textContent: name,
+          disabled: locked || disabled,
+        });
         control.setAttribute('aria-label', '第 ' + (index + 1) + ' 段' + name);
         control.addEventListener('click', () => {
           onClick();
@@ -228,6 +233,18 @@ export function mountOriginmanMotion({ api, changed, initialMode, initialSelecti
     loading = true;
     retry.hidden = true;
     catalogSource.textContent = '正在读取动作库…';
+    const applySelection = (selection) => {
+      if (!catalog || !selection) return;
+      if (mode.value === 'preset' && catalog.presets.some(({ id }) => id === selection.presetId)) {
+        preset.value = selection.presetId;
+        void visual?.open({ presetId: preset.value,
+          ...(selection.trajectorySha256 &&
+            { expectedTrajectorySha256: selection.trajectorySha256 }) });
+      } else if (mode.value === 'blocks' && catalog.motions.some(({ id }) => id === selection.motionId)) {
+        action.value = selection.motionId;
+        void visual?.open({ motionId: action.value });
+      }
+    };
     try {
       catalog = await api('originman-motion/catalog');
       catalogSource.textContent = catalog.catalogSource === 'built-in-example'
@@ -244,15 +261,7 @@ export function mountOriginmanMotion({ api, changed, initialMode, initialSelecti
       restoreDraft();
       if (!catalog.presets.length && mode.value === 'preset') status.textContent = '当前动作库没有预置。';
       populateActions();
-      if (mode.value === 'preset' && catalog.presets.some(({ id }) => id === initialSelection?.presetId)) {
-        preset.value = initialSelection.presetId;
-        void visual?.open({ presetId: preset.value,
-          ...(initialSelection.trajectorySha256 &&
-            { expectedTrajectorySha256: initialSelection.trajectorySha256 }) });
-      } else if (mode.value === 'blocks' && catalog.motions.some(({ id }) => id === initialSelection?.motionId)) {
-        action.value = initialSelection.motionId;
-        void visual?.open({ motionId: action.value });
-      }
+      applySelection(initialSelection);
       initialSelection = undefined;
       setPrepareState();
       if (restoreFocus && !isUpload()) (mode.value === 'preset' ? preset : search).focus();
@@ -344,6 +353,43 @@ export function mountOriginmanMotion({ api, changed, initialMode, initialSelecti
     start(scope) {
       if (/^[a-f0-9]{64}$/.test(scope ?? '')) draftKey = 'originman-choreography.v1.' + scope;
       return showMode();
+    },
+    setDraftScope(scope) {
+      if (/^[a-f0-9]{64}$/.test(scope ?? '')) {
+        const nextKey = 'originman-choreography.v1.' + scope;
+        if (draftKey !== nextKey) {
+          draftKey = nextKey;
+          draftLoaded = false;
+          if (catalog) restoreDraft();
+        }
+      } else {
+        draftKey = undefined;
+        draftLoaded = false;
+      }
+    },
+    setMode(nextMode, selection) {
+      if (!['preset', 'blocks', 'upload'].includes(nextMode)) return;
+      if (selection) initialSelection = selection;
+      mode.value = nextMode;
+      const done = showMode();
+      if (catalog && selection) {
+        if (nextMode === 'preset' && catalog.presets.some(({ id }) => id === selection.presetId)) {
+          preset.value = selection.presetId;
+          invalidate();
+          void visual?.open({ presetId: preset.value,
+            ...(selection.trajectorySha256 &&
+              { expectedTrajectorySha256: selection.trajectorySha256 }) });
+        } else if (nextMode === 'blocks' && catalog.motions.some(({ id }) => id === selection.motionId)) {
+          action.value = selection.motionId;
+          setCatalogControls();
+          void visual?.open({ motionId: action.value });
+        }
+        initialSelection = undefined;
+      }
+      return done;
+    },
+    resetVisual() {
+      visual?.reset();
     },
     isUpload,
     submission: () => isUpload() ? undefined : submission,

@@ -28,16 +28,11 @@ try {
         (url) => url.searchParams.get('robot') === 'originman' && url.hash === '#simulate',
       );
       await page.locator('#studio-originman-dance').waitFor({ state: 'visible' });
-      await page
-        .locator('#studio-originman-dance a[href="./originman-reference.html?mode=preset"]')
-        .click();
-      await page.waitForURL(
-        (url) =>
-          url.pathname.endsWith('/originman-reference.html') &&
-          url.searchParams.get('mode') === 'preset',
-      );
-      await page.locator('#reference-mode').waitFor();
+      await page.locator('#studio-originman-dance [data-studio-reference-mode="preset"]').click();
+      await page.waitForURL((url) => url.hash === '#train/configure');
+      await page.locator('#originman-reference-workbench').waitFor({ state: 'visible' });
       assert.equal(await page.locator('#reference-mode').inputValue(), 'preset');
+      assert.equal(await page.locator('#originman-goal-editor').count(), 0);
 
       await page.goto(new URL('workshop.html', base).href);
       await page.waitForURL(
@@ -45,7 +40,20 @@ try {
       );
       await page.locator('[data-studio-dance-train="quick"]').click();
       await page.waitForURL((url) => url.hash === '#train/configure');
-      await page.locator('#originman-training-goal').waitFor();
+      await page.locator('#originman-reference-workbench').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#reference-mode').inputValue(), 'preset');
+      assert.equal(await page.locator('#reference-steps').inputValue(), '8192');
+
+      await page.goto(new URL('originman-reference.html?mode=blocks&budget=formal', base).href);
+      await page.waitForURL(
+        (url) =>
+          url.searchParams.get('robot') === 'originman' &&
+          url.searchParams.get('mode') === 'blocks' &&
+          url.hash === '#train/configure',
+      );
+      await page.locator('#originman-reference-workbench').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#reference-mode').inputValue(), 'blocks');
+      assert.equal(await page.locator('#reference-steps').inputValue(), '503808');
 
       assert.equal(await page.locator('#originman-configure-recovery').count(), 0);
       await page.goto(new URL('workshop.html?course=recovery&start=1', base).href);

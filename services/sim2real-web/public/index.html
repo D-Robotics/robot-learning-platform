@@ -21,7 +21,7 @@
          for the guards that keep new overrides from re-introducing layering. -->
     <link rel="stylesheet" href="./tokens.css?v=4" />
     <link rel="stylesheet" href="./app.css?v=80" />
-    <link rel="stylesheet" href="./originman-scene.css?v=1" />
+    <link rel="stylesheet" href="./originman-scene.css?v=2" />
   </head>
   <body>
     <a class="skip-link" href="#main-content">跳到主要内容</a>
@@ -724,20 +724,20 @@
               </div>
               <aside class="studio-originman-rail">
                 <div class="panel studio-originman-card">
-                  <h3>直接发起舞蹈训练</h3>
-                  <p class="small-note">自动绑定 OriginMan 舞蹈默认模型与 64 路并行仿真，选好步数预算即可进入配置确认。</p>
+                  <h3>用参考动作库编舞训练</h3>
+                  <p class="small-note">在同一工作台内挑选 23 支预置舞蹈、自由拼接动作或上传 50 Hz 轨迹，支持 3D 预览、自动物理筛查与一键提交跟跳训练。</p>
                   <div class="studio-originman-actions">
-                    <button class="button button-primary button-block" type="button" data-studio-dance-train="quick">快检训练 · 8,192 步 →</button>
-                    <button class="button button-ghost button-block" type="button" data-studio-dance-train="formal">正式实验 · 50 万步 →</button>
+                    <button class="button button-primary button-block" type="button" data-studio-dance-train="quick">快检跟跳 · 8,192 步 →</button>
+                    <button class="button button-ghost button-block" type="button" data-studio-dance-train="formal">正式长训 · 50 万步 →</button>
                   </div>
                 </div>
                 <div class="panel studio-originman-card">
-                  <h3>进阶轨迹编排</h3>
-                  <p class="small-note">需要自由拼接动作段落或上传 50 Hz NPZ / JSON 参考轨迹时使用。</p>
+                  <h3>按编排方式进入</h3>
+                  <p class="small-note">所有方式都在工作台「训练配置」内完成，无需跳转到外部页面。</p>
                   <div class="studio-originman-links">
-                    <a class="studio-originman-link" href="./originman-reference.html?mode=preset"><strong>预置舞蹈跟跳</strong><span>从 23 支预置舞蹈快速开始跟跳训练 ↗</span></a>
-                    <a class="studio-originman-link" href="./originman-reference.html?mode=blocks"><strong>动作组自由编排</strong><span>拼接动作并预览关节曲线 ↗</span></a>
-                    <a class="studio-originman-link" href="./originman-reference.html?mode=upload"><strong>导入参考轨迹</strong><span>上传 NPZ / JSON 并做物理筛查 ↗</span></a>
+                    <a class="studio-originman-link" href="./?robot=originman&amp;mode=preset#train/configure" data-studio-reference-mode="preset"><strong>预置舞蹈跟跳</strong><span>从 23 支预置舞蹈快速开始并 3D 预览 →</span></a>
+                    <a class="studio-originman-link" href="./?robot=originman&amp;mode=blocks#train/configure" data-studio-reference-mode="blocks"><strong>动作组自由编排</strong><span>搜索动作库拼接序列并预览关节曲线 →</span></a>
+                    <a class="studio-originman-link" href="./?robot=originman&amp;mode=upload#train/configure" data-studio-reference-mode="upload"><strong>导入参考轨迹</strong><span>上传 50 Hz NPZ / JSON 并做物理筛查 →</span></a>
                   </div>
                 </div>
               </aside>
@@ -920,7 +920,7 @@
                   <button class="button button-primary button-small" id="originman-use-contract" type="button" disabled>使用所选任务契约</button>
                 </div>
                 <p class="small-note" id="originman-contract-status" role="status"></p>
-                <p class="small-note"><a href="./originman-reference.html">查看关节与舵机标定，或打开参考轨迹跟跳</a></p>
+                <p class="small-note"><button class="button button-ghost button-small" type="button" data-originman-configure>前往参考动作库编舞与舵机标定 →</button></p>
               </section>
                 <div class="panel-heading panel-heading-lean"><h2>登记模型版本</h2>
                   <small class="panel-tip" id="contract-panel-tip">推荐：载入当前产品模板 → 登记版本</small>
@@ -1101,8 +1101,7 @@
                 </details>
                 <section id="originman-run-actions" aria-label="OriginMan 训练与运行记录" hidden>
                   <div class="model-actions">
-                    <button class="button button-primary button-small" id="originman-configure-training" type="button">准备训练配置</button>
-                    <button class="button button-primary button-small" id="originman-submit-dance" type="button" hidden>提交本轮舞蹈训练</button>
+                    <button class="button button-primary button-small" id="originman-configure-training" type="button">用参考动作库编舞并配置训练</button>
                   </div>
                   <p class="small-note" id="originman-run-action-hint" role="status"></p>
                   <div class="model-actions">
@@ -1134,54 +1133,205 @@
                       <p class="small-note" id="training-config-submit-hint" role="status"></p>
                     </div>
                   </div>
-                  <section class="training-plans dance-goal" id="originman-goal-editor" aria-label="训练目标" hidden>
-                    <nav class="training-plans-actions" aria-label="OriginMan 训练任务">
-                      <strong aria-current="page">舞蹈训练</strong>
-                      <a class="button button-ghost button-small" href="./originman-reference.html?mode=preset">用参考动作库编舞</a>
-                    </nav>
-                    <label class="field-label" for="originman-training-goal">编排方式</label>
-                    <select id="originman-training-goal">
-                      <option value="originman-dance" selected>预置舞蹈</option>
-                      <option value="originman-dance-custom">动作组自由编排</option>
-                    </select>
-                    <div id="originman-dance-fields" hidden>
-                      <div id="originman-dance-presets">
-                        <label class="field-label" for="originman-dance-preset">整套舞蹈</label>
-                        <select id="originman-dance-preset"></select>
-                        <p class="small-note" id="originman-dance-preview"></p>
-                      </div>
-                      <div class="dance-goal-fields">
-                        <label>作品名称 <input id="originman-dance-title" maxlength="80" placeholder="例如 开场舞"></label>
-                        <label>节奏（BPM） <input id="originman-dance-bpm" type="number" min="80" max="140" step="any" value="100"></label>
-                        <label>训练步数 <input id="originman-dance-steps" type="number" min="8192" max="2000000" step="1" value="8192" aria-describedby="originman-dance-budget-help"></label>
-                      </div>
-                      <p class="small-note" id="originman-dance-budget-help">8192 步用于快检。可以用 500000 步做正式训练，动作表现以评测为准。</p>
-                      <details class="train-advanced-fold" id="originman-dance-advanced">
-                        <summary>
-                          <strong>高级超参（并行环境 · 随机种子）</strong>
-                          <small>默认 64 并行环境 / 种子 7，新手无需修改</small>
-                        </summary>
-                        <div class="dance-goal-fields dance-goal-fields-advanced">
-                          <label>并行仿真环境 <input id="originman-dance-num-envs" type="number" min="1" max="64" step="1" value="64"></label>
-                          <label>随机种子 <input id="originman-dance-seed" type="number" min="0" max="2147483647" step="1" value="7"></label>
+                  <section class="originman-ref-workbench" id="originman-reference-workbench" aria-label="OriginMan 参考动作库编舞与跟跳训练" hidden>
+                    <p id="reference-login" class="originman-ref-login" role="status" hidden>
+                      <a id="reference-login-link" class="button button-ghost button-small" href="./login">登录后可选择算力并提交跟跳训练</a>
+                    </p>
+                    <div class="originman-ref-card" role="region" aria-labelledby="reference-mode-heading">
+                      <div class="originman-ref-head">
+                        <div>
+                          <h3 id="reference-mode-heading">参考动作库编舞</h3>
+                          <p class="small-note">选择预置舞蹈、从动作库自由编排，或导入 50 Hz 轨迹。预览并校验后即可在下方选择算力提交训练。</p>
                         </div>
-                      </details>
-                      <div id="originman-dance-custom" hidden>
-                        <p class="small-note" id="originman-dance-empty">从空作品开始。添加动作段，每段可以单独选动作、拍数和强度。</p>
-                        <div id="originman-dance-sections"></div>
-                        <button class="button button-ghost button-small" id="originman-dance-add" type="button">添加动作段</button>
+                        <span id="reference-motion-source" class="originman-ref-meta" role="status"></span>
                       </div>
-                      <p class="small-note"><a href="./originman-dance-references/index.html">查看动作参考与仿真回放</a></p>
-                      <p class="small-note" id="originman-dance-error" aria-live="polite"></p>
-                      <div id="originman-dance-resource"></div>
-                      <p class="small-note" id="originman-dance-readiness" role="status"></p>
-                      <div class="training-plans-actions">
-                        <button class="button button-primary button-small" id="originman-dance-login" type="button" hidden>登录后继续</button>
-                        <button class="button button-ghost button-small" id="originman-configure-contract" type="button">选择舞蹈契约</button>
-                        <button class="button button-ghost button-small" id="originman-manage-compute" type="button">打开执行资源</button>
-                        <button class="button button-primary button-small" id="originman-configure-run" type="button">检查并提交训练</button>
+                      <div class="originman-ref-row">
+                        <label class="originman-ref-field" for="reference-mode">
+                          <span>编排方式</span>
+                          <select id="reference-mode">
+                            <option value="preset" selected>预置舞蹈</option>
+                            <option value="blocks">动作组自由编排</option>
+                            <option value="upload">导入自己的轨迹</option>
+                          </select>
+                        </label>
+                        <button id="reference-motion-retry" class="button button-ghost button-small" type="button" hidden>重新加载动作库</button>
+                      </div>
+                      <div id="reference-motion-panel">
+                        <div id="reference-motion-presets" class="originman-ref-row">
+                          <label class="originman-ref-field originman-ref-field-grow" for="reference-motion-preset">
+                            <span>预置舞蹈</span>
+                            <select id="reference-motion-preset" disabled></select>
+                          </label>
+                          <button id="reference-motion-show-preset" class="button button-ghost button-small" type="button" disabled>看整支仿真</button>
+                        </div>
+                        <div id="reference-motion-blocks" class="originman-ref-stack" hidden>
+                          <div class="originman-ref-row">
+                            <label class="originman-ref-field originman-ref-field-grow" for="reference-motion-search">
+                              <span>搜索动作</span>
+                              <input id="reference-motion-search" type="search" placeholder="按名称或分类筛选动作" disabled />
+                            </label>
+                            <label class="originman-ref-field" for="reference-motion-category">
+                              <span>分类</span>
+                              <select id="reference-motion-category" disabled><option value="">全部分类</option></select>
+                            </label>
+                          </div>
+                          <p id="reference-motion-matches" class="small-note" role="status" hidden></p>
+                          <div class="originman-ref-row">
+                            <label class="originman-ref-field originman-ref-field-grow" for="reference-motion-action">
+                              <span>动作</span>
+                              <select id="reference-motion-action" disabled></select>
+                            </label>
+                            <button id="reference-motion-show-action" class="button button-ghost button-small" type="button" disabled>看这个动作</button>
+                            <button id="reference-motion-add" class="button button-primary button-small" type="button" disabled>添加到编排</button>
+                          </div>
+                        </div>
+                        <section id="motion-playback" class="motion-playback" aria-labelledby="motion-playback-title" hidden>
+                          <h4 id="motion-playback-title">仿真预览</h4>
+                          <p role="status" aria-live="polite" class="small-note"></p>
+                          <canvas aria-label="OriginMan 三维仿真画面" hidden></canvas>
+                          <div class="motion-playback-controls" hidden>
+                            <button class="button button-ghost button-small" type="button">播放</button>
+                            <input type="range" min="0" max="0" step="0.02" aria-label="仿真预览进度" />
+                            <output aria-label="当前播放时间"></output>
+                            <label class="originman-ref-inline">倍速 <select><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option></select></label>
+                            <button class="button button-ghost button-small" type="button" data-view-angle="35">正侧视角</button>
+                            <button class="button button-ghost button-small" type="button" data-view-angle="125">背侧视角</button>
+                          </div>
+                        </section>
+                        <div id="reference-motion-draft" class="originman-ref-stack" hidden>
+                          <ol id="reference-motion-sequence" class="originman-ref-sequence" aria-label="动作编排顺序"></ol>
+                          <p id="reference-motion-draft-status" class="small-note" role="status"></p>
+                          <details id="reference-motion-unavailable" class="originman-ref-details" hidden>
+                            <summary id="reference-motion-unavailable-summary">暂不可训练的素材</summary>
+                            <ul id="reference-motion-unavailable-list"></ul>
+                          </details>
+                          <div class="originman-ref-row">
+                            <label class="originman-ref-field" for="reference-motion-bpm">
+                              <span>估算拍数用 BPM</span>
+                              <input id="reference-motion-bpm" type="number" min="80" max="140" value="100" />
+                            </label>
+                            <label class="originman-ref-field" for="reference-motion-transition">
+                              <span>最短过渡秒数</span>
+                              <input id="reference-motion-transition" type="number" min="0" max="2" step="0.02" value="0.4" />
+                            </label>
+                          </div>
+                        </div>
+                        <p id="reference-motion-estimate" class="small-note"></p>
+                        <div class="originman-ref-actions">
+                          <button id="reference-motion-prepare" class="button button-primary button-small" type="button" disabled>校验编排并准备训练</button>
+                        </div>
+                        <p id="reference-motion-status" class="small-note" role="status" aria-live="polite"></p>
+                        <div id="reference-motion-result" class="originman-ref-curve-box" hidden>
+                          <label class="originman-ref-field" for="reference-motion-joint">
+                            <span>预览关节</span>
+                            <select id="reference-motion-joint"></select>
+                          </label>
+                          <svg id="reference-motion-curve" viewBox="0 0 400 110" role="img" aria-label="参考关节角随时间变化"><path fill="none" stroke="currentColor" stroke-width="2"></path></svg>
+                          <p id="reference-motion-range" class="small-note"></p>
+                        </div>
                       </div>
                     </div>
+                    <section id="reference-import-section" class="originman-ref-card" aria-labelledby="reference-import-heading" hidden>
+                      <h3 id="reference-import-heading">导入参考轨迹</h3>
+                      <p id="reference-format" class="small-note">支持 50 Hz 的 NPZ 或 JSON。关节位置使用相对站姿的弧度，速度使用弧度/秒。</p>
+                      <div class="originman-ref-row">
+                        <input id="reference-file" type="file" accept=".npz,.json" aria-label="选择参考轨迹文件" aria-describedby="reference-format" disabled />
+                      </div>
+                      <div class="originman-ref-actions">
+                        <button id="reference-example" class="button button-ghost button-small" type="button" disabled>加载示例摆臂</button>
+                        <button id="reference-example-download" class="button button-ghost button-small" type="button" disabled>下载示例 JSON</button>
+                      </div>
+                      <details class="originman-ref-details">
+                        <summary>拼接片段与慢放</summary>
+                        <p class="small-note">按加入顺序拼接，片段之间加入 0.4 秒平滑过渡。慢放后仍以 50 Hz 保存，并重新计算关节速度。</p>
+                        <div class="originman-ref-row">
+                          <label class="originman-ref-field" for="reference-append">
+                            <span>追加轨迹片段</span>
+                            <input id="reference-append" type="file" accept=".npz,.json" disabled />
+                          </label>
+                        </div>
+                        <ol id="reference-clips" aria-label="片段顺序"></ol>
+                        <div class="originman-ref-row">
+                          <label class="originman-ref-field" for="reference-speed">
+                            <span>轨迹速度</span>
+                            <select id="reference-speed" disabled>
+                              <option value="1">原速</option>
+                              <option value="0.75">0.75 倍速</option>
+                              <option value="0.5">0.5 倍速</option>
+                            </select>
+                          </label>
+                          <button id="reference-export" class="button button-ghost button-small" type="button" disabled>下载当前轨迹 JSON</button>
+                        </div>
+                      </details>
+                      <p id="reference-status" class="small-note" role="status" aria-live="polite">正在读取任务配置。</p>
+                      <p id="reference-error" class="originman-ref-error" role="alert" hidden></p>
+                    </section>
+                    <section class="originman-ref-card" aria-labelledby="reference-training-heading">
+                      <h3 id="reference-training-heading">训练与评测</h3>
+                      <form id="reference-form" class="originman-ref-stack">
+                        <div class="originman-ref-row">
+                          <label class="originman-ref-field originman-ref-field-grow" for="reference-worker">
+                            <span>训练 Worker</span>
+                            <select id="reference-worker" required aria-describedby="reference-worker-hint"><option value="">请选择</option></select>
+                          </label>
+                          <button id="reference-worker-check" class="button button-ghost button-small" type="button" disabled>检查连接</button>
+                          <button id="reference-worker-refresh" class="button button-ghost button-small" type="button" disabled>刷新负载</button>
+                        </div>
+                        <div class="originman-ref-row">
+                          <label class="originman-ref-field originman-ref-field-grow" for="reference-steps">
+                            <span>预算</span>
+                            <select id="reference-steps" aria-describedby="reference-budget-hint">
+                              <option value="8192">快检 · 8,192 步</option>
+                              <option value="65536">标准 · 65,536 步</option>
+                              <option value="503808">长训 · 503,808 步</option>
+                              <option value="1998848">整支长训 · 1,998,848 步</option>
+                            </select>
+                          </label>
+                          <label class="originman-ref-field" for="reference-envs">
+                            <span>并行环境</span>
+                            <select id="reference-envs" aria-describedby="reference-budget-hint">
+                              <option>1</option><option>2</option><option>4</option><option>8</option>
+                              <option>16</option><option>32</option><option>64</option>
+                            </select>
+                          </label>
+                        </div>
+                        <p id="reference-budget-hint" class="small-note" role="status" hidden></p>
+                        <p id="reference-worker-hint" class="small-note" role="status"></p>
+                        <p id="reference-compute-link" class="small-note" hidden><a href="./?robot=originman#resources">打开执行资源</a></p>
+                        <p id="reference-worker-suggestion-panel" hidden><button id="reference-worker-suggestion" class="button button-ghost button-small" type="button"></button></p>
+                        <details id="reference-screen-details" class="originman-ref-details">
+                          <summary>提前筛查或定位问题</summary>
+                          <p class="small-note">训练前会自动检查轨迹。这里也可以提前查看关节超限和首个失败帧。</p>
+                          <div class="originman-ref-actions">
+                            <button id="reference-screen-current" class="button button-ghost button-small" type="button" disabled>筛查当前轨迹</button>
+                            <button id="reference-screen-cancel" class="button button-ghost button-small" type="button" hidden>取消筛查</button>
+                          </div>
+                          <p id="reference-screen-file-control" class="originman-ref-field">
+                            <label for="reference-screen-files">批量筛查轨迹（最多 8 个文件）</label>
+                            <input id="reference-screen-files" type="file" accept=".npz,.json" multiple disabled />
+                          </p>
+                          <p id="reference-screen-status" class="small-note" role="status" aria-live="polite"></p>
+                          <ul id="reference-screen-results" class="originman-ref-screen-list" aria-label="物理筛查结果"></ul>
+                        </details>
+                        <p class="small-note">标准与长训每 32,768 步评测一次，并用评测最佳的检查点生成回放和策略。预置和自由编排跑完所选预算。上传轨迹达标后可提前结束。</p>
+                        <p id="reference-screen-blocker" class="originman-ref-error" role="status" hidden>当前轨迹未通过所选 Worker 的物理筛查。请调整轨迹或重新筛查后再提交。</p>
+                        <p id="reference-training-error" class="originman-ref-error" role="alert" hidden></p>
+                        <div class="originman-ref-actions">
+                          <button id="reference-submit" class="button button-primary" type="submit" disabled>开始仿真训练</button>
+                        </div>
+                      </form>
+                    </section>
+                    <details class="originman-ref-details">
+                      <summary>本体资料与实测标定来源</summary>
+                      <p id="reference-calibration" class="small-note"></p>
+                      <div class="originman-case-table">
+                        <table>
+                          <caption>参考文件顺序与舵机对应关系</caption>
+                          <thead><tr><th scope="col">顺序</th><th scope="col">关节</th><th scope="col">舵机通道</th><th scope="col">站姿 PWM</th><th scope="col">方向</th><th scope="col">方向证据</th></tr></thead>
+                          <tbody id="reference-joints"></tbody>
+                        </table>
+                      </div>
+                    </details>
                   </section>
                   <div class="training-grid"><div class="training-field-group" id="training-basic-settings" role="group" aria-labelledby="training-group-basic">
                       <div class="training-group-title" id="training-group-basic">训练设置</div>
@@ -2774,8 +2924,9 @@
     <script defer src="./telemetry-core.js?v=duck-lab-32"></script>
     <script defer src="./run-inspector-core.js?v=2"></script>
     <script defer src="./run-inspector.js?v=5"></script>
-    <script defer src="./training-plans.js?v=9"></script>
-    <script defer src="./app.js?v=ux-overhaul-15"></script>
+    <script defer src="./training-plans.js?v=10"></script>
+    <script type="module" src="./originman-reference-bridge.mjs?v=1"></script>
+    <script defer src="./app.js?v=ux-overhaul-16"></script>
     <script defer src="./visualization-enhancements.js?v=viz-1"></script>
     <script defer src="./capability-workbench.js?v=1"></script>
     <script defer src="./agent-chat.js?v=agent-22"></script>

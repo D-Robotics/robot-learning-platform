@@ -41,8 +41,20 @@ const markupSummary = assertMarkupInvariants(html);
 
 assert.match(html, /<option value="dance" selected>舞蹈编排 · PPO（默认）<\/option>/);
 assert.match(html, /<option value="originman">OriginMan · 人形机器人<\/option>/);
-assert.match(html, /<option value="originman-dance" selected>预置舞蹈<\/option>/);
-assert.match(html, /<option value="originman-dance-custom">动作组自由编排<\/option>/);
+assert.match(html, /id="originman-reference-workbench"/);
+assert.match(html, /<option value="preset" selected>预置舞蹈<\/option>/);
+assert.match(html, /<option value="blocks">动作组自由编排<\/option>/);
+assert.match(html, /<option value="upload">导入自己的轨迹<\/option>/);
+assert.doesNotMatch(
+  html,
+  /id="originman-(?:goal-editor|training-goal|dance-preset|submit-dance)"/,
+  'legacy beat-based OriginMan dance form must stay retired from the main workbench',
+);
+assert.doesNotMatch(
+  html,
+  /href="\.\/originman-reference\.html/,
+  'main workbench must keep reference choreography in-page instead of splitting into a second HTML page',
+);
 assert.match(app, /OriginMan 模板尚未载入。请先选择「舞蹈编排 · PPO」/);
 
 assert.match(
@@ -868,6 +880,8 @@ assert.deepEqual(
   ['./?robot=originman#simulate'],
   'reference tracking must return directly to the merged OriginMan Dance Studio inside the main workbench',
 );
+assert.match(originmanReferencePage, /id="reference-redirect-only"/);
+assert.match(originmanReferencePage, /id="reference-redirect-link"/);
 assert.match(workshopPage, /OriginMan 舞蹈 Workshop/);
 for (const id of ['dance-reference-video', 'dance-budget-quick', 'dance-budget-formal'])
   assert.match(workshopPage, new RegExp('id="' + id + '"'));
