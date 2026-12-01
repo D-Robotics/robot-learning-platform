@@ -20,7 +20,7 @@
          theme x view screenshots). See services/sim2real-web/ui-layout-invariants.mjs
          for the guards that keep new overrides from re-introducing layering. -->
     <link rel="stylesheet" href="./tokens.css?v=4" />
-    <link rel="stylesheet" href="./app.css?v=80" />
+    <link rel="stylesheet" href="./app.css?v=81" />
     <link rel="stylesheet" href="./originman-scene.css?v=2" />
   </head>
   <body>
@@ -43,11 +43,11 @@
         >
           <span aria-hidden="true">☰</span>
         </button>
-        <a class="brand" href="./" aria-label="RDK Robot Learning Studio 首页">
+        <a class="brand" href="./" aria-label="RDK Robot Learning 学习工作台首页">
           <span class="brand-mark">D</span>
           <span
-            ><span class="brand-kicker">RDK ROBOT LEARNING PLATFORM</span
-            ><strong>RDK Studio</strong></span
+            ><span class="brand-kicker">RDK ROBOT LEARNING</span
+            ><strong>学习工作台</strong></span
           >
         </a>
         <div class="studio-robot-switcher">
@@ -64,6 +64,13 @@
           <select id="topbar-project-select" aria-label="切换当前项目">
             <option value="">全部项目</option>
           </select>
+          <button
+            class="studio-project-add"
+            id="topbar-project-create"
+            type="button"
+            aria-label="新建项目"
+            title="新建项目"
+          >＋</button>
         </div>
         <nav class="studio-topnav" aria-label="主导航">
           <button class="studio-nav-link is-active" type="button" data-view-target="overview">总览</button>
@@ -75,29 +82,6 @@
         <div class="topbar-context">
           <strong id="current-project-name" class="sr-only">MicroDuck · X5 Starter</strong
           ><span class="account-pill" id="account-status" hidden></span
-          ><div class="account-menu-wrap" id="account-menu-wrap" hidden
-            ><button
-              class="account-avatar"
-              id="account-avatar"
-              type="button"
-              aria-haspopup="menu"
-              aria-expanded="false"
-              title="账号"
-              ><span id="account-avatar-initial" aria-hidden="true"></span
-            ></button
-            ><div class="account-menu" id="account-menu" role="menu" hidden
-              ><p class="account-menu-name" id="account-menu-name"></p
-              ><p class="account-menu-id" id="account-menu-id"></p
-              ><hr class="account-menu-sep"
-              /><button
-                class="account-menu-item"
-                id="account-pill-logout"
-                type="button"
-                role="menuitem"
-                title="退出当前 RDK 账号"
-                >退出登录</button
-              ></div
-            ></div
           ><span class="context-divider" id="account-divider" hidden></span
           ><span class="service-pill" id="service-pill"
             ><i class="status-dot"></i><span id="service-status">连接中</span></span
@@ -140,6 +124,22 @@
               <button class="top-menu-item top-menu-mobile-only" type="button" role="menuitem" id="top-menu-onboarding">
                 新手指引
               </button>
+              <button class="top-menu-item" type="button" role="menuitem" data-view-target="station">
+                设备控制台
+              </button>
+              <button class="top-menu-item" type="button" role="menuitem" data-view-target="deploy">
+                预检与发布
+              </button>
+              <button class="top-menu-item" type="button" role="menuitem" data-view-target="records">
+                证据与记录
+              </button>
+              <button class="top-menu-item" type="button" role="menuitem" data-view-target="resources">
+                执行资源（算力）
+              </button>
+              <button class="top-menu-item" id="top-menu-admin" type="button" role="menuitem" data-view-target="admin" hidden>
+                平台配置（管理员）
+              </button>
+              <hr class="top-menu-sep" />
               <button class="top-menu-item" type="button" role="menuitemcheckbox" id="notify-toggle" aria-checked="false">
                 系统通知 · 关
               </button>
@@ -155,6 +155,30 @@
               <a class="top-menu-item" role="menuitem" id="logout-link" hidden>退出登录</a>
             </div>
           </div>
+          <div class="account-menu-wrap" id="account-menu-wrap" hidden
+            ><button
+              class="account-avatar"
+              id="account-avatar"
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded="false"
+              title="账号"
+              ><span id="account-avatar-initial" aria-hidden="true"></span
+            ></button
+            ><div class="account-menu" id="account-menu" role="menu" hidden
+              ><p class="account-menu-name" id="account-menu-name"></p
+              ><p class="account-menu-id" id="account-menu-id"></p
+              ><hr class="account-menu-sep"
+              /><button
+                class="account-menu-item"
+                id="account-pill-logout"
+                type="button"
+                role="menuitem"
+                title="退出当前 RDK 账号"
+                >退出登录</button
+              ></div
+            ></div
+          >
           <a
             class="button button-primary"
             id="login-link"
@@ -740,6 +764,14 @@
                     <a class="studio-originman-link" href="./?robot=originman&amp;mode=upload#train/configure" data-studio-reference-mode="upload"><strong>导入参考轨迹</strong><span>上传 50 Hz NPZ / JSON 并做物理筛查 →</span></a>
                   </div>
                 </div>
+                <div class="panel studio-originman-card studio-sim-switch-card" id="originman-sim-switch-card">
+                  <h3>想实时操控机器人并录制轨迹？</h3>
+                  <p class="small-note">OriginMan 当前采用参考轨迹跟跳训练；如需在浏览器 3D 物理场中键盘操控机器人并录制 JSONL 轨迹，可一键切换至支持实时遥控的机型。</p>
+                  <div class="studio-sim-switch-actions">
+                    <button class="button button-ghost button-small" type="button" data-switch-sim-product="microduck">MicroDuck 3D 操控与录制 →</button>
+                    <button class="button button-ghost button-small" type="button" data-switch-sim-product="originbot">OriginBot 小车仿真 →</button>
+                  </div>
+                </div>
               </aside>
             </div>
             <div class="module-step-strip" aria-label="仿真工作流">
@@ -788,6 +820,7 @@
                     </button>
                     <button class="button button-ghost button-small" type="button" data-view-target="station">去连接设备</button>
                     <button class="button button-ghost button-small" type="button" data-view-target="deploy">去选择设备</button>
+                    <button class="button button-ghost button-small" type="button" data-switch-sim-product="microduck">体验 MicroDuck 3D 仿真 →</button>
                     </div>
                     <a
                       id="simulator-gate-install"
@@ -2926,7 +2959,7 @@
     <script defer src="./run-inspector.js?v=5"></script>
     <script defer src="./training-plans.js?v=10"></script>
     <script type="module" src="./originman-reference-bridge.mjs?v=1"></script>
-    <script defer src="./app.js?v=ux-overhaul-16"></script>
+    <script defer src="./app.js?v=ux-overhaul-17"></script>
     <script defer src="./visualization-enhancements.js?v=viz-1"></script>
     <script defer src="./capability-workbench.js?v=1"></script>
     <script defer src="./agent-chat.js?v=agent-22"></script>

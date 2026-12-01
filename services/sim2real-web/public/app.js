@@ -1843,7 +1843,27 @@ function syncAuthGateLoginLinks() {
   }
 }
 
-// 已登录用户在“更多”菜单里看到当前账号与退出登录入口；游客看不到（顶栏
+function renderTopbarAccount(identity) {
+  const accountMenuWrap = $('account-menu-wrap');
+  const accountDivider = $('account-divider');
+  if (!accountMenuWrap) return;
+  const accountLabel = identity?.displayName || identity?.accountId || '';
+  accountMenuWrap.hidden = !accountLabel;
+  if (accountDivider) accountDivider.hidden = !accountLabel;
+  if (accountLabel) {
+    setText('account-avatar-initial', accountLabel.trim().charAt(0).toUpperCase() || '·');
+    setText('account-menu-name', accountLabel);
+    setText('account-menu-id', identity?.email || identity?.accountId || '');
+    const avatar = $('account-avatar');
+    if (avatar) avatar.title = accountLabel;
+  }
+  const menu = $('account-menu');
+  if (menu) menu.hidden = true;
+  const avatarButton = $('account-avatar');
+  if (avatarButton) avatarButton.setAttribute('aria-expanded', 'false');
+}
+
+// 已登录用户在“更多”菜单与顶栏头像里看到当前账号与退出登录入口；游客看不到（顶栏
 // 已有登录按钮）。失败静默：会话接口不可达时菜单保持原样，不影响其他功能。
 async function refreshSessionMenu() {
   const accountItem = $('account-menu-item');
@@ -1860,15 +1880,24 @@ async function refreshSessionMenu() {
     if (!session?.authenticated || !session.logoutUrl) {
       accountItem.hidden = true;
       logoutLink.hidden = true;
+      if (!state.overview?.identity?.accountId && !state.overview?.identity?.displayName) {
+        renderTopbarAccount(null);
+      }
       return;
     }
     logoutLink.setAttribute('href', session.logoutUrl);
+    const label = session.displayName || session.accountId || '';
     if (accountName) {
-      accountName.textContent = session.displayName || session.accountId || '';
-      accountName.title = session.displayName || session.accountId || '';
+      accountName.textContent = label;
+      accountName.title = label;
     }
     accountItem.hidden = false;
     logoutLink.hidden = false;
+    renderTopbarAccount({
+      displayName: session.displayName || state.overview?.identity?.displayName,
+      accountId: session.accountId || state.overview?.identity?.accountId,
+      email: state.overview?.identity?.email,
+    });
   } catch {
     // 会话探测失败不阻塞工作台；菜单维持游客形态。
   }
@@ -1877,6 +1906,7 @@ async function refreshSessionMenu() {
 function setAuthGate(payload) {
   const enteringGuestMode = !state.authRequired;
   state.authRequired = true;
+  renderTopbarAccount(null);
   pauseAuthScopedPolls();
   disconnectEventStream();
   document.body.classList.add('is-guest');
@@ -2921,8 +2951,10 @@ function renderProjectContext() {
       ? `创建后会绑定当前模型“${modelLabel(model)}”；数据集可以在项目详情中继续关联。`
       : '当前还没有选中的模型；可以先创建空项目，再从训练页登记模型。';
   }
-  const create = $('project-create-button');
-  if (create) create.disabled = state.authRequired || state.serviceError || state.loading;
+  const createDisabled = state.authRequired || state.serviceError || state.loading;
+  for (const create of [$('project-create-button'), $('topbar-project-create')]) {
+    if (create) create.disabled = createDisabled;
+  }
 }
 
 function projectSlugFromName(value) {
@@ -3486,24 +3518,7 @@ function renderIntegrations() {
           : '检查中',
   );
   syncServicePill();
-  const accountMenuWrap = $('account-menu-wrap');
-  const accountDivider = $('account-divider');
-  if (accountMenuWrap && accountDivider) {
-    const accountLabel = identity?.displayName || identity?.accountId || '';
-    accountMenuWrap.hidden = !accountLabel;
-    accountDivider.hidden = !accountLabel;
-    if (accountLabel) {
-      setText('account-avatar-initial', accountLabel.trim().charAt(0).toUpperCase() || '·');
-      setText('account-menu-name', accountLabel);
-      setText('account-menu-id', identity?.email || identity?.accountId || '');
-      const avatar = $('account-avatar');
-      if (avatar) avatar.title = accountLabel;
-      const menu = $('account-menu');
-      if (menu) menu.hidden = true;
-      const avatarButton = $('account-avatar');
-      if (avatarButton) avatarButton.setAttribute('aria-expanded', 'false');
-    }
-  }
+  renderTopbarAccount(state.authRequired ? null : identity);
   // The header follows the selected project while retaining the robot profile
   // as a suffix, so operators can always tell which context a run belongs to.
   renderProjectContext();
@@ -8495,7 +8510,7 @@ function renderStudioHeroStage() {
         showTasks: false,
       },
     }[state.productId] || {
-      badge: 'RDK Studio',
+      badge: 'RDK 学习工作台',
       title: product.displayName,
       copy: '选择任务开始仿真、训练与评测。',
       showTasks: false,
@@ -13147,8 +13162,9 @@ async function loadPlatformConfig() {
 function setPlatformAdmin(admin, config = null) {
   state.platformAdmin = admin;
   if (config) state.platformConfig = config;
-  const nav = $('nav-admin');
-  if (nav) nav.hidden = !admin;
+  for (const nav of [$('nav-admin'), $('top-menu-admin')]) {
+    if (nav) nav.hidden = !admin;
+  }
   if (!admin) return;
   if (document.body.dataset.activeView === 'admin') {
     if (config) renderPlatformConfig();
@@ -13663,6 +13679,7 @@ function wireEvents() {
   });
   wireRunComparisonControls();
   $('project-create-button')?.addEventListener('click', openProjectDialog);
+  $('topbar-project-create')?.addEventListener('click', openProjectDialog);
   $('project-select')?.addEventListener('change', (event) => {
     const next = String(event.target?.value || '');
     state.projectId = (state.projects || []).some((project) => String(project.id) === next) ? next : '';
@@ -14332,7 +14349,7 @@ function wireTopMenu() {
   // WAI-ARIA menu 约定：方向键在菜单项之间移动，Home/End 跳首尾。菜单项本身是
   // 可聚焦的 <button>/<a>，所以这里只负责移动焦点，不改动激活语义。
   list.addEventListener('keydown', (event) => {
-    const items = [...list.querySelectorAll('.top-menu-item')].filter((el) => !el.disabled);
+    const items = [...list.querySelectorAll('.top-menu-item')].filter((el) => !el.disabled && !el.hidden);
     if (items.length < 2) return;
     const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
     const current = items.indexOf(document.activeElement);
@@ -14349,7 +14366,7 @@ function wireTopMenu() {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     event.preventDefault();
     setOpen(true);
-    const items = [...list.querySelectorAll('.top-menu-item')];
+    const items = [...list.querySelectorAll('.top-menu-item')].filter((el) => !el.disabled && !el.hidden);
     (event.key === 'ArrowDown' ? items[0] : items[items.length - 1])?.focus();
   });
 }
@@ -14360,9 +14377,18 @@ function wireCommandPalette() {
   const list = $('command-palette-list');
   if (!dialog || !input || !list) return;
   let activeIndex = 0;
+  const visibleCommands = () => [
+    ...COMMANDS,
+    ...(!state.authRequired
+      ? [{ id: 'create-project', label: '新建项目', hint: '创建新的机器人训练与部署项目', action: () => openProjectDialog() }]
+      : []),
+    ...(state.platformAdmin
+      ? [{ id: 'admin', label: '平台配置（管理员）', hint: '管理配额、算力端点与部署绑定', view: 'admin' }]
+      : []),
+  ];
   const render = () => {
     const query = input.value.trim().toLowerCase();
-    const matches = COMMANDS.filter((command) => `${command.label} ${command.hint}`.toLowerCase().includes(query));
+    const matches = visibleCommands().filter((command) => `${command.label} ${command.hint}`.toLowerCase().includes(query));
     activeIndex = Math.max(0, Math.min(activeIndex, matches.length - 1));
     list.replaceChildren();
     if (!matches.length) {
@@ -14409,7 +14435,7 @@ function wireCommandPalette() {
   input.addEventListener('input', () => { activeIndex = 0; render(); });
   input.addEventListener('keydown', (event) => {
     const query = input.value.trim().toLowerCase();
-    const matches = COMMANDS.filter((command) => `${command.label} ${command.hint}`.toLowerCase().includes(query));
+    const matches = visibleCommands().filter((command) => `${command.label} ${command.hint}`.toLowerCase().includes(query));
     if (event.key === 'ArrowDown') { event.preventDefault(); activeIndex = Math.min(activeIndex + 1, Math.max(0, matches.length - 1)); render(); }
     else if (event.key === 'ArrowUp') { event.preventDefault(); activeIndex = Math.max(0, activeIndex - 1); render(); }
     else if (event.key === 'Enter' && matches[activeIndex]) { event.preventDefault(); executeCommand(matches[activeIndex]); }
@@ -14503,6 +14529,19 @@ function wireInteractiveUXEnhancements() {
         state.taskId = task;
         const taskSelect = $('task-select');
         if (taskSelect) taskSelect.value = task;
+      }
+      setView('simulate');
+    });
+  });
+  // OriginMan 课堂页及无浏览器场景产品线的「一键切换至可操控 3D 仿真」入口。
+  document.querySelectorAll('[data-switch-sim-product]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const targetProduct = button.dataset.switchSimProduct;
+      if (!targetProduct || !PRODUCT_PROFILES[targetProduct]) return;
+      const select = $('product-select');
+      if (select) {
+        select.value = targetProduct;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
       }
       setView('simulate');
     });

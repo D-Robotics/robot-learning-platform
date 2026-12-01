@@ -887,3 +887,36 @@ for (const id of ['dance-reference-video', 'dance-budget-quick', 'dance-budget-f
   assert.match(workshopPage, new RegExp('id="' + id + '"'));
 assert.doesNotMatch(workshopPage, /受扰恢复|course=recovery|id="workshop-main"|<canvas\b/);
 assert.doesNotMatch(workshopPage, /\son\w+\s*=|javascript:/i);
+
+// ---- desktop topbar account / navigation / simulation discoverability ----
+const topActionsHtml = html.slice(
+  html.indexOf('<div class="top-actions">'),
+  html.indexOf('</header>', html.indexOf('<div class="top-actions">')),
+);
+assert.match(
+  topActionsHtml,
+  /id="account-menu-wrap"[\s\S]*?id="account-avatar"[\s\S]*?id="login-link"/,
+  'signed-in account avatar menu and guest login link must live in visible .top-actions, not hidden .topbar-context',
+);
+assert.doesNotMatch(
+  cssApp,
+  /body\.is-guest\s+\.auth-gate:not\(:has\(\[aria-expanded=['"]true['"]\]\)\)\s*\{\s*display:\s*none/,
+  'guest auth-gate banner must stay visible so visitors can open the SSO form directly',
+);
+assert.match(html, /id="topbar-project-create"/, 'desktop topbar must expose a New Project button');
+assert.match(html, /id="top-menu-admin"/, 'desktop top menu must expose the admin config entry');
+assert.match(
+  html,
+  /id="originman-sim-switch-card"[\s\S]*?data-switch-sim-product="microduck"[\s\S]*?data-switch-sim-product="originbot"/,
+  'OriginMan classroom must offer one-click switching to interactive 3D simulation & recording products',
+);
+assert.doesNotMatch(
+  cssApp,
+  /body\[data-product-no-sim=['"]true['"]\]\s+#studio-nav-simulate/,
+  'switching robot products must keep the topbar navigation count stable',
+);
+assert.match(
+  html,
+  /<a class="brand"[\s\S]{0,300}<strong>学习工作台<\/strong>/,
+  'workbench brand must stay distinct from the RDK Studio main shell',
+);
