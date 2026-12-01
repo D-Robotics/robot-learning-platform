@@ -2283,6 +2283,7 @@ export function experienceProxy(
             { signal },
           );
           if (payload.status === 'select-run') {
+            const nav = workbenchViewNavigation(baseUrl, '#records', 'records');
             const rows = payload.candidates
               .map((item, index) => {
                 const details = [
@@ -2296,23 +2297,48 @@ export function experienceProxy(
                 return `${index + 1}. ${item.label}（Run \`${item.id}\`${details.length ? `，${details.join('，')}` : ''}）`;
               })
               .join('\n');
-            payload.studentReply = `找到以下已核验可导出 RDK X5 CPU 部署包的 OriginMan 跟跳记录（契约 custom-policy-originman-reference-v2，50 Hz CPUExecutionProvider），请确认要部署上板的是哪一条：\n${rows}`;
-            payload.instructions =
-              '候选清单已由平台完成契约与 ONNX 核验，包含完整 Run ID、帧数、训练配置与 policy.onnx 摘要。请直接向用户展示 studentReply 并立即结束本轮，等待用户确认具体 Run ID；禁止继续调用 rdk_runs_list、rdk_artifacts_list、rdk_lineage_get 或其他查询工具，也不要自动猜测或上传。';
+            payload = {
+              ...payload,
+              ...nav,
+              links: { ...payload.links, ...nav.links },
+              studentReply:
+                `找到以下已核验可导出 RDK X5 CPU 部署包的 OriginMan 跟跳记录（契约 custom-policy-originman-reference-v2，50 Hz CPUExecutionProvider），请确认要部署上板的是哪一条：\n${rows}` +
+                (nav.links?.records ? `\n[在工作台查看运行记录](${nav.links.records})` : ''),
+              instructions:
+                '候选清单已由平台完成契约与 ONNX 核验，包含完整 Run ID、帧数、训练配置与 policy.onnx 摘要。请直接向用户展示 studentReply（Studio 可按 studioNavigation 打开运行记录页）并立即结束本轮，等待用户确认具体 Run ID；禁止继续调用 rdk_runs_list、rdk_artifacts_list、rdk_lineage_get 或其他查询工具，也不要自动猜测或上传。',
+            };
           } else if (payload.status === 'blocked') {
             payload.studentReply = payload.nextAction;
             payload.instructions = '直接把 studentReply 告知用户并结束本轮。';
           } else {
-            payload.studentReply =
-              `已拉取并逐文件核验 Run \`${payload.runId}\` 的 RDK X5 CPU 部署包（50 Hz CPUExecutionProvider，免 BPU 量化，共 ${payload.frames ?? '—'} 帧）。\n` +
-              `本机解压目录：\`${payload.bundleDir}\`\n` +
-              `目标板端目录：\`${payload.targetBoardDir}\``;
-            payload.instructions =
-              `若当前宿主（如 RDK Studio）已连接 RDK X5 开发板并具备板端文件上传与命令执行能力，请继续将 bundleDir 上传到板端 ${payload.targetBoardDir}，依次执行：` +
-              `(1) sha256sum -c SHA256SUMS.txt；` +
-              `(2) python3 act_onnx.py --bundle . --dry-synthetic（若回报 onnxruntime_missing：板端联网时先执行 python3 -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple "onnxruntime<1.22"；若仅插 Type-C 离线，按 boardWorkflow.step2bOfflineOnnxruntimeFallback 在宿主代下 cp310 aarch64 wheel 删去 numpy 包后 scp 离线安装，再重跑）；` +
-              `(3) python3 act_onnx.py --bundle . --selftest（纯只读自检无需 --confirm YES，自动检测 originman.service 串口占用、电池 ≥12.75V、IMU 直立倾角与 18 路舵机回读；若回报 originman_service_active，先提示并执行 sudo systemctl stop originman.service 后复跑 --selftest）。` +
-              `完成自检后必须立即停下，向用户报告电池电压、IMU 倾角、舵机读取结果、50 Hz CPU 推理耗时和推荐全舞运行时长，并提醒讲师扶稳机器人、确认周围无遮挡；未收到用户下一轮明确回复确认前，严禁执行带 --confirm YES 的上电运动命令（收到确认后执行 --speed 0.5 --alpha 0.25 --confirm YES，默认按总帧数自动跑满整支舞，无需额外传 --seconds）。若当前宿主未连接开发板 SSH，请告知本地 bundleDir / zipPath 路径及上述步骤。`;
+            const nav = payload.runId
+              ? workbenchViewNavigation(
+                  baseUrl,
+                  `/originman-reference-run.html?runId=${encodeURIComponent(payload.runId)}`,
+                  'runDetail',
+                )
+              : {};
+            payload = {
+              ...payload,
+              ...nav,
+              ...(nav.links ? { links: { ...payload.links, ...nav.links } } : {}),
+              studentReply:
+                `已拉取并逐文件核验 Run \`${payload.runId}\` 的 RDK X5 CPU 部署包（50 Hz CPUExecutionProvider，免 BPU 量化，共 ${payload.frames ?? '—'} 帧）。\n` +
+                `本机解压目录：\`${payload.bundleDir}\`\n` +
+                `目标板端目录：\`${payload.targetBoardDir}\`` +
+                (nav.links?.runDetail
+                  ? `\n[查看该 Run 评测与回放详情](${nav.links.runDetail})`
+                  : ''),
+              instructions:
+                `若当前宿主（如 RDK Studio）已连接 RDK X5 开发板并具备板端文件上传与命令执行能力，请继续将 bundleDir 上传到板端 ${payload.targetBoardDir}，依次执行：` +
+                `(1) sha256sum -c SHA256SUMS.txt；` +
+                `(2) python3 act_onnx.py --bundle . --dry-synthetic（若回报 onnxruntime_missing：板端联网时先执行 python3 -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple "onnxruntime<1.22"；若仅插 Type-C 离线，按 boardWorkflow.step2bOfflineOnnxruntimeFallback 在宿主代下 cp310 aarch64 wheel 删去 numpy 包后 scp 离线安装，再重跑）；` +
+                `(3) python3 act_onnx.py --bundle . --selftest（纯只读自检无需 --confirm YES，自动检测 originman.service 串口占用、电池 ≥12.75V、IMU 直立倾角与 18 路舵机回读；若回报 originman_service_active，先提示并执行 sudo systemctl stop originman.service 后复跑 --selftest）。` +
+                `完成自检后必须立即停下，向用户报告电池电压、IMU 倾角、舵机读取结果、50 Hz CPU 推理耗时和推荐全舞运行时长，并提醒讲师扶稳机器人、确认周围无遮挡；未收到用户下一轮明确回复确认前，严禁执行带 --confirm YES 的上电运动命令（收到确认后执行 --speed 0.5 --alpha 0.25 --confirm YES，默认按总帧数自动跑满整支舞，无需额外传 --seconds）。若当前宿主未连接开发板 SSH，请告知本地 bundleDir / zipPath 路径及上述步骤。` +
+                (nav.studioNavigation
+                  ? '（Studio 可按 studioNavigation 在右侧打开该 Run 详情页供用户核对回放与摘要。）'
+                  : ''),
+            };
           }
         } else if (params.name === DANCE_REPLAY_READ_TOOL.name) {
           payload = await readDanceReplay(params.arguments ?? {}, signal);
