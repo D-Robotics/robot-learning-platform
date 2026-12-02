@@ -1058,6 +1058,121 @@ class ArmSdkEnabledContract(unittest.TestCase):
         self.assertIn(("home",), self.fake.calls)
 
 
+class OriginManCpuBundleStagePreflightContract(unittest.TestCase):
+    def setUp(self):
+        self.agent = load_agent_module()
+        self.root = tempfile.mkdtemp(prefix="originman-stage-test-")
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def _make_zip(self, files):
+        import zipfile
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for name, content in files.items():
+                zf.writestr(name, content)
+        return buf.getvalue()
+
+    def test_stages_verified_bundle_and_parses_readonly_preflight(self):
+        policy_sha = "a" * 64
+        runner_stub = (
+            "import json, sys\n"
+            "assert '--preflight' in sys.argv and '--confirm' not in sys.argv\n"
+            "print('PREFLIGHT_PASS ' + json.dumps({'ok': True, 'mode': 'preflight', 'motorsTouched': False, 'batteryMv': 13100, 'blockers': []}))\n"
+        )
+        zbytes = self._make_zip({
+            "manifest.json": json.dumps({"runId": "run-stage-1", "policySha256": policy_sha}),
+            "act_onnx.py": runner_stub,
+        })
+        bsha = hashlib.sha256(zbytes).hexdigest()
+        res = self.agent.stage_and_preflight_originman_cpu_bundle(
+            {
+                "runId": "run-stage-1",
+                "bundleSha256": bsha,
+                "policySha256": policy_sha,
+                "bytesBase64": base64.b64encode(zbytes).decode("ascii"),
+            },
+            bundle_root=self.root,
+            python_bin=sys.executable,
+        )
+        self.assertTrue(res["ok"], res)
+        self.assertTrue(res["staged"])
+        self.assertTrue(res["preflightPassed"])
+        self.assertFalse(res["motorsTouched"])
+        self.assertFalse(res["motionAuthorized"])
+        self.assertFalse(res["authorizesDeployment"])
+        self.assertEqual(res["preflight"]["batteryMv"], 13100)
+        self.assertIn("--safe --confirm YES", res["nextSafeCommand"])
+
+    def test_rejects_digest_mismatch_and_path_traversal_before_disk_write(self):
+        policy_sha = "b" * 64
+        zbytes = self._make_zip({
+            "manifest.json": json.dumps({"runId": "run-bad", "policySha256": policy_sha}),
+            "act_onnx.py": "print('noop')\n",
+        })
+        bad_sha = self.agent.stage_and_preflight_originman_cpu_bundle(
+            {
+                "runId": "run-bad",
+                "bundleSha256": "0" * 64,
+                "policySha256": policy_sha,
+                "bytesBase64": base64.b64encode(zbytes).decode("ascii"),
+            },
+            bundle_root=self.root,
+            python_bin=sys.executable,
+        )
+        self.assertFalse(bad_sha["ok"])
+        self.assertEqual(bad_sha["error"], "ORIGINMAN_BUNDLE_SHA256_MISMATCH")
+        self.assertEqual(os.listdir(self.root), [])
+
+        trav_bytes = self._make_zip({
+            "../evil.txt": "pwned",
+            "manifest.json": json.dumps({"runId": "run-trav", "policySha256": policy_sha}),
+            "act_onnx.py": "print('noop')\n",
+        })
+        trav_res = self.agent.stage_and_preflight_originman_cpu_bundle(
+            {
+                "runId": "run-trav",
+                "bundleSha256": hashlib.sha256(trav_bytes).hexdigest(),
+                "policySha256": policy_sha,
+                "bytesBase64": base64.b64encode(trav_bytes).decode("ascii"),
+            },
+            bundle_root=self.root,
+            python_bin=sys.executable,
+        )
+        self.assertFalse(trav_res["ok"])
+        self.assertEqual(trav_res["error"], "ORIGINMAN_BUNDLE_UNSAFE_ARCHIVE")
+        self.assertEqual(os.listdir(self.root), [])
+
+    def test_surfaces_structured_preflight_blockers_without_failing_stage(self):
+        policy_sha = "c" * 64
+        runner_stub = (
+            "import json, sys\n"
+            "print('PREFLIGHT_FAIL ' + json.dumps({'ok': False, 'mode': 'preflight', 'motorsTouched': False, 'blockers': ['originman_service_active']}))\n"
+            "sys.exit(3)\n"
+        )
+        zbytes = self._make_zip({
+            "manifest.json": json.dumps({"runId": "run-blocker", "policySha256": policy_sha}),
+            "act_onnx.py": runner_stub,
+        })
+        res = self.agent.stage_and_preflight_originman_cpu_bundle(
+            {
+                "runId": "run-blocker",
+                "bundleSha256": hashlib.sha256(zbytes).hexdigest(),
+                "policySha256": policy_sha,
+                "bytesBase64": base64.b64encode(zbytes).decode("ascii"),
+            },
+            bundle_root=self.root,
+            python_bin=sys.executable,
+        )
+        self.assertTrue(res["ok"])
+        self.assertTrue(res["staged"])
+        self.assertFalse(res["preflightPassed"])
+        self.assertEqual(res["preflightExitCode"], 3)
+        self.assertEqual(res["preflight"]["blockers"], ["originman_service_active"])
+
+
 if __name__ == "__main__":
 
     unittest.main(verbosity=2)

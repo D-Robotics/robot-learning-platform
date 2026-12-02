@@ -2632,7 +2632,7 @@ test('rdk_board_health, rdk_board_station_status, and rdk_board_policy_status no
   assert.equal(policy.agentReachable, false);
   assert.equal(policy.connectionState, 'agent-offline');
 
-  // rdk_plugin_status exposes offline upgrade download URLs
+  // rdk_plugin_status exposes offline upgrade download URLs and one-command upgrader
   const pluginStatus = (await proxy('tools/call', { name: 'rdk_plugin_status', arguments: {} }))
     .structuredContent;
   assert.match(
@@ -2643,6 +2643,48 @@ test('rdk_board_health, rdk_board_station_status, and rdk_board_policy_status no
     pluginStatus.diagnostics.upgrade.latestZipUrl,
     /rdk-robot-learning-platform-latest\.zip$/,
   );
+  assert.equal(
+    pluginStatus.diagnostics.upgrade.command,
+    'node ./scripts/upgrade-plugin.mjs --apply',
+  );
+});
+
+test('rdk_originman_dance_cpu_rehearse supports stage-preflight mode without authorizing motion', async () => {
+  const { experienceProxy } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
+  const calls = [];
+  const proxy = experienceProxy({
+    request: async (method) => (method === 'tools/list' ? { tools: [] } : {}),
+    rehearseOriginmanDanceCpu: async (args) => {
+      calls.push(args);
+      return {
+        ok: true,
+        phase: 'stage-preflight',
+        runId: args.runId,
+        deviceId: args.deviceId,
+        run: { id: args.runId, trainingSteps: 503808 },
+        staged: true,
+        stagedDir: '/root/rdk-board-agent/originman-bundles/originman-cpu-run1',
+        preflightPassed: true,
+        preflight: { ok: true, batteryMv: 13200, blockers: [] },
+        motorsTouched: false,
+        motionAuthorized: false,
+        nextSafeCommand: 'cd /root/... && python3 act_onnx.py --bundle . --safe --confirm YES',
+      };
+    },
+  });
+  const res = (
+    await proxy('tools/call', {
+      name: 'rdk_originman_dance_cpu_rehearse',
+      arguments: { runId: 'run-ref-stage', deviceId: 'x5-01', mode: 'stage-preflight' },
+    })
+  ).structuredContent;
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].mode, 'stage-preflight');
+  assert.equal(res.phase, 'stage-preflight');
+  assert.equal(res.motorsTouched, false);
+  assert.equal(res.motionAuthorized, false);
+  assert.match(res.studentReply, /只读 --preflight 自检.*13\.20V.*--safe --confirm YES/);
 });
 
 test('0.7.25 purifies initialize.instructions against hidden toolsets and drops repeated simulation-only board prefixes', async () => {

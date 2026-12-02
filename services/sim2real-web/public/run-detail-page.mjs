@@ -1460,9 +1460,55 @@ export async function startRunDetail({
   const x5DeviceSelect = document.getElementById('run-x5-device');
   const x5RefreshButton = document.getElementById('run-x5-refresh');
   const x5RehearseButton = document.getElementById('run-x5-rehearse');
+  const x5StagePreflightButton = document.getElementById('run-x5-stage-preflight');
+  const x5CopyCommandsButton = document.getElementById('run-x5-copy-commands');
   const x5BoardRunDevice = document.getElementById('run-x5-board-run-device');
   const x5BoardRunJson = document.getElementById('run-x5-board-run-json');
   const x5BoardRunSubmit = document.getElementById('run-x5-board-run-submit');
+  const x5BoardRunsRefresh = document.getElementById('run-x5-board-runs-refresh');
+  const x5BoardRunsList = document.getElementById('run-x5-board-runs-list');
+  const copyX5Commands = async () => {
+    const cmdText = document.getElementById('run-x5-commands')?.textContent?.trim() ?? '';
+    if (!cmdText) return;
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(cmdText);
+        text(document, 'run-x5-copy-status', '已复制四步命令到剪贴板。');
+      } else {
+        text(document, 'run-x5-copy-status', '当前浏览器不支持剪贴板接口，请直接选中下方命令复制。');
+      }
+    } catch {
+      text(document, 'run-x5-copy-status', '复制未获授权，请直接选中下方命令复制。');
+    }
+  };
+  const loadBoardRunLedger = async (quiet = false) => {
+    if (!x5BoardRunsList) return;
+    if (!quiet) text(document, 'run-x5-board-run-status', '正在读取本轮已登记的真机执行台账…');
+    try {
+      const url = new URL('./api/v1/duck/deployments', location.href);
+      const response = await fetchImpl(url.href, { credentials: 'same-origin', cache: 'no-store' });
+      const payload = await response.json().catch(() => null);
+      const items = Array.isArray(payload?.deployments) ? payload.deployments : [];
+      const matching = items.filter((d) => d?.runId === runId && d?.mode === 'board-run');
+      x5BoardRunsList.replaceChildren();
+      if (!matching.length) {
+        x5BoardRunsList.hidden = true;
+        if (!quiet) text(document, 'run-x5-board-run-status', '本轮尚无已登记的真机执行记录。');
+        return;
+      }
+      for (const dep of matching.slice(0, 8)) {
+        const li = document.createElement('li');
+        const ev = dep.boardRunEvidence ?? {};
+        const tilt = ev.tiltPeakDeg !== undefined ? `，峰值倾角 ${ev.tiltPeakDeg}°` : '';
+        li.textContent = `${dep.id} · 设备 ${dep.deviceId} · ${dep.status}（${ev.stopReason ?? '—'}，${ev.frames ?? 0} 帧 / ${ev.seconds ?? 0}s${tilt}，attested=false）`;
+        x5BoardRunsList.append(li);
+      }
+      x5BoardRunsList.hidden = false;
+      if (!quiet) text(document, 'run-x5-board-run-status', `本轮已有 ${matching.length} 条真机执行记录。`);
+    } catch (cause) {
+      if (!quiet) text(document, 'run-x5-board-run-status', cause.message || '读取真机台账失败。');
+    }
+  };
   const parseBoardRunSummary = (rawText) => {
     const trimmed = String(rawText ?? '').trim();
     if (!trimmed) throw Error('请先粘贴板端 ACT_STOP 行或 <csv>.summary.json 全文。');
@@ -1562,6 +1608,7 @@ export async function startRunDetail({
         'run-x5-board-run-status',
         `已登记到平台部署台账（部署 ID：${depId}，状态：${recorded.deployment?.status ?? payload.status}，停止原因：${payload.stopReason}，attested=false）。`,
       );
+      void loadBoardRunLedger(true);
     } catch (cause) {
       text(document, 'run-x5-board-run-status', cause.message || '登记真机执行回执失败。');
     } finally {
@@ -1569,10 +1616,36 @@ export async function startRunDetail({
     }
   };
   const syncX5RehearseState = () => {
-    if (x5RehearseButton) x5RehearseButton.disabled = !x5DeviceSelect?.value;
+    const hasDevice = Boolean(x5DeviceSelect?.value);
+    if (x5RehearseButton) x5RehearseButton.disabled = !hasDevice;
+    if (x5StagePreflightButton) {
+      const canBundle =
+        lastRun?.contractId === 'custom-policy-originman-reference-v2' &&
+        lastRun?.status === 'completed';
+      x5StagePreflightButton.disabled = !hasDevice || !canBundle;
+    }
     if (x5BoardRunDevice && !x5BoardRunDevice.value && x5DeviceSelect?.value) {
       x5BoardRunDevice.value = x5DeviceSelect.value;
     }
+  };
+  const probeSelectedX5Health = async (deviceId, count) => {
+    try {
+      const hUrl = new URL('./api/v1/duck/board-station/health', location.href);
+      hUrl.searchParams.set('deviceId', deviceId);
+      const hRes = await fetchImpl(hUrl.href, { credentials: 'same-origin', cache: 'no-store' });
+      const hJson = await hRes.json().catch(() => null);
+      if (hRes.ok && hJson && (hJson.online === false || hJson.agent?.state === 'offline' || hJson.available === false)) {
+        text(
+          document,
+          'run-x5-status',
+          `已登记 ${count} 台 RDK X5，但所选板卡（${deviceId}）的 BoardAgent 当前离线不可达。请确认板卡已开机并启动 rdk-board-agent，或先下载上方 X5 CPU 完整部署包离线执行。`,
+        );
+        return;
+      }
+    } catch {
+      /* keep optimistic list message when health probe is unavailable in offline test stubs */
+    }
+    text(document, 'run-x5-status', `已发现 ${count} 台在线 RDK X5，可执行 50 Hz 零致动推理验收或一键推包只读自检。`);
   };
   const loadX5Devices = async () => {
     if (!x5DeviceSelect || !x5RefreshButton) return;
@@ -1607,7 +1680,7 @@ export async function startRunDetail({
           x5DeviceSelect.append(makeOption(`${dev.name || dev.id}（${dev.id}）`, dev.id));
         }
         x5DeviceSelect.value = connected[0].id;
-        text(document, 'run-x5-status', `已发现 ${connected.length} 台在线 RDK X5，可执行 50 Hz 零致动推理验收。`);
+        await probeSelectedX5Health(connected[0].id, connected.length);
       }
     } catch (cause) {
       text(document, 'run-x5-status', cause.message || '读取 X5 设备列表失败。');
@@ -1651,10 +1724,51 @@ export async function startRunDetail({
       syncX5RehearseState();
     }
   };
+  const runX5StagePreflight = async () => {
+    const deviceId = x5DeviceSelect?.value;
+    if (!deviceId || !x5StagePreflightButton) return;
+    x5StagePreflightButton.disabled = true;
+    if (x5RehearseButton) x5RehearseButton.disabled = true;
+    if (x5RefreshButton) x5RefreshButton.disabled = true;
+    text(document, 'run-x5-status', `正在将完整 X5 CPU 部署包推送至 ${deviceId} 并执行只读 --preflight 自检（不动电机）…`);
+    try {
+      const url = new URL('./api/v1/duck/board-station/originman-cpu-bundle/stage-preflight', location.href);
+      url.searchParams.set('deviceId', deviceId);
+      const response = await fetchImpl(url.href, {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ runId }),
+      });
+      const receipt = await response.json().catch(() => null);
+      if (!response.ok || receipt?.ok !== true) {
+        throw Error(receipt?.message || '板端推包只读自检失败。');
+      }
+      const blockers = Array.isArray(receipt.preflight?.blockers) ? receipt.preflight.blockers : [];
+      const batt = receipt.preflight?.batteryMv ? `，电池 ${(receipt.preflight.batteryMv / 1000).toFixed(2)}V` : '';
+      const verdict = receipt.preflightPassed
+        ? `全部只读自检通过${batt}，已在现场扶机确认后可执行：${receipt.nextSafeCommand}`
+        : `部署包已暂存，但只读自检发现阻断项（${blockers.join(', ') || '详见自检报告'}）${batt}；解决后重跑 --preflight`;
+      text(
+        document,
+        'run-x5-status',
+        `X5 一键推包自检完成（${deviceId}，目录 ${receipt.stagedDir}，发送舵机指令 0 条）：${verdict}`,
+      );
+    } catch (cause) {
+      text(document, 'run-x5-status', cause.message || 'X5 一键推包自检请求失败。');
+    } finally {
+      if (x5RefreshButton) x5RefreshButton.disabled = false;
+      syncX5RehearseState();
+    }
+  };
   x5DeviceSelect?.addEventListener('change', syncX5RehearseState);
   x5RefreshButton?.addEventListener('click', loadX5Devices);
   x5RehearseButton?.addEventListener('click', runX5CpuRehearsal);
+  x5StagePreflightButton?.addEventListener('click', runX5StagePreflight);
+  x5CopyCommandsButton?.addEventListener('click', copyX5Commands);
   x5BoardRunSubmit?.addEventListener('click', submitBoardRunReceipt);
+  x5BoardRunsRefresh?.addEventListener('click', () => void loadBoardRunLedger(false));
   const schedule = () => {
     if (disposed || !active || timer !== null || document.visibilityState === 'hidden') return;
     timer = setTimeoutImpl(() => {
@@ -1774,6 +1888,8 @@ export async function startRunDetail({
       x5DeviceSelect?.removeEventListener('change', syncX5RehearseState);
       x5RefreshButton?.removeEventListener('click', loadX5Devices);
       x5RehearseButton?.removeEventListener('click', runX5CpuRehearsal);
+      x5StagePreflightButton?.removeEventListener('click', runX5StagePreflight);
+      x5CopyCommandsButton?.removeEventListener('click', copyX5Commands);
       x5BoardRunSubmit?.removeEventListener('click', submitBoardRunReceipt);
       telemetryLoadButton?.removeEventListener('click', loadTelemetryCurves);
       if (replayTimer !== null) clearTimeoutImpl(replayTimer);

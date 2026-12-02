@@ -2337,6 +2337,40 @@ paths:
         "409": { description: Run, X5, artifact or board runtime is incompatible. }
         "502": { description: Artifact source, board agent or receipt unavailable. }
         "503": { description: No active tunnel for the selected X5. }
+  /api/v1/duck/board-station/originman-cpu-bundle/stage-preflight:
+    post:
+      tags: [board-station]
+      summary: Stage an OriginMan X5 CPU bundle on the selected X5 and run read-only --preflight
+      description: >-
+        Builds and verifies the deterministic OriginMan X5 CPU deployment ZIP,
+        transfers it over the selected device tunnel to the X5 BoardAgent,
+        atomically extracts it, and executes read-only `act_onnx.py --preflight`
+        (SHA256SUMS + 50 Hz ONNX check + hardware readback). Never passes
+        `--confirm YES` and never authorizes motor actuation.
+      operationId: stageAndPreflightOriginManCpuBundle
+      parameters:
+        - in: query
+          name: deviceId
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [runId]
+              properties:
+                runId: { type: string }
+      responses:
+        "200":
+          description: Bundle staged and read-only preflight result returned (motorsTouched=false).
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: Run, X5, or board agent version is incompatible. }
+        "502": { description: Board agent unreachable or receipt mismatch. }
+        "503": { description: No active tunnel for the selected X5. }
   /api/v1/duck/board-station/originman-dance-board-closed-loop:
     post:
       tags: [board-station]

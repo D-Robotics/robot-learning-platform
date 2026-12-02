@@ -14,6 +14,7 @@ import {
 } from './board-dance-replay-routes.js';
 
 import { sendApiError, wrapAsync } from '../sim2real/http-helpers.js';
+import { buildOriginmanX5CpuBundle } from '../sim2real/originman-cpu-bundle.js';
 import { isBoardAgentConfigured, safeStudioOrigin } from '../sim2real/standalone-adapters.js';
 import { studioDeviceSessionId } from '../sim2real/studio-device-session.js';
 import { platformSetting } from '../sim2real/platform-config.js';
@@ -229,6 +230,8 @@ export interface Sim2RealBoardStationRouteDeps {
     run: Sim2RealRunRecord,
     owner?: string,
   ) => Promise<{ bytes: Buffer; sha256: string } | null>;
+  /** Optional builder override for OriginMan X5 CPU deploy bundles (stage-preflight). */
+  buildOriginmanCpuBundle?: typeof buildOriginmanX5CpuBundle;
   /**
    * Optional runner override for OriginMan X5 closed-loop dance replay.
    * Defaults to spawning `engines/originman-dance-ppo/board_closed_loop_eval.py`.
@@ -1755,6 +1758,134 @@ export function registerSim2RealBoardStationRoutes(
         return;
       }
       response.json({ ...agent.payload, runId, deviceId: station.device.id });
+    }),
+  );
+
+  // Stage a full verified OriginMan X5 CPU deployment bundle onto the selected X5
+  // and run read-only `act_onnx.py --preflight` (SHA256SUMS + 50Hz ONNX + hardware
+  // readback without ever authorizing motor actuation).
+  router.post(
+    api('/board-station/originman-cpu-bundle/stage-preflight'),
+    wrapAsync(async (request, response) => {
+      noStore(response);
+      const { runId } = request.body ?? {};
+      const deviceId = request.query.deviceId;
+      const reject = (status: number, code: string, message: string, retryable = false) =>
+        sendApiError(response, status, code, message, { retryable });
+      if (
+        typeof runId !== 'string' ||
+        !/^[\w.-]{1,120}$/.test(runId) ||
+        typeof deviceId !== 'string' ||
+        !deviceId.trim()
+      ) {
+        reject(
+          400,
+          'ORIGINMAN_BUNDLE_STAGE_TARGET_REQUIRED',
+          '请选择明确的 OriginMan 跟跳 Run 和 RDK X5 设备。',
+        );
+        return;
+      }
+      const station = await resolveStation(request, response);
+      if (!station || !requirePermission(request, response, 'edit-or-operate')) return;
+      if (station.device.boardPlatform !== 'rdk-x5') {
+        reject(409, 'ORIGINMAN_BUNDLE_X5_REQUIRED', '请选择已识别为 RDK X5 的设备。');
+        return;
+      }
+      const options = stationOptions(request, { deviceTunnelOnly: true });
+      if (!options.baseUrl) {
+        reject(
+          503,
+          'ORIGINMAN_BUNDLE_TUNNEL_REQUIRED',
+          '请先在设备管理连接所选 X5，确认设备隧道在线。',
+          true,
+        );
+        return;
+      }
+      if (!deps.getRun) {
+        reject(501, 'ORIGINMAN_BUNDLE_STAGE_UNAVAILABLE', '当前平台未接入训练记录来源。');
+        return;
+      }
+      const run = await deps.getRun(runId, station.owner);
+      if (!run) {
+        reject(404, 'SIM2REAL_RUN_NOT_FOUND', '训练运行不存在，或不属于当前账号。');
+        return;
+      }
+      const accountId = String(
+        auth.resolvePrincipal?.(request)?.accountId ??
+          station.owner ??
+          (!auth.isMultiUserDeployment?.() ? 'local-dev' : ''),
+      ).trim();
+      const buildBundle = deps.buildOriginmanCpuBundle ?? buildOriginmanX5CpuBundle;
+      const bundle = await buildBundle(run, station.owner, accountId);
+      if (!bundle.ok) {
+        reject(bundle.status, bundle.code, bundle.message, bundle.status === 502);
+        return;
+      }
+      const agent = await stationAgentFetchWithStatus(
+        '/v1/station/originman-cpu-bundle/stage-preflight',
+        {
+          ...options,
+          method: 'POST',
+          timeoutMs: 30_000,
+          body: JSON.stringify({
+            runId: run.id,
+            bundleSha256: bundle.sha256,
+            policySha256: bundle.policySha256,
+            bytesBase64: bundle.bytes.toString('base64'),
+          }),
+        },
+      );
+      if (!agent) {
+        reject(502, 'ORIGINMAN_BUNDLE_BOARD_UNREACHABLE', '所选 X5 的 BoardAgent 暂不可达。', true);
+        return;
+      }
+      if (agent.status === 404) {
+        reject(
+          409,
+          'ORIGINMAN_BUNDLE_AGENT_UPGRADE_REQUIRED',
+          '所选 X5 的 BoardAgent 版本较旧，暂不支持一键推包自检；可升级板端 agent 或下载 .zip 手动上板。',
+        );
+        return;
+      }
+      if (!agent.payload.ok || agent.status !== 200) {
+        const code = String(agent.payload.error ?? '');
+        const reason =
+          {
+            ORIGINMAN_BUNDLE_X5_REQUIRED: '所选设备的硬件型号未识别为 RDK X5。',
+            ORIGINMAN_BUNDLE_BOARD_BUSY: '所选 X5 正在运行板端策略或驱动，请等它空闲。',
+            ORIGINMAN_BUNDLE_SHA256_MISMATCH: '板端校验部署包 SHA-256 不一致。',
+            ORIGINMAN_BUNDLE_PREFLIGHT_TIMEOUT: '板端只读 --preflight 执行超时。',
+          }[code] ?? '板端未完成 OriginMan 部署包暂存与只读自检。';
+        reject(
+          409,
+          /^ORIGINMAN_BUNDLE_[A-Z0-9_]+$/.test(code) ? code : 'ORIGINMAN_BUNDLE_BOARD_FAILED',
+          reason,
+        );
+        return;
+      }
+      if (
+        agent.payload.runId !== run.id ||
+        agent.payload.bundleSha256 !== bundle.sha256 ||
+        agent.payload.policySha256 !== bundle.policySha256 ||
+        agent.payload.staged !== true ||
+        agent.payload.motorsTouched !== false ||
+        agent.payload.motionAuthorized !== false ||
+        agent.payload.authorizesDeployment !== false
+      ) {
+        reject(
+          502,
+          'ORIGINMAN_BUNDLE_RECEIPT_MISMATCH',
+          '板端推包自检回执与本次 Run 或部署包摘要不一致。',
+        );
+        return;
+      }
+      response.json({
+        ...agent.payload,
+        runId: run.id,
+        deviceId: station.device.id,
+        filename: bundle.filename,
+        trajectorySha256: bundle.trajectorySha256,
+      });
     }),
   );
 

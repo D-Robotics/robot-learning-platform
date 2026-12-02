@@ -1007,6 +1007,49 @@ test('reference Run exposes the X5 CPU deployment zip link and runs 50 Hz X5 CPU
           },
         });
       }
+      if (parsed.pathname.endsWith('/board-station/health')) {
+        return Response.json({
+          ok: true,
+          online: true,
+          available: true,
+          state: 'online',
+          device: { id: 'x5-classroom-1' },
+          agent: { state: 'online', available: true },
+        });
+      }
+      if (parsed.pathname.endsWith('/board-station/originman-cpu-bundle/stage-preflight')) {
+        assert.equal(parsed.searchParams.get('deviceId'), 'x5-classroom-1');
+        assert.deepEqual(JSON.parse(init.body), { runId: 'run_cpu_1' });
+        return Response.json({
+          ok: true,
+          staged: true,
+          stagedDir: '/root/rdk-board-agent/originman-bundles/originman-cpu-run_cpu_1',
+          preflightPassed: true,
+          motorsTouched: false,
+          preflight: { ok: true, batteryMv: 13150, blockers: [] },
+          nextSafeCommand: 'cd /root/... && python3 act_onnx.py --bundle . --safe --confirm YES',
+        });
+      }
+      if (parsed.pathname.endsWith('/deployments') && (!init?.method || init.method === 'GET')) {
+        return Response.json({
+          ok: true,
+          deployments: [
+            {
+              id: 'dep-board-1',
+              runId: 'run_cpu_1',
+              deviceId: 'x5-classroom-1',
+              mode: 'board-run',
+              status: 'completed',
+              boardRunEvidence: {
+                stopReason: 'dance_end',
+                frames: 918,
+                seconds: 18.36,
+                tiltPeakDeg: 7.4,
+              },
+            },
+          ],
+        });
+      }
       if (parsed.pathname.endsWith('/deployments/board-runs')) {
         const body = JSON.parse(init.body);
         assert.equal(body.runId, 'run_cpu_1');
@@ -1051,7 +1094,16 @@ test('reference Run exposes the X5 CPU deployment zip link and runs 50 Hz X5 CPU
     /P95 0\.42 ms.*峰值 0\.71 ms.*发送舵机指令 0 条/,
   );
 
-  // Board four-step command preview and ACT_STOP receipt submission
+  // One-click stage + read-only preflight on selected X5
+  assert.equal(document.getElementById('run-x5-stage-preflight').disabled, false);
+  document.getElementById('run-x5-stage-preflight').click();
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  assert.match(
+    document.getElementById('run-x5-status').textContent,
+    /一键推包自检完成.*发送舵机指令 0 条.*13\.15V/,
+  );
+
+  // Board four-step command preview, receipt submission, and live board-run ledger list
   assert.match(
     document.getElementById('run-x5-commands').textContent,
     /--preflight[\s\S]*--safe --confirm YES/,
@@ -1071,9 +1123,14 @@ test('reference Run exposes the X5 CPU deployment zip link and runs 50 Hz X5 CPU
       writes_sent: 459,
     });
   document.getElementById('run-x5-board-run-submit').click();
-  await new Promise((resolve) => setTimeout(resolve, 15));
+  await new Promise((resolve) => setTimeout(resolve, 30));
   assert.match(
     document.getElementById('run-x5-board-run-status').textContent,
     /dep-board-1.*dance_end.*attested=false/,
+  );
+  assert.equal(document.getElementById('run-x5-board-runs-list').hidden, false);
+  assert.match(
+    document.getElementById('run-x5-board-runs-list').textContent,
+    /dep-board-1.*x5-classroom-1.*dance_end/,
   );
 });

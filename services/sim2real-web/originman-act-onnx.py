@@ -98,35 +98,110 @@ def write_servos_locked(board, dt_sec: float, targets):
         board.bus_servo_set_position(dt_sec, targets)
 
 
-def build_board_run_payload(summary: dict, device_id: str = "") -> dict:
+def build_board_run_payload(summary: dict, device_id: str = "", notes: str = "") -> dict:
     """Build a ready-to-submit payload for rdk_deployment_record_board_run / POST /deployments/board-runs."""
-    tilt_lp_deg = summary.get("tilt_lp_peak")
+    base = summary.get("boardRunPayload") if isinstance(summary.get("boardRunPayload"), dict) else {}
+    merged = {**summary, **base}
+    tilt_lp_deg = merged.get("tiltLpDeg")
     if tilt_lp_deg is None:
-        tilt_lp_deg = summary.get("tilt_lp")
+        tilt_lp_deg = merged.get("tilt_lp_peak")
+    if tilt_lp_deg is None:
+        tilt_lp_deg = merged.get("tilt_lp")
     payload = {
-        "runId": summary.get("runId"),
-        "policySha256": summary.get("policySha256"),
-        "status": summary.get("status"),
-        "stopReason": summary.get("reason") or summary.get("stopReason"),
-        "targetPlatform": "rdk-x5",
-        "source": "cpu-bundle-cli",
-        "runner": "act_onnx.py",
-        "frames": summary.get("frames", 0),
-        "seconds": summary.get("seconds", 0.0),
-        "hz": summary.get("hz"),
-        "tiltPeakDeg": summary.get("tilt_peak"),
+        "runId": merged.get("runId"),
+        "policySha256": merged.get("policySha256"),
+        "status": merged.get("status"),
+        "stopReason": merged.get("stopReason") or merged.get("reason"),
+        "targetPlatform": merged.get("targetPlatform") or "rdk-x5",
+        "source": merged.get("source") or "cpu-bundle-cli",
+        "runner": merged.get("runner") or "act_onnx.py",
+        "frames": merged.get("frames", 0),
+        "seconds": merged.get("seconds", 0.0),
+        "hz": merged.get("hz"),
+        "tiltPeakDeg": merged.get("tiltPeakDeg") if merged.get("tiltPeakDeg") is not None else merged.get("tilt_peak"),
         "tiltLpDeg": tilt_lp_deg,
-        "alpha": summary.get("alpha"),
-        "speed": summary.get("speed"),
-        "writeHz": summary.get("write_hz"),
-        "writesSent": summary.get("writes_sent"),
-        "readPeriodSec": summary.get("read_period"),
-        "obsAgeStopMs": summary.get("obs_age_stop_ms"),
-        "csvPath": summary.get("csvPath"),
+        "alpha": merged.get("alpha"),
+        "speed": merged.get("speed"),
+        "writeHz": merged.get("writeHz") if merged.get("writeHz") is not None else merged.get("write_hz"),
+        "writesSent": merged.get("writesSent") if merged.get("writesSent") is not None else merged.get("writes_sent"),
+        "readPeriodSec": merged.get("readPeriodSec") if merged.get("readPeriodSec") is not None else merged.get("read_period"),
+        "obsAgeStopMs": merged.get("obsAgeStopMs") if merged.get("obsAgeStopMs") is not None else merged.get("obs_age_stop_ms"),
+        "csvPath": merged.get("csvPath"),
     }
-    if device_id:
-        payload["deviceId"] = device_id
+    eff_device = str(device_id or merged.get("deviceId") or "").strip()
+    if eff_device:
+        payload["deviceId"] = eff_device
+    eff_notes = str(notes or merged.get("notes") or "").strip()
+    if eff_notes:
+        payload["notes"] = eff_notes
     return {k: v for k, v in payload.items() if v is not None}
+
+
+def compute_servo_scale_calibration(
+    neutral_pwm: dict,
+    posed_pwm: dict,
+    posed_rad: dict,
+    joint_map: dict,
+) -> dict:
+    """Compute passive per-joint pwm_zero drift and measured rad_per_pwm without writing servos."""
+    default_scale = float(joint_map.get("rad_per_pwm_default") or 0.00418879)
+    joints_cfg = joint_map.get("joints") or {}
+    report = {}
+    measured_scales = []
+    warnings = []
+    for joint_name, cfg in joints_cfg.items():
+        if not isinstance(cfg, dict) or "servo" not in cfg:
+            continue
+        expected_zero = float(cfg.get("pwm_zero", 500.0))
+        sign = float(cfg.get("sign", 1.0)) or 1.0
+        entry = {
+            "servo": cfg["servo"],
+            "expectedPwmZero": expected_zero,
+            "sign": sign,
+        }
+        if joint_name in neutral_pwm and neutral_pwm[joint_name] is not None:
+            meas_zero = float(neutral_pwm[joint_name])
+            zero_drift = round(meas_zero - expected_zero, 2)
+            entry["measuredPwmZero"] = round(meas_zero, 2)
+            entry["pwmZeroDrift"] = zero_drift
+            if abs(zero_drift) > 25.0:
+                warnings.append(f"{joint_name}: pwm_zero drift {zero_drift:+.1f}")
+        if (
+            joint_name in neutral_pwm
+            and joint_name in posed_pwm
+            and joint_name in posed_rad
+            and neutral_pwm[joint_name] is not None
+            and posed_pwm[joint_name] is not None
+            and abs(float(posed_rad[joint_name])) >= 0.05
+        ):
+            dpwm = float(posed_pwm[joint_name]) - float(neutral_pwm[joint_name])
+            drad = float(posed_rad[joint_name])
+            if abs(dpwm) >= 5.0:
+                signed_ratio = drad / (sign * dpwm)
+                entry["deltaPwm"] = round(dpwm, 2)
+                entry["measuredRadPerPwm"] = round(abs(signed_ratio), 6)
+                entry["signConsistent"] = bool(signed_ratio > 0.0)
+                if signed_ratio <= 0.0:
+                    warnings.append(f"{joint_name}: sign inverted (expected sign={int(sign)})")
+                else:
+                    rel_err = abs(signed_ratio - default_scale) / max(1e-9, default_scale)
+                    entry["scaleErrorPct"] = round(rel_err * 100.0, 2)
+                    measured_scales.append(signed_ratio)
+                    if rel_err > 0.15:
+                        warnings.append(f"{joint_name}: rad_per_pwm differs {rel_err * 100:.1f}% from default")
+        report[joint_name] = entry
+    recommended_scale = (
+        round(float(np.median(measured_scales)), 6) if measured_scales else round(default_scale, 6)
+    )
+    return {
+        "ok": len(warnings) == 0,
+        "motorsTouched": False,
+        "defaultRadPerPwm": round(default_scale, 6),
+        "recommendedRadPerPwm": recommended_scale,
+        "jointsMeasured": len(measured_scales),
+        "warnings": warnings,
+        "joints": report,
+    }
 
 
 def write_summary_sidecar(csv_path: str, summary: dict) -> str:
@@ -561,7 +636,32 @@ def main():
     ap.add_argument("--min-rate", type=float, default=0.0, help="Minimum achieved Hz in first 2 s (0 = 0.8 * rate)")
     ap.add_argument("--csv", default="/tmp/originman-act-onnx.csv", help="Telemetry CSV output path")
     ap.add_argument("--device-id", default="", help="Optional board deviceId embedded in boardRunPayload for ledger upload")
+    ap.add_argument("--notes", default="", help="Optional operator notes embedded in boardRunPayload")
+    ap.add_argument(
+        "--export-payload",
+        default="",
+        help="Offline helper: read an ACT_STOP/.summary.json file and print ready-to-submit boardRunPayload JSON",
+    )
+    ap.add_argument(
+        "--calibrate-scale-check",
+        action="store_true",
+        help="Read-only passive servo pwm_zero snapshot against joint_map.json (no motor writes, no --confirm YES required)",
+    )
     a = ap.parse_args()
+
+    if a.export_payload:
+        raw_text = Path(a.export_payload).read_text(encoding="utf-8").strip()
+        if raw_text.startswith("ACT_STOP"):
+            raw_text = raw_text[raw_text.index("{"):]
+        parsed = json.loads(raw_text)
+        print(
+            json.dumps(
+                build_board_run_payload(parsed, device_id=str(a.device_id or "").strip(), notes=str(a.notes or "").strip()),
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return
 
     bundle_dir = Path(a.bundle).resolve()
     sha_check = verify_sha256sums(bundle_dir) if a.preflight else None
@@ -601,7 +701,30 @@ def main():
             sys.exit(4)
         raise
 
-    read_only_mode = bool(a.selftest or a.preflight or a.dry)
+    read_only_mode = bool(a.selftest or a.preflight or a.dry or a.calibrate_scale_check)
+    if a.calibrate_scale_check:
+        try:
+            board = open_hardware_board(a.serial)
+        except Exception as exc:
+            print(
+                "CALIBRATION_FAIL "
+                + json.dumps(
+                    {
+                        "ok": False,
+                        "motorsTouched": False,
+                        "error": "hardware_controller_unavailable",
+                        "detail": str(exc),
+                    }
+                )
+            )
+            sys.exit(3)
+        neutral_pwm = {}
+        for jname, cfg in (jm.get("joints") or {}).items():
+            if isinstance(cfg, dict) and "servo" in cfg:
+                neutral_pwm[jname] = read_pos(board, int(cfg["servo"]))
+        report = compute_servo_scale_calibration(neutral_pwm, {}, {}, jm)
+        print("CALIBRATION_REPORT " + json.dumps(report, ensure_ascii=False))
+        return
     if not a.dry_synthetic and not read_only_mode and a.confirm != "YES":
         print("REFUSED: pass --confirm YES after stopping originman.service and preparing a spotter.")
         sys.exit(2)

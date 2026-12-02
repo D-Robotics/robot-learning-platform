@@ -46,6 +46,7 @@ function buildRouter(
       run: unknown,
       owner?: string,
     ) => Promise<{ bytes: Buffer; sha256: string } | null>;
+    buildOriginmanCpuBundle?: unknown;
   } = {},
 ) {
   const router = {} as Router;
@@ -75,6 +76,9 @@ function buildRouter(
     resolveDeviceAgentUrl: deps.resolveDeviceAgentUrl,
     ...(deps.getRun ? { getRun: deps.getRun as never } : {}),
     ...(deps.fetchRunArtifact ? { fetchRunArtifact: deps.fetchRunArtifact as never } : {}),
+    ...(deps.buildOriginmanCpuBundle
+      ? { buildOriginmanCpuBundle: deps.buildOriginmanCpuBundle as never }
+      : {}),
   });
   return router;
 }
@@ -925,5 +929,132 @@ describe('OriginMan dance CPU rehearsal', () => {
     expect(unknownScene.body).toMatchObject({
       error: 'ORIGINMAN_DANCE_REHEARSAL_RUN_INCOMPATIBLE',
     });
+  });
+});
+
+describe('OriginMan X5 CPU bundle stage & read-only preflight', () => {
+  const path = '/api/sim2real/board-station/originman-cpu-bundle/stage-preflight';
+  const bundleBytes = Buffer.from('PK-originman-bundle-fixture');
+  const bundleSha256 = createHash('sha256').update(bundleBytes).digest('hex');
+  const policySha256 = 'e'.repeat(64);
+  const trajectorySha256 = 'f'.repeat(64);
+  const run = {
+    id: 'ref-stage-run',
+    status: 'completed',
+    taskId: 'originman-reference-track',
+    contractId: 'custom-policy-originman-reference-v2',
+    training: { engine: 'originman-reference-ppo' },
+    artifact: { format: 'onnx', sha256: policySha256, deployable: false },
+  };
+  const linked = () => 'http://127.0.0.1:19101';
+  const buildBundle = vi.fn(async () => ({
+    ok: true as const,
+    filename: `originman-x5-cpu-${run.id}.zip`,
+    bytes: bundleBytes,
+    sha256: bundleSha256,
+    policySha256,
+    trajectorySha256,
+    frames: 918,
+  }));
+
+  it('forwards verified bundle bytes over the selected X5 tunnel and verifies zero-actuation receipt', async () => {
+    const board = mockAgent(200, {
+      ok: true,
+      staged: true,
+      stagedDir: '/root/rdk-board-agent/originman-bundles/originman-cpu-ref-stage-run',
+      runId: run.id,
+      bundleSha256,
+      policySha256,
+      bytes: bundleBytes.length,
+      fileCount: 8,
+      preflightPassed: true,
+      preflightExitCode: 0,
+      preflight: { ok: true, motorsTouched: false, batteryMv: 13120, blockers: [] },
+      motorsTouched: false,
+      motionAuthorized: false,
+      authorizesDeployment: false,
+      nextSafeCommand: 'cd /root/... && python3 act_onnx.py --bundle . --safe --confirm YES',
+    });
+    const router = buildRouter({
+      getRun: async () => run,
+      buildOriginmanCpuBundle: buildBundle as never,
+      resolveDeviceAgentUrl: linked,
+    });
+    const res = await call(routeHandler(router, 'post', path), {
+      method: 'POST',
+      query: { deviceId: 'x5-real-001' },
+      body: { runId: run.id },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toMatchObject({
+      ok: true,
+      staged: true,
+      preflightPassed: true,
+      runId: run.id,
+      deviceId: 'x5-real-001',
+      bundleSha256,
+      policySha256,
+      motorsTouched: false,
+      motionAuthorized: false,
+      authorizesDeployment: false,
+    });
+    expect(board).toHaveBeenCalledExactlyOnceWith(
+      'http://127.0.0.1:19101/v1/station/originman-cpu-bundle/stage-preflight',
+      expect.objectContaining({ method: 'POST' }),
+    );
+  });
+
+  it('requires an active tunnel, reports 409 when board agent is old (404), and rejects mismatched receipts', async () => {
+    const noTunnel = await call(
+      routeHandler(
+        buildRouter({ getRun: async () => run, buildOriginmanCpuBundle: buildBundle as never }),
+        'post',
+        path,
+      ),
+      { method: 'POST', query: { deviceId: 'x5-real-001' }, body: { runId: run.id } },
+    );
+    expect(noTunnel.statusCode).toBe(503);
+    expect(noTunnel.body).toMatchObject({ error: 'ORIGINMAN_BUNDLE_TUNNEL_REQUIRED' });
+
+    mockAgent(404, { ok: false, error: 'BOARD_AGENT_NOT_FOUND' });
+    const oldAgent = await call(
+      routeHandler(
+        buildRouter({
+          getRun: async () => run,
+          buildOriginmanCpuBundle: buildBundle as never,
+          resolveDeviceAgentUrl: linked,
+        }),
+        'post',
+        path,
+      ),
+      { method: 'POST', query: { deviceId: 'x5-real-001' }, body: { runId: run.id } },
+    );
+    expect(oldAgent.statusCode).toBe(409);
+    expect(oldAgent.body).toMatchObject({ error: 'ORIGINMAN_BUNDLE_AGENT_UPGRADE_REQUIRED' });
+
+    mockAgent(200, {
+      ok: true,
+      staged: true,
+      runId: run.id,
+      bundleSha256: '0'.repeat(64),
+      policySha256,
+      motorsTouched: false,
+      motionAuthorized: false,
+      authorizesDeployment: false,
+    });
+    const tampered = await call(
+      routeHandler(
+        buildRouter({
+          getRun: async () => run,
+          buildOriginmanCpuBundle: buildBundle as never,
+          resolveDeviceAgentUrl: linked,
+        }),
+        'post',
+        path,
+      ),
+      { method: 'POST', query: { deviceId: 'x5-real-001' }, body: { runId: run.id } },
+    );
+    expect(tampered.statusCode).toBe(502);
+    expect(tampered.body).toMatchObject({ error: 'ORIGINMAN_BUNDLE_RECEIPT_MISMATCH' });
   });
 });

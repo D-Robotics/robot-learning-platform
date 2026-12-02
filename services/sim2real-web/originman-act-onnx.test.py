@@ -406,6 +406,58 @@ class OriginmanActOnnxTests(unittest.TestCase):
             self.assertEqual(loaded["writes_sent"], 459)
             self.assertEqual(loaded["boardRunPayload"]["stopReason"], "dance_end")
 
+            # 6. Offline --export-payload CLI prints ready-to-submit JSON cleanly
+            exported = subprocess.run(
+                [
+                    sys.executable,
+                    str(HERE / "originman-act-onnx.py"),
+                    "--export-payload",
+                    sidecar_path,
+                    "--device-id",
+                    "originman-x5-lab",
+                    "--notes",
+                    "spotter verified",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(exported.returncode, 0, exported.stderr)
+            exported_obj = json.loads(exported.stdout)
+            self.assertEqual(exported_obj["runId"], "r1")
+            self.assertEqual(exported_obj["deviceId"], "originman-x5-lab")
+            self.assertEqual(exported_obj["notes"], "spotter verified")
+            self.assertEqual(exported_obj["stopReason"], "dance_end")
+
+    def test_passive_servo_scale_calibration_detects_zero_drift_and_sign_inversion(self):
+        jm = {
+            "rad_per_pwm_default": 0.00418879,
+            "joints": {
+                "l_knee": {"servo": 3, "pwm_zero": 500, "sign": 1},
+                "r_knee": {"servo": 8, "pwm_zero": 500, "sign": -1},
+            },
+        }
+        good = runner.compute_servo_scale_calibration(
+            neutral_pwm={"l_knee": 504, "r_knee": 496},
+            posed_pwm={"l_knee": 604, "r_knee": 396},
+            posed_rad={"l_knee": 0.42, "r_knee": 0.42},
+            joint_map=jm,
+        )
+        self.assertTrue(good["ok"], good)
+        self.assertFalse(good["motorsTouched"])
+        self.assertEqual(good["jointsMeasured"], 2)
+        self.assertAlmostEqual(good["recommendedRadPerPwm"], 0.0042, places=4)
+
+        bad = runner.compute_servo_scale_calibration(
+            neutral_pwm={"l_knee": 545, "r_knee": 500},
+            posed_pwm={"l_knee": 445, "r_knee": 400},
+            posed_rad={"l_knee": 0.42, "r_knee": 0.42},
+            joint_map=jm,
+        )
+        self.assertFalse(bad["ok"])
+        self.assertTrue(any("pwm_zero drift" in w for w in bad["warnings"]))
+        self.assertTrue(any("sign inverted" in w for w in bad["warnings"]))
+
 
 if __name__ == "__main__":
     unittest.main()

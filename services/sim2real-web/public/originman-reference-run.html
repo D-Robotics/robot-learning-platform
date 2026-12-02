@@ -6,7 +6,7 @@
     <title>OriginMan · 跟跳结果</title>
     <link rel="stylesheet" href="./tokens.css" />
     <link rel="stylesheet" href="./experiment.css?v=originman-results-1" />
-    <script type="module" src="./run-detail-page.mjs?v=x5-cpu-bundle-2"></script>
+    <script type="module" src="./run-detail-page.mjs?v=x5-cpu-bundle-3"></script>
   </head>
   <body>
     <a class="skip-link" href="#run-main">跳到运行内容</a>
@@ -121,10 +121,15 @@
               <select id="run-x5-device"><option value="">尚未加载设备</option></select>
               <button type="button" id="run-x5-refresh">刷新 X5 设备</button>
               <button type="button" id="run-x5-rehearse" disabled>运行 50Hz CPU 零致动验收</button>
+              <button type="button" id="run-x5-stage-preflight" disabled>一键推包到 X5 并只读自检</button>
             </p>
             <p id="run-x5-status" role="status" aria-live="polite">点击「刷新 X5 设备」查看当前账号已接通的 RDK X5。</p>
             <details class="experiment-details" id="run-x5-board-run-details">
               <summary>板端四步命令与真机回执登记</summary>
+              <p>
+                <button type="button" id="run-x5-copy-commands">复制四步命令</button>
+                <span id="run-x5-copy-status" role="status" aria-live="polite"></span>
+              </p>
               <pre id="run-x5-commands" class="empty-state" tabindex="0" aria-label="RDK X5 板端执行命令">加载完成后显示本轮 X5 板端四步命令。</pre>
               <p>
                 <label for="run-x5-board-run-device">真机设备标识</label>
@@ -136,8 +141,10 @@
               </p>
               <p>
                 <button type="button" id="run-x5-board-run-submit">登记真机执行回执</button>
+                <button type="button" id="run-x5-board-runs-refresh">刷新本轮真机台账</button>
               </p>
               <p id="run-x5-board-run-status" role="status" aria-live="polite"></p>
+              <ul id="run-x5-board-runs-list" hidden aria-label="本轮已登记的真机执行台账"></ul>
             </details>
           </section>
           <details class="experiment-details" id="run-logs" hidden>

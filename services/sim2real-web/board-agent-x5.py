@@ -56,6 +56,7 @@ statvfs, `ros2 topic list` (bounded), hobot_usb_cam device probe.
 import base64
 import hashlib
 import hmac
+import io
 import ipaddress
 import json
 import math
@@ -66,8 +67,10 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 # The board bundle is deployed as a flat directory (the filename contains a
@@ -133,6 +136,209 @@ MAX_EMPTY_BODY_BYTES = 4 * 1024
 # Policy upload ceiling: one bounded ONNX at a time, base64-inflated. Matches
 # the runtime's 50 MB model limit with headroom for JSON encoding.
 MAX_POLICY_BODY_BYTES = 68 * 1024 * 1024
+MAX_ORIGINMAN_BUNDLE_BODY_BYTES = 12 * 1024 * 1024
+MAX_ORIGINMAN_BUNDLE_ZIP_BYTES = 8 * 1024 * 1024
+MAX_ORIGINMAN_BUNDLE_UNZIPPED_BYTES = 24 * 1024 * 1024
+MAX_ORIGINMAN_BUNDLE_FILES = 64
+ORIGINMAN_BUNDLE_DIR = (
+    os.environ.get(
+        "RDK_SIM2REAL_BOARD_AGENT_ORIGINMAN_BUNDLE_DIR",
+        "/root/rdk-board-agent/originman-bundles",
+    ).strip()
+    or "/root/rdk-board-agent/originman-bundles"
+)
+_SAFE_RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$")
+_SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
+
+
+def _parse_preflight_output(stdout_text):
+    for line in reversed((stdout_text or "").splitlines()):
+        stripped = line.strip()
+        for prefix, passed in (("PREFLIGHT_PASS ", True), ("PREFLIGHT_FAIL ", False)):
+            if stripped.startswith(prefix):
+                try:
+                    parsed = json.loads(stripped[len(prefix):])
+                    if isinstance(parsed, dict):
+                        return passed, parsed
+                except ValueError:
+                    pass
+    return False, None
+
+
+def stage_and_preflight_originman_cpu_bundle(
+    payload,
+    bundle_root=None,
+    python_bin=None,
+    timeout_sec=25,
+):
+    """Verify, atomically extract, and run strictly read-only `--preflight` on an OriginMan X5 CPU bundle.
+
+    Never passes `--confirm YES` and never triggers motor actuation.
+    """
+    if not isinstance(payload, dict):
+        return {"ok": False, "error": "ORIGINMAN_BUNDLE_INVALID_PAYLOAD"}
+    run_id = str(payload.get("runId") or "").strip()
+    bundle_sha = str(payload.get("bundleSha256") or "").strip().lower()
+    policy_sha = str(payload.get("policySha256") or "").strip().lower()
+    raw_b64 = payload.get("bytesBase64")
+    if (
+        not _SAFE_RUN_ID_RE.match(run_id)
+        or not _SHA256_RE.match(bundle_sha)
+        or not _SHA256_RE.match(policy_sha)
+        or not isinstance(raw_b64, str)
+        or not raw_b64.strip()
+    ):
+        return {"ok": False, "error": "ORIGINMAN_BUNDLE_INVALID_ARGUMENTS"}
+    try:
+        zip_bytes = base64.b64decode(raw_b64, validate=True)
+    except Exception:
+        return {"ok": False, "error": "ORIGINMAN_BUNDLE_INVALID_BASE64"}
+    if not zip_bytes or len(zip_bytes) > MAX_ORIGINMAN_BUNDLE_ZIP_BYTES:
+        return {"ok": False, "error": "ORIGINMAN_BUNDLE_TOO_LARGE"}
+    actual_bundle_sha = hashlib.sha256(zip_bytes).hexdigest()
+    if not hmac.compare_digest(actual_bundle_sha, bundle_sha):
+        return {"ok": False, "error": "ORIGINMAN_BUNDLE_SHA256_MISMATCH"}
+
+    extracted_files = []
+    total_uncompressed = 0
+    try:
+        with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+            infos = zf.infolist()
+            if not infos or len(infos) > MAX_ORIGINMAN_BUNDLE_FILES:
+                return {"ok": False, "error": "ORIGINMAN_BUNDLE_INVALID_ARCHIVE"}
+            seen_names = set()
+            for info in infos:
+                if info.is_dir():
+                    continue
+                # Reject symlinks, absolute paths, drive letters, and traversal segments.
+                unix_mode = info.external_attr >> 16
+                if stat.S_ISLNK(unix_mode):
+                    return {"ok": False, "error": "ORIGINMAN_BUNDLE_UNSAFE_ARCHIVE"}
+                member = info.filename.replace("\\", "/")
+                if member.startswith("/") or ":" in member:
+                    return {"ok": False, "error": "ORIGINMAN_BUNDLE_UNSAFE_ARCHIVE"}
+                parts = member.split("/")
+                if any(p in ("", ".", "..") for p in parts):
+                    return {"ok": False, "error": "ORIGINMAN_BUNDLE_UNSAFE_ARCHIVE"}
+                if member in seen_names:
+                    return {"ok": False, "error": "ORIGINMAN_BUNDLE_UNSAFE_ARCHIVE"}
+                seen_names.add(member)
+                data = zf.read(info)
+                total_uncompressed += len(data)
+                if total_uncompressed > MAX_ORIGINMAN_BUNDLE_UNZIPPED_BYTES:
+                    return {"ok": False, "error": "ORIGINMAN_BUNDLE_TOO_LARGE"}
+                extracted_files.append((member, data, unix_mode))
+    except zipfile.BadZipFile:
+        return {"ok": False, "error": "ORIGINMAN_BUNDLE_INVALID_ARCHIVE"}
+
+    by_name = {name: data for name, data, _ in extracted_files}
+    if "manifest.json" not in by_name or "act_onnx.py" not in by_name:
+        return {"ok": False, "error": "ORIGINMAN_BUNDLE_INCOMPLETE"}
+    try:
+        manifest = json.loads(by_name["manifest.json"].decode("utf-8"))
+    except Exception:
+        return {"ok": False, "error": "ORIGINMAN_BUNDLE_INVALID_MANIFEST"}
+    if (
+        not isinstance(manifest, dict)
+        or manifest.get("runId") != run_id
+        or str(manifest.get("policySha256") or "").lower() != policy_sha
+    ):
+        return {"ok": False, "error": "ORIGINMAN_BUNDLE_MANIFEST_MISMATCH"}
+
+    base_dir = os.path.abspath(bundle_root or ORIGINMAN_BUNDLE_DIR)
+    os.makedirs(base_dir, mode=0o700, exist_ok=True)
+    safe_dir_name = "originman-cpu-" + re.sub(r"[^A-Za-z0-9_.-]+", "-", run_id)[:48]
+    target_dir = os.path.join(base_dir, safe_dir_name)
+    staging_dir = tempfile.mkdtemp(prefix=".stage-originman-", dir=base_dir)
+    try:
+        for member, data, unix_mode in extracted_files:
+            dest = os.path.join(staging_dir, *member.split("/"))
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            with open(dest, "wb") as handle:
+                handle.write(data)
+            if member == "act_onnx.py" or (unix_mode & 0o111):
+                os.chmod(dest, 0o755)
+            else:
+                os.chmod(dest, 0o644)
+        backup_dir = None
+        if os.path.exists(target_dir):
+            backup_dir = tempfile.mkdtemp(prefix=".prev-originman-", dir=base_dir)
+            os.rmdir(backup_dir)
+            os.rename(target_dir, backup_dir)
+        try:
+            os.rename(staging_dir, target_dir)
+        except Exception:
+            if backup_dir and os.path.exists(backup_dir):
+                os.rename(backup_dir, target_dir)
+            raise
+        if backup_dir and os.path.exists(backup_dir):
+            shutil.rmtree(backup_dir, ignore_errors=True)
+    except Exception as exc:
+        shutil.rmtree(staging_dir, ignore_errors=True)
+        return {"ok": False, "error": "ORIGINMAN_BUNDLE_STAGE_FAILED", "detail": str(exc)}
+
+    runner_path = os.path.join(target_dir, "act_onnx.py")
+    py = python_bin or sys.executable or "python3"
+    try:
+        proc = subprocess.run(
+            [py, runner_path, "--bundle", target_dir, "--preflight"],
+            capture_output=True,
+            text=True,
+            timeout=timeout_sec,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return {
+            "ok": False,
+            "error": "ORIGINMAN_BUNDLE_PREFLIGHT_TIMEOUT",
+            "staged": True,
+            "stagedDir": target_dir,
+            "motorsTouched": False,
+            "motionAuthorized": False,
+            "authorizesDeployment": False,
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "error": "ORIGINMAN_BUNDLE_PREFLIGHT_EXEC_FAILED",
+            "detail": str(exc),
+            "staged": True,
+            "stagedDir": target_dir,
+            "motorsTouched": False,
+            "motionAuthorized": False,
+            "authorizesDeployment": False,
+        }
+
+    preflight_passed, preflight_report = _parse_preflight_output(proc.stdout)
+    short_id = run_id[:8]
+    next_safe = (
+        f"cd {target_dir} && python3 act_onnx.py --bundle . --safe --confirm YES "
+        f"--csv /tmp/run-safe-{short_id}.csv"
+    )
+    return {
+        "ok": True,
+        "staged": True,
+        "stagedDir": target_dir,
+        "runId": run_id,
+        "bundleSha256": actual_bundle_sha,
+        "policySha256": policy_sha,
+        "bytes": len(zip_bytes),
+        "fileCount": len(extracted_files),
+        "preflightPassed": bool(preflight_passed and proc.returncode == 0),
+        "preflightExitCode": int(proc.returncode),
+        "preflight": preflight_report
+        or {
+            "ok": False,
+            "mode": "preflight",
+            "motorsTouched": False,
+            "blockers": ["preflight_unparseable_output"],
+            "stderr": (proc.stderr or "")[-600:],
+        },
+        "motorsTouched": False,
+        "motionAuthorized": False,
+        "authorizesDeployment": False,
+        "nextSafeCommand": next_safe,
+    }
 STATUS_INTERVAL_MS = 1000
 CAMERA_INTERVAL_MS = 200
 MAX_STREAM_CLIENTS = 4
@@ -2444,6 +2650,21 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(409, {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_BOARD_BUSY"})
                 return
             result = rehearse(payload)
+            self._json(200 if result.get("ok") else 409, {**result, "boardModel": model})
+            return
+        if path == "/v1/station/originman-cpu-bundle/stage-preflight":
+            payload = self._read_json_bounded(MAX_ORIGINMAN_BUNDLE_BODY_BYTES)
+            if payload is None:
+                self._json(400, {"ok": False, "error": "BOARD_AGENT_INVALID_JSON"})
+                return
+            model = read_file("/proc/device-tree/model").replace("\x00", "").strip()
+            if not re.search(r"\bRDK\s*X5\b", model, re.IGNORECASE):
+                self._json(409, {"ok": False, "error": "ORIGINMAN_BUNDLE_X5_REQUIRED"})
+                return
+            if _policy_runtime_alive() or drive_status().get("active"):
+                self._json(409, {"ok": False, "error": "ORIGINMAN_BUNDLE_BOARD_BUSY"})
+                return
+            result = stage_and_preflight_originman_cpu_bundle(payload)
             self._json(200 if result.get("ok") else 409, {**result, "boardModel": model})
             return
         if path == "/v1/station/originman-dance-cpu-rehearsal/session/start":

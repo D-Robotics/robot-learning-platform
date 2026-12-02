@@ -1684,7 +1684,7 @@ export async function connectAuthenticatedCore({
         sessionCookie,
       );
     },
-    async rehearseOriginmanDanceCpu({ runId, deviceId }, { signal } = {}) {
+    async rehearseOriginmanDanceCpu({ runId, deviceId, mode = 'rehearse' }, { signal } = {}) {
       const { accountId, cookie: sessionCookie } = await verifiedWorkspaceSession();
       const requestSignal = AbortSignal.any([
         AbortSignal.timeout(30_000),
@@ -1761,6 +1761,39 @@ export async function connectAuthenticatedCore({
           'x5-device-unavailable',
           '指定设备未登记为已接通的 RDK X5。请在设备管理核对原设备及隧道状态。',
         );
+
+      if (mode === 'stage-preflight') {
+        if (run.contractId !== 'custom-policy-originman-reference-v2') {
+          return blocked(
+            'run-not-compatible',
+            '一键推包自检（stage-preflight）仅支持 OriginMan 参考跟跳 v2（custom-policy-originman-reference-v2）完整部署包。',
+          );
+        }
+        const receipt = await read(
+          '/board-station/originman-cpu-bundle/stage-preflight?' +
+            new URLSearchParams({ deviceId }),
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ runId }),
+          },
+        );
+        if (
+          receipt.runId !== runId ||
+          receipt.deviceId !== deviceId ||
+          receipt.policySha256 !== run.artifact.sha256 ||
+          receipt.staged !== true ||
+          receipt.motorsTouched !== false ||
+          receipt.motionAuthorized !== false
+        ) {
+          throw new PluginRequestError(
+            'WORKSPACE_EVIDENCE_MISMATCH',
+            '板端推包自检回执与指定原 Run 或设备不一致。',
+            { httpStatus: 502 },
+          );
+        }
+        return { ...receipt, ...status, phase: 'stage-preflight' };
+      }
 
       const receipt = await read(
         '/board-station/originman-dance-cpu-rehearsal?' + new URLSearchParams({ deviceId }),

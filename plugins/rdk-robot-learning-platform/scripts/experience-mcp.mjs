@@ -967,7 +967,7 @@ const DANCE_REPLAY_READ_TOOL = {
 const DANCE_CPU_REHEARSAL_TOOL = {
   name: 'rdk_originman_dance_cpu_rehearse',
   description:
-    'OriginMan 舞蹈或参考跟跳 X5 CPU 零致动验收。先按完整 Run ID 读取原始训练记录、实际采样步数和 ONNX，再核对目标设备。没有 X5 或未传 deviceId 时只查询并给出缺项，不暂存、不推理。回执 stopWorkflow=true 时直接把 studentReply 告诉用户并结束本轮，无需再查询设备、日志或其他记录。明确选择已连接 X5 后才执行合成观测循环，不写舵机指令。',
+    'OriginMan 舞蹈或参考跟跳 X5 CPU 零致动验收与一键推包自检。先按完整 Run ID 读取原始训练记录、实际采样步数和 ONNX，再核对目标设备。没有 X5 或未传 deviceId 时只查询并给出缺项，不暂存、不推理。回执 stopWorkflow=true 时直接把 studentReply 告诉用户并结束本轮，无需再查询设备、日志或其他记录。明确选择已连接 X5 后：mode="rehearse"（默认）执行 100 周期 50 Hz 合成推理；mode="stage-preflight" 将完整 X5 CPU 部署包推到板端并执行只读 act_onnx.py --preflight（不写舵机指令，不传 --confirm YES）。',
   inputSchema: {
     type: 'object',
     properties: {
@@ -975,6 +975,12 @@ const DANCE_CPU_REHEARSAL_TOOL = {
       deviceId: {
         type: 'string',
         description: '可选。省略时只核对原 Run 与设备，不选用默认设备。',
+      },
+      mode: {
+        type: 'string',
+        enum: ['rehearse', 'stage-preflight'],
+        description:
+          '可选。rehearse（默认）做 100 周期 50 Hz 合成推理验收；stage-preflight 一键推送完整部署包到板端并执行只读 --preflight 自检。',
       },
     },
     required: ['runId'],
@@ -2645,13 +2651,20 @@ export function experienceProxy(
               (typeof input.deviceId !== 'string' ||
                 !input.deviceId.trim() ||
                 input.deviceId.length > 200)) ||
-            Object.keys(input).some((key) => key !== 'deviceId' && key !== 'runId')
+            (input.mode !== undefined && !['rehearse', 'stage-preflight'].includes(input.mode)) ||
+            Object.keys(input).some((key) => !['deviceId', 'runId', 'mode'].includes(key))
           )
-            throw Error('请提供 OriginMan 舞蹈的完整 Run ID。已经选定 X5 时可带设备 ID。');
+            throw Error(
+              '请提供 OriginMan 舞蹈的完整 Run ID。已经选定 X5 时可带设备 ID 与 mode（rehearse 或 stage-preflight）。',
+            );
           if (!upstream.rehearseOriginmanDanceCpu)
             throw Error('请先连接机器人学习平台，再执行 X5 CPU 验收。');
           payload = await upstream.rehearseOriginmanDanceCpu(
-            { runId: input.runId, ...(input.deviceId && { deviceId: input.deviceId.trim() }) },
+            {
+              runId: input.runId,
+              ...(input.deviceId && { deviceId: input.deviceId.trim() }),
+              ...(input.mode && { mode: input.mode }),
+            },
             { signal },
           );
           const steps = payload.run.trainingSteps;
@@ -2660,6 +2673,19 @@ export function experienceProxy(
             payload.studentReply = `${runSummary}${payload.nextAction} 本次停在前置检查。`;
             if (payload.stopWorkflow === true)
               payload.instructions = '直接用 studentReply 回复用户并结束本轮。';
+          } else if (payload.phase === 'stage-preflight') {
+            const blockers = Array.isArray(payload.preflight?.blockers)
+              ? payload.preflight.blockers
+              : [];
+            const batt = payload.preflight?.batteryMv
+              ? `，电池 ${(payload.preflight.batteryMv / 1000).toFixed(2)}V`
+              : '';
+            payload.studentReply =
+              runSummary +
+              `完整 X5 CPU 部署包已暂存至板端 \`${payload.stagedDir}\` 并完成只读 --preflight 自检（发送舵机指令 0 条${batt}）。` +
+              (payload.preflightPassed
+                ? `全部只读自检通过；请现场扶稳机器人并明确回复确认后，再在板端执行谨慎首跑：\`${payload.nextSafeCommand}\`。`
+                : `自检发现阻断项：${blockers.join(', ') || '详见 preflight 字段'}，请先按提示处理后重跑只读自检。`);
           } else {
             const cadence =
               payload.timing?.syntheticCyclePassed === true
@@ -2934,6 +2960,8 @@ export function experienceProxy(
               studioUniversalZipUrl: `${origin}/ducklab-mcp/plugins/rdk-robot-learning-platform-studio-universal-latest.zip`,
               studioDarwinArm64ZipUrl: `${origin}/ducklab-mcp/plugins/rdk-robot-learning-platform-studio-darwin-arm64-latest.zip`,
               marketplaceUrl: `${origin}/ducklab-mcp/marketplace.json`,
+              checkCommand: 'node ./scripts/upgrade-plugin.mjs --check',
+              command: 'node ./scripts/upgrade-plugin.mjs --apply',
             };
           } catch {
             upgradeUrls = undefined;
@@ -3957,7 +3985,12 @@ export function experienceProxy(
         currentVersion,
         latestVersion: String(latestVersion).trim(),
         updateAvailable,
-        ...(updateAvailable ? { downloadUrl: PLUGIN_UNIVERSAL_DOWNLOAD_URL } : {}),
+        ...(updateAvailable
+          ? {
+              downloadUrl: PLUGIN_UNIVERSAL_DOWNLOAD_URL,
+              upgradeCommand: 'node ./scripts/upgrade-plugin.mjs --apply',
+            }
+          : {}),
       };
     }
     if (
