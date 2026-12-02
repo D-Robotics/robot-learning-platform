@@ -435,6 +435,8 @@ class OriginmanActOnnxTests(unittest.TestCase):
             "joints": {
                 "l_knee": {"servo": 3, "pwm_zero": 500, "sign": 1},
                 "r_knee": {"servo": 8, "pwm_zero": 500, "sign": -1},
+                "l_hand": {"servo": 17, "pwm_zero": 500, "sign": None, "evidence": "unmeasured"},
+                "r_hand": {"servo": 18, "pwm_zero": None, "sign": None, "evidence": "unmeasured"},
             },
         }
         good = runner.compute_servo_scale_calibration(
@@ -500,6 +502,7 @@ class OriginmanActOnnxTests(unittest.TestCase):
             written = json.loads(out_path.read_text(encoding="utf-8"))
             self.assertEqual(written["rad_per_pwm_status"], "measured-passive")
             self.assertEqual(written["joints"]["l_knee"]["pwm_zero"], 504.0)
+            self.assertIsNone(written["joints"]["l_hand"]["sign"])
 
 
 if __name__ == "__main__":

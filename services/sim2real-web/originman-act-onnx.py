@@ -164,8 +164,10 @@ def compute_servo_scale_calibration(
     for joint_name, cfg in joints_cfg.items():
         if not isinstance(cfg, dict) or "servo" not in cfg:
             continue
-        expected_zero = float(cfg.get("pwm_zero", 500.0))
-        sign = float(cfg.get("sign", 1.0)) or 1.0
+        raw_zero = cfg.get("pwm_zero")
+        expected_zero = float(raw_zero) if raw_zero is not None else 500.0
+        raw_sign = cfg.get("sign")
+        sign = float(raw_sign) if raw_sign is not None else None
         entry = {
             "servo": cfg["servo"],
             "expectedPwmZero": expected_zero,
@@ -179,7 +181,9 @@ def compute_servo_scale_calibration(
             if abs(zero_drift) > 25.0:
                 warnings.append(f"{joint_name}: pwm_zero drift {zero_drift:+.1f}")
         if (
-            joint_name in neutral_pwm
+            sign is not None
+            and sign != 0.0
+            and joint_name in neutral_pwm
             and joint_name in posed_pwm
             and joint_name in posed_rad
             and neutral_pwm[joint_name] is not None
