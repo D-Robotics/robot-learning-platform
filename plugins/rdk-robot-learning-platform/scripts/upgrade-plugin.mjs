@@ -195,11 +195,68 @@ export async function checkPluginUpdate({
   };
 }
 
+export function detectRunningHostProcess(host = 'studio', { platform = process.platform } = {}) {
+  if (platform === 'win32') return null;
+  const pattern = host === 'qoder' ? 'Qoder' : host === 'studio' ? 'RDK Studio' : null;
+  if (!pattern) return null;
+  try {
+    const res = spawnSync('pgrep', ['-f', pattern], { encoding: 'utf8', timeout: 2_000 });
+    if (res.status === 0) return true;
+    if (res.status === 1) return false;
+  } catch {
+    /* best-effort process detection */
+  }
+  return null;
+}
+
+export function syncQoderInstalledRegistry(
+  installedRoot,
+  version,
+  { registryPath = path.join(os.homedir(), '.qoder', 'plugins', 'installed_plugins_v2.json') } = {},
+) {
+  if (!installedRoot || !version || !fs.existsSync(registryPath)) return null;
+  const stat = fs.lstatSync(registryPath);
+  if (stat.isSymbolicLink() || !stat.isFile() || stat.size > 2 * 1024 * 1024) return null;
+  const parsed = JSON.parse(fs.readFileSync(registryPath, 'utf8'));
+  const entries = parsed?.plugins?.[`${PLUGIN_NAME}@local`];
+  if (!Array.isArray(entries) || !entries.length) return null;
+  const entry = entries[0];
+  if (!entry || typeof entry.installPath !== 'string' || !fs.existsSync(entry.installPath)) {
+    return null;
+  }
+  if (fs.realpathSync(entry.installPath) !== fs.realpathSync(installedRoot)) return null;
+  const previousVersion = typeof entry.version === 'string' ? entry.version : null;
+  if (previousVersion === version) return null;
+  const updated = {
+    ...parsed,
+    plugins: {
+      ...parsed.plugins,
+      [`${PLUGIN_NAME}@local`]: [
+        { ...entry, version, installedAt: new Date().toISOString() },
+        ...entries.slice(1),
+      ],
+    },
+  };
+  const suffix = randomBytes(6).toString('hex');
+  const temp = registryPath + '.' + suffix + '.tmp';
+  try {
+    fs.writeFileSync(temp, JSON.stringify(updated, null, 2) + '\n', {
+      mode: stat.mode & 0o777,
+      flag: 'wx',
+    });
+    fs.renameSync(temp, registryPath);
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
+  return { from: previousVersion, to: version, registryPath };
+}
+
 export async function applyPluginUpgrade({
   pluginRoot,
   baseUrl = DEFAULT_PLATFORM_URL,
   host = 'studio',
   studioDataDir,
+  qoderRegistryPath,
   force = false,
   platform = process.platform,
   arch = process.arch,
@@ -326,7 +383,22 @@ export async function applyPluginUpgrade({
       fs.renameSync(backupSibling, resolvedRoot);
       throw setupError;
     }
+    let qoderRegistrySynced = null;
+    if (host === 'qoder') {
+      fs.rmSync(path.join(resolvedRoot, 'Qoder本机导入包.zip'), { force: true });
+      try {
+        qoderRegistrySynced = syncQoderInstalledRegistry(
+          resolvedRoot,
+          candidateManifest.version,
+          qoderRegistryPath ? { registryPath: qoderRegistryPath } : {},
+        );
+      } catch {
+        /* best-effort Qoder registry sync */
+      }
+    }
     fs.rmSync(backupSibling, { recursive: true, force: true });
+    const hostRunning = detectRunningHostProcess(host, { platform });
+    const restartRequired = hostRunning !== false;
     return {
       ok: true,
       upgraded: true,
@@ -336,8 +408,13 @@ export async function applyPluginUpgrade({
       upgradedTo: candidateManifest.version,
       archiveSha256: actualZipSha,
       verifiedFiles,
-      restartRequired: true,
-      nextAction: '升级完成并已同步台账；如宿主正在运行，请重启宿主或刷新插件连接以加载新版进程。',
+      hostRunning,
+      restartRequired,
+      ...(qoderRegistrySynced ? { qoderRegistrySynced } : {}),
+      nextAction:
+        hostRunning === false
+          ? '升级完成并已同步台账；当前宿主未在运行，下次打开即直接生效，无需额外重启。'
+          : '升级完成并已同步台账；检测到宿主可能正在运行，请重启宿主或刷新插件连接以加载新版进程。',
       ...(setupResult ? { setup: setupResult } : {}),
     };
   } finally {

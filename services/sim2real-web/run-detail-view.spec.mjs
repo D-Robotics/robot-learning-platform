@@ -1133,4 +1133,34 @@ test('reference Run exposes the X5 CPU deployment zip link and runs 50 Hz X5 CPU
     document.getElementById('run-x5-board-runs-list').textContent,
     /dep-board-1.*x5-classroom-1.*dance_end/,
   );
+
+  // Importing a .summary.json file auto-populates the textarea and previews parsed fields
+  const fileInput = document.getElementById('run-x5-board-run-file');
+  Object.defineProperty(fileInput, 'files', {
+    configurable: true,
+    value: [
+      {
+        name: 'run-safe.csv.summary.json',
+        size: 180,
+        text: async () =>
+          JSON.stringify({
+            boardRunPayload: {
+              runId: 'run_cpu_1',
+              deviceId: 'x5-classroom-1',
+              policySha256: 'c'.repeat(64),
+              status: 'completed',
+              stopReason: 'dance_end',
+              frames: 918,
+              seconds: 18.36,
+            },
+          }),
+      },
+    ],
+  });
+  fileInput.dispatchEvent(new document.defaultView.Event('change'));
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  assert.match(
+    document.getElementById('run-x5-board-run-status').textContent,
+    /已读取 run-safe\.csv\.summary\.json.*dance_end.*918 帧/,
+  );
 });

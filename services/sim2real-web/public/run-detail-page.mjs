@@ -1462,11 +1462,14 @@ export async function startRunDetail({
   const x5RehearseButton = document.getElementById('run-x5-rehearse');
   const x5StagePreflightButton = document.getElementById('run-x5-stage-preflight');
   const x5CopyCommandsButton = document.getElementById('run-x5-copy-commands');
+  const x5BoardRunDetails = document.getElementById('run-x5-board-run-details');
+  const x5BoardRunFile = document.getElementById('run-x5-board-run-file');
   const x5BoardRunDevice = document.getElementById('run-x5-board-run-device');
   const x5BoardRunJson = document.getElementById('run-x5-board-run-json');
   const x5BoardRunSubmit = document.getElementById('run-x5-board-run-submit');
   const x5BoardRunsRefresh = document.getElementById('run-x5-board-runs-refresh');
   const x5BoardRunsList = document.getElementById('run-x5-board-runs-list');
+  let boardRunsLoadedOnce = false;
   const copyX5Commands = async () => {
     const cmdText = document.getElementById('run-x5-commands')?.textContent?.trim() ?? '';
     if (!cmdText) return;
@@ -1762,13 +1765,52 @@ export async function startRunDetail({
       syncX5RehearseState();
     }
   };
+  const onBoardRunFileChange = async () => {
+    const file = x5BoardRunFile?.files?.[0];
+    if (!file || !x5BoardRunJson) return;
+    if (file.size > 256 * 1024) {
+      text(document, 'run-x5-board-run-status', '回执文件超过 256 KB 上限，请选择 .summary.json 或 ACT_STOP 文本。');
+      return;
+    }
+    try {
+      const content = await file.text();
+      x5BoardRunJson.value = content;
+      const preview = parseBoardRunSummary(content);
+      if (x5BoardRunDevice && !x5BoardRunDevice.value && preview.deviceId) {
+        x5BoardRunDevice.value = preview.deviceId;
+      }
+      text(
+        document,
+        'run-x5-board-run-status',
+        `已读取 ${file.name}（设备 ${preview.deviceId}，停止原因 ${preview.stopReason}，${preview.frames} 帧）；点击「登记真机执行回执」提交台账。`,
+      );
+    } catch (cause) {
+      text(
+        document,
+        'run-x5-board-run-status',
+        `已载入 ${file.name}，校验提示：${cause.message || '请补全设备标识后提交。'}`,
+      );
+    }
+  };
+  const onBoardRunDetailsToggle = () => {
+    if (x5BoardRunDetails?.open && !boardRunsLoadedOnce) {
+      boardRunsLoadedOnce = true;
+      void loadBoardRunLedger(true);
+    }
+  };
+  const onBoardRunsRefreshClick = () => {
+    boardRunsLoadedOnce = true;
+    void loadBoardRunLedger(false);
+  };
   x5DeviceSelect?.addEventListener('change', syncX5RehearseState);
   x5RefreshButton?.addEventListener('click', loadX5Devices);
   x5RehearseButton?.addEventListener('click', runX5CpuRehearsal);
   x5StagePreflightButton?.addEventListener('click', runX5StagePreflight);
   x5CopyCommandsButton?.addEventListener('click', copyX5Commands);
+  x5BoardRunFile?.addEventListener('change', onBoardRunFileChange);
+  x5BoardRunDetails?.addEventListener('toggle', onBoardRunDetailsToggle);
   x5BoardRunSubmit?.addEventListener('click', submitBoardRunReceipt);
-  x5BoardRunsRefresh?.addEventListener('click', () => void loadBoardRunLedger(false));
+  x5BoardRunsRefresh?.addEventListener('click', onBoardRunsRefreshClick);
   const schedule = () => {
     if (disposed || !active || timer !== null || document.visibilityState === 'hidden') return;
     timer = setTimeoutImpl(() => {
@@ -1890,7 +1932,10 @@ export async function startRunDetail({
       x5RehearseButton?.removeEventListener('click', runX5CpuRehearsal);
       x5StagePreflightButton?.removeEventListener('click', runX5StagePreflight);
       x5CopyCommandsButton?.removeEventListener('click', copyX5Commands);
+      x5BoardRunFile?.removeEventListener('change', onBoardRunFileChange);
+      x5BoardRunDetails?.removeEventListener('toggle', onBoardRunDetailsToggle);
       x5BoardRunSubmit?.removeEventListener('click', submitBoardRunReceipt);
+      x5BoardRunsRefresh?.removeEventListener('click', onBoardRunsRefreshClick);
       telemetryLoadButton?.removeEventListener('click', loadTelemetryCurves);
       if (replayTimer !== null) clearTimeoutImpl(replayTimer);
       for (const event of playbackEvents) video?.removeEventListener(event, onPlayback);

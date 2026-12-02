@@ -9,6 +9,7 @@ import {
   checkPluginUpdate,
   applyPluginUpgrade,
   selectArchiveUrl,
+  syncQoderInstalledRegistry,
 } from '../plugins/rdk-robot-learning-platform/scripts/upgrade-plugin.mjs';
 
 function makeValidPluginZip(version, extraFileText = 'hello-new') {
@@ -181,5 +182,26 @@ test('checkPluginUpdate and applyPluginUpgrade verify inventory, swap atomically
   assert.equal(
     fs.readFileSync(path.join(installed, 'scripts', 'marker.txt'), 'utf8'),
     'new-marker-0736',
+  );
+
+  // 4. Qoder registry sync updates matching installPath version atomically
+  const qoderReg = path.join(work, 'installed_plugins_v2.json');
+  fs.writeFileSync(
+    qoderReg,
+    JSON.stringify({
+      plugins: {
+        'rdk-robot-learning-platform@local': [
+          { scope: 'user', installPath: installed, version: '0.7.35' },
+        ],
+      },
+    }),
+  );
+  const synced = syncQoderInstalledRegistry(installed, '0.7.37', { registryPath: qoderReg });
+  assert.equal(synced.from, '0.7.35');
+  assert.equal(synced.to, '0.7.37');
+  assert.equal(
+    JSON.parse(fs.readFileSync(qoderReg, 'utf8')).plugins['rdk-robot-learning-platform@local'][0]
+      .version,
+    '0.7.37',
   );
 });

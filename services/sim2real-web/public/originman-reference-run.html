@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>OriginMan · 跟跳结果</title>
     <link rel="stylesheet" href="./tokens.css" />
-    <link rel="stylesheet" href="./experiment.css?v=originman-results-1" />
-    <script type="module" src="./run-detail-page.mjs?v=x5-cpu-bundle-3"></script>
+    <link rel="stylesheet" href="./experiment.css?v=originman-results-2" />
+    <script type="module" src="./run-detail-page.mjs?v=x5-cpu-bundle-4"></script>
   </head>
   <body>
     <a class="skip-link" href="#run-main">跳到运行内容</a>
@@ -116,7 +116,7 @@
               <span>无需 BPU 量化</span>
             </div>
             <p>OriginMan 采用 X5 CPU（ONNX Runtime CPUExecutionProvider，50 Hz）直接推理。可下载上方完整部署包（含本轮 <code>policy.onnx</code>、<code>ref.npz</code>、<code>manifest.json</code>、<code>joint_map.json</code> 与带安全守卫的 <code>act_onnx.py</code>）由讲师现场扶机确认启动，或连接实体 X5 在线跑 100 周期零致动时延验收。</p>
-            <p>
+            <p class="x5-action-row">
               <label for="run-x5-device">目标 X5 板卡</label>
               <select id="run-x5-device"><option value="">尚未加载设备</option></select>
               <button type="button" id="run-x5-refresh">刷新 X5 设备</button>
@@ -126,20 +126,24 @@
             <p id="run-x5-status" role="status" aria-live="polite">点击「刷新 X5 设备」查看当前账号已接通的 RDK X5。</p>
             <details class="experiment-details" id="run-x5-board-run-details">
               <summary>板端四步命令与真机回执登记</summary>
-              <p>
+              <p class="x5-action-row">
                 <button type="button" id="run-x5-copy-commands">复制四步命令</button>
                 <span id="run-x5-copy-status" role="status" aria-live="polite"></span>
               </p>
-              <pre id="run-x5-commands" class="empty-state" tabindex="0" aria-label="RDK X5 板端执行命令">加载完成后显示本轮 X5 板端四步命令。</pre>
+              <pre id="run-x5-commands" class="x5-command-block" tabindex="0" aria-label="RDK X5 板端执行命令">加载完成后显示本轮 X5 板端四步命令。</pre>
               <p>
                 <label for="run-x5-board-run-device">真机设备标识</label>
                 <input id="run-x5-board-run-device" type="text" placeholder="例如 originman-x5-01" />
               </p>
-              <p>
-                <label for="run-x5-board-run-json">粘贴板端 ACT_STOP 行或 .summary.json</label>
-                <textarea id="run-x5-board-run-json" rows="4" placeholder='粘贴 ACT_STOP {...} 或 <csv>.summary.json 全文'></textarea>
+              <p class="x5-action-row">
+                <label for="run-x5-board-run-file">导入 .summary.json 回执文件</label>
+                <input id="run-x5-board-run-file" type="file" accept=".json,.txt" />
               </p>
               <p>
+                <label for="run-x5-board-run-json">或直接粘贴板端 ACT_STOP 行 / .summary.json</label>
+                <textarea id="run-x5-board-run-json" rows="4" placeholder='粘贴 ACT_STOP {...} 或 <csv>.summary.json 全文'></textarea>
+              </p>
+              <p class="x5-action-row">
                 <button type="button" id="run-x5-board-run-submit">登记真机执行回执</button>
                 <button type="button" id="run-x5-board-runs-refresh">刷新本轮真机台账</button>
               </p>

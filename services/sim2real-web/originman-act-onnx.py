@@ -204,6 +204,26 @@ def compute_servo_scale_calibration(
     }
 
 
+def build_calibrated_joint_map(joint_map: dict, calibration: dict) -> dict:
+    """Apply verified passive calibration into a new joint_map dict; fail closed on sign inversion."""
+    warnings = calibration.get("warnings") or []
+    inverted = [w for w in warnings if "sign inverted" in str(w)]
+    if inverted:
+        raise ValueError("Refusing to write calibrated joint_map with inverted signs: " + "; ".join(inverted))
+    updated = json.loads(json.dumps(joint_map))
+    if calibration.get("jointsMeasured", 0) > 0 and calibration.get("recommendedRadPerPwm"):
+        updated["rad_per_pwm_default"] = float(calibration["recommendedRadPerPwm"])
+        updated["rad_per_pwm_status"] = "measured-passive"
+    cal_joints = calibration.get("joints") or {}
+    for jname, cfg in (updated.get("joints") or {}).items():
+        meas = cal_joints.get(jname)
+        if isinstance(cfg, dict) and isinstance(meas, dict) and meas.get("measuredPwmZero") is not None:
+            cfg["pwm_zero"] = round(float(meas["measuredPwmZero"]), 2)
+            cfg["evidence"] = "measured-passive"
+    updated["calibratedAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    return updated
+
+
 def write_summary_sidecar(csv_path: str, summary: dict) -> str:
     """Persist structured run summary next to the CSV log for ledger ingestion."""
     sidecar = Path(str(csv_path) + ".summary.json")
@@ -647,7 +667,49 @@ def main():
         action="store_true",
         help="Read-only passive servo pwm_zero snapshot against joint_map.json (no motor writes, no --confirm YES required)",
     )
+    ap.add_argument(
+        "--apply-calibration",
+        default="",
+        help="Offline helper: read passive calibration JSON ({neutral_pwm, posed_pwm, posed_rad}) and write a validated joint_map",
+    )
+    ap.add_argument(
+        "--write-joint-map",
+        default="",
+        help="Output path for --apply-calibration (default: <bundle>/joint_map.calibrated.json)",
+    )
     a = ap.parse_args()
+
+    if a.apply_calibration:
+        bundle_dir = Path(a.bundle).resolve()
+        jm = json.loads((bundle_dir / "joint_map.json").read_text(encoding="utf-8"))
+        meas = json.loads(Path(a.apply_calibration).read_text(encoding="utf-8"))
+        report = compute_servo_scale_calibration(
+            meas.get("neutral_pwm") or {},
+            meas.get("posed_pwm") or {},
+            meas.get("posed_rad") or {},
+            jm,
+        )
+        try:
+            calibrated = build_calibrated_joint_map(jm, report)
+        except ValueError as exc:
+            print("CALIBRATION_REFUSED " + json.dumps({"ok": False, "error": str(exc), "report": report}, ensure_ascii=False))
+            sys.exit(2)
+        out_path = Path(a.write_joint_map) if a.write_joint_map else (bundle_dir / "joint_map.calibrated.json")
+        out_path.write_text(json.dumps(calibrated, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print(
+            "CALIBRATION_WRITTEN "
+            + json.dumps(
+                {
+                    "ok": True,
+                    "outputPath": str(out_path),
+                    "radPerPwm": calibrated.get("rad_per_pwm_default"),
+                    "status": calibrated.get("rad_per_pwm_status"),
+                    "report": report,
+                },
+                ensure_ascii=False,
+            )
+        )
+        return
 
     if a.export_payload:
         raw_text = Path(a.export_payload).read_text(encoding="utf-8").strip()

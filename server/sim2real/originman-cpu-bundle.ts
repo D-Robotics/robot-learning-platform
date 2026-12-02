@@ -574,7 +574,8 @@ python3 act_onnx.py --alpha 1.0 --speed 1.0 --confirm YES --csv /tmp/run-full.cs
 sudo systemctl start originman.service
 \`\`\`
 
-> 安全守卫：电池 < 12.75 V 拒跑；起播非直立拒跑；回读陈旧自动按 \`--read-period\` 计算阈值防误杀；倾角超限自动停并回站姿。每次运行会在 \`<csv>.summary.json\` 写出结构化摘要（含 \`tilt_peak\`、\`writes_sent\`、\`hz\`、\`reason\`），可通过平台 \`rdk_deployment_record_board_run\` 或 \`POST /api/sim2real/deployments/board-runs\` 回写部署台账。\`joint_map.json\` 中 \`rad_per_pwm\` 仍为默认比例，请务必保持现场扶机保护。
+> 安全守卫：电池 < 12.75 V 拒跑；起播非直立拒跑；回读陈旧自动按 \`--read-period\` 计算阈值防误杀；倾角超限自动停并回站姿。每次运行会在 \`<csv>.summary.json\` 写出结构化摘要（含 \`boardRunPayload\`、\`tilt_peak\`、\`writes_sent\`、\`hz\`、\`reason\`），可通过平台 \`rdk_deployment_record_board_run\`（支持 \`summaryJson\` 原文直传）或结果页导入 \`.summary.json\` 回写部署台账。
+> 现场标定与导出助手：\`python3 act_onnx.py --bundle . --calibrate-scale-check\`（零致动零位巡检）、\`python3 act_onnx.py --bundle . --apply-calibration meas.json\`（生成校验后的 \`joint_map.calibrated.json\`）、\`python3 act_onnx.py --export-payload /tmp/run-safe.csv.summary.json --device-id <id>\`（导出标准台账 JSON）。\`joint_map.json\` 中 \`rad_per_pwm\` 仍为默认比例，请务必保持现场扶机保护。
 `;
   const readmeBytes = Buffer.from(readmeText, 'utf8');
 

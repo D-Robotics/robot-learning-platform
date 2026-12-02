@@ -15,7 +15,18 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px soli
 #connection-status { margin-left: auto; color: var(--muted-strong); }
 .experiment-layout { display: grid; grid-template-columns: minmax(180px, 240px) minmax(0, 1fr); gap: 32px; max-width: 1160px; margin: auto; padding: 32px 24px 64px; }
 .experiment-content > section { padding: 20px; border: 1px solid var(--line); border-radius: var(--ui-radius-lg); background: var(--panel); box-shadow: var(--shadow); }
-.experiment-content select, .experiment-content input[type="number"], .experiment-content input[type="search"] { padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel-soft); color: var(--text); font: inherit; }
+.experiment-content select,
+.experiment-content input[type="number"],
+.experiment-content input[type="search"],
+.experiment-content input[type="text"],
+.experiment-content textarea { padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel-soft); color: var(--text); font: inherit; }
+.experiment-content input[type="text"],
+.experiment-content textarea { display: block; width: 100%; box-sizing: border-box; margin-top: 6px; }
+.experiment-content textarea { font: var(--fs-meta)/1.5 var(--font-label); resize: vertical; }
+.x5-action-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.x5-command-block { margin: 12px 0 16px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-soft); color: var(--text); text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; font: var(--fs-meta)/1.65 var(--font-label); }
+#run-x5-board-runs-list { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 8px; }
+#run-x5-board-runs-list li { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-soft); font-size: var(--fs-meta); color: var(--text); }
 #reference-submit { border: 0; background: var(--accent-strong); color: var(--white); font-weight: 600; padding: 10px 20px; border-radius: 10px; }
 #reference-submit:hover:not(:disabled) { background: var(--accent); }
 .eyebrow, .section-heading span { color: var(--muted-strong); }

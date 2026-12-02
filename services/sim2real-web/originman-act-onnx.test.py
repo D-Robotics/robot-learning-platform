@@ -458,6 +458,49 @@ class OriginmanActOnnxTests(unittest.TestCase):
         self.assertTrue(any("pwm_zero drift" in w for w in bad["warnings"]))
         self.assertTrue(any("sign inverted" in w for w in bad["warnings"]))
 
+        # build_calibrated_joint_map applies valid passive calibration and refuses inverted signs
+        calibrated = runner.build_calibrated_joint_map(jm, good)
+        self.assertEqual(calibrated["rad_per_pwm_status"], "measured-passive")
+        self.assertEqual(calibrated["joints"]["l_knee"]["pwm_zero"], 504.0)
+        self.assertEqual(calibrated["joints"]["r_knee"]["pwm_zero"], 496.0)
+        with self.assertRaises(ValueError):
+            runner.build_calibrated_joint_map(jm, bad)
+
+        # CLI --apply-calibration writes joint_map.calibrated.json cleanly
+        with tempfile.TemporaryDirectory(prefix="act-onnx-cal-") as tmp:
+            bdir = Path(tmp)
+            (bdir / "joint_map.json").write_text(json.dumps(jm), encoding="utf-8")
+            meas_path = bdir / "meas.json"
+            meas_path.write_text(
+                json.dumps({
+                    "neutral_pwm": {"l_knee": 504, "r_knee": 496},
+                    "posed_pwm": {"l_knee": 604, "r_knee": 396},
+                    "posed_rad": {"l_knee": 0.42, "r_knee": 0.42},
+                }),
+                encoding="utf-8",
+            )
+            out_path = bdir / "joint_map.calibrated.json"
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(HERE / "originman-act-onnx.py"),
+                    "--bundle",
+                    str(bdir),
+                    "--apply-calibration",
+                    str(meas_path),
+                    "--write-joint-map",
+                    str(out_path),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("CALIBRATION_WRITTEN", proc.stdout)
+            written = json.loads(out_path.read_text(encoding="utf-8"))
+            self.assertEqual(written["rad_per_pwm_status"], "measured-passive")
+            self.assertEqual(written["joints"]["l_knee"]["pwm_zero"], 504.0)
+
 
 if __name__ == "__main__":
     unittest.main()
