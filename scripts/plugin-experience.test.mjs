@@ -2519,6 +2519,130 @@ test('rdk_deployment_record_board_run forwards physical board run evidence witho
   assert.match(res.studentReply, /trajectory_complete/);
   assert.equal(recordedInputs.length, 1);
   assert.equal(recordedInputs[0].writeHz, 25);
+
+  // Convenience summaryJson mode: parse raw ACT_STOP / .summary.json directly.
+  const viaSummary = (
+    await proxy('tools/call', {
+      name: 'rdk_deployment_record_board_run',
+      arguments: {
+        deviceId: 'x5-usb-02',
+        summaryJson:
+          'ACT_STOP ' +
+          JSON.stringify({
+            runId: 'run-ref-2',
+            policySha256: digest,
+            status: 'completed',
+            reason: 'dance_end',
+            frames: 918,
+            seconds: 18.36,
+            tilt_peak: 7.4,
+            tilt_lp_peak: 6.1,
+            write_hz: 25,
+            writes_sent: 459,
+            read_period: 0.06,
+          }),
+      },
+    })
+  ).structuredContent;
+  assert.equal(viaSummary.ok, true);
+  assert.equal(recordedInputs.length, 2);
+  assert.equal(recordedInputs[1].runId, 'run-ref-2');
+  assert.equal(recordedInputs[1].deviceId, 'x5-usb-02');
+  assert.equal(recordedInputs[1].stopReason, 'dance_end');
+  assert.equal(recordedInputs[1].tiltPeakDeg, 7.4);
+  assert.equal(recordedInputs[1].writeHz, 25);
+});
+
+test('rdk_board_health, rdk_board_station_status, and rdk_board_policy_status normalize agent-offline semantics honestly', async () => {
+  const { experienceProxy } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
+  const proxy = experienceProxy({
+    request: async (method, params) => {
+      if (method === 'tools/list') {
+        return {
+          tools: [
+            {
+              name: 'rdk_board_health',
+              description: 'h',
+              inputSchema: { type: 'object', properties: {} },
+            },
+            {
+              name: 'rdk_board_station_status',
+              description: 's',
+              inputSchema: { type: 'object', properties: {} },
+            },
+            {
+              name: 'rdk_board_policy_status',
+              description: 'p',
+              inputSchema: { type: 'object', properties: {} },
+            },
+          ],
+        };
+      }
+      if (method === 'tools/call' && params.name === 'rdk_board_health') {
+        return {
+          structuredContent: {
+            online: true,
+            device: { id: 'bridge-ssh:root-192.168.127.10:22', profile: '' },
+            agent: { state: 'offline', capabilities: null, actuatorControl: null },
+          },
+        };
+      }
+      if (method === 'tools/call' && params.name === 'rdk_board_station_status') {
+        return {
+          structuredContent: {
+            online: true,
+            status: {
+              available: false,
+              state: 'offline',
+              reason: 'board-agent-unreachable',
+              timestamp: null,
+            },
+          },
+        };
+      }
+      if (method === 'tools/call' && params.name === 'rdk_board_policy_status') {
+        return {
+          structuredContent: {
+            platformEnabled: false,
+            policy: { available: false, state: 'offline', reason: 'board-agent-unreachable' },
+          },
+        };
+      }
+      return {};
+    },
+  });
+
+  const health = (await proxy('tools/call', { name: 'rdk_board_health', arguments: {} }))
+    .structuredContent;
+  assert.equal(health.online, false);
+  assert.equal(health.agentReachable, false);
+  assert.equal(health.connectionState, 'agent-offline');
+  assert.match(health.studentReply, /离线不可达/);
+
+  const station = (await proxy('tools/call', { name: 'rdk_board_station_status', arguments: {} }))
+    .structuredContent;
+  assert.equal(station.online, false);
+  assert.equal(station.agentReachable, false);
+  assert.equal(station.connectionState, 'agent-offline');
+
+  const policy = (await proxy('tools/call', { name: 'rdk_board_policy_status', arguments: {} }))
+    .structuredContent;
+  assert.equal(policy.online, false);
+  assert.equal(policy.agentReachable, false);
+  assert.equal(policy.connectionState, 'agent-offline');
+
+  // rdk_plugin_status exposes offline upgrade download URLs
+  const pluginStatus = (await proxy('tools/call', { name: 'rdk_plugin_status', arguments: {} }))
+    .structuredContent;
+  assert.match(
+    pluginStatus.diagnostics.upgrade.studioUniversalZipUrl,
+    /studio-universal-latest\.zip$/,
+  );
+  assert.match(
+    pluginStatus.diagnostics.upgrade.latestZipUrl,
+    /rdk-robot-learning-platform-latest\.zip$/,
+  );
 });
 
 test('0.7.25 purifies initialize.instructions against hidden toolsets and drops repeated simulation-only board prefixes', async () => {

@@ -1007,10 +1007,11 @@ const DEPLOYMENT_RECORD_BOARD_RUN_TOOL = {
   name: 'rdk_deployment_record_board_run',
   title: '登记真机板端执行结果到部署台账',
   description:
-    '将离线 CPU 包或真机板端实际执行结果（含 ACT_STOP / <csv>.summary.json 的 policySha256、stopReason、frames、seconds、tiltPeakDeg、alpha、speed、writeHz、writesSent）登记到平台部署台账（mode=board-run，attested=false）。服务端会强制核验 policySha256 与指定训练 Run 的 ONNX 摘要一致；此工具不触发板端动作。',
+    '将离线 CPU 包或真机板端实际执行结果登记到平台部署台账（mode=board-run，attested=false）。支持直接传结构化字段，或直接将板端终端 ACT_STOP 行 / <csv>.summary.json 原文传入 summaryJson 自动解析并映射。服务端会强制核验 policySha256 与指定训练 Run 的 ONNX 摘要一致；此工具不触发板端动作。',
   inputSchema: {
     type: 'object',
     properties: {
+      summaryJson: { type: 'string', minLength: 2, maxLength: 16384 },
       runId: { type: 'string', minLength: 1, maxLength: 120 },
       deviceId: { type: 'string', minLength: 1, maxLength: 120 },
       policySha256: { type: 'string', pattern: '^[a-fA-F0-9]{64}$' },
@@ -1042,11 +1043,118 @@ const DEPLOYMENT_RECORD_BOARD_RUN_TOOL = {
       obsAgeStopMs: { type: 'number', minimum: 0 },
       batteryMv: { type: 'number', minimum: 0 },
     },
-    required: ['runId', 'deviceId', 'policySha256', 'status', 'stopReason'],
+    required: ['deviceId'],
     additionalProperties: false,
   },
   annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
 };
+
+function parseBoardRunSummaryInput(input = {}) {
+  let extracted = {};
+  if (typeof input.summaryJson === 'string' && input.summaryJson.trim()) {
+    const trimmed = input.summaryJson.trim();
+    const jsonSlice = trimmed.startsWith('ACT_STOP')
+      ? trimmed.slice(trimmed.indexOf('{'))
+      : trimmed;
+    let parsed;
+    try {
+      parsed = JSON.parse(jsonSlice);
+    } catch {
+      throw Error(
+        'summaryJson 解析失败，请完整粘贴板端 ACT_STOP {...} 行或 <csv>.summary.json 全文。',
+      );
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw Error('summaryJson 必须是 JSON 对象。');
+    }
+    const base =
+      parsed.boardRunPayload &&
+      typeof parsed.boardRunPayload === 'object' &&
+      !Array.isArray(parsed.boardRunPayload)
+        ? { ...parsed, ...parsed.boardRunPayload }
+        : parsed;
+    const stopReason = String(base.stopReason ?? base.reason ?? '').trim();
+    const rawStatus = String(base.status ?? '')
+      .trim()
+      .toLowerCase();
+    const status =
+      rawStatus === 'completed' || rawStatus === 'failed'
+        ? rawStatus
+        : stopReason
+          ? ['completed', 'dance_end', 'time_limit'].includes(stopReason)
+            ? 'completed'
+            : 'failed'
+          : undefined;
+    const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+    extracted = {
+      ...(typeof base.runId === 'string' && base.runId.trim() ? { runId: base.runId.trim() } : {}),
+      ...(typeof base.deviceId === 'string' && base.deviceId.trim()
+        ? { deviceId: base.deviceId.trim() }
+        : {}),
+      ...(typeof base.policySha256 === 'string' && base.policySha256.trim()
+        ? { policySha256: base.policySha256.trim().toLowerCase() }
+        : {}),
+      ...(status ? { status } : {}),
+      ...(stopReason ? { stopReason } : {}),
+      ...(typeof base.targetPlatform === 'string' && base.targetPlatform.trim()
+        ? { targetPlatform: base.targetPlatform.trim() }
+        : { targetPlatform: 'rdk-x5' }),
+      ...(typeof base.source === 'string' && base.source.trim()
+        ? { source: base.source.trim() }
+        : { source: 'cpu-bundle-cli' }),
+      ...(typeof base.runner === 'string' && base.runner.trim()
+        ? { runner: base.runner.trim() }
+        : { runner: 'act_onnx.py' }),
+      ...(num(base.frames) !== undefined ? { frames: num(base.frames) } : {}),
+      ...(num(base.seconds) !== undefined ? { seconds: num(base.seconds) } : {}),
+      ...(num(base.hz) !== undefined ? { hz: num(base.hz) } : {}),
+      ...(num(base.tiltPeakDeg ?? base.tilt_peak) !== undefined
+        ? { tiltPeakDeg: num(base.tiltPeakDeg ?? base.tilt_peak) }
+        : {}),
+      ...(num(base.tiltLpDeg ?? base.tilt_lp_peak ?? base.tilt_lp) !== undefined
+        ? { tiltLpDeg: num(base.tiltLpDeg ?? base.tilt_lp_peak ?? base.tilt_lp) }
+        : {}),
+      ...(num(base.alpha) !== undefined ? { alpha: num(base.alpha) } : {}),
+      ...(num(base.speed) !== undefined ? { speed: num(base.speed) } : {}),
+      ...(num(base.writeHz ?? base.write_hz) !== undefined
+        ? { writeHz: num(base.writeHz ?? base.write_hz) }
+        : {}),
+      ...(num(base.writesSent ?? base.writes_sent) !== undefined
+        ? { writesSent: num(base.writesSent ?? base.writes_sent) }
+        : {}),
+      ...(num(base.readPeriodSec ?? base.read_period) !== undefined
+        ? { readPeriodSec: num(base.readPeriodSec ?? base.read_period) }
+        : {}),
+      ...(num(base.obsAgeStopMs ?? base.obs_age_stop_ms) !== undefined
+        ? { obsAgeStopMs: num(base.obsAgeStopMs ?? base.obs_age_stop_ms) }
+        : {}),
+      ...(num(base.batteryMv ?? base.battery_mv) !== undefined
+        ? { batteryMv: num(base.batteryMv ?? base.battery_mv) }
+        : {}),
+      ...(typeof base.csvPath === 'string' && base.csvPath.trim()
+        ? { csvPath: base.csvPath.trim() }
+        : {}),
+    };
+  }
+  const { summaryJson: _ignored, ...explicit } = input;
+  const merged = { ...extracted, ...explicit };
+  if (
+    typeof merged.runId !== 'string' ||
+    !merged.runId.trim() ||
+    typeof merged.deviceId !== 'string' ||
+    !merged.deviceId.trim() ||
+    typeof merged.policySha256 !== 'string' ||
+    !/^[a-fA-F0-9]{64}$/.test(merged.policySha256.trim()) ||
+    !['completed', 'failed'].includes(String(merged.status ?? '')) ||
+    typeof merged.stopReason !== 'string' ||
+    !merged.stopReason.trim()
+  ) {
+    throw Error(
+      '请提供 deviceId 以及有效的 runId、64 位 policySha256、status(completed|failed) 与 stopReason（也可将 ACT_STOP / <csv>.summary.json 原文传入 summaryJson 自动解析）。',
+    );
+  }
+  return { ...merged, policySha256: merged.policySha256.trim().toLowerCase() };
+}
 
 const ORIGINMAN_REFERENCE_TOOL = {
   name: 'rdk_originman_reference_track',
@@ -2649,7 +2757,7 @@ export function experienceProxy(
             };
           }
         } else if (params.name === DEPLOYMENT_RECORD_BOARD_RUN_TOOL.name) {
-          const input = params.arguments ?? {};
+          const input = parseBoardRunSummaryInput(params.arguments ?? {});
           if (upstream.recordBoardDeploymentRun) {
             const recorded = await upstream.recordBoardDeploymentRun(input, { signal });
             const deployment = recorded?.deployment ?? {};
@@ -2812,6 +2920,24 @@ export function experienceProxy(
         } else if (params.name === 'rdk_plugin_status') {
           if (Object.keys(params.arguments ?? {}).length) throw Error('版本检查不需要参数。');
           const runtime = pluginRuntimeIdentity();
+          let upgradeUrls;
+          try {
+            const parsedBase = new URL(
+              baseUrl ??
+                env.RDK_SIM2REAL_MCP_BASE_URL ??
+                'https://rdkstudio.d-robotics.cc/robotics-learning',
+            );
+            const origin = parsedBase.origin;
+            const prefix = parsedBase.pathname.replace(/\/+$/, '');
+            upgradeUrls = {
+              latestZipUrl: `${origin}${prefix}/plugins/rdk-robot-learning-platform-latest.zip`,
+              studioUniversalZipUrl: `${origin}/ducklab-mcp/plugins/rdk-robot-learning-platform-studio-universal-latest.zip`,
+              studioDarwinArm64ZipUrl: `${origin}/ducklab-mcp/plugins/rdk-robot-learning-platform-studio-darwin-arm64-latest.zip`,
+              marketplaceUrl: `${origin}/ducklab-mcp/marketplace.json`,
+            };
+          } catch {
+            upgradeUrls = undefined;
+          }
           payload = {
             ok: runtime.loadedSourcesMatch,
             platformLoginRequired: false,
@@ -2824,6 +2950,7 @@ export function experienceProxy(
                 configureEnv: 'RDK_MCP_TOOLSETS',
                 hiddenToolsets: hiddenToolsetsDirectory(enabledToolsets),
               },
+              ...(upgradeUrls ? { upgrade: upgradeUrls } : {}),
               layers: {
                 mcp: 'responding',
                 runtime: runtime.loadedSourcesMatch ? 'verified' : 'blocked',
@@ -4095,15 +4222,24 @@ export function experienceProxy(
                     .join('、') +
                   (onlineReal.length > 6 ? ` 等共 ${onlineReal.length} 台` : '') +
                   '。本轮为只读查询，尚未执行训练，等待你确认算力后再开始。'
-                : `平台当前登记了 ${list.length} 条算力记录，暂无已确认在线的真实算力机（本轮尚未执行训练，待确认算力状态）。`) +
+                : `平台当前账号下共 ${list.length} 条个人/共享算力记录，暂无已确认在线的 GPU 算力机。如需 OriginMan 舞蹈或参考跟跳快检，可直接使用平台内置 CPU / 参考仿真 Worker，或通过 rdk_development_targets 登记你的 GPU 开发机（本轮为只读查询，尚未执行训练）。`) +
               `\n[打开执行资源页](${nav.links.resources})`;
           }
+          const computeChoices =
+            params.name === 'rdk_compute_resources_list' && !value.nextChoices
+              ? [
+                  '开始 OriginMan 舞蹈 Workshop（选用在线 GPU 或内置参考 Worker）',
+                  '登记/管理个人开发机 GPU（rdk_development_targets）',
+                  '查看近期训练记录与回放',
+                ]
+              : undefined;
           const enriched = applyHostSurface({
             ...value,
             links: { ...value.links, ...nav.links },
             studioNavigation: nav.studioNavigation,
             qoderNavigation: nav.qoderNavigation,
             ...(studentReply && { studentReply }),
+            ...(computeChoices ? { nextChoices: computeChoices } : {}),
             delivery:
               value.delivery ??
               'Studio 可用 studio_open_url 时按 studioNavigation 打开执行资源页；平台已有在线共享 GPU 时直接引导在平台选用，回复末尾如实注明“本轮为只读查询，尚未执行训练，等待你确认”，禁止把算力机当成普通板卡走 SSH 手动跑离线脚本。',
@@ -4112,6 +4248,70 @@ export function experienceProxy(
             ...response,
             structuredContent: enriched,
             content: [{ type: 'text', text: JSON.stringify(enriched) }],
+          };
+        }
+      } catch {
+        signal?.throwIfAborted();
+      }
+    }
+    if (
+      method === 'tools/call' &&
+      ['rdk_board_health', 'rdk_board_station_status', 'rdk_board_policy_status'].includes(
+        params.name,
+      ) &&
+      !response.isError
+    ) {
+      try {
+        const value = readToolResult(response);
+        if (value && typeof value === 'object' && !Array.isArray(value)) {
+          let agentReachable =
+            value.online !== false && value.available !== false && value.state !== 'offline';
+          if (params.name === 'rdk_board_health') {
+            const agentState = String(value.agent?.state ?? '')
+              .trim()
+              .toLowerCase();
+            if (value.agent?.available === false || agentState === 'offline') {
+              agentReachable = false;
+            }
+          } else if (params.name === 'rdk_board_station_status') {
+            const st = value.status && typeof value.status === 'object' ? value.status : {};
+            if (st.available === false || st.state === 'offline') {
+              agentReachable = false;
+            }
+          } else if (params.name === 'rdk_board_policy_status') {
+            const pol = value.policy && typeof value.policy === 'object' ? value.policy : {};
+            if (pol.available === false || pol.state === 'offline') {
+              agentReachable = false;
+            }
+          }
+          const deviceId =
+            typeof value.device?.id === 'string' && value.device.id.trim()
+              ? value.device.id.trim()
+              : '';
+          const connectionState = agentReachable ? 'online' : 'agent-offline';
+          const normalized = applyHostSurface({
+            ...value,
+            online: agentReachable,
+            agentReachable,
+            connectionState,
+            ...(value.studentReply
+              ? {}
+              : {
+                  studentReply: agentReachable
+                    ? `实体板卡${deviceId ? `（${deviceId}）` : ''}的板端 Agent 当前在线可达。`
+                    : `实体板卡${deviceId ? `（${deviceId}）` : ''}已在平台登记，但板端 Agent 当前离线不可达；仿真训练与离线导出 OriginMan X5 CPU 部署包（rdk_originman_cpu_bundle_export）仍可正常使用。`,
+                }),
+            ...(agentReachable || value.nextAction
+              ? {}
+              : {
+                  nextAction:
+                    '请确认实体板卡已通电联网并启动 rdk-board-agent（或在 RDK Studio 重连设备桥）；也可先导出离线 X5 CPU 部署包待上板执行。',
+                }),
+          });
+          return {
+            ...response,
+            structuredContent: normalized,
+            content: [{ type: 'text', text: JSON.stringify(normalized) }],
           };
         }
       } catch {

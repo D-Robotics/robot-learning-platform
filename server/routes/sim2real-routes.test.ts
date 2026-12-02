@@ -5550,6 +5550,7 @@ describe('Sim2Real HTTP routes', () => {
     expect(createdBody.deployment.mode).toBe('board-run');
     expect(createdBody.deployment.status).toBe('completed');
     expect(createdBody.deployment.boardRunEvidence).toMatchObject({
+      source: 'cpu-bundle-cli',
       attested: false,
       stopReason: 'trajectory_complete',
       writeHz: 25,

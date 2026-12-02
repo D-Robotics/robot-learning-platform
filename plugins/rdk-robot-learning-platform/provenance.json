@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "rdk-robot-learning-platform",
-  "version": "0.7.33",
+  "version": "0.7.34",
   "description": "通用机器人学习插件，支持按机型和任务进入仿真与录制、强化学习与模仿学习、Sim2Real 评测与回放、制品管理和受控部署。OriginMan Workshop 提供预置舞蹈、动作组自由编排和舞蹈仿真回放。",
   "composition": "retained-core-with-host-neutral-workflow-extension",
   "coreBundleSha256": "fe7e5f440cbc357b47de476bee5b8b15facc7940d7bbcc7a8975adbd4e1bfca5",
@@ -25,7 +25,7 @@
     "scripts/robot-onboarding.mjs": "c8ac06adf47bed664194b513332226249c5c6a33d7646f94dff7af994c2c6421",
     "scripts/qoder-install.mjs": "76a8bc2e2383f31d81e32ff6e8c5ca0316d9baa14e02778bed551d2768d8ef07",
     "scripts/experience.mjs": "cc66d31e44f4fb09286e840896288d7225afbe0c41b6a2b71c97d219cef08e8f",
-    "scripts/experience-mcp.mjs": "af18f68d8b1f6096e46b80694b422918fbc5e57a3c233c9fd7fdd4e9a3ea1c44",
+    "scripts/experience-mcp.mjs": "b763bc7bbf26fd3727342e738678502a19190566fb43c1d086cab6bce9c59ae0",
     "scripts/workflow-inspection.mjs": "fcc0ae25513cf3c71a2a6b29cc14e9d3aa246ae79aa206037c72e8cb2b6642a8",
     "scripts/workspace-evidence.mjs": "f38473ba6a44a84320410d2df217bf5b07243f320190e5199e743e0de3fec96a",
     "scripts/experiment-context.mjs": "59bd3dc740d3229c6c8a1567f3275bc8bfa1a9af8b40a616a7fc1027bd25ce87",
@@ -35,7 +35,7 @@
     "scripts/plugin-errors.mjs": "682e9ba474a81f38580fb6d2073a0289f2a49d76aa9f2f5ce44ec30b98451e69",
     "scripts/course-setup.mjs": "5b3606ed3d38c930213260a0103a3fd76db680af435fb96f735f3bee32014fb9",
     "scripts/submission-journal.mjs": "3a860e2075ced99dca2cf95a2bd7bcab17248b14ddf264b942cb8342fcbc044f",
-    "scripts/install-host.mjs": "8b2c73e4a4e5bf19e0b1e18d2bac194ce7d69195ede338131cc6d80340dddaaa",
+    "scripts/install-host.mjs": "34a4320229f7d65c7592037cd0263e9ba2b55e6fe0e6d7492d07da502c4fb4eb",
     "scripts/studio-login-patch.mjs": "5246de8eba671df99171037460efcfd44087896fcf163583be81a5813fb16899",
     "windows-binding.mjs": "2bd5a6f09a491d5d2c3caaffb64dd56a18c2ce7f699bd4c77360d0300d5d4eb5",
     "setup-windows.cmd": "7db7d34e39e3d60b4398d360cdef79918d654bcd9a3c9869cfa6766798d24445",
@@ -70,5 +70,6 @@
       "services/sim2real-web/public/experiment.html": "b5bcde81cacfa66d9b51d3d358bcee86b0b9b5dd51b444cc3c8bfe7f0cb86d55"
     }
   },
-  "studioHostPatchIncluded": false
+  "studioHostPatchIncluded": false,
+  "pluginVersion": "0.7.34"
 }

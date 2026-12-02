@@ -691,7 +691,14 @@ export interface Sim2RealDeploymentVerification {
 
 /** Structured evidence recorded after an operator/agent executes a policy on a physical RDK board. */
 export interface Sim2RealBoardRunEvidence {
-  source: 'offline-cpu-bundle' | 'board-agent' | 'manual';
+  source:
+    | 'cpu-bundle-cli'
+    | 'studio-ssh'
+    | 'board-agent-cli'
+    | 'manual-import'
+    | 'offline-cpu-bundle'
+    | 'board-agent'
+    | 'manual';
   runner?: string;
   deviceLabel?: string;
   policySha256: string;

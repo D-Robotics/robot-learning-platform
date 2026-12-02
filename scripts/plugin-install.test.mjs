@@ -371,3 +371,70 @@ test('Studio upgrades report an imported plugin that can shadow the configured M
     true,
   );
 });
+
+test('installStudioConnection syncs plugins-registry.json version across primary and secondary macOS Studio directories', async (t) => {
+  const { secondaryStudioDataDirectories } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/install-host.mjs');
+  assert.deepEqual(
+    secondaryStudioDataDirectories({
+      platform: 'darwin',
+      home: '/Users/fixture',
+      primary: '/Users/fixture/Library/Application Support/rdk-studio/data',
+    }),
+    ['/Users/fixture/.rdk-studio/data'],
+  );
+  assert.deepEqual(
+    secondaryStudioDataDirectories({
+      platform: 'darwin',
+      home: '/Users/fixture',
+      primary: '/Users/fixture/.rdk-studio/data',
+    }),
+    ['/Users/fixture/Library/Application Support/rdk-studio/data'],
+  );
+  assert.deepEqual(secondaryStudioDataDirectories({ platform: 'win32', home: 'C:\\Users\\f' }), []);
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rdk-studio-dual-sync-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const primary = path.join(root, 'primary');
+  const secondary = path.join(root, 'secondary');
+  const pluginRoot = path.join(root, 'plugin');
+  fs.mkdirSync(primary);
+  fs.mkdirSync(secondary);
+  fs.mkdirSync(pluginRoot);
+  const regContent = JSON.stringify({
+    plugins: {
+      'rdk-robot-learning-platform@user': {
+        enabled: true,
+        installPath: pluginRoot,
+        version: '0.7.33',
+      },
+    },
+  });
+  fs.writeFileSync(path.join(primary, 'plugins-registry.json'), regContent);
+  fs.writeFileSync(path.join(secondary, 'plugins-registry.json'), regContent);
+
+  const res = installStudioConnection(
+    { command: 'node', args: ['./scripts/experience-mcp.mjs'] },
+    {
+      directory: primary,
+      pluginRoot,
+      pluginVersion: '0.7.34',
+      secondaryDirectories: [secondary],
+    },
+  );
+  assert.equal(res.installed, true);
+  assert.deepEqual(res.registryVersionSynced, { from: '0.7.33', to: '0.7.34' });
+  assert.deepEqual(res.syncedSecondaryDirectories, [secondary]);
+  assert.equal(
+    JSON.parse(fs.readFileSync(path.join(primary, 'plugins-registry.json'), 'utf8')).plugins[
+      'rdk-robot-learning-platform@user'
+    ].version,
+    '0.7.34',
+  );
+  assert.equal(
+    JSON.parse(fs.readFileSync(path.join(secondary, 'plugins-registry.json'), 'utf8')).plugins[
+      'rdk-robot-learning-platform@user'
+    ].version,
+    '0.7.34',
+  );
+});

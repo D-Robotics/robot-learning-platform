@@ -928,6 +928,20 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
       run.contractId ?? '',
     );
   if (x5CpuPanel) x5CpuPanel.hidden = !canX5CpuRehearse;
+  const x5Commands = document.getElementById('run-x5-commands');
+  if (x5Commands && canCpuBundle) {
+    const shortId = runId.slice(0, 8);
+    x5Commands.textContent = [
+      `# 1) 板端解压并执行零致动自检（SHA256 + 50Hz ONNX + 硬件只读）`,
+      `unzip -o originman-x5-cpu-${runId}.zip -d originman-cpu-${shortId} && cd originman-cpu-${shortId}`,
+      `python3 act_onnx.py --bundle . --preflight`,
+      `# 2) 若提示 originman_service_active，先停服务再复检`,
+      `sudo systemctl stop originman.service && python3 act_onnx.py --bundle . --preflight`,
+      `# 3) 现场扶机确认后，先跑谨慎档 --safe（alpha=0.25, speed=0.5）`,
+      `python3 act_onnx.py --safe --confirm YES --csv /tmp/run-safe-${shortId}.csv`,
+      `# 4) 跑完后把终端 ACT_STOP 行或 /tmp/run-safe-${shortId}.csv.summary.json 粘贴到下方登记台账`,
+    ].join('\n');
+  }
   text(document, 'run-summary', run.summary ?? '平台未提供本次运行摘要。');
   const logs = document.getElementById('run-logs');
   if (logs) logs.hidden = !(tracking || recovery || isDance) || run.backend !== 'local' || run.mock === true || !run.externalRunId;
@@ -1446,8 +1460,119 @@ export async function startRunDetail({
   const x5DeviceSelect = document.getElementById('run-x5-device');
   const x5RefreshButton = document.getElementById('run-x5-refresh');
   const x5RehearseButton = document.getElementById('run-x5-rehearse');
+  const x5BoardRunDevice = document.getElementById('run-x5-board-run-device');
+  const x5BoardRunJson = document.getElementById('run-x5-board-run-json');
+  const x5BoardRunSubmit = document.getElementById('run-x5-board-run-submit');
+  const parseBoardRunSummary = (rawText) => {
+    const trimmed = String(rawText ?? '').trim();
+    if (!trimmed) throw Error('请先粘贴板端 ACT_STOP 行或 <csv>.summary.json 全文。');
+    const jsonText = trimmed.startsWith('ACT_STOP')
+      ? trimmed.slice(trimmed.indexOf('{'))
+      : trimmed;
+    let parsed;
+    try {
+      parsed = JSON.parse(jsonText);
+    } catch {
+      throw Error('回执 JSON 解析失败，请确认完整粘贴 ACT_STOP {...} 或 .summary.json。');
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw Error('回执内容必须是 JSON 对象。');
+    }
+    const base =
+      parsed.boardRunPayload && typeof parsed.boardRunPayload === 'object'
+        ? { ...parsed, ...parsed.boardRunPayload }
+        : parsed;
+    const stopReason = String(base.stopReason ?? base.reason ?? '').trim();
+    const rawStatus = String(base.status ?? '').trim().toLowerCase();
+    const status =
+      rawStatus === 'completed' || rawStatus === 'failed'
+        ? rawStatus
+        : ['completed', 'dance_end', 'time_limit'].includes(stopReason)
+          ? 'completed'
+          : 'failed';
+    const deviceId = String(
+      x5BoardRunDevice?.value || base.deviceId || x5DeviceSelect?.value || '',
+    ).trim();
+    const policySha256 = String(base.policySha256 ?? lastRun?.artifact?.sha256 ?? '')
+      .trim()
+      .toLowerCase();
+    const targetRunId = String(base.runId ?? runId ?? '').trim();
+    if (!deviceId) throw Error('请先填写或选择真机设备标识（例如 originman-x5-01）。');
+    if (!targetRunId || !/^[a-f0-9]{64}$/.test(policySha256) || !stopReason) {
+      throw Error('回执缺少 runId、64 位 policySha256 或 stopReason/reason。');
+    }
+    const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+    const out = {
+      runId: targetRunId,
+      deviceId,
+      policySha256,
+      status,
+      stopReason,
+      targetPlatform: String(base.targetPlatform ?? 'rdk-x5').trim() || 'rdk-x5',
+      source: String(base.source ?? 'cpu-bundle-cli').trim() || 'cpu-bundle-cli',
+      runner: String(base.runner ?? 'act_onnx.py').trim() || 'act_onnx.py',
+      frames: num(base.frames) ?? 0,
+      seconds: num(base.seconds) ?? 0,
+      ...(num(base.hz) !== undefined ? { hz: num(base.hz) } : {}),
+      ...(num(base.tiltPeakDeg ?? base.tilt_peak) !== undefined
+        ? { tiltPeakDeg: num(base.tiltPeakDeg ?? base.tilt_peak) }
+        : {}),
+      ...(num(base.tiltLpDeg ?? base.tilt_lp_peak ?? base.tilt_lp) !== undefined
+        ? { tiltLpDeg: num(base.tiltLpDeg ?? base.tilt_lp_peak ?? base.tilt_lp) }
+        : {}),
+      ...(num(base.alpha) !== undefined ? { alpha: num(base.alpha) } : {}),
+      ...(num(base.speed) !== undefined ? { speed: num(base.speed) } : {}),
+      ...(num(base.writeHz ?? base.write_hz) !== undefined
+        ? { writeHz: num(base.writeHz ?? base.write_hz) }
+        : {}),
+      ...(num(base.writesSent ?? base.writes_sent) !== undefined
+        ? { writesSent: num(base.writesSent ?? base.writes_sent) }
+        : {}),
+      ...(num(base.readPeriodSec ?? base.read_period) !== undefined
+        ? { readPeriodSec: num(base.readPeriodSec ?? base.read_period) }
+        : {}),
+      ...(num(base.obsAgeStopMs ?? base.obs_age_stop_ms) !== undefined
+        ? { obsAgeStopMs: num(base.obsAgeStopMs ?? base.obs_age_stop_ms) }
+        : {}),
+      ...(typeof base.csvPath === 'string' && base.csvPath.trim() ? { csvPath: base.csvPath.trim() } : {}),
+    };
+    return out;
+  };
+  const submitBoardRunReceipt = async () => {
+    if (!x5BoardRunSubmit) return;
+    x5BoardRunSubmit.disabled = true;
+    try {
+      const payload = parseBoardRunSummary(x5BoardRunJson?.value);
+      text(document, 'run-x5-board-run-status', `正在向部署台账登记真机回执（${payload.deviceId}）…`);
+      const url = new URL('./api/v1/duck/deployments/board-runs', location.href);
+      const response = await fetchImpl(url.href, {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const recorded = await response.json().catch(() => null);
+      if (!response.ok || recorded?.ok !== true) {
+        throw Error(recorded?.message || '登记真机执行回执失败。');
+      }
+      const depId = recorded.deployment?.id ?? '—';
+      text(
+        document,
+        'run-x5-board-run-status',
+        `已登记到平台部署台账（部署 ID：${depId}，状态：${recorded.deployment?.status ?? payload.status}，停止原因：${payload.stopReason}，attested=false）。`,
+      );
+    } catch (cause) {
+      text(document, 'run-x5-board-run-status', cause.message || '登记真机执行回执失败。');
+    } finally {
+      x5BoardRunSubmit.disabled = false;
+    }
+  };
   const syncX5RehearseState = () => {
     if (x5RehearseButton) x5RehearseButton.disabled = !x5DeviceSelect?.value;
+    if (x5BoardRunDevice && !x5BoardRunDevice.value && x5DeviceSelect?.value) {
+      x5BoardRunDevice.value = x5DeviceSelect.value;
+    }
   };
   const loadX5Devices = async () => {
     if (!x5DeviceSelect || !x5RefreshButton) return;
@@ -1529,6 +1654,7 @@ export async function startRunDetail({
   x5DeviceSelect?.addEventListener('change', syncX5RehearseState);
   x5RefreshButton?.addEventListener('click', loadX5Devices);
   x5RehearseButton?.addEventListener('click', runX5CpuRehearsal);
+  x5BoardRunSubmit?.addEventListener('click', submitBoardRunReceipt);
   const schedule = () => {
     if (disposed || !active || timer !== null || document.visibilityState === 'hidden') return;
     timer = setTimeoutImpl(() => {
@@ -1648,6 +1774,7 @@ export async function startRunDetail({
       x5DeviceSelect?.removeEventListener('change', syncX5RehearseState);
       x5RefreshButton?.removeEventListener('click', loadX5Devices);
       x5RehearseButton?.removeEventListener('click', runX5CpuRehearsal);
+      x5BoardRunSubmit?.removeEventListener('click', submitBoardRunReceipt);
       telemetryLoadButton?.removeEventListener('click', loadTelemetryCurves);
       if (replayTimer !== null) clearTimeoutImpl(replayTimer);
       for (const event of playbackEvents) video?.removeEventListener(event, onPlayback);

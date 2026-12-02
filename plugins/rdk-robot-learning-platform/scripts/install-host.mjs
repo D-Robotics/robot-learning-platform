@@ -101,9 +101,74 @@ export function mergeStudioConnection(
     wasDisabled: disabled?.includes(name) === true,
   };
 }
+export function secondaryStudioDataDirectories({
+  platform = process.platform,
+  home = os.homedir(),
+  env = process.env,
+  primary,
+} = {}) {
+  if (platform !== 'darwin') return [];
+  const paths = path.posix;
+  const appSupport = paths.join(home, 'Library', 'Application Support', 'rdk-studio', 'data');
+  const dotStudio = paths.join(home, '.rdk-studio', 'data');
+  const effectivePrimary = primary
+    ? paths.resolve(primary)
+    : studioDataDirectory({ platform, home, env });
+  const candidates = [];
+  if (effectivePrimary === appSupport) candidates.push(dotStudio);
+  else if (effectivePrimary === dotStudio) candidates.push(appSupport);
+  return candidates;
+}
+
+function syncStudioPluginRegistryVersion(directory, pluginRoot, pluginVersion) {
+  if (!pluginRoot || !pluginVersion || typeof pluginVersion !== 'string') return null;
+  const registry = path.join(directory, 'plugins-registry.json');
+  if (!fs.existsSync(registry)) return null;
+  const stat = fs.lstatSync(registry);
+  if (stat.isSymbolicLink() || !stat.isFile() || stat.size > 2 * 1024 * 1024) return null;
+  const parsed = JSON.parse(fs.readFileSync(registry, 'utf8'));
+  const record = parsed?.plugins?.['rdk-robot-learning-platform@user'];
+  if (!record || typeof record.installPath !== 'string' || !fs.existsSync(record.installPath)) {
+    return null;
+  }
+  if (fs.realpathSync(record.installPath) !== fs.realpathSync(pluginRoot)) return null;
+  const previousVersion = typeof record.version === 'string' ? record.version : null;
+  if (previousVersion === pluginVersion) return null;
+  const updated = {
+    ...parsed,
+    plugins: {
+      ...parsed.plugins,
+      'rdk-robot-learning-platform@user': {
+        ...record,
+        version: pluginVersion,
+        lastUpdated: Date.now(),
+      },
+    },
+  };
+  const suffix = randomBytes(8).toString('hex');
+  const temp = registry + '.' + suffix + '.tmp';
+  try {
+    fs.writeFileSync(temp, JSON.stringify(updated, null, 2) + '\n', {
+      mode: stat.mode & 0o777,
+      flag: 'wx',
+    });
+    fs.renameSync(temp, registry);
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
+  return { from: previousVersion, to: pluginVersion };
+}
+
 export function installStudioConnection(
   connection,
-  { directory = studioDataDirectory(), connectionName, pluginRoot, configuredEnv } = {},
+  {
+    directory = studioDataDirectory(),
+    connectionName,
+    pluginRoot,
+    pluginVersion,
+    configuredEnv,
+    secondaryDirectories,
+  } = {},
 ) {
   if (!fs.existsSync(directory))
     return {
@@ -135,6 +200,27 @@ export function installStudioConnection(
           '本次只完成了新版配置。请在 Studio 插件中心更新 RDK Robot Learning Platform，选择本次解压后的完整插件目录。若当前 Studio 只提供「导入本地插件」，先移除插件中心的旧条目，再导入这个目录。完成后新建对话，用 rdk_plugin_status 核对运行版本。',
       };
   }
+  const registryVersionSynced = syncStudioPluginRegistryVersion(
+    directory,
+    pluginRoot,
+    pluginVersion,
+  );
+  const secondaryTargets = Array.isArray(secondaryDirectories)
+    ? secondaryDirectories
+    : secondaryStudioDataDirectories({ primary: directory });
+  const syncedSecondaryDirectories = [];
+  for (const secondary of secondaryTargets) {
+    if (!secondary || !fs.existsSync(secondary)) continue;
+    try {
+      if (fs.lstatSync(secondary).isSymbolicLink() || !fs.statSync(secondary).isDirectory())
+        continue;
+      if (syncStudioPluginRegistryVersion(secondary, pluginRoot, pluginVersion)) {
+        syncedSecondaryDirectories.push(secondary);
+      }
+    } catch {
+      /* secondary directory sync is best-effort */
+    }
+  }
   const target = path.join(directory, 'mcp.json');
   let existing = null,
     current = { mcpServers: {} };
@@ -149,7 +235,14 @@ export function installStudioConnection(
   if (result.needsSelection) return { installed: false, ...result };
   const output = JSON.stringify(result.configuration, null, 2) + '\n';
   if (existing?.toString('utf8') === output)
-    return { installed: true, unchanged: true, name: result.name, wasDisabled: result.wasDisabled };
+    return {
+      installed: true,
+      unchanged: true,
+      name: result.name,
+      wasDisabled: result.wasDisabled,
+      ...(registryVersionSynced ? { registryVersionSynced } : {}),
+      ...(syncedSecondaryDirectories.length ? { syncedSecondaryDirectories } : {}),
+    };
   const suffix = randomBytes(8).toString('hex');
   const temp = target + '.' + suffix + '.tmp';
   let backup;
@@ -175,6 +268,8 @@ export function installStudioConnection(
     ...(result.migratedFrom && { migratedFrom: result.migratedFrom }),
     wasDisabled: result.wasDisabled,
     ...(backup ? { backupCreated: true } : {}),
+    ...(registryVersionSynced ? { registryVersionSynced } : {}),
+    ...(syncedSecondaryDirectories.length ? { syncedSecondaryDirectories } : {}),
   };
 }
 

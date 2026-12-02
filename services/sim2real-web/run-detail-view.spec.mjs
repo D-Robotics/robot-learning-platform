@@ -1007,6 +1007,24 @@ test('reference Run exposes the X5 CPU deployment zip link and runs 50 Hz X5 CPU
           },
         });
       }
+      if (parsed.pathname.endsWith('/deployments/board-runs')) {
+        const body = JSON.parse(init.body);
+        assert.equal(body.runId, 'run_cpu_1');
+        assert.equal(body.deviceId, 'x5-classroom-1');
+        assert.equal(body.policySha256, 'c'.repeat(64));
+        assert.equal(body.status, 'completed');
+        assert.equal(body.stopReason, 'dance_end');
+        assert.equal(body.tiltPeakDeg, 7.4);
+        assert.equal(body.writeHz, 25);
+        return Response.json(
+          {
+            ok: true,
+            duplicate: false,
+            deployment: { id: 'dep-board-1', status: 'completed', mode: 'board-run' },
+          },
+          { status: 201 },
+        );
+      }
       throw new Error('Unexpected fetch ' + url);
     },
   });
@@ -1031,5 +1049,31 @@ test('reference Run exposes the X5 CPU deployment zip link and runs 50 Hz X5 CPU
   assert.match(
     document.getElementById('run-x5-status').textContent,
     /P95 0\.42 ms.*峰值 0\.71 ms.*发送舵机指令 0 条/,
+  );
+
+  // Board four-step command preview and ACT_STOP receipt submission
+  assert.match(
+    document.getElementById('run-x5-commands').textContent,
+    /--preflight[\s\S]*--safe --confirm YES/,
+  );
+  assert.equal(document.getElementById('run-x5-board-run-device').value, 'x5-classroom-1');
+  document.getElementById('run-x5-board-run-json').value =
+    'ACT_STOP ' +
+    JSON.stringify({
+      runId: 'run_cpu_1',
+      policySha256: 'c'.repeat(64),
+      status: 'completed',
+      reason: 'dance_end',
+      frames: 918,
+      seconds: 18.36,
+      tilt_peak: 7.4,
+      write_hz: 25,
+      writes_sent: 459,
+    });
+  document.getElementById('run-x5-board-run-submit').click();
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  assert.match(
+    document.getElementById('run-x5-board-run-status').textContent,
+    /dep-board-1.*dance_end.*attested=false/,
   );
 });

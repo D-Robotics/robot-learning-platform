@@ -367,17 +367,44 @@ class OriginmanActOnnxTests(unittest.TestCase):
         runner.write_servos_locked(SpyBoard(), 0.04, [[1, 500], [2, 510]])
         self.assertEqual(events, ["enter", ("write", 0.04, 2), "exit"])
 
-        # 5. Summary sidecar persists next to CSV path
+        # 5. Summary sidecar persists next to CSV path and builds boardRunPayload
         with tempfile.TemporaryDirectory(prefix="act-onnx-summary-") as tmp:
             csv_path = str(Path(tmp) / "run.csv")
-            sidecar_path = runner.write_summary_sidecar(
-                csv_path,
-                {"runId": "r1", "reason": "dance_end", "tilt_peak": 7.4, "writes_sent": 842, "hz": 49.8},
-            )
+            raw_summary = {
+                "runId": "r1",
+                "policySha256": "a" * 64,
+                "status": "completed",
+                "reason": "dance_end",
+                "frames": 918,
+                "seconds": 18.36,
+                "tilt_peak": 7.4,
+                "tilt_lp_peak": 6.1,
+                "writes_sent": 459,
+                "write_hz": 25.0,
+                "read_period": 0.06,
+                "obs_age_stop_ms": 380.0,
+                "alpha": 0.25,
+                "speed": 0.5,
+                "hz": 49.8,
+                "csvPath": csv_path,
+            }
+            payload = runner.build_board_run_payload(raw_summary, device_id="originman-x5-01")
+            self.assertEqual(payload["runId"], "r1")
+            self.assertEqual(payload["deviceId"], "originman-x5-01")
+            self.assertEqual(payload["policySha256"], "a" * 64)
+            self.assertEqual(payload["stopReason"], "dance_end")
+            self.assertEqual(payload["source"], "cpu-bundle-cli")
+            self.assertEqual(payload["tiltPeakDeg"], 7.4)
+            self.assertEqual(payload["tiltLpDeg"], 6.1)
+            self.assertEqual(payload["writeHz"], 25.0)
+            self.assertEqual(payload["writesSent"], 459)
+            raw_summary["boardRunPayload"] = payload
+            sidecar_path = runner.write_summary_sidecar(csv_path, raw_summary)
             self.assertTrue(sidecar_path.endswith("run.csv.summary.json"))
             loaded = json.loads(Path(sidecar_path).read_text(encoding="utf-8"))
             self.assertEqual(loaded["tilt_peak"], 7.4)
-            self.assertEqual(loaded["writes_sent"], 842)
+            self.assertEqual(loaded["writes_sent"], 459)
+            self.assertEqual(loaded["boardRunPayload"]["stopReason"], "dance_end")
 
 
 if __name__ == "__main__":

@@ -53,6 +53,7 @@ import type { Device } from '../../shared/types.js';
 import type {
   Sim2RealArtifact,
   Sim2RealArtifactRecord,
+  Sim2RealBoardRunEvidence,
   Sim2RealDeploymentMode,
   Sim2RealDeploymentRecord,
   Sim2RealDeploymentStep,
@@ -6905,9 +6906,19 @@ export function createSim2RealRouter(
         );
         return;
       }
-      const rawSource = String(body.source ?? 'offline-cpu-bundle').trim();
-      const source: 'offline-cpu-bundle' | 'board-agent' | 'manual' =
-        rawSource === 'board-agent' || rawSource === 'manual' ? rawSource : 'offline-cpu-bundle';
+      const rawSource = String(body.source ?? 'cpu-bundle-cli').trim();
+      const allowedSources = new Set([
+        'cpu-bundle-cli',
+        'studio-ssh',
+        'board-agent-cli',
+        'manual-import',
+        'offline-cpu-bundle',
+        'board-agent',
+        'manual',
+      ]);
+      const source = (
+        allowedSources.has(rawSource) ? rawSource : 'cpu-bundle-cli'
+      ) as Sim2RealBoardRunEvidence['source'];
       const targetPlatform =
         String(body.targetPlatform ?? 'rdk-x5')
           .trim()

@@ -98,6 +98,37 @@ def write_servos_locked(board, dt_sec: float, targets):
         board.bus_servo_set_position(dt_sec, targets)
 
 
+def build_board_run_payload(summary: dict, device_id: str = "") -> dict:
+    """Build a ready-to-submit payload for rdk_deployment_record_board_run / POST /deployments/board-runs."""
+    tilt_lp_deg = summary.get("tilt_lp_peak")
+    if tilt_lp_deg is None:
+        tilt_lp_deg = summary.get("tilt_lp")
+    payload = {
+        "runId": summary.get("runId"),
+        "policySha256": summary.get("policySha256"),
+        "status": summary.get("status"),
+        "stopReason": summary.get("reason") or summary.get("stopReason"),
+        "targetPlatform": "rdk-x5",
+        "source": "cpu-bundle-cli",
+        "runner": "act_onnx.py",
+        "frames": summary.get("frames", 0),
+        "seconds": summary.get("seconds", 0.0),
+        "hz": summary.get("hz"),
+        "tiltPeakDeg": summary.get("tilt_peak"),
+        "tiltLpDeg": tilt_lp_deg,
+        "alpha": summary.get("alpha"),
+        "speed": summary.get("speed"),
+        "writeHz": summary.get("write_hz"),
+        "writesSent": summary.get("writes_sent"),
+        "readPeriodSec": summary.get("read_period"),
+        "obsAgeStopMs": summary.get("obs_age_stop_ms"),
+        "csvPath": summary.get("csvPath"),
+    }
+    if device_id:
+        payload["deviceId"] = device_id
+    return {k: v for k, v in payload.items() if v is not None}
+
+
 def write_summary_sidecar(csv_path: str, summary: dict) -> str:
     """Persist structured run summary next to the CSV log for ledger ingestion."""
     sidecar = Path(str(csv_path) + ".summary.json")
@@ -529,6 +560,7 @@ def main():
     ap.add_argument("--ramp-in", type=float, default=0.8, help="Ramp-in seconds from stance")
     ap.add_argument("--min-rate", type=float, default=0.0, help="Minimum achieved Hz in first 2 s (0 = 0.8 * rate)")
     ap.add_argument("--csv", default="/tmp/originman-act-onnx.csv", help="Telemetry CSV output path")
+    ap.add_argument("--device-id", default="", help="Optional board deviceId embedded in boardRunPayload for ledger upload")
     a = ap.parse_args()
 
     bundle_dir = Path(a.bundle).resolve()
@@ -1074,6 +1106,7 @@ def main():
                     "writes_sent": writes_sent,
                     "csvPath": str(Path(a.csv)),
                 }
+                stop_summary["boardRunPayload"] = build_board_run_payload(stop_summary, device_id=str(a.device_id or "").strip())
                 try:
                     stop_summary["summaryPath"] = write_summary_sidecar(a.csv, stop_summary)
                 except Exception as exc:

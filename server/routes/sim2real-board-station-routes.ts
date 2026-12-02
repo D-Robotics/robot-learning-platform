@@ -349,6 +349,7 @@ function sendStationOffline(
   noStore(response);
   response.status(200).json({
     ok: true,
+    online: false,
     available: false,
     state: 'offline',
     error: 'SIM2REAL_BOARD_AGENT_OFFLINE',
@@ -666,6 +667,9 @@ export function registerSim2RealBoardStationRoutes(
         : STATION_COMMANDS.map((command) => ({ id: command.id, label: command.label }));
       response.json({
         ok: true,
+        online: true,
+        available: true,
+        state: 'online',
         device: {
           id: resolved.device.id,
           name: resolved.device.name,
@@ -674,6 +678,8 @@ export function registerSim2RealBoardStationRoutes(
           boardModel: resolved.device.boardModel ?? null,
         },
         agent: {
+          available: true,
+          state: 'online',
           capabilities,
           stationCommands,
           actuatorControl: (agent as Record<string, unknown>).actuatorControl === true,
@@ -737,7 +743,7 @@ export function registerSim2RealBoardStationRoutes(
         });
         return;
       }
-      response.json({ ok: true, status });
+      response.json({ ok: true, online: true, available: true, state: 'online', status });
     }),
   );
 
@@ -1383,6 +1389,9 @@ export function registerSim2RealBoardStationRoutes(
       }
       response.json({
         ok: true,
+        online: true,
+        available: true,
+        state: 'online',
         platformEnabled: policyPlatformEnabled(),
         drivePlatformEnabled: drivePlatformEnabled(),
         policy: agent.policy ?? null,

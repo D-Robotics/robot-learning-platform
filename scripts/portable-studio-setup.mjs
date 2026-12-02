@@ -26,17 +26,24 @@ function importedRoot(dataDirectory, expectedVersion) {
   if (!fs.existsSync(registry)) return null;
   if (fs.lstatSync(registry).size > 2 * 1024 * 1024) throw Error('Studio 插件登记文件过大。');
   const record = JSON.parse(readFile(registry)).plugins?.[name + '@user'];
-  if (
-    !record ||
-    record.enabled !== true ||
-    record.version !== expectedVersion ||
-    typeof record.installPath !== 'string'
-  ) {
+  if (!record || record.enabled !== true || typeof record.installPath !== 'string') {
     return null;
   }
   if (!path.isAbsolute(record.installPath) || !fs.existsSync(record.installPath)) return null;
   if (!fs.lstatSync(record.installPath).isDirectory()) throw Error('Studio 插件安装目录无效。');
-  return fs.realpathSync(record.installPath);
+  const resolved = fs.realpathSync(record.installPath);
+  if (record.version === expectedVersion) return resolved;
+  // Allow seamless in-place upgrade when the exact new FILES.sha256 has already
+  // been copied into the imported plugin directory; setup.mjs will sync registry.
+  try {
+    const expectedSums = readFile(path.join(root, 'FILES.sha256'));
+    if (readFile(vendorPath(resolved, 'FILES.sha256')).equals(expectedSums)) {
+      return resolved;
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 function vendorPath(installed, relative) {

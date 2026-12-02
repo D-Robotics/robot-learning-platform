@@ -172,7 +172,7 @@ describe('renderReplayVideo + readReplayVideo round trip', () => {
     const target = replayVideoPath('timeout')!;
     const rendered = renderReplayVideo(plan, target);
     let started = false;
-    for (let attempt = 0; attempt < 100 && !started; attempt += 1) {
+    for (let attempt = 0; attempt < 400 && !started; attempt += 1) {
       await new Promise<void>((resolve) => physicalDelay(resolve, 5));
       const files = await fs.readdir(path.dirname(target)).catch(() => [] as string[]);
       const scratch = files.find((name) => name.startsWith('.replay-frames-'));
@@ -182,9 +182,9 @@ describe('renderReplayVideo + readReplayVideo round trip', () => {
           () => false,
         );
     }
+    expect(started).toBe(true);
     await vi.advanceTimersByTimeAsync(180000);
     expect(await rendered).toMatchObject({ ok: false, code: 'replay_video_timeout' });
-    expect(started).toBe(true);
     expect(await fs.readdir(path.dirname(target))).toEqual([]);
   });
 
