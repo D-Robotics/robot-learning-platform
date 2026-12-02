@@ -47,6 +47,7 @@ function buildRouter(
       owner?: string,
     ) => Promise<{ bytes: Buffer; sha256: string } | null>;
     buildOriginmanCpuBundle?: unknown;
+    recordManagedBoardRun?: unknown;
   } = {},
 ) {
   const router = {} as Router;
@@ -78,6 +79,9 @@ function buildRouter(
     ...(deps.fetchRunArtifact ? { fetchRunArtifact: deps.fetchRunArtifact as never } : {}),
     ...(deps.buildOriginmanCpuBundle
       ? { buildOriginmanCpuBundle: deps.buildOriginmanCpuBundle as never }
+      : {}),
+    ...(deps.recordManagedBoardRun
+      ? { recordManagedBoardRun: deps.recordManagedBoardRun as never }
       : {}),
   });
   return router;
@@ -1056,5 +1060,329 @@ describe('OriginMan X5 CPU bundle stage & read-only preflight', () => {
     );
     expect(tampered.statusCode).toBe(502);
     expect(tampered.body).toMatchObject({ error: 'ORIGINMAN_BUNDLE_RECEIPT_MISMATCH' });
+  });
+});
+
+describe('OriginMan X5 managed env, calibration, run, status auto-ledger, and emergency stop', () => {
+  const linked = () => 'http://127.0.0.1:19101';
+  const policySha256 = 'c'.repeat(64);
+  const passingRun = {
+    id: 'ref-live-001',
+    status: 'completed',
+    mock: false,
+    taskId: 'originman-reference-track',
+    contractId: 'custom-policy-originman-reference-v2',
+    training: { engine: 'originman-reference-ppo' },
+    artifact: { format: 'onnx', sha256: policySha256, deployable: false },
+    metrics: { originmanReference: { qualityGatePassed: true, recommendedForBoard: true } },
+  };
+
+  it('originman-env checks board readiness and reports agentUpgradeRequired on 404', async () => {
+    const noTunnel = await call(
+      routeHandler(buildRouter(), 'get', '/api/sim2real/board-station/originman-env'),
+      { query: { deviceId: 'x5-real-001' } },
+    );
+    expect(noTunnel.statusCode).toBe(503);
+    expect(noTunnel.body).toMatchObject({ error: 'ORIGINMAN_ENV_TUNNEL_REQUIRED' });
+
+    mockAgent(200, {
+      ok: true,
+      pythonVersion: '3.10.12',
+      onnxruntime: '1.19.2',
+      originmanServiceActive: false,
+      serialDevicePresent: true,
+      readyForPreflight: true,
+      blockers: [],
+    });
+    const ok = await call(
+      routeHandler(
+        buildRouter({ resolveDeviceAgentUrl: linked }),
+        'get',
+        '/api/sim2real/board-station/originman-env',
+      ),
+      { query: { deviceId: 'x5-real-001' } },
+    );
+    expect(ok.statusCode).toBe(200);
+    expect(ok.body).toMatchObject({
+      ok: true,
+      deviceId: 'x5-real-001',
+      agentUpgradeRequired: false,
+      readyForPreflight: true,
+    });
+
+    mockAgent(404, { ok: false, error: 'NOT_FOUND' });
+    const oldAgent = await call(
+      routeHandler(
+        buildRouter({ resolveDeviceAgentUrl: linked }),
+        'get',
+        '/api/sim2real/board-station/originman-env',
+      ),
+      { query: { deviceId: 'x5-real-001' } },
+    );
+    expect(oldAgent.statusCode).toBe(200);
+    expect(oldAgent.body).toMatchObject({
+      ok: true,
+      agentUpgradeRequired: true,
+      blockers: ['board_agent_upgrade_required'],
+    });
+  });
+
+  it('originman-env/prepare requires an action and forwards stop/install requests', async () => {
+    const empty = await call(
+      routeHandler(
+        buildRouter({ resolveDeviceAgentUrl: linked }),
+        'post',
+        '/api/sim2real/board-station/originman-env/prepare',
+      ),
+      { method: 'POST', query: { deviceId: 'x5-real-001' }, body: {} },
+    );
+    expect(empty.statusCode).toBe(400);
+    expect(empty.body).toMatchObject({ error: 'ORIGINMAN_ENV_ACTION_REQUIRED' });
+
+    const fetchMock = mockAgent(200, {
+      ok: true,
+      actionsExecuted: ['stop_originman_service', 'install_onnxruntime'],
+      env: { readyForPreflight: true, blockers: [] },
+    });
+    const ok = await call(
+      routeHandler(
+        buildRouter({ resolveDeviceAgentUrl: linked }),
+        'post',
+        '/api/sim2real/board-station/originman-env/prepare',
+      ),
+      {
+        method: 'POST',
+        query: { deviceId: 'x5-real-001' },
+        body: { stopOriginmanService: true, installOnnxruntime: true, wheelDir: '/tmp/wheels' },
+      },
+    );
+    expect(ok.statusCode).toBe(200);
+    expect(ok.body).toMatchObject({ ok: true, deviceId: 'x5-real-001' });
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:19101/v1/station/originman-env/prepare',
+      expect.objectContaining({ method: 'POST' }),
+    );
+  });
+
+  it('originman-cpu-bundle/calibrate validates arguments and forwards check/apply', async () => {
+    const bad = await call(
+      routeHandler(
+        buildRouter({ resolveDeviceAgentUrl: linked }),
+        'post',
+        '/api/sim2real/board-station/originman-cpu-bundle/calibrate',
+      ),
+      {
+        method: 'POST',
+        query: { deviceId: 'x5-real-001' },
+        body: { runId: 'ref-live-001', action: 'wipe' },
+      },
+    );
+    expect(bad.statusCode).toBe(400);
+    expect(bad.body).toMatchObject({ error: 'ORIGINMAN_CALIBRATE_INVALID_ARGUMENTS' });
+
+    mockAgent(200, {
+      ok: true,
+      action: 'apply',
+      motorsTouched: false,
+      preflightPassed: true,
+      preflightToken: 'tok-fresh-01',
+    });
+    const ok = await call(
+      routeHandler(
+        buildRouter({ resolveDeviceAgentUrl: linked, getRun: async () => passingRun }),
+        'post',
+        '/api/sim2real/board-station/originman-cpu-bundle/calibrate',
+      ),
+      {
+        method: 'POST',
+        query: { deviceId: 'x5-real-001' },
+        body: { runId: 'ref-live-001', action: 'apply', useLatestCheck: true },
+      },
+    );
+    expect(ok.statusCode).toBe(200);
+    expect(ok.body).toMatchObject({
+      ok: true,
+      preflightPassed: true,
+      preflightToken: 'tok-fresh-01',
+      runId: 'ref-live-001',
+    });
+  });
+
+  it('originman-cpu-bundle/run enforces confirm=YES, preflightToken, mode, and quality gate', async () => {
+    const runPath = '/api/sim2real/board-station/originman-cpu-bundle/run';
+    const router = buildRouter({ resolveDeviceAgentUrl: linked, getRun: async () => passingRun });
+
+    const noConfirm = await call(routeHandler(router, 'post', runPath), {
+      method: 'POST',
+      query: { deviceId: 'x5-real-001' },
+      body: { runId: passingRun.id, preflightToken: 'tok-1', mode: 'safe' },
+    });
+    expect(noConfirm.statusCode).toBe(400);
+    expect(noConfirm.body).toMatchObject({ error: 'ORIGINMAN_RUN_CONFIRM_REQUIRED' });
+
+    const noToken = await call(routeHandler(router, 'post', runPath), {
+      method: 'POST',
+      query: { deviceId: 'x5-real-001' },
+      body: { runId: passingRun.id, confirm: 'YES', mode: 'safe' },
+    });
+    expect(noToken.statusCode).toBe(400);
+    expect(noToken.body).toMatchObject({ error: 'ORIGINMAN_RUN_PREFLIGHT_REQUIRED' });
+
+    const badMode = await call(routeHandler(router, 'post', runPath), {
+      method: 'POST',
+      query: { deviceId: 'x5-real-001' },
+      body: { runId: passingRun.id, confirm: 'YES', preflightToken: 'tok-1', mode: 'turbo' },
+    });
+    expect(badMode.statusCode).toBe(400);
+    expect(badMode.body).toMatchObject({ error: 'ORIGINMAN_RUN_INVALID_MODE' });
+
+    const failedGateRouter = buildRouter({
+      resolveDeviceAgentUrl: linked,
+      getRun: async () => ({
+        ...passingRun,
+        metrics: { originmanReference: { qualityGatePassed: false } },
+      }),
+    });
+    const gateBlocked = await call(routeHandler(failedGateRouter, 'post', runPath), {
+      method: 'POST',
+      query: { deviceId: 'x5-real-001' },
+      body: { runId: passingRun.id, confirm: 'YES', preflightToken: 'tok-1', mode: 'safe' },
+    });
+    expect(gateBlocked.statusCode).toBe(409);
+    expect(gateBlocked.body).toMatchObject({ error: 'ORIGINMAN_RUN_QUALITY_GATE_FAILED' });
+
+    const fetchMock = mockAgent(200, {
+      ok: true,
+      started: true,
+      sessionId: 'sess-001',
+      mode: 'safe',
+    });
+    const started = await call(routeHandler(router, 'post', runPath), {
+      method: 'POST',
+      query: { deviceId: 'x5-real-001' },
+      body: {
+        runId: passingRun.id,
+        confirm: 'YES',
+        preflightToken: 'tok-1',
+        mode: 'safe',
+        stopOriginmanService: true,
+      },
+    });
+    expect(started.statusCode).toBe(200);
+    expect(started.body).toMatchObject({ ok: true, sessionId: 'sess-001', runId: passingRun.id });
+    const sentBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body ?? '{}'));
+    expect(sentBody).toMatchObject({
+      runId: passingRun.id,
+      policySha256,
+      preflightToken: 'tok-1',
+      confirm: 'YES',
+      mode: 'safe',
+      stopOriginmanService: true,
+    });
+  });
+
+  it('originman-cpu-bundle/status & stop auto-record terminal runs into ledger and support legacy stop fallback', async () => {
+    const recordManagedBoardRun = vi.fn(async () => ({
+      deploymentId: 'dep-auto-001',
+      duplicate: false,
+      status: 'completed',
+    }));
+    const router = buildRouter({
+      resolveDeviceAgentUrl: linked,
+      recordManagedBoardRun,
+    });
+
+    // Active run should NOT trigger auto-record
+    mockAgent(200, {
+      ok: true,
+      active: true,
+      state: 'running',
+      sessionId: 'sess-001',
+      runId: passingRun.id,
+    });
+    const activeRes = await call(
+      routeHandler(router, 'get', '/api/sim2real/board-station/originman-cpu-bundle/status'),
+      { query: { deviceId: 'x5-real-001' } },
+    );
+    expect(activeRes.statusCode).toBe(200);
+    expect(recordManagedBoardRun).not.toHaveBeenCalled();
+
+    // Terminal completed run triggers idempotent auto-record
+    const boardRunPayload = {
+      source: 'board-agent-managed',
+      runId: passingRun.id,
+      policySha256,
+      status: 'completed',
+      stopReason: 'done',
+      frames: 450,
+    };
+    mockAgent(200, {
+      ok: true,
+      active: false,
+      state: 'completed',
+      sessionId: 'sess-001',
+      runId: passingRun.id,
+      boardRunPayload,
+    });
+    const doneRes = await call(
+      routeHandler(router, 'get', '/api/sim2real/board-station/originman-cpu-bundle/status'),
+      { query: { deviceId: 'x5-real-001' } },
+    );
+    expect(doneRes.statusCode).toBe(200);
+    expect(doneRes.body).toMatchObject({
+      ok: true,
+      state: 'completed',
+      autoRecordedDeployment: { deploymentId: 'dep-auto-001', duplicate: false },
+    });
+    expect(recordManagedBoardRun).toHaveBeenCalledOnce();
+
+    // Emergency stop also auto-records nested terminal status
+    recordManagedBoardRun.mockClear();
+    mockAgent(200, {
+      ok: true,
+      wasRunning: true,
+      status: {
+        active: false,
+        state: 'stopped',
+        sessionId: 'sess-002',
+        boardRunPayload: { ...boardRunPayload, status: 'stopped', stopReason: 'operator_stop' },
+      },
+    });
+    const stopRes = await call(
+      routeHandler(router, 'post', '/api/sim2real/board-station/originman-cpu-bundle/stop'),
+      { method: 'POST', query: { deviceId: 'x5-real-001' } },
+    );
+    expect(stopRes.statusCode).toBe(200);
+    expect(stopRes.body).toMatchObject({
+      ok: true,
+      wasRunning: true,
+      autoRecordedDeployment: { deploymentId: 'dep-auto-001' },
+    });
+    expect(recordManagedBoardRun).toHaveBeenCalledOnce();
+
+    // Legacy 404 stop falls back to /v1/station/policy/stop
+    vi.restoreAllMocks();
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: false }), {
+          status: 404,
+          headers: { 'content-type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true, stopped: true }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+    const legacyStop = await call(
+      routeHandler(router, 'post', '/api/sim2real/board-station/originman-cpu-bundle/stop'),
+      { method: 'POST', query: { deviceId: 'x5-real-001' } },
+    );
+    expect(legacyStop.statusCode).toBe(200);
+    expect(legacyStop.body).toMatchObject({ ok: true, legacyStopFallback: true });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(fetchSpy.mock.calls[1]?.[0]).toBe('http://127.0.0.1:19101/v1/station/policy/stop');
   });
 });

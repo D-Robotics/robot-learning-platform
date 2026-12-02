@@ -1,6 +1,10 @@
 import { ExperimentError } from '../sim2real/experiment-sessions.js';
 import { originmanReferenceDigest } from '../sim2real/originman-reference-digest.js';
-import { retainOriginmanReferenceTrajectory } from '../sim2real/originman-reference-store.js';
+import {
+  getRetainedOriginmanReferenceMeta,
+  readRetainedOriginmanReferenceTrajectory,
+  retainOriginmanReferenceTrajectory,
+} from '../sim2real/originman-reference-store.js';
 import {
   OriginmanMotionError,
   preparePinnedOriginmanMotion,
@@ -2001,7 +2005,6 @@ function parseRunRequest(
     (taskId !== ORIGINMAN_REFERENCE_TASK ||
       !training?.originmanReference ||
       backend !== 'local' ||
-      body.resumeFrom != null ||
       !String(body.computeResourceId ?? '').trim())
   ) {
     return {
@@ -4567,6 +4570,142 @@ export function createSim2RealRouter(
         });
         return artifact.ok ? { bytes: artifact.bytes, sha256: artifact.sha256 } : null;
       },
+      recordManagedBoardRun: async (input, owner) => {
+        const run = await getSim2RealRun(input.runId, owner);
+        if (!run || run.status !== 'completed' || run.mock === true) return null;
+        const sha = String(input.payload.policySha256 ?? '')
+          .trim()
+          .toLowerCase();
+        if (!/^[a-f0-9]{64}$/.test(sha) || run.artifact?.sha256?.toLowerCase() !== sha) {
+          return null;
+        }
+        const finite = (value: unknown): number | undefined => {
+          if (value === undefined || value === null || value === '') return undefined;
+          const num = Number(value);
+          return Number.isFinite(num) ? num : undefined;
+        };
+        const statusRaw = String(input.payload.status ?? '').toLowerCase();
+        const status: 'completed' | 'failed' = statusRaw === 'completed' ? 'completed' : 'failed';
+        const stopReason = String(
+          input.payload.stopReason ?? (status === 'completed' ? 'completed' : 'stopped'),
+        ).slice(0, 200);
+        const frames = Math.max(0, finite(input.payload.frames) ?? 0);
+        const seconds = Math.max(0, finite(input.payload.seconds) ?? 0);
+        const hz = finite(input.payload.hz);
+        const tiltPeakDeg = finite(input.payload.tiltPeakDeg);
+        const tiltLpDeg = finite(input.payload.tiltLpDeg);
+        const alpha = finite(input.payload.alpha);
+        const speed = finite(input.payload.speed);
+        const writeHz = finite(input.payload.writeHz);
+        const writesSent = finite(input.payload.writesSent);
+        const readPeriodSec = finite(input.payload.readPeriodSec);
+        const obsAgeStopMs = finite(input.payload.obsAgeStopMs);
+        const batteryMv = finite(input.payload.batteryMv);
+        const executedAt = new Date().toISOString();
+        const model = await getSim2RealModel(run.modelId, owner);
+        const compatibility = model
+          ? compatibilityForManifest(model.manifest, 'rdk-x5')
+          : {
+              platformId: 'rdk-x5',
+              status: 'compatible' as const,
+              result: {
+                status: 'compatible' as const,
+                platform: null,
+                reasons: ['Verified managed BoardAgent execution on rdk-x5.'],
+              },
+              deployable: true,
+              reason: '已完成 rdk-x5 平台托管真机运行核验（board-agent-managed）。',
+            };
+        const metricBits = [
+          `${Math.round(frames)} 帧 / ${seconds.toFixed(1)}s`,
+          hz !== undefined ? `${hz.toFixed(1)} Hz` : null,
+          tiltPeakDeg !== undefined ? `峰值倾角 ${tiltPeakDeg.toFixed(1)}°` : null,
+          alpha !== undefined || speed !== undefined
+            ? `alpha=${alpha ?? '—'} speed=${speed ?? '—'}`
+            : null,
+          `停止原因 ${stopReason}`,
+        ].filter(Boolean);
+        const summary = `真机托管运行${status === 'completed' ? '完成' : '停止/中止'}（rdk-x5 / ${input.deviceName}）：${metricBits.join('，')}`;
+        const idemKey = `originman-board-session:${input.deviceId}:${input.sessionId}`;
+        const created = await recordSim2RealBoardRunDeployment(
+          {
+            runId: run.id,
+            deviceId: input.deviceId,
+            targetPlatform: 'rdk-x5',
+            status,
+            policySha256: sha,
+            summary,
+            compatibility,
+            steps: [
+              {
+                id: 'verify-policy-digest',
+                label: '核验策略 SHA-256 与训练运行血缘',
+                status: 'completed',
+                detail: `已由 BoardAgent 直报核验 policy.onnx 摘要 ${sha.slice(0, 16)}… 与 Run ${run.id} 一致。`,
+              },
+              {
+                id: 'board-execution',
+                label: '自动登记真机托管执行结果',
+                status: status === 'completed' ? 'completed' : 'failed',
+                detail: summary,
+              },
+            ],
+            verification: {
+              passed: status === 'completed',
+              checkedAt: executedAt,
+              mock: false,
+              checks: {
+                policySha256: sha,
+                stopReason,
+                frames: Math.round(frames),
+                seconds: Number(seconds.toFixed(2)),
+                hz: hz !== undefined ? Number(hz.toFixed(2)) : null,
+                tiltPeakDeg: tiltPeakDeg !== undefined ? Number(tiltPeakDeg.toFixed(2)) : null,
+                alpha: alpha !== undefined ? Number(alpha.toFixed(3)) : null,
+                speed: speed !== undefined ? Number(speed.toFixed(3)) : null,
+              },
+            },
+            boardRunEvidence: {
+              source: 'board-agent-managed',
+              runner: String(input.payload.runner ?? 'act_onnx.py').slice(0, 120),
+              deviceLabel: input.deviceName.slice(0, 120),
+              policySha256: sha,
+              stopReason,
+              frames: Math.round(frames),
+              seconds: Number(seconds.toFixed(2)),
+              ...(hz !== undefined ? { hz: Number(hz.toFixed(2)) } : {}),
+              ...(tiltPeakDeg !== undefined ? { tiltPeakDeg: Number(tiltPeakDeg.toFixed(2)) } : {}),
+              ...(tiltLpDeg !== undefined ? { tiltLpDeg: Number(tiltLpDeg.toFixed(2)) } : {}),
+              ...(alpha !== undefined ? { alpha: Number(alpha.toFixed(3)) } : {}),
+              ...(speed !== undefined ? { speed: Number(speed.toFixed(3)) } : {}),
+              ...(writeHz !== undefined ? { writeHz: Number(writeHz.toFixed(2)) } : {}),
+              ...(writesSent !== undefined ? { writesSent: Math.round(writesSent) } : {}),
+              ...(readPeriodSec !== undefined
+                ? { readPeriodSec: Number(readPeriodSec.toFixed(4)) }
+                : {}),
+              ...(obsAgeStopMs !== undefined
+                ? { obsAgeStopMs: Number(obsAgeStopMs.toFixed(1)) }
+                : {}),
+              ...(batteryMv !== undefined ? { batteryMv: Math.round(batteryMv) } : {}),
+              ...(typeof input.payload.csvPath === 'string' && input.payload.csvPath.trim()
+                ? { csvPath: input.payload.csvPath.trim().slice(0, 260) }
+                : {}),
+              ...(typeof input.payload.notes === 'string' && input.payload.notes.trim()
+                ? { notes: input.payload.notes.trim().slice(0, 500) }
+                : {}),
+              attested: true,
+            },
+            executedAt,
+          },
+          owner,
+          { idempotencyKey: idemKey },
+        );
+        return {
+          deploymentId: created.deployment.id,
+          duplicate: created.duplicate,
+          status: created.deployment.status,
+        };
+      },
     },
     { prefix },
   );
@@ -6648,6 +6787,60 @@ export function createSim2RealRouter(
           sendApiError(response, error.status, 'ORIGINMAN_MOTION_INVALID', error.message);
           return;
         }
+      } else if (
+        draft &&
+        typeof draft === 'object' &&
+        Object.hasOwn(draft, 'retainedTrajectorySha256')
+      ) {
+        const { retainedTrajectorySha256, trajectory, displayName, bpm, ...trainingOptions } =
+          draft as Record<string, unknown>;
+        const sha = String(retainedTrajectorySha256 ?? '')
+          .trim()
+          .toLowerCase();
+        if (
+          body.taskId !== ORIGINMAN_REFERENCE_TASK ||
+          trajectory !== undefined ||
+          !/^[a-f0-9]{64}$/.test(sha)
+        ) {
+          sendApiError(
+            response,
+            400,
+            'ORIGINMAN_MOTION_INVALID',
+            'retainedTrajectorySha256 须为已导入参考轨迹的 64 位 SHA-256，且不能与内联 trajectory 同时提交。',
+          );
+          return;
+        }
+        const loaded = await readRetainedOriginmanReferenceTrajectory(sha, owner);
+        if (!loaded) {
+          sendApiError(
+            response,
+            404,
+            'ORIGINMAN_RETAINED_TRAJECTORY_NOT_FOUND',
+            '未在当前账号下找到对应的已导入参考轨迹，请先导入动作文件后再提交训练。',
+          );
+          return;
+        }
+        const meta = await getRetainedOriginmanReferenceMeta(sha, owner);
+        const effBpm =
+          typeof bpm === 'number' && Number.isFinite(bpm) && bpm >= 80 && bpm <= 140
+            ? bpm
+            : (meta?.bpm ?? 100);
+        composition = {
+          source: meta ? `upload-${meta.format}` : 'upload-custom',
+          displayName:
+            (typeof displayName === 'string' && displayName.trim().slice(0, 80)) ||
+            meta?.displayName ||
+            '自定义导入动作',
+          blocks: [],
+          ranges: [],
+          bpm: effBpm,
+          trajectorySha256: sha,
+          trajectoryDigestVersion: 'originman-reference-f64be-v1',
+        };
+        body.training = {
+          ...(body.training as Record<string, unknown>),
+          originmanReference: { ...trainingOptions, trajectory: loaded },
+        };
       }
       const { parsed, apiError } = parseRunRequest(request, body);
       if (apiError || !parsed) {
@@ -7551,6 +7744,7 @@ export function createSim2RealRouter(
         'cpu-bundle-cli',
         'studio-ssh',
         'board-agent-cli',
+        'board-agent-managed',
         'manual-import',
         'offline-cpu-bundle',
         'board-agent',

@@ -14,6 +14,8 @@ export const motionProperties = {
       properties: { id: motionId, repeats: { type: 'integer', minimum: 1, maximum: 8 } },
     },
   },
+  retainedTrajectorySha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+  displayName: { type: 'string', minLength: 1, maxLength: 80 },
   bpm: { type: 'number', minimum: 80, maximum: 140 },
   transitionSeconds: { type: 'number', minimum: 0, maximum: 2 },
 };
@@ -312,7 +314,12 @@ export function compactMotionPreview(preview) {
 }
 
 export function isReferenceDance(dance) {
-  return !!dance && (Object.hasOwn(dance, 'presetId') || Object.hasOwn(dance, 'blocks'));
+  return (
+    !!dance &&
+    (Object.hasOwn(dance, 'presetId') ||
+      Object.hasOwn(dance, 'blocks') ||
+      Object.hasOwn(dance, 'retainedTrajectorySha256'))
+  );
 }
 
 export function validateReferenceDance(input) {
@@ -320,16 +327,46 @@ export function validateReferenceDance(input) {
     !input ||
     typeof input !== 'object' ||
     Array.isArray(input) ||
-    Object.keys(input).some((key) => !Object.hasOwn(motionProperties, key)) ||
-    Object.hasOwn(input, 'presetId') === Object.hasOwn(input, 'blocks')
+    Object.keys(input).some((key) => !Object.hasOwn(motionProperties, key))
   )
     throw new PluginRequestError(
       'ORIGINMAN_MOTION_INVALID',
-      '请选择一支预置舞蹈，或提供动作组列表。',
-      {
-        httpStatus: 400,
-      },
+      '请选择一支预置舞蹈、动作组列表，或已导入自定义动作摘要。',
+      { httpStatus: 400 },
     );
+  const modes = [
+    Object.hasOwn(input, 'presetId'),
+    Object.hasOwn(input, 'blocks'),
+    Object.hasOwn(input, 'retainedTrajectorySha256'),
+  ].filter(Boolean).length;
+  if (modes !== 1)
+    throw new PluginRequestError(
+      'ORIGINMAN_MOTION_INVALID',
+      '预置舞蹈、动作组列表与自定义导入轨迹只能三选一。',
+      { httpStatus: 400 },
+    );
+  if (Object.hasOwn(input, 'retainedTrajectorySha256')) {
+    if (
+      typeof input.retainedTrajectorySha256 !== 'string' ||
+      !digest.test(input.retainedTrajectorySha256) ||
+      Object.keys(input).some(
+        (key) => !['retainedTrajectorySha256', 'displayName', 'bpm'].includes(key),
+      )
+    )
+      throw new PluginRequestError(
+        'ORIGINMAN_MOTION_INVALID',
+        '请提供有效的已导入参考轨迹 64 位摘要。',
+        { httpStatus: 400 },
+      );
+    if (
+      input.bpm !== undefined &&
+      (!Number.isFinite(input.bpm) || input.bpm < 80 || input.bpm > 140)
+    )
+      throw new PluginRequestError('ORIGINMAN_MOTION_INVALID', '请检查节奏（80–140 BPM）。', {
+        httpStatus: 400,
+      });
+    return input;
+  }
   if (Object.hasOwn(input, 'presetId')) {
     if (
       typeof input.presetId !== 'string' ||
@@ -464,8 +501,7 @@ export async function prepareReferenceDance(input, contextId, upstream, signal) 
 }
 
 export async function trainReferenceDance(args, upstream, signal, plan) {
-  if (!upstream.previewOriginmanMotion || !upstream.submitOriginmanMotion)
-    throw Error('请连接机器人学习平台后提交参考舞蹈训练。');
+  if (!upstream.submitOriginmanMotion) throw Error('请连接机器人学习平台后提交参考舞蹈训练。');
   const {
     dance,
     contextId,
@@ -474,6 +510,8 @@ export async function trainReferenceDance(args, upstream, signal, plan) {
     referenceTrainingSteps = 503808,
     expectedTrajectorySha256,
     expectedStanceProfile,
+    resumeFromRunId,
+    seed,
     ...extra
   } = args;
   validateReferenceSettings({ computeResourceId, numEnvs, referenceTrainingSteps });
@@ -493,8 +531,37 @@ export async function trainReferenceDance(args, upstream, signal, plan) {
       '缺少训练算力 computeResourceId。请沿用预览的实验标识，并选定一个支持跟跳的 Worker。',
       { httpStatus: 400 },
     );
+  if (
+    resumeFromRunId !== undefined &&
+    (typeof resumeFromRunId !== 'string' ||
+      !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(resumeFromRunId))
+  )
+    throw new PluginRequestError('ORIGINMAN_MOTION_INVALID', '续训父 Run ID 格式无效。', {
+      httpStatus: 400,
+    });
+  if (seed !== undefined && (!Number.isSafeInteger(seed) || seed < 0 || seed > 2_147_483_647))
+    throw new PluginRequestError('ORIGINMAN_MOTION_INVALID', '随机种子须为 0–2147483647 的整数。', {
+      httpStatus: 400,
+    });
   const composition = validateReferenceDance(dance);
   const expectedAccountId = plan?.workspaceAccountId;
+  if (Object.hasOwn(composition, 'retainedTrajectorySha256')) {
+    return upstream.submitOriginmanMotion(
+      {
+        contextId,
+        computeResourceId,
+        numEnvs,
+        retainedTrajectorySha256: composition.retainedTrajectorySha256,
+        ...(composition.displayName ? { displayName: composition.displayName } : {}),
+        ...(composition.bpm !== undefined ? { bpm: composition.bpm } : {}),
+        trainingSteps: referenceTrainingSteps,
+        ...(seed !== undefined ? { seed } : {}),
+        ...(resumeFromRunId ? { resumeFromRunId } : {}),
+      },
+      { signal, expectedAccountId },
+    );
+  }
+  if (!upstream.previewOriginmanMotion) throw Error('请连接机器人学习平台后提交参考舞蹈训练。');
   const { preview } = await upstream.previewOriginmanMotion(composition, {
     signal,
     expectedAccountId,
@@ -518,6 +585,8 @@ export async function trainReferenceDance(args, upstream, signal, plan) {
       trainingSteps: referenceTrainingSteps,
       expectedTrajectorySha256: sha256,
       ...(stanceProfile && { expectedStanceProfile: stanceProfile }),
+      ...(seed !== undefined ? { seed } : {}),
+      ...(resumeFromRunId ? { resumeFromRunId } : {}),
     },
     { signal, expectedAccountId },
   );

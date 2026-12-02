@@ -695,6 +695,7 @@ export interface Sim2RealBoardRunEvidence {
     | 'cpu-bundle-cli'
     | 'studio-ssh'
     | 'board-agent-cli'
+    | 'board-agent-managed'
     | 'manual-import'
     | 'offline-cpu-bundle'
     | 'board-agent'
@@ -718,8 +719,8 @@ export interface Sim2RealBoardRunEvidence {
   batteryMv?: number;
   csvPath?: string;
   notes?: string;
-  /** Operator/CLI reported board runs are explicitly marked unattested (no board HMAC). */
-  attested: false;
+  /** True only when directly attested by a managed BoardAgent session; CLI imports are false. */
+  attested: boolean;
 }
 
 export interface Sim2RealDeploymentRecord {

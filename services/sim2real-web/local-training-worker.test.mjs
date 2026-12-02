@@ -1003,6 +1003,93 @@ await writeFile(process.env.RDK_SIM2REAL_RESULT_FILE, JSON.stringify({ artifact:
   console.log(
     '[local-training-worker] PASS — old history stays readable and timeout releases the queue',
   );
+
+  // Verify OriginMan reference-v2 checkpoint warm-start (same-account resolves final.zip; cross-account fails closed)
+  const resumeEngineFixture = path.join(fixtureDir, 'resume-engine.mjs');
+  await writeFile(
+    resumeEngineFixture,
+    `import { writeFile } from 'node:fs/promises';
+const resumed = process.env.RDK_SIM2REAL_RESUME_CHECKPOINT_FILE || '';
+await writeFile(process.env.RDK_SIM2REAL_JOB_DIR + '/policy.onnx', 'onnx-resume');
+await writeFile(process.env.RDK_SIM2REAL_JOB_DIR + '/final.zip', 'fake-sb3-zip');
+await writeFile(
+  process.env.RDK_SIM2REAL_RESULT_FILE,
+  JSON.stringify({
+    checkpoint: { checkpointId: 'cp-res', artifactRef: 'artifact://originman-reference-ppo/' + process.env.RDK_SIM2REAL_JOB_ID + '/final.zip', iteration: 1 },
+    artifact: { artifactId: 'pol-res', artifactRef: 'artifact://originman-reference-ppo/' + process.env.RDK_SIM2REAL_JOB_ID + '/policy.onnx', kind: 'source', format: 'onnx', deployable: false },
+    metrics: { resumedFromFile: resumed },
+    deployable: false,
+  }),
+);
+`,
+  );
+  process.env.RDK_SIM2REAL_TRAIN_ARGS_JSON = JSON.stringify([resumeEngineFixture]);
+  const parentResp = await fetch(`${workerBase}/train`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-sim2real-account': 'alice',
+      authorization: 'Bearer worker-test-token',
+      'idempotency-key': 'resume-parent-1',
+    },
+    body: JSON.stringify({
+      ...request,
+      accountId: 'alice',
+      model: { modelId: 'resume-p', version: 'v1' },
+    }),
+  });
+  assert.equal(parentResp.status, 202);
+  const parentId = (await parentResp.json()).runId;
+  const parentDone = await awaitTerminal(parentId, 'alice');
+  assert.equal(parentDone.status, 'completed');
+
+  const childResp = await fetch(`${workerBase}/train`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-sim2real-account': 'alice',
+      authorization: 'Bearer worker-test-token',
+      'idempotency-key': 'resume-child-1',
+    },
+    body: JSON.stringify({
+      ...request,
+      accountId: 'alice',
+      model: { modelId: 'resume-c', version: 'v1' },
+      resumeFrom: { artifactRef: `artifact://originman-reference-ppo/${parentId}/final.zip` },
+    }),
+  });
+  assert.equal(childResp.status, 202);
+  const childId = (await childResp.json()).runId;
+  const childDone = await awaitTerminal(childId, 'alice');
+  assert.equal(childDone.status, 'completed');
+  assert.ok(
+    String(childDone.metrics?.resumedFromFile || '').endsWith(`${parentId}/final.zip`),
+    `expected RDK_SIM2REAL_RESUME_CHECKPOINT_FILE ending with ${parentId}/final.zip, got ${childDone.metrics?.resumedFromFile}`,
+  );
+
+  const foreignChildResp = await fetch(`${workerBase}/train`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-sim2real-account': 'bob',
+      authorization: 'Bearer worker-test-token',
+      'idempotency-key': 'resume-foreign-1',
+    },
+    body: JSON.stringify({
+      ...request,
+      accountId: 'bob',
+      model: { modelId: 'resume-f', version: 'v1' },
+      resumeFrom: { artifactRef: `artifact://originman-reference-ppo/${parentId}/final.zip` },
+    }),
+  });
+  assert.equal(foreignChildResp.status, 202);
+  const foreignChildId = (await foreignChildResp.json()).runId;
+  const foreignDone = await awaitTerminal(foreignChildId, 'bob');
+  assert.equal(foreignDone.status, 'failed');
+  console.log(
+    '[local-training-worker] PASS — same-account resumeFrom resolves final.zip and cross-account fails closed',
+  );
+
   process.env.RDK_SIM2REAL_MAX_CONCURRENT_JOBS_PER_ACCOUNT = '3';
   assert.equal((await fetch(`${workerBase}/healthz`)).status, 503);
   for (const suffix of ['live-preview', 'live-preview-scene', 'logs']) {

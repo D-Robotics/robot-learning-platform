@@ -492,8 +492,8 @@ async function main(distribution) {
     );
     assert.equal(
       curatedTools.length,
-      61,
-      `Default curated MCP surface must expose 61 tools (got ${curatedTools.length})`,
+      69,
+      `Default curated MCP surface must expose 69 tools (got ${curatedTools.length})`,
     );
     const extendedTools = await probeMcp(
       {
@@ -591,14 +591,26 @@ async function main(distribution) {
       'rdk_originman_dance_acceptance',
       'rdk_originman_dance_cpu_rehearse',
       'rdk_originman_dance_iterate',
+      'rdk_originman_motion_import',
+      'rdk_originman_board_env',
+      'rdk_originman_board_calibrate',
+      'rdk_originman_board_run',
+      'rdk_originman_board_stop',
+      'rdk_originman_board_closed_loop',
+      'rdk_originman_simulator',
       'rdk_deployment_record_board_run',
       'rdk_originman_evaluate',
       'rdk_originman_short_train',
       'rdk_originman_short_evaluate',
     ]);
+    const destructiveOptional = new Set(['rdk_originman_board_stop']);
     for (const tool of optionalTools) {
       assert.equal(tool.annotations?.readOnlyHint, !mutations.has(tool.name), tool.name);
-      assert.equal(tool.annotations?.destructiveHint, false, tool.name);
+      assert.equal(
+        tool.annotations?.destructiveHint,
+        destructiveOptional.has(tool.name),
+        tool.name,
+      );
     }
     for (const tool of coreTools) {
       assert.equal(typeof tool.annotations?.readOnlyHint, 'boolean', tool.name);

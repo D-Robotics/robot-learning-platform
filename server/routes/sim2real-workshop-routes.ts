@@ -2,6 +2,14 @@ import {
   originmanReferenceDigest,
   REFERENCE_DIGEST_VERSION,
 } from '../sim2real/originman-reference-digest.js';
+import {
+  OriginmanReferenceImportError,
+  parseOriginmanReferenceImport,
+} from '../sim2real/originman-reference-import.js';
+import {
+  listRetainedOriginmanReferences,
+  retainOriginmanReferenceTrajectory,
+} from '../sim2real/originman-reference-store.js';
 import type { OriginmanMotionProvenance } from '../../shared/originman-reference-training.js';
 import {
   listOriginmanMotion,
@@ -134,6 +142,8 @@ export function registerSim2RealWorkshopRoutes(
       s.json({ ok: true, schemaVersion: 1, ...((await fn()) as object) });
     } catch (e) {
       if (e instanceof ExperimentError) sendApiError(s, e.status, e.code, e.message);
+      else if (e instanceof OriginmanReferenceImportError)
+        sendApiError(s, e.status, e.code, e.message);
       else if (e instanceof OriginmanMotionError)
         sendApiError(s, e.status, 'ORIGINMAN_MOTION_INVALID', e.message);
       else sendApiError(s, 503, 'WORKSHOP_UNAVAILABLE', '课程暂不可用，保留原实验，不重新提交。');
@@ -178,6 +188,76 @@ export function registerSim2RealWorkshopRoutes(
   router.post(
     motionApi + '/playback',
     handlePublic(async (request) => readOriginmanMotionPlayback(request.body)),
+  );
+  router.get(
+    motionApi + '/imported',
+    handle(async (_request, owner) => ({
+      imported: await listRetainedOriginmanReferences(owner),
+    })),
+  );
+  router.post(
+    motionApi + '/import',
+    handle(async (request, owner) => {
+      const parsed = parseOriginmanReferenceImport(request.body ?? {});
+      const trajectorySha256 = originmanReferenceDigest(parsed.trajectory);
+      const importedAt = new Date().toISOString();
+      const retained = await retainOriginmanReferenceTrajectory(
+        trajectorySha256,
+        parsed.trajectory,
+        owner,
+        {
+          displayName: parsed.displayName,
+          format: parsed.format,
+          ...(typeof request.body?.filename === 'string' && request.body.filename.trim()
+            ? { filename: request.body.filename.trim().slice(0, 120) }
+            : {}),
+          bpm: parsed.bpm,
+          importedAt,
+        },
+      );
+      if (!retained) {
+        throw new ExperimentError(
+          'ORIGINMAN_IMPORT_PERSIST_FAILED',
+          '无法保存导入的自定义参考轨迹，请检查平台存储目录权限。',
+          503,
+        );
+      }
+      const provenance: OriginmanMotionProvenance = {
+        source: `upload-${parsed.format}`,
+        displayName: parsed.displayName,
+        blocks: [],
+        ranges: [],
+        bpm: parsed.bpm,
+        trajectorySha256,
+        trajectoryDigestVersion: REFERENCE_DIGEST_VERSION,
+      };
+      const preview = summarizeOriginmanMotion({
+        trajectory: parsed.trajectory,
+        provenance,
+        adjustedTransitions: [],
+        extraTransitionSeconds: 0,
+      });
+      return {
+        referenceId: trajectorySha256,
+        trajectorySha256,
+        trajectoryDigestVersion: REFERENCE_DIGEST_VERSION,
+        displayName: parsed.displayName,
+        format: parsed.format,
+        bpm: parsed.bpm,
+        frames: parsed.trajectory.joint_pos.length,
+        durationSeconds: Number(
+          (parsed.trajectory.joint_pos.length / parsed.trajectory.fps).toFixed(2),
+        ),
+        warnings: parsed.warnings,
+        importedAt,
+        preview,
+        nextRunReference: {
+          retainedTrajectorySha256: trajectorySha256,
+          displayName: parsed.displayName,
+          bpm: parsed.bpm,
+        },
+      };
+    }),
   );
   const referenceApi = options.prefix + '/originman-reference';
   router.get(

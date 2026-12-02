@@ -232,6 +232,17 @@ export interface Sim2RealBoardStationRouteDeps {
   ) => Promise<{ bytes: Buffer; sha256: string } | null>;
   /** Optional builder override for OriginMan X5 CPU deploy bundles (stage-preflight). */
   buildOriginmanCpuBundle?: typeof buildOriginmanX5CpuBundle;
+  /** Optional owner-scoped auto-ledger recorder for managed OriginMan X5 board runs. */
+  recordManagedBoardRun?: (
+    input: {
+      runId: string;
+      deviceId: string;
+      deviceName: string;
+      sessionId: string;
+      payload: Record<string, unknown>;
+    },
+    owner?: string,
+  ) => Promise<{ deploymentId: string; duplicate: boolean; status: string } | null>;
   /**
    * Optional runner override for OriginMan X5 closed-loop dance replay.
    * Defaults to spawning `engines/originman-dance-ppo/board_closed_loop_eval.py`.
@@ -1891,6 +1902,568 @@ export function registerSim2RealBoardStationRoutes(
         deviceId: station.device.id,
         filename: bundle.filename,
         trajectorySha256: bundle.trajectorySha256,
+      });
+    }),
+  );
+
+  // Read-only OriginMan X5 runtime environment diagnostics.
+  router.get(
+    api('/board-station/originman-env'),
+    wrapAsync(async (request, response) => {
+      noStore(response);
+      const station = await resolveStation(request, response);
+      if (!station) return;
+      const options = stationOptions(request, { deviceTunnelOnly: true });
+      if (!options.baseUrl) {
+        sendApiError(
+          response,
+          503,
+          'ORIGINMAN_ENV_TUNNEL_REQUIRED',
+          '请先在设备管理连接所选 RDK X5，确认设备隧道在线。',
+          { retryable: true },
+        );
+        return;
+      }
+      const agent = await stationAgentFetchWithStatus('/v1/station/originman-env', {
+        ...options,
+        method: 'GET',
+        timeoutMs: 12_000,
+      });
+      if (!agent) {
+        sendApiError(
+          response,
+          502,
+          'ORIGINMAN_ENV_BOARD_UNREACHABLE',
+          '所选设备的 BoardAgent 暂不可达。',
+          { retryable: true },
+        );
+        return;
+      }
+      if (agent.status === 404) {
+        response.json({
+          ok: true,
+          deviceId: station.device.id,
+          deviceName: station.device.name || station.device.id,
+          boardPlatform: station.device.boardPlatform,
+          agentUpgradeRequired: true,
+          readyForPreflight: false,
+          capabilities: [],
+          blockers: ['board_agent_upgrade_required'],
+          upgradeGuidance:
+            '请在开发机执行 scripts/deploy-x5-board-agent.sh 将板端 BoardAgent 升级至最新版以启用 OriginMan 一键托管能力。',
+        });
+        return;
+      }
+      response.status(agent.status).json({
+        ...agent.payload,
+        deviceId: station.device.id,
+        deviceName: station.device.name || station.device.id,
+        boardPlatform: station.device.boardPlatform,
+        agentUpgradeRequired: false,
+      });
+    }),
+  );
+
+  // Controlled OriginMan X5 environment preparation (stop originman.service / install onnxruntime).
+  router.post(
+    api('/board-station/originman-env/prepare'),
+    wrapAsync(async (request, response) => {
+      noStore(response);
+      const station = await resolveStation(request, response);
+      if (!station || !requirePermission(request, response, 'edit-or-operate')) return;
+      if (station.device.boardPlatform !== 'rdk-x5') {
+        sendApiError(
+          response,
+          409,
+          'ORIGINMAN_BUNDLE_X5_REQUIRED',
+          '请选择已识别为 RDK X5 的设备。',
+        );
+        return;
+      }
+      const options = stationOptions(request, { deviceTunnelOnly: true });
+      if (!options.baseUrl) {
+        sendApiError(
+          response,
+          503,
+          'ORIGINMAN_ENV_TUNNEL_REQUIRED',
+          '请先在设备管理连接所选 RDK X5，确认设备隧道在线。',
+          { retryable: true },
+        );
+        return;
+      }
+      const body =
+        request.body && typeof request.body === 'object' && !Array.isArray(request.body)
+          ? (request.body as Record<string, unknown>)
+          : {};
+      const stopOriginmanService = body.stopOriginmanService === true;
+      const installOnnxruntime = body.installOnnxruntime === true;
+      const wheelDir =
+        typeof body.wheelDir === 'string' && body.wheelDir.trim()
+          ? body.wheelDir.trim().slice(0, 260)
+          : undefined;
+      if (!stopOriginmanService && !installOnnxruntime) {
+        sendApiError(
+          response,
+          400,
+          'ORIGINMAN_ENV_ACTION_REQUIRED',
+          '请至少指定一项环境准备动作（stopOriginmanService 或 installOnnxruntime）。',
+        );
+        return;
+      }
+      const agent = await stationAgentFetchWithStatus('/v1/station/originman-env/prepare', {
+        ...options,
+        method: 'POST',
+        timeoutMs: installOnnxruntime ? 185_000 : 20_000,
+        body: JSON.stringify({
+          stopOriginmanService,
+          installOnnxruntime,
+          ...(wheelDir ? { wheelDir } : {}),
+        }),
+      });
+      if (!agent) {
+        sendApiError(
+          response,
+          502,
+          'ORIGINMAN_ENV_BOARD_UNREACHABLE',
+          '所选 X5 的 BoardAgent 暂不可达。',
+          { retryable: true },
+        );
+        return;
+      }
+      if (agent.status === 404) {
+        sendApiError(
+          response,
+          409,
+          'ORIGINMAN_BUNDLE_AGENT_UPGRADE_REQUIRED',
+          '所选 X5 的 BoardAgent 版本较旧，暂不支持在线环境准备；请先升级板端 agent。',
+        );
+        return;
+      }
+      response.status(agent.status).json({
+        ...agent.payload,
+        deviceId: station.device.id,
+        deviceName: station.device.name || station.device.id,
+      });
+    }),
+  );
+
+  // Passive servo zero calibration check & validated joint_map.json update on staged X5 bundle.
+  router.post(
+    api('/board-station/originman-cpu-bundle/calibrate'),
+    wrapAsync(async (request, response) => {
+      noStore(response);
+      const body =
+        request.body && typeof request.body === 'object' && !Array.isArray(request.body)
+          ? (request.body as Record<string, unknown>)
+          : {};
+      const runId = typeof body.runId === 'string' ? body.runId.trim() : '';
+      const action = typeof body.action === 'string' ? body.action.trim().toLowerCase() : 'check';
+      if (!runId || !/^[\w.-]{1,120}$/.test(runId) || !['check', 'apply'].includes(action)) {
+        sendApiError(
+          response,
+          400,
+          'ORIGINMAN_CALIBRATE_INVALID_ARGUMENTS',
+          '请提供有效的 runId 与 action（check 或 apply）。',
+        );
+        return;
+      }
+      const station = await resolveStation(request, response);
+      if (!station || !requirePermission(request, response, 'edit-or-operate')) return;
+      if (station.device.boardPlatform !== 'rdk-x5') {
+        sendApiError(
+          response,
+          409,
+          'ORIGINMAN_BUNDLE_X5_REQUIRED',
+          '请选择已识别为 RDK X5 的设备。',
+        );
+        return;
+      }
+      if (deps.getRun) {
+        const run = await deps.getRun(runId, station.owner);
+        if (!run) {
+          sendApiError(
+            response,
+            404,
+            'SIM2REAL_RUN_NOT_FOUND',
+            '训练运行不存在，或不属于当前账号。',
+          );
+          return;
+        }
+      }
+      const options = stationOptions(request, { deviceTunnelOnly: true });
+      if (!options.baseUrl) {
+        sendApiError(
+          response,
+          503,
+          'ORIGINMAN_BUNDLE_TUNNEL_REQUIRED',
+          '请先在设备管理连接所选 X5，确认设备隧道在线。',
+          { retryable: true },
+        );
+        return;
+      }
+      const agent = await stationAgentFetchWithStatus(
+        '/v1/station/originman-cpu-bundle/calibrate',
+        {
+          ...options,
+          method: 'POST',
+          timeoutMs: 30_000,
+          body: JSON.stringify({
+            runId,
+            action,
+            ...(body.useLatestCheck === true ? { useLatestCheck: true } : {}),
+            ...(body.pwmZeroOverrides && typeof body.pwmZeroOverrides === 'object'
+              ? { pwmZeroOverrides: body.pwmZeroOverrides }
+              : {}),
+            ...(body.posedPwm && typeof body.posedPwm === 'object'
+              ? { posedPwm: body.posedPwm }
+              : {}),
+            ...(body.posedRad && typeof body.posedRad === 'object'
+              ? { posedRad: body.posedRad }
+              : {}),
+            ...(typeof body.serial === 'string' && body.serial.trim()
+              ? { serial: body.serial.trim() }
+              : {}),
+          }),
+        },
+      );
+      if (!agent) {
+        sendApiError(
+          response,
+          502,
+          'ORIGINMAN_BUNDLE_BOARD_UNREACHABLE',
+          '所选 X5 的 BoardAgent 暂不可达。',
+          { retryable: true },
+        );
+        return;
+      }
+      if (agent.status === 404) {
+        sendApiError(
+          response,
+          409,
+          'ORIGINMAN_BUNDLE_AGENT_UPGRADE_REQUIRED',
+          '所选 X5 的 BoardAgent 版本较旧，暂不支持在线被动标定；请升级板端 agent。',
+        );
+        return;
+      }
+      response.status(agent.status).json({
+        ...agent.payload,
+        runId,
+        deviceId: station.device.id,
+        deviceName: station.device.name || station.device.id,
+      });
+    }),
+  );
+
+  // Managed, spotter-confirmed OriginMan live execution on RDK X5 (requires preflightToken + confirm="YES").
+  router.post(
+    api('/board-station/originman-cpu-bundle/run'),
+    wrapAsync(async (request, response) => {
+      noStore(response);
+      const body =
+        request.body && typeof request.body === 'object' && !Array.isArray(request.body)
+          ? (request.body as Record<string, unknown>)
+          : {};
+      const runId = typeof body.runId === 'string' ? body.runId.trim() : '';
+      const preflightToken =
+        typeof body.preflightToken === 'string' ? body.preflightToken.trim() : '';
+      const confirm = typeof body.confirm === 'string' ? body.confirm.trim() : '';
+      const mode = typeof body.mode === 'string' ? body.mode.trim().toLowerCase() : 'safe';
+      if (!runId || !/^[\w.-]{1,120}$/.test(runId)) {
+        sendApiError(
+          response,
+          400,
+          'ORIGINMAN_RUN_INVALID_RUN_ID',
+          '请提供明确的 OriginMan Run ID。',
+        );
+        return;
+      }
+      if (confirm !== 'YES') {
+        sendApiError(
+          response,
+          400,
+          'ORIGINMAN_RUN_CONFIRM_REQUIRED',
+          '真机启动前必须由现场操作者扶稳机器人并明确传入 confirm="YES"。',
+        );
+        return;
+      }
+      if (!preflightToken) {
+        sendApiError(
+          response,
+          400,
+          'ORIGINMAN_RUN_PREFLIGHT_REQUIRED',
+          '请先执行 stage-preflight 只读自检取得有效自检令牌，再确认启动。',
+        );
+        return;
+      }
+      if (!['safe', 'staged', 'full'].includes(mode)) {
+        sendApiError(
+          response,
+          400,
+          'ORIGINMAN_RUN_INVALID_MODE',
+          'mode 仅支持 safe（首跑减权）、staged（半放权）或 full（全权限）。',
+        );
+        return;
+      }
+      const station = await resolveStation(request, response);
+      if (!station || !requirePermission(request, response, 'edit-or-operate')) return;
+      if (station.device.boardPlatform !== 'rdk-x5') {
+        sendApiError(
+          response,
+          409,
+          'ORIGINMAN_BUNDLE_X5_REQUIRED',
+          '请选择已识别为 RDK X5 的设备。',
+        );
+        return;
+      }
+      const options = stationOptions(request, { deviceTunnelOnly: true });
+      if (!options.baseUrl) {
+        sendApiError(
+          response,
+          503,
+          'ORIGINMAN_BUNDLE_TUNNEL_REQUIRED',
+          '请先在设备管理连接所选 X5，确认设备隧道在线。',
+          { retryable: true },
+        );
+        return;
+      }
+      if (!deps.getRun) {
+        sendApiError(response, 501, 'ORIGINMAN_RUN_UNAVAILABLE', '当前平台未接入训练记录来源。');
+        return;
+      }
+      const run = await deps.getRun(runId, station.owner);
+      if (!run) {
+        sendApiError(response, 404, 'SIM2REAL_RUN_NOT_FOUND', '训练运行不存在，或不属于当前账号。');
+        return;
+      }
+      if (
+        run.status !== 'completed' ||
+        run.mock === true ||
+        run.contractId !== 'custom-policy-originman-reference-v2' ||
+        !run.artifact?.sha256 ||
+        !/^[a-f0-9]{64}$/.test(run.artifact.sha256)
+      ) {
+        sendApiError(
+          response,
+          409,
+          'ORIGINMAN_RUN_INCOMPATIBLE',
+          '仅支持已完成且生成真实 ONNX 的 OriginMan 参考跟跳 v2 运行在 X5 上执行。',
+        );
+        return;
+      }
+      if (run.metrics?.originmanReference?.qualityGatePassed === false) {
+        sendApiError(
+          response,
+          409,
+          'ORIGINMAN_RUN_QUALITY_GATE_FAILED',
+          '该 Run 未通过仿真质量门，禁止真机启动。',
+        );
+        return;
+      }
+      const agent = await stationAgentFetchWithStatus('/v1/station/originman-cpu-bundle/run', {
+        ...options,
+        method: 'POST',
+        timeoutMs: 20_000,
+        body: JSON.stringify({
+          runId: run.id,
+          policySha256: run.artifact.sha256,
+          preflightToken,
+          confirm: 'YES',
+          mode,
+          deviceId: station.device.id,
+          ...(body.stopOriginmanService === true ? { stopOriginmanService: true } : {}),
+          ...(typeof body.seconds === 'number' ? { seconds: body.seconds } : {}),
+          ...(typeof body.writeHz === 'number' ? { writeHz: body.writeHz } : {}),
+          ...(typeof body.readPeriod === 'number' ? { readPeriod: body.readPeriod } : {}),
+          ...(typeof body.tiltStop === 'number' ? { tiltStop: body.tiltStop } : {}),
+          ...(typeof body.notes === 'string' && body.notes.trim()
+            ? { notes: body.notes.trim().slice(0, 500) }
+            : {}),
+        }),
+      });
+      if (!agent) {
+        sendApiError(
+          response,
+          502,
+          'ORIGINMAN_BUNDLE_BOARD_UNREACHABLE',
+          '所选 X5 的 BoardAgent 暂不可达。',
+          { retryable: true },
+        );
+        return;
+      }
+      if (agent.status === 404) {
+        sendApiError(
+          response,
+          409,
+          'ORIGINMAN_BUNDLE_AGENT_UPGRADE_REQUIRED',
+          '所选 X5 的 BoardAgent 版本较旧，暂不支持平台托管真机启动；请升级板端 agent。',
+        );
+        return;
+      }
+      response.status(agent.status).json({
+        ...agent.payload,
+        runId: run.id,
+        deviceId: station.device.id,
+        deviceName: station.device.name || station.device.id,
+      });
+    }),
+  );
+
+  // Helper to idempotently auto-record a finished managed OriginMan board run into the ledger.
+  const maybeAutoRecordManagedOriginmanRun = async (
+    agentPayload: Record<string, unknown>,
+    station: { owner: string | undefined; device: { id: string; name?: string } },
+  ) => {
+    if (!deps.recordManagedBoardRun) return null;
+    const state = String(agentPayload.state ?? '');
+    const active = agentPayload.active === true;
+    const sessionId =
+      typeof agentPayload.sessionId === 'string' ? agentPayload.sessionId.trim() : '';
+    const boardPayload =
+      agentPayload.boardRunPayload && typeof agentPayload.boardRunPayload === 'object'
+        ? (agentPayload.boardRunPayload as Record<string, unknown>)
+        : null;
+    if (
+      active ||
+      !['completed', 'stopped', 'failed'].includes(state) ||
+      !sessionId ||
+      !boardPayload ||
+      typeof boardPayload.runId !== 'string' ||
+      typeof boardPayload.policySha256 !== 'string' ||
+      !/^[a-f0-9]{64}$/i.test(boardPayload.policySha256)
+    ) {
+      return null;
+    }
+    try {
+      return await deps.recordManagedBoardRun(
+        {
+          runId: boardPayload.runId,
+          deviceId: station.device.id,
+          deviceName: station.device.name || station.device.id,
+          sessionId,
+          payload: boardPayload,
+        },
+        station.owner,
+      );
+    } catch {
+      return null;
+    }
+  };
+
+  // Read-only OriginMan live execution status + automatic ledger recording on terminal state.
+  router.get(
+    api('/board-station/originman-cpu-bundle/status'),
+    wrapAsync(async (request, response) => {
+      noStore(response);
+      const station = await resolveStation(request, response);
+      if (!station) return;
+      const options = stationOptions(request, { deviceTunnelOnly: true });
+      if (!options.baseUrl) {
+        sendApiError(
+          response,
+          503,
+          'ORIGINMAN_BUNDLE_TUNNEL_REQUIRED',
+          '请先在设备管理连接所选 X5，确认设备隧道在线。',
+          { retryable: true },
+        );
+        return;
+      }
+      const agent = await stationAgentFetchWithStatus('/v1/station/originman-cpu-bundle/status', {
+        ...options,
+        method: 'GET',
+        timeoutMs: 10_000,
+      });
+      if (!agent) {
+        sendApiError(
+          response,
+          502,
+          'ORIGINMAN_BUNDLE_BOARD_UNREACHABLE',
+          '所选 X5 的 BoardAgent 暂不可达。',
+          { retryable: true },
+        );
+        return;
+      }
+      if (agent.status === 404) {
+        sendApiError(
+          response,
+          409,
+          'ORIGINMAN_BUNDLE_AGENT_UPGRADE_REQUIRED',
+          '所选 X5 的 BoardAgent 版本较旧，暂不支持托管状态查询；请升级板端 agent。',
+        );
+        return;
+      }
+      const autoRecorded =
+        agent.status === 200
+          ? await maybeAutoRecordManagedOriginmanRun(agent.payload, station)
+          : null;
+      response.status(agent.status).json({
+        ...agent.payload,
+        deviceId: station.device.id,
+        deviceName: station.device.name || station.device.id,
+        ...(autoRecorded ? { autoRecordedDeployment: autoRecorded } : {}),
+      });
+    }),
+  );
+
+  // Always-on OriginMan emergency stop + auto-record of final stopped summary.
+  router.post(
+    api('/board-station/originman-cpu-bundle/stop'),
+    wrapAsync(async (request, response) => {
+      noStore(response);
+      const station = await resolveStation(request, response);
+      if (!station) return;
+      const options = stationOptions(request, { deviceTunnelOnly: true });
+      if (!options.baseUrl) {
+        sendApiError(
+          response,
+          503,
+          'ORIGINMAN_BUNDLE_TUNNEL_REQUIRED',
+          '请先在设备管理连接所选 X5，确认设备隧道在线。',
+          { retryable: true },
+        );
+        return;
+      }
+      const agent = await stationAgentFetchWithStatus('/v1/station/originman-cpu-bundle/stop', {
+        ...options,
+        method: 'POST',
+        timeoutMs: 12_000,
+      });
+      if (!agent) {
+        sendApiError(
+          response,
+          502,
+          'ORIGINMAN_BUNDLE_BOARD_UNREACHABLE',
+          '板端 agent 不可达，无法确认 OriginMan 急停，请现场立即手动扶稳或断电！',
+          { retryable: true },
+        );
+        return;
+      }
+      if (agent.status === 404) {
+        // Fallback to general policy/stop on older agents so stop never dead-ends.
+        const fallback = await stationAgentFetchWithStatus('/v1/station/policy/stop', {
+          ...options,
+          method: 'POST',
+          timeoutMs: 10_000,
+        });
+        response.status(fallback?.status ?? 200).json({
+          ...(fallback?.payload ?? { ok: true }),
+          deviceId: station.device.id,
+          legacyStopFallback: true,
+        });
+        return;
+      }
+      const nestedStatus =
+        agent.payload.status && typeof agent.payload.status === 'object'
+          ? (agent.payload.status as Record<string, unknown>)
+          : null;
+      const autoRecorded =
+        agent.status === 200 && nestedStatus
+          ? await maybeAutoRecordManagedOriginmanRun(nestedStatus, station)
+          : null;
+      response.status(agent.status).json({
+        ...agent.payload,
+        deviceId: station.device.id,
+        deviceName: station.device.name || station.device.id,
+        ...(autoRecorded ? { autoRecordedDeployment: autoRecorded } : {}),
       });
     }),
   );

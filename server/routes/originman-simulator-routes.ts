@@ -42,11 +42,14 @@ export function registerOriginmanSimulatorRoutes(
     wrapAsync(async (request, response) => {
       if (deps.owner(request, response) === null) return;
       response.setHeader('Cache-Control', 'no-store');
+      const available = simulator.available();
       response.json({
         ok: true,
-        mujocoAvailable: simulator.available(),
+        available,
+        mujocoAvailable: available,
         controlHz: 50,
         webglSupported: true,
+        simulationOnly: true,
       });
     }),
   );

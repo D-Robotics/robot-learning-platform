@@ -12,6 +12,7 @@ import {
   canonicalDanceConfig,
   danceTrainingBatchSize,
 } from './dance-training.mjs';
+import { isReferenceDance, motionProperties, validateReferenceDance } from './originman-motion.mjs';
 import { REWARD_TUNING_LIMITS } from './originman-dance-config.mjs';
 import { bindTrainingGoal, openTrainingGoalJournal } from './submission-journal.mjs';
 
@@ -34,21 +35,29 @@ const goalChoreography = {
 export const DANCE_ITERATION_TOOL = {
   name: 'rdk_originman_dance_iterate',
   description:
-    'OriginMan 舞蹈自动迭代首选（仅仿真）。给定 totalSteps 与 dance（bpm、sections）自动选卡、64 并行并在未达标时单变量调奖；收到后台回执立刻按 studioNavigation 打开右侧页，续查原样传 nextArguments。',
+    'OriginMan 舞蹈与参考跟跳自动迭代调优首选。支持可上真机的参考跟跳 v2（传 dance:{presetId|blocks|retainedTrajectorySha256} + totalSteps，或传已有跟跳 runId + additionalSteps 自动扩预算/续训直至达到可上机标准），也支持旧节拍舞（bpm、sections）。收到回执按 studioNavigation 打开右侧页，续查原样传 nextArguments。',
   inputSchema: {
     type: 'object',
     additionalProperties: false,
     properties: {
-      goal: { type: 'string', enum: ['dance-quality-gate', 'original-quality-gate'] },
+      goal: {
+        type: 'string',
+        enum: ['dance-quality-gate', 'original-quality-gate', 'reference-board-ready'],
+      },
       contextId: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$' },
       resumeContextId: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$' },
       pollAfter: { type: 'integer', minimum: 0 },
       computeResourceId: { type: 'string', minLength: 1, maxLength: 160 },
       modelId: { type: 'string', minLength: 1, maxLength: 160 },
+      numEnvs: { type: 'integer', enum: [1, 2, 4, 8, 16, 32, 64] },
+      resumeFromCheckpoint: {
+        type: 'boolean',
+        description: '可选（参考跟跳自动迭代）：为 true 时优先从上一轮已完成检查点断点续训。',
+      },
       dance: {
-        ...DANCE_CONFIG_SCHEMA,
-        required: ['bpm', 'sections'],
-        properties: goalChoreography,
+        type: 'object',
+        additionalProperties: false,
+        properties: { ...goalChoreography, ...motionProperties },
       },
       totalSteps: { ...stepBudgetSchema, minimum: 8192 },
       runId: { type: 'string', pattern: runIdPattern.source },
@@ -62,6 +71,252 @@ export const DANCE_ITERATION_TOOL = {
   },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
 };
+
+function alignReferenceSteps(steps) {
+  const clamped = Math.max(8192, Math.min(2_000_000, Math.floor(steps / 4096) * 4096));
+  return clamped;
+}
+
+/**
+ * Automatic multi-round iteration for board-deployable OriginMan reference-v2
+ * runs (preset / blocks / imported custom trajectory). Escalates training budget
+ * and leverages checkpoint warm-start (`resumeFromRunId`) until the policy clears
+ * both qualityGatePassed and recommendedForBoard (non-silent-failure, non-quick-check).
+ */
+export async function iterateReferenceDance(
+  input,
+  { upstream, baseUrl, signal, contextId: fallbackContextId },
+) {
+  if (!upstream?.submitOriginmanMotion) {
+    throw Error('请先连接机器人学习平台，再启动参考跟跳自动迭代。');
+  }
+  const hasRunId = typeof input.runId === 'string' && input.runId.trim().length > 0;
+  const totalBudget = hasRunId ? Number(input.additionalSteps ?? 0) : Number(input.totalSteps ?? 0);
+  if (!Number.isSafeInteger(totalBudget) || totalBudget < 0 || totalBudget > 2_000_000) {
+    throw Error('请提供有效的参考跟跳迭代步数预算（0–2,000,000）。');
+  }
+  const numEnvs = Number.isInteger(input.numEnvs) ? input.numEnvs : 64;
+  const resolveComputeId = async (preferred) => {
+    if (typeof preferred === 'string' && preferred.trim()) return preferred.trim();
+    if (typeof upstream.readOnlineComputeSummary === 'function') {
+      const summary = await upstream.readOnlineComputeSummary({ signal }).catch(() => null);
+      const first = summary?.resources?.[0]?.id;
+      if (first) return first;
+    }
+    throw Error('未找到可用的在线跟跳算力机，请先指定 computeResourceId。');
+  };
+
+  let parentRun = null;
+  let composition = null;
+  let retainedTrajectorySha256 = null;
+  let displayName = null;
+  let bpm = null;
+  let expectedTrajectorySha256 = null;
+  let expectedStanceProfile = null;
+  let previousSteps = 0;
+  let nextSeed = 7;
+
+  if (hasRunId) {
+    if (!upstream.readTrainingRun) throw Error('当前连接无法读取原训练记录。');
+    parentRun = await upstream.readTrainingRun(input.runId.trim(), { signal, allowPrefix: true });
+    if (!parentRun || parentRun.taskId !== 'originman-reference-track') {
+      throw Error('指定 Run 不是 OriginMan 参考跟跳任务。');
+    }
+    const runUrl =
+      baseUrl.replace(/\/+$/, '') +
+      '/originman-reference-run.html?runId=' +
+      encodeURIComponent(parentRun.id);
+    if (['queued', 'running'].includes(parentRun.status)) {
+      return {
+        ok: true,
+        track: 'reference-v2',
+        state: 'waiting',
+        runId: parentRun.id,
+        status: parentRun.status,
+        remainingSteps: totalBudget,
+        links: { runDetail: runUrl },
+        studioNavigation: { tool: 'studio_open_url', arguments: { url: runUrl } },
+        nextTool: DANCE_ITERATION_TOOL.name,
+        nextArguments: {
+          goal: 'reference-board-ready',
+          runId: parentRun.id,
+          additionalSteps: totalBudget,
+          ...(input.computeResourceId ? { computeResourceId: input.computeResourceId } : {}),
+        },
+        studentReply: `参考跟跳 Run \`${parentRun.id}\` 正在${parentRun.status === 'queued' ? '排队' : '训练'}中，剩余自动迭代预算 ${totalBudget.toLocaleString('zh-CN')} 步；完成后会自动核对是否达到上机标准。`,
+      };
+    }
+    const refMetrics = parentRun.metrics?.originmanReference ?? {};
+    const passed = refMetrics.qualityGatePassed === true;
+    const silent =
+      refMetrics.silentFailure === true ||
+      (passed && refMetrics.policySelection === 'reference-baseline');
+    const prevTrainingSteps = Number(
+      parentRun.metrics?.trainingSteps ??
+        parentRun.training?.originmanReferenceSummary?.trainingSteps ??
+        0,
+    );
+    const quickCheck =
+      refMetrics.quickCheck === true || (prevTrainingSteps > 0 && prevTrainingSteps < 65_536);
+    const recommended =
+      typeof refMetrics.recommendedForBoard === 'boolean'
+        ? refMetrics.recommendedForBoard
+        : Boolean(passed && !silent && !quickCheck);
+    if (parentRun.status === 'completed' && passed && recommended && !silent) {
+      return {
+        ok: true,
+        track: 'reference-v2',
+        state: 'passed',
+        stopWorkflow: true,
+        runId: parentRun.id,
+        recommendedForBoard: true,
+        improvementPct: refMetrics.improvementPct ?? null,
+        links: { runDetail: runUrl },
+        studioNavigation: { tool: 'studio_open_url', arguments: { url: runUrl } },
+        nextTool: 'rdk_originman_dance_cpu_rehearse',
+        nextArguments: { runId: parentRun.id, mode: 'stage-preflight' },
+        studentReply:
+          `参考跟跳 Run \`${parentRun.id}\` 已通过仿真质量门并达到上机标准` +
+          (typeof refMetrics.improvementPct === 'number'
+            ? `（相对零残差基线改善 ${refMetrics.improvementPct.toFixed(1)}%）`
+            : '') +
+          '，自动迭代结束！下一步可直接说“推到 X5 做只读自检”准备上真机。',
+      };
+    }
+    if (totalBudget < 8192) {
+      return {
+        ok: true,
+        track: 'reference-v2',
+        state: 'budget-exhausted',
+        stopWorkflow: true,
+        runId: parentRun.id,
+        recommendedForBoard: false,
+        links: { runDetail: runUrl },
+        studioNavigation: { tool: 'studio_open_url', arguments: { url: runUrl } },
+        studentReply: `参考跟跳 Run \`${parentRun.id}\` 尚未达到推荐上机标准，且剩余步数预算不足 8,192 步，已停止自动迭代。可追加预算继续调优或查看回放定位原因。`,
+      };
+    }
+    previousSteps = Number(
+      parentRun.metrics?.trainingSteps ??
+        parentRun.training?.originmanReferenceSummary?.trainingSteps ??
+        0,
+    );
+    const prevSeed = Number(parentRun.training?.originmanReferenceSummary?.seed ?? 7);
+    nextSeed = refMetrics.ppoStabilityPassed === false ? prevSeed + 1 : prevSeed;
+    const comp = parentRun.training?.originmanReferenceComposition;
+    const trajSha =
+      comp?.trajectorySha256 ?? parentRun.training?.originmanReferenceSummary?.trajectorySha256;
+    if (typeof trajSha === 'string' && /^[a-f0-9]{64}$/.test(trajSha)) {
+      retainedTrajectorySha256 = trajSha;
+      displayName = comp?.displayName ?? parentRun.label ?? 'OriginMan 参考跟跳';
+      bpm = typeof comp?.bpm === 'number' ? comp.bpm : 100;
+    } else {
+      throw Error('原 Run 缺少可追溯的参考轨迹摘要，无法自动发起下一轮跟跳迭代。');
+    }
+  } else {
+    if (totalBudget < 8192) {
+      throw Error('参考跟跳自动迭代首轮预算至少需要 8,192 步。');
+    }
+    const validated = validateReferenceDance(input.dance);
+    if (Object.hasOwn(validated, 'retainedTrajectorySha256')) {
+      retainedTrajectorySha256 = validated.retainedTrajectorySha256;
+      displayName = validated.displayName ?? '自定义参考动作';
+      bpm = validated.bpm ?? 100;
+    } else {
+      if (!upstream.previewOriginmanMotion) throw Error('请先连接机器人学习平台。');
+      const { preview } = await upstream.previewOriginmanMotion(validated, { signal });
+      if (typeof preview?.trajectorySha256 !== 'string') {
+        throw Error('平台未返回可验证的参考轨迹摘要。');
+      }
+      composition = validated;
+      expectedTrajectorySha256 = preview.trajectorySha256;
+      expectedStanceProfile = preview.stanceProfile ?? null;
+      displayName = preview.displayName ?? validated.presetId ?? '参考跟跳编排';
+    }
+  }
+
+  const computeResourceId = await resolveComputeId(
+    input.computeResourceId ?? parentRun?.computeResourceId,
+  );
+  const desiredSteps = hasRunId
+    ? Math.min(totalBudget, Math.max(262_144, previousSteps > 0 ? previousSteps * 2 : 262_144))
+    : Math.min(totalBudget, totalBudget >= 503_808 ? 503_808 : totalBudget);
+  const roundSteps = alignReferenceSteps(desiredSteps);
+  const remainingAfter = Math.max(0, totalBudget - roundSteps);
+  const canWarmStart =
+    hasRunId &&
+    input.resumeFromCheckpoint !== false &&
+    parentRun?.status === 'completed' &&
+    parentRun.metrics?.originmanReference?.ppoStabilityPassed !== false;
+  const roundContextId =
+    (typeof input.contextId === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,18}$/.test(input.contextId)
+      ? input.contextId
+      : fallbackContextId || 'ref') +
+    '-' +
+    createHash('sha256')
+      .update(
+        JSON.stringify([
+          parentRun?.id ?? 'init',
+          retainedTrajectorySha256 ?? expectedTrajectorySha256 ?? '',
+          roundSteps,
+          nextSeed,
+        ]),
+      )
+      .digest('hex')
+      .slice(0, 6);
+
+  const submitted = await upstream.submitOriginmanMotion(
+    {
+      contextId: roundContextId.slice(0, 24),
+      computeResourceId,
+      numEnvs,
+      ...(retainedTrajectorySha256
+        ? {
+            retainedTrajectorySha256,
+            ...(displayName ? { displayName } : {}),
+            ...(bpm !== null ? { bpm } : {}),
+          }
+        : {
+            composition,
+            expectedTrajectorySha256,
+            ...(expectedStanceProfile ? { expectedStanceProfile } : {}),
+          }),
+      trainingSteps: roundSteps,
+      seed: nextSeed,
+      ...(canWarmStart ? { resumeFromRunId: parentRun.id } : {}),
+    },
+    { signal },
+  );
+  const newRunId = submitted.run.id;
+  const runUrl =
+    baseUrl.replace(/\/+$/, '') +
+    '/originman-reference-run.html?runId=' +
+    encodeURIComponent(newRunId);
+  return {
+    ok: true,
+    track: 'reference-v2',
+    state: 'waiting',
+    runId: newRunId,
+    ...(parentRun ? { parentRunId: parentRun.id } : {}),
+    resumedFromCheckpoint: Boolean(canWarmStart),
+    roundSteps,
+    remainingSteps: remainingAfter,
+    computeResourceId,
+    links: { runDetail: runUrl },
+    studioNavigation: { tool: 'studio_open_url', arguments: { url: runUrl } },
+    nextTool: DANCE_ITERATION_TOOL.name,
+    nextArguments: {
+      goal: 'reference-board-ready',
+      runId: newRunId,
+      additionalSteps: remainingAfter,
+      computeResourceId,
+    },
+    studentReply:
+      `已提交可上真机的参考跟跳${hasRunId ? '新一轮自动迭代' : '自动迭代首轮'}训练（Run \`${newRunId}\`，本轮 ${roundSteps.toLocaleString('zh-CN')} 步` +
+      (canWarmStart ? `，基于 \`${parentRun.id}\` 检查点续训` : '') +
+      `，剩余预算 ${remainingAfter.toLocaleString('zh-CN')} 步）。已在右侧打开实时训练页面，训练结束后可继续核验是否达到上机标准。`,
+  };
+}
 
 function chooseChange(run, remaining, batchSize) {
   const original = run.training.originmanDance;

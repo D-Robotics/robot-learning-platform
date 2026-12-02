@@ -4334,7 +4334,13 @@ export async function recordSim2RealBoardRunDeployment(
       compatibility: copy(input.compatibility),
       steps: copy(input.steps),
       verification: copy(input.verification),
-      boardRunEvidence: copy({ ...input.boardRunEvidence, policySha256: sha, attested: false }),
+      boardRunEvidence: copy({
+        ...input.boardRunEvidence,
+        policySha256: sha,
+        attested:
+          input.boardRunEvidence.source === 'board-agent-managed' &&
+          input.boardRunEvidence.attested === true,
+      }),
       executedAt: input.executedAt,
       createdAt: now,
       updatedAt: now,

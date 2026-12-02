@@ -1126,6 +1126,33 @@ export async function connectAuthenticatedCore({
       );
       return { ...preview, ...(workspaceAccountId !== undefined && { workspaceAccountId }) };
     },
+    async listImportedOriginmanMotions({ signal } = {}) {
+      const { accountId, cookie } = await verifiedWorkspaceSession();
+      const requestSignal = AbortSignal.any([
+        AbortSignal.timeout(15_000),
+        ...(signal ? [signal] : []),
+      ]);
+      return readWorkspaceJson('/originman-motion/imported', requestSignal, accountId, {}, cookie);
+    },
+    async importOriginmanMotion(input = {}, { signal } = {}) {
+      const { accountId, cookie } = await verifiedWorkspaceSession();
+      const requestSignal = AbortSignal.any([
+        AbortSignal.timeout(45_000),
+        ...(signal ? [signal] : []),
+      ]);
+      const result = await readWorkspaceJson(
+        '/originman-motion/import',
+        requestSignal,
+        accountId,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(input),
+        },
+        cookie,
+      );
+      return { ...result, workspaceAccountId: accountId };
+    },
     async submitOriginmanMotion(args, { signal, expectedAccountId } = {}) {
       const { accountId, cookie } = await verifiedWorkspaceSession();
       assertMotionAccount(accountId, expectedAccountId);
@@ -1134,9 +1161,15 @@ export async function connectAuthenticatedCore({
         computeResourceId,
         numEnvs,
         composition,
+        retainedTrajectorySha256,
+        displayName,
+        bpm,
         trainingSteps,
         expectedTrajectorySha256,
         expectedStanceProfile,
+        seed = 7,
+        resumeFrom,
+        resumeFromRunId,
       } = args;
       const post = (route, body, headers) =>
         readWorkspaceJson(
@@ -1150,8 +1183,53 @@ export async function connectAuthenticatedCore({
           },
           cookie,
         );
+      let resolvedResumeFrom = resumeFrom;
+      if (!resolvedResumeFrom && typeof resumeFromRunId === 'string' && resumeFromRunId.trim()) {
+        const parentRes = await readWorkspaceJson(
+          '/runs/' + encodeURIComponent(resumeFromRunId.trim()),
+          signal,
+          accountId,
+          {},
+          cookie,
+        );
+        const parentRun = parentRes?.run;
+        if (
+          !parentRun ||
+          parentRun.status !== 'completed' ||
+          parentRun.mock === true ||
+          parentRun.taskId !== 'originman-reference-track'
+        ) {
+          throw new PluginRequestError(
+            'ORIGINMAN_RESUME_PARENT_INVALID',
+            '续训父任务必须为当前账号已完成且非模拟的 OriginMan 参考跟跳 Run。',
+            { httpStatus: 409 },
+          );
+        }
+        const ckpt = parentRun.checkpoint;
+        const extId = parentRun.externalRunId ?? parentRun.id;
+        resolvedResumeFrom = {
+          checkpointId: ckpt?.checkpointId || `originman-reference-${extId}-final`,
+          artifactRef: ckpt?.artifactRef || `artifact://originman-reference-ppo/${extId}/final.zip`,
+          ...(Number.isSafeInteger(ckpt?.iteration) ? { iteration: ckpt.iteration } : {}),
+        };
+      }
       const { modelId } = await post('/originman-reference/model', { computeResourceId });
       const taskId = 'originman-reference-track';
+      const originmanReference = retainedTrajectorySha256
+        ? {
+            retainedTrajectorySha256,
+            ...(displayName ? { displayName } : {}),
+            ...(typeof bpm === 'number' ? { bpm } : {}),
+            trainingSteps,
+            seed,
+          }
+        : {
+            composition,
+            expectedTrajectorySha256,
+            ...(expectedStanceProfile && { expectedStanceProfile }),
+            trainingSteps,
+            seed,
+          };
       const result = await post(
         '/runs',
         {
@@ -1160,7 +1238,8 @@ export async function connectAuthenticatedCore({
           requestedVia: 'agent',
           taskId,
           backend: 'local',
-          label: 'OriginMan · 参考舞蹈',
+          label: displayName ? `OriginMan · ${displayName}` : 'OriginMan · 参考舞蹈',
+          ...(resolvedResumeFrom ? { resumeFrom: resolvedResumeFrom } : {}),
           training: {
             profile: trainingSteps === 8192 ? 'smoke' : 'standard',
             algorithm: 'ppo',
@@ -1168,13 +1247,7 @@ export async function connectAuthenticatedCore({
             video: true,
             maxIterations: trainingSteps / 4096,
             numEnvs,
-            originmanReference: {
-              composition,
-              expectedTrajectorySha256,
-              ...(expectedStanceProfile && { expectedStanceProfile }),
-              trainingSteps,
-              seed: 7,
-            },
+            originmanReference,
           },
         },
         { 'Idempotency-Key': 'originman-motion-' + contextId },
@@ -1866,6 +1939,306 @@ export async function connectAuthenticatedCore({
           },
         );
       return { ...receipt, ...status, phase: 'rehearsal' };
+    },
+    async originmanBoardEnv(
+      { action = 'check', deviceId, stopOriginmanService, installOnnxruntime, wheelDir } = {},
+      { signal } = {},
+    ) {
+      const { accountId, cookie: sessionCookie } = await verifiedWorkspaceSession();
+      const timeoutMs = action === 'prepare' && installOnnxruntime ? 190_000 : 30_000;
+      const requestSignal = AbortSignal.any([
+        AbortSignal.timeout(timeoutMs),
+        ...(signal ? [signal] : []),
+      ]);
+      const read = (route, options) =>
+        readWorkspaceJson(route, requestSignal, accountId, options, sessionCookie);
+      const { devices } = await read('/board-station/devices');
+      const eligible = Array.isArray(devices)
+        ? devices.filter((item) => item?.boardPlatform === 'rdk-x5' && item.status === 'connected')
+        : [];
+      let target = deviceId ? eligible.find((item) => item.id === deviceId) : null;
+      if (!deviceId) {
+        if (eligible.length === 1) target = eligible[0];
+        else if (eligible.length === 0) {
+          return {
+            ok: false,
+            status: 'blocked',
+            blocker: 'x5-not-connected',
+            stopWorkflow: true,
+            nextAction: '当前没有已接通的 RDK X5，请先在设备管理接通目标板卡。',
+          };
+        } else {
+          return {
+            ok: true,
+            status: 'select-device',
+            stopWorkflow: true,
+            devices: eligible.map((d) => ({ id: d.id, name: d.name || d.id })),
+            nextAction: '检测到多台在线 RDK X5，请明确指定一台设备 ID。',
+          };
+        }
+      }
+      if (!target) {
+        return {
+          ok: false,
+          status: 'blocked',
+          blocker: 'x5-device-unavailable',
+          stopWorkflow: true,
+          nextAction: '指定设备未登记为已接通的 RDK X5，请先检查设备连接。',
+        };
+      }
+      const query = '?' + new URLSearchParams({ deviceId: target.id });
+      if (action === 'prepare') {
+        return read('/board-station/originman-env/prepare' + query, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            ...(stopOriginmanService === true ? { stopOriginmanService: true } : {}),
+            ...(installOnnxruntime === true ? { installOnnxruntime: true } : {}),
+            ...(wheelDir ? { wheelDir } : {}),
+          }),
+        });
+      }
+      return read('/board-station/originman-env' + query);
+    },
+    async originmanBoardCalibrate(input = {}, { signal } = {}) {
+      const { accountId, cookie: sessionCookie } = await verifiedWorkspaceSession();
+      const requestSignal = AbortSignal.any([
+        AbortSignal.timeout(35_000),
+        ...(signal ? [signal] : []),
+      ]);
+      const read = (route, options) =>
+        readWorkspaceJson(route, requestSignal, accountId, options, sessionCookie);
+      const { devices } = await read('/board-station/devices');
+      const eligible = Array.isArray(devices)
+        ? devices.filter((item) => item?.boardPlatform === 'rdk-x5' && item.status === 'connected')
+        : [];
+      const target = input.deviceId
+        ? eligible.find((item) => item.id === input.deviceId)
+        : eligible.length === 1
+          ? eligible[0]
+          : null;
+      if (!target) {
+        return {
+          ok: false,
+          status: 'blocked',
+          blocker: eligible.length ? 'x5-device-id-required' : 'x5-not-connected',
+          stopWorkflow: true,
+          devices: eligible.map((d) => ({ id: d.id, name: d.name || d.id })),
+          nextAction: eligible.length
+            ? '请指定一台已接通的 RDK X5 设备 ID。'
+            : '当前没有已接通的 RDK X5，请先在设备管理接通目标板卡。',
+        };
+      }
+      const { deviceId: _ignored, ...body } = input;
+      return read(
+        '/board-station/originman-cpu-bundle/calibrate?' +
+          new URLSearchParams({ deviceId: target.id }),
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+      );
+    },
+    async originmanBoardRun(input = {}, { signal } = {}) {
+      const { accountId, cookie: sessionCookie } = await verifiedWorkspaceSession();
+      const requestSignal = AbortSignal.any([
+        AbortSignal.timeout(25_000),
+        ...(signal ? [signal] : []),
+      ]);
+      const read = (route, options) =>
+        readWorkspaceJson(route, requestSignal, accountId, options, sessionCookie);
+      const { devices } = await read('/board-station/devices');
+      const eligible = Array.isArray(devices)
+        ? devices.filter((item) => item?.boardPlatform === 'rdk-x5' && item.status === 'connected')
+        : [];
+      const target = input.deviceId
+        ? eligible.find((item) => item.id === input.deviceId)
+        : eligible.length === 1
+          ? eligible[0]
+          : null;
+      if (!target) {
+        return {
+          ok: false,
+          status: 'blocked',
+          blocker: eligible.length ? 'x5-device-id-required' : 'x5-not-connected',
+          stopWorkflow: true,
+          devices: eligible.map((d) => ({ id: d.id, name: d.name || d.id })),
+          nextAction: eligible.length
+            ? '请明确指定一台已接通的 RDK X5 设备 ID 再启动真机运行。'
+            : '当前没有已接通的 RDK X5，请先在设备管理接通目标板卡。',
+        };
+      }
+      const { deviceId: _ignored, ...body } = input;
+      return read(
+        '/board-station/originman-cpu-bundle/run?' + new URLSearchParams({ deviceId: target.id }),
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+      );
+    },
+    async originmanBoardStatus({ deviceId } = {}, { signal } = {}) {
+      const { accountId, cookie: sessionCookie } = await verifiedWorkspaceSession();
+      const requestSignal = AbortSignal.any([
+        AbortSignal.timeout(15_000),
+        ...(signal ? [signal] : []),
+      ]);
+      const read = (route, options) =>
+        readWorkspaceJson(route, requestSignal, accountId, options, sessionCookie);
+      const { devices } = await read('/board-station/devices');
+      const eligible = Array.isArray(devices)
+        ? devices.filter((item) => item?.boardPlatform === 'rdk-x5' && item.status === 'connected')
+        : [];
+      const target = deviceId
+        ? eligible.find((item) => item.id === deviceId)
+        : eligible.length === 1
+          ? eligible[0]
+          : null;
+      if (!target) {
+        return {
+          ok: false,
+          status: 'blocked',
+          blocker: eligible.length ? 'x5-device-id-required' : 'x5-not-connected',
+          stopWorkflow: true,
+          devices: eligible.map((d) => ({ id: d.id, name: d.name || d.id })),
+          nextAction: eligible.length
+            ? '请指定一台已接通的 RDK X5 设备 ID 查询状态。'
+            : '当前没有已接通的 RDK X5。',
+        };
+      }
+      return read(
+        '/board-station/originman-cpu-bundle/status?' +
+          new URLSearchParams({ deviceId: target.id }),
+      );
+    },
+    async originmanBoardStop({ deviceId } = {}, { signal } = {}) {
+      const { accountId, cookie: sessionCookie } = await verifiedWorkspaceSession();
+      const requestSignal = AbortSignal.any([
+        AbortSignal.timeout(15_000),
+        ...(signal ? [signal] : []),
+      ]);
+      const read = (route, options) =>
+        readWorkspaceJson(route, requestSignal, accountId, options, sessionCookie);
+      const { devices } = await read('/board-station/devices');
+      const eligible = Array.isArray(devices)
+        ? devices.filter((item) => item?.boardPlatform === 'rdk-x5' && item.status === 'connected')
+        : [];
+      const target = deviceId
+        ? eligible.find((item) => item.id === deviceId)
+        : eligible.length === 1
+          ? eligible[0]
+          : null;
+      if (!target) {
+        return {
+          ok: false,
+          status: 'blocked',
+          blocker: eligible.length ? 'x5-device-id-required' : 'x5-not-connected',
+          stopWorkflow: true,
+          devices: eligible.map((d) => ({ id: d.id, name: d.name || d.id })),
+          nextAction: eligible.length
+            ? '请指定一台已接通的 RDK X5 设备 ID 执行急停。'
+            : '当前没有已接通的 RDK X5。',
+        };
+      }
+      return read(
+        '/board-station/originman-cpu-bundle/stop?' + new URLSearchParams({ deviceId: target.id }),
+        { method: 'POST' },
+      );
+    },
+    async originmanBoardClosedLoop({ runId, deviceId } = {}, { signal } = {}) {
+      const { accountId, cookie: sessionCookie } = await verifiedWorkspaceSession();
+      const requestSignal = AbortSignal.any([
+        AbortSignal.timeout(120_000),
+        ...(signal ? [signal] : []),
+      ]);
+      const read = (route, options) =>
+        readWorkspaceJson(route, requestSignal, accountId, options, sessionCookie);
+      const { devices } = await read('/board-station/devices');
+      const eligible = Array.isArray(devices)
+        ? devices.filter((item) => item?.boardPlatform === 'rdk-x5' && item.status === 'connected')
+        : [];
+      const target = deviceId
+        ? eligible.find((item) => item.id === deviceId)
+        : eligible.length === 1
+          ? eligible[0]
+          : null;
+      if (!target) {
+        return {
+          ok: false,
+          status: 'blocked',
+          blocker: eligible.length ? 'x5-device-id-required' : 'x5-not-connected',
+          stopWorkflow: true,
+          devices: eligible.map((d) => ({ id: d.id, name: d.name || d.id })),
+          nextAction: eligible.length
+            ? '请指定一台已接通的 RDK X5 设备 ID 启动板端闭环回放。'
+            : '当前没有已接通的 RDK X5，请先在设备管理接通目标板卡。',
+        };
+      }
+      return read(
+        '/board-station/originman-dance-board-closed-loop?' +
+          new URLSearchParams({ deviceId: target.id }),
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ runId }),
+        },
+      );
+    },
+    async originmanSimulator(
+      { action = 'status', sourceRunId, sessionId, renderMode = 'webgl', command } = {},
+      { signal } = {},
+    ) {
+      const { accountId, cookie: sessionCookie } = await verifiedWorkspaceSession();
+      const requestSignal = AbortSignal.any([
+        AbortSignal.timeout(25_000),
+        ...(signal ? [signal] : []),
+      ]);
+      const read = (route, options) =>
+        readWorkspaceJson(route, requestSignal, accountId, options, sessionCookie);
+      if (action === 'status') {
+        try {
+          return await read('/workshops/originman/simulator-status');
+        } catch (error) {
+          if (error?.httpStatus === 404) {
+            const catalog = await read('/workshops/originman');
+            return {
+              ok: true,
+              available: true,
+              mujocoAvailable: Boolean(catalog?.capabilities),
+              webglSupported: true,
+              controlHz: 50,
+              simulationOnly: true,
+              legacyFallback: true,
+            };
+          }
+          throw error;
+        }
+      }
+      if (action === 'start') {
+        return read('/workshops/originman/sessions', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            renderMode,
+            ...(sourceRunId ? { sourceRunId } : {}),
+          }),
+        });
+      }
+      if (action === 'command') {
+        return read('/workshops/originman/sessions/' + encodeURIComponent(sessionId) + '/command', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(command ?? {}),
+        });
+      }
+      if (action === 'stop') {
+        return read('/workshops/originman/sessions/' + encodeURIComponent(sessionId), {
+          method: 'DELETE',
+        });
+      }
+      throw new PluginRequestError('ORIGINMAN_SIMULATOR_INVALID_ACTION', '不支持的仿真操作。');
     },
     async verifyPolicyDownload(runId, sha256, { signal } = {}) {
       const response = await fetchPlatform(

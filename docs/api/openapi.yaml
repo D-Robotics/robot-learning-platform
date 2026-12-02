@@ -439,6 +439,38 @@ paths:
         "400": { description: The selection or expected preset digest is invalid }
         "404": { description: The selected item or its baked preview is unavailable }
         "409": { description: The baked preview or expected preset digest no longer matches }
+  /api/v1/duck/originman-motion/imported:
+    get:
+      tags: [workspace]
+      operationId: listImportedOriginManMotions
+      summary: List custom OriginMan reference trajectories imported by the signed-in account
+      responses:
+        "200": { description: Owner-scoped list of imported custom trajectories }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+  /api/v1/duck/originman-motion/import:
+    post:
+      tags: [workspace]
+      operationId: importOriginManMotion
+      summary: Parse, validate, and retain a custom OriginMan trajectory (.d6a, .npz, or .json)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                format: { type: string, enum: [json, d6a, npz] }
+                filename: { type: string }
+                displayName: { type: string }
+                bpm: { type: number }
+                balanceSoften: { type: boolean }
+                trajectory: { type: object }
+                bytesBase64: { type: string }
+      responses:
+        "200": { description: Imported trajectory digest, preview summary, and nextRunReference }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+        "413": { description: Uploaded motion exceeds maximum size limit }
   /api/v1/duck/originman-reference:
     get:
       tags: [workspace]
@@ -2493,6 +2525,146 @@ paths:
         "409": { description: Run, X5, or board agent version is incompatible. }
         "502": { description: Board agent unreachable or receipt mismatch. }
         "503": { description: No active tunnel for the selected X5. }
+  /api/v1/duck/board-station/originman-env:
+    get:
+      tags: [board-station]
+      operationId: getOriginManBoardEnvironment
+      summary: Read-only diagnostics for OriginMan X5 runtime readiness
+      parameters:
+        - in: query
+          name: deviceId
+          required: false
+          schema: { type: string }
+      responses:
+        "200": { description: X5 Python/onnxruntime/service/serial readiness or upgrade notice }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+        "502": { description: Board agent unreachable }
+        "503": { description: No active tunnel for the selected X5 }
+  /api/v1/duck/board-station/originman-env/prepare:
+    post:
+      tags: [board-station]
+      operationId: prepareOriginManBoardEnvironment
+      summary: Execute controlled OriginMan X5 environment preparation (stop service / install onnxruntime)
+      parameters:
+        - in: query
+          name: deviceId
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                stopOriginmanService: { type: boolean }
+                installOnnxruntime: { type: boolean }
+                wheelDir: { type: string }
+      responses:
+        "200": { description: Environment preparation actions and refreshed diagnostics }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+        "409": { description: Board busy or agent upgrade required }
+        "502": { description: Board agent unreachable }
+        "503": { description: No active tunnel for the selected X5 }
+  /api/v1/duck/board-station/originman-cpu-bundle/calibrate:
+    post:
+      tags: [board-station]
+      operationId: calibrateOriginManCpuBundle
+      summary: Zero-actuation passive servo zero check or validated joint_map.json update on staged X5 bundle
+      parameters:
+        - in: query
+          name: deviceId
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [runId]
+              properties:
+                runId: { type: string }
+                action: { type: string, enum: [check, apply] }
+                useLatestCheck: { type: boolean }
+                pwmZeroOverrides: { type: object }
+                serial: { type: string }
+      responses:
+        "200": { description: Passive calibration report or updated joint_map.json + refreshed preflightToken }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: Board busy, invalid override, or agent upgrade required }
+        "502": { description: Board agent unreachable }
+        "503": { description: No active tunnel for the selected X5 }
+  /api/v1/duck/board-station/originman-cpu-bundle/run:
+    post:
+      tags: [board-station]
+      operationId: startOriginManCpuBundleRun
+      summary: Start managed OriginMan X5 live policy execution after stage-preflight and spotter confirmation
+      parameters:
+        - in: query
+          name: deviceId
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [runId, preflightToken, confirm]
+              properties:
+                runId: { type: string }
+                preflightToken: { type: string }
+                confirm: { type: string, enum: ["YES"] }
+                mode: { type: string, enum: [safe, staged, full] }
+                stopOriginmanService: { type: boolean }
+                seconds: { type: number }
+                writeHz: { type: number }
+                readPeriod: { type: number }
+                tiltStop: { type: number }
+                notes: { type: string }
+      responses:
+        "200": { description: Managed OriginMan execution session started on X5 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: Run incompatible, preflight token invalid/expired, or board busy }
+        "502": { description: Board agent unreachable }
+        "503": { description: No active tunnel for the selected X5 }
+  /api/v1/duck/board-station/originman-cpu-bundle/status:
+    get:
+      tags: [board-station]
+      operationId: getOriginManCpuBundleStatus
+      summary: Read managed OriginMan X5 live run state and automatically record finished runs into ledger
+      parameters:
+        - in: query
+          name: deviceId
+          required: false
+          schema: { type: string }
+      responses:
+        "200": { description: Current/latest managed OriginMan run status and optional autoRecordedDeployment }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+        "409": { description: Board agent upgrade required }
+        "502": { description: Board agent unreachable }
+        "503": { description: No active tunnel for the selected X5 }
+  /api/v1/duck/board-station/originman-cpu-bundle/stop:
+    post:
+      tags: [board-station]
+      operationId: stopOriginManCpuBundleRun
+      summary: Always-on emergency stop for active managed OriginMan X5 execution
+      parameters:
+        - in: query
+          name: deviceId
+          required: false
+          schema: { type: string }
+      responses:
+        "200": { description: Emergency stop delivered with final status and optional autoRecordedDeployment }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+        "502": { description: Board agent unreachable }
+        "503": { description: No active tunnel for the selected X5 }
   /api/v1/duck/board-station/originman-dance-board-closed-loop:
     post:
       tags: [board-station]

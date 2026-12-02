@@ -2301,11 +2301,11 @@ test('0.7.23 curates default tools/list to core surface, supports RDK_MCP_TOOLSE
       { env },
     );
 
-  // 1. Default curated surface: exactly 61 full-loop tools (train/compute-onboarding/iterate/eval/deploy/sim2real/X5/board-run ledger), zero arm/board-extra/advanced/legacy/studio/unavailable
+  // 1. Default curated surface: exactly 69 full-loop tools (train/compute-onboarding/iterate/eval/deploy/sim2real/X5/OriginMan full natural-language pipeline), zero arm/board-extra/advanced/legacy/studio/unavailable
   const defaultProxy = make({});
   const defaultCatalog = (await defaultProxy('tools/list')).tools;
   const defaultNames = new Set(defaultCatalog.map((t) => t.name));
-  assert.equal(defaultCatalog.length, 61);
+  assert.equal(defaultCatalog.length, 69);
   for (const requiredCore of [
     'rdk_compute_resource_register',
     'rdk_artifact_promote',
@@ -2341,20 +2341,20 @@ test('0.7.23 curates default tools/list to core surface, supports RDK_MCP_TOOLSE
   ).structuredContent;
   assert.deepEqual(pluginStatus.diagnostics.toolsets.active, ['core']);
 
-  // 2. Desktop Studio relay env automatically enables studio compute tools (61 -> 64)
+  // 2. Desktop Studio relay env automatically enables studio compute tools (69 -> 72)
   const studioProxy = make({
     RDK_LEARNING_STUDIO_HOST_ORIGIN: 'http://127.0.0.1:19999',
     RDK_LEARNING_STUDIO_HOST_TOKEN: 'studio-secret',
   });
   const studioNames = new Set((await studioProxy('tools/list')).tools.map((t) => t.name));
-  assert.equal(studioNames.size, 64);
+  assert.equal(studioNames.size, 72);
   for (const name of MCP_TOOLSETS.studio) assert.ok(studioNames.has(name));
 
-  // 3. Opt-in toolsets: arm (+4), board-extra (+6), hardware alias (+10), all (100 working, still excluding 9 unavailable)
+  // 3. Opt-in toolsets: arm (+4), board-extra (+6), hardware alias (+10), all (108 working, still excluding 9 unavailable)
   const armExtra = (await make({ RDK_MCP_TOOLSETS: 'arm,board-extra' })('tools/list')).tools;
-  assert.equal(armExtra.length, 61 + MCP_TOOLSETS.arm.length + MCP_TOOLSETS['board-extra'].length);
+  assert.equal(armExtra.length, 69 + MCP_TOOLSETS.arm.length + MCP_TOOLSETS['board-extra'].length);
   const allWorking = (await make({ RDK_MCP_TOOLSETS: 'all' })('tools/list')).tools;
-  assert.equal(allWorking.length, 100);
+  assert.equal(allWorking.length, 108);
   for (const broken of MCP_TOOLSETS.unavailable) {
     assert.equal(
       allWorking.some((t) => t.name === broken),
@@ -2363,7 +2363,7 @@ test('0.7.23 curates default tools/list to core surface, supports RDK_MCP_TOOLSE
     );
   }
   const fullRaw = (await make({ RDK_MCP_TOOLSETS: 'all,studio,unavailable' })('tools/list')).tools;
-  assert.equal(fullRaw.length, 108);
+  assert.equal(fullRaw.length, 116);
 
   // 4. Alias resolution works cleanly (hardware -> arm + board-extra, board -> board-extra)
   const aliased = resolveToolsets({ RDK_MCP_TOOLSETS: 'hardware' });
@@ -4609,4 +4609,552 @@ test('rdk_originman_dance_replay_read refuses unverified video download and setu
     'utf8',
   );
   assert.match(cmdText, /for \/L %%i in \(0,1,15\) do set "RDK_SETUP_ARG_%%i="/i);
+});
+
+test('0.7.40 covers full OriginMan natural-language Studio-to-X5 lifecycle (import, iterate-v2, env, preflightToken, calibrate, managed run/status/stop, closed-loop, simulator)', async () => {
+  const { experienceProxy } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
+  const { connectAuthenticatedCore } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/authenticated-core.mjs');
+
+  const baseUrl = 'https://rdkstudio.d-robotics.cc/robotics-learning';
+  const trajSha = '1'.repeat(64);
+  const policySha = '2'.repeat(64);
+  const importedCalls = [];
+  const submittedRuns = [];
+  const envCalls = [];
+  const calibrateCalls = [];
+  const runCalls = [];
+  const stopCalls = [];
+  const closedLoopCalls = [];
+  const simCalls = [];
+  const runsById = new Map([
+    [
+      'ref-running-1',
+      {
+        id: 'ref-running-1',
+        taskId: 'originman-reference-track',
+        status: 'running',
+        computeResourceId: 'gpu-0',
+        metrics: {},
+      },
+    ],
+    [
+      'ref-needs-more-1',
+      {
+        id: 'ref-needs-more-1',
+        taskId: 'originman-reference-track',
+        status: 'completed',
+        computeResourceId: 'gpu-0',
+        label: '自定义挥手',
+        training: {
+          originmanReferenceSummary: { trainingSteps: 262144, seed: 7, trajectorySha256: trajSha },
+          originmanReferenceComposition: {
+            displayName: '自定义挥手',
+            bpm: 106,
+            trajectorySha256: trajSha,
+          },
+        },
+        metrics: {
+          trainingSteps: 262144,
+          originmanReference: {
+            qualityGatePassed: true,
+            recommendedForBoard: false,
+            silentFailure: true,
+            ppoStabilityPassed: true,
+          },
+        },
+      },
+    ],
+    [
+      'ref-ready-1',
+      {
+        id: 'ref-ready-1',
+        taskId: 'originman-reference-track',
+        status: 'completed',
+        computeResourceId: 'gpu-0',
+        metrics: {
+          trainingSteps: 524288,
+          originmanReference: {
+            qualityGatePassed: true,
+            recommendedForBoard: true,
+            silentFailure: false,
+            improvementPct: 18.4,
+          },
+        },
+      },
+    ],
+  ]);
+
+  const proxy = experienceProxy(
+    {
+      request: async () => ({ tools: [] }),
+      readOnlineComputeSummary: async () => ({
+        onlineCount: 1,
+        readyForReferenceCount: 1,
+        resources: [{ id: 'gpu-0', name: 'RTX 5090', gpuName: 'RTX 5090' }],
+      }),
+      listImportedOriginmanMotions: async () => ({
+        imported: [
+          {
+            trajectorySha256: trajSha,
+            displayName: '自定义挥手',
+            format: 'd6a',
+            frames: 240,
+            durationSeconds: 4.8,
+            bpm: 106,
+          },
+        ],
+      }),
+      importOriginmanMotion: async (payload) => {
+        importedCalls.push(payload);
+        return {
+          ok: true,
+          referenceId: trajSha,
+          trajectorySha256: trajSha,
+          displayName: payload.displayName || '自定义挥手',
+          format: payload.format || 'json',
+          bpm: payload.bpm ?? 100,
+          frames: 150,
+          durationSeconds: 3,
+          warnings: ['已对下肢关节幅值应用 0.65 平衡柔化系数'],
+          workspaceAccountId: 'alice',
+        };
+      },
+      previewOriginmanMotion: async () => ({
+        ok: true,
+        preview: {
+          displayName: '挥手预置',
+          trajectorySha256: trajSha,
+          stanceProfile: 'source-neutral-v1',
+          frames: 200,
+          seconds: 4,
+          bpm: 100,
+        },
+      }),
+      readTrainingRun: async (id) => runsById.get(id) ?? null,
+      submitOriginmanMotion: async (payload) => {
+        submittedRuns.push(payload);
+        return {
+          run: {
+            id: `ref-new-${submittedRuns.length}`,
+            status: 'queued',
+            taskId: 'originman-reference-track',
+          },
+        };
+      },
+      originmanBoardEnv: async (input) => {
+        envCalls.push(input);
+        if (input.action === 'prepare') {
+          return {
+            ok: true,
+            deviceId: 'x5-1',
+            deviceName: 'X5 实机',
+            actionsExecuted: ['stop_originman_service', 'install_onnxruntime'],
+            env: { readyForPreflight: true, blockers: [] },
+          };
+        }
+        return {
+          ok: true,
+          deviceId: 'x5-1',
+          deviceName: 'X5 实机',
+          pythonVersion: '3.10.12',
+          onnxruntime: '1.19.2',
+          originmanServiceActive: false,
+          serialDevicePresent: true,
+          readyForPreflight: true,
+          blockers: [],
+        };
+      },
+      rehearseOriginmanDanceCpu: async ({ runId, deviceId, mode }) => ({
+        ok: true,
+        phase: mode,
+        runId,
+        deviceId: deviceId || 'x5-1',
+        staged: true,
+        stagedDir: `/root/rdk-board-agent/originman-bundles/originman-cpu-${runId}`,
+        preflightPassed: true,
+        preflightToken: 'tok-live-xyz',
+        preflightTokenExpiresAt: '2026-12-03T00:00:00.000Z',
+        preflight: { batteryMv: 13040, blockers: [] },
+        run: { id: runId, trainingSteps: 524288 },
+      }),
+      originmanBoardCalibrate: async (input) => {
+        calibrateCalls.push(input);
+        return input.action === 'apply'
+          ? {
+              ok: true,
+              preflightPassed: true,
+              preflightToken: 'tok-live-cal2',
+              motorsTouched: false,
+            }
+          : { ok: true, motorsTouched: false, report: { warnings: ['l_knee 偏差 28 PWM'] } };
+      },
+      originmanBoardRun: async (input) => {
+        runCalls.push(input);
+        return {
+          ok: true,
+          deviceId: input.deviceId || 'x5-1',
+          deviceName: 'X5 实机',
+          runId: input.runId,
+          sessionId: 'sess-live-1',
+          mode: input.mode || 'safe',
+        };
+      },
+      originmanBoardStatus: async () => ({
+        ok: true,
+        deviceId: 'x5-1',
+        runId: 'ref-ready-1',
+        active: false,
+        state: 'completed',
+        mode: 'safe',
+        boardRunPayload: { frames: 240, seconds: 4.8, tiltPeakDeg: 8.4, stopReason: 'done' },
+        autoRecordedDeployment: {
+          deploymentId: 'dep-attested-1',
+          duplicate: false,
+          status: 'completed',
+        },
+      }),
+      originmanBoardStop: async (input) => {
+        stopCalls.push(input);
+        return {
+          ok: true,
+          deviceId: input.deviceId || 'x5-1',
+          deviceName: 'X5 实机',
+          wasRunning: true,
+          autoRecordedDeployment: {
+            deploymentId: 'dep-stop-1',
+            duplicate: false,
+            status: 'stopped',
+          },
+        };
+      },
+      originmanBoardClosedLoop: async (input) => {
+        closedLoopCalls.push(input);
+        return {
+          ok: true,
+          deviceId: input.deviceId || 'x5-1',
+          deviceName: 'X5 实机',
+          runId: input.runId,
+        };
+      },
+      originmanSimulator: async (input) => {
+        simCalls.push(input);
+        if (input.action === 'status') {
+          return { ok: true, mujocoAvailable: true, webglSupported: true, controlHz: 50 };
+        }
+        if (input.action === 'start') return { ok: true, sessionId: 'sim-42' };
+        if (input.action === 'command') return { ok: true, step: 5 };
+        return { ok: true };
+      },
+    },
+    { env: { RDK_SIM2REAL_MCP_BASE_URL: baseUrl } },
+  );
+
+  // 1. Local file import via rdk_originman_motion_import + list
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rdk-mcp-import-'));
+  try {
+    const sampleFile = path.join(tmpDir, 'custom.json');
+    fs.writeFileSync(sampleFile, JSON.stringify({ fps: 50, joint_pos: [[0, 0]] }), 'utf8');
+    const imp = (
+      await proxy('tools/call', {
+        name: 'rdk_originman_motion_import',
+        arguments: {
+          filePath: sampleFile,
+          displayName: '本地导入舞',
+          bpm: 108,
+          balanceSoften: true,
+        },
+      })
+    ).structuredContent;
+    assert.equal(imp.trainingSubmitted, false);
+    assert.equal(imp.nextTool, 'rdk_originman_dance_train');
+    assert.equal(imp.nextArguments.dance.retainedTrajectorySha256, trajSha);
+    assert.equal(importedCalls[0].filename, 'custom.json');
+    assert.equal(importedCalls[0].format, 'json');
+    assert.ok(importedCalls[0].bytesBase64.length > 0);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+  const listed = (
+    await proxy('tools/call', {
+      name: 'rdk_originman_motion_import',
+      arguments: { action: 'list' },
+    })
+  ).structuredContent;
+  assert.equal(listed.imported.length, 1);
+  assert.match(listed.studentReply, /自定义挥手/);
+
+  // 2. rdk_originman_dance_iterate reference-v2: initial, waiting, escalate+warm-start, passed
+  const iterInit = (
+    await proxy('tools/call', {
+      name: 'rdk_originman_dance_iterate',
+      arguments: {
+        goal: 'reference-board-ready',
+        dance: { presetId: 'wave_show' },
+        totalSteps: 1_000_000,
+      },
+    })
+  ).structuredContent;
+  assert.equal(iterInit.track, 'reference-v2');
+  assert.equal(iterInit.state, 'waiting');
+  assert.equal(iterInit.roundSteps, 503_808);
+  assert.equal(submittedRuns[0].trainingSteps, 503_808);
+
+  const iterWait = (
+    await proxy('tools/call', {
+      name: 'rdk_originman_dance_iterate',
+      arguments: {
+        goal: 'reference-board-ready',
+        runId: 'ref-running-1',
+        additionalSteps: 600_000,
+      },
+    })
+  ).structuredContent;
+  assert.equal(iterWait.state, 'waiting');
+
+  const iterEscalate = (
+    await proxy('tools/call', {
+      name: 'rdk_originman_dance_iterate',
+      arguments: {
+        goal: 'reference-board-ready',
+        runId: 'ref-needs-more-1',
+        additionalSteps: 800_000,
+      },
+    })
+  ).structuredContent;
+  assert.equal(iterEscalate.state, 'waiting');
+  assert.equal(iterEscalate.resumedFromCheckpoint, true);
+  assert.equal(iterEscalate.parentRunId, 'ref-needs-more-1');
+  assert.equal(submittedRuns[1].resumeFromRunId, 'ref-needs-more-1');
+  assert.equal(submittedRuns[1].retainedTrajectorySha256, trajSha);
+  assert.ok(submittedRuns[1].trainingSteps >= 524_288);
+
+  const iterPass = (
+    await proxy('tools/call', {
+      name: 'rdk_originman_dance_iterate',
+      arguments: { goal: 'reference-board-ready', runId: 'ref-ready-1', additionalSteps: 500_000 },
+    })
+  ).structuredContent;
+  assert.equal(iterPass.state, 'passed');
+  assert.equal(iterPass.stopWorkflow, true);
+  assert.equal(iterPass.nextTool, 'rdk_originman_dance_cpu_rehearse');
+  assert.deepEqual(iterPass.nextArguments, { runId: 'ref-ready-1', mode: 'stage-preflight' });
+
+  // 3. Env check & prepare
+  const envCheck = (
+    await proxy('tools/call', { name: 'rdk_originman_board_env', arguments: { action: 'check' } })
+  ).structuredContent;
+  assert.match(envCheck.studentReply, /onnxruntime 1\.19\.2/);
+  const envPrep = (
+    await proxy('tools/call', {
+      name: 'rdk_originman_board_env',
+      arguments: { action: 'prepare', stopOriginmanService: true, installOnnxruntime: true },
+    })
+  ).structuredContent;
+  assert.match(envPrep.studentReply, /全部运行环境检查通过/);
+  assert.equal(envCalls.length, 2);
+
+  // 4. stage-preflight surfaces preflightToken & nextManagedRun
+  const preflight = (
+    await proxy('tools/call', {
+      name: 'rdk_originman_dance_cpu_rehearse',
+      arguments: { runId: 'ref-ready-1', deviceId: 'x5-1', mode: 'stage-preflight' },
+    })
+  ).structuredContent;
+  assert.equal(preflight.preflightToken, 'tok-live-xyz');
+  assert.deepEqual(preflight.nextManagedRun, {
+    tool: 'rdk_originman_board_run',
+    requiresOperatorConfirmation: true,
+    arguments: {
+      runId: 'ref-ready-1',
+      deviceId: 'x5-1',
+      preflightToken: 'tok-live-xyz',
+      confirm: 'YES',
+      mode: 'safe',
+    },
+  });
+
+  // 5. Calibrate check & apply
+  const calCheck = (
+    await proxy('tools/call', {
+      name: 'rdk_originman_board_calibrate',
+      arguments: { runId: 'ref-ready-1', action: 'check' },
+    })
+  ).structuredContent;
+  assert.match(calCheck.studentReply, /l_knee 偏差 28 PWM/);
+  const calApply = (
+    await proxy('tools/call', {
+      name: 'rdk_originman_board_calibrate',
+      arguments: { runId: 'ref-ready-1', action: 'apply', useLatestCheck: true },
+    })
+  ).structuredContent;
+  assert.equal(calApply.preflightToken, 'tok-live-cal2');
+  assert.equal(calibrateCalls.length, 2);
+
+  // 6. Managed live run -> status with auto-recorded deployment -> emergency stop
+  const liveStart = (
+    await proxy('tools/call', {
+      name: 'rdk_originman_board_run',
+      arguments: {
+        runId: 'ref-ready-1',
+        deviceId: 'x5-1',
+        preflightToken: 'tok-live-cal2',
+        confirm: 'YES',
+        mode: 'safe',
+      },
+    })
+  ).structuredContent;
+  assert.equal(liveStart.sessionId, 'sess-live-1');
+  assert.equal(liveStart.nextTool, 'rdk_originman_board_status');
+  assert.equal(runCalls[0].confirm, 'YES');
+
+  const liveStatus = (
+    await proxy('tools/call', {
+      name: 'rdk_originman_board_status',
+      arguments: { deviceId: 'x5-1' },
+    })
+  ).structuredContent;
+  assert.equal(liveStatus.autoRecordedDeployment.deploymentId, 'dep-attested-1');
+  assert.match(liveStatus.studentReply, /dep-attested-1/);
+
+  const liveStop = (
+    await proxy('tools/call', {
+      name: 'rdk_originman_board_stop',
+      arguments: { deviceId: 'x5-1' },
+    })
+  ).structuredContent;
+  assert.equal(liveStop.wasRunning, true);
+  assert.match(liveStop.studentReply, /dep-stop-1/);
+  assert.equal(stopCalls.length, 1);
+
+  // 7. Board closed-loop replay & 3D interactive simulator
+  const cl = (
+    await proxy('tools/call', {
+      name: 'rdk_originman_board_closed_loop',
+      arguments: { runId: 'dance-v2-1', deviceId: 'x5-1' },
+    })
+  ).structuredContent;
+  assert.equal(cl.ok, true);
+  assert.equal(closedLoopCalls[0].runId, 'dance-v2-1');
+
+  const simOpen = (
+    await proxy('tools/call', {
+      name: 'rdk_originman_simulator',
+      arguments: { action: 'open', sourceRunId: 'ref-ready-1' },
+    })
+  ).structuredContent;
+  assert.match(
+    simOpen.studioNavigation.arguments.url,
+    /originman-reference-run\.html\?runId=ref-ready-1/,
+  );
+  const simStatus = (
+    await proxy('tools/call', { name: 'rdk_originman_simulator', arguments: { action: 'status' } })
+  ).structuredContent;
+  assert.match(simStatus.studentReply, /MuJoCo 可用/);
+  const simStart = (
+    await proxy('tools/call', {
+      name: 'rdk_originman_simulator',
+      arguments: { action: 'start', sourceRunId: 'ref-ready-1', renderMode: 'webgl' },
+    })
+  ).structuredContent;
+  assert.equal(simStart.sessionId, 'sim-42');
+  await proxy('tools/call', {
+    name: 'rdk_originman_simulator',
+    arguments: { action: 'command', sessionId: 'sim-42', command: { command: 'step', steps: 2 } },
+  });
+  await proxy('tools/call', {
+    name: 'rdk_originman_simulator',
+    arguments: { action: 'stop', sessionId: 'sim-42' },
+  });
+  assert.deepEqual(
+    simCalls.map((c) => c.action),
+    ['status', 'start', 'command', 'stop'],
+  );
+
+  // 8. Verify authenticated-core HTTP routes for new 0.7.40 client methods
+  const seenUrls = [];
+  const core = await connectAuthenticatedCore({
+    env: { RDK_SIM2REAL_MCP_BASE_URL: baseUrl },
+    connect: () => ({ request: async () => ({ tools: [] }), close: async () => {} }),
+    authentication: {
+      audience: baseUrl,
+      mode: 'browser-login',
+      recovery: 'relogin',
+      cookie: async () => 'rdk_sso_web_session=tok',
+      status: async () => ({ authenticated: true, accountId: 'alice' }),
+      verifiedIdentity: async () => ({ accountId: 'alice', cookie: 'rdk_sso_web_session=tok' }),
+      invalidate: async () => {},
+    },
+    fetchImpl: async (url, init) => {
+      const target = String(url);
+      seenUrls.push(`${init?.method || 'GET'} ${target.replace(baseUrl, '')}`);
+      if (target.includes('/board-station/devices')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            devices: [
+              { id: 'x5-1', name: 'X5 实机', boardPlatform: 'rdk-x5', status: 'connected' },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (target.includes('/originman-motion/imported')) {
+        return new Response(JSON.stringify({ ok: true, imported: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true, policySha256: policySha }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+  });
+  try {
+    await core.listImportedOriginmanMotions();
+    await core.importOriginmanMotion({ format: 'json', trajectory: { joint_pos: [] } });
+    await core.originmanBoardEnv({ action: 'check' });
+    await core.originmanBoardEnv({ action: 'prepare', stopOriginmanService: true });
+    await core.originmanBoardCalibrate({ runId: 'ref-ready-1', action: 'check' });
+    await core.originmanBoardRun({
+      runId: 'ref-ready-1',
+      preflightToken: 'tok',
+      confirm: 'YES',
+      mode: 'safe',
+    });
+    await core.originmanBoardStatus();
+    await core.originmanBoardStop();
+    await core.originmanBoardClosedLoop({ runId: 'dance-v2-1' });
+    await core.originmanSimulator({ action: 'status' });
+    assert.ok(seenUrls.includes('GET /api/v1/duck/originman-motion/imported'));
+    assert.ok(seenUrls.includes('POST /api/v1/duck/originman-motion/import'));
+    assert.ok(seenUrls.includes('GET /api/v1/duck/board-station/originman-env?deviceId=x5-1'));
+    assert.ok(
+      seenUrls.includes('POST /api/v1/duck/board-station/originman-env/prepare?deviceId=x5-1'),
+    );
+    assert.ok(
+      seenUrls.includes(
+        'POST /api/v1/duck/board-station/originman-cpu-bundle/calibrate?deviceId=x5-1',
+      ),
+    );
+    assert.ok(
+      seenUrls.includes('POST /api/v1/duck/board-station/originman-cpu-bundle/run?deviceId=x5-1'),
+    );
+    assert.ok(
+      seenUrls.includes('GET /api/v1/duck/board-station/originman-cpu-bundle/status?deviceId=x5-1'),
+    );
+    assert.ok(
+      seenUrls.includes('POST /api/v1/duck/board-station/originman-cpu-bundle/stop?deviceId=x5-1'),
+    );
+    assert.ok(
+      seenUrls.includes(
+        'POST /api/v1/duck/board-station/originman-dance-board-closed-loop?deviceId=x5-1',
+      ),
+    );
+    assert.ok(seenUrls.includes('GET /api/v1/duck/workshops/originman/simulator-status'));
+  } finally {
+    await core.close();
+  }
 });

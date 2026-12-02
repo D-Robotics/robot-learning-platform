@@ -899,7 +899,7 @@ export function createSim2RealWebApp(): Express {
   const referenceJson = express.json({ limit: REFERENCE_JSON_LIMIT_BYTES });
   app.use((request, response, next) => {
     const referenceRoute =
-      /^\/api\/(?:sim2real|v1\/duck)\/(originman-reference\/(?:validate|screen)|runs)\/?$/.exec(
+      /^\/api\/(?:sim2real|v1\/duck)\/(originman-reference\/(?:validate|screen)|originman-motion\/import|runs)\/?$/.exec(
         request.path,
       );
     const referenceUpload =

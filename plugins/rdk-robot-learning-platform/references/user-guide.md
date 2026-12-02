@@ -1,6 +1,6 @@
 # RDK Robot Learning Platform 插件使用说明
 
-**版本：0.7.39** · 适用：Qoder、RDK Studio，以及支持 MCP 与 Markdown 链接的 Agent 宿主。
+**版本：0.7.40** · 适用：Qoder、RDK Studio，以及支持 MCP 与 Markdown 链接的 Agent 宿主。
 
 这是通用机器人学习平台的跨宿主插件，支持按机型和任务组织学习流程。OriginMan Workshop 提供预置舞蹈和动作组自由编排。
 
@@ -208,6 +208,11 @@ Skill 是按任务使用的操作说明，不是权限提升。实际工具、�
 | `rdk_learning_guide` | 新手逐轮选任务、编舞、算力和预算，保留真机目标与已知选项。 |
 | `rdk_originman_dance_draft` / `rdk_originman_dance_train` | 整理有界舞段配置；校验后提交独立 PPO 仿真训练。 |
 | `rdk_originman_reference_track` | 打开 OriginMan 参考轨迹跟跳，导入 50 Hz NPZ / JSON 或加载示例；传原 Run ID 打开评测、回放和 ONNX 下载。 |
+| `rdk_originman_motion_import` | 直接导入本地 `.d6a` / `.npz` / `.json` 自定义动作到平台校验留存，或列出已导入动作并生成参考跟跳训练参数。 |
+| `rdk_originman_board_env` | 体检或一键准备已连接 RDK X5 的 OriginMan 运行环境（`onnxruntime`、`originman.service`、串口与 BoardAgent 能力）。 |
+| `rdk_originman_board_calibrate` | 对 X5 暂存部署包执行 18 路零致动被动标定读取，并在确认后安全写回 `joint_map.json` 及自动复检。 |
+| `rdk_originman_board_run` / `rdk_originman_board_status` / `rdk_originman_board_stop` | 凭 `preflightToken` 与人工扶机 `confirm="YES"` 平台托管启动 X5 真机运行（`safe`/`staged`/`full`）、实时查询状态并自动回写台账，以及随时急停。 |
+| `rdk_originman_board_closed_loop` / `rdk_originman_simulator` | 启动 X5 真板推理驱动的 MuJoCo 闭环舞蹈回放，以及联动 OriginMan 3D 互动仿真试跑策略。 |
 | `rdk_workshop` | Workshop 开始、继续、查看结果统一入口；页面选择预算，不直接提交。 |
 | `rdk_development_targets` | 查看算力机和板卡，测试算力机或连接明确板卡。 |
 | `rdk_classroom_guide` / `rdk_robot_onboarding_guide` / `rdk_robot_acceptance_assess` | 课堂分步提问、新机器人指南和验收字段覆盖检查。 |

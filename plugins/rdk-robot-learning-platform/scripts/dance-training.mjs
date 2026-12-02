@@ -89,20 +89,36 @@ const referenceRecipe = {
     {
       required: legacyFields,
       not: {
-        anyOf: ['presetId', 'blocks', 'transitionSeconds'].map((key) => ({ required: [key] })),
+        anyOf: ['presetId', 'blocks', 'retainedTrajectorySha256', 'transitionSeconds'].map(
+          (key) => ({ required: [key] }),
+        ),
       },
     },
     {
       required: ['presetId'],
       not: {
-        anyOf: ['blocks', 'sections', 'bpm', 'transitionSeconds'].map((key) => ({
+        anyOf: ['blocks', 'retainedTrajectorySha256', 'sections', 'bpm', 'transitionSeconds'].map(
+          (key) => ({
+            required: [key],
+          }),
+        ),
+      },
+    },
+    {
+      required: ['blocks'],
+      not: {
+        anyOf: ['presetId', 'retainedTrajectorySha256', 'sections'].map((key) => ({
           required: [key],
         })),
       },
     },
     {
-      required: ['blocks'],
-      not: { anyOf: ['presetId', 'sections'].map((key) => ({ required: [key] })) },
+      required: ['retainedTrajectorySha256'],
+      not: {
+        anyOf: ['presetId', 'blocks', 'sections', 'transitionSeconds'].map((key) => ({
+          required: [key],
+        })),
+      },
     },
   ],
 };
@@ -111,7 +127,7 @@ export const DANCE_TRAINING_TOOLS = [
   {
     name: 'rdk_originman_dance_train',
     description:
-      '提交已确认的 OriginMan 舞蹈单轮仿真训练（仅仿真）。presetId/blocks 走参考跟跳：先经 rdk_originman_motion_preview 预览，用户确认后原样传 nextArguments。旧 sections 配方经 rdk_learning_guide 确认；默认 50 万步、64 个并行环境（8192 步仅快检）。自动调奖用 rdk_originman_dance_iterate。',
+      '提交已确认的 OriginMan 舞蹈或参考跟跳训练（默认 64 个并行环境）。presetId / blocks / retainedTrajectorySha256（来自 rdk_originman_motion_import）走可上真机的参考跟跳 v2，支持可选 resumeFromRunId 断点续训；旧 sections 配方走仅限仿真的节拍舞 v2。自动多轮调优用 rdk_originman_dance_iterate。',
     inputSchema: {
       ...schema,
       properties: {
@@ -120,6 +136,12 @@ export const DANCE_TRAINING_TOOLS = [
         referenceTrainingSteps: referenceBudget,
         expectedTrajectorySha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
         expectedStanceProfile: { type: 'string', enum: ['source-neutral-v1'] },
+        resumeFromRunId: {
+          type: 'string',
+          pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$',
+          description: '可选：从已完成同轨迹参考跟跳 Run 的 final.zip 检查点续训。',
+        },
+        seed: { type: 'integer', minimum: 0, maximum: 2147483647 },
       },
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },

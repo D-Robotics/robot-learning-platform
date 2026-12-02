@@ -407,6 +407,8 @@ def composition_ranges(training, frames):
                 or source.get("referenceMode") not in ("source-exact", "timing-preserved")):
             raise ValueError("invalid source-exact choreography provenance")
         return []
+    if str(source.get("source") or "").startswith("upload-") and ranges == []:
+        return []
     if not isinstance(ranges, list) or not 1 <= len(ranges) <= MAX_COMPOSITION_SECTIONS:
         raise ValueError("invalid reference choreography segments")
     previous = 0
@@ -522,7 +524,7 @@ def initialize_reference_feedback(policy):
 
 
 def train_and_export(bundle, output, trajectory, budget, num_envs, seed, evaluation_env, ranges,
-                     *, stop_when_passing, baseline=None, metadata=None):
+                     *, stop_when_passing, baseline=None, metadata=None, resume_checkpoint=None):
     torch.set_num_threads(1)
     device = resolve_training_device(os.environ.get("RDK_ORIGINMAN_DANCE_DEVICE", "auto"))
     stance_profile = evaluation_env.stance_profile
@@ -547,31 +549,64 @@ def train_and_export(bundle, output, trajectory, budget, num_envs, seed, evaluat
     try:
         # Hold exploration through the actuator's low-pass response instead of resampling every tick.
         feedback_options = {"use_sde": True, "sde_sample_freq": 16} if use_feedback else {}
-        learner = PPO("MlpPolicy", sim, seed=seed, device=device, n_steps=ROLLOUT_STEPS // num_envs,
-                      batch_size=128, n_epochs=4, learning_rate=.012 if use_feedback else 3e-4,
-                      policy_kwargs={"net_arch": [160, 160] if contract_id == CONTRACT else [128, 128],
-                                     "log_std_init": -3.0 if use_feedback else -2.8},
-                      **feedback_options)
+        resumed = False
+        if resume_checkpoint and Path(resume_checkpoint).is_file():
+            learner = PPO.load(
+                str(resume_checkpoint),
+                env=sim,
+                device=device,
+                custom_objects={"n_steps": ROLLOUT_STEPS // num_envs},
+            )
+            learner.set_random_seed(seed)
+            resumed = True
+        else:
+            learner = PPO("MlpPolicy", sim, seed=seed, device=device, n_steps=ROLLOUT_STEPS // num_envs,
+                          batch_size=128, n_epochs=4, learning_rate=.012 if use_feedback else 3e-4,
+                          policy_kwargs={"net_arch": [160, 160] if contract_id == CONTRACT else [128, 128],
+                                         "log_std_init": -3.0 if use_feedback else -2.8},
+                          **feedback_options)
         checkpoints = []
         best = None
         candidate_weights = output / "candidate.zip"
         candidate_policy = output / "candidate.onnx"
         baseline_weights = output / "baseline-candidate.zip"
-        if use_feedback:
-            initialize_reference_feedback(learner.policy)
-        elif baseline is not None:
-            with torch.no_grad():
-                learner.policy.action_net.weight.zero_()
-                learner.policy.action_net.bias.zero_()
+        if not resumed:
+            if use_feedback:
+                initialize_reference_feedback(learner.policy)
+            elif baseline is not None:
+                with torch.no_grad():
+                    learner.policy.action_net.weight.zero_()
+                    learner.policy.action_net.bias.zero_()
+        elif use_feedback:
+            # Keep feedback gradient sparsity mask intact when warm-starting from a checkpoint.
+            joints = torch.arange(len(TRACKED), device=learner.policy.action_net.weight.device)
+            learner.policy.mlp_extractor.policy_net.requires_grad_(False)
+            learner.policy.action_net.bias.requires_grad_(False)
+            connections = torch.zeros_like(learner.policy.action_net.weight)
+            connections[joints, joints] = 1
+            connections[joints, len(TRACKED) + joints] = 1
+            learner.policy.action_net.weight.register_hook(lambda gradient: gradient * connections)
         if baseline is not None and baseline["qualityGatePassed"]:
-            learner.save(baseline_weights)
+            if not resumed:
+                learner.save(baseline_weights)
+            else:
+                baseline_learner = PPO(
+                    "MlpPolicy", sim, seed=seed, device=device, n_steps=ROLLOUT_STEPS // num_envs,
+                    policy_kwargs={"net_arch": [160, 160] if contract_id == CONTRACT else [128, 128]},
+                )
+                with torch.no_grad():
+                    baseline_learner.policy.action_net.weight.zero_()
+                    baseline_learner.policy.action_net.bias.zero_()
+                baseline_learner.save(baseline_weights)
+        start_timesteps = int(learner.num_timesteps) if resumed else 0
+        target_timesteps = start_timesteps + budget
         preview_emitter = LivePreviewRolloutEmitter(output, evaluation_env, engine=ENGINE)
-        progress = (ReferenceCoverageProgress(budget, len(trajectory[0]), preview_emitter=preview_emitter) if use_feedback else
-                    WorkerProgress(budget, ROLLOUT_STEPS, engine=ENGINE, preview_emitter=preview_emitter))
-        print(json.dumps({"event": "reference-train-start", "budget": budget,
+        progress = (ReferenceCoverageProgress(target_timesteps, len(trajectory[0]), preview_emitter=preview_emitter) if use_feedback else
+                    WorkerProgress(target_timesteps, ROLLOUT_STEPS, engine=ENGINE, preview_emitter=preview_emitter))
+        print(json.dumps({"event": "reference-train-start", "budget": budget, "resumed": resumed,
                           "numEnvs": num_envs, "device": str(learner.device)}), flush=True)
-        while learner.num_timesteps < budget:
-            learner.learn(total_timesteps=min(CHECKPOINT_STEPS, budget - learner.num_timesteps),
+        while learner.num_timesteps < target_timesteps:
+            learner.learn(total_timesteps=min(CHECKPOINT_STEPS, target_timesteps - learner.num_timesteps),
                           reset_num_timesteps=False,
                           callback=progress)
             learner.save(candidate_weights)
@@ -716,11 +751,17 @@ def main():
     policy_provenance = policy_metadata(contract_id, scene_hash, TRACKED)
     if env.reference_lead_frames:
         policy_provenance["rdk.reference.lead_frames"] = str(env.reference_lead_frames)
+    resume_ckpt = os.environ.get("RDK_SIM2REAL_RESUME_CHECKPOINT_FILE", "").strip() or None
+    if resume_ckpt and not Path(resume_ckpt).is_file():
+        raise ValueError("requested resume checkpoint file is missing on worker")
     device, device_name, actual_steps, policy_sha, results, frames, checkpoints = train_and_export(
         bundle, output, trajectory, budget, num_envs, seed, env, ranges,
         stop_when_passing=not provenance, baseline=report["gate"],
         metadata=policy_provenance,
+        resume_checkpoint=resume_ckpt,
     )
+    if resume_ckpt:
+        results["resumedFromCheckpoint"] = True
     results["checkpointEvaluations"] = len(checkpoints)
     replay_path = output / "reference-replay.npz"
     # One video frame per control tick. The reset state precedes the first tick.
@@ -789,9 +830,21 @@ def main():
             "fps": video_receipt["fps"], "durationSeconds": video_receipt["durationSeconds"],
         }
     run_id = os.environ["RDK_SIM2REAL_JOB_ID"]
+    final_zip = output / "final.zip"
+    checkpoint_info = (
+        {
+            "checkpointId": f"originman-reference-{run_id}-final",
+            "artifactRef": f"artifact://{ENGINE}/{run_id}/final.zip",
+            "sha256": digest(final_zip),
+            "iteration": actual_steps,
+        }
+        if final_zip.is_file()
+        else None
+    )
     result = {
         "status": "completed", "engine": ENGINE, "taskId": TASK, "deployable": False,
         "cuda": device.startswith("cuda"),
+        **({"checkpoint": checkpoint_info} if checkpoint_info else {}),
         "artifact": {"artifactId": f"originman-reference-{run_id}",
                      "artifactRef": f"artifact://{ENGINE}/{run_id}/policy.onnx", "role": "policy",
                      "format": "onnx", "kind": "compiled", "name": "policy.onnx",

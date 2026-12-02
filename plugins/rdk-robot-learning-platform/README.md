@@ -1,8 +1,10 @@
-# RDK Robot Learning 插件（Qoder / Studio） 0.7.39
+# RDK Robot Learning 插件（Qoder / Studio） 0.7.40
 
 **安装先运行对应的 setup。** 根目录的 `.mcp.json` 在安装前是待配置入口，安装后导入该文件。通用 MCP/DSH 宿主可复制它的命令、参数和平台地址。`mcp/source-checkout.example.json` 是平台源码开发者使用的示例。旧版 0.6.33 的传输诊断有限，遇到 `fetch failed` 请升级并调用 `rdk_platform_status` 核对平台地址、健康和登录状态。
 
 自建算力请看 [Worker 接入协议](references/runner-contract.md)，包括 `GET /healthz` 和 `POST /train`。
+
+0.7.40 彻底补齐 OriginMan 在 RDK Studio 内通过插件联动平台的「从自定义动作导入/训练到真机跑起来与自动回执」全链路自然语言闭环：1）**X5 真机托管闭环**：`board-agent-x5.py` + 服务端 + OpenAPI + 插件新增短期 `preflightToken` 绑定、`rdk_originman_board_env`（板端环境体检与一键停 `originman.service`/装 `onnxruntime`）、`rdk_originman_board_calibrate`（18 路零致动被动标定与写回 `joint_map.json` + 自动复检）、`rdk_originman_board_run`（需有效 `preflightToken` 与人工扶机 `confirm="YES"`，`safe`/`staged`/`full` 阶梯放权）、`rdk_originman_board_status`（只读查进度并自动将板端直报回执写入部署台账 `attested=true`，纳入 Studio 只读白名单）及 `rdk_originman_board_stop`（随时急停并与 `drive/stop`、`policy/stop` 联动）；2）**自定义动作自然语言入训**：平台新增纯 Node 零依赖 `.d6a`（SQLite3 动作组）/ `.npz` / `.json` 导入与账号留存路由（`POST /originman-motion/import`、`GET /originman-motion/imported`），插件新增 `rdk_originman_motion_import` 并打通 `rdk_originman_dance_train` 直接消费 `retainedTrajectorySha256`；3）**参考跟跳自动调优与断点续训**：`originman-reference-ppo` + `local-training-worker` + `POST /runs` 打通 `resumeFrom`（`final.zip` 检查点同账号热启续训），`rdk_originman_dance_iterate` 扩展支持可上真机的 `reference-v2` 自动多轮扩预算/续训直至达到上机标准；4）**3D 互动仿真与 X5 闭环回放联动**：新增 `rdk_originman_simulator` 与 `rdk_originman_board_closed_loop`，完整覆盖 OriginMan 训练前后所有仿真与真机环节。
 
 0.7.39 在 0.7.38（OriginMan 3D 实时互动操控/创意工坊/训练实时 3D 预览及 30 项安全稳定性加固）与 0.7.34–0.7.37 基础上，补齐最后几项非真机闭环细节：`act_onnx.py` 被动标定容错未标定舵机（`sign/pwm_zero: null`）、Run 详情页 X5 回执空态引导、Qoder 自升级版本目录自动迁移（`.../<oldVer> -> .../<newVer>` 同步 `installPath` + `version`），以及 `act_onnx.py` CLI 与 `/deployments/board-runs` 跨语言回环端到端测试。
 

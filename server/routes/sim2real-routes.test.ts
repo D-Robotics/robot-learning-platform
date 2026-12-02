@@ -6324,7 +6324,9 @@ describe('admin platform-config routes', () => {
 
     const tampered = await invoke(multiRouter, 'get', '/api/v1/duck/runs/:id/dance-video', {
       params: { id: ownedRun.id },
-      query: { token: token.slice(0, -1) + (token.endsWith('A') ? 'B' : 'A') },
+      query: {
+        token: token.slice(0, -2) + (token.at(-2) === 'A' ? 'B' : 'A') + token.slice(-1),
+      },
     });
     expect(tampered.statusCode).toBe(401);
   });

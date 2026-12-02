@@ -30,6 +30,7 @@ import {
   accessSync,
   constants,
   createReadStream,
+  existsSync,
   lstatSync,
   readFileSync,
   readdirSync,
@@ -834,6 +835,25 @@ function publicJob(job) {
   return visible;
 }
 
+async function resolveResumeCheckpointPath(job) {
+  const ref = String(job.request?.resumeFrom?.artifactRef ?? '').trim();
+  if (!ref) return null;
+  const match = ref.match(
+    /^artifact:\/\/originman-reference-ppo\/([A-Za-z0-9][A-Za-z0-9_.-]{0,119})\/final\.zip$/,
+  );
+  if (!match) return null;
+  const parentId = match[1];
+  const parentJob = await readWorkerJob(parentId, job.accountId);
+  if (!parentJob || parentJob.accountId !== job.accountId || parentJob.status !== 'completed') {
+    throw new Error(`找不到同账号已完成的续训父任务检查点（${parentId}）。`);
+  }
+  const candidate = path.join(parentJob.dir, 'final.zip');
+  if (!existsSync(candidate)) {
+    throw new Error(`父任务 ${parentId} 缺少可续训的 final.zip 检查点文件。`);
+  }
+  return candidate;
+}
+
 function childEnvironment(job) {
   const environment = { ...process.env };
   // The worker is allowed to inherit operational settings (for example
@@ -860,6 +880,9 @@ function childEnvironment(job) {
     RDK_SIM2REAL_RESULT_FILE: path.join(job.dir, 'result.json'),
     RDK_SIM2REAL_CONTRACT_ID: job.contractId,
     RDK_SIM2REAL_TRAIN_PROFILE: job.profile,
+    ...(job.resumeCheckpointPath
+      ? { RDK_SIM2REAL_RESUME_CHECKPOINT_FILE: job.resumeCheckpointPath }
+      : {}),
   };
 }
 
@@ -1137,6 +1160,8 @@ function resultArtifact(result) {
 
 async function launch(job, config) {
   validateDemonstrationInput(job.request);
+  const resumePath = await resolveResumeCheckpointPath(job);
+  if (resumePath) job.resumeCheckpointPath = resumePath;
   if (job.request.demonstrations) {
     await writeFile(path.join(job.dir, 'demonstrations.jsonl'), job.request.demonstrations.jsonl, {
       mode: 0o600,

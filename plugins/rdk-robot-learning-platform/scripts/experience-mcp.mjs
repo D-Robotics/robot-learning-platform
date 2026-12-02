@@ -16,6 +16,7 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
@@ -94,6 +95,7 @@ import {
   createDanceIteration,
   createDanceGoalContinuation,
   DANCE_ITERATION_TOOL,
+  iterateReferenceDance,
   matchesDanceIterationGpu,
 } from './dance-iteration.mjs';
 import {
@@ -1227,6 +1229,206 @@ const ORIGINMAN_REFERENCE_TOOL = {
   annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
 };
 
+const ORIGINMAN_MOTION_IMPORT_TOOL = {
+  name: 'rdk_originman_motion_import',
+  title: 'OriginMan · 导入自定义动作轨迹（.d6a / .npz / .json）',
+  description:
+    '直接从本机导入 OriginMan 自定义动作文件（支持 .d6a 动作组、.npz 或 .json 轨迹）到平台留存并校验预览，返回可直接交给 rdk_originman_dance_train 的提交参数；传 action:"list" 查看当前账号已导入的自定义动作列表。',
+  inputSchema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      action: {
+        type: 'string',
+        enum: ['import', 'list'],
+        description: '默认 import；传 list 查看已导入动作。',
+      },
+      filePath: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 512,
+        description: '本机 .d6a / .npz / .json 文件绝对路径。',
+      },
+      format: { type: 'string', enum: ['json', 'd6a', 'npz'] },
+      filename: { type: 'string', maxLength: 120 },
+      displayName: { type: 'string', minLength: 1, maxLength: 80 },
+      bpm: { type: 'number', minimum: 80, maximum: 140 },
+      balanceSoften: {
+        type: 'boolean',
+        description: '可选：对 .d6a 等开环动作下肢幅值柔化以提升平衡训练通过率。',
+      },
+      trajectory: {
+        type: 'object',
+        description: '可选：直接传入 JSON 轨迹对象（不传 filePath 时使用）。',
+      },
+      bytesBase64: { type: 'string', description: '可选：直接传入 Base64 编码的文件字节。' },
+      computeResourceId: { type: 'string', pattern: '^[A-Za-z0-9_.-]{1,160}$' },
+      referenceTrainingSteps: {
+        type: 'integer',
+        minimum: 8192,
+        maximum: 2000000,
+        multipleOf: 4096,
+      },
+      numEnvs: { type: 'integer', enum: [1, 2, 4, 8, 16, 32, 64] },
+    },
+  },
+  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+};
+
+const ORIGINMAN_BOARD_ENV_TOOL = {
+  name: 'rdk_originman_board_env',
+  title: 'OriginMan · RDK X5 板端环境体检与一键准备',
+  description:
+    '检查或一键准备已连接 RDK X5 的 OriginMan 运行环境（检查/安装 onnxruntime、检查/停止占用串口的 originman.service、核对 BoardAgent 托管能力与 /dev/ttyS1）。action="check" 只读体检；action="prepare" 执行用户确认的修复项。',
+  inputSchema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      action: { type: 'string', enum: ['check', 'prepare'] },
+      deviceId: { type: 'string', minLength: 1, maxLength: 200 },
+      stopOriginmanService: {
+        type: 'boolean',
+        description: 'action="prepare" 时可选：停止占用 /dev/ttyS1 的 originman.service。',
+      },
+      installOnnxruntime: {
+        type: 'boolean',
+        description: 'action="prepare" 时可选：安装 onnxruntime（联网或通过 wheelDir 离线安装）。',
+      },
+      wheelDir: {
+        type: 'string',
+        maxLength: 260,
+        description: '可选：离线安装 wheel 目录（仅限 /tmp/ 或 /root/ 下）。',
+      },
+    },
+  },
+  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+};
+
+const ORIGINMAN_BOARD_CALIBRATE_TOOL = {
+  name: 'rdk_originman_board_calibrate',
+  title: 'OriginMan · 18 路舵机零致动被动标定',
+  description:
+    '对已暂存在 RDK X5 上的 OriginMan 部署包执行零致动被动标定（不动电机）：action="check" 读取 18 路舵机当前零位偏差；action="apply" 经用户确认后安全写回 joint_map.json 并自动复跑只读 --preflight 刷新自检令牌。',
+  inputSchema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['runId'],
+    properties: {
+      runId: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$' },
+      deviceId: { type: 'string', minLength: 1, maxLength: 200 },
+      action: { type: 'string', enum: ['check', 'apply'] },
+      useLatestCheck: {
+        type: 'boolean',
+        description: 'action="apply" 时应用最近一次被动读取的 18 路零位。',
+      },
+      pwmZeroOverrides: { type: 'object', additionalProperties: { type: 'number' } },
+      serial: { type: 'string', maxLength: 64 },
+    },
+  },
+  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+};
+
+const ORIGINMAN_BOARD_RUN_TOOL = {
+  name: 'rdk_originman_board_run',
+  title: 'OriginMan · 平台托管 X5 真机启动',
+  description:
+    '在完成 stage-preflight 自检且用户明确回复确认扶稳机器人后，通过平台与 BoardAgent 托管在 RDK X5 上运行 OriginMan 参考跟跳策略（免 SSH 拼命令）。强制要求有效 preflightToken 与 confirm="YES"；默认 mode="safe" 减权首跑，稳后可阶梯放权至 staged / full。',
+  inputSchema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['runId', 'preflightToken', 'confirm'],
+    properties: {
+      runId: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$' },
+      deviceId: { type: 'string', minLength: 1, maxLength: 200 },
+      preflightToken: { type: 'string', minLength: 8, maxLength: 200 },
+      confirm: {
+        type: 'string',
+        enum: ['YES'],
+        description: '仅在用户明确回复确认扶稳机器人后传 "YES"。',
+      },
+      mode: {
+        type: 'string',
+        enum: ['safe', 'staged', 'full'],
+        description: 'safe(0.25/0.5 首跑默认)、staged(0.6/1.0)、full(1.0/1.0)。',
+      },
+      stopOriginmanService: { type: 'boolean' },
+      seconds: { type: 'number', minimum: 1, maximum: 300 },
+      writeHz: { type: 'number', minimum: 10, maximum: 50 },
+      readPeriod: { type: 'number', minimum: 0.02, maximum: 0.2 },
+      tiltStop: { type: 'number', minimum: 10, maximum: 45 },
+      notes: { type: 'string', maxLength: 500 },
+    },
+  },
+  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+};
+
+const ORIGINMAN_BOARD_STATUS_TOOL = {
+  name: 'rdk_originman_board_status',
+  title: 'OriginMan · 查询 X5 真机运行状态与自动回执',
+  description:
+    '只读查询 RDK X5 上托管 OriginMan 策略的实时运行状态、已用时长、最近日志与最终 ACT_STOP 摘要；运行结束后平台自动将核验过的真机回执写入部署台账（attested=true）并返回 autoRecordedDeployment。可选 waitSeconds(0–20) 等待运行推进。',
+  inputSchema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      deviceId: { type: 'string', minLength: 1, maxLength: 200 },
+      waitSeconds: { type: 'number', minimum: 0, maximum: 20 },
+    },
+  },
+  annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
+};
+
+const ORIGINMAN_BOARD_STOP_TOOL = {
+  name: 'rdk_originman_board_stop',
+  title: 'OriginMan · X5 真机急停',
+  description:
+    '随时可用的 OriginMan 真机急停开关：立即向板端运行中的 act_onnx.py 发送停机信号并回读最终停机状态，同时自动将停机回执写入平台台账。',
+  inputSchema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      deviceId: { type: 'string', minLength: 1, maxLength: 200 },
+    },
+  },
+  annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+};
+
+const ORIGINMAN_BOARD_CLOSED_LOOP_TOOL = {
+  name: 'rdk_originman_board_closed_loop',
+  title: 'OriginMan · X5 板端推理闭环 MuJoCo 回放',
+  description:
+    '将 OriginMan dance-v2 策略发往已连接 RDK X5 做真板推理，实时驱动服务端 MuJoCo 物理仿真并渲染带 SHA-256 回执的闭环舞蹈视频（不驱动真机电机）。',
+  inputSchema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['runId'],
+    properties: {
+      runId: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$' },
+      deviceId: { type: 'string', minLength: 1, maxLength: 200 },
+    },
+  },
+  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+};
+
+const ORIGINMAN_SIMULATOR_TOOL = {
+  name: 'rdk_originman_simulator',
+  title: 'OriginMan · 3D 互动仿真联动',
+  description:
+    '在 RDK Studio 中联动 OriginMan 3D 互动仿真：支持打开工作台 3D 仿真页并加载指定 Run（action="open"）、查询仿真器状态（"status"）、启动/控制/关闭服务端物理仿真会话（"start"|"command"|"stop"）。',
+  inputSchema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      action: { type: 'string', enum: ['open', 'status', 'start', 'command', 'stop'] },
+      sourceRunId: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$' },
+      sessionId: { type: 'string', minLength: 1, maxLength: 120 },
+      renderMode: { type: 'string', enum: ['webgl', 'jpeg'] },
+      command: { type: 'object' },
+    },
+  },
+  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+};
+
 export const EXPERIENCE_TOOLS = [
   {
     name: 'rdk_plugin_status',
@@ -1248,12 +1450,20 @@ export const EXPERIENCE_TOOLS = [
   ORIGINMAN_DANCE_DRAFT_TOOL,
   ORIGINMAN_REFERENCE_TOOL,
   ...ORIGINMAN_MOTION_TOOLS,
+  ORIGINMAN_MOTION_IMPORT_TOOL,
   DANCE_ITERATION_TOOL,
   ...DANCE_TRAINING_TOOLS,
   ...DANCE_EVALUATION_TOOLS,
   DANCE_ACCEPTANCE_TOOL,
   DANCE_CPU_REHEARSAL_TOOL,
   ORIGINMAN_CPU_BUNDLE_EXPORT_TOOL,
+  ORIGINMAN_BOARD_ENV_TOOL,
+  ORIGINMAN_BOARD_CALIBRATE_TOOL,
+  ORIGINMAN_BOARD_RUN_TOOL,
+  ORIGINMAN_BOARD_STATUS_TOOL,
+  ORIGINMAN_BOARD_STOP_TOOL,
+  ORIGINMAN_BOARD_CLOSED_LOOP_TOOL,
+  ORIGINMAN_SIMULATOR_TOOL,
   DEPLOYMENT_RECORD_BOARD_RUN_TOOL,
   DANCE_REPLAY_READ_TOOL,
   ...WORKSHOP_TOOLS,
@@ -2403,12 +2613,12 @@ export function experienceProxy(
         instructions:
           (result.instructions ?? '').replace(/[（(]Duck Lab[）)]/gi, '') +
           '\n面向用户统一称 RDK Robot Learning Platform（RDK 机器人学习平台）。Studio 下本插件工具按需加载：若当前工具表缺本插件工具，先调 mcp__studio__discover_configured_tools 或 load_tools 按 mcp__rdk-robot-learning-platform__<工具名> 加载；严禁把 rdk_* MCP 名传给 capability_invoke、用 rdk-docs 盲翻平台业务数据，也严禁自己写本机脚本或直连 JSON-RPC 旁路插件进程。连接诊断用 rdk_platform_status，版本用 rdk_plugin_status（云端连接下本机 18102 无监听无关）。' +
-          '\n入口路由：通用任务用 rdk_learning_guide；“带我开始 OriginMan Workshop”直接调 rdk_workshop({intent:"new"}) 打开舞蹈工作台。查预置舞蹈用 rdk_originman_motion_library（仅问预置传 kind:"presets"；已登录时并行附带 onlineComputeSummary 在线 GPU 摘要，同问“预设+空闲卡”1 次答全，无需再调 rdk_compute_resources_list；严禁扫本机 /root/）；预览用 rdk_originman_motion_preview，确认后原样传 nextArguments 给 rdk_originman_dance_train（提交后先按 studioNavigation 打开训练可视化页再等待）。自动调奖迭代直接用 rdk_originman_dance_iterate；一键仿真验收用 rdk_originman_dance_acceptance；对比用 rdk_originman_dance_compare。' +
+          '\n入口路由：通用任务用 rdk_learning_guide；“带我开始 OriginMan Workshop”直接调 rdk_workshop({intent:"new"}) 打开舞蹈工作台。凡目标包含“上 OriginMan 真机运行”，优先路由到可上真机的参考跟跳 v2：查预置/原子动作与在线卡用 rdk_originman_motion_library（仅问预置传 kind:"presets"；已登录时并行附带 onlineComputeSummary 在线 GPU 摘要，同问“预设+空闲卡”1 次答全，无需再调 rdk_compute_resources_list；严禁扫本机 /root/）；导入本地 .d6a/.npz/.json 自定义动作或查看已导入列表用 rdk_originman_motion_import；预览用 rdk_originman_motion_preview，确认后原样传 nextArguments 给 rdk_originman_dance_train（支持 resumeFromRunId 断点续训，提交后先按 studioNavigation 打开训练可视化页再等待）。自动多轮调优（支持参考跟跳 v2 扩预算/续训达上机标准与节拍舞 v2 调奖）直接用 rdk_originman_dance_iterate；一键仿真验收用 rdk_originman_dance_acceptance；对比用 rdk_originman_dance_compare；3D 互动仿真试用策略用 rdk_originman_simulator。' +
           '\n算力与 Run：查在线共享 GPU 用 rdk_compute_resources_list 或 rdk_workspace_inspect({scope:"compute"})，新增开发机用 rdk_development_targets；严禁把训练算力机当成普通板卡用 device_connect_ssh / switch_device，也严禁绕过平台 SSH 裸跑离线脚本（如 train_motion.py）或 sleep 轮询。查已知 Run 留存/ONNX/回放用 rdk_training_status，展示 artifactRetention、links.policyDownload 与已核验 links.replay（追问刚跑的 Run 时在当前轮按需登记后重新查询）；只有用户明确要求等待正在运行的任务时才用 rdk_training_wait。' +
           '\n' +
           RUN_LOOKUP_INSTRUCTIONS +
           WORKSPACE_EVIDENCE_INSTRUCTIONS +
-          '\n硬件与部署边界：硬件工具仅按明确请求调用，不绕过阻断。节拍舞（dance-v2）板端零致动验收用 rdk_originman_dance_cpu_rehearse（未加载时先调 load_tools({"query":"rdk_originman_dance_cpu_rehearse"})，使用目录中的完整名称调用，只有唯一匹配时才继续）；参考跟跳（reference-v2）上 RDK X5 直接用 rdk_originman_cpu_bundle_export（免登记设备/BoardAgent）：单文件上传 zipPath + 执行 boardWorkflow.oneShotPreflightCommand 完成解压与只读自检，随后必须停下汇报结果请讲师扶稳，仅下一轮确认后才执行 --confirm YES 半速启动。' +
+          '\n硬件与部署边界：硬件工具仅按明确请求调用，不绕过阻断。OriginMan X5 全流程优先走平台托管接口：1）环境体检/修复（onnxruntime、originman.service、串口、BoardAgent 版本）用 rdk_originman_board_env；2）一键推包并零致动自检用 rdk_originman_dance_cpu_rehearse(mode="stage-preflight")（未加载时先调 load_tools({"query":"rdk_originman_dance_cpu_rehearse"})，使用目录中的完整名称调用，只有唯一匹配时才继续；节拍舞 dance-v2 零致动验收走默认 mode="rehearse"，板端闭环仿真视频走 rdk_originman_board_closed_loop）；3）如需 18 路零位标定用 rdk_originman_board_calibrate（check 读取偏差 → 确认后 apply 写回 joint_map.json 并自动复验）；4）自检通过后必须停下向用户汇报电压/IMU/舵机状态并等下一轮明确回复“扶稳了/确认启动”，再调 rdk_originman_board_run(confirm:"YES", preflightToken, mode:"safe"|"staged"|"full") 平台托管启动，运行中用 rdk_originman_board_status 查进度（结束自动写入台账，无需手工复制 ACT_STOP），喊停随时调 rdk_originman_board_stop 急停。无新版 BoardAgent 时可回退 rdk_originman_cpu_bundle_export（单文件上传 zipPath + 执行 boardWorkflow.oneShotPreflightCommand 完成解压与只读自检）。' +
           '\n' +
           STUDIO_WORKSHOP_NAVIGATION +
           ' 认证：需登录时提示「连接学习平台」，确认后调 rdk_auth_login（Studio 优先 openBrowser:false + studio_open_url），一次授权 14 天免登，不索取密码/Cookie。' +
@@ -2599,8 +2809,10 @@ export function experienceProxy(
       }
       const referenceTrain =
         params.name === 'rdk_originman_dance_train' && isReferenceDance(input.dance);
+      const hasImportedRef =
+        referenceTrain && typeof input.dance?.retainedTrajectorySha256 === 'string';
       const hasPlan = referenceTrain
-        ? Boolean(readReferenceDancePlan(input.contextId))
+        ? hasImportedRef || Boolean(readReferenceDancePlan(input.contextId))
         : confirmedDancePlans.has(input.contextId);
       if (
         (params.name === 'rdk_training_prepare' && danceRoute) ||
@@ -2914,12 +3126,29 @@ export function experienceProxy(
             const batt = payload.preflight?.batteryMv
               ? `，电池 ${(payload.preflight.batteryMv / 1000).toFixed(2)}V`
               : '';
+            const hasToken =
+              typeof payload.preflightToken === 'string' && payload.preflightToken.length > 0;
             payload.studentReply =
               runSummary +
               `完整 X5 CPU 部署包已暂存至板端 \`${payload.stagedDir}\` 并完成只读 --preflight 自检（发送舵机指令 0 条${batt}）。` +
               (payload.preflightPassed
-                ? `全部只读自检通过；请现场扶稳机器人并明确回复确认后，再在板端执行谨慎首跑：\`${payload.nextSafeCommand}\`。`
-                : `自检发现阻断项：${blockers.join(', ') || '详见 preflight 字段'}，请先按提示处理后重跑只读自检。`);
+                ? hasToken
+                  ? `全部只读自检通过！如需调整个体零位可先说“做一下 18 路零位标定”；若已扶稳机器人，请在下一轮明确回复“确认启动”，我将通过平台托管以安全减权模式（safe）直接启动，跑完自动把真机记录写入台账。`
+                  : `全部只读自检通过；请现场扶稳机器人并明确回复确认后，再在板端执行谨慎首跑：\`${payload.nextSafeCommand}\`。`
+                : `自检发现阻断项：${blockers.join(', ') || '详见 preflight 字段'}，可调用 rdk_originman_board_env(action:"prepare") 处理后重跑只读自检。`);
+            if (payload.preflightPassed && hasToken) {
+              payload.nextManagedRun = {
+                tool: ORIGINMAN_BOARD_RUN_TOOL.name,
+                requiresOperatorConfirmation: true,
+                arguments: {
+                  runId: payload.runId,
+                  deviceId: payload.deviceId,
+                  preflightToken: payload.preflightToken,
+                  confirm: 'YES',
+                  mode: 'safe',
+                },
+              };
+            }
           } else {
             const cadence =
               payload.timing?.syntheticCyclePassed === true
@@ -3057,37 +3286,343 @@ export function experienceProxy(
           } else {
             return upstream.request('tools/call', params, { signal });
           }
+        } else if (params.name === ORIGINMAN_MOTION_IMPORT_TOOL.name) {
+          const action = input.action ?? 'import';
+          if (action === 'list') {
+            if (!upstream.listImportedOriginmanMotions)
+              throw Error('请先连接机器人学习平台，再查询已导入的自定义动作。');
+            const listed = await upstream.listImportedOriginmanMotions({ signal });
+            const items = Array.isArray(listed?.imported) ? listed.imported : [];
+            const rows = items.map(
+              (item, idx) =>
+                `${idx + 1}. ${item.displayName}（${item.format?.toUpperCase() ?? 'JSON'}，${item.frames} 帧 / ${item.durationSeconds}s，BPM ${item.bpm}，摘要 \`${String(item.trajectorySha256).slice(0, 12)}\`）`,
+            );
+            payload = {
+              ok: true,
+              imported: items,
+              studentReply: items.length
+                ? `当前账号已导入 ${items.length} 条 OriginMan 自定义参考动作：\n${rows.join('\n')}\n告诉我选哪一条即可直接发起可上真机的参考跟跳训练。`
+                : '当前账号还没有导入过自定义动作；可以直接给我本机 `.d6a`、`.npz` 或 `.json` 文件路径，我帮你导入并校验预览。',
+            };
+          } else {
+            if (!upstream.importOriginmanMotion)
+              throw Error('请先连接机器人学习平台，再导入自定义动作。');
+            let bytesBase64 = input.bytesBase64;
+            let filename = input.filename;
+            let format = input.format;
+            if (typeof input.filePath === 'string' && input.filePath.trim()) {
+              const resolved = path.resolve(input.filePath.trim());
+              const info = statSync(resolved);
+              if (!info.isFile() || info.size <= 0 || info.size > 16 * 1024 * 1024) {
+                throw Error('本地动作文件不存在、为空或超过 16 MiB 上限。');
+              }
+              bytesBase64 = readFileSync(resolved).toString('base64');
+              filename = filename || path.basename(resolved);
+              if (!format) {
+                const lower = filename.toLowerCase();
+                if (lower.endsWith('.d6a')) format = 'd6a';
+                else if (lower.endsWith('.npz')) format = 'npz';
+                else if (lower.endsWith('.json')) format = 'json';
+              }
+            }
+            const imported = await upstream.importOriginmanMotion(
+              {
+                ...(format ? { format } : {}),
+                ...(filename ? { filename } : {}),
+                ...(input.displayName ? { displayName: input.displayName } : {}),
+                ...(typeof input.bpm === 'number' ? { bpm: input.bpm } : {}),
+                ...(input.balanceSoften === true ? { balanceSoften: true } : {}),
+                ...(input.trajectory ? { trajectory: input.trajectory } : {}),
+                ...(bytesBase64 ? { bytesBase64 } : {}),
+              },
+              { signal },
+            );
+            const nextArguments = {
+              contextId: operationId,
+              dance: {
+                retainedTrajectorySha256: imported.trajectorySha256,
+                displayName: imported.displayName,
+                bpm: imported.bpm,
+              },
+              ...(input.computeResourceId ? { computeResourceId: input.computeResourceId } : {}),
+              numEnvs: input.numEnvs ?? 64,
+              referenceTrainingSteps: input.referenceTrainingSteps ?? 503808,
+            };
+            persistReferenceDancePlan(operationId, {
+              arguments: nextArguments,
+              workspaceAccountId: imported.workspaceAccountId,
+            });
+            const onlineComputeSummary =
+              input.computeResourceId === undefined &&
+              typeof upstream.readOnlineComputeSummary === 'function'
+                ? await upstream.readOnlineComputeSummary({ signal }).catch(() => null)
+                : null;
+            const nav = workbenchViewNavigation(
+              baseUrl,
+              '/originman-reference.html?mode=upload',
+              'workbench',
+            );
+            payload = {
+              ...imported,
+              ...(onlineComputeSummary ? { onlineComputeSummary } : {}),
+              ...nav,
+              trainingSubmitted: false,
+              nextTool: 'rdk_originman_dance_train',
+              nextArguments,
+              studentReply:
+                `已导入并校验自定义动作「${imported.displayName}」（${String(imported.format ?? '').toUpperCase()}，${imported.frames} 帧 / ${imported.durationSeconds}s，BPM ${imported.bpm}）。` +
+                (Array.isArray(imported.warnings) && imported.warnings.length
+                  ? `\n提示：${imported.warnings.join('；')}`
+                  : '') +
+                '\n本轮仅完成导入与轨迹校验，尚未发起训练；确认算力机和步数后告诉我“开始训练”即可直接启动参考跟跳训练。',
+            };
+          }
+        } else if (params.name === ORIGINMAN_BOARD_ENV_TOOL.name) {
+          if (!upstream.originmanBoardEnv)
+            throw Error('请先连接机器人学习平台，再体检或准备 RDK X5 板端环境。');
+          const res = await upstream.originmanBoardEnv(input, { signal });
+          if (res.stopWorkflow) {
+            payload = { ...res, studentReply: res.nextAction };
+          } else if (res.agentUpgradeRequired) {
+            payload = {
+              ...res,
+              studentReply: `设备「${res.deviceName ?? res.deviceId}」上的 BoardAgent 版本较旧，暂不支持在线环境体检与真机托管；${res.upgradeGuidance ?? '请先升级板端 agent'}（也可先使用 rdk_originman_cpu_bundle_export 走离线压缩包自检）。`,
+            };
+          } else if ((input.action ?? 'check') === 'prepare') {
+            const blockers = Array.isArray(res.env?.blockers) ? res.env.blockers : [];
+            payload = {
+              ...res,
+              studentReply: res.ok
+                ? `已完成板端环境准备（设备 ${res.deviceName ?? res.deviceId}）。` +
+                  (blockers.length
+                    ? `当前剩余阻断项：${blockers.join('、')}。`
+                    : '全部运行环境检查通过，可以直接推包自检（stage-preflight）！')
+                : `环境准备部分失败（${(res.errors ?? []).join('、')}），请查看 actionsExecuted 明细。`,
+            };
+          } else {
+            const blockers = Array.isArray(res.blockers) ? res.blockers : [];
+            payload = {
+              ...res,
+              studentReply:
+                `RDK X5（${res.deviceName ?? res.deviceId}）环境体检完成：Python ${res.pythonVersion ?? '—'}，onnxruntime ${res.onnxruntime ?? '缺失'}，originman.service ${res.originmanServiceActive ? '运行中（占用串口）' : '未占用'}，串口 ${res.serialDevicePresent ? '就绪' : '未检测到'}。` +
+                (blockers.length
+                  ? `\n发现阻断项：${blockers.join('、')}。可以说“帮我停掉 originman.service / 安装 onnxruntime”一键准备环境。`
+                  : '\n环境全部就绪，可以直接推包做只读自检！'),
+            };
+          }
+        } else if (params.name === ORIGINMAN_BOARD_CALIBRATE_TOOL.name) {
+          if (!upstream.originmanBoardCalibrate)
+            throw Error('请先连接机器人学习平台，再执行 OriginMan 被动标定。');
+          const res = await upstream.originmanBoardCalibrate(input, { signal });
+          if (res.stopWorkflow) {
+            payload = { ...res, studentReply: res.nextAction };
+          } else if ((input.action ?? 'check') === 'apply') {
+            payload = {
+              ...res,
+              studentReply: res.ok
+                ? `已安全写回校准后的 joint_map.json（零致动，已备份原文件）并自动复跑 --preflight：${res.preflightPassed ? '全部通过，已刷新自检令牌！请扶稳机器人后回复确认即可启动真机运行。' : '复检未通过，请先排查 preflight 阻断项。'}`
+                : `应用校准未通过：${res.error ?? '请核对偏差与极性'}。`,
+            };
+          } else {
+            const warnings = Array.isArray(res.report?.warnings) ? res.report.warnings : [];
+            payload = {
+              ...res,
+              studentReply: res.ok
+                ? `已完成 18 路舵机零致动被动标定读取（不动电机）。` +
+                  (warnings.length
+                    ? `检测到零位偏差提示：${warnings.slice(0, 6).join('；')}。确认应用当前读数写回 joint_map.json 请回复“应用这次标定”。`
+                    : '各路舵机零位偏差均在正常范围内，可直接扶稳后确认启动。')
+                : `被动标定读取失败：${res.detail ?? res.error ?? '请确认已先执行 stage-preflight 且串口可用'}。`,
+            };
+          }
+        } else if (params.name === ORIGINMAN_BOARD_RUN_TOOL.name) {
+          if (!upstream.originmanBoardRun)
+            throw Error('请先连接机器人学习平台，再托管启动 X5 真机运行。');
+          const res = await upstream.originmanBoardRun(input, { signal });
+          if (res.stopWorkflow) {
+            payload = { ...res, studentReply: res.nextAction };
+          } else {
+            const modeLabel =
+              res.mode === 'full'
+                ? '全权限 (full)'
+                : res.mode === 'staged'
+                  ? '半放权 (staged)'
+                  : '安全首跑 (safe)';
+            payload = {
+              ...res,
+              nextTool: ORIGINMAN_BOARD_STATUS_TOOL.name,
+              nextArguments: { deviceId: res.deviceId, waitSeconds: 5 },
+              studentReply: res.ok
+                ? `已在 RDK X5（${res.deviceName ?? res.deviceId}）以${modeLabel}启动 OriginMan 真机运行（会话 \`${res.sessionId}\`，Run \`${res.runId}\`）。随时喊“停”我会立刻急停，也可以随时问我“现在跑到哪了”。`
+                : `真机启动未执行：${res.detail ?? res.error ?? '请先通过 stage-preflight 自检并确认扶稳机器人'}。`,
+            };
+          }
+        } else if (params.name === ORIGINMAN_BOARD_STATUS_TOOL.name) {
+          if (!upstream.originmanBoardStatus)
+            throw Error('请先连接机器人学习平台，再查询 X5 真机运行状态。');
+          const waitSec = Math.min(20, Math.max(0, Number(input.waitSeconds ?? 0) || 0));
+          let res = await upstream.originmanBoardStatus({ deviceId: input.deviceId }, { signal });
+          const deadline = Date.now() + waitSec * 1000;
+          while (!res.stopWorkflow && res.active === true && Date.now() < deadline) {
+            await new Promise((resolve) =>
+              setTimeout(resolve, Math.min(1500, Math.max(100, deadline - Date.now()))),
+            );
+            if (signal?.aborted) break;
+            res = await upstream.originmanBoardStatus(
+              { deviceId: res.deviceId ?? input.deviceId },
+              { signal },
+            );
+          }
+          if (res.stopWorkflow) {
+            payload = { ...res, studentReply: res.nextAction };
+          } else {
+            const nav = res.runId
+              ? workbenchViewNavigation(
+                  baseUrl,
+                  `/originman-reference-run.html?runId=${encodeURIComponent(res.runId)}`,
+                  'runDetail',
+                )
+              : {};
+            const br = res.boardRunPayload ?? {};
+            const autoNote = res.autoRecordedDeployment?.deploymentId
+              ? `平台已自动将本次板端直报回执写入部署台账（部署 ID \`${res.autoRecordedDeployment.deploymentId}\`）。`
+              : '';
+            let reply;
+            if (res.active) {
+              reply = `OriginMan 正在 X5 上运行中（模式 ${res.mode ?? '—'}，已运行 ${res.elapsedSec ?? 0}s，Run \`${res.runId ?? '—'}\`）。随时可说“停”触发急停。`;
+            } else if (res.state === 'completed') {
+              reply =
+                `OriginMan 真机运行已完成（Run \`${res.runId}\`，${br.frames ?? '—'} 帧 / ${br.seconds ?? '—'}s` +
+                (br.tiltPeakDeg != null ? `，峰值倾角 ${br.tiltPeakDeg}°` : '') +
+                `）。${autoNote}` +
+                (res.mode === 'safe'
+                  ? ' 首跑稳定后如需放权，可回复“确认切到半放权 staged 模式再跑一次”。'
+                  : '');
+            } else if (res.state === 'stopped' || res.state === 'failed') {
+              reply = `OriginMan 真机运行已${res.state === 'stopped' ? '停止' : '异常结束'}（停止原因：${res.stopReason ?? br.stopReason ?? '—'}）。${autoNote}`;
+            } else {
+              const stagedCount = Array.isArray(res.stagedBundles) ? res.stagedBundles.length : 0;
+              reply = `RDK X5 当前空闲（已暂存 ${stagedCount} 个 OriginMan 部署包，未在运行策略）。`;
+            }
+            payload = { ...res, ...nav, studentReply: reply };
+          }
+        } else if (params.name === ORIGINMAN_BOARD_STOP_TOOL.name) {
+          if (!upstream.originmanBoardStop) throw Error('请先连接机器人学习平台，再执行 X5 急停。');
+          const res = await upstream.originmanBoardStop({ deviceId: input.deviceId }, { signal });
+          if (res.stopWorkflow) {
+            payload = { ...res, studentReply: res.nextAction };
+          } else {
+            const autoNote = res.autoRecordedDeployment?.deploymentId
+              ? `停机摘要已自动登记台账（部署 ID \`${res.autoRecordedDeployment.deploymentId}\`）。`
+              : '';
+            payload = {
+              ...res,
+              studentReply: res.wasRunning
+                ? `已对 RDK X5（${res.deviceName ?? res.deviceId}）发出 OriginMan 急停指令并确认进程退出。${autoNote}`
+                : `RDK X5（${res.deviceName ?? res.deviceId}）当前已处于静止空闲状态。${autoNote}`,
+            };
+          }
+        } else if (params.name === ORIGINMAN_BOARD_CLOSED_LOOP_TOOL.name) {
+          if (!upstream.originmanBoardClosedLoop)
+            throw Error('请先连接机器人学习平台，再启动 X5 板端闭环仿真回放。');
+          const res = await upstream.originmanBoardClosedLoop(input, { signal });
+          if (res.stopWorkflow) {
+            payload = { ...res, studentReply: res.nextAction };
+          } else {
+            const nav = workbenchViewNavigation(
+              baseUrl,
+              `/run-detail.html?runId=${encodeURIComponent(input.runId)}`,
+              'runDetail',
+            );
+            payload = {
+              ...res,
+              ...nav,
+              studentReply: `已完成 Run \`${input.runId}\` 在 RDK X5（${res.deviceName ?? res.deviceId}）上的板端推理闭环 MuJoCo 回放（零致动，真板推理输出驱动仿真渲染视频）。`,
+            };
+          }
+        } else if (params.name === ORIGINMAN_SIMULATOR_TOOL.name) {
+          const action = input.action ?? 'open';
+          const simUrl = input.sourceRunId
+            ? `/originman-reference-run.html?runId=${encodeURIComponent(input.sourceRunId)}`
+            : '/originman-reference.html?mode=preset';
+          const nav = workbenchViewNavigation(baseUrl, simUrl, 'simulator');
+          if (action === 'open') {
+            payload = {
+              ok: true,
+              action: 'open',
+              ...(input.sourceRunId ? { sourceRunId: input.sourceRunId } : {}),
+              ...nav,
+              studentReply: input.sourceRunId
+                ? `已在 Studio 右侧打开 OriginMan Run \`${input.sourceRunId}\` 的 3D 仿真与回放页面（纯仿真，未触碰真机）。`
+                : '已在 Studio 右侧打开 OriginMan 3D 仿真与编舞页面（纯仿真，未触碰真机）。',
+            };
+          } else {
+            if (!upstream.originmanSimulator)
+              throw Error('请先连接机器人学习平台，再控制服务端 3D 仿真会话。');
+            const res = await upstream.originmanSimulator(input, { signal });
+            payload = {
+              ...res,
+              ...nav,
+              studentReply:
+                action === 'status'
+                  ? `OriginMan 3D 仿真器状态：MuJoCo ${res.mujocoAvailable ? '可用' : '不可用'}，WebGL ${res.webglSupported ? '支持' : '不支持'}，控制频率 ${res.controlHz ?? 50} Hz。`
+                  : action === 'start'
+                    ? `已启动 OriginMan 3D 物理仿真会话（会话 ID \`${res.sessionId ?? res.id ?? '—'}\`${input.sourceRunId ? `，已加载 Run \`${input.sourceRunId}\` 策略` : ''}，纯仿真）。`
+                    : action === 'stop'
+                      ? `已关闭 3D 仿真会话 \`${input.sessionId}\`。`
+                      : `已向 3D 仿真会话 \`${input.sessionId}\` 发送控制指令。`,
+            };
+          }
         } else if (params.name === DANCE_REPLAY_READ_TOOL.name) {
           payload = await readDanceReplay(params.arguments ?? {}, signal);
         } else if (params.name === DANCE_ITERATION_TOOL.name) {
-          danceFlow ??= {};
-          const draft = await automaticDanceInput(input, signal);
-          const active = danceFlow.result?.nextArguments;
-          if (active && !draft.resumeContextId && draft.contextId !== active.resumeContextId)
-            return danceRouteFeedback('DANCE_GOAL_RESERVED', '继续原实验，预算已保存。', {
-              nextTool: DANCE_ITERATION_TOOL.name,
-              nextArguments: active,
+          const wantsReferenceIterate =
+            input.goal === 'reference-board-ready' ||
+            isReferenceDance(input.dance) ||
+            (typeof input.runId === 'string' &&
+              !input.resumeContextId &&
+              upstream.readTrainingRun &&
+              (await upstream
+                .readTrainingRun(input.runId.trim(), { signal, allowPrefix: true })
+                .then((r) => r?.taskId === 'originman-reference-track')
+                .catch(() => false)));
+          if (wantsReferenceIterate) {
+            payload = await iterateReferenceDance(input, {
+              upstream,
+              baseUrl,
+              signal,
+              contextId: operationId,
             });
-          const previousGoal = danceFlow.result?.background && danceFlow.result.iteration.id;
-          if (!draft.resumeContextId && !previousGoal) danceFlow.input = draft;
-          const goalId = draft.resumeContextId || previousGoal;
-          const goal = goalId
-            ? await upstream.readDanceGoal?.(goalId, { signal })
-            : draft.goal === 'dance-quality-gate' && upstream.startDanceGoal
-              ? await upstream.startDanceGoal(
-                  {
-                    contextId: draft.contextId,
-                    dance: draft.dance,
-                    computeResourceId: draft.computeResourceId,
-                    ...(draft.modelId && { modelId: draft.modelId }),
-                    totalSteps: draft.totalSteps,
-                  },
-                  { signal },
-                )
-              : null;
-          if (previousGoal && !goal) throw Error('当前连接未找到原后台实验。');
-          payload = goal ? backgroundDanceResult(goal) : await iterateDance(draft, signal);
-          danceFlow.result = payload;
+          } else {
+            danceFlow ??= {};
+            const draft = await automaticDanceInput(input, signal);
+            const active = danceFlow.result?.nextArguments;
+            if (active && !draft.resumeContextId && draft.contextId !== active.resumeContextId)
+              return danceRouteFeedback('DANCE_GOAL_RESERVED', '继续原实验，预算已保存。', {
+                nextTool: DANCE_ITERATION_TOOL.name,
+                nextArguments: active,
+              });
+            const previousGoal = danceFlow.result?.background && danceFlow.result.iteration.id;
+            if (!draft.resumeContextId && !previousGoal) danceFlow.input = draft;
+            const goalId = draft.resumeContextId || previousGoal;
+            const goal = goalId
+              ? await upstream.readDanceGoal?.(goalId, { signal })
+              : draft.goal === 'dance-quality-gate' && upstream.startDanceGoal
+                ? await upstream.startDanceGoal(
+                    {
+                      contextId: draft.contextId,
+                      dance: draft.dance,
+                      computeResourceId: draft.computeResourceId,
+                      ...(draft.modelId && { modelId: draft.modelId }),
+                      totalSteps: draft.totalSteps,
+                    },
+                    { signal },
+                  )
+                : null;
+            if (previousGoal && !goal) throw Error('当前连接未找到原后台实验。');
+            payload = goal ? backgroundDanceResult(goal) : await iterateDance(draft, signal);
+            danceFlow.result = payload;
+          }
         } else if (DANCE_EVALUATION_TOOLS.some((tool) => tool.name === params.name)) {
           payload = await danceEvaluation(params.name, params.arguments ?? {}, {
             upstream,

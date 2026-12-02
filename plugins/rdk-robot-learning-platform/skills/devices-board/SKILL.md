@@ -7,15 +7,15 @@ description: 导出 OriginMan 跟跳 X5 CPU 部署包并引导上板自检与扶
 
 交付真实设备状态或受控动作证据。参考：[工具目录](../../references/tool-catalog.md)、[连接契约](../../references/connection-contract.md)、[设备契约](../../references/device-contracts.md)、[用户工作流](../../references/user-journeys.md)、[新机接入与有限验证](../../references/originman-onboarding.md)；首次接入/换机复测先读 [robot-acceptance](../robot-acceptance/SKILL.md)。区分 `connectionId` 与 `deviceId`，不拿历史首条充数。
 
-## OriginMan 参考跟跳 X5 CPU 部署包（两段式安全流程）
+## OriginMan 参考跟跳 X5 真机全流程（平台托管首选 + 离线包回退）
 
-节拍舞（`dance-v2`）仅支持仿真与零致动验收；参考跟跳（`custom-policy-originman-reference-v2`，含预置/编排/上传）走 `rdk_originman_cpu_bundle_export`（未加载先 `mcp__studio__discover_configured_tools` 或 `load_tools({"query":"rdk_originman_cpu_bundle_export"})`）：
+节拍舞（`dance-v2`）仅支持仿真、X5 零致动验收（`rdk_originman_dance_cpu_rehearse`）与 X5 板端推理闭环 MuJoCo 视频回放（`rdk_originman_board_closed_loop`）；参考跟跳（`custom-policy-originman-reference-v2`，含预置/编排/自定义 `.d6a`/`.npz`/`.json` 导入）按以下自然语言闭环上 RDK X5 真机：
 
-1. **第一阶段（无致动，2 步完成）**：调 `rdk_originman_cpu_bundle_export`（传完整 ID 或 ≥8 位前缀；省略列已完成候选，遇 `stopWorkflow=true` 直接展示请用户确认，勿再查 `rdk_runs_list`/`rdk_lineage_get`）。拿到 `zipPath` 与 `boardWorkflow.oneShotPreflightCommand` 后若已连 RDK X5：① 单文件上传 `zipPath` 到 `remoteZipPath`（勿逐个传散文件）；② 执行 1 条 `boardWorkflow.oneShotPreflightCommand`（解压 + `SHA256SUMS.txt` + `--dry-synthetic` 50 Hz 推理 + 只读 `--selftest` 报串口/电池 ≥12.75V/IMU 倾角/18 路舵机，自动兼容新版 `--preflight` 与旧版串联；报 `originman_service_active` 先停 `originman.service` 再复跑）。
-   - **缺 `onnxruntime` 兜底**：有网执行 `python3 -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple "onnxruntime<1.22"`；仅 Type-C 离线时宿主执行 `python3 -m pip download -i https://pypi.tuna.tsinghua.edu.cn/simple --dest /tmp/x5-ort-wheels --only-binary=:all: --platform manylinux_2_27_aarch64 --platform manylinux_2_28_aarch64 --platform manylinux2014_aarch64 --python-version 310 --implementation cp --abi cp310 "onnxruntime==1.20.1" "numpy==1.26.4" && rm -f /tmp/x5-ort-wheels/numpy-*.whl`，传板端 `/tmp/x5-ort-wheels/` 后 `python3 -m pip install --no-index --find-links /tmp/x5-ort-wheels onnxruntime && rm -rf /tmp/x5-ort-wheels` 再复跑自检。
-2. **强制人工扶机门禁**：自检后**必须停下**，汇报电压、IMU 倾角、舵机状态、50 Hz 耗时和全舞时长，等用户下一轮明确回复“确认启动/扶稳了”。
-3. **第二阶段（确认后执行）**：执行 `python3 act_onnx.py --bundle . --safe --confirm YES --csv /tmp/run-safe.csv`（谨慎档 `alpha=0.25, speed=0.5`，默认跑满整支舞无需 `--seconds`）；个体零位偏差可用 `--calibrate-scale-check` / `--apply-calibration` 校验 `joint_map.json`。跑完后调用 `rdk_deployment_record_board_run`（可将 `ACT_STOP` 行或 `<csv>.summary.json` 原文直接传入 `summaryJson` 自动解析）回写平台部署台账。
-4. **已连 X5 一键推包只读自检**：若账号已通过 Studio Bridge / BoardAgent 接通实体 X5，也可直接调 `rdk_originman_dance_cpu_rehearse({runId, deviceId, mode:"stage-preflight"})` 经服务端一键将完整部署包推到板端并执行只读 `--preflight`（零致动，不动电机），自检通过后仍须等待人工扶机确认再上电启动。
+1. **板端环境体检与准备（免手工 SSH）**：调 `rdk_originman_board_env({ action: "check" })` 核对 X5 `onnxruntime`、`originman.service` 串口占用、`/dev/ttyS1` 与 BoardAgent 托管能力；发现阻断项时在用户确认后调 `rdk_originman_board_env({ action: "prepare", stopOriginmanService, installOnnxruntime, wheelDir })` 一键准备。
+2. **第一阶段：一键推包 + 零致动自检**：调 `rdk_originman_dance_cpu_rehearse({ runId, deviceId, mode: "stage-preflight" })` 将完整 X5 CPU 部署包推到板端并跑只读 `--preflight`（0 舵机写入），通过后取得短期 `preflightToken`。如需修正个体零位，调 `rdk_originman_board_calibrate({ runId, action: "check" })` 零致动读取 18 路偏差，确认后 `action: "apply"` 安全写回 `joint_map.json` 并自动复验刷新 `preflightToken`。
+3. **强制人工扶机门禁**：自检后**必须停下**，汇报电池电压、IMU 倾角、舵机状态和全舞时长，等用户下一轮明确回复“确认启动/扶稳了”。
+4. **第二阶段：平台托管真机启动、状态监控、急停与自动回执**：收到明确扶机确认后调 `rdk_originman_board_run({ runId, deviceId, preflightToken, confirm: "YES", mode: "safe" })` 启动谨慎首跑（稳后可确认阶梯放权到 `staged` / `full`）；运行中随时用 `rdk_originman_board_status` 查进度，喊停随时调 `rdk_originman_board_stop` 急停。跑完或停机后平台**自动把带板端核验的回执写入部署台账（`attested=true`）**，无需手工复制 `ACT_STOP`。
+5. **离线/旧版 BoardAgent 回退路径**：若设备未登记或运行旧版 BoardAgent，走 `rdk_originman_cpu_bundle_export`（未加载先 `mcp__studio__discover_configured_tools` 或 `load_tools({"query":"rdk_originman_cpu_bundle_export"})`）：① 单文件上传 `zipPath` 到 `remoteZipPath`；② 执行 1 条 `boardWorkflow.oneShotPreflightCommand` 完成解压、SHA-256、50 Hz 合成推理与只读 `--selftest`（离线缺 `onnxruntime` 按 `step2bOfflineOnnxruntimeFallback` 安装）；③ 人工扶机确认后执行 `python3 act_onnx.py --bundle . --safe --confirm YES --csv /tmp/run-safe.csv`，结束后用 `rdk_deployment_record_board_run` 回写台账。
 
 ## 通用设备、BoardAgent、策略与机械臂
 

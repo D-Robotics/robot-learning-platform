@@ -402,3 +402,154 @@ it('shared OriginMan motion catalog and previews work without login while accoun
     await fs.rm(root, { recursive: true, force: true });
   }
 });
+
+it('OriginMan custom motion import enforces auth/owner isolation and feeds simulator-status + retainedTrajectorySha256', async () => {
+  const previousStorage = process.env.RDK_SIM2REAL_STORAGE_DIR;
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'workshop-custom-import-'));
+  process.env.RDK_SIM2REAL_STORAGE_DIR = root;
+
+  const app = express();
+  app.use(express.json({ limit: '20mb' }));
+  app.use(
+    createSim2RealRouter(
+      {
+        auth: {
+          isMultiUserDeployment: () => true,
+          resolveAccessToken: () => null,
+          resolvePrincipal: (r) =>
+            r.headers['x-owner']
+              ? {
+                  accountId: String(r.headers['x-owner']),
+                  roles: [String(r.headers['x-role'] ?? 'editor')],
+                }
+              : null,
+        },
+      },
+      { prefix: '/api/v1/duck' },
+    ),
+  );
+  const server = await new Promise<http.Server>((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const base = 'http://127.0.0.1:' + (server.address() as { port: number }).port + '/api/v1/duck';
+  try {
+    const sample = originmanReferenceExample();
+    sample.joint_pos = sample.joint_pos.slice(0, 80);
+    sample.joint_vel = sample.joint_vel.slice(0, 80);
+
+    // Unauthenticated & viewer checks
+    expect((await fetch(base + '/originman-motion/imported')).status).toBe(401);
+    expect(
+      (
+        await fetch(base + '/originman-motion/import', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ trajectory: sample }),
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await fetch(base + '/originman-motion/import', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-owner': 'A', 'x-role': 'viewer' },
+          body: JSON.stringify({ trajectory: sample }),
+        })
+      ).status,
+    ).toBe(403);
+    expect((await fetch(base + '/workshops/originman/simulator-status')).status).toBe(401);
+
+    // Simulator status endpoint works for authenticated users
+    const simStatus = await fetch(base + '/workshops/originman/simulator-status', {
+      headers: { 'x-owner': 'A' },
+    });
+    expect(simStatus.status).toBe(200);
+    expect(await simStatus.json()).toMatchObject({
+      ok: true,
+      webglSupported: true,
+      controlHz: 50,
+      simulationOnly: true,
+    });
+
+    // Owner A imports a custom motion
+    const importedRes = await fetch(base + '/originman-motion/import', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-owner': 'A' },
+      body: JSON.stringify({
+        displayName: '自定义热身舞',
+        bpm: 108,
+        balanceSoften: true,
+        trajectory: sample,
+      }),
+    });
+    expect(importedRes.status).toBe(200);
+    const imported = await importedRes.json();
+    expect(imported).toMatchObject({
+      ok: true,
+      displayName: '自定义热身舞',
+      format: 'json',
+      bpm: 108,
+      frames: 80,
+      trajectorySha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+      nextRunReference: {
+        retainedTrajectorySha256: imported.trajectorySha256,
+        displayName: '自定义热身舞',
+        bpm: 108,
+      },
+    });
+
+    // Owner A sees it in imported list; Owner B does not
+    const listA = await (
+      await fetch(base + '/originman-motion/imported', { headers: { 'x-owner': 'A' } })
+    ).json();
+    expect(listA.imported).toHaveLength(1);
+    expect(listA.imported[0]).toMatchObject({
+      trajectorySha256: imported.trajectorySha256,
+      displayName: '自定义热身舞',
+      format: 'json',
+      frames: 80,
+    });
+
+    const listB = await (
+      await fetch(base + '/originman-motion/imported', { headers: { 'x-owner': 'B' } })
+    ).json();
+    expect(listB.imported).toEqual([]);
+
+    // Owner B cannot submit a run referencing Owner A's retainedTrajectorySha256
+    const crossOwnerRun = await fetch(base + '/runs', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-owner': 'B',
+        'idempotency-key': 'cross-owner-ref',
+      },
+      body: JSON.stringify({
+        modelId: 'originman-ref-b',
+        backend: 'local',
+        taskId: 'originman-reference-track',
+        training: {
+          profile: 'standard',
+          engine: 'originman-reference-ppo',
+          algorithm: 'ppo',
+          numEnvs: 8,
+          maxIterations: 8,
+          originmanReference: {
+            retainedTrajectorySha256: imported.trajectorySha256,
+            trainingSteps: 8192,
+          },
+        },
+      }),
+    });
+    expect(crossOwnerRun.status).toBe(404);
+    expect(await crossOwnerRun.json()).toMatchObject({
+      error: 'ORIGINMAN_RETAINED_TRAJECTORY_NOT_FOUND',
+    });
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    invalidateSim2RealStoreCacheForTest();
+    if (previousStorage === undefined) delete process.env.RDK_SIM2REAL_STORAGE_DIR;
+    else process.env.RDK_SIM2REAL_STORAGE_DIR = previousStorage;
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});

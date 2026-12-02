@@ -32,11 +32,52 @@ async function referenceDirectory(owner?: string) {
   return { base, directory: path.join(base, scope) };
 }
 
+export interface RetainedOriginmanReferenceMeta {
+  referenceId: string;
+  trajectorySha256: string;
+  displayName: string;
+  format: 'json' | 'd6a' | 'npz';
+  filename?: string;
+  bpm: number;
+  frames: number;
+  durationSeconds: number;
+  importedAt: string;
+}
+
+const MAX_RETAINED_INDEX_ITEMS = 50;
+
+async function readIndex(directory: string): Promise<RetainedOriginmanReferenceMeta[]> {
+  try {
+    const raw = await fs.readFile(path.join(directory, 'index.json'), 'utf8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as RetainedOriginmanReferenceMeta[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function writeIndex(
+  directory: string,
+  items: RetainedOriginmanReferenceMeta[],
+): Promise<void> {
+  const trimmed = items.slice(0, MAX_RETAINED_INDEX_ITEMS);
+  const temporary = path.join(directory, `.index-${randomUUID()}.tmp`);
+  const file = await fs.open(temporary, 'wx', 0o600);
+  try {
+    await file.writeFile(Buffer.from(JSON.stringify(trimmed, null, 2) + '\n', 'utf8'));
+    await file.sync();
+  } finally {
+    await file.close();
+  }
+  await fs.rename(temporary, path.join(directory, 'index.json'));
+}
+
 /** Persist a validated OriginMan reference trajectory keyed by its canonical trajectorySha256. */
 export async function retainOriginmanReferenceTrajectory(
   trajectorySha256: string,
   trajectory: OriginmanReferenceTrajectory,
   owner?: string,
+  metadata?: Partial<Omit<RetainedOriginmanReferenceMeta, 'referenceId' | 'trajectorySha256'>>,
 ): Promise<boolean> {
   if (!SHA256.test(trajectorySha256)) return false;
   if (originmanReferenceDigest(trajectory) !== trajectorySha256) return false;
@@ -60,12 +101,52 @@ export async function retainOriginmanReferenceTrajectory(
       await file.close();
     }
     await fs.rename(temporary, path.join(directory, `${trajectorySha256}.json`));
+    if (metadata?.displayName) {
+      const existing = await readIndex(directory);
+      const entry: RetainedOriginmanReferenceMeta = {
+        referenceId: trajectorySha256,
+        trajectorySha256,
+        displayName: String(metadata.displayName).trim().slice(0, 80) || '自定义导入动作',
+        format: metadata.format ?? 'json',
+        ...(metadata.filename ? { filename: String(metadata.filename).slice(0, 120) } : {}),
+        bpm: typeof metadata.bpm === 'number' && Number.isFinite(metadata.bpm) ? metadata.bpm : 100,
+        frames: trajectory.joint_pos.length,
+        durationSeconds: Number((trajectory.joint_pos.length / trajectory.fps).toFixed(2)),
+        importedAt: metadata.importedAt ?? new Date().toISOString(),
+      };
+      const filtered = existing.filter((item) => item?.trajectorySha256 !== trajectorySha256);
+      await writeIndex(directory, [entry, ...filtered]).catch(() => undefined);
+    }
     return true;
   } catch {
     return false;
   } finally {
     if (temporary) await fs.rm(temporary, { force: true }).catch(() => undefined);
   }
+}
+
+/** List owner-scoped imported OriginMan reference trajectories (newest first). */
+export async function listRetainedOriginmanReferences(
+  owner?: string,
+): Promise<RetainedOriginmanReferenceMeta[]> {
+  try {
+    const { base, directory } = await referenceDirectory(owner);
+    await checkDirectory(base);
+    await checkDirectory(directory);
+    return await readIndex(directory);
+  } catch {
+    return [];
+  }
+}
+
+/** Read metadata for one owner-scoped imported OriginMan reference trajectory. */
+export async function getRetainedOriginmanReferenceMeta(
+  trajectorySha256: string,
+  owner?: string,
+): Promise<RetainedOriginmanReferenceMeta | null> {
+  if (!SHA256.test(trajectorySha256)) return null;
+  const list = await listRetainedOriginmanReferences(owner);
+  return list.find((item) => item.trajectorySha256 === trajectorySha256) ?? null;
 }
 
 /** Read and re-verify an owner-scoped archived OriginMan reference trajectory. */
