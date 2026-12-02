@@ -4,16 +4,27 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>本次运行 · RDK Robot Learning</title>
-    <link rel="stylesheet" href="./tokens.css" />
-    <link rel="stylesheet" href="./experiment.css" />
-    <script type="module" src="./run-detail-page.mjs?v=x5-cpu-bundle-1"></script>
+    <script src="./theme-boot.js?v=2"></script>
+    <link rel="stylesheet" href="./tokens.css?v=4" />
+    <link rel="stylesheet" href="./experiment.css?v=live-progress-2" />
+    <link rel="stylesheet" href="./run-detail.css?v=2" />
+    <script type="module" src="./run-detail-page.mjs?v=live-progress-2"></script>
+    <script type="module" src="./originman-live-training-3d.mjs?v=1"></script>
   </head>
   <body>
     <a class="skip-link" href="#run-main">跳到运行内容</a>
     <header class="experiment-header">
-      <a href="./">RDK Robot Learning</a>
-      <span>本次训练运行</span>
-      <span id="run-connection-status" role="status" aria-live="polite">正在读取运行记录</span>
+      <a class="experiment-brand" href="./"><span class="experiment-brand-mark" aria-hidden="true">D</span>RDK Robot Learning</a>
+      <span class="experiment-header-crumb">本次训练运行</span>
+      <nav class="page-subnav" aria-label="快捷导航">
+        <a href="./#overview">总览</a>
+        <a href="./?robot=originman#simulate">课堂</a>
+        <a href="./?robot=originman#train/configure">训练</a>
+        <a href="./#evaluate">评测</a>
+        <a href="./#records/run-history">记录</a>
+      </nav>
+      <span id="run-connection-status" class="experiment-connection-status" role="status" aria-live="polite">正在读取运行记录</span>
+      <button class="page-theme-toggle" type="button" data-theme-toggle aria-label="切换明暗主题" title="切换明暗主题">◐</button>
     </header>
     <main id="run-main" class="experiment-layout">
       <aside aria-label="本次运行导航">
@@ -30,18 +41,54 @@
       </aside>
       <section class="experiment-content" aria-label="运行详情与仿真结果">
         <div id="run-error" class="experiment-error" role="alert" hidden></div>
-        <section class="experiment-summary" aria-label="本次运行状态">
-          <div><span>运行状态</span><strong id="run-status">待连接</strong></div>
+        <p id="run-login-prompt" class="run-login-prompt" hidden><a href="./login">登录后查看本次运行</a></p>
+        <div id="run-detail-content" class="experiment-content-stack">
+        <section class="experiment-summary run-section-summary" aria-label="本次运行状态">
+          <div><span>运行状态</span><strong id="run-status" class="run-status-pill">待连接</strong></div>
           <div><span>产品 / 任务</span><strong id="run-task">—</strong></div>
           <div><span>训练引擎</span><strong id="run-engine">—</strong></div>
         </section>
 
-        <section aria-labelledby="run-overview-heading">
+        <section id="run-live-stage" class="run-live-stage run-section-live" aria-labelledby="run-live-headline" hidden>
+          <div class="run-live-head">
+            <div class="run-live-title-wrap">
+              <span class="run-live-dot" aria-hidden="true"></span>
+              <h2 id="run-live-headline">训练进行中</h2>
+            </div>
+            <span id="run-live-badge" class="run-live-badge">同步中</span>
+          </div>
+          <ol id="run-live-pipeline" class="run-live-pipeline" aria-label="训练执行阶段">
+            <li id="run-stage-queue" data-state="pending"><span>1</span><strong>提交排队</strong></li>
+            <li id="run-stage-init" data-state="pending"><span>2</span><strong>环境与门禁</strong></li>
+            <li id="run-stage-train" data-state="pending"><span>3</span><strong>PPO 训练</strong></li>
+            <li id="run-stage-export" data-state="pending"><span>4</span><strong>评测与回放</strong></li>
+          </ol>
+          <div class="run-live-progress-wrap">
+            <div id="run-live-track" class="run-live-track is-indeterminate" role="progressbar" aria-labelledby="run-live-headline" aria-valuemin="0" aria-valuemax="100">
+              <span id="run-live-fill" class="run-live-fill"></span>
+            </div>
+          </div>
+          <p id="run-live-message" class="run-live-message" role="status" aria-live="polite">正在读取本次训练实时进度…</p>
+          <div class="run-live-metrics">
+            <div><span>当前进度</span><strong id="run-live-metric-iter">—</strong></div>
+            <div><span>训练步数 / 预算</span><strong id="run-live-metric-steps">—</strong></div>
+            <div><span>最新平均奖励</span><strong id="run-live-metric-reward">等待首轮采样</strong></div>
+            <div><span>已运行 / 刷新</span><strong id="run-live-metric-elapsed">自动刷新中</strong></div>
+          </div>
+          <div id="run-live-3d-panel" class="run-live-3d-panel" hidden></div>
+          <div class="run-live-actions">
+            <button type="button" id="run-live-open-logs" class="run-live-btn-primary" hidden>查看实时引擎日志</button>
+            <button type="button" id="run-live-refresh">立即刷新状态</button>
+            <button type="button" id="run-live-cancel" class="run-live-btn-danger" hidden>取消训练</button>
+          </div>
+        </section>
+
+        <section id="run-overview-section" class="run-section-overview" aria-labelledby="run-overview-heading">
           <div class="section-heading">
             <h2 id="run-overview-heading">本轮运行</h2>
             <span id="run-id-label">等待 Run ID</span>
           </div>
-          <p id="run-summary" class="empty-state">尚未取得运行记录。</p>
+          <p id="run-summary" class="run-summary-box">尚未取得运行记录。</p>
           <p id="run-hardware-readiness" hidden></p>
           <p><a id="run-policy-download" download hidden>下载本次 ONNX 策略</a></p>
           <p><a id="run-cpu-bundle-download" download hidden>下载 X5 CPU 完整部署包（.zip）</a></p>
@@ -61,8 +108,11 @@
           <p><a id="run-copy-config" hidden>用本轮参数准备下一轮</a></p>
           <details class="experiment-details" id="run-logs" hidden>
             <summary>本轮引擎日志</summary>
-            <button type="button" id="run-logs-load">读取日志</button>
-            <pre id="run-logs-output" class="empty-state" tabindex="0" aria-label="本轮引擎日志">等待读取。</pre>
+            <div class="run-logs-toolbar">
+              <button type="button" id="run-logs-load">读取日志</button>
+              <span id="run-logs-status" class="run-logs-status">展开后自动读取；训练中随页面刷新同步。</span>
+            </div>
+            <pre id="run-logs-output" class="run-logs-terminal" tabindex="0" aria-label="本轮引擎日志">等待读取。</pre>
           </details>
           <div class="comparison-scroll">
             <table id="run-config-table" hidden>
@@ -72,7 +122,7 @@
           </div>
         </section>
 
-        <section aria-labelledby="dance-heading" id="dance-section" hidden>
+        <section aria-labelledby="dance-heading" id="dance-section" class="run-section-dance" hidden>
           <div class="section-heading">
             <h2 id="dance-heading">舞段编排</h2>
             <span id="dance-title">—</span>
@@ -87,7 +137,7 @@
           </div>
         </section>
 
-        <section aria-labelledby="quality-heading">
+        <section id="quality-section" class="run-section-quality" aria-labelledby="quality-heading">
           <div class="section-heading">
             <h2 id="quality-heading">训练结果与质量门</h2>
             <span id="quality-status">待核对</span>
@@ -103,14 +153,14 @@
           </div>
         </section>
 
-        <section id="independent-review" aria-labelledby="independent-review-heading" hidden>
+        <section id="independent-review" class="run-section-independent" aria-labelledby="independent-review-heading" hidden>
           <h2 id="independent-review-heading">独立仿真验收</h2>
           <p id="independent-review-status" role="status">正在查询原 Run 的验收记录。</p>
           <button id="independent-review-start" type="button" hidden>用原策略验收</button>
           <video id="independent-review-video" controls playsinline preload="metadata" aria-labelledby="independent-review-heading" hidden></video>
         </section>
 
-        <section aria-labelledby="curve-heading">
+        <section id="curve-section" class="run-section-curve" aria-labelledby="curve-heading">
           <div class="section-heading">
             <h2 id="curve-heading">训练过程曲线</h2>
             <span id="curve-caption">等待本次 Run 的采样点</span>
@@ -119,7 +169,7 @@
           <p id="curve-empty" class="empty-state">暂无可展示的训练曲线；不会用其他 Run 或示例曲线代替。</p>
         </section>
 
-        <section id="completion-section" aria-labelledby="completion-heading" hidden>
+        <section id="completion-section" class="run-section-completion" aria-labelledby="completion-heading" hidden>
           <h2 id="completion-heading">训练回合完成率</h2>
           <p id="completion-method">每个采样点统计最近最多 50 个已结束的仿真回合。</p>
           <svg id="completion-chart" viewBox="0 0 720 240" role="img" aria-label="训练回合完成率" hidden></svg>
@@ -127,7 +177,7 @@
           <p id="completion-caption" hidden></p>
         </section>
 
-        <section id="resimulated-replay" aria-labelledby="resimulated-heading" hidden>
+        <section id="resimulated-replay" class="run-section-resimulated" aria-labelledby="resimulated-heading" hidden>
           <div class="section-heading">
             <h2 id="resimulated-heading">重新仿真回放</h2>
           </div>
@@ -135,7 +185,7 @@
           <video id="resimulated-video" controls playsinline preload="metadata" aria-labelledby="resimulated-heading"></video>
         </section>
 
-        <section aria-labelledby="replay-heading">
+        <section id="replay-section" class="run-section-replay" aria-labelledby="replay-heading">
           <div class="section-heading">
             <h2 id="replay-heading">本次仿真回放</h2>
             <span id="replay-status">尚未核验</span>
@@ -144,7 +194,7 @@
           <p id="replay-empty" class="empty-state">回放生成后会校验策略与轨迹摘要，再显示本次视频。</p>
         </section>
 
-        <details class="experiment-details">
+        <details id="run-meta-details" class="experiment-details run-section-meta">
           <summary>运行标识与制品摘要</summary>
           <dl>
             <dt>Run ID</dt><dd id="run-id-detail">—</dd>
@@ -152,6 +202,7 @@
             <dt>策略 SHA-256</dt><dd id="run-policy-sha">—</dd>
           </dl>
         </details>
+        </div>
       </section>
     </main>
   </body>

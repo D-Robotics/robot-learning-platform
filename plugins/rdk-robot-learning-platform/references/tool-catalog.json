@@ -114,6 +114,7 @@
       "properties": {
         "modelId": { "type": "string" },
         "projectId": { "type": "string" },
+        "taskId": { "type": "string" },
         "status": { "type": "string" },
         "backend": { "type": "string" },
         "query": { "type": "string" },
@@ -133,6 +134,7 @@
         "modelId": { "type": "string" },
         "runId": { "type": "string" },
         "projectId": { "type": "string" },
+        "taskId": { "type": "string" },
         "status": { "type": "string" },
         "query": { "type": "string" },
         "limit": { "type": "number" }
@@ -331,6 +333,9 @@
         "originmanWorkshop": { "type": "object" },
         "idempotencyKey": { "type": "string" },
         "originmanDance": { "type": "object" },
+        "ppo": {},
+        "taskTuning": {},
+        "resumeFrom": {},
         "algorithm": { "type": "string" },
         "numEnvs": { "type": "number" },
         "maxIterations": { "type": "number" },

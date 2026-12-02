@@ -335,9 +335,9 @@ function assertDocsUrl(url: string): string {
   }
 }
 
-function argString(args: Record<string, unknown>, key: string): string {
+function argString(args: Record<string, unknown>, key: string, max = 128): string {
   const value = args[key];
-  return typeof value === 'string' ? value.trim().slice(0, 128) : '';
+  return typeof value === 'string' ? value.trim().slice(0, max) : '';
 }
 
 function argText(args: Record<string, unknown>, key: string, max = 2_000): string {
@@ -367,8 +367,13 @@ function argStringList(
     .slice(0, max);
 }
 
-function requiredArg(args: Record<string, unknown>, key: string, message: string): string {
-  const value = argString(args, key);
+function requiredArg(
+  args: Record<string, unknown>,
+  key: string,
+  message: string,
+  max = 128,
+): string {
+  const value = argString(args, key, max);
   if (!value) throw new CapabilityError('DSH_CAPABILITY_REJECTED', message);
   return value;
 }
@@ -673,6 +678,7 @@ export function createDshCapabilityHandlers(
         queryPath('/api/sim2real/runs', {
           modelId: argString(input, 'modelId'),
           projectId: argString(input, 'projectId'),
+          taskId: argString(input, 'taskId'),
           status: argString(input, 'status'),
           backend: argString(input, 'backend'),
           q: argText(input, 'query', 200),
@@ -693,7 +699,9 @@ export function createDshCapabilityHandlers(
           'backend',
           'taskId',
           'summary',
+          'requestedVia',
           'createdAt',
+          'finishedAt',
         ]),
       };
     },
@@ -706,6 +714,7 @@ export function createDshCapabilityHandlers(
           modelId: argString(input, 'modelId'),
           runId: argString(input, 'runId'),
           projectId: argString(input, 'projectId'),
+          taskId: argString(input, 'taskId'),
           status: argString(input, 'status'),
           q: argText(input, 'query', 200),
           limit: argNumber(input, 'limit') ?? 50,
@@ -807,8 +816,8 @@ export function createDshCapabilityHandlers(
     async rdk_compute_resource_register(args: unknown, exec: ToolRunContext) {
       const input = argsRecord(args);
       const name = requiredArg(input, 'name', '请提供算力资源名称。');
-      const runnerUrl = requiredArg(input, 'runnerUrl', '请提供 Worker 的 /train 地址。');
-      const runnerToken = argString(input, 'runnerToken');
+      const runnerUrl = requiredArg(input, 'runnerUrl', '请提供 Worker 的 /train 地址。', 2048);
+      const runnerToken = argString(input, 'runnerToken', 4096);
       const source = argString(input, 'source');
       const maxConcurrentJobs = argNumber(input, 'maxConcurrentJobs');
       if (source && source !== 'server-runner' && source !== 'local-agent') {
@@ -844,8 +853,8 @@ export function createDshCapabilityHandlers(
       const patch = Object.fromEntries(
         Object.entries({
           name: argString(input, 'name'),
-          runnerUrl: argString(input, 'runnerUrl'),
-          runnerToken: argString(input, 'runnerToken'),
+          runnerUrl: argString(input, 'runnerUrl', 2048),
+          runnerToken: argString(input, 'runnerToken', 4096),
         }).filter(([, v]) => v),
       );
       if (!Object.keys(patch).length)
@@ -924,6 +933,12 @@ export function createDshCapabilityHandlers(
             tunnelActive: defined(record.tunnelActive),
           };
         }),
+        ...(Array.isArray(result.body.studioDevices)
+          ? { studioDevices: boundedArray(result.body.studioDevices, 100) }
+          : {}),
+        ...(result.body.studioDesktop && typeof result.body.studioDesktop === 'object'
+          ? { studioDesktop: result.body.studioDesktop }
+          : {}),
       };
     },
 
@@ -939,13 +954,14 @@ export function createDshCapabilityHandlers(
       if (!result.ok) fail(result.status, result.body, '设备连接失败');
       const connection = (result.body.connection ?? {}) as Record<string, unknown>;
       const probe = (result.body.probe ?? {}) as Record<string, unknown>;
+      const agentInfo = (probe.agentInfo ?? {}) as Record<string, unknown>;
       return {
         connectionId,
         tunnelActive: defined(connection.tunnelActive),
         probe: {
           ok: defined(probe.ok),
-          platform: str(probe.platform),
-          model: str(probe.model),
+          platform: str(probe.platform ?? agentInfo.boardPlatform ?? connection.boardPlatform),
+          model: str(probe.model ?? agentInfo.boardModel ?? connection.boardModel),
         },
       };
     },
@@ -977,11 +993,15 @@ export function createDshCapabilityHandlers(
       if (!result.ok) fail(result.status, result.body, '板端健康检查失败');
       const agent = (result.body.agent ?? {}) as Record<string, unknown>;
       const device = (result.body.device ?? {}) as Record<string, unknown>;
+      const online =
+        result.body.ok !== false &&
+        result.body.available !== false &&
+        result.body.state !== 'offline';
       return {
-        online: result.body.ok !== false,
+        online,
         device: { id: str(device.id), profile: str(device.profile) },
         agent: {
-          state: str(agent.state ?? result.body.status),
+          state: str(agent.state ?? result.body.state ?? result.body.status),
           capabilities: defined(agent.capabilities),
           actuatorControl: defined(agent.actuatorControl),
         },
@@ -1005,7 +1025,11 @@ export function createDshCapabilityHandlers(
         { method: 'GET' },
       );
       if (!result.ok) fail(result.status, result.body, '板端状态读取失败');
-      return { status: defined(result.body.status), online: result.body.ok !== false };
+      const online =
+        result.body.ok !== false &&
+        result.body.available !== false &&
+        result.body.state !== 'offline';
+      return { status: defined(result.body.status), online };
     },
 
     async rdk_board_station_command(args: unknown, exec: ToolRunContext) {
@@ -1048,7 +1072,8 @@ export function createDshCapabilityHandlers(
         { method: 'GET' },
       );
       if (!result.ok) fail(result.status, result.body, '板端策略制品列表读取失败');
-      return { files: boundedArray(result.body.files, 100), ok: result.body.ok !== false };
+      const rawFiles = Array.isArray(result.body.files) ? result.body.files : result.body.policies;
+      return { files: boundedArray(rawFiles, 100), ok: result.body.ok !== false };
     },
 
     async rdk_training_submit(args: unknown, exec: ToolRunContext) {
@@ -1114,8 +1139,11 @@ export function createDshCapabilityHandlers(
           ? { originmanWorkshop: input.originmanWorkshop }
           : {}),
         ...(input.originmanDance !== undefined ? { originmanDance: input.originmanDance } : {}),
+        ...(input.ppo !== undefined ? { ppo: input.ppo } : {}),
+        ...(input.taskTuning !== undefined ? { taskTuning: input.taskTuning } : {}),
       };
-      const idempotencyKey = argString(input, 'idempotencyKey') || dshIdempotencyKey('training');
+      const idempotencyKey =
+        argString(input, 'idempotencyKey', 200) || dshIdempotencyKey('training');
       const result = await run(exec.signal).fetch('/api/sim2real/runs', {
         method: 'POST',
         idempotencyKey,
@@ -1124,6 +1152,7 @@ export function createDshCapabilityHandlers(
           backend,
           ...(argString(input, 'taskId') ? { taskId: argString(input, 'taskId') } : {}),
           training,
+          ...(input.resumeFrom !== undefined ? { resumeFrom: input.resumeFrom } : {}),
           // Provenance marker: lets research-loop metrics attribute this run
           // to agent automation instead of a workbench submission.
           requestedVia: 'agent',
@@ -1147,6 +1176,9 @@ export function createDshCapabilityHandlers(
         status: str(trainingRun.status),
         modelId,
         backend,
+        ...(result.body.resolvedTraining ? { resolvedTraining: result.body.resolvedTraining } : {}),
+        ...(result.body.defaultsApplied ? { defaultsApplied: result.body.defaultsApplied } : {}),
+        ...(result.body.dataUsage ? { dataUsage: result.body.dataUsage } : {}),
         note: '任务已提交；用 rdk_training_status 查询进度。',
       };
     },
@@ -1172,12 +1204,20 @@ export function createDshCapabilityHandlers(
         status: str(trainingRun.status),
         modelId: str(trainingRun.modelId),
         backend: str(trainingRun.backend),
+        ...(typeof trainingRun.createdAt === 'string' ? { createdAt: trainingRun.createdAt } : {}),
+        ...(typeof trainingRun.finishedAt === 'string'
+          ? { finishedAt: trainingRun.finishedAt }
+          : {}),
+        ...(typeof trainingRun.requestedVia === 'string'
+          ? { requestedVia: trainingRun.requestedVia }
+          : {}),
         metrics: {
           reward: defined(metrics.reward),
           successRate: defined(metrics.successRate),
           fallRate: defined(metrics.fallRate),
           iterations: defined(metrics.iterations),
           ...(metrics.originmanWorkshop ? { originmanWorkshop: metrics.originmanWorkshop } : {}),
+          ...(metrics.originmanReference ? { originmanReference: metrics.originmanReference } : {}),
         },
       };
     },
@@ -1205,6 +1245,9 @@ export function createDshCapabilityHandlers(
             : Array.isArray(result.body.frames)
               ? result.body.frames.length
               : 0,
+        ...(result.body.referenceReplay && typeof result.body.referenceReplay === 'object'
+          ? { referenceReplay: result.body.referenceReplay }
+          : {}),
       };
     },
 
@@ -1664,7 +1707,7 @@ export function createDshCapabilityHandlers(
       return {
         runId,
         ok: result.body.ok !== false,
-        file: defined(result.body.file ?? result.body.filename),
+        file: defined(result.body.file ?? result.body.filename ?? result.body.path),
         sha256: str(result.body.sha256),
       };
     },
@@ -1908,7 +1951,7 @@ export function createDshCapabilityHandlers(
     async rdk_docs_page(args: unknown, _exec: ToolRunContext) {
       const input = argsRecord(args);
       const url = assertDocsUrl(
-        requiredArg(input, 'url', '请提供页面 URL（来自检索、目录或上一轮结果）。'),
+        requiredArg(input, 'url', '请提供页面 URL（来自检索、目录或上一轮结果）。', 2048),
       );
       const docs = options.docsService ?? defaultDocsService;
       return callDocs(() => docs.getPage({ url, maxChars: 6_000 }, fetchText));
@@ -1916,7 +1959,7 @@ export function createDshCapabilityHandlers(
 
     async rdk_web_search(args: unknown, _exec: ToolRunContext) {
       const input = argsRecord(args);
-      const query = requiredArg(input, 'query', '请提供搜索关键词。');
+      const query = requiredArg(input, 'query', '请提供搜索关键词。', 200);
       const cacheKey = webSearchCacheKey(query.slice(0, 200));
       const cached = webSearchCacheGet(cacheKey);
       if (cached) {

@@ -109,6 +109,12 @@ const specificRecovery = {
     '该制品尚未在平台制品库登记（404）。OriginMan 参考跟跳上 RDK X5 请直接走 rdk_originman_cpu_bundle_export，无需制品晋级；通用任务无 rdk_artifact_register MCP 工具，请最多查一次 rdk_artifacts_list 后即停止并引导用户在工作台或 POST /api/sim2real/artifacts 登记。',
   SIM2REAL_RUN_NOT_FOUND: '在运行列表核对完整 Run ID 和当前账号，再查询原 Run。',
   SIM2REAL_PREFLIGHT_NOT_SUPPORTED: '请平台管理员核对 Worker 的任务和预检能力，再选择支持的资源。',
+  ORIGINMAN_WORKER_REQUIRED:
+    '先调用 rdk_compute_resources_list 或 rdk_development_targets 选定在线跟跳 Worker，将 computeResourceId 补进预览返回的 nextArguments 后再提交。',
+  ORIGINMAN_PLAN_MISMATCH:
+    '如需修改舞蹈编排、训练步数或并行环境数，请先在 rdk_originman_motion_preview 中传入新参数重新预览，再原样提交新的 nextArguments。',
+  ORIGINMAN_MOTION_INVALID:
+    '检查 presetId / blocks / bpm（80–140）/ transitionSeconds（0–2）及参数层级（需置于 dance 对象内），可先调用 rdk_originman_motion_library 核对可用 ID。',
 };
 
 export function toolFailureDetails(

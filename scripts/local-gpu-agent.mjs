@@ -20,6 +20,7 @@
  * borrow the GPU. `GET /healthz` stays open (discovery only, no secrets).
  */
 import { createServer } from 'node:http';
+import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -226,10 +227,7 @@ const PROXY_RESPONSE_HEADERS = [
 const PROXY_EXPOSE_HEADERS = 'x-artifact-sha256,x-artifact-bytes,x-telemetry-bytes';
 
 function randomSecret() {
-  const bytes = new Uint8Array(16);
-  for (let index = 0; index < bytes.length; index += 1)
-    bytes[index] = Math.floor(Math.random() * 256);
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return randomBytes(16).toString('hex');
 }
 
 function save() {

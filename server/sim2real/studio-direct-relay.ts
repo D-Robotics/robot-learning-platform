@@ -369,54 +369,68 @@ export function renderStudioDirectLoginPage(
 <title>登录 · RDK Robot Learning Platform</title>
 <link rel="stylesheet" href="${base}/tokens.css"/>
 <style>
-  body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,'Segoe UI',Roboto,'PingFang SC','Microsoft YaHei',sans-serif}
-  .login-card{width:min(400px,92vw);padding:30px 28px;border:1px solid var(--line);border-radius:16px;background:var(--panel);box-shadow:0 20px 50px rgba(27,27,24,.09)}
-  .login-brand{display:flex;align-items:center;gap:10px;margin-bottom:16px}
-  .login-logo{display:grid;place-items:center;width:36px;height:36px;border-radius:10px;background:var(--accent);color:#fff;font-size:16px;font-weight:800}
-  .login-brand-kicker{display:block;font-size:11px;font-weight:700;letter-spacing:.08em;color:var(--accent-text)}
-  .login-brand-sub{display:block;font-size:13px;font-weight:600;color:var(--text)}
-  h1{margin:0 0 6px;font-size:20px}
-  .login-sub{margin:0 0 18px;color:var(--muted);font-size:13px;line-height:1.5}
-  label{display:block;margin:12px 0 6px;font-size:13px;color:var(--muted-strong)}
-  input{width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid var(--line-strong);border-radius:8px;background:var(--bg);color:var(--text);font-size:14px}
-  input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-ring)}
-  button{width:100%;margin-top:18px;padding:11px 12px;border:0;border-radius:8px;background:var(--accent);color:var(--panel);font-size:15px;font-weight:600;cursor:pointer}
-  button:hover{filter:brightness(1.05)}
-  .login-error{margin:14px 0 0;padding:10px 12px;border-radius:8px;background:var(--red-soft,#fdecec);color:var(--red-text,#a12b2b);font-size:13px}
-  .login-notice{margin:14px 0 0;padding:10px 12px;border-radius:8px;background:var(--green-soft,#e9f7ee);color:var(--green-text,#1f7a44);font-size:13px}
-  .login-links{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px;padding-top:14px;border-top:1px solid var(--line);font-size:13px}
-  .login-links a{color:var(--accent-text);text-decoration:none;font-weight:500}
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;display:grid;place-items:center;padding:32px 0;background:radial-gradient(1100px 560px at 18% -12%,color-mix(in srgb,var(--accent,#ea580c) 14%,transparent),transparent),radial-gradient(900px 480px at 96% 108%,color-mix(in srgb,var(--accent-strong,#c2410c) 10%,transparent),transparent),var(--bg,#f8fafc);color:var(--text,#0f172a);font-family:system-ui,-apple-system,'Segoe UI',Roboto,'PingFang SC','Microsoft YaHei',sans-serif}
+  .login-card{width:min(760px,calc(100vw - 48px));display:grid;grid-template-columns:minmax(220px,0.92fr) minmax(320px,1.08fr);border:1px solid var(--line,rgba(15,23,42,.08));border-radius:22px;background:var(--panel,#ffffff);box-shadow:var(--shadow-strong,0 20px 50px rgba(15,23,42,.1));overflow:hidden}
+  .login-intro{display:flex;flex-direction:column;justify-content:center;gap:16px;padding:36px 30px;background:radial-gradient(360px 240px at 24% 12%,color-mix(in srgb,var(--accent,#ea580c) 20%,transparent),transparent),var(--orange-50,#fff7ed);border-right:1px solid var(--line,rgba(15,23,42,.08))}
+  .login-logo{display:grid;place-items:center;width:64px;height:64px;border-radius:18px;background:var(--accent,#ea580c);color:#fff;font-size:28px;font-weight:800;box-shadow:0 10px 24px color-mix(in srgb,var(--accent,#ea580c) 28%,transparent)}
+  .login-brand-kicker{display:block;font-size:13px;font-weight:700;letter-spacing:.08em;color:var(--accent-text,#c2410c)}
+  .login-brand-title{margin:8px 0 0;font-size:20px;line-height:1.35;color:var(--text,#0f172a)}
+  .login-points{margin:0;padding:0;list-style:none;display:grid;gap:8px}
+  .login-points li{position:relative;padding-left:16px;font-size:13px;line-height:1.6;color:var(--muted-strong,#334155)}
+  .login-points li::before{content:'';position:absolute;left:0;top:8px;width:7px;height:7px;border-radius:999px;background:var(--accent,#ea580c)}
+  .login-panel{padding:36px 32px 28px;display:flex;flex-direction:column}
+  h1{margin:0 0 6px;font-size:20px;color:var(--text,#0f172a)}
+  .login-sub{margin:0 0 18px;color:var(--muted,#64748b);font-size:13px;line-height:1.5}
+  label{display:block;margin:12px 0 6px;font-size:13px;color:var(--muted-strong,#334155)}
+  input{width:100%;height:44px;padding:0 12px;border:1px solid var(--line-strong,rgba(15,23,42,.15));border-radius:10px;background:var(--panel-soft,#f8fafc);color:var(--text,#0f172a);font-size:14px}
+  input:focus{outline:none;border-color:var(--accent,#ea580c);box-shadow:0 0 0 3px var(--accent-ring,rgba(234,88,12,.28))}
+  button{width:100%;height:46px;margin-top:18px;padding:0 12px;border:0;border-radius:10px;background:var(--accent-strong,#c2410c);color:#fff;font-size:15px;font-weight:600;cursor:pointer}
+  button:hover{background:var(--accent,#ea580c)}
+  .login-error{margin:14px 0 0;padding:10px 12px;border-radius:8px;border:1px solid var(--red-border,#fecaca);background:var(--red-soft,#fef2f2);color:var(--red-text,#b91c1c);font-size:13px}
+  .login-notice{margin:14px 0 0;padding:10px 12px;border-radius:8px;border:1px solid var(--green-border,#bbf7d0);background:var(--green-soft,#f0fdf4);color:var(--green-text,#15803d);font-size:13px}
+  .login-links{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px;padding-top:14px;border-top:1px solid var(--line,rgba(15,23,42,.08));font-size:13px}
+  .login-links a{color:var(--accent-text,#c2410c);text-decoration:none;font-weight:500}
   .login-links a:hover{text-decoration:underline}
-  .login-note{margin:14px 0 0;color:var(--muted);font-size:12px;line-height:1.5}
+  .login-note{margin:14px 0 0;color:var(--muted,#64748b);font-size:12px;line-height:1.5}
+  @media (max-width:720px){.login-card{grid-template-columns:1fr}.login-intro{border-right:0;border-bottom:1px solid var(--line,rgba(15,23,42,.08));padding:24px}.login-logo{width:52px;height:52px;font-size:22px}.login-panel{padding:24px}}
+  @media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0b0e14;--panel:#131823;--panel-soft:#101520;--line:rgba(148,163,184,.14);--line-strong:rgba(148,163,184,.26);--text:#f1f5f9;--muted:#8b9bb4;--muted-strong:#cbd5e1;--orange-50:rgba(249,115,22,.09);--accent:#fb923c;--accent-strong:#f97316;--accent-text:#fdba74;--accent-ring:rgba(251,146,60,.36);--red-soft:rgba(239,68,68,.12);--red-border:rgba(239,68,68,.32);--red-text:#fca5a5;--green-soft:rgba(34,197,94,.12);--green-border:rgba(34,197,94,.3);--green-text:#86efac;--shadow-strong:0 16px 40px rgba(0,0,0,.48)}.login-intro{background:radial-gradient(360px 240px at 24% 12%,color-mix(in srgb,var(--accent) 18%,transparent),transparent),color-mix(in srgb,var(--accent) 6%,var(--panel))}}
 </style>
 </head>
 <body>
 <main class="login-card">
-  <div class="login-brand">
+  <section class="login-intro" aria-label="平台介绍">
     <span class="login-logo" aria-hidden="true">D</span>
     <div>
       <span class="login-brand-kicker">RDK ROBOT LEARNING PLATFORM</span>
-      <span class="login-brand-sub">机器人学习工作台</span>
+      <h2 class="login-brand-title">仿真、训练到真机部署，<br/>一次登录全程打通。</h2>
     </div>
-  </div>
-  <h1>登录工作区</h1>
-  <p class="login-sub">使用 RDK Studio 账号登录，保存训练记录并解锁真机连接与部署。</p>
-  ${errorHtml}
-  ${noticeHtml}
-  <form method="post" action="${base}/api/sim2real/auth/studio-direct/login">
-    ${workshop ? `<input type="hidden" name="workshop" value="${workshop}"/>` : ''}
-    ${returnTo ? `<input type="hidden" name="returnTo" value="${returnTo.replaceAll('&', '&amp;')}"/>` : ''}
-    <label for="userName">账号</label>
-    <input id="userName" name="userName" autocomplete="username" placeholder="手机号 / 邮箱 / 账号" required/>
-    <label for="password">密码</label>
-    <input id="password" name="password" type="password" autocomplete="current-password" placeholder="请输入密码" required/>
-    <button type="submit">登录</button>
-  </form>
-  <div class="login-links">
-    <a href="${base || '.'}/">← 返回工作台（继续游客试玩）</a>
-    <a href="https://rdkstudio.d-robotics.cc/" target="_blank" rel="noreferrer">注册 / 找回密码 ↗</a>
-  </div>
-  <p class="login-note">登录即表示同意以工作区身份在本平台记录训练、评测与部署数据。</p>
+    <ul class="login-points">
+      <li>浏览器仿真与轨迹录制，训练记录随账号留存</li>
+      <li>多引擎强化学习训练，策略制品签发与受控部署</li>
+      <li>真机评测证据全链路可溯，部署有审批与回滚</li>
+    </ul>
+  </section>
+  <section class="login-panel">
+    <h1>登录工作区</h1>
+    <p class="login-sub">使用 RDK Studio 账号登录，保存训练记录并解锁真机连接与部署。</p>
+    ${errorHtml}
+    ${noticeHtml}
+    <form method="post" action="${base}/api/sim2real/auth/studio-direct/login">
+      ${workshop ? `<input type="hidden" name="workshop" value="${workshop}"/>` : ''}
+      ${returnTo ? `<input type="hidden" name="returnTo" value="${returnTo.replaceAll('&', '&amp;')}"/>` : ''}
+      <label for="userName">账号</label>
+      <input id="userName" name="userName" autocomplete="username" placeholder="手机号 / 邮箱 / 账号" required/>
+      <label for="password">密码</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" placeholder="请输入密码" required/>
+      <button type="submit">登录</button>
+    </form>
+    <div class="login-links">
+      <a href="${base || '.'}/">← 返回工作台（继续游客试玩）</a>
+      <a href="${(relayOrigin() ?? 'https://rdkstudio.d-robotics.cc').replace(/"/g, '&quot;')}/" target="_blank" rel="noreferrer">注册 / 找回密码 ↗</a>
+    </div>
+    <p class="login-note">登录即表示同意以工作区身份在本平台记录训练、评测与部署数据。</p>
+  </section>
 </main>
 </body>
 </html>`;

@@ -851,3 +851,45 @@ test('concurrent cookie() calls coalesce /api/sso/session while sequential revoc
   await a2.invalidate(c1);
   await assert.rejects(a2.cookie({ verifySession: false }), /连接学习平台/);
 });
+
+test('plugin auth accepts user-center rdk_sim2real_uc_session cookies in private cache', async (t) => {
+  const f = fixture(t);
+  const ucCookie = 'rdk_sim2real_uc_session=uc-token-123';
+  const auth = createPluginAuth({
+    env: { RDK_SIM2REAL_MCP_BASE_URL: base },
+    cacheDirectory: f.dir,
+    now: f.now,
+    openUrl: async () => {},
+    fetchImpl: async (url, init = {}) => {
+      if (String(url) === base + '/api/sso/session') {
+        return init.headers?.cookie === ucCookie
+          ? new Response(JSON.stringify({ ok: true, identity: { accountId: 'uc-alice' } }), {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            })
+          : new Response('{}', { status: 401 });
+      }
+      return f.fetchImpl(url, init);
+    },
+  });
+  const cacheScope = base;
+  const { createHash } = await import('node:crypto');
+  const cacheFile = path.join(
+    f.dir,
+    createHash('sha256').update(cacheScope).digest('hex') + '.json',
+  );
+  fs.writeFileSync(
+    cacheFile,
+    JSON.stringify({
+      platformUrl: base,
+      accountId: 'uc-alice',
+      cookie: ucCookie,
+      expiresAt: f.now() + 60_000,
+    }),
+    { mode: 0o600 },
+  );
+  const status = await auth.status();
+  assert.equal(status.authenticated, true);
+  assert.equal(status.accountId, 'uc-alice');
+  assert.equal(await auth.cookie(), ucCookie);
+});

@@ -32,18 +32,28 @@ function importedRoot(dataDirectory, expectedVersion) {
   if (!path.isAbsolute(record.installPath) || !fs.existsSync(record.installPath)) return null;
   if (!fs.lstatSync(record.installPath).isDirectory()) throw Error('Studio 插件安装目录无效。');
   const resolved = fs.realpathSync(record.installPath);
-  if (record.version === expectedVersion) return resolved;
-  // Allow seamless in-place upgrade when the exact new FILES.sha256 has already
-  // been copied into the imported plugin directory; setup.mjs will sync registry.
-  try {
-    const expectedSums = readFile(path.join(root, 'FILES.sha256'));
-    if (readFile(vendorPath(resolved, 'FILES.sha256')).equals(expectedSums)) {
-      return resolved;
+  if (record.version !== expectedVersion) {
+    // Allow seamless in-place upgrade / self-healing when either the exact new
+    // FILES.sha256 or the expected plugin.json manifest is already in place
+    // (still verified file-by-file via verifyImportedFiles) and only
+    // plugins-registry.json's snapshot version drifted behind.
+    let matchesFiles = false;
+    try {
+      const expectedSums = readFile(path.join(root, 'FILES.sha256'));
+      matchesFiles = readFile(vendorPath(resolved, 'FILES.sha256')).equals(expectedSums);
+    } catch {
+      /* fall through to plugin.json manifest check */
     }
-  } catch {
-    return null;
+    if (!matchesFiles) {
+      const installedManifestPath = path.join(resolved, 'plugin.json');
+      if (!fs.existsSync(installedManifestPath)) return null;
+      const installedManifest = JSON.parse(readFile(installedManifestPath));
+      if (installedManifest?.name !== name || installedManifest?.version !== expectedVersion) {
+        return null;
+      }
+    }
   }
-  return null;
+  return resolved;
 }
 
 function vendorPath(installed, relative) {

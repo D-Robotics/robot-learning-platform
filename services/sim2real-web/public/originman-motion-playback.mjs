@@ -1,3 +1,6 @@
+import { createHeadExpressiveController } from './originman-head-expressive.mjs';
+import { resolveAppUrl } from './originman-creative-decks.mjs';
+
 /** Read-only playback of catalog simulations in the existing OriginMan viewer. */
 export function mountMotionPlayback({ document, api, onQuickTrain }) {
   const panel = document.getElementById('motion-playback');
@@ -23,6 +26,11 @@ export function mountMotionPlayback({ document, api, onQuickTrain }) {
   let samples;
   let position = 0;
   let previousTime = null;
+  let xrayActive = false;
+  let headActive = false;
+  const headCtrl = createHeadExpressiveController({ mode: 'beat-nod', bpm: 108 });
+  const xrayToggle = panel.querySelector('[data-playback-xray]');
+  const headToggle = panel.querySelector('[data-playback-head]');
 
   function reset() {
     generation++;
@@ -62,6 +70,12 @@ export function mountMotionPlayback({ document, api, onQuickTrain }) {
     const a = frameAt(left);
     const b = frameAt(right);
     const alpha = b.time === a.time ? 0 : (frame / fps - a.time) / (b.time - a.time);
+    if (headActive) {
+      const h = headCtrl.step({ dt: 0.02, time: position });
+      renderer.setHeadOverlay?.({ pan: h.pan, tilt: h.tilt });
+    } else {
+      renderer.setHeadOverlay?.(null);
+    }
     renderer.showFrame(a, b, Math.max(0, Math.min(1, alpha)));
     range.value = String(position);
     time.textContent = position.toFixed(2) + ' / ' + duration.toFixed(2) + ' 秒';
@@ -87,7 +101,7 @@ export function mountMotionPlayback({ document, api, onQuickTrain }) {
     if (win.OriginmanWebGL) return Promise.resolve(win.OriginmanWebGL);
     if (!rendering) rendering = new Promise((resolve, reject) => {
       const script = document.createElement('script');
-      script.src = new URL('./originman-webgl.js', win.location.href);
+      script.src = resolveAppUrl('originman-webgl.js', win, import.meta.url);
       script.onload = () => win.OriginmanWebGL ? resolve(win.OriginmanWebGL) : reject();
       script.onerror = reject;
       document.head.append(script);
@@ -133,6 +147,7 @@ export function mountMotionPlayback({ document, api, onQuickTrain }) {
       });
       // Front/side angles are local to the viewer and do not modify the clip.
       renderer.setCamera({ azimuth: 35, elevation: -14, distance: 0.94 });
+      renderer.setXRay?.(xrayActive);
       title.textContent = data.displayName + ' · 仿真预览';
       const metrics = clip.evaluation;
       status.textContent = clip.method === 'pose'
@@ -155,6 +170,21 @@ export function mountMotionPlayback({ document, api, onQuickTrain }) {
   panel.querySelectorAll('[data-view-angle]').forEach((control) => {
     control.onclick = () => renderer?.setCamera({ azimuth: Number(control.dataset.viewAngle) });
   });
+  if (xrayToggle) {
+    xrayToggle.onclick = () => {
+      xrayActive = !xrayActive;
+      xrayToggle.setAttribute('aria-pressed', String(xrayActive));
+      renderer?.setXRay?.(xrayActive);
+    };
+  }
+  if (headToggle) {
+    headToggle.onclick = () => {
+      headActive = !headActive;
+      headToggle.setAttribute('aria-pressed', String(headActive));
+      if (!headActive) renderer?.setHeadOverlay?.(null);
+      else if (clip) seek(position);
+    };
+  }
   if (trainButton) {
     trainButton.onclick = () => {
       if (clip && clip.method !== 'pose') onQuickTrain?.();

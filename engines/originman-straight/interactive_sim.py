@@ -70,14 +70,71 @@ class InteractiveSimulation:
             self.motion_actuators[name] = actuator_id
         self.stance_reference = physical.reference
         self.walk_references = {}
+        self.default_push_duration = float(physical.config.push_duration)
+        self.default_gravity = physical.model.opt.gravity.copy()
+        self.default_torso_mass = float(physical.model.body_mass[1])
+        self.floor_geoms = [
+            gid
+            for gid in range(int(physical.model.ngeom))
+            if int(physical.model.geom_type[gid]) == int(mujoco.mjtGeom.mjGEOM_PLANE)
+            or int(physical.model.geom_bodyid[gid]) == 0
+        ]
+        self.default_floor_friction = {
+            gid: physical.model.geom_friction[gid].copy() for gid in self.floor_geoms
+        }
+        self.chaos = {
+            "frictionScale": 1.0,
+            "payloadKg": 0.0,
+            "floorTiltDeg": 0.0,
+            "earthquakeAmpDeg": 0.0,
+            "earthquakeHz": 1.6,
+        }
+        self.head_override = None
         self.reset()
+
+    def _apply_chaos_physics(self):
+        physical = self.env.physical
+        scale = float(self.chaos["frictionScale"])
+        for gid, base in self.default_floor_friction.items():
+            physical.model.geom_friction[gid] = base * np.array([scale, scale, 1.0])
+        physical.model.body_mass[1] = self.default_torso_mass + float(self.chaos["payloadKg"])
+        mujoco.mj_setConst(physical.model, physical.data)
+        self._update_gravity_for_time(physical.time)
+
+    def _update_gravity_for_time(self, t):
+        physical = self.env.physical
+        base_g = float(abs(self.default_gravity[2])) or 9.81
+        tilt_deg = float(self.chaos["floorTiltDeg"])
+        amp_deg = float(self.chaos["earthquakeAmpDeg"])
+        hz = float(self.chaos["earthquakeHz"])
+        roll_rad = math.radians(tilt_deg + amp_deg * math.sin(2.0 * math.pi * hz * t))
+        pitch_rad = math.radians(0.55 * amp_deg * math.cos(2.0 * math.pi * hz * 0.73 * t))
+        physical.model.opt.gravity[:] = [
+            base_g * math.sin(pitch_rad),
+            base_g * math.sin(roll_rad),
+            -base_g * math.cos(roll_rad) * math.cos(pitch_rad),
+        ]
+
+    def reset_chaos(self):
+        self.chaos = {
+            "frictionScale": 1.0,
+            "payloadKg": 0.0,
+            "floorTiltDeg": 0.0,
+            "earthquakeAmpDeg": 0.0,
+            "earthquakeHz": 1.6,
+        }
+        self.env.physical.config.push_duration = self.default_push_duration
+        self._apply_chaos_physics()
 
     def reset(self):
         self.motion = None
         self.held_drive = False
         self.drive_requested = None
         self.drive_gain = 0.0
+        self.head_override = None
+        self.env.physical.config.push_duration = self.default_push_duration
         self.env.physical.reference = self.stance_reference
+        self._apply_chaos_physics()
         self.observation, _ = self.env.reset(
             seed=100, options={"force": 0, "start": 1.55}
         )
@@ -204,6 +261,8 @@ class InteractiveSimulation:
             "presentationVersion": "workshop-webgl-v2" if self.render_mode == "webgl" else PRESENTATION_VERSION,
             "frameSize": [FRAME_WIDTH, FRAME_HEIGHT],
             "externalForceWorldN": list(force),
+            "chaos": dict(self.chaos),
+            "headOverride": dict(self.head_override) if self.head_override else None,
             "jointCount": 20,
             "hardwareEligible": False,
         }
@@ -288,7 +347,30 @@ class InteractiveSimulation:
             if self.done:
                 raise ValueError("reset_finished_episode_first")
             physical = self.env.physical
-            physical.push_force[:] = [0, force, 0]
+            angle_deg = value.get("angleDeg")
+            if angle_deg is not None:
+                if (
+                    type(angle_deg) not in (int, float)
+                    or not math.isfinite(angle_deg)
+                    or not -360 <= angle_deg <= 360
+                ):
+                    raise ValueError("invalid_angle")
+                rad = math.radians(float(angle_deg))
+                mag = float(force)
+                physical.push_force[:] = [mag * math.cos(rad), mag * math.sin(rad), 0.0]
+            else:
+                physical.push_force[:] = [0.0, float(force), 0.0]
+            duration = value.get("duration")
+            if duration is not None:
+                if (
+                    type(duration) not in (int, float)
+                    or not math.isfinite(duration)
+                    or not 0.04 <= duration <= 0.5
+                ):
+                    raise ValueError("invalid_duration")
+                physical.config.push_duration = float(duration)
+            else:
+                physical.config.push_duration = self.default_push_duration
             delay = value.get("delay", 0)
             if (
                 type(delay) not in (int, float)
@@ -297,6 +379,49 @@ class InteractiveSimulation:
             ):
                 raise ValueError("invalid_delay")
             physical.push_start = physical.time + delay
+            return self.state()
+        if command == "chaos":
+            if value.get("reset") is True:
+                self.reset_chaos()
+                return self.state()
+            bounds = {
+                "frictionScale": (0.2, 1.5),
+                "payloadKg": (0.0, 0.6),
+                "floorTiltDeg": (-6.0, 6.0),
+                "earthquakeAmpDeg": (0.0, 4.0),
+                "earthquakeHz": (0.5, 4.0),
+            }
+            updated = dict(self.chaos)
+            for key, (lo, hi) in bounds.items():
+                if key not in value:
+                    continue
+                number = value[key]
+                if (
+                    type(number) not in (int, float)
+                    or not math.isfinite(number)
+                    or not lo <= float(number) <= hi
+                ):
+                    raise ValueError("invalid_chaos")
+                updated[key] = float(number)
+            self.chaos = updated
+            self._apply_chaos_physics()
+            return self.state()
+        if command == "head":
+            if value.get("release") is True:
+                self.head_override = None
+                return self.state()
+            pan = value.get("pan", 0.0)
+            tilt = value.get("tilt", 0.0)
+            if (
+                type(pan) not in (int, float)
+                or type(tilt) not in (int, float)
+                or not math.isfinite(pan)
+                or not math.isfinite(tilt)
+                or not -1.2 <= float(pan) <= 1.2
+                or not -0.6 <= float(tilt) <= 0.6
+            ):
+                raise ValueError("invalid_head")
+            self.head_override = {"pan": float(pan), "tilt": float(tilt)}
             return self.state()
         if command == "step":
             steps = value.get("steps", 5)
@@ -313,6 +438,15 @@ class InteractiveSimulation:
                 self.update_drive(drive)
                 active_motion = self.motion[0] if self.motion else None
                 self.apply_motion()
+                self._update_gravity_for_time(self.env.physical.time)
+                if self.head_override is not None:
+                    for joint_name, field in (("head_pan", "pan"), ("head_tilt", "tilt")):
+                        aid = self.motion_actuators.get(joint_name)
+                        if aid is not None:
+                            bounds = self.env.physical.model.actuator_ctrlrange[aid]
+                            self.env.physical.data.ctrl[aid] = np.clip(
+                                self.head_override[field], *bounds
+                            )
                 before = self.observation.copy()
                 action = np.zeros(2, dtype=np.float32)
                 if self.actor:

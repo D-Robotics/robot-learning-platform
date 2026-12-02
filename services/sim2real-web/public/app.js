@@ -427,6 +427,8 @@ const state = {
   runLogs: { runId: null, cursor: 0, lines: [], inFlight: false, terminalDone: null },
   confirmActionResolve: null,
   recordsTab: 'all',
+  recordsStatus: 'all',
+  recordsLimit: 30,
   evalModule: 'run',
   deployModule: 'preflight',
   trainModule: (() => {
@@ -652,7 +654,7 @@ function renderProjectWorkspace() {
   $('overview-recent-run')?.toggleAttribute('hidden', !run);
   if (run) {
     setText('workspace-latest-run', statusLabel(run.status));
-    setText('workspace-latest-run-meta', `${run.summary || run.taskId || run.backend || '最近一次运行'} · ${formatDate(run.createdAt)}`);
+    setText('workspace-latest-run-meta', `${displayRunSummary(run) || run.taskId || run.backend || '最近一次运行'} · ${formatDate(run.createdAt)}`);
   } else {
     setText('workspace-latest-run', '暂无运行');
     setText('workspace-latest-run-meta', '从仿真或训练开始');
@@ -690,7 +692,8 @@ function renderProjectWorkspace() {
         row.type = 'button';
         row.className = 'workspace-recent-item';
         row.dataset.workspaceView = item.kindLabel === '部署' ? 'deploy' : 'records';
-        row.innerHTML = `<span class="workspace-recent-dot ${stateClass(item.status)}"></span><span class="workspace-recent-copy"><strong>${escapeHtml(item.kindLabel)} · ${escapeHtml(item.summary || item.taskId || item.backend || item.mode || '状态更新')}</strong><small>${escapeHtml(statusLabel(item.status))} · ${escapeHtml(formatDate(item.createdAt || item.updatedAt))}</small></span><span aria-hidden="true">→</span>`;
+        const itemSummary = item.kindLabel === '运行' ? displayRunSummary(item) : item.summary;
+        row.innerHTML = `<span class="workspace-recent-dot ${stateClass(item.status)}"></span><span class="workspace-recent-copy"><strong>${escapeHtml(item.kindLabel)} · ${escapeHtml(itemSummary || item.taskId || item.backend || item.mode || '状态更新')}</strong><small>${escapeHtml(statusLabel(item.status))} · ${escapeHtml(formatDate(item.createdAt || item.updatedAt))}</small></span><span aria-hidden="true">→</span>`;
         recentRoot.append(row);
       }
     }
@@ -1838,7 +1841,12 @@ function syncAuthGateLoginLinks() {
   const loginUrl = withLocalReturnTo(
     safeLoginUrl(state.publicHealth?.ssoLoginUrl || defaultLoginUrl()),
   );
-  for (const node of [$('auth-login-button'), $('login-link'), $('auth-gate-banner-login')]) {
+  for (const node of [
+    $('auth-login-button'),
+    $('login-link'),
+    $('auth-gate-banner-login'),
+    $('reference-login-link'),
+  ]) {
     node?.setAttribute('href', loginUrl);
   }
 }
@@ -1853,7 +1861,11 @@ function renderTopbarAccount(identity) {
   if (accountLabel) {
     setText('account-avatar-initial', accountLabel.trim().charAt(0).toUpperCase() || '·');
     setText('account-menu-name', accountLabel);
-    setText('account-menu-id', identity?.email || identity?.accountId || '');
+    const idSummary =
+      identity?.email && identity?.accountId && identity.email !== identity.accountId
+        ? `${identity.email} · ID: ${identity.accountId}`
+        : identity?.accountId || identity?.email || '';
+    setText('account-menu-id', idSummary);
     const avatar = $('account-avatar');
     if (avatar) avatar.title = accountLabel;
   }
@@ -2633,6 +2645,7 @@ function runHasCompletedEvaluation(run) {
 function setRecordsTab(tab) {
   const wanted = ['all', 'run', 'deploy', 'artifact', 'telemetry'].includes(tab) ? tab : 'all';
   state.recordsTab = wanted;
+  state.recordsLimit = 30;
   document.querySelectorAll('[data-record-tab]').forEach((control) => {
     const active = control.dataset.recordTab === wanted;
     control.classList.toggle('is-active', active);
@@ -4599,8 +4612,17 @@ function renderHistory() {
         latest.evaluation?.replay?.source === 'demo-fixture' ? '演示样例' : ''].filter(Boolean).join(' · '));
     $('records-recent-open').onclick = () => openRecordDetails(latest);
   }
-  const records = collection
+  const statusFilter = state.recordsStatus || 'all';
+  const allMatching = collection
     .filter((record) => state.recordsTab === 'all' || record.recordType === state.recordsTab)
+    .filter((record) => {
+      if (statusFilter === 'all') return true;
+      const st = String(record.status || '').toLowerCase();
+      if (statusFilter === 'active') return ['queued', 'running', 'cancelling', 'pending', 'in_progress'].includes(st);
+      if (statusFilter === 'completed') return ['completed', 'ready', 'passed', 'active', 'promoted'].includes(st);
+      if (statusFilter === 'failed') return ['failed', 'cancelled', 'error', 'blocked', 'rejected'].includes(st);
+      return true;
+    })
     .filter((record) => {
       if (!query) return true;
       const compute = record.recordType === 'run' ? runComputeResource(record) : null;
@@ -4630,8 +4652,9 @@ function renderHistory() {
         .some((value) => String(value).toLowerCase().includes(query));
     })
     .sort((a, b) => String(b.recordType === 'run' ? runRecordTime(b) : b.createdAt || '')
-      .localeCompare(String(a.recordType === 'run' ? runRecordTime(a) : a.createdAt || '')))
-    .slice(0, 30);
+      .localeCompare(String(a.recordType === 'run' ? runRecordTime(a) : a.createdAt || '')));
+  const limit = Math.max(30, Number(state.recordsLimit) || 30);
+  const records = allMatching.slice(0, limit);
   const activeFlowChild = document.body.dataset.flowChild || '';
   setText(
     'records-panel-title',
@@ -4643,7 +4666,11 @@ function renderHistory() {
   );
   setText(
     'records-count',
-    records.length + ' 条记录 · 仅当前产品 ' + selectedProductProfile().displayName,
+    (allMatching.length > records.length
+      ? '显示 ' + records.length + ' / 共 ' + allMatching.length + ' 条记录'
+      : records.length + ' 条记录') +
+      ' · 仅当前产品 ' +
+      selectedProductProfile().displayName,
   );
   root.replaceChildren();
   if (!records.length) {
@@ -4789,6 +4816,17 @@ function renderHistory() {
     );
     row.addEventListener('click', () => openRecordDetails(record));
     root.append(row);
+  }
+  if (allMatching.length > records.length) {
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.className = 'button button-ghost button-small records-load-more';
+    more.textContent = '加载更多（剩余 ' + (allMatching.length - records.length) + ' 条）';
+    more.addEventListener('click', () => {
+      state.recordsLimit = limit + 30;
+      renderHistory();
+    });
+    root.append(more);
   }
 }
 
@@ -4967,14 +5005,16 @@ function renderRecordEvaluation(section, run, linked) {
     : run.metrics || {};
   const cards = renderRunMetricCards(metrics, RUN_RESULT_METRICS);
   const gate = !demo && (current?.taskEvaluation?.qualityGate ?? run.taskEvaluation?.qualityGate);
+  const refEvidence = !demo
+    ? (current?.metrics?.originmanReference ?? run.metrics?.originmanReference)
+    : null;
+  const hasRefGate = typeof refEvidence?.qualityGatePassed === 'boolean';
   if (linked) {
     const status = linked.stale ? '历史评测 · 已被更新遥测取代'
       : RUN_EVALUATION_STATUS[linked.status] || '已登记评测';
     section.append(retrainingElement('strong', '', status));
     if (linked.summary) section.append(retrainingElement('p', 'small-note', linked.summary));
   }
-  const refEvidence = !demo && (current?.metrics?.originmanReference ?? run.metrics?.originmanReference);
-  const hasRefGate = typeof refEvidence?.qualityGatePassed === 'boolean';
   if (typeof gate?.passed === 'boolean') {
     section.append(retrainingElement('strong', gate.passed ? 'run-result-pass' : 'run-result-fail',
       gate.passed ? '评测质量门通过' : '评测质量门未通过'));
@@ -5032,7 +5072,7 @@ function renderRecordEvaluation(section, run, linked) {
     section.append(retrainingElement('p', 'small-note',
       `遥测评测 · ${evaluation.sampleCount ?? 0} 条样本 · ${source} · ${formatDate(evaluation.evaluatedAt)}`));
   }
-  if (!linked && !cards && !evaluation?.evaluatedAt && typeof gate?.passed !== 'boolean') {
+  if (!linked && !cards && !evaluation?.evaluatedAt && typeof gate?.passed !== 'boolean' && !hasRefGate) {
     section.append(retrainingElement('p', 'small-note', '这次运行还没有评测结果。'));
   }
 }
@@ -5107,6 +5147,7 @@ function renderRecordReplay(section, run, signal) {
 function isOriginmanCpuBundleEligible(run) {
   if (!run || run.status !== 'completed' || run.mock || run.backend !== 'local' || !run.externalRunId) return false;
   if (run.taskId !== 'originman-reference-track') return false;
+  if (run.metrics?.originmanReference?.qualityGatePassed === false) return false;
   const model = (state.overview?.models || []).find((item) => item.id === run.modelId);
   const contractId = run.contractId || model?.manifest?.contract?.id || '';
   if (contractId !== 'custom-policy-originman-reference-v2') return false;
@@ -5262,10 +5303,42 @@ function mountRunResult(body, run, signal) {
     button.addEventListener('click', () => heading.focus());
     nav.append(button);
   }
-  if (['originman-reference-track', 'originman-dance', 'originman-recovery'].includes(run.taskId)) {
-    const fullPage = retrainingElement('a', 'button button-ghost button-small', '完整回放与评测页 ↗');
-    fullPage.href = recordedRunLink(run);
-    nav.append(fullPage);
+  const isOriginmanFullPage = ['originman-reference-track', 'originman-dance', 'originman-recovery'].includes(run.taskId);
+  const fullPage = retrainingElement(
+    'a',
+    'button button-ghost button-small',
+    isOriginmanFullPage ? '完整回放与评测页 ↗' : '完整运行页 ↗',
+  );
+  fullPage.href = recordedRunLink(run);
+  fullPage.target = '_blank';
+  fullPage.rel = 'noopener noreferrer';
+  nav.append(fullPage);
+  if (['queued', 'running'].includes(String(run.status || ''))) {
+    const cancelBtn = retrainingElement('button', 'button button-ghost button-small', '取消训练');
+    cancelBtn.type = 'button';
+    cancelBtn.addEventListener('click', async () => {
+      const approved = await confirmAction({
+        title: '确认取消训练任务',
+        note: `确定要停止 Run ${run.id} 吗？已保存的中间日志与已完成指标将保留。`,
+        approveLabel: '确认取消训练',
+      });
+      if (!approved) return;
+      cancelBtn.disabled = true;
+      cancelBtn.textContent = '正在取消…';
+      try {
+        await request('/sim2real/runs/' + encodeURIComponent(run.id) + '/cancel', { method: 'POST' });
+        showToast('已请求取消训练任务', 'success');
+        await loadOverview();
+        const detailStatus = $('run-detail-status');
+        if (detailStatus) detailStatus.textContent = '取消中';
+        cancelBtn.textContent = '已提交取消';
+      } catch (error) {
+        cancelBtn.disabled = false;
+        cancelBtn.textContent = '取消训练';
+        showToast(friendlyError(error, '取消训练失败，请稍后重试。'), 'error');
+      }
+    });
+    nav.append(cancelBtn);
   }
   const { artifacts, evaluations } = promotionRecordsForCurrentModel();
   const linked = evaluations.filter((item) => item.runId === run.id && item.modelId === run.modelId);
@@ -5409,7 +5482,11 @@ function openRecordDetails(record) {
       )
       .join('') +
     '</div><div class="run-detail-summary">' +
-    escapeHtml(record.placeholder ? record.detail : record.summary || '没有附加说明。') +
+    escapeHtml(
+      record.placeholder
+        ? record.detail
+        : (isRun ? displayRunSummary(record) : record.summary) || '没有附加说明。',
+    ) +
     '</div>' +
     (isRun && record.metrics && !syntheticRun
       ? renderRunMetricCards(record.metrics, RUN_DIAGNOSTIC_METRICS) + renderRunMetricsRaw(record)
@@ -5538,11 +5615,28 @@ function openRecordDetails(record) {
   if (typeof dialog.showModal === 'function') dialog.showModal();
   else dialog.setAttribute('open', '');
   dialog.scrollTop = 0;
+  const detailOpenFull = $('run-detail-open-full');
+  if (detailOpenFull) {
+    if (isRun) {
+      detailOpenFull.href = recordedRunLink(record);
+      detailOpenFull.hidden = false;
+    } else if ((isArtifact || isTelemetry || isEvaluation) && record.runId) {
+      detailOpenFull.href = recordedRunLink({ id: record.runId, taskId: record.taskId });
+      detailOpenFull.hidden = false;
+    } else {
+      detailOpenFull.hidden = true;
+    }
+  }
   const detailCanvas = $('run-detail-progress-canvas');
   if (detailCanvas) {
-    body.querySelector('.run-result-technical').addEventListener('toggle', (event) => {
-      if (event.currentTarget.open) drawRunProgressChart(detailCanvas, runProgressPoints(record));
-    }, { once: true });
+    const technicalFold = body.querySelector('.run-result-technical');
+    if (technicalFold) {
+      technicalFold.addEventListener('toggle', (event) => {
+        if (event.currentTarget.open) drawRunProgressChart(detailCanvas, runProgressPoints(record));
+      }, { once: true });
+    } else {
+      drawRunProgressChart(detailCanvas, runProgressPoints(record));
+    }
   }
   if ($('run-retrain-card')) wireRunRetrainingAdvice(record);
   if ($('run-board-sessions')) wireRunBoardSessions(record);
@@ -5897,6 +5991,7 @@ async function submitRetrainingFromAdvice(record, advice) {
   setStatus('正在提交重训请求…');
   try {
     const requestBody = retrainingRequestBody(record, advice, modelId);
+    requestBody.requestedVia = 'workbench';
     if (selectedProfile) requestBody.training = { ...requestBody.training, profile: selectedProfile };
     if (state.projectId) requestBody.projectId = state.projectId;
     const payload = await request('/sim2real/runs', {
@@ -7837,7 +7932,7 @@ async function publishTelemetry() {
   renderReplayPlayer();
   try {
     if (!run) {
-      const saved = await request('/sim2real/runs', { method: 'POST', body: JSON.stringify({ modelId: model.id, backend: 'contract', taskId: state.taskId, ...(state.projectId ? { projectId: state.projectId } : {}), label: `示教来源 · ${evidence.fileName || evidence.source}`, idempotencyKey: evidence.uploadKey || (evidence.uploadKey = globalThis.crypto?.randomUUID?.() || `demonstration-${Date.now()}`) }) });
+      const saved = await request('/sim2real/runs', { method: 'POST', body: JSON.stringify({ modelId: model.id, backend: 'contract', taskId: state.taskId, requestedVia: 'workbench', ...(state.projectId ? { projectId: state.projectId } : {}), label: `示教来源 · ${evidence.fileName || evidence.source}`, idempotencyKey: evidence.uploadKey || (evidence.uploadKey = globalThis.crypto?.randomUUID?.() || `demonstration-${Date.now()}`) }) });
       run = saved.run;
       if (!run?.id) throw new Error('未能创建独立示教 Run');
       evidence.uploadRunId = run.id;
@@ -7996,7 +8091,7 @@ function renderEvaluation() {
   setText(
     'eval-run-name',
     latest
-      ? (latest.summary || latest.modelId || '最新运行') + ' · ' + (latest.backend || 'unknown')
+      ? (displayRunSummary(latest) || latest.modelId || '最新运行') + ' · ' + (latest.backend || 'unknown')
       : evidence
         ? evidence.fileName + ' · 本地聚合，可继续绑定到正式 Run'
         : dashboardEmpty
@@ -8430,7 +8525,7 @@ async function originbotCompareRefresh() {
     return;
   }
   try {
-    const payload = await request('/sim2real/board-station/status');
+    const payload = await request(stationDevicePath('/sim2real/board-station/status'));
     if (payload?.available === false || payload?.state === 'offline') {
       const panel = $('originbot-compare-panel');
       if (panel) panel.dataset.live = 'off';
@@ -9301,6 +9396,17 @@ function openOriginmanReference(mode, options = {}) {
   }
 }
 
+window.__rdkImportOriginmanTrajectory = async (trajectory, label) => {
+  showTrainStep('configure');
+  const controller = ensureOriginmanReferenceWorkbench();
+  if (controller?.importGeneratedTrajectory) {
+    controller.setActive(true);
+    await controller.importGeneratedTrajectory(trajectory, label);
+    return;
+  }
+  openOriginmanReference('upload');
+};
+
 function originmanContractType(model = selectedModel()) {
   const id = model?.manifest?.contract?.id || '';
   if (/^custom-policy-originman-dance-v[12]$/.test(id)) return 'dance';
@@ -9581,7 +9687,7 @@ async function submitOriginmanDance() {
     if (originmanRunState.attempt?.signature !== signature)
       originmanRunState.attempt = { signature, key: 'dance-' + crypto.randomUUID() };
     const payload = await request('/sim2real/runs', {
-      method: 'POST', body: JSON.stringify({ ...body, idempotencyKey: originmanRunState.attempt.key }),
+      method: 'POST', body: JSON.stringify({ ...body, requestedVia: 'workbench', idempotencyKey: originmanRunState.attempt.key }),
     });
     if (!payload.run?.id) throw Error('未收到 Run 回执。可用同一配置重查提交结果。');
     originmanRunState.attempt = null;
@@ -9634,6 +9740,26 @@ function bindOriginmanTrainingWorkbench() {
   $('originman-submit-dance')?.addEventListener('click', () => void submitOriginmanDance());
 }
 
+function displayRunSummary(run) {
+  if (!run || typeof run !== 'object') return '';
+  const hostRe = /^本地服务器(训练|评测)已(排队|启动|完成)；\1进程由受控 worker 管理。$/;
+  const raw = typeof run.summary === 'string' ? run.summary.trim() : '';
+  if (run.backend === 'local' && (!raw || hostRe.test(raw))) {
+    const last = runProgressPoints(run).at(-1);
+    if (run.status === 'running' && last) {
+      const total = last.totalIterations || Number(run.training?.maxIterations) || Number(run.training?.targetIterations) || 0;
+      const pct = total > 0 ? `（${Math.min(100, Math.round((last.iteration / total) * 100))}%）` : '';
+      return `训练进行中：第 ${last.iteration}${total > 0 ? '/' + total : ''} 轮${pct} · 平均奖励 ${last.meanReward.toFixed(3)}`;
+    }
+    const word = { queued: '排队', ready: '排队', running: '启动', completed: '完成' }[run.status];
+    if (raw && hostRe.test(raw) && word) {
+      const phase = raw.includes('本地服务器评测') ? '评测' : '训练';
+      return `本地服务器${phase}已${word}；${phase}进程由受控 worker 管理。`;
+    }
+  }
+  return raw;
+}
+
 function renderRunProgress() {
   const card = $('run-progress-card');
   if (!card) return;
@@ -9659,7 +9785,7 @@ function renderRunProgress() {
     replayNote.hidden = !completed || hasReplay || latest.mock === true;
     replayNote.textContent = replayNote.hidden ? '' : '此运行还没有可回放的遥测。可打开运行详情查看已生成的结果。';
   }
-  setText('run-progress-title', latest.summary || latest.modelId || '最新运行');
+  setText('run-progress-title', displayRunSummary(latest) || latest.modelId || '最新运行');
   const status = $('run-progress-status');
   if (status) {
     status.className =
@@ -9837,13 +9963,18 @@ function runProgressPoints(run) {
   );
 }
 
-function drawRunProgressChart(canvas, points, { title = '', requiresEpisodeSamples = false } = {}) {
+function drawRunProgressChart(canvas, points, { title = '', requiresEpisodeSamples = false, active = false } = {}) {
   const ctx = clearCanvas(canvas, RUN_PROGRESS_CANVAS_W, RUN_PROGRESS_CANVAS_H);
   if (!ctx) return false;
   const width = RUN_PROGRESS_CANVAS_W;
   const height = RUN_PROGRESS_CANVAS_H;
   if (!points.length) {
-    drawCanvasPlaceholder(ctx, width, height, '暂无训练曲线数据');
+    drawCanvasPlaceholder(
+      ctx,
+      width,
+      height,
+      active ? '训练运行中 · 等待首轮采样点上报…' : '暂无训练曲线数据',
+    );
     return false;
   }
   const plotLeft = 46;
@@ -9906,6 +10037,13 @@ function drawRunProgressChart(canvas, points, { title = '', requiresEpisodeSampl
     else ctx.lineTo(x, y);
   });
   ctx.stroke();
+  if (ratePoints.length === 1) {
+    const pt = ratePoints[0];
+    ctx.fillStyle = 'rgba(96, 165, 250, 0.95)';
+    ctx.beginPath();
+    ctx.arc(xOf(pt.iteration), ySuccess(pt.recentSuccess), 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.strokeStyle = 'rgba(85, 221, 176, 0.95)';
   ctx.lineWidth = 2;
   ctx.beginPath();
@@ -9916,6 +10054,14 @@ function drawRunProgressChart(canvas, points, { title = '', requiresEpisodeSampl
     else ctx.lineTo(x, y);
   });
   ctx.stroke();
+  ctx.fillStyle = 'rgba(85, 221, 176, 0.95)';
+  const markerPoints = points.length <= 24 ? points : [points[points.length - 1]];
+  for (const point of markerPoints) {
+    const isLatest = point === points[points.length - 1];
+    ctx.beginPath();
+    ctx.arc(xOf(point.iteration), yReward(point.meanReward), isLatest ? 3.5 : 2.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
   return true;
 }
 
@@ -9952,7 +10098,7 @@ function renderRunProgressLiveChart(run) {
       caption.textContent = `第 ${last.iteration}/${total} 轮 · 奖励 ${formatMetricNumber(last.meanReward, 3)} · ${rate}${count}`;
     }
   }
-  drawRunProgressChart(canvas, points, { requiresEpisodeSamples: isDance });
+  drawRunProgressChart(canvas, points, { requiresEpisodeSamples: isDance, active });
 }
 
 // Use a worker-reported iteration pair, or a checkpoint with a known target.
@@ -9970,7 +10116,9 @@ function renderRunProgressTrack(run) {
   const lastPoint = runProgressPoints(run).at(-1);
   const reportedTarget = Number(lastPoint?.totalIterations);
   const hasLiveProgress = Number.isFinite(reportedTarget) && reportedTarget > 0;
-  const target = hasLiveProgress ? reportedTarget : Number(run.training?.targetIterations) || 0;
+  const target = hasLiveProgress
+    ? reportedTarget
+    : Number(run.training?.targetIterations) || Number(run.training?.maxIterations) || 0;
   const done = hasLiveProgress ? Number(lastPoint.iteration) : Number(run.checkpoint?.iteration) || 0;
   track.classList.toggle('is-indeterminate', target <= 0);
   if (target > 0) {
@@ -10336,7 +10484,7 @@ async function agentCheckBoard() {
   state.agent.checkingBoard = true;
   renderAgentPanel();
   try {
-    const payload = await request('/sim2real/board-station/health');
+    const payload = await request(stationDevicePath('/sim2real/board-station/health'));
     state.agent.boardHealth = Object.assign({ ok: true }, payload || {});
     showToast('板端健康检查完成。', 'success');
   } catch (error) {
@@ -10386,10 +10534,30 @@ function renderDemonstrations() {
   }
 }
 
+function renderStationPolicyRunOptions() {
+  const list = $('station-policy-stage-runs');
+  if (!list) return;
+  const runs = (state.overview?.runs || [])
+    .filter((run) => run && run.status === 'completed' && !run.mock && run.backend === 'local')
+    .sort((a, b) => String(runRecordTime(b) || '').localeCompare(String(runRecordTime(a) || '')))
+    .slice(0, 30);
+  list.replaceChildren(
+    ...runs.map((run) => {
+      const option = document.createElement('option');
+      option.value = run.id;
+      option.label = [runRecordTitle(run), modelDisplayName(run.modelId), formatDate(runRecordTime(run))]
+        .filter(Boolean)
+        .join(' · ');
+      return option;
+    }),
+  );
+}
+
 function renderAll() {
   renderSelects();
   ensureReplayScope();
   syncStationDeviceForm();
+  renderStationPolicyRunOptions();
   renderComputeResources();
   renderIntegrations();
   renderContextLive();
@@ -11105,6 +11273,7 @@ async function runModel(backend, { showProgress = false, computeResourceId } = {
       }
       body.resumeFrom = { checkpointId, artifactRef };
     }
+    body.requestedVia = 'workbench';
     const payload = await request('/sim2real/runs', {
       method: 'POST',
       body: JSON.stringify(body),
@@ -11921,9 +12090,14 @@ function stationStartStatusStream() {
 // sent one command at a time behind an explicit confirm; 急停 (stop) bypasses
 // every gate and is always clickable.
 
+function stationDevicePath(pathname) {
+  const deviceId = String(state.selectedDeviceId || '').trim();
+  return deviceId ? `${pathname}?deviceId=${encodeURIComponent(deviceId)}` : pathname;
+}
+
 async function stationProbeDrive() {
   try {
-    const payload = await request('/sim2real/board-station/drive');
+    const payload = await request(stationDevicePath('/sim2real/board-station/drive'));
     if (payload?.available === false || payload?.state === 'offline') {
       const controls = $('station-drive-controls');
       const note = $('station-drive-note');
@@ -11980,7 +12154,7 @@ async function stationSendDrive() {
   });
   if (!acknowledged) return;
   try {
-    const payload = await request('/sim2real/board-station/drive', {
+    const payload = await request(stationDevicePath('/sim2real/board-station/drive'), {
       method: 'POST',
       body: JSON.stringify({ linear, angular, durationSec }),
     });
@@ -11996,7 +12170,7 @@ async function stationSendDrive() {
 
 async function stationEmergencyStop() {
   try {
-    await request('/sim2real/board-station/drive/stop', { method: 'POST', body: '{}' });
+    await request(stationDevicePath('/sim2real/board-station/drive/stop'), { method: 'POST', body: '{}' });
     stationLog('急停已下发：零速帧发布，底盘看门狗兜底停车', 'ok');
     const driveState = $('station-drive-state');
     if (driveState) driveState.textContent = '急停（operator-emergency-stop）';
@@ -12043,7 +12217,7 @@ function wireStationFloatStop() {
 
 async function stationProbePolicy() {
   try {
-    const payload = await request('/sim2real/board-station/policy');
+    const payload = await request(stationDevicePath('/sim2real/board-station/policy'));
     if (payload?.available === false || payload?.state === 'offline') {
       const controls = $('station-policy-controls');
       const note = $('station-policy-note');
@@ -12234,21 +12408,31 @@ async function stationPolicyStage() {
   const button = $('station-policy-stage-btn');
   if (button) button.disabled = true;
   try {
-    const payload = await request('/sim2real/board-station/policy/stage', {
+    const payload = await request(stationDevicePath('/sim2real/board-station/policy/stage'), {
       method: 'POST',
       body: JSON.stringify({ runId }),
     });
     if (payload?.ok) {
-      const staged = payload?.staged ?? {};
+      const staged = payload?.staged && typeof payload.staged === 'object' ? payload.staged : payload;
+      const stagedFilename =
+        typeof staged?.filename === 'string' && staged.filename
+          ? staged.filename
+          : typeof staged?.file === 'string' && staged.file
+            ? staged.file.split('/').pop()
+            : typeof staged?.path === 'string' && staged.path
+              ? staged.path.split('/').pop()
+              : '?';
+      const stagedBytes = Number(staged?.bytes ?? payload?.bytes ?? 0);
+      const stagedSha = String(staged?.sha256 ?? payload?.sha256 ?? '');
       stationLog(
-        `制品已下发：${staged.filename ?? '?'}（${Math.round(Number(staged.bytes ?? 0) / 1024)}KB，` +
-        `SHA-256 ${String(staged.sha256 ?? '').slice(0, 12)}…）——只落盘，未加载未运动`,
+        `制品已下发：${stagedFilename}（${Math.round(stagedBytes / 1024)}KB，` +
+        `SHA-256 ${stagedSha.slice(0, 12)}…）——只落盘，未加载未运动`,
         'ok',
       );
       // 下发成功后把文件名填进加载框：staging 与加载仍是两个显式动作，
       // 不代操作员点“加载”。
       const modelName = $('station-policy-model-name');
-      if (modelName && typeof staged.filename === 'string') modelName.value = staged.filename;
+      if (modelName && stagedFilename && stagedFilename !== '?') modelName.value = stagedFilename;
       void stationRenderPolicyFiles();
     } else {
       stationLog(`下发被拒绝：${payload?.error ?? payload?.reason ?? '未知原因'}`, 'error');
@@ -12265,8 +12449,12 @@ async function stationRenderPolicyFiles() {
   const node = $('station-policy-files');
   if (!node) return;
   try {
-    const payload = await request('/sim2real/board-station/policy/files');
-    const files = Array.isArray(payload?.files) ? payload.files : null;
+    const payload = await request(stationDevicePath('/sim2real/board-station/policy/files'));
+    const files = Array.isArray(payload?.files)
+      ? payload.files
+      : Array.isArray(payload?.policies)
+        ? payload.policies
+        : null;
     if (!files) {
       node.hidden = true;
       return;
@@ -12305,7 +12493,7 @@ async function stationPolicyLoad() {
     return;
   }
   try {
-    const payload = await request('/sim2real/board-station/policy/load', {
+    const payload = await request(stationDevicePath('/sim2real/board-station/policy/load'), {
       method: 'POST',
       body: JSON.stringify({ path: name }),
     });
@@ -12340,7 +12528,7 @@ async function stationPolicyStart() {
   });
   if (!acknowledged) return;
   try {
-    const payload = await request('/sim2real/board-station/policy/start', {
+    const payload = await request(stationDevicePath('/sim2real/board-station/policy/start'), {
       method: 'POST',
       body: JSON.stringify({
         direction,
@@ -12361,7 +12549,7 @@ async function stationPolicyStart() {
 
 async function stationPolicyStop() {
   try {
-    await request('/sim2real/board-station/policy/stop', { method: 'POST', body: '{}' });
+    await request(stationDevicePath('/sim2real/board-station/policy/stop'), { method: 'POST', body: '{}' });
     stationLog('策略已停止：输出归零，底盘看门狗兜底', 'ok');
   } catch (error) {
     stationLog(`策略停止失败（底盘看门狗仍兜底）：${error instanceof Error ? error.message : '未知错误'}`, 'error');
@@ -12370,7 +12558,7 @@ async function stationPolicyStop() {
 
 async function stationPolicyReset() {
   try {
-    await request('/sim2real/board-station/policy/reset', { method: 'POST', body: '{}' });
+    await request(stationDevicePath('/sim2real/board-station/policy/reset'), { method: 'POST', body: '{}' });
     stationLog('故障已清除，策略运行时回到可用状态', 'ok');
   } catch (error) {
     stationLog(`故障清除失败：${error instanceof Error ? error.message : '未知错误'}`, 'error');
@@ -12495,7 +12683,7 @@ async function stationRunCommand(id) {
   });
   stationLog(`执行只读命令：${id}`);
   try {
-    const payload = await request('/sim2real/board-station/commands', {
+    const payload = await request(stationDevicePath('/sim2real/board-station/commands'), {
       method: 'POST',
       body: JSON.stringify({ id }),
     });
@@ -12735,6 +12923,12 @@ function stationBridgeRow(bridge, device) {
   item.querySelector('.station-device-item-title').textContent = device.name || device.host || '本地板卡';
   const platformTag = device.boardPlatform ? ` · ${device.boardPlatform}` : '';
   item.querySelector('.station-device-item-meta').textContent = `${device.username || 'root'}@${device.host || '本机网络'} · ${device.transport || 'ssh'}${platformTag} · ${stationBridgeAuthLabel(device)}`;
+  const badge = item.querySelector('.station-device-badge');
+  if (badge && bridge.provider !== 'studio-desktop' && device.authStatus === 'failed') {
+    badge.textContent = 'SSH 认证失败';
+    badge.classList.remove('live');
+    badge.classList.add('down');
+  }
   const button = item.querySelector('.station-device-connect');
   if (bridge.provider === 'studio-desktop') {
     const live = device.status === 'connected';
@@ -13041,11 +13235,13 @@ function wireDeviceManagerEvents() {
           else selectStationDevice(button.dataset.deviceId || '');
           saveWorkspaceContext();
           await loadOverview({ quiet: true });
+          stationInit();
           renderAll();
           showToast('已同步最新 Bridge 会话并设为目标设备。', 'success');
         } catch (error) {
           const message = error instanceof Error ? error.message : '同步 Bridge 会话失败';
           stationLog(message, 'error');
+          showPairingHint(message);
           showToast(message, 'error');
         } finally {
           button.disabled = false;
@@ -13703,12 +13899,28 @@ async function savePlatformConfig() {
   const message = $('platform-config-message');
   const button = $('platform-config-save');
   showPlatformConfigErrors([]);
+  const values = collectPlatformConfigValues();
+  const changedKeys = Object.keys(values);
+  if (!changedKeys.length) {
+    if (message) message.textContent = '没有需要保存的变更。';
+    return;
+  }
+  if ($('confirm-action-dialog')) {
+    const approved = await confirmAction({
+      title: '确认保存平台配置并立即生效',
+      note:
+        `即将对全站所有账号立即生效以下 ${changedKeys.length} 项配置变更：\n` +
+        changedKeys.join('\n'),
+      approveLabel: '确认保存并生效',
+    });
+    if (!approved) return;
+  }
   if (message) message.textContent = '正在保存…';
   if (button) button.disabled = true;
   try {
     const payload = await request('/v1/duck/admin/platform-config', {
       method: 'PUT',
-      body: JSON.stringify({ values: collectPlatformConfigValues() }),
+      body: JSON.stringify({ values }),
     });
     setPlatformAdmin(true, payload);
     renderPlatformConfig();
@@ -13735,6 +13947,11 @@ function wirePlatformConfigEvents() {
     // Any manual edit cancels a pending reset for that field.
     if (event.target instanceof Element && event.target.matches('[data-platform-key]'))
       delete event.target.dataset.platformReset;
+    const badge = $('platform-config-state');
+    if (badge && Object.keys(collectPlatformConfigValues()).length > 0) {
+      badge.textContent = '有未保存变更';
+      badge.className = 'state-badge state-warn';
+    }
   });
   form?.addEventListener('click', (event) => {
     const reset =
@@ -14129,6 +14346,12 @@ function wireEvents() {
   });
   $('record-search')?.addEventListener('input', (event) => {
     state.recordsQuery = String(event.target.value || '');
+    state.recordsLimit = 30;
+    renderHistory();
+  });
+  $('record-status-filter')?.addEventListener('change', (event) => {
+    state.recordsStatus = String(event.target.value || 'all');
+    state.recordsLimit = 30;
     renderHistory();
   });
   document.querySelectorAll('[data-replay-task-link]').forEach((link) => {
@@ -14186,7 +14409,7 @@ function wireEvents() {
       return;
     }
     status.textContent = '板端推理模式：正在读取板端策略运行时状态…';
-    fetch(apiPath('/sim2real/board-station/policy'), { credentials: 'same-origin' })
+    fetch(apiPath(stationDevicePath('/sim2real/board-station/policy')), { credentials: 'same-origin' })
       .then((response) => response.json())
       .then((payload) => {
         // Agent payloads historically nest the status under `policy`; accept
@@ -14442,6 +14665,22 @@ const COMMANDS = [
   { id: 'records', label: '证据与记录', hint: `检索轨迹、Run、制品与部署记录 · ${shortcutHint(7)}`, view: 'records' },
   { id: 'resources', label: '执行资源', hint: `管理本机、远程 GPU 与云端算力 · ${shortcutHint(8)}`, view: 'resources' },
   { id: 'refresh', label: '刷新工作区', hint: '重新加载项目状态与设备信息', action: () => loadOverview() },
+  { id: 'theme-toggle', label: '切换亮 / 暗主题', hint: '在亮色与暗色工作台配色间即时切换', action: () => toggleTheme() },
+  { id: 'usage-manual', label: '打开图文使用手册', hint: '查看平台全流程说明与常见问题', action: () => $('usage-manual-open')?.click() },
+  {
+    id: 'originman-creative',
+    label: '打开 OriginMan 创意工坊',
+    hint: '视频扒舞、BGM 卡点、.d6a 焕新、踢馆赛与多机齐舞',
+    action: () => {
+      const sel = $('product-select');
+      if (sel && sel.value !== 'originman') {
+        sel.value = 'originman';
+        sel.dispatchEvent(new Event('change'));
+      }
+      setView('simulate');
+      window.setTimeout(() => $('originman-creative-lab')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }), 80);
+    },
+  },
   { id: 'login', label: '登录工作区', hint: '登录以解锁训练记录与真机部署', action: () => window.location.assign(withLocalReturnTo(safeLoginUrl(state.publicHealth?.ssoLoginUrl || defaultLoginUrl()))) },
   { id: 'agent', label: '呼出 Agent 助手', hint: '按当前阻塞项生成下一步计划', action: () => { if (typeof window.setAgentDrawerOpen === 'function') window.setAgentDrawerOpen(true); } },
   { id: 'onboarding', label: '新手指引', hint: '仿真录制、训练、评测和设备预检', action: () => $('onboarding-help-button')?.click() },
@@ -14618,15 +14857,20 @@ function wireCommandPalette() {
   const list = $('command-palette-list');
   if (!dialog || !input || !list) return;
   let activeIndex = 0;
-  const visibleCommands = () => [
-    ...COMMANDS,
-    ...(!state.authRequired
-      ? [{ id: 'create-project', label: '新建项目', hint: '创建新的机器人训练与部署项目', action: () => openProjectDialog() }]
-      : []),
-    ...(state.platformAdmin
-      ? [{ id: 'admin', label: '平台配置（管理员）', hint: '管理配额、算力端点与部署绑定', view: 'admin' }]
-      : []),
-  ];
+  const visibleCommands = () => {
+    const signedIn =
+      !state.authRequired &&
+      Boolean(state.overview?.identity?.accountId || state.overview?.identity?.displayName);
+    return [
+      ...COMMANDS.filter((command) => !(command.id === 'login' && signedIn)),
+      ...(!state.authRequired
+        ? [{ id: 'create-project', label: '新建项目', hint: '创建新的机器人训练与部署项目', action: () => openProjectDialog() }]
+        : []),
+      ...(state.platformAdmin
+        ? [{ id: 'admin', label: '平台配置（管理员）', hint: '管理配额、算力端点与部署绑定', view: 'admin' }]
+        : []),
+    ];
+  };
   const render = () => {
     const query = input.value.trim().toLowerCase();
     const matches = visibleCommands().filter((command) => `${command.label} ${command.hint}`.toLowerCase().includes(query));

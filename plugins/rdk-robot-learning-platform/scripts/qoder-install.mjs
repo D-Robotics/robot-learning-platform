@@ -35,6 +35,7 @@ const rootFiles = new Set([
   'setup-qoder-windows.cmd',
   'runtime-downloads.json',
   'runtime-requirements.json',
+  'runtime-guard.mjs',
   'windows-binding.mjs',
 ]);
 function crc32(bytes) {

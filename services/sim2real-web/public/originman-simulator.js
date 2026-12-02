@@ -109,7 +109,7 @@
     window.addEventListener('offline', clearDrive);
     const motionKeys = {j:'look-left',l:'look-right',n:'nod',q:'wave-left',e:'wave-right'};
     let motionPending = false;
-    const motionBlocked = () => heldKeys.size > 0 || connecting || motionPending || experimentBusy || recording ||
+    const motionBlocked = () => heldKeys.size > 0 || connecting || motionPending || experimentBusy ||
       Boolean(current?.resetPending) || Boolean(lastState?.motion && !lastState?.done) ||
       $('originman-sim-controller').value === 'trained';
     function controls() {
@@ -144,11 +144,10 @@
       else for (const id of ['force','force-gentle','force-medium','force-strong']) $('originman-sim-'+id).disabled = false;
       if(webgl)$('originman-sim-home').disabled=false;
       for (const button of motionButtons) button.disabled = motionBlocked();
-      $('originman-sim-record').disabled ||= motionPending || heldKeys.size > 0 || Boolean(lastState?.motion);
       const motionHelp = $('originman-motion-help');
       if (motionHelp) motionHelp.textContent =
         $('originman-sim-controller').value === 'trained' ? '切换基础 PD 后可手动操控动作。' :
-        recording ? '结束录制后即可操作动作。' :
+        recording ? '正在 50 Hz 录制：可同时按住 W/A/S/D 移动转向或 J/L/N/Q/E 做动作，实时写入轨迹。' :
         heldKeys.size > 0 ? '按住移动或转向，松开后收步站稳。' :
         lastState?.heldDrive && !lastState.done ? '正在收步。' :
         lastState?.motion && !lastState.done ? '正在执行动作，结束后可选择下一个。' :

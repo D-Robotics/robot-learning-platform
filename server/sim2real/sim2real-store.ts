@@ -2955,6 +2955,47 @@ export async function listActiveLocalWorkerRuns() {
     .map((run) => ({ run: copy(withoutRunPrivate(run)), owner: run.owner }));
 }
 
+/** Internal maintenance targets: queued local reservations still missing an externalRunId. */
+export async function listUnconfirmedLocalWorkerRuns() {
+  const ledger = await readLedger();
+  return ledger.runs
+    .filter(
+      (run) =>
+        run.backend === 'local' &&
+        !run.relayAgentUrl &&
+        !run.externalRunId &&
+        run.status === 'queued' &&
+        !run.finishedAt,
+    )
+    .map((run) => ({
+      run: copy(withoutRunPrivate(run)),
+      owner: run.owner,
+      idempotencyKey: run._idempotencyKey,
+    }));
+}
+
+/** Read a run's internal submission idempotency key for worker-side cancel/reconcile verification. */
+export async function getSim2RealRunIdempotencyKey(
+  runId: string,
+  owner?: string,
+): Promise<string | undefined> {
+  const ledger = await readLedger();
+  const found = ledger.runs.find((item) => item.id === runId && ownerMatches(item, owner));
+  return found?._idempotencyKey;
+}
+
+/** Sweep expired crash-window reservations during background maintenance so slots free promptly. */
+export async function sweepStaleActiveRunnerRuns(nowMs = Date.now()): Promise<boolean> {
+  if (!sim2RealStorageInfo().writable) return false;
+  return serialized(async () => {
+    const current = await readLedger();
+    const swept = expireStaleActiveRunnerRuns(current, nowMs);
+    if (!swept.changed) return false;
+    await writeLedger(swept.ledger);
+    return true;
+  });
+}
+
 /**
  * Internal maintenance targets: recently completed real Worker Runs of the
  * given tasks that carry a policy digest the platform may still need to
@@ -3190,7 +3231,9 @@ export async function assertSim2RealActiveRunQuota(
     (item) => ownerMatches(item, owner) && isActiveRunnerRun(item),
   ).length;
   if (activeCount >= maxActiveRuns) {
-    throw new Sim2RealError('sim2real_active_run_quota_exceeded');
+    throw new Sim2RealError('sim2real_active_run_quota_exceeded', {
+      detail: `当前活跃任务 ${activeCount}/${maxActiveRuns}`,
+    });
   }
 }
 
@@ -3246,7 +3289,9 @@ export async function reserveSim2RealRun(
         (item) => ownerMatches(item, owner) && isActiveRunnerRun(item),
       ).length;
       if (activeCount >= maxActiveRuns) {
-        throw new Sim2RealError('sim2real_active_run_quota_exceeded');
+        throw new Sim2RealError('sim2real_active_run_quota_exceeded', {
+          detail: `当前活跃任务 ${activeCount}/${maxActiveRuns}`,
+        });
       }
     }
     const record: StoredRun = {
@@ -3339,6 +3384,7 @@ type RunPatch = Partial<
     Sim2RealRunRecord,
     | 'status'
     | 'summary'
+    | 'failureDetail'
     | 'launchUrl'
     | 'externalRunId'
     | 'contractId'

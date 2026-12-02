@@ -4,6 +4,7 @@ import { retainOriginmanReferenceTrajectory } from '../sim2real/originman-refere
 import {
   OriginmanMotionError,
   preparePinnedOriginmanMotion,
+  readOriginmanMotionScene,
 } from '../sim2real/originman-motion.js';
 import type { OriginmanMotionProvenance } from '../../shared/originman-reference-training.js';
 import { getWorkshopRun, readWorkshopRunEvidence } from '../sim2real/workshop-run-evidence.js';
@@ -15,7 +16,7 @@ import {
   hasDesktopRelay,
 } from '../sim2real/studio-desktop-relay-devices.js';
 import { registerSim2RealDesktopRelayRoutes } from './sim2real-desktop-relay-routes.js';
-import { isDeepStrictEqual } from 'node:util';
+import { isDeepStrictEqual, promisify } from 'node:util';
 import {
   isOriginmanWorkshopEngine,
   matchesOriginmanWorkshopContract,
@@ -41,10 +42,11 @@ import { registerResimulatedDanceVideoRoute } from './resimulated-dance-video-ro
 import { registerSim2RealTrainingPlanRoutes } from './sim2real-training-plan-routes.js';
 import { Router, type Request, type Response } from 'express';
 import { readFileSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gunzip } from 'node:zlib';
 
 import { getRunPolicyRetention, resolveRunPolicyDownload } from '../sim2real/run-policy.js';
 import { buildOriginmanX5CpuBundle } from '../sim2real/originman-cpu-bundle.js';
@@ -139,6 +141,9 @@ import {
   listSim2RealModels,
   listSim2RealRuns,
   listActiveLocalWorkerRuns,
+  listUnconfirmedLocalWorkerRuns,
+  getSim2RealRunIdempotencyKey,
+  sweepStaleActiveRunnerRuns,
   listRecentCompletedPolicyRuns,
   summarizeSim2RealWorkspaceRuns,
   getSim2RealProject,
@@ -175,6 +180,7 @@ import { platformSetting } from '../sim2real/platform-config.js';
 import {
   requestLocalTraining,
   requestLocalTrainingStatus,
+  lookupLocalTrainingByIdempotency,
   fetchLocalRunArtifact,
   requestLocalReferenceReplay,
   isLocalRunnerConfigured,
@@ -184,7 +190,13 @@ import {
   LocalEnginePreflightBusyError,
   LocalEnginePreflightUnsupportedError,
   fetchLocalRunTelemetry,
+  fetchLocalRunLivePreview,
+  fetchLocalRunLivePreviewScene,
   fetchLocalRunLogs,
+  validateLivePreviewPayload,
+  validateLivePreviewScenePayload,
+  type LivePreviewClip,
+  type LivePreviewScenePayload,
   localRunnerTokenFormatValid,
   localRunnerTokenRequired,
   localRunnerTokenUsable,
@@ -628,7 +640,33 @@ function projectStudioConnect(payload: Record<string, unknown>): {
   };
 }
 
-function studioBridgeUpstreamError(response: Response): void {
+function studioBridgeUpstreamError(
+  response: Response,
+  upstream?: StudioBridgeJsonResponse | null,
+): void {
+  const code = typeof upstream?.payload?.error === 'string' ? upstream.payload.error : '';
+  if (upstream?.status === 401) {
+    noStore(response);
+    sendApiError(
+      response,
+      401,
+      'SIM2REAL_STUDIO_AUTH_REQUIRED',
+      'Studio 会话已过期或未登录，请重新登录后再使用 Local Bridge。',
+      { retryable: false },
+    );
+    return;
+  }
+  if (upstream?.status === 400 && code === 'LOCAL_BRIDGE_WEB_ONLY') {
+    noStore(response);
+    sendApiError(
+      response,
+      400,
+      'SIM2REAL_STUDIO_BRIDGE_WEB_ONLY',
+      '本地 Bridge 仅用于网页版连接；请从浏览器打开学习平台并通过本机终端运行配对脚本。',
+      { retryable: false },
+    );
+    return;
+  }
   noStore(response);
   sendApiError(
     response,
@@ -1077,7 +1115,8 @@ function projectRegisteredLocalBridgeDevices(
     if (
       device.bridgeOwnerKey !== registryOwner ||
       device.connectionMode !== 'bridge' ||
-      device.bridgeId === 'studio-desktop'
+      device.bridgeId === 'studio-desktop' ||
+      device.bridgeId === 'studio-desktop-relay'
     )
       return [];
     const id = studioSafeId(device.id);
@@ -1306,6 +1345,15 @@ function publicRunSummary(
                   originmanReference: {
                     ...(typeof refMetrics.qualityGatePassed === 'boolean'
                       ? { qualityGatePassed: refMetrics.qualityGatePassed }
+                      : {}),
+                    ...(typeof refMetrics.policySelection === 'string' && refMetrics.policySelection
+                      ? { policySelection: refMetrics.policySelection }
+                      : {}),
+                    ...(typeof refMetrics.trackingRmseRad === 'number'
+                      ? { trackingRmseRad: refMetrics.trackingRmseRad }
+                      : {}),
+                    ...(typeof refMetrics.zeroResidualRmseRad === 'number'
+                      ? { zeroResidualRmseRad: refMetrics.zeroResidualRmseRad }
                       : {}),
                     ...(typeof refMetrics.framesExpected === 'number'
                       ? { framesExpected: refMetrics.framesExpected }
@@ -1796,9 +1844,22 @@ function storageError(request: Request, response: Response, error: unknown, scop
   if (mapped) {
     if (mapped.retryAfterSeconds)
       response.setHeader('Retry-After', String(mapped.retryAfterSeconds));
-    sendApiError(response, mapped.status, mapped.code, mapped.message, {
+    const quotaLimit =
+      code === 'sim2real_active_run_quota_exceeded' ? sim2RealActiveRunLimit() : undefined;
+    const detailText =
+      error instanceof Error &&
+      'detail' in error &&
+      typeof (error as { detail?: unknown }).detail === 'string'
+        ? (error as { detail: string }).detail
+        : undefined;
+    const message =
+      quotaLimit !== undefined
+        ? `当前账号已有过多排队或运行中的训练任务（当前并发上限 ${quotaLimit} 条${detailText ? `，${detailText}` : ''}），请等待任务完成后再提交。`
+        : mapped.message;
+    sendApiError(response, mapped.status, mapped.code, message, {
       retryable: mapped.retryable,
       ...(mapped.retryAfterSeconds ? { retryAfterSeconds: mapped.retryAfterSeconds } : {}),
+      ...(quotaLimit !== undefined ? { details: { maxActiveRuns: quotaLimit } } : {}),
     });
     return;
   }
@@ -2784,6 +2845,76 @@ const referenceModelManifests = [referenceManifest, legacyReferenceManifest].map
   (manifest) => validateSim2RealManifest(manifest).manifest,
 );
 
+const gunzipAsync = promisify(gunzip);
+
+// Module-scoped live 3D training preview caches shared across `/api/sim2real` and
+// `/api/v1/duck` routers, keyed by `${ownerKey}:${runId}` for strict tenant isolation.
+const sharedLivePreviewCache = new Map<
+  string,
+  { owner: string; updatedAt: number; preview: LivePreviewClip }
+>();
+function cacheSharedLivePreview(runId: string, ownerKey: string, preview: LivePreviewClip): void {
+  const key = `${ownerKey}:${runId}`;
+  if (sharedLivePreviewCache.has(key)) sharedLivePreviewCache.delete(key);
+  sharedLivePreviewCache.set(key, { owner: ownerKey, updatedAt: Date.now(), preview });
+  while (sharedLivePreviewCache.size > 32) {
+    const oldest = sharedLivePreviewCache.keys().next().value;
+    if (oldest !== undefined) sharedLivePreviewCache.delete(oldest);
+    else break;
+  }
+}
+
+const sharedLivePreviewSceneCache = new Map<
+  string,
+  { owner: string; updatedAt: number; payload: LivePreviewScenePayload }
+>();
+function cacheSharedLivePreviewScene(
+  runId: string,
+  ownerKey: string,
+  payload: LivePreviewScenePayload,
+): void {
+  const key = `${ownerKey}:${runId}`;
+  if (sharedLivePreviewSceneCache.has(key)) sharedLivePreviewSceneCache.delete(key);
+  sharedLivePreviewSceneCache.set(key, { owner: ownerKey, updatedAt: Date.now(), payload });
+  while (sharedLivePreviewSceneCache.size > 4) {
+    const oldest = sharedLivePreviewSceneCache.keys().next().value;
+    if (oldest !== undefined) sharedLivePreviewSceneCache.delete(oldest);
+    else break;
+  }
+}
+
+let cachedBundledStlScene: { mtimeMs: number; payload: LivePreviewScenePayload } | null = null;
+let pendingBundledStlLoad: Promise<LivePreviewScenePayload | null> | null = null;
+
+async function readCachedBundledStlScene(): Promise<LivePreviewScenePayload | null> {
+  const routeDir = path.dirname(fileURLToPath(import.meta.url));
+  const gzPath = path.resolve(
+    routeDir,
+    '../../services/sim2real-web/public/originman-scene-stl.json.gz',
+  );
+  const info = await stat(gzPath);
+  if (cachedBundledStlScene && cachedBundledStlScene.mtimeMs === info.mtimeMs) {
+    return cachedBundledStlScene.payload;
+  }
+  if (!pendingBundledStlLoad) {
+    pendingBundledStlLoad = (async () => {
+      try {
+        const compressed = await readFile(gzPath);
+        const rawJson = (await gunzipAsync(compressed)).toString('utf8');
+        const validated = validateLivePreviewScenePayload(JSON.parse(rawJson));
+        if (validated && Object.keys(validated.scene.meshes).length > 0) {
+          cachedBundledStlScene = { mtimeMs: info.mtimeMs, payload: validated };
+          return validated;
+        }
+        return null;
+      } finally {
+        pendingBundledStlLoad = null;
+      }
+    })();
+  }
+  return pendingBundledStlLoad;
+}
+
 export function createSim2RealRouter(
   deps: { runOnDevice?: RunOnDevice; auth?: Sim2RealAuthPort } = {},
   options: Sim2RealRouterOptions = {},
@@ -2990,6 +3121,13 @@ export function createSim2RealRouter(
             ? `仿真通过（已保底交付参考基线，${ref.framesEvaluated}/${ref.framesExpected} 帧；本轮 PPO 候选未通过稳定性检查）。`
             : `仿真通过（已保底交付参考基线，${ref.framesEvaluated}/${ref.framesExpected} 帧；本轮 PPO 候选未优于基线）。`;
       }
+      if (quickCheck) {
+        const gainNote =
+          improvementPct !== null && improvementPct > 0.05
+            ? `，观测到 ${improvementPct.toFixed(1)}% 跟踪 RMSE 下降`
+            : '';
+        return `链路快检通过（${ref.framesEvaluated}/${ref.framesExpected} 帧${gainNote}；低步数仅验链路、不判定正式训练效果，建议提升预算做正式训练）。`;
+      }
       if (improvementPct !== null && improvementPct > 0.05) {
         return `仿真达标，PPO 训练有效（${ref.framesEvaluated}/${ref.framesExpected} 帧，峰值倾角 ${ref.maxTiltDeg.toFixed(1)}°，跟踪 RMSE 较基线下降 ${improvementPct.toFixed(1)}%）。`;
       }
@@ -2998,7 +3136,39 @@ export function createSim2RealRouter(
       }
       return `仿真达标（${ref.framesEvaluated}/${ref.framesExpected} 帧，峰值倾角 ${ref.maxTiltDeg.toFixed(1)}°）。`;
     }
-    return latest.message || undefined;
+    if (latest.message) return latest.message;
+    if (latest.status === 'running') {
+      const lastPoint = Array.isArray(latest.progress) ? latest.progress.at(-1) : undefined;
+      if (
+        lastPoint &&
+        Number.isSafeInteger(lastPoint.iteration) &&
+        Number.isSafeInteger(lastPoint.totalIterations) &&
+        lastPoint.totalIterations > 0 &&
+        Number.isFinite(lastPoint.meanReward)
+      ) {
+        const pct = Math.min(
+          100,
+          Math.round((lastPoint.iteration / lastPoint.totalIterations) * 100),
+        );
+        return `训练进行中：第 ${lastPoint.iteration}/${lastPoint.totalIterations} 轮（${pct}%）· 平均奖励 ${lastPoint.meanReward.toFixed(3)}`;
+      }
+      if (
+        !run.summary ||
+        /^本地服务器(训练|评测)已排队；\1进程由受控 worker 管理。$/.test(run.summary)
+      ) {
+        const phase = run.summary?.includes('本地服务器评测') ? '评测' : '训练';
+        return `本地服务器${phase}已启动；${phase}进程由受控 worker 管理。`;
+      }
+    }
+    if (
+      latest.status === 'completed' &&
+      (!run.summary ||
+        /^本地服务器(训练|评测)已(排队|启动)；\1进程由受控 worker 管理。$/.test(run.summary))
+    ) {
+      const phase = run.summary?.includes('本地服务器评测') ? '评测' : '训练';
+      return `本地服务器${phase}已完成；${phase}进程由受控 worker 管理。`;
+    }
+    return undefined;
   };
 
   const recordWorkerStatus = async (
@@ -3196,9 +3366,87 @@ export function createSim2RealRouter(
     if (runMaintenanceActive) return;
     runMaintenanceActive = true;
     try {
+      await sweepStaleActiveRunnerRuns().catch((error: unknown) => {
+        console.warn('[sim2real] stale reservation sweep skipped', redactInternalError(error));
+      });
       await backfillRetainedPolicies().catch((error: unknown) => {
         console.warn('[sim2real] policy archive backfill skipped', redactInternalError(error));
       });
+      const unconfirmed = await listUnconfirmedLocalWorkerRuns().catch(() => []);
+      if (unconfirmed.length) {
+        await Promise.allSettled(
+          unconfirmed.slice(0, 8).map(async ({ run, owner, idempotencyKey }) => {
+            const accountId = owner ?? (!auth.isMultiUserDeployment() ? 'local-dev' : '');
+            if (!accountId || !idempotencyKey) return;
+            const createdAtMs = Date.parse(run.createdAt);
+            const ageMs = Number.isFinite(createdAtMs) ? Date.now() - createdAtMs : 0;
+            // Allow newly created in-flight POST /train requests a brief grace window before probing.
+            if (ageMs < 15_000) return;
+            let runnerArgs: { runnerUrl?: string; runnerToken?: string };
+            if (run.computeResourceId) {
+              const runner = await resolveRunRunner(run.computeResourceId, owner);
+              if (!runner) return;
+              runnerArgs = runner;
+            } else if (isLocalRunnerConfigured()) {
+              runnerArgs = {};
+            } else {
+              return;
+            }
+            const looked = await lookupLocalTrainingByIdempotency({
+              ...runnerArgs,
+              accountId,
+              idempotencyKey,
+              timeoutMs: 5_000,
+            });
+            if (looked.state === 'found' && looked.result.externalRunId) {
+              const latest = looked.result;
+              const resolvedSummary = resolveWorkerRunSummary(run, latest);
+              const reconciled = await updateSim2RealRunForReconcile(
+                run.id,
+                {
+                  externalRunId: latest.externalRunId,
+                  status: latest.status,
+                  ...(resolvedSummary ? { summary: resolvedSummary } : {}),
+                  ...(latest.failureDetail ? { failureDetail: latest.failureDetail } : {}),
+                  ...(latest.mock !== undefined ? { mock: latest.mock } : {}),
+                  ...(latest.checkpoint ? { checkpoint: latest.checkpoint } : {}),
+                  ...(latest.artifact ? { artifact: latest.artifact } : {}),
+                  ...(latest.metrics ? { metrics: latest.metrics } : {}),
+                  ...(latest.taskEvaluation ? { taskEvaluation: latest.taskEvaluation } : {}),
+                  ...(latest.progress ? { progress: latest.progress } : {}),
+                  ...(latest.status === 'completed' ||
+                  latest.status === 'failed' ||
+                  latest.status === 'cancelled'
+                    ? { finishedAt: new Date().toISOString() }
+                    : {}),
+                },
+                owner,
+              );
+              if (reconciled?.status === 'completed') {
+                await Promise.all([
+                  attachEvalTelemetryForRun(reconciled, owner),
+                  retainCompletedDanceVideo(reconciled, owner, accountId),
+                  retainCompletedTrainingPolicy(reconciled, owner, accountId),
+                ]);
+              }
+              return;
+            }
+            if (looked.state === 'not-found' && ageMs >= 60_000) {
+              await updateSim2RealRunForReconcile(
+                run.id,
+                {
+                  status: 'failed',
+                  summary:
+                    '本地训练 Worker 确认未收到该提交请求，平台已自动释放并发名额；如需继续请重新提交。',
+                  failureDetail: { errorCode: 'worker_submission_not_received' },
+                  finishedAt: new Date().toISOString(),
+                },
+                owner,
+              );
+            }
+          }),
+        );
+      }
       const targets = await listActiveLocalWorkerRuns();
       if (!targets.length) {
         workerLoss.clear();
@@ -4353,7 +4601,11 @@ export function createSim2RealRouter(
           );
           return null;
         }
-        if (device.connectionMode !== 'bridge' || device.bridgeId === 'studio-desktop') {
+        if (
+          device.connectionMode !== 'bridge' ||
+          device.bridgeId === 'studio-desktop' ||
+          device.bridgeId === 'studio-desktop-relay'
+        ) {
           sendApiError(
             response,
             409,
@@ -4454,7 +4706,10 @@ export function createSim2RealRouter(
       const owner = requestOwner(request, response, auth);
       if (owner === null) return;
       const relayPresence = desktopRelayBridgeStatus(owner);
-      if (relayPresence) {
+      const relayHasDevices = Boolean(
+        relayPresence?.bridges.some((bridge) => bridge.devices.length > 0),
+      );
+      if (relayPresence && relayHasDevices) {
         noStore(response);
         response.json(relayPresence);
         return;
@@ -4493,35 +4748,58 @@ export function createSim2RealRouter(
       }
       const origin = configuredStudioOrigin();
       if (!origin) {
+        noStore(response);
+        if (relayPresence) {
+          response.json(relayPresence);
+          return;
+        }
         // Standalone deployments have no Studio Bridge upstream. A feature
         // that is merely *not deployed* is not an error state: the station
         // device manager polls this endpoint, so answer with a well-formed
         // empty catalog instead of a recurring 5xx in the browser console.
-        noStore(response);
         response.status(200).json({ available: false, bridges: [] });
         return;
       }
       const upstream = await fetchStudioBridgeJson(origin, '/api/local-bridge/status', request);
       if (!upstream || !upstream.ok) {
-        studioBridgeUpstreamError(response);
+        if (relayPresence) {
+          noStore(response);
+          response.json(relayPresence);
+          return;
+        }
+        studioBridgeUpstreamError(response, upstream);
         return;
       }
       const projected = projectStudioBridgeStatus(upstream.payload);
       if (!projected) {
-        studioBridgeUpstreamError(response);
+        if (relayPresence) {
+          noStore(response);
+          response.json(relayPresence);
+          return;
+        }
+        studioBridgeUpstreamError(response, upstream);
         return;
       }
       noStore(response);
-      if (owner) {
+      const registryOwner =
+        ownerKey(owner) ?? (auth.isMultiUserDeployment() ? null : 'local:default');
+      if (registryOwner) {
         const principal = auth.resolvePrincipal(request);
+        const canRegister = auth.isMultiUserDeployment()
+          ? Boolean(principal && principalCan(principal, SIM2REAL_PERMISSIONS.operate))
+          : false;
         const deviceCookies = await annotateRegisteredBridgeDevices(
           projected.bridges,
-          ownerKey(owner)!,
-          Boolean(principal && principalCan(principal, SIM2REAL_PERMISSIONS.operate)),
+          registryOwner,
+          canRegister,
           origin,
           request,
         );
         for (const cookie of deviceCookies) response.append('Set-Cookie', cookie);
+      }
+      if (relayPresence && projected.bridges.length === 0) {
+        response.status(200).json(relayPresence);
+        return;
       }
       response.status(200).json(projected);
     }),
@@ -4552,12 +4830,12 @@ export function createSim2RealRouter(
         { method: 'POST', body, maxBytes: SIM2REAL_STUDIO_PAIRING_MAX_RESPONSE_BYTES },
       );
       if (!upstream || !upstream.ok) {
-        studioBridgeUpstreamError(response);
+        studioBridgeUpstreamError(response, upstream);
         return;
       }
       const projected = projectStudioPairing(upstream.payload);
       if (!projected) {
-        studioBridgeUpstreamError(response);
+        studioBridgeUpstreamError(response, upstream);
         return;
       }
       noStore(response);
@@ -4982,10 +5260,15 @@ export function createSim2RealRouter(
     api('/runs/:id/dance-video'),
     wrapAsync(async (request, response) => {
       const runId = String(request.params.id || '');
-      const rawToken = typeof request.query.token === 'string' ? request.query.token.trim() : '';
+      const rawToken = typeof request.query.token === 'string' ? request.query.token : undefined;
       let owner: string | undefined | null;
-      let signedToken: ReturnType<typeof parseDanceVideoToken> = null;
-      if (rawToken) {
+      let signedToken: {
+        exp: number;
+        ownerPart: string;
+        owner: string | undefined;
+        mac: string;
+      } | null = null;
+      if (rawToken !== undefined) {
         signedToken = parseDanceVideoToken(rawToken);
         if (!signedToken) {
           noStore(response);
@@ -5121,16 +5404,6 @@ export function createSim2RealRouter(
         );
         return;
       }
-      if (!run.externalRunId) {
-        sendApiError(
-          response,
-          409,
-          'SIM2REAL_RUN_RECONCILIATION_REQUIRED',
-          '任务提交结果尚不明确；请先对账取得执行端任务 ID，不能仅修改台账来声称停止。',
-          { retryable: false },
-        );
-        return;
-      }
       const accountId = String(
         auth.resolvePrincipal(request)?.accountId ??
           owner ??
@@ -5155,25 +5428,114 @@ export function createSim2RealRouter(
         );
         return;
       }
+      let externalRunId = run.externalRunId;
+      if (!externalRunId) {
+        const idempotencyKey = await getSim2RealRunIdempotencyKey(run.id, owner);
+        if (idempotencyKey) {
+          const looked = await lookupLocalTrainingByIdempotency({
+            accountId,
+            idempotencyKey,
+            ...(selected
+              ? { runnerUrl: selected.resource.runnerUrl, runnerToken: selected.runnerToken ?? '' }
+              : {}),
+          });
+          if (looked.state === 'not-found') {
+            const cancelled = await updateSim2RealRunForReconcile(
+              run.id,
+              {
+                status: 'cancelled',
+                summary: '已向训练 Worker 确认未受理该任务，平台已取消预留并释放并发名额。',
+                finishedAt: new Date().toISOString(),
+              },
+              owner,
+            );
+            response.json({
+              ok: true,
+              run: cancelled ?? run,
+              processStopConfirmed: true,
+              reconciledNotFound: true,
+            });
+            return;
+          }
+          if (looked.state === 'found' && looked.result.externalRunId) {
+            const foundResult = looked.result;
+            externalRunId = foundResult.externalRunId;
+            if (['completed', 'failed', 'cancelled'].includes(foundResult.status)) {
+              const resolvedSummary = resolveWorkerRunSummary(run, foundResult);
+              const reconciled = await updateSim2RealRunForReconcile(
+                run.id,
+                {
+                  externalRunId,
+                  status: foundResult.status,
+                  ...(resolvedSummary ? { summary: resolvedSummary } : {}),
+                  ...(foundResult.failureDetail
+                    ? { failureDetail: foundResult.failureDetail }
+                    : {}),
+                  ...(typeof foundResult.mock === 'boolean' ? { mock: foundResult.mock } : {}),
+                  ...(foundResult.checkpoint ? { checkpoint: foundResult.checkpoint } : {}),
+                  ...(foundResult.artifact ? { artifact: foundResult.artifact } : {}),
+                  ...(foundResult.metrics ? { metrics: foundResult.metrics } : {}),
+                  ...(foundResult.taskEvaluation
+                    ? { taskEvaluation: foundResult.taskEvaluation }
+                    : {}),
+                  ...(foundResult.progress ? { progress: foundResult.progress } : {}),
+                  finishedAt: new Date().toISOString(),
+                },
+                owner,
+              );
+              if (reconciled?.status === 'completed') {
+                await Promise.all([
+                  attachEvalTelemetryForRun(reconciled, owner),
+                  retainCompletedDanceVideo(reconciled, owner, accountId),
+                  retainCompletedTrainingPolicy(reconciled, owner, accountId),
+                ]);
+              }
+              response.status(200).json({
+                ok: true,
+                run: reconciled ?? run,
+                processStopConfirmed: (reconciled ?? run).status === 'cancelled',
+              });
+              return;
+            }
+            await updateSim2RealRunForReconcile(
+              run.id,
+              { externalRunId, status: foundResult.status },
+              owner,
+            );
+          }
+        }
+      }
+      if (!externalRunId) {
+        sendApiError(
+          response,
+          409,
+          'SIM2REAL_RUN_RECONCILIATION_REQUIRED',
+          '任务提交结果尚不明确；请先对账取得执行端任务 ID，不能仅修改台账来声称停止。',
+          { retryable: false },
+        );
+        return;
+      }
       try {
         const latest = await requestLocalTrainingCancel({
           accountId,
-          externalRunId: run.externalRunId,
+          externalRunId,
           ...(selected
             ? { runnerUrl: selected.resource.runnerUrl, runnerToken: selected.runnerToken ?? '' }
             : {}),
         });
         if (
-          latest.externalRunId !== run.externalRunId ||
+          latest.externalRunId !== externalRunId ||
           !['cancelling', 'cancelled', 'completed', 'failed'].includes(latest.status)
         )
           throw new Error('Runner did not acknowledge cancellation.');
         const terminal = ['cancelled', 'completed', 'failed'].includes(latest.status);
+        const resolvedSummary = resolveWorkerRunSummary(run, latest);
         const updated = await updateSim2RealRun(
           run.id,
           {
             status: latest.status,
             summary:
+              resolvedSummary ??
               latest.message ??
               (terminal ? '执行端已返回终态。' : '已请求取消，等待执行端确认退出。'),
             ...(typeof latest.mock === 'boolean' ? { mock: latest.mock } : {}),
@@ -5186,7 +5548,13 @@ export function createSim2RealRouter(
           },
           owner,
         );
-        if (updated?.status === 'completed') await attachEvalTelemetryForRun(updated, owner);
+        if (updated?.status === 'completed') {
+          await Promise.all([
+            attachEvalTelemetryForRun(updated, owner),
+            retainCompletedDanceVideo(updated, owner, accountId),
+            retainCompletedTrainingPolicy(updated, owner, accountId),
+          ]);
+        }
         response.status(terminal ? 200 : 202).json({
           ok: true,
           run: updated ?? run,
@@ -5345,6 +5713,10 @@ export function createSim2RealRouter(
       response.setHeader('X-Bundle-Sha256', bundle.sha256);
       response.setHeader('X-Policy-Sha256', bundle.policySha256);
       response.setHeader('X-Trajectory-Sha256', bundle.trajectorySha256);
+      response.setHeader('X-Quality-Gate-Passed', String(bundle.qualityGatePassed));
+      if (bundle.policySelection) {
+        response.setHeader('X-Policy-Selection', bundle.policySelection);
+      }
       response.setHeader('Cache-Control', 'no-store');
       response.setHeader('Content-Disposition', `attachment; filename="${bundle.filename}"`);
       response.end(bundle.bytes);
@@ -5573,6 +5945,274 @@ export function createSim2RealRouter(
         retainedFrom: logs.retainedFrom,
         ...(logs.truncated ? { truncated: true } : {}),
         lines: logs.lines,
+      });
+    }),
+  );
+
+  router.post(
+    api('/runs/:id/live-preview'),
+    wrapAsync(async (request, response) => {
+      const owner = requestOwner(request, response, auth);
+      if (owner === null) return;
+      noStore(response);
+      const run = await getSim2RealRun(String(request.params.id || ''), owner);
+      if (!run) {
+        response
+          .status(404)
+          .json({ ok: false, error: 'SIM2REAL_RUN_NOT_FOUND', message: '运行记录不存在。' });
+        return;
+      }
+      const rawPreview =
+        (request.body as Record<string, unknown> | undefined)?.preview ?? request.body;
+      if (JSON.stringify(rawPreview ?? null).length > 524_288) {
+        sendApiError(
+          response,
+          413,
+          'SIM2REAL_LIVE_PREVIEW_TOO_LARGE',
+          '实时动作快照超过 512 KB 上限。',
+        );
+        return;
+      }
+      const preview = validateLivePreviewPayload(rawPreview);
+      if (!preview) {
+        sendApiError(response, 400, 'SIM2REAL_LIVE_PREVIEW_INVALID', '实时动作快照格式无效。');
+        return;
+      }
+      cacheSharedLivePreview(run.id, owner ?? 'local-dev', preview);
+      response.json({
+        ok: true,
+        runId: run.id,
+        renderKind: preview.renderKind,
+        iteration: preview.iteration,
+        frames: preview.frameCount ?? preview.frames?.length ?? 0,
+      });
+    }),
+  );
+
+  router.get(
+    api('/runs/:id/live-preview'),
+    wrapAsync(async (request, response) => {
+      const owner = requestOwner(request, response, auth);
+      if (owner === null) return;
+      noStore(response);
+      const run = await getSim2RealRun(String(request.params.id || ''), owner);
+      if (!run) {
+        response
+          .status(404)
+          .json({ ok: false, error: 'SIM2REAL_RUN_NOT_FOUND', message: '运行记录不存在。' });
+        return;
+      }
+      const ownerKey = owner ?? 'local-dev';
+      const cached = sharedLivePreviewCache.get(`${ownerKey}:${run.id}`);
+      if (cached && cached.owner === ownerKey) {
+        response.json({
+          ok: true,
+          runId: run.id,
+          status: run.status,
+          available: true,
+          source: 'cache',
+          preview: cached.preview,
+        });
+        return;
+      }
+      if (run.backend !== 'local' || !run.externalRunId || run.mock === true) {
+        response.json({
+          ok: true,
+          runId: run.id,
+          status: run.status,
+          available: false,
+          reason: 'not-supported',
+        });
+        return;
+      }
+      const workerAccount = owner ?? (auth.isMultiUserDeployment() ? '' : 'local-dev');
+      if (!workerAccount) {
+        sendApiError(response, 401, 'SIM2REAL_AUTH_REQUIRED', '当前会话没有可用账号。');
+        return;
+      }
+      const selectedResource = run.computeResourceId
+        ? await getSim2RealComputeResourceSecret(run.computeResourceId, owner)
+        : null;
+      if (run.relayAgentUrl || selectedResource?.resource.source === 'local-agent') {
+        response.json({
+          ok: true,
+          runId: run.id,
+          status: run.status,
+          available: false,
+          reason: 'waiting-relay-push',
+        });
+        return;
+      }
+      const fetched = await fetchLocalRunLivePreview({
+        accountId: workerAccount,
+        externalRunId: run.externalRunId,
+        ...(selectedResource
+          ? {
+              runnerUrl: selectedResource.resource.runnerUrl,
+              runnerToken: selectedResource.runnerToken ?? '',
+            }
+          : {}),
+      });
+      if (typeof fetched === 'string') {
+        response.json({
+          ok: true,
+          runId: run.id,
+          status: run.status,
+          available: false,
+          reason: fetched === 'route-unavailable' ? 'worker-upgrade-required' : fetched,
+        });
+        return;
+      }
+      if (!fetched || !fetched.available) {
+        response.json({
+          ok: true,
+          runId: run.id,
+          status: run.status,
+          available: false,
+          reason: 'pending-first-rollout',
+        });
+        return;
+      }
+      response.json({
+        ok: true,
+        runId: run.id,
+        status: run.status,
+        available: true,
+        source: 'worker',
+        preview: fetched.preview,
+      });
+    }),
+  );
+
+  router.post(
+    api('/runs/:id/live-preview-scene'),
+    wrapAsync(async (request, response) => {
+      const owner = requestOwner(request, response, auth);
+      if (owner === null) return;
+      noStore(response);
+      const run = await getSim2RealRun(String(request.params.id || ''), owner);
+      if (!run) {
+        response
+          .status(404)
+          .json({ ok: false, error: 'SIM2REAL_RUN_NOT_FOUND', message: '运行记录不存在。' });
+        return;
+      }
+      const validated = validateLivePreviewScenePayload(request.body);
+      if (!validated) {
+        sendApiError(
+          response,
+          400,
+          'SIM2REAL_LIVE_PREVIEW_SCENE_INVALID',
+          'MuJoCo 场景模型描述格式无效。',
+        );
+        return;
+      }
+      cacheSharedLivePreviewScene(run.id, owner ?? 'local-dev', validated);
+      response.json({
+        ok: true,
+        runId: run.id,
+        sceneSha256: validated.sceneSha256,
+        bodyCount: validated.scene.bodyCount,
+      });
+    }),
+  );
+
+  router.get(
+    api('/runs/:id/live-preview-scene'),
+    wrapAsync(async (request, response) => {
+      const owner = requestOwner(request, response, auth);
+      if (owner === null) return;
+      noStore(response);
+      const run = await getSim2RealRun(String(request.params.id || ''), owner);
+      if (!run) {
+        response
+          .status(404)
+          .json({ ok: false, error: 'SIM2REAL_RUN_NOT_FOUND', message: '运行记录不存在。' });
+        return;
+      }
+      const ownerKey = owner ?? 'local-dev';
+      const cached = sharedLivePreviewSceneCache.get(`${ownerKey}:${run.id}`);
+      if (cached && cached.owner === ownerKey) {
+        response.json({
+          ok: true,
+          runId: run.id,
+          available: true,
+          source: 'cache',
+          ...cached.payload,
+        });
+        return;
+      }
+      // Prefer the training worker's own compiled MuJoCo STL scene when available so
+      // bodyCount and mesh geometry match the live simulation environment 1-to-1.
+      if (run.backend === 'local' && run.externalRunId && run.mock !== true && !run.relayAgentUrl) {
+        const workerAccount = owner ?? (auth.isMultiUserDeployment() ? '' : 'local-dev');
+        if (workerAccount) {
+          const selectedResource = run.computeResourceId
+            ? await getSim2RealComputeResourceSecret(run.computeResourceId, owner)
+            : null;
+          if (!selectedResource || selectedResource.resource.source !== 'local-agent') {
+            const fetched = await fetchLocalRunLivePreviewScene({
+              accountId: workerAccount,
+              externalRunId: run.externalRunId,
+              ...(selectedResource
+                ? {
+                    runnerUrl: selectedResource.resource.runnerUrl,
+                    runnerToken: selectedResource.runnerToken ?? '',
+                  }
+                : {}),
+            });
+            if (fetched && typeof fetched === 'object' && fetched.available) {
+              response.json({
+                ok: true,
+                runId: run.id,
+                available: true,
+                source: 'worker',
+                sceneSha256: fetched.sceneSha256,
+                scene: fetched.scene,
+              });
+              return;
+            }
+          }
+        }
+      }
+      // Fallback 1: platform's configured OriginMan motion library visual-scene.
+      try {
+        const libraryScene = await readOriginmanMotionScene();
+        const validated = validateLivePreviewScenePayload(libraryScene);
+        if (validated && Object.keys(validated.scene.meshes).length > 0) {
+          response.json({
+            ok: true,
+            runId: run.id,
+            available: true,
+            source: 'motion-library',
+            ...validated,
+          });
+          return;
+        }
+      } catch {
+        // Motion visual library not configured locally
+      }
+      // Fallback 2: bundled real 21-STL OriginMan scene asset (`originman-scene-stl.json.gz`),
+      // decompressed asynchronously and cached in memory across requests.
+      try {
+        const validated = await readCachedBundledStlScene();
+        if (validated && Object.keys(validated.scene.meshes).length > 0) {
+          response.json({
+            ok: true,
+            runId: run.id,
+            available: true,
+            source: 'bundled-stl',
+            ...validated,
+          });
+          return;
+        }
+      } catch {
+        // Bundled STL asset missing
+      }
+      response.json({
+        ok: true,
+        runId: run.id,
+        available: false,
       });
     }),
   );

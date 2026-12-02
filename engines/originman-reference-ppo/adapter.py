@@ -32,6 +32,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "engines/originman-dance-ppo"))
 from adapter import policy_metadata, read_request, validate_bundle, write_manifest, write_onnx
 from env import Config, OriginManEnv
+from live_preview import LivePreviewRolloutEmitter
 from train import WorkerProgress, resolve_training_device
 
 TASK = "originman-reference-track"
@@ -476,8 +477,8 @@ class ReferenceTrainingWindows(gym.Wrapper):
 
 
 class ReferenceCoverageProgress(WorkerProgress):
-    def __init__(self, budget, frames):
-        super().__init__(budget, ROLLOUT_STEPS, engine=ENGINE)
+    def __init__(self, budget, frames, preview_emitter=None):
+        super().__init__(budget, ROLLOUT_STEPS, engine=ENGINE, preview_emitter=preview_emitter)
         self.frames_seen = np.zeros(frames, dtype=bool)
 
     def _on_step(self):
@@ -564,8 +565,11 @@ def train_and_export(bundle, output, trajectory, budget, num_envs, seed, evaluat
                 learner.policy.action_net.bias.zero_()
         if baseline is not None and baseline["qualityGatePassed"]:
             learner.save(baseline_weights)
-        progress = (ReferenceCoverageProgress(budget, len(trajectory[0])) if use_feedback else
-                    WorkerProgress(budget, ROLLOUT_STEPS, engine=ENGINE))
+        preview_emitter = LivePreviewRolloutEmitter(output, evaluation_env, engine=ENGINE)
+        progress = (ReferenceCoverageProgress(budget, len(trajectory[0]), preview_emitter=preview_emitter) if use_feedback else
+                    WorkerProgress(budget, ROLLOUT_STEPS, engine=ENGINE, preview_emitter=preview_emitter))
+        print(json.dumps({"event": "reference-train-start", "budget": budget,
+                          "numEnvs": num_envs, "device": str(learner.device)}), flush=True)
         while learner.num_timesteps < budget:
             learner.learn(total_timesteps=min(CHECKPOINT_STEPS, budget - learner.num_timesteps),
                           reset_num_timesteps=False,
@@ -604,6 +608,13 @@ def train_and_export(bundle, output, trajectory, budget, num_envs, seed, evaluat
                 best = (score, policy_sha, {**result, "selectedCheckpointSteps": learner.num_timesteps}, frames, ckpt_telemetry)
             print(json.dumps({"event": "reference-checkpoint-evaluation", **checkpoints[-1]},
                              allow_nan=False), flush=True)
+            preview_emitter.maybe_emit(
+                learner,
+                iteration=max(1, math.ceil(learner.num_timesteps / ROLLOUT_STEPS)),
+                total_iterations=max(1, math.ceil(budget / ROLLOUT_STEPS)),
+                timesteps=int(learner.num_timesteps),
+                force=True,
+            )
             if stop_when_passing and (
                 improves_reference(result, baseline) if baseline is not None else result["qualityGatePassed"]
             ):
@@ -763,6 +774,7 @@ def main():
     if stance_profile:
         results.update(stanceProfile=stance_profile, calibrationSha256=report["calibrationSha256"])
     video_path = output / "dance-replay.mp4"
+    print(json.dumps({"event": "reference-render-start", "frames": len(replay_frames)}), flush=True)
     try:
         subprocess.run([sys.executable, str(ROOT / "engines/originman-dance-ppo/render_replay.py"),
                         "--scene", str(bundle / "model/scene.xml"), "--replay", str(replay_path),

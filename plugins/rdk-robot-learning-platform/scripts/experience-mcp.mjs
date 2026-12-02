@@ -8,7 +8,18 @@ import {
   trainReferenceDance,
 } from './originman-motion.mjs';
 /** Add read-only experience composition while preserving the installed upstream MCP. */
-import { readFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { isDeepStrictEqual } from 'node:util';
@@ -133,7 +144,9 @@ function sameOriginDanceVideoUrl(baseUrl, candidate, runId) {
   try {
     const base = new URL(baseUrl);
     const video = new URL(candidate, base.href.replace(/\/+$/, '') + '/');
-    const expectedSuffix = `/api/v1/duck/runs/${encodeURIComponent(runId)}/dance-video`;
+    const expectedPath =
+      base.pathname.replace(/\/+$/, '') +
+      `/api/v1/duck/runs/${encodeURIComponent(runId)}/dance-video`;
     if (
       !['http:', 'https:'].includes(video.protocol) ||
       video.origin !== base.origin ||
@@ -141,7 +154,35 @@ function sameOriginDanceVideoUrl(baseUrl, candidate, runId) {
       video.password ||
       video.search ||
       video.hash ||
-      !video.pathname.endsWith(expectedSuffix)
+      video.pathname !== expectedPath
+    )
+      return null;
+    return video;
+  } catch {
+    return null;
+  }
+}
+
+function sameOriginSignedDanceVideoUrl(baseUrl, candidate, runId) {
+  if (typeof candidate !== 'string' || candidate.length > 2048) return null;
+  try {
+    const base = new URL(baseUrl);
+    const video = new URL(candidate, base.href.replace(/\/+$/, '') + '/');
+    const expectedPath =
+      base.pathname.replace(/\/+$/, '') +
+      `/api/v1/duck/runs/${encodeURIComponent(runId)}/dance-video`;
+    const keys = [...video.searchParams.keys()];
+    const token = video.searchParams.get('token') ?? '';
+    if (
+      !['http:', 'https:'].includes(video.protocol) ||
+      video.origin !== base.origin ||
+      video.username ||
+      video.password ||
+      video.hash ||
+      video.pathname !== expectedPath ||
+      keys.length !== 1 ||
+      keys[0] !== 'token' ||
+      !/^[A-Za-z0-9._-]{20,512}$/.test(token)
     )
       return null;
     return video;
@@ -955,10 +996,17 @@ function runLookupFailure(identifier, code, httpStatus) {
 const DANCE_REPLAY_READ_TOOL = {
   name: 'rdk_originman_dance_replay_read',
   description:
-    '只读核对指定 OriginMan 舞蹈或跟跳 Run 及已有回放，接受完整 ID 或至少 8 位前缀。仅在用户明确要看最新舞蹈时才省略 runId。指定 ID 无匹配或有歧义时停止。',
+    '只读核对指定 OriginMan 舞蹈或跟跳 Run 及已有回放，接受完整 ID 或至少 8 位前缀。仅在用户明确要看最新舞蹈时才省略 runId。传 download:true 可将已核验的 dance-replay.mp4 下载到本机临时目录（免浏览器 Cookie）。指定 ID 无匹配或有歧义时停止。',
   inputSchema: {
     type: 'object',
-    properties: { runId: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$' } },
+    properties: {
+      runId: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$' },
+      download: {
+        type: 'boolean',
+        description:
+          '可选。设为 true 时将已核验的 dance-replay.mp4 下载到本机临时目录并返回本地路径（Windows/macOS 通用，免浏览器 Cookie）。',
+      },
+    },
     additionalProperties: false,
   },
   annotations: { readOnlyHint: true, destructiveHint: false },
@@ -1420,7 +1468,11 @@ export function withDancePreview(payload, audience) {
   const runId = run?.id ?? run?.runId ?? payload?.runId;
   const evidence = simulationReplayEvidence(run);
   const video = evidence?.video;
-  const { danceVideo: _unverifiedDanceVideo, ...otherLinks } = payload?.links ?? {};
+  const {
+    danceVideo: _unverifiedDanceVideo,
+    danceVideoSigned: _unverifiedDanceVideoSigned,
+    ...otherLinks
+  } = payload?.links ?? {};
   const withoutUnverifiedDanceVideo = payload?.links
     ? { ...payload, links: otherLinks }
     : { ...payload };
@@ -1440,9 +1492,15 @@ export function withDancePreview(payload, audience) {
   const candidate = payload.links?.danceVideo ?? run.links?.danceVideo ?? video.url;
   const verifiedUrl = sameOriginDanceVideoUrl(audience, candidate, runId);
   if (!verifiedUrl) return withoutUnverifiedDanceVideo;
+  const signedCandidate = payload.links?.danceVideoSigned ?? run.links?.danceVideoSigned;
+  const verifiedSignedUrl = sameOriginSignedDanceVideoUrl(audience, signedCandidate, runId);
   return {
     ...withoutUnverifiedDanceVideo,
-    links: { ...otherLinks, danceVideo: verifiedUrl.href },
+    links: {
+      ...otherLinks,
+      danceVideo: verifiedUrl.href,
+      ...(verifiedSignedUrl ? { danceVideoSigned: verifiedSignedUrl.href } : {}),
+    },
     replayKind: 'simulation',
   };
 }
@@ -1542,6 +1600,106 @@ export function experienceProxy(
   const referenceDancePlans = new Map();
   const enabledToolsets = resolveToolsets(env);
   const baseUrl = authentication?.audience ?? env.RDK_SIM2REAL_MCP_BASE_URL;
+  const REFERENCE_PLAN_TTL_MS = 24 * 60 * 60 * 1000;
+  const REFERENCE_PLAN_MAX_BYTES = 128 * 1024;
+  const referencePlanDir =
+    typeof contextDirectory === 'string' && contextDirectory.trim()
+      ? path.join(contextDirectory, 'reference-plans')
+      : null;
+  const ensurePrivatePlanPath = (target, isDir = false) => {
+    const stat = lstatSync(target);
+    if (
+      stat.isSymbolicLink() ||
+      !(isDir ? stat.isDirectory() : stat.isFile()) ||
+      (process.platform !== 'win32' &&
+        (stat.mode & 0o077 || (process.getuid && stat.uid !== process.getuid())))
+    )
+      throw Error('参考配方缓存路径不安全。');
+    if (!isDir && stat.size > REFERENCE_PLAN_MAX_BYTES) throw Error('参考配方缓存超出大小限制。');
+  };
+  const referencePlanFile = (contextId) => {
+    if (!referencePlanDir || typeof contextId !== 'string' || !contextId) return null;
+    const stem = createHash('sha256')
+      .update(JSON.stringify([baseUrl ?? '', contextId]))
+      .digest('hex');
+    return path.join(referencePlanDir, `${stem}.plan.json`);
+  };
+  const persistReferenceDancePlan = (contextId, plan) => {
+    referenceDancePlans.set(contextId, plan);
+    if (referenceDancePlans.size > 32)
+      referenceDancePlans.delete(referenceDancePlans.keys().next().value);
+    const file = referencePlanFile(contextId);
+    if (!file) return;
+    try {
+      mkdirSync(referencePlanDir, { recursive: true, mode: 0o700 });
+      ensurePrivatePlanPath(referencePlanDir, true);
+      const body = JSON.stringify({
+        version: 1,
+        savedAt: Date.now(),
+        audience: baseUrl ?? '',
+        plan,
+      });
+      if (Buffer.byteLength(body, 'utf8') > REFERENCE_PLAN_MAX_BYTES) return;
+      const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
+      try {
+        writeFileSync(temp, body, { flag: 'wx', mode: 0o600, encoding: 'utf8' });
+        try {
+          renameSync(temp, file);
+        } catch (err) {
+          if (process.platform === 'win32' && ['EPERM', 'EEXIST', 'EACCES'].includes(err?.code)) {
+            rmSync(file, { force: true });
+            renameSync(temp, file);
+          } else {
+            throw err;
+          }
+        }
+      } finally {
+        rmSync(temp, { force: true });
+      }
+    } catch {
+      // In-memory plan remains authoritative if disk persistence is unavailable.
+    }
+  };
+  const readReferenceDancePlan = (contextId) => {
+    if (typeof contextId !== 'string' || !contextId) return undefined;
+    const inMemory = referenceDancePlans.get(contextId);
+    if (inMemory) return inMemory;
+    const file = referencePlanFile(contextId);
+    if (!file || !existsSync(file)) return undefined;
+    try {
+      ensurePrivatePlanPath(file, false);
+      const parsed = JSON.parse(readFileSync(file, 'utf8'));
+      if (
+        parsed?.version !== 1 ||
+        parsed.audience !== (baseUrl ?? '') ||
+        !Number.isFinite(parsed.savedAt) ||
+        Date.now() - parsed.savedAt > REFERENCE_PLAN_TTL_MS ||
+        !parsed.plan?.arguments ||
+        parsed.plan.arguments.contextId !== contextId
+      ) {
+        rmSync(file, { force: true });
+        return undefined;
+      }
+      referenceDancePlans.set(contextId, parsed.plan);
+      if (referenceDancePlans.size > 32)
+        referenceDancePlans.delete(referenceDancePlans.keys().next().value);
+      return parsed.plan;
+    } catch {
+      return undefined;
+    }
+  };
+  const clearReferenceDancePlans = () => {
+    referenceDancePlans.clear();
+    if (!referencePlanDir || !existsSync(referencePlanDir)) return;
+    try {
+      ensurePrivatePlanPath(referencePlanDir, true);
+      for (const name of readdirSync(referencePlanDir)) {
+        if (name.endsWith('.plan.json')) rmSync(path.join(referencePlanDir, name), { force: true });
+      }
+    } catch {
+      // Ignore cleanup errors on restricted filesystems.
+    }
+  };
   const verifiedPreview = async (payload, runId, signal) => {
     const value = withDancePreview(payload, baseUrl);
     if (value.links?.danceVideo || !upstream.verifyLegacyDanceVideo) return value;
@@ -1697,12 +1855,18 @@ export function experienceProxy(
       const preview = await verifiedPreview({ ...status, run }, runId, signal);
       const danceVideo = preview.links?.danceVideo;
       if (!danceVideo) return summary;
+      const danceVideoSigned = preview.links?.danceVideoSigned;
       const playback = new URL(runVisualizationLink(baseUrl, runId, danceVideo, run.taskId));
       playback.hash = 'replay-heading';
       return {
         ...summary,
         replayKind: 'simulation',
-        links: { ...summary.links, danceVideo, replay: playback.href },
+        links: {
+          ...summary.links,
+          danceVideo,
+          ...(danceVideoSigned ? { danceVideoSigned } : {}),
+          replay: playback.href,
+        },
         studentReply: `暂无通用遥测帧。[打开本轮仿真回放](${playback.href})`,
       };
     } catch {
@@ -1712,25 +1876,33 @@ export function experienceProxy(
   };
   const readDanceReplay = async (args, signal) => {
     if (
-      Object.keys(args).some((key) => key !== 'runId') ||
+      Object.keys(args).some((key) => key !== 'runId' && key !== 'download') ||
       (args.runId !== undefined &&
-        (typeof args.runId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(args.runId)))
+        (typeof args.runId !== 'string' ||
+          !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(args.runId))) ||
+      (args.download !== undefined && typeof args.download !== 'boolean')
     )
-      throw Error('请提供有效的原 Run ID，或留空以查询最新舞蹈训练。');
+      throw new PluginRequestError(
+        'ORIGINMAN_REPLAY_INVALID_ARGS',
+        '请提供有效的原 Run ID（可选 download:true 下载到本地），或留空以查询最新舞蹈/跟跳训练。',
+        { httpStatus: 400 },
+      );
 
     let runId = args.runId;
     if (!runId) {
       const candidates = await upstream.readLearningRuns({ danceOnly: true, signal });
       const latest = candidates
         .filter(
-          (run) => run.taskId === 'originman-dance' && Number.isFinite(Date.parse(run.createdAt)),
+          (run) =>
+            ['originman-dance', REFERENCE_TRACKING_TASK].includes(run.taskId) &&
+            Number.isFinite(Date.parse(run.createdAt)),
         )
         .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
       if (!latest)
         return {
           ok: true,
           found: false,
-          studentReply: '当前账号暂无可定位的 OriginMan 舞蹈训练。',
+          studentReply: '当前账号暂无可定位的 OriginMan 舞蹈或跟跳训练。',
         };
       runId = latest.id;
     }
@@ -1741,15 +1913,59 @@ export function experienceProxy(
         httpStatus: 502,
       });
     runId = run.id;
+    const maybeDownloadVideo = async (verifiedResult) => {
+      if (args.download !== true) return null;
+      if (!upstream.downloadDanceVideo) {
+        throw new PluginRequestError(
+          'DANCE_VIDEO_DOWNLOAD_UNAVAILABLE',
+          '当前连接不支持直接下载回放视频，请使用本版完整插件连接。',
+          { httpStatus: 501 },
+        );
+      }
+      const evidence = simulationReplayEvidence(run);
+      const receipt = evidence?.video;
+      const verifiedLink = verifiedResult?.links?.danceVideo;
+      if (
+        !verifiedLink ||
+        run.status !== 'completed' ||
+        run.mock !== false ||
+        !receipt ||
+        receipt.file !== 'dance-replay.mp4' ||
+        !/^[a-f0-9]{64}$/.test(receipt.sha256 || '') ||
+        !/^[a-f0-9]{64}$/.test(receipt.policySha256 || '') ||
+        !/^[a-f0-9]{64}$/.test(receipt.sourceReplaySha256 || '') ||
+        receipt.policySha256 !== run.artifact?.sha256 ||
+        receipt.sourceReplaySha256 !== evidence?.replay?.sha256
+      ) {
+        throw new PluginRequestError(
+          'DANCE_VIDEO_UNVERIFIED',
+          '当前 Run 缺少与原策略和回放摘要一致的仿真回放视频，拒绝下载未校验文件。',
+          { httpStatus: 409 },
+        );
+      }
+      return upstream.downloadDanceVideo(runId, receipt, { signal });
+    };
     if (run.taskId === REFERENCE_TRACKING_TASK) {
       const result = await runResults({ run }, runId, signal);
-      return attachRunVisualization({ ...result, ok: true, found: true }, runId, baseUrl);
+      const downloaded = await maybeDownloadVideo(result);
+      const attached = attachRunVisualization({ ...result, ok: true, found: true }, runId, baseUrl);
+      if (!downloaded) return attached;
+      return {
+        ...attached,
+        localVideoPath: downloaded.videoPath,
+        videoDownload: downloaded,
+        studentReply:
+          (attached.studentReply ? attached.studentReply + '\n' : '') +
+          `已校验并下载回放视频到本机：\`${downloaded.videoPath}\`（${downloaded.sizeBytes} 字节）。`,
+      };
     }
     if (run.taskId !== 'originman-dance')
       throw Error('平台未确认这是一条当前账号可见的 OriginMan 舞蹈 Run。');
 
     const preview = await verifiedPreview({ run }, runId, signal);
+    const downloaded = await maybeDownloadVideo(preview);
     const videoUrl = preview.links?.danceVideo ?? null;
+    const videoSignedUrl = preview.links?.danceVideoSigned ?? null;
     const replay = run.metrics?.originmanDance?.replay;
     const trajectorySha256 = /^[a-f0-9]{64}$/.test(replay?.sha256 ?? '') ? replay.sha256 : null;
     let trajectoryVerification = null;
@@ -1778,12 +1994,15 @@ export function experienceProxy(
       },
       replay: {
         videoUrl,
+        ...(videoSignedUrl ? { videoSignedUrl } : {}),
+        ...(downloaded ? { localVideoPath: downloaded.videoPath, videoDownload: downloaded } : {}),
         trajectorySha256,
         frameContinuity: trajectoryVerification ? 'verified' : 'unverified',
         ...(trajectoryVerification ? { trajectoryVerification } : {}),
       },
+      ...(downloaded ? { localVideoPath: downloaded.videoPath, videoDownload: downloaded } : {}),
       ...(url && {
-        links: { runDetail: url },
+        links: { runDetail: url, ...(videoSignedUrl ? { danceVideoSigned: videoSignedUrl } : {}) },
         studioNavigation: { tool: 'studio_open_url', arguments: { url } },
       }),
     };
@@ -1860,7 +2079,7 @@ export function experienceProxy(
     const task = value.run?.taskId ?? value.taskId;
     if (task && !['originman-dance', REFERENCE_TRACKING_TASK].includes(task))
       throw Error('请选择一条 OriginMan 舞蹈 Run。');
-    const detail = runVisualizationLink(baseUrl, args.runId, task);
+    const detail = runVisualizationLink(baseUrl, args.runId, undefined, task);
     const status = value.run?.status ?? value.status;
     if (status !== 'completed') {
       const result = attachRunVisualization(value, args.runId, baseUrl);
@@ -2361,10 +2580,27 @@ export function experienceProxy(
         params.name === 'rdk_originman_dance_train' ||
         (params.name === 'rdk_training_submit' && (danceRoute || danceFlow)) ||
         (danceFlow && ['rdk_originman_train', 'rdk_originman_short_train'].includes(params.name));
+      if (
+        params.name === 'rdk_originman_dance_train' &&
+        !input.dance &&
+        (Object.hasOwn(input, 'presetId') ||
+          Object.hasOwn(input, 'blocks') ||
+          Object.hasOwn(input, 'transitionSeconds'))
+      ) {
+        return danceRouteFeedback(
+          'ORIGINMAN_MOTION_INVALID',
+          '参数层级不正确：请将 presetId / blocks / bpm / transitionSeconds 放进 dance 对象内（即 { contextId, computeResourceId, dance: { ... } }），或先调用 rdk_originman_motion_preview 后原样传入 nextArguments。',
+          {
+            nextTool: 'rdk_originman_motion_preview',
+            nextAction:
+              '先调用 rdk_originman_motion_preview 预览，再将返回的 nextArguments（含 dance 对象）补齐 computeResourceId 后传给 rdk_originman_dance_train。',
+          },
+        );
+      }
       const referenceTrain =
         params.name === 'rdk_originman_dance_train' && isReferenceDance(input.dance);
       const hasPlan = referenceTrain
-        ? referenceDancePlans.has(input.contextId)
+        ? Boolean(readReferenceDancePlan(input.contextId))
         : confirmedDancePlans.has(input.contextId);
       if (
         (params.name === 'rdk_training_prepare' && danceRoute) ||
@@ -2609,9 +2845,7 @@ export function experienceProxy(
               ? upstream.readOnlineComputeSummary({ signal }).catch(() => null)
               : null,
           ]);
-          referenceDancePlans.set(operationId, prepared.plan);
-          if (referenceDancePlans.size > 32)
-            referenceDancePlans.delete(referenceDancePlans.keys().next().value);
+          persistReferenceDancePlan(operationId, prepared.plan);
           const responseWithCompute = onlineComputeSummary
             ? { ...prepared.response, onlineComputeSummary }
             : prepared.response;
@@ -2739,6 +2973,7 @@ export function experienceProxy(
               })
               .join('\n');
             payload = {
+              ok: payload.ok ?? true,
               ...payload,
               ...nav,
               links: { ...payload.links, ...nav.links },
@@ -2749,8 +2984,12 @@ export function experienceProxy(
                 '候选清单已由平台完成契约与 ONNX 核验，包含完整 Run ID、帧数、训练配置与 policy.onnx 摘要。请直接向用户展示 studentReply（Studio 可按 studioNavigation 打开运行记录页）并立即结束本轮，等待用户确认具体 Run ID；禁止继续调用 rdk_runs_list、rdk_artifacts_list、rdk_lineage_get 或其他查询工具，也不要自动猜测或上传。',
             };
           } else if (payload.status === 'blocked') {
-            payload.studentReply = payload.nextAction;
-            payload.instructions = '直接把 studentReply 告知用户并结束本轮。';
+            payload = {
+              ok: payload.ok ?? false,
+              ...payload,
+              studentReply: payload.nextAction,
+              instructions: '直接把 studentReply 告知用户并结束本轮。',
+            };
           } else {
             const nav = payload.runId
               ? workbenchViewNavigation(
@@ -2759,11 +2998,17 @@ export function experienceProxy(
                   'runDetail',
                 )
               : {};
+            const warningBlock =
+              Array.isArray(payload.warnings) && payload.warnings.length
+                ? `⚠ 注意：${payload.warnings.join('；')}\n`
+                : '';
             payload = {
+              ok: payload.ok ?? true,
               ...payload,
               ...nav,
               ...(nav.links ? { links: { ...payload.links, ...nav.links } } : {}),
               studentReply:
+                warningBlock +
                 `已拉取并逐文件核验 Run \`${payload.runId}\` 的 RDK X5 CPU 部署包（50 Hz CPUExecutionProvider，免 BPU 量化，共 ${payload.frames ?? '—'} 帧；尚未上电运行，需要你确认扶稳后再启动）。\n` +
                 (payload.zipPath ? `单文件压缩包：\`${payload.zipPath}\`\n` : '') +
                 `本机解压目录：\`${payload.bundleDir}\`\n` +
@@ -2913,9 +3158,9 @@ export function experienceProxy(
             const hashByScope = {
               compute: '#resources',
               training: '#records',
-              devices: '#devices',
-              deployments: '#deployments',
-              datasets: '#datasets',
+              devices: '#station/devices',
+              deployments: '#deploy',
+              datasets: '#records',
               all: '#overview',
             };
             const nav = workbenchViewNavigation(
@@ -3143,7 +3388,7 @@ export function experienceProxy(
             const run = value.run ?? value;
             if ((run.id ?? run.runId ?? value.runId) !== runId)
               throw Error('平台未确认这条 Run。请重新打开原运行链接确认账号与记录。');
-            const previousLink = runVisualizationLink(baseUrl, runId);
+            const previousLink = runVisualizationLink(baseUrl, runId, undefined, run.taskId);
             if (args.intent === 'results') {
               payload = attachRunVisualization(
                 await runResults(observe(value, runId), runId, signal),
@@ -3239,7 +3484,7 @@ export function experienceProxy(
           payload = originmanDanceDraft(params.arguments ?? {});
         else if (DANCE_TRAINING_TOOLS.some((tool) => tool.name === params.name)) {
           if (isReferenceDance(input.dance)) {
-            const plan = referenceDancePlans.get(input.contextId);
+            const plan = readReferenceDancePlan(input.contextId);
             const normalizedInputWorker =
               typeof input.computeResourceId === 'string' ? input.computeResourceId.trim() : '';
             const explicitWorkerKey = Object.hasOwn(input, 'computeResourceId');
@@ -3319,7 +3564,7 @@ export function experienceProxy(
             workflow = null;
             danceFlow = null;
             confirmedDancePlans.clear();
-            referenceDancePlans.clear();
+            clearReferenceDancePlans();
           }
           if (
             ['rdk_auth_login', 'rdk_auth_switch_account', 'rdk_auth_status'].includes(
@@ -3966,14 +4211,37 @@ export function experienceProxy(
       'https://rdkstudio.d-robotics.cc/ducklab-mcp/plugins/rdk-robot-learning-platform-studio-universal-latest.zip';
     function compareSemver(left, right) {
       const parse = (value) => {
-        const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(value ?? '').trim());
-        return match ? match.slice(1).map(Number) : null;
+        const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(
+          String(value ?? '').trim(),
+        );
+        if (!match) return null;
+        return {
+          core: [Number(match[1]), Number(match[2]), Number(match[3])],
+          pre: match[4] ? match[4].split('.') : null,
+        };
       };
       const a = parse(left);
       const b = parse(right);
       if (!a || !b) return null;
       for (let i = 0; i < 3; i++) {
-        if (a[i] !== b[i]) return a[i] - b[i];
+        if (a.core[i] !== b.core[i]) return a.core[i] - b.core[i];
+      }
+      if (!a.pre && !b.pre) return 0;
+      if (!a.pre) return 1;
+      if (!b.pre) return -1;
+      const len = Math.max(a.pre.length, b.pre.length);
+      for (let i = 0; i < len; i++) {
+        if (i >= a.pre.length) return -1;
+        if (i >= b.pre.length) return 1;
+        const ai = a.pre[i];
+        const bi = b.pre[i];
+        if (ai === bi) continue;
+        const an = /^\d+$/.test(ai);
+        const bn = /^\d+$/.test(bi);
+        if (an && bn) return Number(ai) - Number(bi);
+        if (an) return -1;
+        if (bn) return 1;
+        return ai < bi ? -1 : 1;
       }
       return 0;
     }
@@ -4051,7 +4319,12 @@ export function experienceProxy(
                 .map((wf) => ({
                   ...wf,
                   tools: Array.isArray(wf.tools)
-                    ? wf.tools.filter((tool) => isToolExposed(tool?.name, enabledToolsets))
+                    ? wf.tools.filter((tool) =>
+                        isToolExposed(tool?.name, enabledToolsets, {
+                          hostFamily: host.family,
+                          env,
+                        }),
+                      )
                     : [],
                 }))
                 .filter((wf) => wf.tools.length > 0),
@@ -4433,7 +4706,10 @@ export function experienceProxy(
               const timeTag = r.createdAtLocal ?? '';
               const viaTag = RUN_REQUESTED_VIA_LABEL[r.requestedVia] ?? '';
               const deployTag =
-                r.taskId === REFERENCE_TRACKING_TASK && r.status === 'completed'
+                r.taskId === REFERENCE_TRACKING_TASK &&
+                r.status === 'completed' &&
+                r.qualityGatePassed !== false &&
+                (!r.contractId || r.contractId === 'custom-policy-originman-reference-v2')
                   ? ' · 可导出 X5 部署包'
                   : '';
               const meta = [shortId ? `\`${shortId}\`` : '', timeTag, viaTag]
@@ -4640,8 +4916,12 @@ export async function main() {
   assertSupportedNode();
   const { connectAuthenticatedCore } = await import('./authenticated-core.mjs');
   const upstream = await connectAuthenticatedCore();
+  const defaultContextDirectory =
+    process.env.RDK_EXPERIENCE_CONTEXT_DIR?.trim() ||
+    path.join(os.homedir(), '.config', 'rdk-robot-learning-platform', 'experiments');
   const dispatch = experienceProxy(upstream, {
     authentication: upstream.authentication,
+    contextDirectory: defaultContextDirectory,
   });
   const lines = createInterface({ input: process.stdin });
   const active = new Set();

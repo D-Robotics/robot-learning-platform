@@ -13,7 +13,7 @@ npm run export:studio-plugin -- --output dist/studio-plugin/rdk-robot-learning-p
 
 输出目录必须不存在。可用 `--platform-url` 指定已运行的服务；地址不得含凭据或查询参数。导出包引用稳定平台安装目录中的绝对 launcher，搬到其他机器后重新导出，不能引用即将删除的临时工作树。
 
-在 Studio 插件中心从目录导入并启用。包内包含 MCP 声明、10 个技能及参考资料。技能名称带 `rdk-platform-` 前缀，例如 `rdk-platform-setup`、`rdk-platform-training-runs`；已有 `rdk-platform-docs` 保持原名。使用精确名称，避免通用 `setup` 命中其他插件。
+在 Studio 插件中心从目录导入并启用。包内包含 MCP 声明、13 个技能及参考资料。技能名称带 `rdk-platform-` 前缀，例如 `rdk-platform-setup`、`rdk-platform-training-runs`；已有 `rdk-platform-docs` 保持原名。使用精确名称，避免通用 `setup` 命中其他插件。
 
 宿主需要同时完成两处接线：Agent MCP loader 消费启用插件的声明；默认技能注册表发现启用插件的技能目录。目录导入成功、插件中心显示能力或独立 `tools/list` 成功均不能代替这两项。平台仓库的以下门禁通过真实 importer、默认 Agent loader 和认证 Tool 调用验证接入：
 

@@ -5,30 +5,46 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>登录 · RDK Robot Learning Platform</title>
-<link rel="stylesheet" href="./tokens.css?v=2">
+<script src="./theme-boot.js?v=2"></script>
+<link rel="stylesheet" href="./tokens.css?v=4">
 <style>
   /* 视觉范式对齐 RDK Studio 的 SsoLoginScreen：居中大卡、左右分栏
-     （左品牌引导 + 右表单）、平台橙、完整状态态。独立页不在工作台
-     棘轮扫描范围，但颜色一律引用 tokens.css 变量并保留同值 fallback。 */
-  :root { color-scheme: light dark; }
+     （左品牌引导 + 右表单）、平台橙、完整状态态。借助 theme-boot.js + tokens.css
+     实现与工作台一致的明暗主题同步与手动切换。 */
   * { box-sizing: border-box; }
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+  }
   body {
     margin: 0; min-height: 100vh; display: grid; place-items: center;
     font-family: -apple-system, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
     background:
-      radial-gradient(1100px 560px at 18% -12%, color-mix(in srgb, var(--accent, #f97316) 14%, transparent), transparent),
-      radial-gradient(900px 480px at 96% 108%, color-mix(in srgb, var(--accent-strong, #ea580c) 10%, transparent), transparent),
-      var(--bg, #fbfbf9);
-    color: var(--text, #1b1b18);
+      radial-gradient(1100px 560px at 18% -12%, color-mix(in srgb, var(--accent, #ea580c) 14%, transparent), transparent),
+      radial-gradient(900px 480px at 96% 108%, color-mix(in srgb, var(--accent-strong, #c2410c) 10%, transparent), transparent),
+      var(--bg, #f8fafc);
+    color: var(--text, #0f172a);
     padding: 32px 0;
   }
+  .login-theme-toggle {
+    position: fixed; top: 16px; right: 16px; z-index: 20;
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 38px; height: 38px; border-radius: 10px;
+    border: 1px solid var(--line-strong, rgba(15, 23, 42, 0.15));
+    background: var(--panel, #ffffff); color: var(--text, #0f172a);
+    font: inherit; font-size: 16px; cursor: pointer;
+    box-shadow: var(--shadow, 0 1px 3px rgba(15, 23, 42, 0.05));
+    transition: border-color .15s ease, background .15s ease;
+  }
+  .login-theme-toggle:hover { border-color: var(--accent, #ea580c); color: var(--accent-text, #c2410c); }
+  .login-theme-toggle:focus-visible { outline: 2px solid var(--accent, #ea580c); outline-offset: 2px; }
   .backdrop-card {
     width: min(760px, calc(100vw - 48px));
     display: grid; grid-template-columns: minmax(220px, 0.92fr) minmax(320px, 1.08fr);
-    border: 1px solid var(--line, rgba(27, 27, 24, 0.11));
+    border: 1px solid var(--line, rgba(15, 23, 42, 0.08));
     border-radius: 22px;
     background: var(--panel, #ffffff);
-    box-shadow: 0 24px 64px rgba(27, 27, 24, 0.14);
+    box-shadow: var(--shadow-strong, 0 24px 64px rgba(15, 23, 42, 0.14));
     overflow: hidden;
     animation: card-in .28s ease-out;
   }
@@ -40,84 +56,87 @@
     position: relative; display: flex; flex-direction: column; justify-content: center; gap: 18px;
     padding: 36px 30px;
     background:
-      radial-gradient(360px 240px at 24% 12%, color-mix(in srgb, var(--accent, #f97316) 22%, transparent), transparent),
-      var(--accent-soft, #fff7ed);
-    border-right: 1px solid var(--line, rgba(27, 27, 24, 0.11));
+      radial-gradient(360px 240px at 24% 12%, color-mix(in srgb, var(--accent, #ea580c) 22%, transparent), transparent),
+      var(--orange-50, #fff7ed);
+    border-right: 1px solid var(--line, rgba(15, 23, 42, 0.08));
   }
   .intro-logo {
     width: 72px; height: 72px; border-radius: 20px; display: grid; place-items: center;
-    background: var(--accent, #f97316); color: #fff; font-size: 30px; font-weight: 800;
-    box-shadow: 0 10px 24px color-mix(in srgb, var(--accent, #f97316) 30%, transparent);
+    background: var(--accent, #ea580c); color: var(--white, #fff); font-size: 30px; font-weight: 800;
+    box-shadow: 0 10px 24px color-mix(in srgb, var(--accent, #ea580c) 30%, transparent);
   }
-  .intro-brand { font-size: 15px; font-weight: 700; letter-spacing: .08em; color: var(--accent-text, #9a3412); }
-  .intro-title { margin: 0; font-size: 21px; line-height: 1.35; color: var(--text, #1b1b18); }
-  .intro-copy { margin: 0; font-size: 13px; line-height: 1.8; color: var(--muted-strong, #55514a); }
+  .intro-brand { font-size: 15px; font-weight: 700; letter-spacing: .08em; color: var(--accent-text, #c2410c); }
+  .intro-title { margin: 0; font-size: 21px; line-height: 1.35; color: var(--text, #0f172a); }
+  .intro-copy { margin: 0; font-size: 13px; line-height: 1.8; color: var(--muted-strong, #334155); }
   .intro-points { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
   .intro-points li {
-    font-size: 13px; color: var(--muted-strong, #55514a); line-height: 1.6;
+    font-size: 13px; color: var(--muted-strong, #334155); line-height: 1.6;
     padding-left: 18px; position: relative;
   }
   .intro-points li::before {
     content: ""; position: absolute; left: 0; top: 8px; width: 8px; height: 8px;
-    border-radius: 999px; background: var(--accent, #f97316);
+    border-radius: 999px; background: var(--accent, #ea580c);
   }
   .panel { padding: 40px 34px 30px; display: flex; flex-direction: column; }
-  h1 { font-size: 20px; margin: 0 0 6px; }
-  .sub { margin: 0 0 20px; color: var(--muted, #6f6a5f); font-size: 13px; }
-  label { display: block; font-size: 12px; color: var(--muted-strong, #55514a); margin: 14px 0 6px; }
+  h1 { font-size: 20px; margin: 0 0 6px; color: var(--text, #0f172a); }
+  .sub { margin: 0 0 20px; color: var(--muted, #64748b); font-size: 13px; }
+  label { display: block; font-size: 12px; color: var(--muted-strong, #334155); margin: 14px 0 6px; }
   input {
     width: 100%; height: 46px; padding: 0 14px; font: inherit; border-radius: 12px;
-    border: 1px solid var(--line-strong, rgba(27, 27, 24, 0.22));
-    background: var(--panel, #fff); color: inherit;
+    border: 1px solid var(--line-strong, rgba(15, 23, 42, 0.15));
+    background: var(--panel-soft, #f8fafc); color: var(--text, #0f172a);
     transition: box-shadow .15s ease, border-color .15s ease;
   }
   input:focus {
-    outline: none; border-color: var(--accent, #f97316);
-    box-shadow: 0 0 0 3px var(--accent-ring, #fed7aa);
+    outline: none; border-color: var(--accent, #ea580c);
+    box-shadow: 0 0 0 3px var(--accent-ring, rgba(234, 88, 12, 0.28));
   }
   button.submit {
     width: 100%; height: 50px; margin-top: 22px; font: inherit; font-size: 16px; font-weight: 600;
-    border: 0; border-radius: 12px; background: var(--accent, #f97316); color: #fff; cursor: pointer;
-    box-shadow: 0 10px 24px color-mix(in srgb, var(--accent, #f97316) 24%, transparent);
+    border: 0; border-radius: 12px; background: var(--accent-strong, #c2410c); color: var(--white, #fff); cursor: pointer;
+    box-shadow: 0 10px 24px color-mix(in srgb, var(--accent, #ea580c) 24%, transparent);
     transition: background .15s ease, transform .15s ease;
     display: grid; place-items: center;
   }
   button.submit:hover:not(:disabled) {
-    background: var(--accent-hover, #ea8a3a); transform: translateY(-1px);
+    background: var(--accent, #ea580c); transform: translateY(-1px);
   }
   button.submit:disabled { opacity: .66; cursor: progress; }
   .spinner {
     width: 18px; height: 18px; border-radius: 999px;
-    border: 2px solid color-mix(in srgb, #fff 45%, transparent); border-top-color: #fff;
+    border: 2px solid color-mix(in srgb, var(--white, #fff) 45%, transparent); border-top-color: var(--white, #fff);
     animation: spin .7s linear infinite;
   }
   @keyframes spin { to { transform: rotate(360deg); } }
   .error {
     display: none; margin: 14px 0 0; padding: 10px 12px; border-radius: 10px; font-size: 13px;
     border: 1px solid var(--red-border, #fecaca);
-    background: var(--red-soft, #fef2f2); color: var(--red, #dc2626);
+    background: var(--red-soft, #fef2f2); color: var(--red-text, #b91c1c);
   }
-  .sso { margin-top: 18px; padding-top: 16px; border-top: 1px dashed var(--line, rgba(27, 27, 24, 0.11)); text-align: center; }
-  .sso a { color: var(--accent-strong, #ea580c); font-size: 13px; text-decoration: none; font-weight: 600; }
+  .sso { margin-top: 18px; padding-top: 16px; border-top: 1px dashed var(--line, rgba(15, 23, 42, 0.08)); text-align: center; }
+  .sso-secondary { border-top: 0; margin-top: 8px; padding-top: 0; }
+  .sso a { color: var(--accent-text, #c2410c); font-size: 13px; text-decoration: none; font-weight: 600; }
   .sso a:hover { text-decoration: underline; }
-  .foot { margin-top: 20px; text-align: center; font-size: 12px; color: var(--muted, #6f6a5f); }
+  .foot { margin-top: 20px; text-align: center; font-size: 12px; color: var(--muted, #64748b); }
   @media (max-width: 720px) {
+    body { padding: 68px 0 32px; }
     .backdrop-card { grid-template-columns: 1fr; }
-    .intro { border-right: 0; border-bottom: 1px solid var(--line, rgba(27, 27, 24, 0.11)); padding: 28px 26px 22px; gap: 12px; }
+    .intro { border-right: 0; border-bottom: 1px solid var(--line, rgba(15, 23, 42, 0.08)); padding: 28px 26px 22px; gap: 12px; }
     .intro-logo { width: 56px; height: 56px; border-radius: 16px; font-size: 24px; }
     .panel { padding: 28px 26px 24px; }
   }
-  @media (prefers-color-scheme: dark) {
-    body {
-      background:
-        radial-gradient(1100px 560px at 18% -12%, color-mix(in srgb, var(--accent, #f97316) 12%, transparent), transparent),
-        #14130f;
-    }
-    .intro { background: radial-gradient(360px 240px at 24% 12%, color-mix(in srgb, var(--accent, #f97316) 16%, transparent), transparent), color-mix(in srgb, var(--accent, #f97316) 7%, var(--panel, #1c1a15)); }
+  html.theme-dark .intro {
+    background:
+      radial-gradient(360px 240px at 24% 12%, color-mix(in srgb, var(--accent) 18%, transparent), transparent),
+      color-mix(in srgb, var(--accent) 6%, var(--panel));
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .backdrop-card, .spinner { animation: none; }
   }
 </style>
 </head>
 <body>
+<button class="login-theme-toggle" type="button" data-theme-toggle aria-label="切换明暗主题" title="切换明暗主题">◐</button>
 <main class="backdrop-card" aria-labelledby="login-title">
   <section class="intro" aria-label="平台介绍">
     <div class="intro-logo" aria-hidden="true">D</div>
@@ -143,52 +162,10 @@
       <button type="submit" id="submit" class="submit">登 录</button>
     </form>
     <p class="sso"><a id="sso-link" href="./api/sim2real/auth/uc/login">使用企业 SSO 授权登录 →</a></p>
-    <p class="sso" style="border-top:0;margin-top:8px;padding-top:0;"><a href="./">← 返回工作台（继续游客试玩）</a></p>
+    <p class="sso sso-secondary"><a href="./">← 返回工作台（继续游客试玩）</a></p>
     <p class="foot">登录视为您已同意平台的使用条款与隐私政策<br>RDK Robot Learning Platform · Robot Learning Workbench</p>
   </section>
 </main>
-<script>
-(function () {
-  var params = new URLSearchParams(window.location.search);
-  var returnTo = params.get('returnTo') || '/';
-  if (!returnTo.startsWith('/') || returnTo.startsWith('//')) returnTo = '/';
-  var form = document.getElementById('form');
-  var error = document.getElementById('error');
-  var button = document.getElementById('submit');
-  function showError(message) {
-    error.textContent = message;
-    error.style.display = 'block';
-    button.disabled = false;
-    button.textContent = '登 录';
-  }
-  form.addEventListener('submit', function (event) {
-    event.preventDefault();
-    error.style.display = 'none';
-    button.disabled = true;
-    button.innerHTML = '<span class="spinner" aria-hidden="true"></span>';
-    fetch('/api/sim2real/auth/uc/session', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        userName: document.getElementById('userName').value.trim(),
-        password: document.getElementById('password').value,
-      }),
-    }).then(function (response) {
-      return response.json().catch(function () { return {}; }).then(function (body) {
-        return { ok: response.ok, body: body };
-      });
-    }).then(function (result) {
-      if (result.ok && result.body && result.body.ok !== false) {
-        window.location.assign(returnTo);
-        return;
-      }
-      showError((result.body && result.body.message) || '账号或密码不正确，请检查后重试。');
-    }).catch(function () {
-      showError('登录服务暂时不可用，请稍后重试。');
-    });
-  });
-})();
-</script>
+<script src="./login.js" defer></script>
 </body>
 </html>

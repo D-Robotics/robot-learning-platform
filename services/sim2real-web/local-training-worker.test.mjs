@@ -771,6 +771,26 @@ await writeFile(process.env.RDK_SIM2REAL_RESULT_FILE, JSON.stringify({ artifact:
   );
   assert.equal(recoveredStatus.status, 200);
   assert.equal((await recoveredStatus.json()).status, 'completed');
+
+  // Idempotency lookup recovers archived jobs for the owner and hides them from other accounts.
+  const byIdem = await fetch(
+    `http://127.0.0.1:${recoveredAddress.port}/runs/by-idempotency/${encodeURIComponent('local-history-0')}`,
+    { headers: { 'x-sim2real-account': 'alice', authorization: 'Bearer worker-test-token' } },
+  );
+  assert.equal(byIdem.status, 200);
+  assert.equal((await byIdem.json()).runId, 'local-history-0');
+  const byIdemOtherOwner = await fetch(
+    `http://127.0.0.1:${recoveredAddress.port}/runs/by-idempotency/${encodeURIComponent('local-history-0')}`,
+    { headers: { 'x-sim2real-account': 'bob', authorization: 'Bearer worker-test-token' } },
+  );
+  assert.equal(byIdemOtherOwner.status, 404);
+  assert.equal((await byIdemOtherOwner.json()).error, 'run_not_found');
+  const byIdemMissing = await fetch(
+    `http://127.0.0.1:${recoveredAddress.port}/runs/by-idempotency/${encodeURIComponent('never-submitted-key')}`,
+    { headers: { 'x-sim2real-account': 'alice', authorization: 'Bearer worker-test-token' } },
+  );
+  assert.equal(byIdemMissing.status, 404);
+  assert.equal((await byIdemMissing.json()).error, 'run_not_found');
   // ---- artifact bundle integrity -----------------------------------------
   // A verified bundle is published with `verified: true`; a manifest that
   // disagrees with the files on disk fails the run closed, because publishing it
@@ -895,13 +915,14 @@ await writeFile(process.env.RDK_SIM2REAL_RESULT_FILE, JSON.stringify({ artifact:
   assert.equal(reusedProbe.cached, true);
   assert.equal(reusedProbe.report.checkedAt, liveProbe.report.checkedAt);
   const charlieFirst = await submit('pool-fixture', 'pool-first', 'charlie');
-  const poolStatus = async (id, owner) => {
+  const poolJob = async (id, owner) => {
     const response = await fetch(`${workerBase}/runs/${id}`, {
       headers: { 'x-sim2real-account': owner, authorization: 'Bearer worker-test-token' },
     });
     assert.equal(response.status, 200);
-    return (await response.json()).status;
+    return response.json();
   };
+  const poolStatus = async (id, owner) => (await poolJob(id, owner)).status;
   for (let attempt = 0; attempt < 100; attempt++) {
     if (
       (await poolStatus(aliceFirst, 'alice')) === 'running' &&
@@ -910,7 +931,13 @@ await writeFile(process.env.RDK_SIM2REAL_RESULT_FILE, JSON.stringify({ artifact:
       break;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
-  assert.equal(await poolStatus(aliceFirst, 'alice'), 'running');
+  const runningAlice = await poolJob(aliceFirst, 'alice');
+  assert.equal(runningAlice.status, 'running');
+  assert.match(
+    String(runningAlice.message || ''),
+    /训练进程已启动|训练进行中/,
+    'running worker job should expose live status message instead of staying empty/queued',
+  );
   assert.equal(await poolStatus(bobFirst, 'bob'), 'running');
   assert.equal(await poolStatus(aliceNext, 'alice'), 'queued');
   assert.equal(await poolStatus(charlieFirst, 'charlie'), 'queued');
@@ -978,6 +1005,15 @@ await writeFile(process.env.RDK_SIM2REAL_RESULT_FILE, JSON.stringify({ artifact:
   );
   process.env.RDK_SIM2REAL_MAX_CONCURRENT_JOBS_PER_ACCOUNT = '3';
   assert.equal((await fetch(`${workerBase}/healthz`)).status, 503);
+  for (const suffix of ['live-preview', 'live-preview-scene', 'logs']) {
+    const malformed = await fetch(`${workerBase}/runs/%E0%A4%A/${suffix}`, {
+      headers: {
+        authorization: `Bearer ${process.env.RDK_SIM2REAL_LOCAL_RUNNER_TOKEN}`,
+        'x-sim2real-account': 'alice',
+      },
+    });
+    assert.equal(malformed.status, 400);
+  }
   console.log(
     '[local-training-worker] PASS — two accounts share one worker, extra jobs queue and finish',
   );

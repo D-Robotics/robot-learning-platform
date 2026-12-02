@@ -1,6 +1,138 @@
 import { mountMotionPlayback } from './originman-motion-playback.mjs?v=2';
 
 const FPS = 50;
+const RAD_TO_DEG = 180 / Math.PI;
+const STATIC_SPAN_RAD = 0.01;
+
+const ORIGINMAN_JOINT_GROUPS = [
+  { id: 'head', label: '头部' },
+  { id: 'left-arm', label: '左臂' },
+  { id: 'right-arm', label: '右臂' },
+  { id: 'left-leg', label: '左腿' },
+  { id: 'right-leg', label: '右腿' },
+  { id: 'other', label: '其他关节' },
+];
+
+const ORIGINMAN_JOINT_INFO = {
+  head_pan: { label: '头部左右转', group: 'head' },
+  head_tilt: { label: '头部俯仰', group: 'head' },
+  l_sho_pitch: { label: '左肩前后摆', group: 'left-arm' },
+  l_sho_roll: { label: '左肩侧抬', group: 'left-arm' },
+  l_el: { label: '左肘', group: 'left-arm' },
+  l_hand: { label: '左手', group: 'left-arm' },
+  r_sho_pitch: { label: '右肩前后摆', group: 'right-arm' },
+  r_sho_roll: { label: '右肩侧抬', group: 'right-arm' },
+  r_el: { label: '右肘', group: 'right-arm' },
+  r_hand: { label: '右手', group: 'right-arm' },
+  l_hip_roll: { label: '左髋侧摆', group: 'left-leg' },
+  l_hip_pitch: { label: '左髋前后摆', group: 'left-leg' },
+  l_knee: { label: '左膝', group: 'left-leg' },
+  l_ank_pitch: { label: '左踝俯仰', group: 'left-leg' },
+  l_ank_roll: { label: '左踝侧倾', group: 'left-leg' },
+  r_hip_roll: { label: '右髋侧摆', group: 'right-leg' },
+  r_hip_pitch: { label: '右髋前后摆', group: 'right-leg' },
+  r_knee: { label: '右膝', group: 'right-leg' },
+  r_ank_pitch: { label: '右踝俯仰', group: 'right-leg' },
+  r_ank_roll: { label: '右踝侧倾', group: 'right-leg' },
+};
+
+function formatSignedDegrees(rad) {
+  const deg = Math.round(Number(rad) * RAD_TO_DEG);
+  if (Object.is(deg, -0) || deg === 0) return '0°';
+  return (deg > 0 ? '+' : '') + deg + '°';
+}
+
+export function formatOriginmanAngle(rad) {
+  const value = Number(rad);
+  if (!Number.isFinite(value)) return '—';
+  return formatSignedDegrees(value) + '（' + value.toFixed(3) + ' rad）';
+}
+
+const ORIGINMAN_LINK_LABELS = {
+  body_link: '机身',
+  head_pan_link: '头部',
+  head_tilt_link: '头部',
+  l_sho_pitch_link: '左肩',
+  l_sho_roll_link: '左肩',
+  l_el_link: '左肘',
+  l_hand_link: '左手',
+  r_sho_pitch_link: '右肩',
+  r_sho_roll_link: '右肩',
+  r_el_link: '右肘',
+  r_hand_link: '右手',
+  l_hip_roll_link: '左髋',
+  l_hip_pitch_link: '左髋',
+  l_knee_link: '左膝',
+  l_ank_pitch_link: '左踝',
+  l_ank_roll_link: '左脚',
+  r_hip_roll_link: '右髋',
+  r_hip_pitch_link: '右髋',
+  r_knee_link: '右膝',
+  r_ank_pitch_link: '右踝',
+  r_ank_roll_link: '右脚',
+};
+
+export function describeOriginmanLink(name) {
+  const raw = String(name ?? '').trim();
+  const label = ORIGINMAN_LINK_LABELS[raw];
+  return label ? label + '（' + raw + '）' : raw;
+}
+
+export function describeOriginmanJoint(name) {
+  const raw = String(name ?? '').trim();
+  const mapped = ORIGINMAN_JOINT_INFO[raw];
+  if (mapped) {
+    return {
+      raw,
+      label: mapped.label,
+      display: mapped.label + '（' + raw + '）',
+      group: mapped.group,
+      known: true,
+    };
+  }
+  return {
+    raw,
+    label: raw || '未知关节',
+    display: raw || '未知关节',
+    group: 'other',
+    known: false,
+  };
+}
+
+export function formatJointOptionLabel(track, { isMostActive = false } = {}) {
+  const info = describeOriginmanJoint(track?.name);
+  const min = Number(track?.min);
+  const max = Number(track?.max);
+  if (!Number.isFinite(min) || !Number.isFinite(max)) return info.display;
+  const span = Math.max(0, max - min);
+  if (span < STATIC_SPAN_RAD) {
+    const staticTag = Math.abs(min) < STATIC_SPAN_RAD && Math.abs(max) < STATIC_SPAN_RAD
+      ? '保持站姿'
+      : '固定角度 ' + formatSignedDegrees((min + max) / 2);
+    return info.display + ' · ' + staticTag;
+  }
+  const spanDeg = Math.max(1, Math.round(span * RAD_TO_DEG));
+  return info.display + ' · ' + (isMostActive ? '摆幅最大 ' : '摆幅 ') + spanDeg + '°';
+}
+
+export function formatJointRangeSummary(track) {
+  const info = describeOriginmanJoint(track?.name);
+  const min = Number(track?.min);
+  const max = Number(track?.max);
+  if (!Number.isFinite(min) || !Number.isFinite(max)) return '';
+  const span = Math.max(0, max - min);
+  const radRange = min.toFixed(3) + ' 至 ' + max.toFixed(3) + ' rad';
+  if (span < STATIC_SPAN_RAD) {
+    if (Math.abs(min) < STATIC_SPAN_RAD && Math.abs(max) < STATIC_SPAN_RAD) {
+      return info.label + '在此动作中基本保持站姿（0°，' + radRange + '）。';
+    }
+    const hold = (min + max) / 2;
+    return info.label + '在此动作中基本保持固定角度：' + formatSignedDegrees(hold) +
+      '（' + hold.toFixed(3) + ' rad，相对站姿）。';
+  }
+  return info.label + '角度范围：' + formatSignedDegrees(min) + ' 至 ' + formatSignedDegrees(max) +
+    '（' + radRange + '，相对站姿）。';
+}
 
 const PRESET_TIERS = [
   {
@@ -86,6 +218,8 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
   const status = byId('motion-status');
   const estimate = byId('motion-estimate');
   const result = byId('motion-result');
+  const summaryMeta = byId('motion-summary-meta');
+  const durationLabel = byId('motion-duration');
   const joint = byId('motion-joint');
   const curve = byId('motion-curve');
   const visual = mountMotionPlayback({ document, api, onQuickTrain });
@@ -168,6 +302,9 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
     generation++;
     preview = submission = undefined;
     result.hidden = true;
+    if ('open' in result) result.open = false;
+    if (summaryMeta) summaryMeta.textContent = '';
+    if (durationLabel) durationLabel.textContent = '';
     status.textContent = '';
     const count = blocks.reduce((sum, item) => sum + item.repeats, 0);
     const frames = blocks.reduce((sum, item) => sum + item.motion.frames * item.repeats, 0) +
@@ -349,13 +486,46 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
     }
   }
 
+  function populateJointOptions(joints, mostActive) {
+    const entries = joints.map((track, index) => ({
+      track,
+      index,
+      info: describeOriginmanJoint(track?.name),
+      option: new Option(formatJointOptionLabel(track, { isMostActive: index === mostActive }), index),
+    }));
+    const hasKnownGroup = entries.some(({ info }) => info.known);
+    if (!hasKnownGroup) {
+      joint.replaceChildren(...entries.map(({ option }) => option));
+      return;
+    }
+    const grouped = [];
+    for (const group of ORIGINMAN_JOINT_GROUPS) {
+      const items = entries.filter(({ info }) => info.group === group.id);
+      if (!items.length) continue;
+      const optgroup = document.createElement('optgroup');
+      optgroup.label = group.label;
+      optgroup.append(...items.map(({ option }) => option));
+      grouped.push(optgroup);
+    }
+    joint.replaceChildren(...grouped);
+  }
+
   function plot() {
     const track = preview?.joints[Number(joint.value)];
     if (!track) return;
+    const info = describeOriginmanJoint(track.name);
     const scale = Math.max(Math.abs(track.min), Math.abs(track.max), 0.05);
-    curve.firstElementChild.setAttribute('d', track.values.map((q, index) =>
-      (index ? ' L ' : 'M ') + (5 + 390 * index / (track.values.length - 1)) + ' ' + (55 - 47 * q / scale)).join(''));
-    byId('motion-range').textContent = '范围 ' + track.min.toFixed(3) + ' 至 ' + track.max.toFixed(3) + ' rad';
+    const path = curve.querySelector('[data-curve-line]') ?? curve.querySelector('path') ?? curve.firstElementChild;
+    const values = Array.isArray(track.values) ? track.values : [];
+    const d = values.length > 1
+      ? values.map((q, index) =>
+        (index ? ' L ' : 'M ') + (5 + 390 * index / (values.length - 1)) + ' ' + (55 - 47 * q / scale)).join('')
+      : values.length === 1
+        ? 'M 5 ' + (55 - 47 * values[0] / scale) + ' L 395 ' + (55 - 47 * values[0] / scale)
+        : '';
+    path?.setAttribute('d', d);
+    curve.setAttribute('aria-label', info.label + '目标角度随时间变化曲线');
+    byId('motion-range').textContent = formatJointRangeSummary(track);
   }
 
   mode.addEventListener('change', showMode);
@@ -389,6 +559,9 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
     submission = undefined;
     prepare.disabled = true;
     result.hidden = true;
+    if ('open' in result) result.open = false;
+    if (summaryMeta) summaryMeta.textContent = '';
+    if (durationLabel) durationLabel.textContent = '';
     status.textContent = '正在校验、拼接并预览…';
     changed();
     try {
@@ -400,16 +573,28 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
         expectedTrajectorySha256: preview.trajectorySha256,
         ...(preview.stanceProfile && { expectedStanceProfile: preview.stanceProfile }),
       };
-      joint.replaceChildren(...preview.joints.map(({ name }, index) => new Option(name, index)));
       const mostActive = preview.joints.reduce((best, track, index, tracks) =>
         track.max - track.min > tracks[best].max - tracks[best].min ? index : best, 0);
+      populateJointOptions(preview.joints, mostActive);
       joint.value = String(mostActive);
+      const topTrack = preview.joints[mostActive];
+      const topSpan = topTrack ? Math.max(0, Number(topTrack.max) - Number(topTrack.min)) : 0;
+      if (summaryMeta) {
+        const countTag = '共 ' + preview.joints.length + ' 关节';
+        summaryMeta.textContent = topTrack && topSpan >= STATIC_SPAN_RAD
+          ? ' · ' + countTag + '，摆幅最大：' + describeOriginmanJoint(topTrack.name).label + ' ' +
+            Math.max(1, Math.round(topSpan * RAD_TO_DEG)) + '°'
+          : ' · ' + countTag + '（当前基本保持站姿）';
+      }
+      if (durationLabel && Number.isFinite(Number(preview.seconds))) {
+        durationLabel.textContent = Number(preview.seconds).toFixed(1) + ' 秒';
+      }
       const length = preview.seconds.toFixed(2) + ' 秒 · ' + preview.frames + ' 帧';
-      status.textContent = preview.referenceMode === 'source-exact'
+      status.textContent = '已校验通过 · ' + (preview.referenceMode === 'source-exact'
         ? length + ' · 保留交付轨迹的原始采样和节奏。'
         : preview.referenceMode === 'timing-preserved'
           ? length + ' · 保留交付节奏，动作幅度按仿真场景适配。'
-          : length + ' · 约 ' + preview.beats.toFixed(1) + ' 拍。';
+          : length + ' · 约 ' + preview.beats.toFixed(1) + ' 拍。');
       if (preview.adjustedTransitions?.length) {
         const count = preview.adjustedTransitions.length;
         status.textContent += ' 为满足关节速度上限，已延长 ' + count + ' 处过渡，共增加 ' +

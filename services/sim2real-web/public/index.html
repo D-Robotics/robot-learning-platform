@@ -21,7 +21,7 @@
          for the guards that keep new overrides from re-introducing layering. -->
     <link rel="stylesheet" href="./tokens.css?v=4" />
     <link rel="stylesheet" href="./app.css?v=81" />
-    <link rel="stylesheet" href="./originman-scene.css?v=2" />
+    <link rel="stylesheet" href="./originman-scene.css?v=4" />
   </head>
   <body>
     <a class="skip-link" href="#main-content">跳到主要内容</a>
@@ -760,7 +760,7 @@
                   <p class="small-note">所有方式都在工作台「训练配置」内完成，无需跳转到外部页面。</p>
                   <div class="studio-originman-links">
                     <a class="studio-originman-link" href="./?robot=originman&amp;mode=preset#train/configure" data-studio-reference-mode="preset"><strong>预置舞蹈跟跳</strong><span>从 23 支预置舞蹈快速开始并 3D 预览 →</span></a>
-                    <a class="studio-originman-link" href="./?robot=originman&amp;mode=blocks#train/configure" data-studio-reference-mode="blocks"><strong>动作组自由编排</strong><span>搜索动作库拼接序列并预览关节曲线 →</span></a>
+                    <a class="studio-originman-link" href="./?robot=originman&amp;mode=blocks#train/configure" data-studio-reference-mode="blocks"><strong>动作组自由编排</strong><span>搜索动作库拼接序列，支持仿真预览与曲线抽检 →</span></a>
                     <a class="studio-originman-link" href="./?robot=originman&amp;mode=upload#train/configure" data-studio-reference-mode="upload"><strong>导入参考轨迹</strong><span>上传 50 Hz NPZ / JSON 并做物理筛查 →</span></a>
                   </div>
                 </div>
@@ -773,6 +773,8 @@
                   </div>
                 </div>
               </aside>
+              <section class="originman-sim-studio" id="originman-sim-studio" aria-label="OriginMan 3D 实时仿真操控与录制工作台"></section>
+              <section class="originman-creative-lab" id="originman-creative-lab" aria-label="OriginMan 创意工坊与竞技场"></section>
             </div>
             <div class="module-step-strip" aria-label="仿真工作流">
               <div class="module-step is-current"><span>01</span><div><strong>任务与场景</strong><small>选择动作任务和模型</small></div></div>
@@ -1230,6 +1232,8 @@
                             <label class="originman-ref-inline">倍速 <select><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option></select></label>
                             <button class="button button-ghost button-small" type="button" data-view-angle="35">正侧视角</button>
                             <button class="button button-ghost button-small" type="button" data-view-angle="125">背侧视角</button>
+                            <button class="button button-ghost button-small" type="button" data-playback-xray aria-pressed="false">力学 X 光</button>
+                            <button class="button button-ghost button-small" type="button" data-playback-head aria-pressed="false">头部跟拍</button>
                           </div>
                           <div id="motion-playback-train-bar" class="originman-ref-actions" hidden>
                             <button id="motion-playback-train" class="button button-primary button-small" type="button">用这支训练</button>
@@ -1245,27 +1249,42 @@
                           <div class="originman-ref-row">
                             <label class="originman-ref-field" for="reference-motion-bpm">
                               <span>估算拍数用 BPM</span>
-                              <input id="reference-motion-bpm" type="number" min="80" max="140" value="100" />
+                              <input id="reference-motion-bpm" type="number" min="80" max="140" value="100" aria-describedby="reference-motion-timing-hint" />
                             </label>
                             <label class="originman-ref-field" for="reference-motion-transition">
                               <span>最短过渡秒数</span>
-                              <input id="reference-motion-transition" type="number" min="0" max="2" step="0.02" value="0.4" />
+                              <input id="reference-motion-transition" type="number" min="0" max="2" step="0.02" value="0.4" aria-describedby="reference-motion-timing-hint" />
                             </label>
                           </div>
+                          <p id="reference-motion-timing-hint" class="small-note">BPM 仅用于换算拍数，不会改变动作快慢；最短过渡秒数用于相邻动作之间的平滑衔接，速度超限时会自动拉长。</p>
                         </div>
                         <p id="reference-motion-estimate" class="small-note"></p>
                         <div class="originman-ref-actions">
                           <button id="reference-motion-prepare" class="button button-primary button-small" type="button" disabled>校验编排并准备训练</button>
                         </div>
                         <p id="reference-motion-status" class="small-note" role="status" aria-live="polite"></p>
-                        <div id="reference-motion-result" class="originman-ref-curve-box" hidden>
-                          <label class="originman-ref-field" for="reference-motion-joint">
-                            <span>预览关节</span>
-                            <select id="reference-motion-joint"></select>
-                          </label>
-                          <svg id="reference-motion-curve" viewBox="0 0 400 110" role="img" aria-label="参考关节角随时间变化"><path fill="none" stroke="currentColor" stroke-width="2"></path></svg>
-                          <p id="reference-motion-range" class="small-note"></p>
-                        </div>
+                        <details id="reference-motion-result" class="originman-ref-details originman-ref-curve-box" hidden>
+                          <summary id="reference-motion-result-summary">查看单关节曲线（可选 · 不影响训练）<span id="reference-motion-summary-meta" class="originman-ref-curve-meta"></span></summary>
+                          <div class="originman-ref-curve-body">
+                            <p id="reference-motion-curve-hint" class="small-note">仅用于抽检动作幅度与过渡是否顺滑，切换这里不会改变训练内容（训练会自动学习全部关节）。</p>
+                            <label class="originman-ref-field" for="reference-motion-joint">
+                              <span>抽检关节</span>
+                              <select id="reference-motion-joint" aria-describedby="reference-motion-curve-hint"></select>
+                            </label>
+                            <div class="originman-ref-curve-frame">
+                              <svg id="reference-motion-curve" viewBox="0 0 400 110" preserveAspectRatio="none" role="img" aria-label="所选关节的目标角度随时间变化曲线">
+                                <line class="originman-ref-curve-zero" x1="5" y1="55" x2="395" y2="55" vector-effect="non-scaling-stroke"></line>
+                                <path data-curve-line fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>
+                              </svg>
+                              <div class="originman-ref-curve-axis" aria-hidden="true">
+                                <span>0 秒</span>
+                                <span>虚线为站姿基准（0°）</span>
+                                <span id="reference-motion-duration"></span>
+                              </div>
+                            </div>
+                            <p id="reference-motion-range" class="small-note"></p>
+                          </div>
+                        </details>
                       </div>
                     </div>
                     <section id="reference-import-section" class="originman-ref-card" aria-labelledby="reference-import-heading" hidden>
@@ -1332,7 +1351,7 @@
                             </select>
                           </label>
                         </div>
-                        <p id="reference-budget-hint" class="small-note" role="status" hidden></p>
+                        <p id="reference-budget-hint" class="small-note" role="status">首次体验建议先选「快检」跑通流程，正式出效果再选「标准」或「长训」；并行环境数会随所选算力自动匹配，通常无需改动。</p>
                         <p id="reference-worker-hint" class="small-note" role="status"></p>
                         <p id="reference-compute-link" class="small-note" hidden><a href="./?robot=originman#resources">打开执行资源</a></p>
                         <p id="reference-worker-suggestion-panel" hidden><button id="reference-worker-suggestion" class="button button-ghost button-small" type="button"></button></p>
@@ -1587,7 +1606,6 @@
               </details>
               <details class="panel originbot-compare-panel workspace-inspector" id="originbot-compare-panel">
                 <summary class="panel-heading panel-heading-lean workspace-inspector-summary"><span><small>Inspector</small><h2>真机实时对照</h2></span>
-                  <a class="panel-caption" id="originbot-dashboard-link" href="./originbot-dashboard.html" target="_blank" rel="noreferrer">完整看板 ↗</a>
                   <span class="workspace-inspector-toggle"><span class="inspector-toggle-open">展开</span><span class="inspector-toggle-close">收起</span> <i aria-hidden="true">⌄</i></span>
                 </summary>
                 <div class="originbot-compare-body">
@@ -1599,6 +1617,7 @@
                   </div>
                   <p class="small-note" id="ob-compare-note">
                     上位机页可看实时流；此处为 2 秒轮询快照。bringup 未运行时如实显示「无数据」，不合成。
+                    <a class="panel-caption" id="originbot-dashboard-link" href="./originbot-dashboard.html" target="_blank" rel="noreferrer">完整看板 ↗</a>
                   </p>
                 </div>
               </details>
@@ -1921,7 +1940,7 @@
                   预检读取板端环境并核对制品兼容性。制品下发和设备运行仍须走独立审批。
                 </p>
               </article>
-              <details class="panel deploy-flow-panel workspace-inspector" id="feedback-panel">
+              <details class="panel deploy-flow-panel workspace-inspector" id="feedback-panel" role="tabpanel" aria-labelledby="deploy-tab-feedback">
                 <summary class="panel-heading panel-heading-lean workspace-inspector-summary"><span><small>Inspector</small><h2>上线闸门</h2></span><span class="panel-caption" id="deploy-flow-caption">按证据推进</span><span class="workspace-inspector-toggle"><span class="inspector-toggle-open">展开</span><span class="inspector-toggle-close">收起</span> <i aria-hidden="true">⌄</i></span></summary>
                 <p class="small-note deploy-source-meta" id="deploy-release-identity" hidden></p>
                 <div class="release-steps">
@@ -2146,6 +2165,12 @@
                     遥测
                     </button>
                   </div>
+                  <select id="record-status-filter" aria-label="按状态筛选记录">
+                    <option value="all" selected>全部状态</option>
+                    <option value="active">运行中</option>
+                    <option value="completed">已完成 / 达标</option>
+                    <option value="failed">失败 / 已取消</option>
+                  </select>
                   <input
                     id="record-search"
                     type="search"
@@ -2504,11 +2529,8 @@
                 <div class="panel-heading panel-heading-lean"><h2>策略运行时</h2>
                   <span class="panel-caption">ONNX 推理 · 三重开关 · 同一受限通道</span>
                 </div>
-                <p class="station-drive-note" id="station-policy-note">
-                  未启用。策略运动需要平台策略开关、平台驱动开关、板端驱动与策略开关全部开启
-                  （RDK_SIM2REAL_STATION_POLICY_ENABLED / RDK_SIM2REAL_STATION_DRIVE_ENABLED /
-                  RDK_SIM2REAL_BOARD_AGENT_ENABLE_DRIVE / RDK_SIM2REAL_BOARD_AGENT_ENABLE_POLICY）；
-                  策略停止始终可用。
+                <p class="station-drive-note" id="station-policy-note" title="需同时开启四项开关：RDK_SIM2REAL_STATION_POLICY_ENABLED / RDK_SIM2REAL_STATION_DRIVE_ENABLED / RDK_SIM2REAL_BOARD_AGENT_ENABLE_DRIVE / RDK_SIM2REAL_BOARD_AGENT_ENABLE_POLICY">
+                  未启用。策略运动需要平台策略开关、平台驱动开关与板端驱动/策略开关全部开启（悬停查看环境变量名）；策略停止始终可用。
                 </p>
                 <div class="station-policy-controls" id="station-policy-controls" hidden>
                   <div class="station-policy-stage" id="station-policy-stage">
@@ -2517,10 +2539,12 @@
                       <input
                         type="text"
                         id="station-policy-stage-run"
-                        placeholder="训练 runId（如 run-2026-…）"
+                        list="station-policy-stage-runs"
+                        placeholder="选择或输入已完成训练的 runId"
                         spellcheck="false"
                         autocomplete="off"
                       />
+                      <datalist id="station-policy-stage-runs"></datalist>
                       <button class="button button-quiet station-policy-stage-btn" type="button" id="station-policy-stage-btn">
                         下发制品到板端
                       </button>
@@ -2672,6 +2696,12 @@
             hidden
             aria-labelledby="flow-context-title"
           >
+            <div class="studio-view-subbar studio-subview-back">
+              <button class="button button-ghost button-small" type="button" data-view-target="overview">← 返回总览</button>
+              <div class="training-plans-actions">
+                <button class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="resources">执行资源 ↗</button>
+              </div>
+            </div>
             <div class="records-layout records-single">
               <article class="panel" aria-labelledby="platform-config-title">
                 <div class="panel-heading panel-heading-lean">
@@ -2686,10 +2716,10 @@
                     <div id="platform-config-pool" class="platform-config-pool"></div>
                     <button class="button button-ghost button-small" type="button" id="platform-config-pool-add">添加共享 GPU</button>
                   </section>
-                  <section class="sim-context-panel" aria-labelledby="platform-config-legacy-title">
-                    <h3 id="platform-config-legacy-title" class="field-label">单项共享 GPU（旧版）</h3>
+                  <details class="sim-context-panel" aria-labelledby="platform-config-legacy-title">
+                    <summary id="platform-config-legacy-title" class="field-label">单项共享 GPU（旧版 · 建议优先使用上方共享 GPU 池）</summary>
                     <div class="platform-config-grid" id="platform-config-legacy"></div>
-                  </section>
+                  </details>
                   <div class="model-actions">
                     <button class="button button-primary" type="submit" id="platform-config-save">保存并生效</button>
                     <button class="button button-ghost" type="button" id="platform-config-reload">重新读取</button>
@@ -2752,9 +2782,12 @@
         <div>
           <div class="run-detail-title-row"><h2 id="run-detail-title">运行详情</h2><span class="state-badge state-neutral" id="run-detail-status">—</span></div>
         </div>
-        <button class="button button-ghost button-small" id="run-detail-close" type="button">
-          关闭
-        </button>
+        <div class="training-plans-actions">
+          <a class="button button-primary button-small" id="run-detail-open-full" href="./run-detail.html" target="_blank" rel="noopener noreferrer" hidden>新窗口打开完整运行页 ↗</a>
+          <button class="button button-ghost button-small" id="run-detail-close" type="button">
+            关闭
+          </button>
+        </div>
       </div>
       <div id="run-detail-body" class="run-detail-body">
         <div class="empty-inline">选择一条运行记录查看详情。</div>
@@ -2767,7 +2800,7 @@
         </div>
       </div>
       <div class="run-detail-body">
-        <p class="confirm-run-note" id="confirm-action-note" style="white-space: pre-line"></p>
+        <p class="confirm-run-note" id="confirm-action-note"></p>
         <div class="run-detail-grid" id="confirm-action-details" hidden></div>
         <div class="confirm-run-actions">
           <button class="button button-ghost" id="confirm-action-cancel" type="button">取消</button
@@ -2964,7 +2997,9 @@
     <script defer src="./run-inspector-core.js?v=2"></script>
     <script defer src="./run-inspector.js?v=5"></script>
     <script defer src="./training-plans.js?v=10"></script>
-    <script type="module" src="./originman-reference-bridge.mjs?v=1"></script>
+    <script type="module" src="./originman-reference-bridge.mjs?v=3"></script>
+    <script type="module" src="./originman-live-studio.mjs?v=1"></script>
+    <script type="module" src="./originman-creative-lab.mjs?v=1"></script>
     <script defer src="./app.js?v=ux-overhaul-17"></script>
     <script defer src="./visualization-enhancements.js?v=viz-1"></script>
     <script defer src="./capability-workbench.js?v=1"></script>

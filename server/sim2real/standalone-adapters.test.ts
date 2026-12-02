@@ -806,6 +806,7 @@ describe('standalone security headers', () => {
     const spa = await fetch(`${baseUrl}/index.html`);
     expect(spa.status).toBe(200);
     expect(spa.headers.get('content-security-policy')).toContain("script-src 'self'");
+    expect(spa.headers.get('content-security-policy')).toContain("media-src 'self' blob:");
     expect(spa.headers.get('strict-transport-security')).toBeNull();
 
     const simulator = await fetch(`${baseUrl}/mujoco/microduck/`);
@@ -819,10 +820,13 @@ describe('originbot dashboard asset extraction', () => {
     const publicRoot = path.join(process.cwd(), 'services/sim2real-web/public');
     const html = await fs.readFile(path.join(publicRoot, 'originbot-dashboard.html'), 'utf8');
     const scripts = [...html.matchAll(/<script\b[^>]*>/gi)].map((match) => match[0]);
-    expect(scripts).toHaveLength(1);
-    expect(scripts[0]).toContain('src="./originbot-dashboard.js"');
+    expect(scripts).toHaveLength(2);
+    expect(scripts.every((tag) => /\bsrc="\.\/[^"]+\.js(?:\?[^"]*)?"/.test(tag))).toBe(true);
+    expect(scripts.some((tag) => tag.includes('src="./theme-boot.js'))).toBe(true);
+    expect(scripts.some((tag) => tag.includes('src="./originbot-dashboard.js'))).toBe(true);
     expect(html).not.toContain('<style>');
-    expect(html).toContain('<link rel="stylesheet" href="./originbot-dashboard.css">');
+    expect(html).toContain('<link rel="stylesheet" href="./tokens.css');
+    expect(html).toContain('<link rel="stylesheet" href="./originbot-dashboard.css');
     expect(html).not.toMatch(/\son(click|input|change|submit|load|error)\s*=/i);
 
     const script = await fs.readFile(path.join(publicRoot, 'originbot-dashboard.js'), 'utf8');
@@ -835,7 +839,7 @@ describe('originbot dashboard asset extraction', () => {
     expect(script).toContain("pathName.startsWith('/sim2real/')?'/sim2real':''");
     expect(script).toContain('tick();');
     expect(css.trim().length).toBeGreaterThan(0);
-    expect(css).toContain('.grid{display:grid');
+    expect(css).toMatch(/\.grid\s*\{\s*display:\s*grid/);
 
     const { execFile } = await import('node:child_process');
     const { promisify } = await import('node:util');

@@ -1,4 +1,7 @@
 import test from 'node:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { canonicalDanceConfig } from '../plugins/rdk-robot-learning-platform/scripts/dance-training.mjs';
 import assert from 'node:assert/strict';
 import {
@@ -324,4 +327,168 @@ test('Studio previews and submits a pinned preset or composition in the same con
       /originman-reference-run\.html/,
     );
   }
+});
+
+test('missing computeResourceId, top-level blocks/presetId, invalid motion bounds, and cross-process plans behave accurately', async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rdk ref-plan 跨进程 '));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+  const digest = 'f'.repeat(64);
+  const env = {
+    RDK_STUDIO_INHERIT_LOGIN: '1',
+    RDK_SIM2REAL_MCP_BASE_URL: 'https://platform.test/robotics-learning',
+  };
+  const upstream = {
+    async previewOriginmanMotion(composition) {
+      return {
+        ok: true,
+        workspaceAccountId: 'alice',
+        preview: { trajectorySha256: digest, composition },
+      };
+    },
+    async submitOriginmanMotion(args) {
+      return {
+        ok: true,
+        taskId: 'originman-reference-track',
+        run: {
+          id: 'cross-proc-run-1',
+          status: 'queued',
+          taskId: 'originman-reference-track',
+          computeResourceId: args.computeResourceId,
+        },
+      };
+    },
+  };
+  const auth = {
+    audience: env.RDK_SIM2REAL_MCP_BASE_URL,
+    async call(name) {
+      return { ok: true, action: name };
+    },
+  };
+  const procA = experienceProxy(upstream, { env, authentication: auth, contextDirectory: tmpDir });
+  const procB = experienceProxy(upstream, { env, authentication: auth, contextDirectory: tmpDir });
+  const callA = (name, args) => procA('tools/call', { name, arguments: args });
+  const callB = (name, args) => procB('tools/call', { name, arguments: args });
+
+  // 1. Local preview validation uses unified ORIGINMAN_MOTION_INVALID instead of generic MCP_TOOL_FAILED.
+  for (const bad of [
+    { blocks: [] },
+    { blocks: [{ id: 'wave', repeats: 9 }] },
+    { blocks: [{ id: 'wave' }], bpm: 79 },
+    { blocks: [{ id: 'wave' }], transitionSeconds: 2.5 },
+    { presetId: 'g1_show', bpm: 120 },
+  ]) {
+    const err = await callA('rdk_originman_motion_preview', bad);
+    assert.equal(err.isError, true);
+    assert.equal(err.structuredContent.error.platformCode, 'ORIGINMAN_MOTION_INVALID');
+  }
+
+  // 2. Top-level blocks/presetId on dance_train reports parameter hierarchy error instead of DANCE_ROUTE_REQUIRED.
+  const topLevelBlocks = await callA('rdk_originman_dance_train', {
+    contextId: 'om-top-1',
+    computeResourceId: 'gpu-1',
+    blocks: [{ id: 'wave' }],
+  });
+  assert.equal(topLevelBlocks.isError, true);
+  assert.equal(topLevelBlocks.structuredContent.error.platformCode, 'ORIGINMAN_MOTION_INVALID');
+  assert.match(topLevelBlocks.structuredContent.error.message, /dance 对象/);
+
+  // 3. Blocks mode preview surfaces explicit bpmNote explaining 50 Hz fixed playback.
+  const draft = (
+    await callA('rdk_originman_motion_preview', {
+      blocks: [{ id: 'wave', repeats: 2 }],
+      bpm: 120,
+      transitionSeconds: 0.3,
+    })
+  ).structuredContent;
+  assert.match(draft.bpmNote, /50 Hz/);
+
+  // 4. Passing nextArguments directly without computeResourceId reports ORIGINMAN_WORKER_REQUIRED (not recipe changed).
+  const missingWorker = await callA('rdk_originman_dance_train', draft.nextArguments);
+  assert.equal(missingWorker.isError, true);
+  assert.equal(missingWorker.structuredContent.error.platformCode, 'ORIGINMAN_WORKER_REQUIRED');
+  assert.match(missingWorker.structuredContent.error.message, /computeResourceId/);
+
+  // 5. Overriding referenceTrainingSteps at train time reports ORIGINMAN_PLAN_MISMATCH with preview guidance.
+  const budgetMismatch = await callA('rdk_originman_dance_train', {
+    ...draft.nextArguments,
+    computeResourceId: 'gpu-1',
+    referenceTrainingSteps: 1998848,
+  });
+  assert.equal(budgetMismatch.isError, true);
+  assert.equal(budgetMismatch.structuredContent.error.platformCode, 'ORIGINMAN_PLAN_MISMATCH');
+  assert.match(budgetMismatch.structuredContent.error.message, /rdk_originman_motion_preview/);
+
+  // 6. Cross-process submit (preview in procA, submit in procB) succeeds via persisted contextDirectory plan.
+  const crossProc = await callB('rdk_originman_dance_train', {
+    ...draft.nextArguments,
+    computeResourceId: 'gpu-1',
+  });
+  assert.notEqual(crossProc.isError, true, JSON.stringify(crossProc));
+  assert.equal(crossProc.structuredContent.run.id, 'cross-proc-run-1');
+
+  // 7. Logout clears persisted plans so another fresh process cannot reuse stale plans.
+  await callB('rdk_auth_logout', {});
+  const procC = experienceProxy(upstream, { env, authentication: auth, contextDirectory: tmpDir });
+  const afterLogout = await procC('tools/call', {
+    name: 'rdk_originman_dance_train',
+    arguments: { ...draft.nextArguments, computeResourceId: 'gpu-1' },
+  });
+  assert.equal(afterLogout.isError, true);
+  assert.equal(afterLogout.structuredContent.error.platformCode, 'DANCE_ROUTE_REQUIRED');
+});
+
+test('compactMotionPreview and prepareReferenceDance surface beginner-friendly Chinese joint summaries and degree highlights', async () => {
+  const { compactMotionPreview, prepareReferenceDance } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/originman-motion.mjs');
+  const digest = 'f'.repeat(64);
+  const rawPreview = {
+    frames: 920,
+    seconds: 18.4,
+    bpm: 100,
+    beats: 30.7,
+    trajectorySha256: digest,
+    frameIndices: [0, 459, 919],
+    joints: [
+      { name: 'head_pan', min: 0, max: 0, values: [0, 0, 0] },
+      { name: 'l_sho_pitch', min: -0.5, max: 0.7, values: [-0.5, 0.2, 0.7] },
+      { name: 'r_el', min: -1.037, max: 1.409, values: [-1.037, 0, 1.409] },
+      { name: 'l_knee', min: 0, max: 0.35, values: [0, 0.35, 0] },
+      { name: 'r_sho_roll', min: -0.8, max: 0.1, values: [-0.8, -0.2, 0.1] },
+    ],
+  };
+
+  const compact = compactMotionPreview(rawPreview);
+  assert.equal(compact.jointCount, 5);
+  assert.equal(compact.activeJointCount, 4);
+  assert.equal(compact.waveformOmitted, true);
+  assert.equal(compact.joints, undefined);
+  assert.equal(compact.frameIndices, undefined);
+  assert.deepEqual(compact.topActiveJoints, [
+    { joint: 'r_el', label: '右肘', spanDeg: 140, minDeg: -59, maxDeg: 81 },
+    { joint: 'l_sho_pitch', label: '左肩前后摆', spanDeg: 69, minDeg: -29, maxDeg: 40 },
+    { joint: 'r_sho_roll', label: '右肩侧抬', spanDeg: 52, minDeg: -46, maxDeg: 6 },
+  ]);
+  assert.equal(
+    compact.jointSummary,
+    '全部 5 关节参与训练，4 个有明显摆动，摆幅最大：右肘 140°、左肩前后摆 69°、右肩侧抬 52°',
+  );
+
+  const staticCompact = compactMotionPreview({
+    ...rawPreview,
+    joints: [{ name: 'head_pan', min: 0, max: 0, values: [0, 0, 0] }],
+  });
+  assert.equal(staticCompact.activeJointCount, 0);
+  assert.deepEqual(staticCompact.topActiveJoints, []);
+  assert.equal(staticCompact.jointSummary, '全部 1 关节参与训练，当前轨迹基本保持站姿');
+
+  const prepared = await prepareReferenceDance({ presetId: 'f3_routine' }, 'ctx-beginner-1', {
+    async previewOriginmanMotion() {
+      return { ok: true, workspaceAccountId: 'acct-1', preview: rawPreview };
+    },
+  });
+  assert.match(
+    prepared.response.studentReply,
+    /参考舞蹈已校验通过（18\.4 秒；全部 5 关节参与训练，.*右肘 140°.*）。请选择一个支持跟跳的 Worker。/,
+  );
+  assert.match(prepared.response.delivery, /preview\.jointSummary.*度数 °.*全部关节/);
 });

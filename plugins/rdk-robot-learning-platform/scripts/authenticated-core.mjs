@@ -167,7 +167,14 @@ export function proxyRequestHeaders(input, body, cookie) {
     ...(body.length ? { 'content-type': 'application/json' } : {}),
     ...(cookie ? { cookie } : {}),
   };
-  for (const name of ['x-sim2real-turn-id', 'idempotency-key', 'accept-language', 'if-match'])
+  for (const name of [
+    'x-sim2real-turn-id',
+    'idempotency-key',
+    'accept-language',
+    'if-match',
+    'x-rdk-desktop-relay-token',
+    'x-rdk-studio-desktop-token',
+  ])
     if (typeof input[name] === 'string') headers[name] = input[name];
   return headers;
 }
@@ -927,6 +934,7 @@ export async function connectAuthenticatedCore({
     'RDK_STUDIO_LOGIN_SESSION',
     'RDK_STUDIO_LOGIN_ACCOUNT',
     'RDK_STUDIO_LOGIN_ORIGIN',
+    'RDK_STUDIO_SESSION_FILE',
   ])
     delete childEnv[key];
   let upstream;
@@ -1298,14 +1306,17 @@ export async function connectAuthenticatedCore({
           });
         if (!candidates.length) {
           return {
+            ok: false,
             status: 'blocked',
             blocker: 'no-completed-reference-run',
             motionAuthorized: false,
             stopWorkflow: true,
-            nextAction: '请先完成一次 OriginMan 参考跟跳 v2 训练，再导出 RDK X5 CPU 部署包。',
+            nextAction:
+              '请先完成一次通过仿真质量门的 OriginMan 参考跟跳 v2 训练，再导出 RDK X5 CPU 部署包。',
           };
         }
         return {
+          ok: true,
           status: 'select-run',
           motionAuthorized: false,
           stopWorkflow: true,
@@ -1350,6 +1361,7 @@ export async function connectAuthenticatedCore({
         !/^[a-f0-9]{64}$/.test(run.artifact?.sha256 ?? '')
       ) {
         return {
+          ok: false,
           status: 'blocked',
           blocker: 'run-not-compatible',
           runId: run.id,
@@ -1357,6 +1369,18 @@ export async function connectAuthenticatedCore({
           stopWorkflow: true,
           nextAction:
             '仅支持已完成且生成原始 ONNX 的 OriginMan 参考跟跳 v2（custom-policy-originman-reference-v2）导出完整 X5 CPU 部署包；舞蹈节拍 v2 可使用 rdk_originman_dance_cpu_rehearse 做板端零致动验收。',
+        };
+      }
+      if (run.metrics?.originmanReference?.qualityGatePassed === false) {
+        return {
+          ok: false,
+          status: 'blocked',
+          blocker: 'quality-gate-failed',
+          runId: run.id,
+          motionAuthorized: false,
+          stopWorkflow: true,
+          nextAction:
+            '该 Run 未通过仿真质量门，禁止导出 RDK X5 CPU 部署包；请先打开本轮详情查看日志与回放定位失稳帧后重训。',
         };
       }
       const bundleResponse = await fetchPlatform(
@@ -1434,6 +1458,28 @@ export async function connectAuthenticatedCore({
       const finalDir = path.join(rootBase, run.id);
       const stagedBundleDir = path.join(stagingDir, 'bundle');
       await mkdir(stagedBundleDir, { recursive: true, mode: 0o700 });
+      const replacePathWindowsSafe = async (src, dst, recursive = false) => {
+        const retries = process.platform === 'win32' ? [50, 150, 300] : [0];
+        let lastErr;
+        for (let attempt = 0; attempt < retries.length; attempt++) {
+          try {
+            await rm(dst, { recursive, force: true });
+            await rename(src, dst);
+            return;
+          } catch (err) {
+            lastErr = err;
+            if (
+              process.platform !== 'win32' ||
+              !['EPERM', 'EACCES', 'EBUSY', 'EEXIST'].includes(err?.code) ||
+              attempt === retries.length - 1
+            ) {
+              throw err;
+            }
+            await new Promise((resolve) => setTimeout(resolve, retries[attempt]));
+          }
+        }
+        throw lastErr;
+      };
       try {
         await writeFile(path.join(stagingDir, `originman-x5-cpu-${run.id}.zip`), zipBytes, {
           mode: 0o600,
@@ -1443,8 +1489,7 @@ export async function connectAuthenticatedCore({
             mode: name === 'act_onnx.py' ? 0o755 : 0o600,
           });
         }
-        await rm(finalDir, { recursive: true, force: true });
-        await rename(stagingDir, finalDir);
+        await replacePathWindowsSafe(stagingDir, finalDir, true);
       } catch (err) {
         await rm(stagingDir, { recursive: true, force: true }).catch(() => {});
         throw err;
@@ -1704,7 +1749,10 @@ export async function connectAuthenticatedCore({
           id: run.id,
           status: run.status,
           trainingSteps: Number.isSafeInteger(steps) && steps > 0 ? steps : null,
-          qualityGatePassed: run.metrics?.originmanDance?.qualityGatePassed ?? null,
+          qualityGatePassed:
+            run.metrics?.originmanReference?.qualityGatePassed ??
+            run.metrics?.originmanDance?.qualityGatePassed ??
+            null,
           artifact: {
             format: run.artifact?.format ?? null,
             sha256: run.artifact?.sha256 ?? null,
@@ -1835,24 +1883,44 @@ export async function connectAuthenticatedCore({
     },
     async readLearningRuns({ danceOnly = false, signal } = {}) {
       const accountId = await verifiedWorkspaceAccount();
-      const route = '/runs?limit=12' + (danceOnly ? '&taskId=originman-dance' : '');
-      const { runs } = await readWorkspaceJson(route, signal, accountId);
-      if (!Array.isArray(runs))
-        throw new PluginRequestError('WORKSPACE_INVALID_RESPONSE', '平台未返回近期运行列表。', {
-          httpStatus: 502,
-        });
-      return runs
-        .filter(
-          (run) => typeof run?.id === 'string' && (!danceOnly || run.taskId === 'originman-dance'),
-        )
-        .slice(0, 6)
-        .map(({ id, label, taskId, status, createdAt, training }) => ({
-          id,
-          label: label ?? training?.originmanDance?.title,
-          taskId,
-          status,
-          createdAt,
-        }));
+      let runs;
+      if (danceOnly) {
+        const [refRes, danceRes] = await Promise.all([
+          readWorkspaceJson('/runs?limit=12&taskId=originman-reference-track', signal, accountId),
+          readWorkspaceJson('/runs?limit=12&taskId=originman-dance', signal, accountId),
+        ]);
+        if (!Array.isArray(refRes?.runs) || !Array.isArray(danceRes?.runs))
+          throw new PluginRequestError('WORKSPACE_INVALID_RESPONSE', '平台未返回近期运行列表。', {
+            httpStatus: 502,
+          });
+        const seen = new Set();
+        runs = [...refRes.runs, ...danceRes.runs]
+          .filter((run) => {
+            if (
+              typeof run?.id !== 'string' ||
+              seen.has(run.id) ||
+              !['originman-reference-track', 'originman-dance'].includes(run.taskId)
+            )
+              return false;
+            seen.add(run.id);
+            return true;
+          })
+          .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0));
+      } else {
+        const payload = await readWorkspaceJson('/runs?limit=12', signal, accountId);
+        if (!Array.isArray(payload?.runs))
+          throw new PluginRequestError('WORKSPACE_INVALID_RESPONSE', '平台未返回近期运行列表。', {
+            httpStatus: 502,
+          });
+        runs = payload.runs.filter((run) => typeof run?.id === 'string');
+      }
+      return runs.slice(0, 6).map(({ id, label, taskId, status, createdAt, training }) => ({
+        id,
+        label: label ?? training?.originmanDance?.title,
+        taskId,
+        status,
+        createdAt,
+      }));
     },
     async readTelemetrySummary(name, args, { signal } = {}) {
       const { runId, limit = 50 } = args;
@@ -1900,6 +1968,9 @@ export async function connectAuthenticatedCore({
               ? value.evaluation.warnings.slice(0, 10)
               : [],
           },
+          ...(value.referenceReplay && typeof value.referenceReplay === 'object'
+            ? { referenceReplay: value.referenceReplay }
+            : {}),
         };
       }
       if (
@@ -2095,6 +2166,118 @@ export async function connectAuthenticatedCore({
         signal?.throwIfAborted();
         return null;
       }
+    },
+    async downloadDanceVideo(runId, receipt, { signal } = {}) {
+      if (
+        typeof runId !== 'string' ||
+        !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(runId) ||
+        !/^[a-f0-9]{64}$/.test(receipt?.sha256 ?? '') ||
+        !Number.isSafeInteger(receipt.sizeBytes) ||
+        receipt.sizeBytes < 1 ||
+        receipt.sizeBytes > 50 * 1024 * 1024
+      ) {
+        throw new PluginRequestError(
+          'DANCE_VIDEO_RECEIPT_INVALID',
+          '该 Run 没有可核验的回放视频摘要，无法下载。',
+          { httpStatus: 409 },
+        );
+      }
+      const { accountId, cookie: sessionCookie } = await verifiedWorkspaceSession();
+      const route = '/api/v1/duck/runs/' + encodeURIComponent(runId) + '/dance-video';
+      const response = await fetchPlatform(
+        route,
+        {
+          headers: { accept: 'video/mp4' },
+          signal: AbortSignal.any([AbortSignal.timeout(30_000), ...(signal ? [signal] : [])]),
+        },
+        accountId,
+        sessionCookie,
+      );
+      if (
+        !response.ok ||
+        response.headers.get('content-type')?.split(';')[0] !== 'video/mp4' ||
+        !response.body
+      ) {
+        await response.body?.cancel().catch(() => {});
+        throw new PluginRequestError(
+          'DANCE_VIDEO_DOWNLOAD_FAILED',
+          '无法从平台下载该 Run 的仿真回放视频。',
+          { httpStatus: response.status || 502, retryable: response.status >= 500 },
+        );
+      }
+      const reader = response.body.getReader();
+      const chunks = [];
+      const digest = createHash('sha256');
+      let size = 0;
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          size += value.byteLength;
+          if (size > receipt.sizeBytes) {
+            throw new PluginRequestError(
+              'DANCE_VIDEO_DIGEST_MISMATCH',
+              '下载的仿真回放视频体积超出记录大小。',
+              { httpStatus: 502 },
+            );
+          }
+          digest.update(value);
+          chunks.push(Buffer.from(value));
+        }
+      } finally {
+        await reader.cancel().catch(() => {});
+      }
+      const actualSha = digest.digest('hex');
+      if (size !== receipt.sizeBytes || actualSha !== receipt.sha256) {
+        throw new PluginRequestError(
+          'DANCE_VIDEO_DIGEST_MISMATCH',
+          '下载的仿真回放视频摘要与平台记录不一致。',
+          { httpStatus: 502 },
+        );
+      }
+      const rootBase = path.join(os.tmpdir(), 'rdk-originman-replays');
+      await mkdir(rootBase, { recursive: true, mode: 0o700 });
+      const targetDir = path.join(rootBase, runId);
+      await mkdir(targetDir, { recursive: true, mode: 0o700 });
+      const finalPath = path.join(targetDir, 'dance-replay.mp4');
+      const stagingPath = path.join(
+        targetDir,
+        `dance-replay.tmp-${process.pid}-${randomBytes(4).toString('hex')}.mp4`,
+      );
+      try {
+        await writeFile(stagingPath, Buffer.concat(chunks), { mode: 0o600 });
+        const retries = process.platform === 'win32' ? [50, 150, 300] : [0];
+        for (let attempt = 0; attempt < retries.length; attempt++) {
+          try {
+            await rm(finalPath, { force: true });
+            await rename(stagingPath, finalPath);
+            break;
+          } catch (err) {
+            if (
+              process.platform !== 'win32' ||
+              !['EPERM', 'EACCES', 'EBUSY', 'EEXIST'].includes(err?.code) ||
+              attempt === retries.length - 1
+            ) {
+              throw err;
+            }
+            await new Promise((resolve) => setTimeout(resolve, retries[attempt]));
+          }
+        }
+      } catch (err) {
+        await rm(stagingPath, { force: true }).catch(() => {});
+        throw err;
+      }
+      return {
+        ok: true,
+        runId,
+        videoPath: finalPath,
+        sha256: actualSha,
+        sizeBytes: size,
+        ...(Number.isFinite(receipt.fps) ? { fps: receipt.fps } : {}),
+        ...(Number.isFinite(receipt.durationSeconds)
+          ? { durationSeconds: receipt.durationSeconds }
+          : {}),
+      };
     },
     async workshopSession(operation, input = {}, { signal, accountId } = {}) {
       if (!['list', 'create', 'select', 'read'].includes(operation)) throw Error('课程操作无效。');

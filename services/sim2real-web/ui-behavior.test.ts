@@ -2892,4 +2892,75 @@ describe('records clarity and OriginMan X5 CPU bundle modal affordance', () => {
     expect(checksText).toContain('RDK X5 CPU 离线部署包');
     expect(errors).toEqual([]);
   });
+
+  it('wires Batch B workbench polish: dialog full-page/cancel, records filter/pagination, station datalist, a11y, and command palette', async () => {
+    const manyRuns = Array.from({ length: 34 }, (_, idx) => ({
+      id: `run-batch-b-${String(idx + 1).padStart(2, '0')}`,
+      modelId: 'model-1',
+      taskId: 'walk-forward',
+      backend: 'local',
+      status: idx === 0 ? 'running' : idx === 1 ? 'failed' : 'completed',
+      createdAt: `2026-12-01T10:${String(idx).padStart(2, '0')}:00Z`,
+      summary: `训练批次 #${idx + 1}`,
+    }));
+    const { window, errors } = await boot({
+      runs: manyRuns,
+      overviewOverrides: {
+        identity: { accountId: 'tester', displayName: '测试员' },
+      },
+    });
+    const doc = window.document;
+
+    // A11y & inline-style hygiene
+    expect(doc.querySelector('#feedback-panel')?.getAttribute('role')).toBe('tabpanel');
+    expect(doc.querySelector('#feedback-panel')?.getAttribute('aria-labelledby')).toBe(
+      'deploy-tab-feedback',
+    );
+    expect(doc.querySelector('#originbot-compare-panel > summary #originbot-dashboard-link')).toBe(
+      null,
+    );
+    expect(doc.querySelector('#originbot-dashboard-link')).not.toBeNull();
+    expect(doc.querySelector('#confirm-action-note')?.getAttribute('style')).toBeNull();
+
+    // Station policy stage datalist populated with completed local runs
+    const datalistValues = Array.from(
+      doc.querySelectorAll<HTMLOptionElement>('#station-policy-stage-runs option'),
+      (o) => o.value,
+    );
+    expect(datalistValues).toContain('run-batch-b-34');
+    expect(datalistValues).not.toContain('run-batch-b-01');
+    expect(datalistValues).not.toContain('run-batch-b-02');
+
+    // Records pagination beyond 30 + status filter
+    const initialRows = doc.querySelectorAll('#history-list .history-row-button');
+    expect(initialRows.length).toBe(30);
+    const loadMore = doc.querySelector<HTMLButtonElement>('#history-list .records-load-more');
+    expect(loadMore).not.toBeNull();
+    loadMore?.click();
+    expect(doc.querySelectorAll('#history-list .history-row-button').length).toBeGreaterThan(30);
+
+    const statusFilter = doc.querySelector<HTMLSelectElement>('#record-status-filter');
+    expect(statusFilter).not.toBeNull();
+    if (statusFilter) {
+      statusFilter.value = 'active';
+      statusFilter.dispatchEvent(new window.Event('change', { bubbles: true }));
+    }
+    expect(doc.querySelectorAll('#history-list .history-row-button').length).toBe(1);
+
+    // Clicking active run opens dialog with top full-page link and inline cancel button
+    doc.querySelector<HTMLButtonElement>('#history-list .history-row-button')?.click();
+    const openFull = doc.querySelector<HTMLAnchorElement>('#run-detail-open-full');
+    expect(openFull?.hidden).toBe(false);
+    expect(openFull?.href).toContain('runId=run-batch-b-01');
+    expect(doc.querySelector('#run-detail-dialog')?.textContent).toContain('取消训练');
+
+    // Command palette hides login when signed in and exposes quick theme/manual/creative actions
+    doc.querySelector<HTMLButtonElement>('#command-palette-trigger')?.click();
+    const cmdText = doc.querySelector('#command-palette-list')?.textContent || '';
+    expect(cmdText).not.toContain('登录工作区');
+    expect(cmdText).toContain('切换亮 / 暗主题');
+    expect(cmdText).toContain('打开图文使用手册');
+    expect(cmdText).toContain('打开 OriginMan 创意工坊');
+    expect(errors).toEqual([]);
+  });
 });

@@ -73,6 +73,75 @@ const text = (document, id, value) => {
   if (element) element.textContent = value == null || value === '' ? '—' : String(value);
 };
 
+const ACTIVE_STATUSES = new Set(['queued', 'running', 'cancelling', 'ready']);
+const FAILED_STATUSES = new Set(['failed', 'blocked', 'cancelled', 'canceled']);
+const HOST_SUMMARY_RE = /^本地服务器(训练|评测)已(排队|启动|完成)；\1进程由受控 worker 管理。$/;
+
+function isActiveStatus(status) {
+  return ACTIVE_STATUSES.has(status);
+}
+
+function formatDurationZh(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return '';
+  const totalSeconds = Math.floor(ms / 1000);
+  if (totalSeconds < 60) return `${Math.max(1, totalSeconds)} 秒`;
+  const totalMinutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (totalMinutes < 60) return seconds > 0 ? `${totalMinutes} 分 ${seconds} 秒` : `${totalMinutes} 分钟`;
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  return mins > 0 ? `${hours} 小时 ${mins} 分钟` : `${hours} 小时`;
+}
+
+function plannedTrainingSteps(run) {
+  const config = run.training ?? {};
+  const raw =
+    config.originmanReferenceSummary?.trainingSteps ??
+    config.originmanReference?.trainingSteps ??
+    danceConfigFor(run)?.trainingSteps ??
+    config.timesteps ??
+    config.trainingSteps ??
+    config.totalTimesteps;
+  return Number.isFinite(Number(raw)) && Number(raw) > 0 ? Number(raw) : null;
+}
+
+function liveProgressPoints(run) {
+  const raw = Array.isArray(run?.progress) ? run.progress : [];
+  return raw
+    .map((point, index) => ({
+      iteration: Number(point?.iteration ?? point?.step ?? point?.trainingStep ?? index + 1),
+      totalIterations: Number(point?.totalIterations),
+      meanReward: Number(point?.meanReward ?? point?.reward ?? point?.mean_reward),
+      elapsedSeconds: Number(point?.elapsedSeconds),
+    }))
+    .filter((point) => Number.isFinite(point.iteration) && Number.isFinite(point.meanReward));
+}
+
+function projectRunSummary(run) {
+  const raw = typeof run.summary === 'string' ? run.summary.trim() : '';
+  const points = liveProgressPoints(run);
+  const lastPoint = points.at(-1);
+  if (run.backend === 'local' && (!raw || HOST_SUMMARY_RE.test(raw))) {
+    if (run.status === 'running' && lastPoint) {
+      const total = Number.isFinite(lastPoint.totalIterations) && lastPoint.totalIterations > 0
+        ? lastPoint.totalIterations
+        : Number(run.training?.maxIterations) || Number(run.training?.targetIterations) || 0;
+      const pct = total > 0 ? `（${Math.min(100, Math.round((lastPoint.iteration / total) * 100))}%）` : '';
+      return `训练进行中：第 ${lastPoint.iteration}${total > 0 ? '/' + total : ''} 轮${pct} · 平均奖励 ${lastPoint.meanReward.toFixed(3)}`;
+    }
+    const word = { queued: '排队', ready: '排队', running: '启动', completed: '完成' }[run.status];
+    if (raw && HOST_SUMMARY_RE.test(raw) && word) {
+      const phase = raw.includes('本地服务器评测') ? '评测' : '训练';
+      return `本地服务器${phase}已${word}；${phase}进程由受控 worker 管理。`;
+    }
+  }
+  if (raw) return raw;
+  if (run.status === 'queued' || run.status === 'ready') return '本地服务器训练已排队，等待算力空位；页面会自动同步最新状态。';
+  if (run.status === 'running') return '训练进程已启动，正在初始化仿真环境并执行首轮采样。';
+  if (run.status === 'cancelling') return '已请求停止训练，正在等待 Worker 确认进程退出。';
+  return '平台未提供本次运行摘要。';
+}
+
 function formatDate(value) {
   if (!value) return '—';
   const date = new Date(value);
@@ -168,8 +237,10 @@ function drawCurve(document, run, completion = false) {
       }
     }
   }
+  const activeRun = isActiveStatus(run.status);
   const points = raw.map((point, index) => ({
     x: Number(point.iteration ?? point.step ?? point.trainingStep ?? index + 1),
+    total: Number(point.totalIterations),
     y: completion
       ? point.episodeSamples > 0 && point.recentSuccess >= 0 && point.recentSuccess <= 1
         ? point.recentSuccess * 100 : NaN
@@ -178,41 +249,137 @@ function drawCurve(document, run, completion = false) {
   if (!points.length) {
     svg.setAttribute('hidden', '');
     empty.hidden = false;
-    if (!completion) text(document, 'curve-caption', '本次 Run 未返回曲线采样');
+    empty.classList.toggle('is-live-waiting', activeRun);
+    if (!completion) {
+      const isReference = run.taskId === REFERENCE_TASK;
+      if (run.status === 'queued' || run.status === 'ready') {
+        text(document, 'curve-caption', '排队中 · 等待算力启动');
+        empty.textContent = isReference
+          ? '任务正在算力队列等待启动；开始训练并完成首个 rollout（4,096 步）后，奖励曲线将自动绘制。'
+          : '任务正在算力队列等待启动；开始训练并上报首个采样点后，奖励曲线将自动绘制。';
+      } else if (activeRun) {
+        text(document, 'curve-caption', '初始化中 · 等待首个采样点');
+        empty.textContent = isReference
+          ? '训练已启动，正在执行门禁校验与并行仿真初始化；首个 rollout（4,096 步）完成后奖励曲线会自动出现。'
+          : '训练已启动，正在初始化仿真与训练环境；首个采样周期完成后奖励曲线会自动出现。';
+      } else {
+        text(document, 'curve-caption', '本次 Run 未返回曲线采样');
+        empty.textContent = '暂无可展示的训练曲线；不会用其他 Run 或示例曲线代替。';
+      }
+    }
     return;
   }
+  empty.classList.remove('is-live-waiting');
   const namespace = 'http://www.w3.org/2000/svg';
+  const createSvg = (tag, attrs, content) => {
+    const el = document.createElementNS(namespace, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+    if (content !== undefined) el.textContent = content;
+    return el;
+  };
+  const left = 68;
+  const right = 692;
+  const top = 34;
+  const bottom = 202;
+  const plotW = right - left;
+  const plotH = bottom - top;
   const xMin = Math.min(...points.map((point) => point.x));
   const xMax = Math.max(...points.map((point) => point.x));
+  const reportedTotal = points.at(-1)?.total;
+  const plannedTotal = Number.isFinite(reportedTotal) && reportedTotal > 0
+    ? reportedTotal
+    : Number(run.training?.maxIterations) || Number(run.training?.targetIterations) || 0;
   const low = Math.min(...points.map((point) => point.y));
   const high = Math.max(...points.map((point) => point.y));
-  const yMin = completion ? 0 : low;
-  const yMax = completion ? 100 : high;
-  const xRange = xMax - xMin || 1;
+  let yMin = completion ? 0 : low;
+  let yMax = completion ? 100 : high;
+  if (!completion) {
+    if (yMin === yMax) {
+      const pad = Math.max(0.5, Math.abs(yMin) * 0.2);
+      yMin -= pad;
+      yMax += pad;
+    } else {
+      const pad = (yMax - yMin) * 0.08;
+      yMin -= pad;
+      yMax += pad;
+    }
+  }
   const yRange = yMax - yMin || 1;
-  const coordinates = points.map((point) => {
-    const x = 56 + ((point.x - xMin) / xRange) * 630;
-    const y = 204 - ((point.y - yMin) / yRange) * 168;
-    return `${x},${y}`;
-  }).join(' ');
-  const axis = document.createElementNS(namespace, 'path');
-  axis.setAttribute('d', 'M56 24V204H686');
-  axis.setAttribute('class', 'reward-axis');
-  axis.setAttribute('fill', 'none');
-  const line = document.createElementNS(namespace, 'polyline');
-  line.setAttribute('points', coordinates);
-  line.setAttribute('class', 'reward-line');
-  const label = document.createElementNS(namespace, 'text');
-  label.setAttribute('x', '60');
-  label.setAttribute('y', '18');
-  label.setAttribute('class', 'reward-label');
-  label.textContent = completion
+  const singleWithTarget = points.length === 1 && plannedTotal > xMax;
+  const xDomainMax = singleWithTarget ? plannedTotal : xMax;
+  const xDomainMin = singleWithTarget ? Math.min(0, xMin) : xMin;
+  const xRange = xDomainMax - xDomainMin || 1;
+  const xOf = (val) => points.length === 1 && !singleWithTarget
+    ? left + plotW * 0.5
+    : left + ((val - xDomainMin) / xRange) * plotW;
+  const yOf = (val) => bottom - ((val - yMin) / yRange) * plotH;
+  const formatYTick = (val) => {
+    if (completion) return `${val.toFixed(0)}%`;
+    const abs = Math.abs(val);
+    if (abs >= 1000) return val.toFixed(0);
+    if (abs >= 100) return val.toFixed(1);
+    return val.toFixed(2);
+  };
+  const yMid = (yMin + yMax) / 2;
+  for (const tick of [yMax, yMid, yMin]) {
+    const y = yOf(tick);
+    svg.append(createSvg('line', { x1: left, y1: y, x2: right, y2: y, class: 'reward-grid' }));
+    svg.append(createSvg('text', {
+      x: left - 8, y: y + 4, class: 'reward-label', 'text-anchor': 'end',
+    }, formatYTick(tick)));
+  }
+  svg.append(createSvg('path', {
+    d: `M${left} ${top}V${bottom}H${right}`,
+    class: 'reward-axis',
+    fill: 'none',
+  }));
+  const mapped = points.map((point) => ({ ...point, px: xOf(point.x), py: yOf(point.y) }));
+  if (mapped.length >= 2) {
+    const areaPoints = [
+      `${mapped[0].px},${bottom}`,
+      ...mapped.map((p) => `${p.px},${p.py}`),
+      `${mapped.at(-1).px},${bottom}`,
+    ].join(' ');
+    svg.append(createSvg('polygon', { points: areaPoints, class: 'reward-area' }));
+    svg.append(createSvg('polyline', {
+      points: mapped.map((p) => `${p.px},${p.py}`).join(' '),
+      class: 'reward-line',
+    }));
+  }
+  if (mapped.length <= 36) {
+    for (const p of mapped.slice(0, -1)) {
+      svg.append(createSvg('circle', { cx: p.px, cy: p.py, r: 3, class: 'reward-point' }));
+    }
+  }
+  const latestPt = mapped.at(-1);
+  svg.append(createSvg('circle', { cx: latestPt.px, cy: latestPt.py, r: 4.5, class: 'reward-point-latest' }));
+  if (points.length === 1 && !singleWithTarget) {
+    svg.append(createSvg('text', {
+      x: latestPt.px, y: 224, class: 'reward-label', 'text-anchor': 'middle',
+    }, `第 ${xMax} 轮`));
+  } else if (singleWithTarget) {
+    svg.append(createSvg('text', { x: left, y: 224, class: 'reward-label' }, `第 ${xDomainMin} 轮`));
+    svg.append(createSvg('text', {
+      x: right, y: 224, class: 'reward-label', 'text-anchor': 'end',
+    }, `目标 ${plannedTotal} 轮`));
+  } else {
+    svg.append(createSvg('text', { x: left, y: 224, class: 'reward-label' }, `第 ${xMin} 轮`));
+    const rightXLabel = plannedTotal > 0 && plannedTotal >= xMax
+      ? `第 ${xMax} / ${plannedTotal} 轮`
+      : `第 ${xMax} 轮`;
+    svg.append(createSvg('text', {
+      x: right, y: 224, class: 'reward-label', 'text-anchor': 'end',
+    }, rightXLabel));
+  }
+  svg.append(createSvg('text', { x: left, y: 18, class: 'reward-label' }, completion
     ? `${points.length} 个采样点 · ${low.toFixed(1)}% 至 ${high.toFixed(1)}%`
-    : `${points.length} 个本次采样点 · ${low.toFixed(3)} 至 ${high.toFixed(3)}`;
-  svg.append(axis, line, label);
+    : `${points.length} 个采样点 · 范围 ${low.toFixed(3)} 至 ${high.toFixed(3)}`));
+  svg.append(createSvg('text', { x: right, y: 18, class: 'reward-badge', 'text-anchor': 'end' }, completion
+    ? `最新 ${latestPt.y.toFixed(1)}%`
+    : `最新 ${latestPt.y.toFixed(3)} · 峰值 ${high.toFixed(3)}`));
   svg.removeAttribute('hidden');
   empty.hidden = true;
-  if (!completion) text(document, 'curve-caption', '仅显示本次 Run 上报的数据');
+  if (!completion) text(document, 'curve-caption', activeRun ? '实时同步本次 Run 上报数据' : '仅显示本次 Run 上报的数据');
 }
 
 function renderDance(document, run) {
@@ -235,6 +402,7 @@ function renderDance(document, run) {
     body.replaceChildren();
     for (const [index, item] of (config?.sections ?? []).entries()) {
       const row = document.createElement('tr');
+      row.id = `dance-section-${index + 1}`;
       for (const value of [
         String(index + 1),
         SECTION_LABELS[item.type] ?? item.type,
@@ -328,8 +496,8 @@ function referenceVerdict(run, reference) {
     ppo >= 0 &&
     reference.ppoStabilityPassed !== false;
   const improvementPct = comparable ? (1 - ppo / baseline) * 100 : null;
-  if (isBaseline) {
-    if (isQuickCheck) {
+  if (isQuickCheck) {
+    if (isBaseline) {
       return {
         kind: 'quick-check',
         reasons: [],
@@ -341,6 +509,22 @@ function referenceVerdict(run, reference) {
           (canDownload ? '可下载基线 ONNX。' : ''),
       };
     }
+    const gainNote =
+      improvementPct !== null && improvementPct > 0.05
+        ? `，跟踪 RMSE 暂降 ${improvementPct.toFixed(2)}%`
+        : '';
+    return {
+      kind: 'quick-check',
+      reasons: [],
+      summaryLead: `结论：链路快检通过（${steps.toLocaleString('zh-CN')} 步仅验证流程、不判定正式训练效果${gainNote}；不建议直接当作正式策略上机）。`,
+      nextStep: (hasReplay, canDownload) =>
+        `结论：链路快检通过（${steps.toLocaleString('zh-CN')} 步仅验链路${gainNote}）。` +
+        '建议：回到 Workshop 将预算提升到正式训练（如 50 万–200 万步）以获取稳定 PPO 跟踪增益。' +
+        (hasReplay ? '当前可播放本次回放确认动作。' : '') +
+        (canDownload ? '交付 ONNX 仅作链路留档。' : ''),
+    };
+  }
+  if (isBaseline) {
     const whyBaseline =
       reference.ppoStabilityPassed === false
         ? '本轮 PPO 候选未通过仿真稳定性检查'
@@ -350,12 +534,12 @@ function referenceVerdict(run, reference) {
     return {
       kind: 'baseline-fallback',
       reasons: [],
-      summaryLead: `结论：仿真通过（已保底交付${policy || '参考基线'}，${whyBaseline}）。`,
+      summaryLead: `结论：仿真通过（已保底交付零残差${policy || '参考基线'}，${whyBaseline}，跟踪提升 0%，不推荐直接上机）。`,
       nextStep: (hasReplay, canDownload) =>
-        `结论：仿真通过（交付保底${policy || '参考基线'}，${whyBaseline}）。` +
-        '建议：查看下方评测明细与分段误差，可增大训练步数或换预置舞对照重训。' +
+        `结论：仿真通过（交付零残差保底${policy || '参考基线'}，${whyBaseline}，不推荐直接上机）。` +
+        '建议：查看下方评测明细与分段误差，增大训练步数或调整编排重训。' +
         (hasReplay ? '可播放本轮回放。' : '') +
-        (canDownload ? '可下载交付 ONNX。' : ''),
+        (canDownload ? '可下载交付 ONNX 作对照留档。' : ''),
     };
   }
   if (improvementPct !== null && improvementPct > 0.05) {
@@ -811,7 +995,256 @@ function renderVideo(document, location, run, runId) {
       : '回放生成后会校验策略与轨迹摘要，再显示本次视频。');
 }
 
-function renderRun(document, location, run, runId, evidenceIssue, artifactRegistry, artifactRetention) {
+function renderLiveStage(document, run, queue, nowMs) {
+  const stack = document.getElementById('reference-run-content') ?? document.getElementById('run-detail-content');
+  const activeRun = isActiveStatus(run.status);
+  const failedRun = FAILED_STATUSES.has(run.status);
+  if (stack) {
+    stack.dataset.runPhase = activeRun ? 'active' : failedRun ? 'failed' : 'terminal';
+  }
+  const statusEl = document.getElementById('run-status');
+  const summaryEl = document.getElementById('run-summary');
+  const qualityEl = document.getElementById('quality-status');
+  const verdictTone = run.status === 'completed' ? qualityEl?.dataset?.verdict || '' : '';
+  if (statusEl) {
+    statusEl.dataset.status = run.status ?? '';
+    if (verdictTone) statusEl.dataset.verdict = verdictTone;
+    else delete statusEl.dataset.verdict;
+  }
+  if (summaryEl) {
+    summaryEl.dataset.status = run.status ?? '';
+    if (verdictTone) summaryEl.dataset.verdict = verdictTone;
+    else delete summaryEl.dataset.verdict;
+  }
+  const stage = document.getElementById('run-live-stage');
+  if (!stage) return;
+  stage.hidden = !activeRun;
+  stage.dataset.status = run.status ?? '';
+  if (!activeRun) return;
+
+  const points = liveProgressPoints(run);
+  const lastPoint = points.at(-1);
+  const prevPoint = points.length >= 2 ? points.at(-2) : null;
+  const totalIter =
+    (Number.isFinite(lastPoint?.totalIterations) && lastPoint.totalIterations > 0
+      ? lastPoint.totalIterations
+      : 0) ||
+    Number(run.training?.maxIterations) ||
+    Number(run.training?.targetIterations) ||
+    0;
+  const doneIter = lastPoint ? lastPoint.iteration : 0;
+  const budgetSteps = plannedTrainingSteps(run);
+  const rolloutSteps = budgetSteps && totalIter > 0
+    ? Math.round(budgetSteps / totalIter)
+    : run.taskId === REFERENCE_TASK
+      ? 4096
+      : null;
+  const completedSteps = doneIter > 0 && rolloutSteps
+    ? Math.min(budgetSteps ?? Number.POSITIVE_INFINITY, doneIter * rolloutSteps)
+    : 0;
+  const pct = totalIter > 0 && doneIter > 0
+    ? Math.max(1, Math.min(100, Math.round((doneIter / totalIter) * 100)))
+    : null;
+  const summaryText = projectRunSummary(run);
+  const isRendering = run.status === 'running' && /渲染|回放视频/.test(summaryText);
+  const isExporting = isRendering || (run.status === 'running' && totalIter > 0 && doneIter >= totalIter);
+
+  const states =
+    run.status === 'queued' || run.status === 'ready'
+      ? ['active', 'pending', 'pending', 'pending']
+      : isExporting
+        ? ['done', 'done', 'done', 'active']
+        : doneIter > 0
+          ? ['done', 'done', 'active', 'pending']
+          : ['done', 'active', 'pending', 'pending'];
+  const stageIds = ['run-stage-queue', 'run-stage-init', 'run-stage-train', 'run-stage-export'];
+  const algo = String(run.training?.algorithm ?? '').trim();
+  const isReference = run.taskId === REFERENCE_TASK;
+  const hasReplayFlow = isReference || run.taskId === 'originman-dance' || Boolean(danceConfigFor(run));
+  const stageLabels = [
+    '提交排队',
+    isReference ? '环境与门禁' : '环境初始化',
+    /^[a-z0-9_-]{2,12}$/i.test(algo) ? `${algo.toUpperCase()} 训练` : '模型训练',
+    hasReplayFlow ? '评测与回放' : '评测与导出',
+  ];
+  stageIds.forEach((id, idx) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.dataset.state = states[idx];
+    const label = el.querySelector('strong');
+    if (label) label.textContent = stageLabels[idx];
+  });
+
+  if (run.status === 'queued' || run.status === 'ready') {
+    text(document, 'run-live-headline', '排队等待算力分配');
+    text(
+      document,
+      'run-live-badge',
+      Number.isInteger(queue?.position) && queue.position >= 1 ? `队列第 ${queue.position} 位` : '排队中',
+    );
+  } else if (run.status === 'cancelling') {
+    text(document, 'run-live-headline', '正在停止本次训练');
+    text(document, 'run-live-badge', '等待 Worker 确认');
+  } else if (isRendering) {
+    text(document, 'run-live-headline', '训练已完成 · 正在渲染仿真回放');
+    text(document, 'run-live-badge', '生成视频中');
+  } else if (isExporting) {
+    text(document, 'run-live-headline', '训练轮次已完成 · 正在评测与导出策略');
+    text(document, 'run-live-badge', '100% · 收尾中');
+  } else if (doneIter > 0) {
+    text(document, 'run-live-headline', '正在进行策略训练');
+    text(
+      document,
+      'run-live-badge',
+      totalIter > 0 ? `第 ${doneIter} / ${totalIter} 轮 · ${pct}%` : `第 ${doneIter} 轮`,
+    );
+  } else {
+    text(document, 'run-live-headline', '训练进程已启动 · 正在初始化仿真环境');
+    text(document, 'run-live-badge', '等待首轮采样');
+  }
+
+  const track = document.getElementById('run-live-track');
+  const fill = document.getElementById('run-live-fill');
+  if (track && fill) {
+    if (pct !== null && !isExporting) {
+      track.classList.remove('is-indeterminate');
+      fill.style.width = `${pct}%`;
+      track.setAttribute('aria-valuenow', String(pct));
+    } else {
+      track.classList.add('is-indeterminate');
+      fill.style.width = '';
+      track.removeAttribute('aria-valuenow');
+    }
+  }
+
+  text(document, 'run-live-message', summaryText);
+  text(
+    document,
+    'run-live-metric-iter',
+    doneIter > 0
+      ? totalIter > 0
+        ? `第 ${doneIter}/${totalIter} 轮 · ${pct}%`
+        : `第 ${doneIter} 轮`
+      : run.status === 'queued' || run.status === 'ready'
+        ? Number.isInteger(queue?.position) && queue.position >= 1
+          ? `队列第 ${queue.position} 位`
+          : '等待算力接单'
+        : totalIter > 0
+          ? `0 / ${totalIter} 轮`
+          : '初始化中',
+  );
+
+  const envSuffix = Number.isFinite(Number(run.training?.numEnvs)) && Number(run.training.numEnvs) > 0
+    ? ` · ${Number(run.training.numEnvs)} 路`
+    : '';
+  text(
+    document,
+    'run-live-metric-steps',
+    budgetSteps
+      ? `${completedSteps.toLocaleString('zh-CN')} / ${budgetSteps.toLocaleString('zh-CN')} 步${envSuffix}`
+      : envSuffix
+        ? `${Number(run.training.numEnvs)} 路并行`
+        : '按引擎配置执行',
+  );
+
+  if (lastPoint) {
+    const delta = prevPoint ? lastPoint.meanReward - prevPoint.meanReward : null;
+    const deltaText = delta !== null ? ` (${delta >= 0 ? '+' : ''}${delta.toFixed(3)})` : '';
+    text(document, 'run-live-metric-reward', `${lastPoint.meanReward.toFixed(3)}${deltaText}`);
+  } else {
+    text(
+      document,
+      'run-live-metric-reward',
+      run.status === 'queued' || run.status === 'ready'
+        ? '启动后开始上报'
+        : rolloutSteps
+          ? `等待首轮 (${rolloutSteps.toLocaleString('zh-CN')} 步)`
+          : '等待首个采样点',
+    );
+  }
+
+  const createdMs = Date.parse(run.createdAt ?? '');
+  const elapsedMs = Number.isFinite(lastPoint?.elapsedSeconds)
+    ? lastPoint.elapsedSeconds * 1000
+    : Number.isFinite(createdMs) && nowMs >= createdMs
+      ? nowMs - createdMs
+      : null;
+  const pollSeconds = run.status === 'queued' || run.status === 'ready' ? 5 : 4;
+  const elapsedLabel = elapsedMs !== null ? formatDurationZh(elapsedMs) : '';
+  text(
+    document,
+    'run-live-metric-elapsed',
+    elapsedLabel ? `已用时 ${elapsedLabel} · ${pollSeconds}s 自动刷新` : `每 ${pollSeconds}s 自动刷新`,
+  );
+
+  const logs = document.getElementById('run-logs');
+  const openLogsBtn = document.getElementById('run-live-open-logs');
+  if (openLogsBtn) openLogsBtn.hidden = !logs || logs.hidden;
+  const cancelBtn = document.getElementById('run-live-cancel');
+  if (cancelBtn) {
+    const cancellable =
+      run.backend === 'local' &&
+      !run.relayAgentUrl &&
+      (run.status === 'queued' || run.status === 'running');
+    cancelBtn.hidden = !cancellable;
+    if (!cancellable) {
+      delete cancelBtn.dataset.confirming;
+      cancelBtn.disabled = false;
+      cancelBtn.textContent = '取消训练';
+    }
+  }
+  const visual = document.getElementById('run-reference-visual');
+  const liveRefLink = document.getElementById('run-live-reference-link');
+  if (liveRefLink) {
+    if (visual && !visual.hidden && visual.href) {
+      liveRefLink.href = visual.href;
+      liveRefLink.hidden = false;
+    } else {
+      liveRefLink.hidden = true;
+      liveRefLink.removeAttribute('href');
+    }
+  }
+}
+
+function updateSidebarSteps(document, run, hasVerifiedReplay) {
+  const stepProgress = document.getElementById('run-step-progress');
+  const stepQuality = document.getElementById('run-step-quality');
+  const stepReplay = document.getElementById('run-step-replay');
+  const points = liveProgressPoints(run);
+  const lastPoint = points.at(-1);
+  const totalIter =
+    (Number.isFinite(lastPoint?.totalIterations) && lastPoint.totalIterations > 0
+      ? lastPoint.totalIterations
+      : 0) ||
+    Number(run.training?.maxIterations) ||
+    Number(run.training?.targetIterations) ||
+    0;
+  if (stepProgress) {
+    if (run.status === 'queued' || run.status === 'ready') {
+      stepProgress.textContent = '排队等待算力';
+    } else if (run.status === 'running') {
+      stepProgress.textContent = lastPoint
+        ? `训练中（第 ${lastPoint.iteration}${totalIter > 0 ? '/' + totalIter : ''} 轮）`
+        : '训练初始化中';
+    } else if (run.status === 'cancelling') {
+      stepProgress.textContent = '正在取消训练';
+    } else if (run.status === 'completed') {
+      stepProgress.textContent = '训练已完成';
+    } else {
+      stepProgress.textContent = `训练${STATUS_LABELS[run.status] ?? '已结束'}`;
+    }
+  }
+  const activeStep = run.status === 'completed'
+    ? (hasVerifiedReplay ? stepReplay : stepQuality)
+    : stepProgress;
+  for (const el of [stepProgress, stepQuality, stepReplay]) {
+    if (!el) continue;
+    if (el === activeStep) el.setAttribute('aria-current', 'step');
+    else el.removeAttribute('aria-current');
+  }
+}
+
+function renderRun(document, location, run, runId, evidenceIssue, artifactRegistry, queue, nowMs, artifactRetention) {
   const tracking = run.taskId === REFERENCE_TASK;
   const recovery = run.taskId === 'originman-recovery';
   const evidenceMessage = recovery && run.status === 'completed' ? workshopEvidenceMessage(evidenceIssue) : '';
@@ -942,7 +1375,7 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
       `# 4) 跑完后把终端 ACT_STOP 行或 /tmp/run-safe-${shortId}.csv.summary.json 粘贴到下方登记台账`,
     ].join('\n');
   }
-  text(document, 'run-summary', run.summary ?? '平台未提供本次运行摘要。');
+  text(document, 'run-summary', projectRunSummary(run));
   const logs = document.getElementById('run-logs');
   if (logs) logs.hidden = !(tracking || recovery || isDance) || run.backend !== 'local' || run.mock === true || !run.externalRunId;
   const hardware = document.getElementById('run-hardware-readiness');
@@ -1044,27 +1477,20 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
   }
   renderDance(document, run);
   renderQuality(document, run);
-  const statusEl = document.getElementById('run-status');
-  const summaryEl = document.getElementById('run-summary');
-  const qualityEl = document.getElementById('quality-status');
-  const verdictTone = run.status === 'completed' ? qualityEl?.dataset?.verdict || '' : '';
-  if (statusEl) {
-    statusEl.dataset.status = run.status ?? '';
-    if (verdictTone) statusEl.dataset.verdict = verdictTone;
-    else delete statusEl.dataset.verdict;
-  }
-  if (summaryEl) {
-    summaryEl.dataset.status = run.status ?? '';
-    if (verdictTone) summaryEl.dataset.verdict = verdictTone;
-    else delete summaryEl.dataset.verdict;
-  }
   renderDanceReferenceLinks(document, run, SECTION_LABELS);
   if (tracking) text(document, 'run-kind', 'OriginMan · 参考轨迹仿真');
   drawCurve(document, run);
   const completionSection = document.getElementById('completion-section');
-  if (completionSection) completionSection.hidden = !isDance;
+  if (completionSection) {
+    const hasObservedFrames = Number.isInteger(run.metrics?.originmanReference?.trainingFramesObserved);
+    const hasEpisodeSamples = Array.isArray(run.progress) && run.progress.some((p) => p?.episodeSamples > 0);
+    completionSection.hidden = tracking
+      ? isActiveStatus(run.status) && !hasEpisodeSamples && !hasObservedFrames
+      : !isDance;
+  }
   if (tracking || isDance) drawCurve(document, run, true);
   renderVideo(document, location, run, runId);
+  renderLiveStage(document, run, queue, nowMs ?? Date.now());
   const telemetrySection = document.getElementById('telemetry-curve-section');
   if (telemetrySection) {
     const showTelemetry = tracking && run.status === 'completed' && !run.mock && !referenceEvidenceMismatch(run);
@@ -1074,7 +1500,19 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
       renderTelemetrySectionPreview(document, reference.sections);
     }
   }
-  text(document, 'run-connection-status', '已连接并定位到本次 Run');
+  updateSidebarSteps(document, run, hasVerifiedReplay);
+  text(
+    document,
+    'run-connection-status',
+    isActiveStatus(run.status) ? '实时监控中 · 自动刷新' : '已连接并定位到本次 Run',
+  );
+  const view = document.defaultView;
+  if (view) {
+    view.__rdkLatestRunDetail = { run, runId };
+    if (typeof view.CustomEvent === 'function') {
+      view.dispatchEvent(new view.CustomEvent('rdk:run-detail-updated', { detail: { run, runId } }));
+    }
+  }
 }
 
 function drawSimpleSeriesSvg(document, svg, points, { lineClass, unit, limitValue = null, maxFloor = 0.01 } = {}) {
@@ -1381,10 +1819,19 @@ export async function startRunDetail({
     }
   };
   queueButton?.addEventListener('click', checkQueueWorkers);
+  const logsDetails = document.getElementById('run-logs');
   const logsButton = document.getElementById('run-logs-load');
-  const loadLogs = async () => {
+  const logsOutput = document.getElementById('run-logs-output');
+  let loadingLogs = false;
+  let configAutoOpened = false;
+  const loadLogs = async (quiet = false) => {
+    if (disposed || loadingLogs || !logsButton) return;
+    loadingLogs = true;
     logsButton.disabled = true;
-    text(document, 'run-logs-output', '正在读取本轮日志…');
+    if (!quiet) {
+      text(document, 'run-logs-output', '正在读取本轮日志…');
+      text(document, 'run-logs-status', '正在读取最新引擎输出…');
+    }
     try {
       const url = new URL(`./api/sim2real/runs/${encodeURIComponent(runId)}/logs`, location.href);
       const response = await fetchImpl(url.href, { credentials: 'same-origin', cache: 'no-store' });
@@ -1394,14 +1841,106 @@ export async function startRunDetail({
       }
       const lines = result.lines.map((line) => line.text).join('\n');
       const retained = [result.stdoutTail, result.stderrTail].filter((item) => typeof item === 'string').join('\n');
-      text(document, 'run-logs-output', lines || retained || '暂时没有可读取的日志。');
+      const rendered = lines || retained || (active ? '引擎正在启动，暂未输出日志行…' : '暂时没有可读取的日志。');
+      const stickBottom = logsOutput
+        ? logsOutput.scrollTop + logsOutput.clientHeight >= logsOutput.scrollHeight - 24
+        : false;
+      text(document, 'run-logs-output', rendered);
+      if (logsOutput && stickBottom) logsOutput.scrollTop = logsOutput.scrollHeight;
+      const count = result.lines.length;
+      text(
+        document,
+        'run-logs-status',
+        count > 0
+          ? `已读取最近 ${count} 行${active ? ' · 训练中自动同步' : ''}`
+          : active
+            ? '等待引擎输出日志 · 训练中自动同步'
+            : '已读取保留日志摘要',
+      );
     } catch (cause) {
-      text(document, 'run-logs-output', cause.message || '暂时无法读取本轮日志。');
+      if (!quiet) text(document, 'run-logs-output', cause.message || '暂时无法读取本轮日志。');
+      text(document, 'run-logs-status', cause.message || '暂时无法读取本轮日志。');
     } finally {
+      loadingLogs = false;
       logsButton.disabled = false;
     }
   };
-  logsButton?.addEventListener('click', loadLogs);
+  const onLogsClick = () => { void loadLogs(false); };
+  const onLogsToggle = () => {
+    if (logsDetails?.open) void loadLogs(false);
+  };
+  logsButton?.addEventListener('click', onLogsClick);
+  logsDetails?.addEventListener('toggle', onLogsToggle);
+  const liveOpenLogsButton = document.getElementById('run-live-open-logs');
+  const onLiveOpenLogs = () => {
+    if (!logsDetails || logsDetails.hidden) return;
+    const wasOpen = logsDetails.open;
+    logsDetails.open = true;
+    logsDetails.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+    if (wasOpen) void loadLogs(false);
+  };
+  liveOpenLogsButton?.addEventListener('click', onLiveOpenLogs);
+  const liveCancelButton = document.getElementById('run-live-cancel');
+  let cancellingRun = false;
+  let cancelConfirmTimer = null;
+  const resetCancelConfirm = () => {
+    if (cancelConfirmTimer !== null) {
+      clearTimeoutImpl(cancelConfirmTimer);
+      cancelConfirmTimer = null;
+    }
+    if (!liveCancelButton || cancellingRun) return;
+    delete liveCancelButton.dataset.confirming;
+    liveCancelButton.textContent = '取消训练';
+  };
+  const onLiveCancel = async () => {
+    if (disposed || cancellingRun || !liveCancelButton || !lastRun) return;
+    if (liveCancelButton.dataset.confirming !== 'true') {
+      liveCancelButton.dataset.confirming = 'true';
+      liveCancelButton.textContent = '确认取消训练';
+      text(document, 'run-live-message', '再次点击「确认取消训练」将向训练 Worker 发送停止请求（6 秒内未确认自动复原）。');
+      if (cancelConfirmTimer !== null) clearTimeoutImpl(cancelConfirmTimer);
+      cancelConfirmTimer = setTimeoutImpl(() => {
+        cancelConfirmTimer = null;
+        resetCancelConfirm();
+      }, 6000);
+      return;
+    }
+    resetCancelConfirm();
+    cancellingRun = true;
+    liveCancelButton.disabled = true;
+    liveCancelButton.textContent = '正在取消…';
+    text(document, 'run-live-message', '正在向平台请求停止本次训练…');
+    try {
+      const response = await fetchImpl(`${requestUrl}/cancel`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { accept: 'application/json' },
+      });
+      const payload = await response.json().catch(() => null);
+      if (disposed) return;
+      if (!response.ok || payload?.ok === false) {
+        throw new Error(payload?.message || '取消训练请求未成功，请稍后重试。');
+      }
+      text(document, 'run-live-message', '已发送取消请求，正在同步训练退出状态…');
+      if (timer !== null) {
+        clearTimeoutImpl(timer);
+        timer = null;
+      }
+      await loadRun(true);
+    } catch (cause) {
+      if (!disposed) {
+        text(document, 'run-live-message', cause instanceof Error ? cause.message : '取消训练请求失败。');
+      }
+    } finally {
+      cancellingRun = false;
+      if (liveCancelButton && !disposed) {
+        liveCancelButton.disabled = false;
+        liveCancelButton.textContent = '取消训练';
+      }
+    }
+  };
+  liveCancelButton?.addEventListener('click', onLiveCancel);
   const telemetryLoadButton = document.getElementById('telemetry-curve-load');
   let loadingTelemetry = false;
   const loadTelemetryCurves = async () => {
@@ -1813,10 +2352,11 @@ export async function startRunDetail({
   x5BoardRunsRefresh?.addEventListener('click', onBoardRunsRefreshClick);
   const schedule = () => {
     if (disposed || !active || timer !== null || document.visibilityState === 'hidden') return;
+    const delay = lastRun?.status === 'queued' || lastRun?.status === 'ready' ? 5000 : 4000;
     timer = setTimeoutImpl(() => {
       timer = null;
       void loadRun(true);
-    }, 10000);
+    }, delay);
   };
   const loadRun = async (quiet = false) => {
     if (disposed || loading) return;
@@ -1834,11 +2374,17 @@ export async function startRunDetail({
       });
       const payload = await response.json().catch(() => null);
       if (disposed) return;
-      const login = document.getElementById('reference-run-login');
+      const login =
+        document.getElementById('reference-run-login') ??
+        document.getElementById('run-login-prompt');
       if (login) {
         login.hidden = response.status !== 401;
         if (!login.hidden) {
-          const destination = new URL('./originman-reference-run.html', location.href);
+          const isRefPage = login.id === 'reference-run-login';
+          const destination = new URL(
+            isRefPage ? './originman-reference-run.html' : './run-detail.html',
+            location.href,
+          );
           destination.searchParams.set('runId', runId);
           const signIn = new URL('./login', destination);
           signIn.searchParams.set('returnTo', destination.pathname + destination.search);
@@ -1875,7 +2421,18 @@ export async function startRunDetail({
       if (referenceContent) referenceContent.hidden = false;
       active = ['queued', 'running', 'cancelling', 'ready'].includes(run.status);
       if (error) error.hidden = true;
-      renderRun(document, location, run, runId, payload.workshopEvidenceIssue, payload.artifactRegistry, payload.artifactRetention);
+      renderRun(document, location, run, runId, payload.workshopEvidenceIssue, payload.artifactRegistry, payload.queue, now(), payload.artifactRetention);
+      if (active && !configAutoOpened) {
+        const configDetails = document.getElementById('run-config-details');
+        const configTable = document.getElementById('run-config-table');
+        if (configDetails && configTable && !configTable.hidden) {
+          configDetails.open = true;
+          configAutoOpened = true;
+        }
+      }
+      if ((active || isActiveStatus(previousRun?.status)) && quiet && logsDetails?.open && !logsDetails.hidden) {
+        void loadLogs(true);
+      }
       if (previousRun?.status !== run.status || !quiet) void checkIndependentReview();
       renderReferenceQueue(document, run, payload.queue, now());
       if (queueButton) queueButton.hidden = !run.computeResourceId;
@@ -1900,17 +2457,25 @@ export async function startRunDetail({
     }
   };
   const refreshButton = document.getElementById('refresh-run');
+  const liveRefreshButton = document.getElementById('run-live-refresh');
   const refreshRun = () => {
     if (timer !== null) clearTimeoutImpl(timer);
     timer = null;
     void loadRun();
   };
   refreshButton?.addEventListener('click', refreshRun);
+  liveRefreshButton?.addEventListener('click', refreshRun);
   const onVisibility = () => {
     if (document.visibilityState === 'hidden') {
       if (timer !== null) clearTimeoutImpl(timer);
       timer = null;
-    } else if (lastRun) schedule();
+    } else if (active && lastRun && !loading) {
+      if (timer !== null) clearTimeoutImpl(timer);
+      timer = null;
+      void loadRun(true);
+    } else if (lastRun) {
+      schedule();
+    }
   };
   document.addEventListener('visibilitychange', onVisibility);
   await loadRun();
@@ -1923,8 +2488,13 @@ export async function startRunDetail({
       timer = null;
       document.removeEventListener('visibilitychange', onVisibility);
       refreshButton?.removeEventListener('click', refreshRun);
+      liveRefreshButton?.removeEventListener('click', refreshRun);
       queueButton?.removeEventListener('click', checkQueueWorkers);
-      logsButton?.removeEventListener('click', loadLogs);
+      logsButton?.removeEventListener('click', onLogsClick);
+      logsDetails?.removeEventListener('toggle', onLogsToggle);
+      liveOpenLogsButton?.removeEventListener('click', onLiveOpenLogs);
+      liveCancelButton?.removeEventListener('click', onLiveCancel);
+      if (cancelConfirmTimer !== null) clearTimeoutImpl(cancelConfirmTimer);
       replayRetry?.removeEventListener('click', retryReplay);
       independentButton?.removeEventListener('click', startIndependentReview);
       x5DeviceSelect?.removeEventListener('change', syncX5RehearseState);

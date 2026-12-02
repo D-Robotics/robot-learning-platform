@@ -363,6 +363,15 @@ export async function buildOriginmanX5CpuBundle(
     };
   }
 
+  if (refMetrics?.qualityGatePassed === false) {
+    return {
+      ok: false as const,
+      status: 409,
+      code: 'ORIGINMAN_CPU_BUNDLE_GATE_FAILED',
+      message: '该运行未通过仿真质量门，禁止导出 X5 CPU 部署包；请先定位失稳帧并重训。',
+    };
+  }
+
   const [policy, trajectory, runnerScriptBytes] = await Promise.all([
     resolveRunPolicyDownload(run, owner, accountId, {
       timeoutMs: 15_000,
@@ -423,13 +432,14 @@ export async function buildOriginmanX5CpuBundle(
   );
   const policySelection =
     typeof refMetrics?.policySelection === 'string' ? refMetrics.policySelection : null;
+  const trainingStepsRaw =
+    run.metrics?.trainingSteps ??
+    run.training?.originmanReferenceSummary?.trainingSteps ??
+    run.training?.originmanReference?.trainingSteps;
   const trainingSteps =
-    typeof run.metrics?.trainingSteps === 'number' && Number.isFinite(run.metrics.trainingSteps)
-      ? run.metrics.trainingSteps
-      : typeof run.training?.originmanReferenceSummary?.trainingSteps === 'number' &&
-          Number.isFinite(run.training.originmanReferenceSummary.trainingSteps)
-        ? run.training.originmanReferenceSummary.trainingSteps
-        : null;
+    typeof trainingStepsRaw === 'number' && Number.isFinite(trainingStepsRaw)
+      ? trainingStepsRaw
+      : null;
   const trackingRmseRad =
     typeof refMetrics?.trackingRmseRad === 'number' && Number.isFinite(refMetrics.trackingRmseRad)
       ? refMetrics.trackingRmseRad

@@ -243,7 +243,10 @@ def write_studio_entries(add, studio):
         'args': ['./scripts/experience-mcp.mjs'],
         'requestTimeoutMs': studio['requestTimeoutMs'],
         'permissions': {'tools': {tool: 'readonly' for tool in studio['readonlyTools']}},
-        'env': {'RDK_SIM2REAL_MCP_BASE_URL': 'https://rdkstudio.d-robotics.cc/robotics-learning'},
+        'env': {
+            'RDK_SIM2REAL_MCP_BASE_URL': 'https://rdkstudio.d-robotics.cc/robotics-learning',
+            'RDK_STUDIO_INHERIT_LOGIN': '0',
+        },
     }}}), 0o100644)
     if studio['universal']:
         platform = '此包适用于 Windows x64 和 Apple 芯片 Mac，已包含这两种机型的 Node.js 运行时。'

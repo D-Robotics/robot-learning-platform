@@ -76,6 +76,7 @@ test('reference Run detail page renders explicit failure verdict, reasons, and n
   assert.match(byId('quality-body').textContent, /未通过原因.*body_link/);
   assert.match(byId('run-next-action').textContent, /不要部署该策略/);
   assert.doesNotMatch(byId('run-next-action').textContent, /播放/);
+  assert.equal(byId('run-cpu-bundle-download').hidden, true);
 });
 
 test('reference Run detail page distinguishes 8192-step quick check baseline fallback from formal PPO gain', async (t) => {
@@ -188,6 +189,85 @@ test('reference Run detail page gives actionable guidance for failed and blocked
     mock: false,
   });
   assert.match(blockedById('run-next-action').textContent, /平台门禁阻断/);
+});
+
+test('reference Run detail page classifies 8192-step smoke with small PPO gain as quick-check and flags formal baseline fallback', async (t) => {
+  const smokePpoById = await renderFixture(t, {
+    id: 'ref-smoke-ppo-small-gain',
+    modelId: 'originman-reference',
+    taskId: 'originman-reference-track',
+    backend: 'local',
+    externalRunId: 'ext-smoke',
+    status: 'completed',
+    mock: false,
+    contractId: 'custom-policy-originman-reference-v2',
+    artifact: { format: 'onnx', sha256: digest('a'), deployable: false },
+    training: {
+      engine: 'originman-reference-ppo',
+      algorithm: 'ppo',
+      originmanReferenceSummary: { trainingSteps: 8192, trajectorySha256: digest('b') },
+    },
+    metrics: {
+      trainingSteps: 8192,
+      originmanReference: {
+        policySelection: 'ppo',
+        qualityGatePassed: true,
+        framesExpected: 2570,
+        framesEvaluated: 2570,
+        maxTiltDeg: 8.79,
+        finalYawDeg: -0.32,
+        trackingRmseRad: 0.031486,
+        zeroResidualRmseRad: 0.031858,
+        zeroResidualFramesEvaluated: 2570,
+        ppoTrackingRmseRad: 0.031486,
+        ppoFramesEvaluated: 2570,
+        ppoStabilityPassed: true,
+        trajectorySha256: digest('b'),
+      },
+    },
+  });
+  assert.match(smokePpoById('quality-summary').textContent, /链路快检通过.*8,192 步仅验证流程/);
+  assert.doesNotMatch(smokePpoById('quality-summary').textContent, /PPO 训练有效/);
+  assert.match(smokePpoById('run-cpu-bundle-download').textContent, /仅验链路，不推荐上机/);
+
+  const fallbackById = await renderFixture(t, {
+    id: 'ref-formal-baseline-fallback',
+    modelId: 'originman-reference',
+    taskId: 'originman-reference-track',
+    backend: 'local',
+    externalRunId: 'ext-fallback',
+    status: 'completed',
+    mock: false,
+    contractId: 'custom-policy-originman-reference-v2',
+    artifact: { format: 'onnx', sha256: digest('a'), deployable: false },
+    training: {
+      engine: 'originman-reference-ppo',
+      algorithm: 'ppo',
+      originmanReferenceSummary: { trainingSteps: 503808, trajectorySha256: digest('b') },
+    },
+    metrics: {
+      trainingSteps: 503808,
+      originmanReference: {
+        policySelection: 'reference-baseline',
+        qualityGatePassed: true,
+        framesExpected: 309,
+        framesEvaluated: 309,
+        maxTiltDeg: 24.65,
+        finalYawDeg: -0.03,
+        trackingRmseRad: 0.031873,
+        zeroResidualRmseRad: 0.031873,
+        zeroResidualFramesEvaluated: 309,
+        ppoTrackingRmseRad: 0.0321,
+        ppoFramesEvaluated: 309,
+        ppoStabilityPassed: true,
+        trajectorySha256: digest('b'),
+      },
+    },
+  });
+  assert.match(fallbackById('quality-summary').textContent, /零残差.*不推荐直接上机/);
+  assert.match(fallbackById('run-cpu-bundle-download').textContent, /提升 0%，不推荐上机/);
+  assert.equal(fallbackById('quality-status').dataset.verdict, 'warning-silent-failure');
+  assert.equal(fallbackById('run-status').dataset.verdict, 'warning-silent-failure');
 });
 
 test('reference Run detail flags collapsed 0%-gain PPO as silent failure and plots frame telemetry curves on demand', async (t) => {

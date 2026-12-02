@@ -1,4 +1,9 @@
-import { mountOriginmanMotion } from './originman-motion-editor.mjs?v=visual-preview-3';
+import {
+  describeOriginmanJoint,
+  describeOriginmanLink,
+  formatOriginmanAngle,
+  mountOriginmanMotion,
+} from './originman-motion-editor.mjs?v=visual-preview-5';
 import { readOriginmanNpz } from './originman-reference-npz.mjs';
 import {
   anotherWorkshopWorker, freshWorkshopWorkerLoad, workshopWorkerReady,
@@ -226,6 +231,7 @@ export function mountOriginmanReference({
 
   const initialBudget = query.get('budget') || query.get('danceBudget');
   if (initialBudget === 'formal' || initialBudget === 'quick') applyBudget(initialBudget);
+  else showBudgetHint();
 
   function syncUrlMode(modeValue) {
     if (!history?.replaceState) return;
@@ -276,9 +282,10 @@ export function mountOriginmanReference({
 
   function showBudgetHint() {
     const frames = motion.isUpload() ? trajectory?.joint_pos.length : motion.previewFrames();
-    budgetHint.hidden = !frames;
+    budgetHint.hidden = false;
     if (!frames) {
-      budgetHint.textContent = '';
+      budgetHint.textContent =
+        '首次体验建议先选「快检」跑通流程，正式出效果再选「标准」或「长训」；并行环境数会随所选算力自动匹配，通常无需改动。';
       return;
     }
     const stepsPerEnv = Number(steps.value) / Number(envs.value);
@@ -418,7 +425,7 @@ export function mountOriginmanReference({
       const servo = info.servoMap.find((value) => value.joint === jointName);
       const row = document.createElement('tr');
       for (const value of [
-        index + 1, jointName, servo?.servo ?? servo?.channel ?? '—',
+        index + 1, describeOriginmanJoint(jointName).display, servo?.servo ?? servo?.channel ?? '—',
         servo?.pwm_zero ?? '—', servo?.sign ?? '待测', labels[servo?.evidence] ?? '待核对',
       ]) {
         const cell = document.createElement('td');
@@ -557,12 +564,12 @@ export function mountOriginmanReference({
     const failure = result.firstFailedFrame == null ? '' : `，首个失败帧 ${result.firstFailedFrame}${block}`;
     const violation = result.limitViolation;
     if (violation) {
-      row.textContent = `${label} · 未通过${failure}。${violation.joint} 目标角 ${violation.targetRad.toFixed(3)} rad，允许 ${violation.minRad.toFixed(3)} 至 ${violation.maxRad.toFixed(3)} rad，共 ${violation.framesOutside} 帧超限。`;
+      row.textContent = `${label} · 未通过${failure}。${describeOriginmanJoint(violation.joint).display} 目标角 ${formatOriginmanAngle(violation.targetRad)}，允许 ${formatOriginmanAngle(violation.minRad)} 至 ${formatOriginmanAngle(violation.maxRad)}，共 ${violation.framesOutside} 帧超限。`;
     } else {
       row.textContent = `${label} · ${result.passed ? '通过' : '未通过'}，${result.framesEvaluated}/${result.framesExpected} 帧，峰值倾角 ${result.maxTiltDeg.toFixed(2)}°${failure}。`;
       const reasons = result.failure;
       if (reasons?.nonFootContacts?.length) {
-        row.textContent += `非足底碰撞体触地（${reasons.nonFootContacts.join('、')}）。`;
+        row.textContent += `非足底碰撞体触地（${reasons.nonFootContacts.map(describeOriginmanLink).join('、')}）。`;
       }
       if (reasons?.tilt) {
         row.textContent += `失败帧倾角 ${reasons.tilt.actualDeg.toFixed(2)}°，达到 ${reasons.tilt.limitDeg.toFixed(2)}° 上限。`;
@@ -832,6 +839,22 @@ export function mountOriginmanReference({
       void loadSetup({ fromLink: false }).then(() => {
         motion.setDraftScope(draftScope);
       });
+    },
+    async importGeneratedTrajectory(nextTrajectory, label = 'OriginMan 创意轨迹') {
+      if (!started) await start();
+      else await bootPromise;
+      motion.setMode('upload');
+      syncUrlMode('upload');
+      if (!authenticated || !calibration) {
+        clips = [{ label, value: nextTrajectory, float32: false }];
+        speed = 1;
+        trajectory = nextTrajectory;
+        status.textContent = `${label} · 已就绪（${nextTrajectory.joint_pos?.length || 0} 帧 @50Hz）。登录后即可自动校验并提交跟跳训练。`;
+        refresh();
+        return;
+      }
+      await selectTrajectory(async () => [{ label, value: nextTrajectory, float32: false }], 1);
+      byId('reference-import-section')?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
     },
   };
 }

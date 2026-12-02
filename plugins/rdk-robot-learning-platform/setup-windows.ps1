@@ -38,10 +38,19 @@ try {
       Move-Item -LiteralPath (Join-Path $temp $runtime.folder) -Destination $destination
     }
   }
-  if ($env:RDK_PLUGIN_SETUP_HOST -eq 'qoder') {
-    & $node (Join-Path $root 'setup.mjs') --host qoder
+  $forwardedArgs = @()
+  if ($args.Count -gt 0) {
+    $forwardedArgs = @($args)
   } else {
-    & $node (Join-Path $root 'setup.mjs')
+    for ($i = 0; $i -lt 16; $i++) {
+      $value = [Environment]::GetEnvironmentVariable("RDK_SETUP_ARG_$i")
+      if ($null -ne $value -and $value -ne '') { $forwardedArgs += $value }
+    }
+  }
+  if ($env:RDK_PLUGIN_SETUP_HOST -eq 'qoder') {
+    & $node (Join-Path $root 'setup.mjs') --host qoder @forwardedArgs
+  } else {
+    & $node (Join-Path $root 'setup.mjs') @forwardedArgs
   }
   if ($LASTEXITCODE -ne 0) { throw 'Plugin configuration was not completed. Read the message above.' }
 } finally {

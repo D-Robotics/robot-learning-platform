@@ -126,7 +126,7 @@ export function createPluginAuth({
     Number.isFinite(value.expiresAt) &&
     value.expiresAt > now() &&
     typeof value.cookie === 'string' &&
-    /^rdk_sso_web_session=[^\r\n\0;]+$/.test(value.cookie);
+    /^rdk_(?:sso_web|sim2real_uc)_session=[^\r\n\0;]+$/.test(value.cookie);
   const cacheError = () =>
     new PluginRequestError('AUTH_CACHE_INVALID', '私人认证缓存的权限、归属或格式无效。', {
       nextAction: '请检查当前系统用户和插件目录配置；不要在聊天中粘贴缓存内容。',

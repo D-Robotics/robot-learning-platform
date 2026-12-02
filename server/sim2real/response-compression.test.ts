@@ -204,4 +204,41 @@ describe('response compression middleware', () => {
     });
     expect(String(response.headers.get('vary'))).toMatch(/accept-encoding/i);
   });
+
+  it('delegates /originbot-dashboard.html to the dynamic route handler even under gzip', async () => {
+    const app = express();
+    app.use(createResponseCompressionMiddleware());
+    app.get('/originbot-dashboard.html', (_req, res) => {
+      res.type('html').send('<meta name="rdk-sim2real-base-path" content="/sim2real">');
+    });
+    const base = await new Promise<string>((resolve) => {
+      server = app.listen(0, '127.0.0.1', () => {
+        resolve(`http://127.0.0.1:${(server!.address() as AddressInfo).port}`);
+      });
+    });
+    const raw = await httpGet(base + '/originbot-dashboard.html', 'gzip');
+    expect(raw.status).toBe(200);
+    const body =
+      raw.headers['content-encoding'] === 'gzip'
+        ? zlib.gunzipSync(raw.body).toString('utf8')
+        : raw.body.toString('utf8');
+    expect(body).toContain('content="/sim2real"');
+    expect(body).not.toContain('__RDK_SIM2REAL_BASE_PATH__');
+  });
+
+  it('delegates /workshop.html to the dynamic redirect route even under gzip', async () => {
+    const app = express();
+    app.use(createResponseCompressionMiddleware());
+    app.get('/workshop.html', (_req, res) => {
+      res.redirect(302, '/?robot=originman#train');
+    });
+    const base = await new Promise<string>((resolve) => {
+      server = app.listen(0, '127.0.0.1', () => {
+        resolve(`http://127.0.0.1:${(server!.address() as AddressInfo).port}`);
+      });
+    });
+    const raw = await httpGet(base + '/workshop.html?course=dance', 'gzip');
+    expect(raw.status).toBe(302);
+    expect(raw.headers.location).toBe('/?robot=originman#train');
+  });
 });

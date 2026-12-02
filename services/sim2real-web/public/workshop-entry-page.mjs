@@ -9,6 +9,33 @@ export function showWorkshopEntry(document, url) {
     }
   }
 
+  const filterInput = document.getElementById('ref-catalog-search');
+  const filterCount = document.getElementById('ref-catalog-count');
+  if (filterInput) {
+    const sections = [...document.querySelectorAll('.experiment-content > section[id]')];
+    const applyFilter = () => {
+      const q = String(filterInput.value || '').trim().toLowerCase();
+      let visible = 0;
+      for (const section of sections) {
+        const headingText = (
+          section.querySelector('.section-heading')?.textContent ||
+          section.textContent ||
+          ''
+        ).toLowerCase();
+        const matched = !q || headingText.includes(q) || section.id.toLowerCase().includes(q);
+        section.hidden = !matched;
+        if (matched) visible += 1;
+      }
+      if (filterCount) {
+        filterCount.textContent = q
+          ? `匹配 ${visible} / ${sections.length} 支教学动作`
+          : `共 ${sections.length} 支教学动作`;
+      }
+    };
+    filterInput.addEventListener('input', applyFilter);
+    applyFilter();
+  }
+
   const video = document.getElementById('dance-reference-video');
   const error = document.getElementById('dance-reference-error');
   if (!video || !error) return;

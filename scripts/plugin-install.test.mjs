@@ -15,6 +15,7 @@ import {
   studioDataDirectory,
   mergeStudioConnection,
   installStudioConnection,
+  syncStudioPluginRegistryVersion,
 } from '../plugins/rdk-robot-learning-platform/scripts/install-host.mjs';
 
 test('Windows and macOS produce direct workflow launchers with Unicode paths and no credential bindings', () => {
@@ -371,6 +372,188 @@ test('Studio upgrades report an imported plugin that can shadow the configured M
     installStudioConnection({ command: 'new' }, { directory, pluginRoot: oldRoot }).installed,
     true,
   );
+});
+
+test('in-place Studio setup reconciles drifted plugins-registry.json version even when mcp.json is unchanged', (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'rdk-studio-drift-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const installedRoot = path.join(directory, 'installed-plugin');
+  fs.mkdirSync(installedRoot);
+  fs.writeFileSync(
+    path.join(installedRoot, 'plugin.json'),
+    JSON.stringify({ name: 'rdk-robot-learning-platform', version: '0.7.32' }),
+  );
+  const registryPath = path.join(directory, 'plugins-registry.json');
+  fs.writeFileSync(
+    registryPath,
+    JSON.stringify(
+      {
+        version: 1,
+        plugins: {
+          'other-plugin@user': {
+            scope: 'user',
+            installPath: '/unrelated/other-plugin',
+            version: '1.0.0',
+            enabled: true,
+            installedAt: 1000,
+            lastUpdated: 1000,
+            source: 'import',
+          },
+          'rdk-robot-learning-platform@user': {
+            scope: 'user',
+            installPath: installedRoot,
+            version: '0.7.31',
+            enabled: true,
+            installedAt: 2000,
+            lastUpdated: 2000,
+            source: 'import',
+          },
+        },
+        skillOverrides: { 'keep:skill': { enabled: false } },
+        mcpServers: { unrelated: { enabled: true } },
+      },
+      null,
+      2,
+    ),
+    { mode: 0o600 },
+  );
+  const connection = { command: '/runtime/node', args: [path.join(installedRoot, 'entry.mjs')] };
+  const first = installStudioConnection(connection, { directory, pluginRoot: installedRoot });
+  assert.equal(first.installed, true);
+  assert.deepEqual(first.registryVersionSynced, { from: '0.7.31', to: '0.7.32' });
+  const afterFirst = JSON.parse(fs.readFileSync(registryPath, 'utf8'));
+  assert.equal(afterFirst.plugins['rdk-robot-learning-platform@user'].version, '0.7.32');
+  assert.equal(afterFirst.plugins['rdk-robot-learning-platform@user'].installedAt, 2000);
+  assert.equal(afterFirst.plugins['rdk-robot-learning-platform@user'].enabled, true);
+  assert.equal(afterFirst.plugins['rdk-robot-learning-platform@user'].source, 'import');
+  assert.ok(afterFirst.plugins['rdk-robot-learning-platform@user'].lastUpdated > 2000);
+  assert.deepEqual(afterFirst.plugins['other-plugin@user'].version, '1.0.0');
+  assert.deepEqual(afterFirst.skillOverrides, { 'keep:skill': { enabled: false } });
+  assert.deepEqual(afterFirst.mcpServers, { unrelated: { enabled: true } });
+
+  // Second run with identical mcp.json and matching registry is a clean no-op.
+  const second = installStudioConnection(connection, { directory, pluginRoot: installedRoot });
+  assert.equal(second.installed, true);
+  assert.equal(second.unchanged, true);
+  assert.equal(second.registryVersionSynced, undefined);
+
+  // If files on disk bump to 0.7.33 while mcp.json is already unchanged, registry still heals.
+  fs.writeFileSync(
+    path.join(installedRoot, 'plugin.json'),
+    JSON.stringify({ name: 'rdk-robot-learning-platform', version: '0.7.33' }),
+  );
+  const third = installStudioConnection(connection, { directory, pluginRoot: installedRoot });
+  assert.equal(third.installed, true);
+  assert.equal(third.unchanged, undefined);
+  assert.deepEqual(third.registryVersionSynced, { from: '0.7.32', to: '0.7.33' });
+  assert.equal(
+    JSON.parse(fs.readFileSync(registryPath, 'utf8')).plugins['rdk-robot-learning-platform@user']
+      .version,
+    '0.7.33',
+  );
+});
+
+test('syncStudioPluginRegistryVersion guards symlinks, mismatched paths, and optional registration', (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'rdk-registry-sync-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const installedRoot = path.join(directory, 'plugin');
+  const otherRoot = path.join(directory, 'other');
+  fs.mkdirSync(installedRoot);
+  fs.mkdirSync(otherRoot);
+  fs.writeFileSync(
+    path.join(installedRoot, 'plugin.json'),
+    JSON.stringify({ name: 'rdk-robot-learning-platform', version: '0.7.32' }),
+  );
+  const registryPath = path.join(directory, 'plugins-registry.json');
+  fs.writeFileSync(registryPath, JSON.stringify({ version: 1, plugins: {} }, null, 2));
+
+  assert.equal(
+    syncStudioPluginRegistryVersion({ directory, pluginRoot: installedRoot }).reason,
+    'unregistered',
+  );
+  const created = syncStudioPluginRegistryVersion({
+    directory,
+    pluginRoot: installedRoot,
+    createIfMissing: true,
+    now: () => 4242,
+  });
+  assert.deepEqual(created, { synced: true, created: true, from: null, to: '0.7.32' });
+  const record = JSON.parse(fs.readFileSync(registryPath, 'utf8')).plugins[
+    'rdk-robot-learning-platform@user'
+  ];
+  assert.equal(record.installPath, fs.realpathSync(installedRoot));
+  assert.equal(record.version, '0.7.32');
+  assert.equal(record.installedAt, 4242);
+  assert.equal(record.lastUpdated, 4242);
+
+  assert.equal(
+    syncStudioPluginRegistryVersion({
+      directory,
+      pluginRoot: otherRoot,
+      pluginVersion: '0.7.33',
+    }).reason,
+    'install-path-mismatch',
+  );
+});
+
+test('installStudioConnection mirrors preserved env and permissions back into pluginRoot/.mcp.json', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rdk-install-mirror-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const studioDataDir = path.join(dir, 'studio-data');
+  const pluginRoot = path.join(dir, 'installed-plugin');
+  fs.mkdirSync(studioDataDir, { recursive: true });
+  fs.mkdirSync(path.join(pluginRoot, 'mcp'), { recursive: true });
+  fs.mkdirSync(path.join(pluginRoot, 'scripts'), { recursive: true });
+  fs.writeFileSync(
+    path.join(pluginRoot, 'plugin.json'),
+    JSON.stringify({ name: 'rdk-robot-learning-platform', version: '0.7.32' }),
+  );
+  fs.writeFileSync(
+    path.join(pluginRoot, 'runtime-requirements.json'),
+    JSON.stringify({ node: '^24.15.0' }),
+  );
+  fs.writeFileSync(path.join(pluginRoot, 'mcp/bundle.mjs'), '');
+  fs.writeFileSync(path.join(pluginRoot, 'scripts/experience-mcp.mjs'), '');
+  const configured = configurePlugin({
+    root: pluginRoot,
+    nodePath: process.execPath,
+    nodeVersion: '24.15.0',
+    studioPermissions: true,
+  });
+  fs.writeFileSync(
+    path.join(studioDataDir, 'mcp.json'),
+    JSON.stringify({
+      mcpServers: {
+        'rdk-robot-learning-platform': {
+          command: process.execPath,
+          args: [path.join(pluginRoot, 'scripts', 'experience-mcp.mjs')],
+          env: {
+            RDK_SIM2REAL_MCP_BASE_URL: 'https://custom.example.com/robotics-learning',
+            RDK_WORKSHOP_COMPUTE_RESOURCE_ID: '11111111-2222-3333-4444-555555555555',
+          },
+          permissions: { default: 'approval', tools: { rdk_workshop: 'deny' } },
+        },
+      },
+    }),
+  );
+  const res = installStudioConnection(
+    configured.manifest.mcpServers['rdk-robot-learning-platform'],
+    { directory: studioDataDir, pluginRoot, pluginVersion: '0.7.32' },
+  );
+  assert.equal(res.installed, true);
+  assert.equal(res.pluginManifestSynced, true);
+  const pluginMcp = JSON.parse(fs.readFileSync(path.join(pluginRoot, '.mcp.json'), 'utf8'))
+    .mcpServers['rdk-robot-learning-platform'];
+  assert.deepEqual(pluginMcp.args, ['./scripts/experience-mcp.mjs']);
+  assert.equal(
+    pluginMcp.env.RDK_SIM2REAL_MCP_BASE_URL,
+    'https://custom.example.com/robotics-learning',
+  );
+  assert.equal(
+    pluginMcp.env.RDK_WORKSHOP_COMPUTE_RESOURCE_ID,
+    '11111111-2222-3333-4444-555555555555',
+  );
+  assert.deepEqual(pluginMcp.permissions, { default: 'approval', tools: { rdk_workshop: 'deny' } });
 });
 
 test('installStudioConnection syncs plugins-registry.json version across primary and secondary macOS Studio directories', async (t) => {

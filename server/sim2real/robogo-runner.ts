@@ -1046,7 +1046,7 @@ function safeProgressPoints(value: unknown): Sim2RealRunProgressPoint[] | undefi
   return points.length ? points : undefined;
 }
 
-function parseRunResult(payload: unknown): Sim2RealRobogoRunResult {
+export function parseRunResult(payload: unknown): Sim2RealRobogoRunResult {
   const source =
     payload && typeof payload === 'object' && !Array.isArray(payload)
       ? (payload as Record<string, unknown>)

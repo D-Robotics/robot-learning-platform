@@ -7,14 +7,26 @@ import { OriginmanTeleopRehearsal } from './originman-teleop-rehearsal.mjs';
 const driveDirections = ['walk-forward', 'walk-backward', 'turn-left', 'turn-right'];
 const motions = ['look-left', 'look-right', 'nod', 'wave-left', 'wave-right', ...driveDirections];
 export type SimulationCommand = {
-  command: 'step' | 'reset' | 'push' | 'camera' | 'motion';
+  command: 'step' | 'reset' | 'push' | 'camera' | 'motion' | 'chaos' | 'head';
   steps?: number;
   drive?: string;
   name?: string;
   force?: number;
+  delay?: number;
+  angleDeg?: number;
+  duration?: number;
   azimuth?: number;
   elevation?: number;
   distance?: number;
+  frictionScale?: number;
+  payloadKg?: number;
+  floorTiltDeg?: number;
+  earthquakeAmpDeg?: number;
+  earthquakeHz?: number;
+  reset?: boolean;
+  pan?: number;
+  tilt?: number;
+  release?: boolean;
 };
 export function validateSimulationCommand(value: unknown): SimulationCommand {
   if (!value || typeof value !== 'object' || Array.isArray(value))
@@ -24,8 +36,17 @@ export function validateSimulationCommand(value: unknown): SimulationCommand {
     step: ['steps', 'drive'],
     reset: [],
     motion: ['name'],
-    push: ['force', 'delay'],
+    push: ['force', 'delay', 'angleDeg', 'duration'],
     camera: ['azimuth', 'elevation', 'distance'],
+    chaos: [
+      'frictionScale',
+      'payloadKg',
+      'floorTiltDeg',
+      'earthquakeAmpDeg',
+      'earthquakeHz',
+      'reset',
+    ],
+    head: ['pan', 'tilt', 'release'],
   };
   const keys = Object.hasOwn(allowed, String(v.command)) ? allowed[String(v.command)] : undefined;
   if (!keys || Object.keys(v).some((k) => k !== 'command' && !keys.includes(k)))
@@ -34,9 +55,18 @@ export function validateSimulationCommand(value: unknown): SimulationCommand {
     ['steps', 1, 10],
     ['force', -9, 9],
     ['delay', 0, 5],
+    ['angleDeg', -360, 360],
+    ['duration', 0.04, 0.5],
     ['azimuth', -360, 360],
     ['elevation', -80, -5],
     ['distance', 0.4, 2.5],
+    ['frictionScale', 0.2, 1.5],
+    ['payloadKg', 0, 0.6],
+    ['floorTiltDeg', -6, 6],
+    ['earthquakeAmpDeg', 0, 4],
+    ['earthquakeHz', 0.5, 4],
+    ['pan', -1.2, 1.2],
+    ['tilt', -0.6, 0.6],
   ] as const) {
     if (v[key] === undefined) continue;
     if (
@@ -47,6 +77,11 @@ export function validateSimulationCommand(value: unknown): SimulationCommand {
       (key === 'steps' && !Number.isInteger(v[key]))
     )
       throw new Error('invalid_command');
+  }
+  for (const boolKey of ['reset', 'release'] as const) {
+    if (v[boolKey] !== undefined && typeof v[boolKey] !== 'boolean') {
+      throw new Error('invalid_command');
+    }
   }
   if (
     (v.command === 'push' && v.force === undefined) ||

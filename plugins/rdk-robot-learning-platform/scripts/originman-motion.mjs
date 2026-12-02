@@ -1,3 +1,5 @@
+import { PluginRequestError } from './plugin-errors.mjs';
+
 const motionId = { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,63}$' };
 export const motionProperties = {
   presetId: motionId,
@@ -215,12 +217,96 @@ export function summarizeOriginmanPresetTiers(presets = []) {
   return groups;
 }
 
+const RAD_TO_DEG = 180 / Math.PI;
+const STATIC_SPAN_RAD = 0.01;
+
+const ORIGINMAN_JOINT_LABELS = {
+  head_pan: '头部左右转',
+  head_tilt: '头部俯仰',
+  l_sho_pitch: '左肩前后摆',
+  l_sho_roll: '左肩侧抬',
+  l_el: '左肘',
+  l_hand: '左手',
+  r_sho_pitch: '右肩前后摆',
+  r_sho_roll: '右肩侧抬',
+  r_el: '右肘',
+  r_hand: '右手',
+  l_hip_roll: '左髋侧摆',
+  l_hip_pitch: '左髋前后摆',
+  l_knee: '左膝',
+  l_ank_pitch: '左踝俯仰',
+  l_ank_roll: '左踝侧倾',
+  r_hip_roll: '右髋侧摆',
+  r_hip_pitch: '右髋前后摆',
+  r_knee: '右膝',
+  r_ank_pitch: '右踝俯仰',
+  r_ank_roll: '右踝侧倾',
+};
+
+export function describeOriginmanJointName(name) {
+  const raw = String(name ?? '').trim();
+  const label = ORIGINMAN_JOINT_LABELS[raw];
+  return label ?? (raw || '未知关节');
+}
+
+export function summarizeMotionJoints(joints = []) {
+  if (!Array.isArray(joints) || !joints.length) {
+    return {
+      activeJointCount: 0,
+      topActiveJoints: [],
+      jointSummary: '',
+    };
+  }
+  const ranked = joints
+    .map((track, order) => {
+      const joint = String(track?.name ?? '').trim();
+      const min = Number(track?.min);
+      const max = Number(track?.max);
+      const valid = Number.isFinite(min) && Number.isFinite(max);
+      const span = valid ? Math.max(0, max - min) : 0;
+      return {
+        order,
+        joint,
+        label: describeOriginmanJointName(joint),
+        span,
+        moving: valid && span >= STATIC_SPAN_RAD,
+        minDeg: valid ? Math.round(min * RAD_TO_DEG) || 0 : 0,
+        maxDeg: valid ? Math.round(max * RAD_TO_DEG) || 0 : 0,
+      };
+    })
+    .filter((item) => item.moving);
+  ranked.sort((a, b) => (b.span !== a.span ? b.span - a.span : a.order - b.order));
+  const topActiveJoints = ranked.slice(0, 3).map(({ joint, label, span, minDeg, maxDeg }) => ({
+    joint,
+    label,
+    spanDeg: Math.max(1, Math.round(span * RAD_TO_DEG)),
+    minDeg,
+    maxDeg,
+  }));
+  const jointSummary = topActiveJoints.length
+    ? `全部 ${joints.length} 关节参与训练，${ranked.length} 个有明显摆动，摆幅最大：${topActiveJoints
+        .map((item) => `${item.label} ${item.spanDeg}°`)
+        .join('、')}`
+    : `全部 ${joints.length} 关节参与训练，当前轨迹基本保持站姿`;
+  return {
+    activeJointCount: ranked.length,
+    topActiveJoints,
+    jointSummary,
+  };
+}
+
 export function compactMotionPreview(preview) {
   if (!preview || typeof preview !== 'object' || Array.isArray(preview)) return preview;
   const { joints, frameIndices, ...rest } = preview;
+  const summary = Array.isArray(joints) ? summarizeMotionJoints(joints) : undefined;
   return {
     ...rest,
-    ...(Array.isArray(joints) ? { jointCount: joints.length } : {}),
+    ...(summary && {
+      jointCount: joints.length,
+      activeJointCount: summary.activeJointCount,
+      topActiveJoints: summary.topActiveJoints,
+      jointSummary: summary.jointSummary,
+    }),
     ...(Array.isArray(frameIndices) || Array.isArray(joints) ? { waveformOmitted: true } : {}),
   };
 }
@@ -237,14 +323,24 @@ export function validateReferenceDance(input) {
     Object.keys(input).some((key) => !Object.hasOwn(motionProperties, key)) ||
     Object.hasOwn(input, 'presetId') === Object.hasOwn(input, 'blocks')
   )
-    throw Error('请选择一支预置舞蹈，或提供动作组列表。');
+    throw new PluginRequestError(
+      'ORIGINMAN_MOTION_INVALID',
+      '请选择一支预置舞蹈，或提供动作组列表。',
+      {
+        httpStatus: 400,
+      },
+    );
   if (Object.hasOwn(input, 'presetId')) {
     if (
       typeof input.presetId !== 'string' ||
       !id.test(input.presetId) ||
       Object.keys(input).length !== 1
     )
-      throw Error('请选择有效的预置 ID，使用预置自带的节奏和过渡。');
+      throw new PluginRequestError(
+        'ORIGINMAN_MOTION_INVALID',
+        '请选择有效的预置 ID，使用预置自带的节奏和过渡。',
+        { httpStatus: 400 },
+      );
     return input;
   }
   if (
@@ -263,7 +359,11 @@ export function validateReferenceDance(input) {
           (!Number.isInteger(block.repeats) || block.repeats < 1 || block.repeats > 8)),
     )
   )
-    throw Error('请提供 1–128 个有效动作 ID，每项重复次数为 1–8。');
+    throw new PluginRequestError(
+      'ORIGINMAN_MOTION_INVALID',
+      '请提供 1–128 个有效动作 ID，每项重复次数为 1–8。',
+      { httpStatus: 400 },
+    );
   for (const [key, minimum, maximum] of [
     ['bpm', 80, 140],
     ['transitionSeconds', 0, 2],
@@ -272,7 +372,11 @@ export function validateReferenceDance(input) {
       input[key] !== undefined &&
       (!Number.isFinite(input[key]) || input[key] < minimum || input[key] > maximum)
     )
-      throw Error('请检查节奏（80–140 BPM）和过渡时间（0–2 秒）。');
+      throw new PluginRequestError(
+        'ORIGINMAN_MOTION_INVALID',
+        '请检查节奏（80–140 BPM）和过渡时间（0–2 秒）。',
+        { httpStatus: 400 },
+      );
   }
   return input;
 }
@@ -287,7 +391,11 @@ function validateReferenceSettings({ computeResourceId, numEnvs, referenceTraini
     referenceTrainingSteps > referenceBudget.maximum ||
     referenceTrainingSteps % referenceBudget.multipleOf !== 0
   )
-    throw Error('请提供有效的 Worker、并行环境数和 4,096 的倍数预算。');
+    throw new PluginRequestError(
+      'ORIGINMAN_MOTION_INVALID',
+      '请提供有效的 Worker、并行环境数和 4,096 的倍数预算。',
+      { httpStatus: 400 },
+    );
 }
 
 export async function prepareReferenceDance(input, contextId, upstream, signal) {
@@ -317,14 +425,24 @@ export async function prepareReferenceDance(input, contextId, upstream, signal) 
     ...(preview.stanceProfile && { expectedStanceProfile: preview.stanceProfile }),
   };
   const workerSelectionRequired = computeResourceId === undefined;
+  const blocksMode = Array.isArray(composition.blocks);
+  const compacted = compactMotionPreview(preview);
+  const durationText = Number.isFinite(Number(compacted?.seconds))
+    ? `${Number(compacted.seconds).toFixed(1)} 秒`
+    : '';
+  const previewBrief = [durationText, compacted?.jointSummary ?? ''].filter(Boolean).join('；');
   return {
     plan: { arguments: nextArguments, workspaceAccountId },
     response: {
       ...previewResult,
-      preview: compactMotionPreview(preview),
+      preview: compacted,
       contextId,
       trainingSubmitted: false,
       workerSelectionRequired,
+      ...(blocksMode && {
+        bpmNote:
+          '动作块按 50 Hz 原录轨迹原速拼接，bpm 仅用于节拍计数与分段标注，不改变关节轨迹速度；若需改变节奏请调整动作块、repeats 或 transitionSeconds。',
+      }),
       nextTool: 'rdk_originman_dance_train',
       nextArguments,
       ...(workerSelectionRequired && {
@@ -334,10 +452,10 @@ export async function prepareReferenceDance(input, contextId, upstream, signal) 
         },
       }),
       studentReply: workerSelectionRequired
-        ? '参考舞蹈已预览。请选择一个支持跟跳的 Worker。'
-        : '参考舞蹈和训练配置已准备好。',
+        ? `参考舞蹈已校验通过${previewBrief ? `（${previewBrief}）` : ''}。请选择一个支持跟跳的 Worker。`
+        : `参考舞蹈和训练配置已准备好${previewBrief ? `（${previewBrief}）` : ''}。`,
       delivery:
-        '先展示轨迹（帧数、时长、BPM 与轨迹摘要）和配置；若用户本轮明确只要预览或暂不训练，展示完预览（以及如有 studioNavigation 则打开页面）后直接结束本轮，不要再额外调用 rdk_originman_dance_draft、rdk_runs_list 或本机 exec。等用户明确要求开始训练后再在同一对话按 nextArguments 提交。' +
+        '先展示轨迹（时长、帧数、BPM 与 preview.jointSummary 中的中文关节幅度，用度数 ° 说明而非堆砌英文关节缩写或 rad；并提醒训练自动覆盖全部关节）和配置；若用户本轮明确只要预览或暂不训练，展示完预览（以及如有 studioNavigation 则打开页面）后直接结束本轮，不要再额外调用 rdk_originman_dance_draft、rdk_runs_list 或本机 exec。等用户明确要求开始训练后再在同一对话按 nextArguments 提交。' +
         (workerSelectionRequired
           ? '需要提交训练前再从 workerLookup 取得当前账号的算力，使用用户选定的准确 computeResourceId 补齐参数。'
           : ''),
@@ -362,10 +480,19 @@ export async function trainReferenceDance(args, upstream, signal, plan) {
   if (
     Object.keys(extra).length ||
     typeof contextId !== 'string' ||
-    !/^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$/.test(contextId) ||
-    computeResourceId === undefined
+    !/^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$/.test(contextId)
   )
-    throw Error('请沿用预览的实验标识，并选定一个支持跟跳的 Worker。');
+    throw new PluginRequestError(
+      'ORIGINMAN_MOTION_INVALID',
+      '请沿用预览的实验标识，并选定一个支持跟跳的 Worker。',
+      { httpStatus: 400 },
+    );
+  if (computeResourceId === undefined)
+    throw new PluginRequestError(
+      'ORIGINMAN_WORKER_REQUIRED',
+      '缺少训练算力 computeResourceId。请沿用预览的实验标识，并选定一个支持跟跳的 Worker。',
+      { httpStatus: 400 },
+    );
   const composition = validateReferenceDance(dance);
   const expectedAccountId = plan?.workspaceAccountId;
   const { preview } = await upstream.previewOriginmanMotion(composition, {

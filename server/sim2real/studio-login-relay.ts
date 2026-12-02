@@ -1,6 +1,11 @@
 import { Router, type Request, type Response } from 'express';
 
-import { requestIsSecure, studioSessionClearCookieHeaders } from './studio-direct-relay.js';
+import {
+  STUDIO_DIRECT_SESSION_COOKIES,
+  requestIsSecure,
+  studioSessionClearCookieHeaders,
+} from './studio-direct-relay.js';
+import { USER_CENTER_SESSION_COOKIE } from './user-center-auth.js';
 import {
   STUDIO_WEB_CLOUD_SESSION_COOKIE,
   decodeStudioWebCloudCookie,
@@ -30,10 +35,19 @@ const MAX_RELAY_SET_COOKIE_COUNT = 8;
 const MAX_RELAY_SET_COOKIE_CHARS = 8_192;
 const DEFAULT_SHELL_URL = 'https://rdkstudio.d-robotics.cc';
 
-function studioShellLoginUrl(): string | null {
-  const raw = String(process.env.RDK_SIM2REAL_STUDIO_SHELL_URL ?? '')
+function configuredStudioShellOrigin(): string {
+  return String(
+    process.env.RDK_SIM2REAL_STUDIO_SHELL_URL ||
+      process.env.RDK_SIM2REAL_STUDIO_ORIGIN ||
+      process.env.RDK_SIM2REAL_STUDIO_EXEC_ORIGIN ||
+      '',
+  )
     .trim()
     .replace(/\/+$/, '');
+}
+
+function studioShellLoginUrl(): string | null {
+  const raw = configuredStudioShellOrigin();
   const base = raw || DEFAULT_SHELL_URL;
   try {
     const parsed = new URL(`${base}/api/sso/direct/login`);
@@ -51,9 +65,7 @@ function studioShellLoginUrl(): string | null {
 }
 
 function studioShellBaseUrl(): string | null {
-  const raw = String(process.env.RDK_SIM2REAL_STUDIO_SHELL_URL ?? '')
-    .trim()
-    .replace(/\/+$/, '');
+  const raw = configuredStudioShellOrigin();
   const base = raw || DEFAULT_SHELL_URL;
   try {
     const parsed = new URL(base);
@@ -149,7 +161,7 @@ function safeRelaySetCookies(setCookie: string[]): string[] {
         typeof cookie === 'string' &&
         cookie.length <= MAX_RELAY_SET_COOKIE_CHARS &&
         !/[\u0000-\u001f\u007f]/.test(cookie) &&
-        cookie.startsWith(`${STUDIO_WEB_CLOUD_SESSION_COOKIE}=`),
+        STUDIO_DIRECT_SESSION_COOKIES.some((name) => cookie.startsWith(`${name}=`)),
     )
     .slice(0, MAX_RELAY_SET_COOKIE_COUNT);
 }
@@ -193,14 +205,6 @@ async function relayLoginUpstream(
   }
 }
 
-function hasUsableCookie(setCookie: string[]): boolean {
-  return setCookie.some(
-    (cookie) =>
-      cookie.startsWith(`${STUDIO_WEB_CLOUD_SESSION_COOKIE}=`) &&
-      decodeStudioWebCloudCookie(parseCookieValueFromSetCookie(cookie)) !== null,
-  );
-}
-
 function parseCookieValueFromSetCookie(cookie: string): string {
   const value = cookie.split(';')[0] ?? '';
   const equals = value.indexOf('=');
@@ -212,7 +216,16 @@ function parseCookieValueFromSetCookie(cookie: string): string {
   }
 }
 
-function appendSetCookies(response: Response, setCookie: string[]): void {
+function hardenRelayedSetCookie(cookie: string, secure: boolean): string {
+  const withPath = /;\s*path=/i.test(cookie) ? cookie : `${cookie}; Path=/`;
+  const withHttpOnly = /;\s*httponly\b/i.test(withPath) ? withPath : `${withPath}; HttpOnly`;
+  const withSameSite = /;\s*samesite=/i.test(withHttpOnly)
+    ? withHttpOnly
+    : `${withHttpOnly}; SameSite=Lax`;
+  return secure && !/;\s*secure\b/i.test(withSameSite) ? `${withSameSite}; Secure` : withSameSite;
+}
+
+function appendSetCookies(response: Response, setCookie: string[], secure: boolean): void {
   const existing = response.getHeader('Set-Cookie');
   const list =
     existing === undefined
@@ -220,12 +233,12 @@ function appendSetCookies(response: Response, setCookie: string[]): void {
       : Array.isArray(existing)
         ? existing.map(String)
         : [String(existing)];
-  // Only adopt the Studio web-cloud session cookie; a Studio login response
-  // may also refresh the legacy rdk_sso_session id cookie, which this service
-  // cannot validate, so it is deliberately dropped here.
-  const adopted = setCookie.filter((cookie) =>
-    cookie.startsWith(`${STUDIO_WEB_CLOUD_SESSION_COOKIE}=`),
-  );
+  // Preserve Studio's full companion cookie tuple (rdk_sso_web_session,
+  // rdk_sso_session, token) and harden Path/HttpOnly/SameSite/Secure attributes
+  // so login stays synced with Studio shell and matches logout clearing.
+  const adopted = setCookie
+    .filter((cookie) => STUDIO_DIRECT_SESSION_COOKIES.some((name) => cookie.startsWith(`${name}=`)))
+    .map((cookie) => hardenRelayedSetCookie(cookie, secure));
   response.setHeader('Set-Cookie', [...list, ...adopted]);
 }
 
@@ -386,32 +399,37 @@ export function createStudioLoginRelayRouter(
         });
         return;
       }
-      if (!hasUsableCookie(relayed.setCookie)) {
-        onLoginAttempt?.({ method, outcome: 'error', errorCode: 'COOKIE_MISSING' });
-        relayJson(response, 502, {
-          ok: false,
-          error: 'SIM2REAL_LOGIN_COOKIE_MISSING',
-          message: 'Studio 登录成功但未返回可识别的会话 Cookie，请改从 RDK Studio 主站登录。',
-          retryable: true,
-        });
-        return;
+      let decoded: ReturnType<typeof decodeStudioWebCloudCookie> = null;
+      for (const cookie of relayed.setCookie) {
+        if (!cookie.startsWith(`${STUDIO_WEB_CLOUD_SESSION_COOKIE}=`)) continue;
+        const candidate = decodeStudioWebCloudCookie(parseCookieValueFromSetCookie(cookie));
+        if (candidate) {
+          decoded = candidate;
+          break;
+        }
       }
-      appendSetCookies(response, relayed.setCookie);
-      const adoptedCookie = relayed.setCookie.find((cookie) =>
-        cookie.startsWith(`${STUDIO_WEB_CLOUD_SESSION_COOKIE}=`),
-      );
-      const decoded = adoptedCookie
-        ? decodeStudioWebCloudCookie(parseCookieValueFromSetCookie(adoptedCookie))
-        : null;
       if (!decoded) {
-        onLoginAttempt?.({ method, outcome: 'error', errorCode: 'COOKIE_INVALID' });
+        const hadAnySessionHeader = relayed.setCookie.some((cookie) =>
+          cookie.startsWith(`${STUDIO_WEB_CLOUD_SESSION_COOKIE}=`),
+        );
+        onLoginAttempt?.({
+          method,
+          outcome: 'error',
+          errorCode: hadAnySessionHeader ? 'COOKIE_INVALID' : 'COOKIE_MISSING',
+        });
         relayJson(response, 502, {
           ok: false,
-          error: 'SIM2REAL_LOGIN_COOKIE_INVALID',
-          message: '登录会话无法解析，请改从 RDK Studio 主站登录。',
+          error: hadAnySessionHeader
+            ? 'SIM2REAL_LOGIN_COOKIE_INVALID'
+            : 'SIM2REAL_LOGIN_COOKIE_MISSING',
+          message: hadAnySessionHeader
+            ? '登录会话无法解析，请改从 RDK Studio 主站登录。'
+            : 'Studio 登录成功但未返回可识别的会话 Cookie，请改从 RDK Studio 主站登录。',
+          ...(hadAnySessionHeader ? {} : { retryable: true }),
         });
         return;
       }
+      appendSetCookies(response, relayed.setCookie, requestIsSecure(request));
       onLoginAttempt?.({ method, outcome: 'ok', statusCode: 200 });
       relayJson(response, 200, {
         ok: true,
@@ -425,12 +443,16 @@ export function createStudioLoginRelayRouter(
     })().catch(next);
   });
 
-  /** POST /api/sso/logout — 失效全部会话 cookie（与 GET 登出路由同一份头）。 */
+  /** POST /api/sso/logout — 失效全部会话 cookie（含 Studio 与 user-center 模式）。 */
   router.post('/api/sso/logout', (request: Request, response: Response) => {
+    const secure = requestIsSecure(request);
     response
       .status(200)
       .setHeader('Cache-Control', 'no-store')
-      .setHeader('Set-Cookie', studioSessionClearCookieHeaders(requestIsSecure(request)))
+      .setHeader('Set-Cookie', [
+        ...studioSessionClearCookieHeaders(secure),
+        `${USER_CENTER_SESSION_COOKIE}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`,
+      ])
       .json({ ok: true });
   });
 

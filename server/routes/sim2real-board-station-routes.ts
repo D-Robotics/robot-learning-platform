@@ -874,7 +874,7 @@ export function registerSim2RealBoardStationRoutes(
       const devices = await visibleDevicesForAuth(owner);
       response.json({
         ok: true,
-        agentConfigured: isBoardAgentConfigured(),
+        agentConfigured: isBoardAgentConfigured() || Boolean(deps.hasDesktopRelay?.(owner)),
         devices: devices.map((device) => {
           const summary = publicDeviceSummary(device);
           return {
@@ -898,7 +898,10 @@ export function registerSim2RealBoardStationRoutes(
   // keeps the platform read-only. The proxy re-validates and clamps every
   // value the browser sends; the agent clamps again on the board.
 
-  const drivePlatformEnabled = () => stationSwitchEnabled('drive');
+  const switchScope = (owner: string | undefined): string | undefined =>
+    auth.isMultiUserDeployment() && owner ? owner : undefined;
+  const drivePlatformEnabled = (owner?: string) =>
+    stationSwitchEnabled('drive', switchScope(owner));
   const DRIVE_PROXY_MAX_LINEAR = 0.3;
   const DRIVE_PROXY_MAX_ANGULAR = 1.0;
   const DRIVE_PROXY_MAX_WINDOW_SEC = 2.0;
@@ -935,14 +938,14 @@ export function registerSim2RealBoardStationRoutes(
             active: false,
             lastStopReason: 'board-agent-unreachable',
           },
-          platformEnabled: drivePlatformEnabled(),
+          platformEnabled: drivePlatformEnabled(resolved.owner),
           actuatorPolicy: null,
         });
         return;
       }
       response.json({
         ok: true,
-        platformEnabled: drivePlatformEnabled(),
+        platformEnabled: drivePlatformEnabled(resolved.owner),
         drive: agent.drive ?? null,
         actuatorPolicy: agent.actuatorPolicy ?? null,
       });
@@ -961,11 +964,12 @@ export function registerSim2RealBoardStationRoutes(
       const owner = requestOwner(request, response);
       if (owner === null) return;
       noStore(response);
+      const scope = switchScope(owner);
       response.json({
         ok: true,
-        drive: stationSwitchEnabled('drive'),
-        policy: stationSwitchEnabled('policy'),
-        arm: stationSwitchEnabled('arm'),
+        drive: stationSwitchEnabled('drive', scope),
+        policy: stationSwitchEnabled('policy', scope),
+        arm: stationSwitchEnabled('arm', scope),
       });
     }),
   );
@@ -1040,23 +1044,24 @@ export function registerSim2RealBoardStationRoutes(
         );
         return;
       }
+      const scope = switchScope(owner);
       if (patch.drive !== undefined) {
-        if (body.reset === true) clearStationSwitch('drive');
-        else setStationSwitch('drive', patch.drive);
+        if (body.reset === true) clearStationSwitch('drive', scope);
+        else setStationSwitch('drive', patch.drive, scope);
       }
       if (patch.policy !== undefined) {
-        if (body.reset === true) clearStationSwitch('policy');
-        else setStationSwitch('policy', patch.policy);
+        if (body.reset === true) clearStationSwitch('policy', scope);
+        else setStationSwitch('policy', patch.policy, scope);
       }
       if (patch.arm !== undefined) {
-        if (body.reset === true) clearStationSwitch('arm');
-        else setStationSwitch('arm', patch.arm);
+        if (body.reset === true) clearStationSwitch('arm', scope);
+        else setStationSwitch('arm', patch.arm, scope);
       }
       response.json({
         ok: true,
-        drive: stationSwitchEnabled('drive'),
-        policy: stationSwitchEnabled('policy'),
-        arm: stationSwitchEnabled('arm'),
+        drive: stationSwitchEnabled('drive', scope),
+        policy: stationSwitchEnabled('policy', scope),
+        arm: stationSwitchEnabled('arm', scope),
       });
     }),
   );
@@ -1069,7 +1074,7 @@ export function registerSim2RealBoardStationRoutes(
       if (!resolved) return;
       if (!requirePermission(request, response, SIM2REAL_PERMISSIONS.operate)) return;
       noStore(response);
-      if (!drivePlatformEnabled()) {
+      if (!drivePlatformEnabled(resolved.owner)) {
         sendApiError(
           response,
           409,
@@ -1155,7 +1160,7 @@ export function registerSim2RealBoardStationRoutes(
   // in-flight move cannot be interrupted — arm/stop refuses NEW commands
   // and best-effort returns home, and the arm's physical e-stop stays the
   // final safety floor.
-  const armPlatformEnabled = () => stationSwitchEnabled('arm');
+  const armPlatformEnabled = (owner?: string) => stationSwitchEnabled('arm', switchScope(owner));
   const ARM_PROXY_WORKSPACE_MM: Record<'x' | 'y' | 'z', [number, number]> = {
     x: [120, 450],
     y: [-250, 250],
@@ -1194,13 +1199,13 @@ export function registerSim2RealBoardStationRoutes(
       if (!agent) {
         sendStationOffline(response, '实体板卡当前离线，无法读取机械臂状态。', {
           arm: { available: false, reason: 'board-agent-unreachable' },
-          platformEnabled: armPlatformEnabled(),
+          platformEnabled: armPlatformEnabled(resolved.owner),
         });
         return;
       }
       response.json({
         ok: true,
-        platformEnabled: armPlatformEnabled(),
+        platformEnabled: armPlatformEnabled(resolved.owner),
         arm: agent.arm ?? null,
         capabilities: agent.capabilities ?? [],
       });
@@ -1215,7 +1220,7 @@ export function registerSim2RealBoardStationRoutes(
       if (!resolved) return;
       if (!requirePermission(request, response, SIM2REAL_PERMISSIONS.operate)) return;
       noStore(response);
-      if (!armPlatformEnabled()) {
+      if (!armPlatformEnabled(resolved.owner)) {
         sendApiError(
           response,
           409,
@@ -1270,7 +1275,7 @@ export function registerSim2RealBoardStationRoutes(
       if (!resolved) return;
       if (!requirePermission(request, response, SIM2REAL_PERMISSIONS.operate)) return;
       noStore(response);
-      if (!armPlatformEnabled()) {
+      if (!armPlatformEnabled(resolved.owner)) {
         sendApiError(
           response,
           409,
@@ -1358,7 +1363,8 @@ export function registerSim2RealBoardStationRoutes(
   // so policy motion requires all three. `policy/stop` (like drive/stop) is
   // always forwarded regardless of switches.
 
-  const policyPlatformEnabled = () => stationSwitchEnabled('policy');
+  const policyPlatformEnabled = (owner?: string) =>
+    stationSwitchEnabled('policy', switchScope(owner));
 
   /**
    * Deploy-time opt-in: refuse to load a staged policy unless a passing board
@@ -1379,8 +1385,8 @@ export function registerSim2RealBoardStationRoutes(
       const agent = await stationAgentFetch('/v1/station/policy', stationOptions(request));
       if (!agent || typeof agent !== 'object') {
         sendStationOffline(response, '实体板卡当前离线，无法读取策略运行时状态。', {
-          platformEnabled: policyPlatformEnabled(),
-          drivePlatformEnabled: drivePlatformEnabled(),
+          platformEnabled: policyPlatformEnabled(resolved.owner),
+          drivePlatformEnabled: drivePlatformEnabled(resolved.owner),
           policy: {
             ...offlineAgent('board-agent-unreachable'),
             enabled: false,
@@ -1395,8 +1401,8 @@ export function registerSim2RealBoardStationRoutes(
         online: true,
         available: true,
         state: 'online',
-        platformEnabled: policyPlatformEnabled(),
-        drivePlatformEnabled: drivePlatformEnabled(),
+        platformEnabled: policyPlatformEnabled(resolved.owner),
+        drivePlatformEnabled: drivePlatformEnabled(resolved.owner),
         policy: agent.policy ?? null,
         // Pre-motion timing evidence. The gate needs the *loaded* artifact's
         // digest, which only the board knows, so the verdict is derived here
@@ -1416,7 +1422,7 @@ export function registerSim2RealBoardStationRoutes(
       if (!resolved) return;
       if (!requirePermission(request, response, 'edit-or-operate')) return;
       noStore(response);
-      if (!policyPlatformEnabled()) {
+      if (!policyPlatformEnabled(resolved.owner)) {
         sendApiError(
           response,
           409,
@@ -2078,10 +2084,18 @@ export function registerSim2RealBoardStationRoutes(
       if (!agent) {
         sendStationOffline(response, '实体板卡当前离线，暂时无法读取板端策略制品列表。', {
           files: [],
+          policies: [],
         });
         return;
       }
-      response.status(agent.status).json(agent.payload);
+      const normalizedFilesPayload =
+        agent.payload &&
+        typeof agent.payload === 'object' &&
+        Array.isArray(agent.payload.policies) &&
+        !Array.isArray(agent.payload.files)
+          ? { ...agent.payload, files: agent.payload.policies }
+          : agent.payload;
+      response.status(agent.status).json(normalizedFilesPayload);
     }),
   );
 
@@ -2103,7 +2117,7 @@ export function registerSim2RealBoardStationRoutes(
       if (!resolved) return;
       if (!requirePermission(request, response, 'edit-or-operate')) return;
       noStore(response);
-      if (!policyPlatformEnabled()) {
+      if (!policyPlatformEnabled(resolved.owner)) {
         sendApiError(
           response,
           409,
@@ -2225,7 +2239,25 @@ export function registerSim2RealBoardStationRoutes(
         );
         return;
       }
-      response.status(agent.status).json(agent.payload);
+      const stagePayload =
+        agent.status >= 200 &&
+        agent.status < 300 &&
+        agent.payload &&
+        typeof agent.payload === 'object' &&
+        agent.payload.ok === true
+          ? {
+              ...agent.payload,
+              filename:
+                typeof agent.payload.filename === 'string' ? agent.payload.filename : filename,
+              file:
+                typeof agent.payload.file === 'string'
+                  ? agent.payload.file
+                  : typeof agent.payload.path === 'string'
+                    ? agent.payload.path
+                    : filename,
+            }
+          : agent.payload;
+      response.status(agent.status).json(stagePayload);
     }),
   );
 
@@ -2237,7 +2269,7 @@ export function registerSim2RealBoardStationRoutes(
       if (!resolved) return;
       if (!requirePermission(request, response, SIM2REAL_PERMISSIONS.operate)) return;
       noStore(response);
-      if (!policyPlatformEnabled()) {
+      if (!policyPlatformEnabled(resolved.owner)) {
         sendApiError(
           response,
           409,
@@ -2247,7 +2279,7 @@ export function registerSim2RealBoardStationRoutes(
         );
         return;
       }
-      if (!drivePlatformEnabled()) {
+      if (!drivePlatformEnabled(resolved.owner)) {
         sendApiError(
           response,
           409,
@@ -2321,7 +2353,7 @@ export function registerSim2RealBoardStationRoutes(
       if (!resolved) return;
       if (!requirePermission(request, response, SIM2REAL_PERMISSIONS.operate)) return;
       noStore(response);
-      if (!policyPlatformEnabled()) {
+      if (!policyPlatformEnabled(resolved.owner)) {
         sendApiError(
           response,
           409,

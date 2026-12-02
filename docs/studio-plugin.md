@@ -9,11 +9,11 @@ MCP 注册到 Studio，使用同一套平台 API 和账号权限，不复制训�
 Studio 的 `server/plugins/plugin-manifest.ts` 优先识别
 `.rdstudio-plugin/plugin.json`，再识别 `.codex-plugin/plugin.json` 和根目录
 `plugin.json`。manifest 的 `mcpServers` 指向插件内的 `.mcp.json`。本地插件中心
-通过 `POST /api/plugins/import` 复制目录、登记安装记录，MCP resolver 在插件启用后
+通过插件导入能力（现为 `POST /api/capabilities/plugins/install` / `runPluginImport`，旧版为 `POST /api/plugins/import`）复制目录、登记安装记录，`plugin-mcp-runtime`（旧版为 MCP resolver）在插件启用后
 读取声明。Web Cloud 的用户插件目录安装当前明确拒绝；本文的导入步骤适用于桌面和
 本地 Studio。
 
-Studio 还必须在 `loadStudioMcpTools()` 中消费启用的插件配置，使用现有 MCP loader、
+Studio 还必须在 `loadRunMcpHost()`（旧版为 `loadStudioMcpTools()`）中消费启用的插件配置，使用现有 MCP loader、
 默认审批边界和连接关闭机制。旧版宿主仅有目录 scanner/resolver，尚未接入这个运行时
 消费入口：目录安装成功与 `tools/list` 成功都不能证明 Agent 能调用插件。下面的
 `--studio-root` 门禁会通过真实 loader 调用 Tool，缺少接线时直接失败。
@@ -37,7 +37,7 @@ node scripts/export-studio-plugin.mjs \
 
 脚本返回 `pluginDirectory`。在 Studio 插件中心选择“从目录导入插件”，填入该目录，
 导入后检查插件已启用。插件名为 `rdk-robot-learning-platform`，MCP server 名为
-`rdk-learning-platform`，不会占用 Studio 保留的 `rdk` 或 `rdk-docs` 名称。
+`rdk-robot-learning-platform`，不会占用 Studio 保留的 `rdk` 或 `rdk-docs` 名称。
 
 导出目录已存在时脚本会拒绝覆盖。需要重新配置平台地址或运行时位置时，使用新的输出
 目录，再通过 Studio 的覆盖安装操作更新。可选 `--runtime-root` 指定另一个已经安装
@@ -72,7 +72,7 @@ node scripts/export-studio-plugin.mjs \
 不执行隐式授权；Web Cloud 通用插件加载继续遵守宿主能力门禁。
 
 完成连接后，先精确加载 `rdk-platform-setup`，再调用 `rdk_platform_status`、
-`rdk_workspace_overview` 核对账号和服务。导出包带有 10 个带前缀的技能和参考资料。
+`rdk_workspace_overview` 核对账号和服务。导出包带有 13 个带前缀的技能和参考资料。
 宿主还需在 Agent 默认技能注册表中发现启用插件；插件中心显示技能并不证明
 `load_skill` 可加载它们。旧版桌面客户端需要兼容设置或升级宿主。
 
@@ -96,8 +96,8 @@ node scripts/verify-studio-plugin.mjs --studio-root <Studio源码目录>
 ```
 
 原生导入验证使用临时配置和数据目录，不修改 Studio 源码或用户已安装的插件。
-它通过真实 `loadStudioMcpTools()` 获取并执行 Tool，调用学习平台的真实项目路由，
+它通过真实 `loadRunMcpHost()`（旧版兼容 `loadStudioMcpTools()`）获取并执行 Tool，调用学习平台的真实项目路由，
 验证私有 Cookie 文件经过 stdio SDK 后仍可认证，并且只返回对应账号的项目；同时
-验证默认审批边界、连接关闭和关闭通用 MCP 时不暴露插件工具；另外通过真实 MossApp 默认注册表发现 10 个技能，并用 load_skill 加载 setup 与 training-runs，禁用后不再可见。这些认证值属于测试
+验证默认审批边界、连接关闭和关闭通用 MCP 时不暴露插件工具；另外通过真实 MossApp 默认注册表发现 13 个技能，并用 load_skill 加载 setup 与 training-runs，禁用后不再可见。这些认证值属于测试
 fixture，不使用用户真实登录凭据。
 不提供 `--studio-root` 时，只验证连接器导出与 MCP 冷启动，不声称已验证 Studio 安装。

@@ -16,6 +16,8 @@ import {
   setStudioDesktopBridgeGate,
   studioDesktopBridge,
 } from './studio-desktop-bridge.js';
+import { studioDesktopRelay } from './studio-desktop-relay.js';
+import { appendDesktopRelayDevices } from './studio-desktop-relay-devices.js';
 
 // Wire the tunnel manager's data-dir resolution to the adapters' own resolver
 // (kept as an explicit init call instead of a direct import so this module
@@ -298,6 +300,7 @@ function contentSecurityPolicy(): string | null {
     // that actually protects the page.
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
+    "media-src 'self' blob:",
     "font-src 'self' data:",
     `connect-src ${connectSources.join(' ')}`,
     "worker-src 'self' blob:",
@@ -371,7 +374,7 @@ export function isSSORequired(): boolean {
     String(process.env.RDK_SIM2REAL_SSO_REQUIRED || process.env.SSO_REQUIRED || '').trim() ===
       '1' ||
     String(process.env.RDK_STUDIO_DEPLOYMENT_PROFILE || '').trim() === 'web-cloud' ||
-    ['trusted-proxy', 'user-center'].includes(
+    ['trusted-proxy', 'user-center', 'studio-cookie'].includes(
       String(process.env.RDK_SIM2REAL_AUTH_MODE || '')
         .trim()
         .toLowerCase(),
@@ -434,6 +437,7 @@ export const sim2RealCsrfMiddleware: RequestHandler = (request, response, next) 
     const configured = String(
       process.env.RDK_SIM2REAL_ALLOWED_ORIGINS ??
         process.env.RDK_SIM2REAL_PUBLIC_ORIGIN ??
+        process.env.RDK_STUDIO_WEB_PUBLIC_ORIGIN ??
         'https://rdkstudio.d-robotics.cc',
     )
       .split(',')
@@ -1103,7 +1107,9 @@ export function studioBridgeConfiguration(): {
   deviceId: string;
   agentPort: number;
 } | null {
-  const origin = safeStudioOrigin(process.env.RDK_SIM2REAL_STUDIO_EXEC_ORIGIN);
+  const origin = safeStudioOrigin(
+    process.env.RDK_SIM2REAL_STUDIO_EXEC_ORIGIN || process.env.RDK_SIM2REAL_STUDIO_ORIGIN,
+  );
   const deviceId = String(process.env.RDK_SIM2REAL_STUDIO_DEVICE_ID ?? '').trim();
   const agentPort = Number(process.env.RDK_SIM2REAL_STUDIO_AGENT_PORT ?? 19100);
   if (!origin) return null;
@@ -1157,7 +1163,9 @@ export const runOnDevice = async (
     Object.prototype.hasOwnProperty.call(options, 'bridgeOwnerKey');
   const requestedBridgeDeviceId = String(options.bridgeDeviceId ?? '').trim();
   const requestedBridgeOwnerKey = String(options.bridgeOwnerKey ?? '').trim();
-  const bridgeTarget = (await readDevices()).find(
+  const relayOwnerFromKey = /^sso:(.+):web$/.exec(requestedBridgeOwnerKey)?.[1];
+  const candidateDevices = appendDesktopRelayDevices(await readDevices(), relayOwnerFromKey);
+  const bridgeTarget = candidateDevices.find(
     (device) =>
       device.id === id &&
       device.connectionMode === 'bridge' &&
@@ -1171,6 +1179,49 @@ export const runOnDevice = async (
   // selecting another tenant's colliding id or silently falling back to a
   // process-wide agent.
   if (bridgeHintProvided && !bridgeTarget) return null;
+  if (bridgeTarget?.bridgeId === 'studio-desktop-relay' && relayOwnerFromKey) {
+    try {
+      const reply = await studioDesktopRelay.request(
+        relayOwnerFromKey,
+        id,
+        {
+          method: 'POST',
+          path: `/v1/devices/${encodeURIComponent(id)}/commands`,
+          body: JSON.stringify({ commands: commands.slice(0, 8) }),
+          agentToken: platformSetting('RDK_SIM2REAL_BOARD_AGENT_TOKEN'),
+        },
+        {
+          timeoutMs: adapterTimeout(options.timeoutMs),
+          signal: options.abortSignal,
+        },
+      );
+      if (
+        !reply ||
+        !('body' in reply) ||
+        reply.status < 200 ||
+        reply.status >= 300 ||
+        !/^application\/json(?:\s*;|$)/i.test(reply.contentType)
+      ) {
+        return null;
+      }
+      const parsed = JSON.parse(reply.body) as Record<string, unknown>;
+      const output = parsed && safeAgentOutput(parsed.output);
+      if (!parsed || !output) return null;
+      return {
+        device: projectBoardAgentDevice(parsed.device, id),
+        output,
+        ...(typeof parsed.exitCode === 'number' && Number.isSafeInteger(parsed.exitCode)
+          ? { exitCode: parsed.exitCode }
+          : {}),
+        ...(typeof parsed.mock === 'boolean' ? { mock: parsed.mock } : {}),
+        ...(typeof parsed.actuatorControl === 'boolean'
+          ? { actuatorControl: parsed.actuatorControl }
+          : {}),
+      };
+    } catch {
+      return null;
+    }
+  }
   // Studio's exec endpoint looks up the native registered id, while the raw
   // discovery id remains the owner-bound reconnect key. Legacy rows retain
   // their historical target when no native id was stored.
@@ -1364,7 +1415,10 @@ export function createDeviceBoardDetectRouter(
         return;
       }
       const ownerKey = principal?.accountId ? `sso:${principal.accountId}:web` : null;
-      const devices = (await readDevices()) as Array<Device & { bridgeOwnerKey?: string }>;
+      const devices = appendDesktopRelayDevices(
+        (await readDevices()) as Array<Device & { bridgeOwnerKey?: string }>,
+        principal?.accountId,
+      ) as Array<Device & { bridgeOwnerKey?: string }>;
       // Resolve the same owner-scoped row that will be passed to the runner;
       // duplicate bridge ids are valid across tenants and must not make one
       // account accidentally select another account's record.

@@ -78,7 +78,7 @@
       if (!checked.computeResource.engines?.includes(pending.body.training.engine)) { const error = new Error('所选资源未注册本次训练引擎，请重新选择执行资源'); error.status = 409; throw error; }
     }
     onAttempt?.();
-    return await request('/sim2real/runs', { method: 'POST', headers: { ...identityHeaders, 'Idempotency-Key': pending.key }, body: JSON.stringify(pending.body) });
+    return await request('/sim2real/runs', { method: 'POST', headers: { ...identityHeaders, 'Idempotency-Key': pending.key }, body: JSON.stringify({ ...pending.body, requestedVia: 'workbench' }) });
   }
 
   function mount({ request, apiPath, onConfigure, onSubmitted, onPreview }) {

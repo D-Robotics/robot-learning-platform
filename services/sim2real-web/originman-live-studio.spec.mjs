@@ -1,0 +1,485 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { JSDOM } from 'jsdom';
+
+import {
+  createOriginmanSandboxEngine,
+  ORIGINMAN_DRIVE_ACTIONS,
+  ORIGINMAN_GESTURE_ACTIONS,
+} from './public/originman-sim-engine.mjs';
+import { ORIGINMAN_JOINT_ORDER } from './public/originman-kinematics.mjs';
+import { mountOriginmanLiveStudio } from './public/originman-live-studio.mjs';
+import { mountOriginmanLiveTraining3D } from './public/originman-live-training-3d.mjs';
+
+test('sandbox engine supports simultaneous WASD, gestures, push, and non-blocking 50Hz recording', () => {
+  const engine = createOriginmanSandboxEngine();
+  engine.startRecording();
+  assert.equal(engine.isRecording(), true);
+
+  // Walk forward while simultaneously waving left arm during recording
+  engine.setDrive('walk-forward');
+  assert.equal(engine.triggerGesture('wave-left'), true);
+  let last;
+  for (let i = 0; i < 60; i++) last = engine.step(0.02);
+  assert.ok(last.rootPos[0] > 0.05, `expected forward travel > 0.05m, got ${last.rootPos[0]}`);
+  assert.equal(last.recording, true);
+  assert.equal(last.recordedFrames, 60);
+
+  // Turn left and apply a moderate lateral push while still recording
+  engine.setDrive('turn-left');
+  assert.equal(engine.applyPush({ forceN: 4.0, angleDeg: 90 }), true);
+  for (let i = 0; i < 40; i++) last = engine.step(0.02);
+  assert.ok(last.yawDegrees > 5, `expected yaw turn > 5 deg, got ${last.yawDegrees}`);
+  assert.equal(last.recordedFrames, 100);
+
+  engine.stopRecording();
+  assert.equal(engine.isRecording(), false);
+
+  // Verify JSONL export
+  const lines = engine.exportJsonl().split('\n').filter(Boolean);
+  assert.equal(lines.length, 100);
+  const firstRow = JSON.parse(lines[0]);
+  assert.equal(firstRow.controlHz, 50);
+  assert.equal(firstRow.joints.length, 20);
+
+  // Verify 50Hz Reference Trajectory export adheres to training contract
+  const traj = engine.exportReferenceTrajectory();
+  assert.equal(traj.schemaVersion, 1);
+  assert.equal(traj.fps, 50);
+  assert.deepEqual(traj.joint_names, [...ORIGINMAN_JOINT_ORDER]);
+  assert.equal(traj.joint_pos.length, 100);
+  assert.equal(traj.joint_vel.length, 100);
+  for (let i = 0; i < traj.joint_pos.length; i++) {
+    assert.equal(traj.joint_pos[i][0], 0, 'head_pan must be 0 in training reference');
+    assert.equal(traj.joint_pos[i][1], 0, 'head_tilt must be 0 in training reference');
+    for (let j = 2; j < 20; j++) {
+      assert.ok(Math.abs(traj.joint_pos[i][j]) <= 2.09);
+      if (i > 0) {
+        const speed = Math.abs(traj.joint_pos[i][j] - traj.joint_pos[i - 1][j]) * 50;
+        assert.ok(speed <= 6.001, `joint ${j} frame ${i} speed ${speed} exceeds 6.0 rad/s`);
+      }
+    }
+  }
+  assert.ok(Object.keys(ORIGINMAN_DRIVE_ACTIONS).length === 4);
+  assert.ok(Object.keys(ORIGINMAN_GESTURE_ACTIONS).length >= 8);
+});
+
+test('OriginmanLiveStudio mounts cleanly, allows recording + gestures, and sends trajectory to training', async () => {
+  const dom = new JSDOM('<div id="originman-sim-studio"></div>', {
+    url: 'https://platform.test/learning/?robot=originman#simulate',
+    pretendToBeVisual: true,
+  });
+  const { window } = dom;
+  const { document } = window;
+  window.OriginmanWebGL = {
+    supported: () => false,
+  };
+  let received = null;
+  const studio = mountOriginmanLiveStudio({
+    container: document.getElementById('originman-sim-studio'),
+    document,
+    window,
+    fetchImpl: async () => Response.json({ ok: true, mujocoAvailable: false, controlHz: 50 }),
+    onSendToTraining: async (traj, label) => {
+      received = { traj, label };
+    },
+  });
+  try {
+    studio.toggleRecording();
+    studio.triggerGesture('cheer');
+    for (let i = 0; i < 60; i++) studio.engine.step(0.02);
+    studio.toggleRecording();
+    assert.equal(studio.engine.getRecording().length, 60);
+    const sendBtn = [...document.querySelectorAll('button')].find((b) =>
+      b.textContent.includes('送入跟跳训练'),
+    );
+    assert.ok(sendBtn);
+    assert.equal(sendBtn.disabled, false);
+    sendBtn.click();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.ok(received);
+    assert.equal(received.traj.joint_pos.length, 60);
+  } finally {
+    studio.dispose();
+    dom.window.close();
+  }
+});
+
+test('OriginmanLiveTraining3D polls live-preview, renders policy + ghost poses, and degrades gracefully', async () => {
+  const dom = new JSDOM('<div id="run-live-3d-panel" hidden></div>', {
+    url: 'https://platform.test/learning/originman-reference-run.html?runId=run_live_3d',
+    pretendToBeVisual: true,
+  });
+  const { window } = dom;
+  const { document } = window;
+  const poseCalls = [];
+  const ghostCalls = [];
+  window.OriginmanWebGL = {
+    supported: () => true,
+    createArticulated: () => ({
+      setPose: (p) => poseCalls.push(p),
+      setGhostPose: (g) => ghostCalls.push(g),
+      setXRay: () => {},
+      setPreset: () => {},
+      attachOrbitControls: () => () => {},
+      dispose: () => {},
+    }),
+  };
+
+  let mode = 'upgrade-needed';
+  const sampleClip = {
+    schemaVersion: 1,
+    engine: 'originman-reference-ppo',
+    iteration: 3,
+    totalIterations: 16,
+    timesteps: 12288,
+    meanReward: 1.42,
+    trackingRmseRad: 0.088,
+    maxTiltDeg: 5.4,
+    fps: 25,
+    absoluteJoints: true,
+    jointNames: [...ORIGINMAN_JOINT_ORDER],
+    capturedAt: '2026-12-02T11:30:00Z',
+    frames: [
+      {
+        t: 0,
+        rootPos: [0, 0, 0.22],
+        rootQuat: [1, 0, 0, 0],
+        joints: new Array(20).fill(0),
+        refJoints: new Array(20).fill(0.05),
+        tiltDeg: 1.2,
+      },
+      {
+        t: 0.04,
+        rootPos: [0.01, 0, 0.22],
+        rootQuat: [1, 0, 0, 0],
+        joints: new Array(20).fill(0.1),
+        refJoints: new Array(20).fill(0.12),
+        tiltDeg: 2.3,
+      },
+    ],
+  };
+
+  const host = document.getElementById('run-live-3d-panel');
+  const viewer = mountOriginmanLiveTraining3D({
+    container: host,
+    document,
+    window,
+    pollIntervalMs: 60_000,
+    fetchImpl: async () =>
+      mode === 'upgrade-needed'
+        ? Response.json({
+            ok: true,
+            runId: 'run_live_3d',
+            available: false,
+            reason: 'worker-upgrade-required',
+          })
+        : Response.json({
+            ok: true,
+            runId: 'run_live_3d',
+            available: true,
+            preview: sampleClip,
+          }),
+  });
+  try {
+    // Non-OriginMan run stays hidden
+    viewer.updateRun({
+      run: { id: 'r1', taskId: 'microduck-walk', status: 'running' },
+      runId: 'r1',
+    });
+    assert.equal(host.hidden, true);
+
+    // Active OriginMan run shows panel and reports graceful fallback when older worker has no route
+    viewer.updateRun({
+      run: { id: 'run_live_3d', taskId: 'originman-reference-track', status: 'running' },
+      runId: 'run_live_3d',
+    });
+    assert.equal(host.hidden, false);
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    assert.match(host.textContent, /暂未开启实时 3D 动作流/);
+
+    // Once clip arrives, both main robot pose and translucent ghost reference pose are rendered
+    mode = 'ready';
+    await viewer.pollOnce();
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    assert.ok(poseCalls.length >= 1);
+    assert.ok(ghostCalls.some((g) => g && Array.isArray(g.joints) && g.joints.length === 20));
+    assert.match(host.textContent, /第 3\/16 轮/);
+    assert.match(host.textContent, /RMSE 0\.088 rad/);
+
+    // Terminal status hides the active training panel
+    viewer.updateRun({
+      run: { id: 'run_live_3d', taskId: 'originman-reference-track', status: 'completed' },
+      runId: 'run_live_3d',
+    });
+    assert.equal(host.hidden, true);
+  } finally {
+    viewer.dispose();
+    dom.window.close();
+  }
+});
+
+test('OriginmanLiveTraining3D renders real MuJoCo STL scene with packed bodiesSamples and ghost refBodiesSamples', async () => {
+  const dom = new JSDOM('<div id="run-live-3d-panel" hidden></div>', {
+    url: 'https://platform.test/learning/originman-reference-run.html?runId=run_stl_live',
+    pretendToBeVisual: true,
+  });
+  const { window } = dom;
+  const { document } = window;
+  let createCalls = 0;
+  const shownFrames = [];
+  const ghostFrames = [];
+  window.OriginmanWebGL = {
+    supported: () => true,
+    create: (_canvas, scene) => {
+      createCalls += 1;
+      assert.equal(scene.bodyCount, 4);
+      return {
+        showFrame: (a, b, alpha) => shownFrames.push({ a, b, alpha }),
+        setGhostFrame: (g) => ghostFrames.push(g),
+        setCamera: () => {},
+        setXRay: () => {},
+        setPreset: () => {},
+        attachOrbitControls: () => () => {},
+        dispose: () => {},
+      };
+    },
+    createArticulated: () => {
+      throw new Error('should prefer real MuJoCo STL renderer over articulated proxy');
+    },
+  };
+
+  const bodyCount = 4;
+  const frameCount = 2;
+  const raw = new Float32Array(frameCount * bodyCount * 7);
+  for (let f = 0; f < frameCount; f++) {
+    for (let b = 0; b < bodyCount; b++) {
+      const o = (f * bodyCount + b) * 7;
+      raw[o] = f * 0.02;
+      raw[o + 2] = 0.22;
+      raw[o + 3] = 1;
+    }
+  }
+  const packedB64 = Buffer.from(raw.buffer).toString('base64');
+  const fakeScene = {
+    sceneSha256: 'a'.repeat(64),
+    scene: {
+      version: 1,
+      bodyCount,
+      geoms: [],
+      meshes: { 0: { vertices: '', faces: '' } },
+    },
+  };
+  const clip = {
+    schemaVersion: 1,
+    renderKind: 'mujoco-scene',
+    engine: 'originman-reference-ppo',
+    iteration: 5,
+    totalIterations: 16,
+    timesteps: 20480,
+    meanReward: 2.1,
+    trackingRmseRad: 0.055,
+    maxTiltDeg: 4.1,
+    fps: 25,
+    sceneSha256: 'a'.repeat(64),
+    bodyCount,
+    frameCount,
+    frameTimes: [0, 0.04],
+    bodiesSamples: packedB64,
+    refBodiesSamples: packedB64,
+    capturedAt: '2026-12-02T11:55:00Z',
+  };
+
+  const host = document.getElementById('run-live-3d-panel');
+  const viewer = mountOriginmanLiveTraining3D({
+    container: host,
+    document,
+    window,
+    pollIntervalMs: 60_000,
+    fetchImpl: async (url) => {
+      if (String(url).includes('/live-preview-scene')) {
+        return Response.json({ ok: true, available: true, ...fakeScene });
+      }
+      return Response.json({ ok: true, available: true, preview: clip });
+    },
+  });
+  try {
+    viewer.updateRun({
+      run: { id: 'run_stl_live', taskId: 'originman-reference-track', status: 'running' },
+      runId: 'run_stl_live',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(createCalls, 1);
+    assert.equal(viewer.getRendererKind(), 'mujoco-stl');
+    assert.ok(shownFrames.length >= 1);
+    assert.equal(shownFrames[0].a.bodies.length, bodyCount * 7);
+    assert.ok(ghostFrames.some((g) => g && g.length === bodyCount * 7));
+    assert.match(host.textContent, /原版 MuJoCo STL 模型/);
+    assert.match(host.textContent, /第 5\/16 轮/);
+  } finally {
+    viewer.dispose();
+    dom.window.close();
+  }
+});
+
+test('Python live_preview.py captures real MuJoCo body poses and fallback joints cleanly', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rdk-live-preview-'));
+  try {
+    const pyScript = `
+import base64, json, sys
+from pathlib import Path
+import numpy as np
+sys.path.insert(0, "engines/originman-dance-ppo")
+from live_preview import ORIGINMAN_JOINT_ORDER, capture_live_preview_clip, write_live_preview
+
+class FakeJoint:
+    def __init__(self, idx): self.id = idx
+
+class FakeModel:
+    def __init__(self, nbody=0):
+        self.nbody = nbody
+        self.jnt_qposadr = list(range(7, 27))
+    def joint(self, name):
+        return FakeJoint(ORIGINMAN_JOINT_ORDER.index(name))
+
+class FakeData:
+    def __init__(self, nbody=0):
+        self.qpos = np.zeros(27, dtype=np.float64)
+        self.qpos[2] = 0.223
+        self.qpos[3] = 1.0
+        if nbody > 0:
+            self.xpos = np.zeros((nbody, 3), dtype=np.float64)
+            self.xpos[:, 2] = 0.223
+            self.xquat = np.zeros((nbody, 4), dtype=np.float64)
+            self.xquat[:, 0] = 1.0
+            self.subtree_com = np.zeros((nbody, 3), dtype=np.float64)
+            self.subtree_com[1] = [0.0, 0.0, 0.24]
+
+class FakeEnv:
+    def __init__(self, nbody=0):
+        self.model = FakeModel(nbody)
+        self.data = FakeData(nbody)
+        self.stance = self.data.qpos.copy()
+        self.qpos = np.arange(9, 27)
+        self.neutral = self.stance[self.qpos]
+        self.target = np.full((30, 18), 0.15, dtype=np.float64)
+        self.step_index = 0
+    def reset(self, options=None):
+        self.step_index = 0
+        self.data.qpos[:] = self.stance
+        return np.zeros(4, dtype=np.float32), {}
+    def step(self, action):
+        self.step_index += 1
+        self.data.qpos[9:27] = self.neutral + 0.1 * (self.step_index / 30.0)
+        done = self.step_index >= 24
+        return np.zeros(4, dtype=np.float32), 1.0, False, done, {"tiltDeg": 3.5}
+
+# 1. Real MuJoCo body-pose stream (xpos/xquat)
+env_mj = FakeEnv(nbody=22)
+clip_mj = capture_live_preview_clip(
+    env_mj, lambda obs: np.zeros(18),
+    engine="originman-reference-ppo",
+    iteration=2, total_iterations=8, timesteps=8192, mean_reward=1.25,
+    scene_sha256="a" * 64,
+    max_steps=40, stride=2,
+)
+out = write_live_preview(Path(sys.argv[1]), clip_mj)
+loaded = json.loads(out.read_text(encoding="utf-8"))
+assert loaded["schemaVersion"] == 1
+assert loaded["renderKind"] == "mujoco-scene"
+assert loaded["bodyCount"] == 22
+assert loaded["frameCount"] == 13
+raw_bytes = base64.b64decode(loaded["bodiesSamples"])
+assert len(raw_bytes) == 13 * 22 * 7 * 4
+assert loaded["trackingRmseRad"] >= 0
+
+# 2. Fallback 20-DOF joint clip when xpos/xquat absent
+env_fb = FakeEnv(nbody=0)
+clip_fb = capture_live_preview_clip(
+    env_fb, lambda obs: np.zeros(18),
+    engine="originman-reference-ppo",
+    iteration=1, total_iterations=8, timesteps=4096,
+    max_steps=20, stride=2,
+)
+assert clip_fb["renderKind"] == "articulated-joints"
+assert len(clip_fb["frames"]) == 11
+assert len(clip_fb["frames"][0]["joints"]) == 20
+
+# 3. ReferenceTracking-shaped env (uses tick instead of step_index, info["tilt"], info["jointSquaredError"])
+class FakeRefTrackEnv(FakeEnv):
+    def __init__(self):
+        super().__init__(nbody=0)
+        del self.step_index
+        self.tick = 0
+        self.target = np.linspace(0.0, 0.5, 30)[:, None] * np.ones((1, 18), dtype=np.float64)
+    def reset(self, options=None):
+        self.tick = 0
+        return np.zeros(4, dtype=np.float32), {}
+    def step(self, action):
+        self.data.qpos[9:27] = self.neutral + self.target[min(self.tick, len(self.target) - 1)]
+        self.tick += 1
+        done = self.tick >= 12
+        return np.zeros(4, dtype=np.float32), 1.0, False, done, {"tilt": 7.5, "jointSquaredError": 0.04}
+
+clip_ref = capture_live_preview_clip(
+    FakeRefTrackEnv(), lambda obs: np.zeros(18),
+    engine="originman-reference-ppo",
+    iteration=1, total_iterations=8, timesteps=4096,
+    max_steps=20, stride=2,
+)
+assert clip_ref["maxTiltDeg"] == 7.5
+assert abs(clip_ref["trackingRmseRad"] - 0.2) < 1e-4
+# Reference ghost must advance with tick rather than freezing at frame 0
+assert clip_ref["frames"][-1]["refJoints"] != clip_ref["frames"][0]["refJoints"]
+`;
+    execFileSync('python3', ['-c', pyScript, tmpDir], { encoding: 'utf8' });
+    const written = JSON.parse(fs.readFileSync(path.join(tmpDir, 'live-preview.json'), 'utf8'));
+    assert.equal(written.renderKind, 'mujoco-scene');
+    assert.equal(written.bodyCount, 22);
+    assert.equal(written.frameCount, 13);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('resolveAppUrl keeps /robotics-learning prefix on no-trailing-slash URLs and login.js blocks backslash open redirect', async () => {
+  const { resolveAppUrl } = await import('./public/originman-creative-decks.mjs');
+  const dom = new JSDOM(
+    '<!doctype html><html><head><meta name="rdk-sim2real-base-path" content="/robotics-learning"></head><body></body></html>',
+    { url: 'https://rdkstudio.d-robotics.cc/robotics-learning' },
+  );
+  try {
+    assert.equal(
+      resolveAppUrl('originman-scene-stl.json.gz', dom.window, 'file:///local/test.mjs'),
+      'https://rdkstudio.d-robotics.cc/robotics-learning/originman-scene-stl.json.gz',
+    );
+    assert.equal(
+      resolveAppUrl('./api/sim2real/runs/r1/live-preview', dom.window, 'file:///local/test.mjs'),
+      'https://rdkstudio.d-robotics.cc/robotics-learning/api/sim2real/runs/r1/live-preview',
+    );
+  } finally {
+    dom.window.close();
+  }
+
+  const loginScript = fs.readFileSync(new URL('./public/login.js', import.meta.url), 'utf8');
+  const loginDom = new JSDOM(
+    '<!doctype html><html><body><a id="sso-link" href="./api/sim2real/auth/uc/login">SSO</a></body></html>',
+    {
+      url: 'https://rdkstudio.d-robotics.cc/robotics-learning/login.html?returnTo=%2F%5Cevil.com',
+      runScripts: 'dangerously',
+    },
+  );
+  try {
+    loginDom.window.eval(loginScript);
+    assert.equal(
+      loginDom.window.document.getElementById('sso-link').getAttribute('href'),
+      './api/sim2real/auth/uc/login',
+    );
+  } finally {
+    loginDom.window.close();
+  }
+});

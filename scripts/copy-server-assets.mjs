@@ -122,6 +122,7 @@ try {
       'dance-training',
       'originman-dance-config',
       'originman-motion',
+      'plugin-errors',
       'submission-journal',
     ].map((name) => 'plugins/rdk-robot-learning-platform/scripts/' + name + '.mjs'),
     'plugins/rdk-robot-learning-platform/plugin.json',
@@ -178,6 +179,14 @@ try {
   copyFile(
     path.join('services', 'sim2real-web', 'local-board-agent.mjs'),
     path.join('dist-server', 'services', 'sim2real-web', 'local-board-agent.mjs'),
+  );
+  copyFile(
+    path.join('services', 'sim2real-web', 'board-camera-frames.mjs'),
+    path.join('dist-server', 'services', 'sim2real-web', 'board-camera-frames.mjs'),
+  );
+  copyFile(
+    path.join('services', 'sim2real-web', 'board-station.mjs'),
+    path.join('dist-server', 'services', 'sim2real-web', 'board-station.mjs'),
   );
   copyFile(
     path.join('services', 'sim2real-web', 'originman-act-onnx.py'),

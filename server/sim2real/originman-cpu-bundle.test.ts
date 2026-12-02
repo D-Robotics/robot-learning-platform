@@ -379,35 +379,35 @@ print("ZIP_AND_NPZ_OK")
     if (!crossOwner.ok) expect(crossOwner.code).toBe('ORIGINMAN_CPU_BUNDLE_TRAJECTORY_UNAVAILABLE');
   });
 
-  it('surfaces silentFailure, recommendedFlags, bus defaults, and unified --safe README for zero-gain baseline fallback runs', async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'originman-cpu-silent-fail-'));
+  it('refuses export when qualityGatePassed is false and writes baselineFallback/quickCheck metadata into manifest', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'originman-cpu-guards-'));
     tempDirs.push(root);
     process.env.RDK_SIM2REAL_STORAGE_DIR = root;
     process.env.RDK_SIM2REAL_DEPLOYMENT = 'local';
     invalidateSim2RealStoreCacheForTest();
 
     const prepared = await prepareOriginmanMotion({ presetId: 'example-arms-preset' });
-    const onnxBytes = Buffer.from('originman-baseline-fallback-onnx');
+    const onnxBytes = Buffer.from('originman-guard-onnx');
     const policySha256 = createHash('sha256').update(onnxBytes).digest('hex');
-    await retainPolicyArtifact(policySha256, onnxBytes, undefined);
+    await retainPolicyArtifact(policySha256, onnxBytes, 'student-guard');
 
-    const run = await createSim2RealRun({
+    const baseRunInput = {
       modelId: BUILTIN_MICRODUCK_MODEL.id,
-      backend: 'local',
-      status: 'completed',
+      backend: 'local' as const,
+      status: 'completed' as const,
       mock: false,
       taskId: 'originman-reference-track',
       contractId: 'custom-policy-originman-reference-v2',
-      externalRunId: 'worker-ref-silent-fail-1',
+      externalRunId: 'worker-guard-1',
       summary: 'completed',
       training: {
-        profile: 'standard',
+        profile: 'standard' as const,
         engine: 'originman-reference-ppo',
         algorithm: 'ppo',
-        video: false,
+        video: true,
         originmanReferenceComposition: prepared.provenance,
         originmanReferenceSummary: {
-          trainingSteps: 524288,
+          trainingSteps: 503808,
           seed: 7,
           frames: prepared.trajectory.joint_pos.length,
           fps: prepared.trajectory.fps,
@@ -417,30 +417,60 @@ print("ZIP_AND_NPZ_OK")
       artifact: {
         artifactId: 'policy',
         artifactRef: 'artifact://policy.onnx',
-        kind: 'compiled',
-        format: 'onnx',
+        kind: 'compiled' as const,
+        format: 'onnx' as const,
         sha256: policySha256,
         deployable: false,
       },
-      metrics: {
-        engine: 'originman-reference-ppo',
-        contractValid: true,
-        observationSize: 78,
-        actionSize: 18,
-        trainingSteps: 524288,
-        originmanReference: {
-          trajectorySha256: prepared.provenance.trajectorySha256,
-          sceneSha256: MESH_SCENE,
-          referenceLeadFrames: 4,
-          qualityGatePassed: true,
-          policySelection: 'reference-baseline',
-          trackingRmseRad: 0.09,
-          zeroResidualRmseRad: 0.09,
+    };
+
+    const failedRun = await createSim2RealRun(
+      {
+        ...baseRunInput,
+        metrics: {
+          engine: 'originman-reference-ppo',
+          contractValid: true,
+          observationSize: 78,
+          actionSize: 18,
+          trainingSteps: 503808,
+          originmanReference: {
+            trajectorySha256: prepared.provenance.trajectorySha256,
+            sceneSha256: MESH_SCENE,
+            qualityGatePassed: false,
+          },
         },
       },
-    });
+      'student-guard',
+    );
+    const blocked = await buildOriginmanX5CpuBundle(failedRun, 'student-guard', 'student-guard');
+    expect(blocked.ok).toBe(false);
+    if (!blocked.ok) {
+      expect(blocked.status).toBe(409);
+      expect(blocked.code).toBe('ORIGINMAN_CPU_BUNDLE_GATE_FAILED');
+    }
 
-    const exported = await buildOriginmanX5CpuBundle(run, undefined, 'local-dev');
+    const fallbackRun = await createSim2RealRun(
+      {
+        ...baseRunInput,
+        metrics: {
+          engine: 'originman-reference-ppo',
+          contractValid: true,
+          observationSize: 78,
+          actionSize: 18,
+          trainingSteps: 503808,
+          originmanReference: {
+            trajectorySha256: prepared.provenance.trajectorySha256,
+            sceneSha256: MESH_SCENE,
+            qualityGatePassed: true,
+            policySelection: 'reference-baseline',
+            trackingRmseRad: 0.031873,
+            zeroResidualRmseRad: 0.031873,
+          },
+        },
+      },
+      'student-guard',
+    );
+    const exported = await buildOriginmanX5CpuBundle(fallbackRun, 'student-guard', 'student-guard');
     expect(exported.ok).toBe(true);
     if (!exported.ok) return;
     expect(exported.baselineFallback).toBe(true);

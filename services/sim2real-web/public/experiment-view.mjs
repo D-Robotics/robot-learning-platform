@@ -148,7 +148,11 @@ export async function startExperimentView({ document, location, fetchImpl = fetc
       for (const [k, v] of Object.entries(attributes)) e.setAttribute(k, String(v));
       if (text !== undefined) e.textContent = text; chart.append(e); return e; };
     svg('path', { class: 'reward-axis', d: `M${left} ${top}V${bottom}H${right}`, fill: 'none' });
-    svg('polyline', { class: 'reward-line', points: points.map(p => `${x(p.iteration)},${y(p.meanReward)}`).join(' ') });
+    if (points.length >= 2) {
+      svg('polyline', { class: 'reward-line', points: points.map(p => `${x(p.iteration)},${y(p.meanReward)}`).join(' ') });
+    }
+    const latestPoint = points.at(-1);
+    svg('circle', { class: 'reward-point-latest', cx: x(latestPoint.iteration), cy: y(latestPoint.meanReward), r: 4 });
     svg('text', { class: 'reward-label', x: 8, y: 20 }, high.toFixed(1));
     svg('text', { class: 'reward-label', x: 8, y: bottom }, low.toFixed(1));
     svg('text', { class: 'reward-label', x: left, y: 232 }, '0');

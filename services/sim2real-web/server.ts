@@ -100,6 +100,7 @@ import {
   studioSsoAdapterMode,
   ssoLoginUrlForDeployment,
   registerAuthModeRoutes,
+  registerAuthPreMiddleware,
   studioSsoAuth,
 } from './studio-sso-auth.js';
 import type { Sim2RealPrincipal } from '../../server/sim2real/sim2real-auth.js';
@@ -666,10 +667,18 @@ export function microduckSurface(): MicroduckSurface {
 }
 
 function microduckUnavailablePage(response: express.Response): void {
-  response
-    .status(503)
-    .setHeader('Cache-Control', 'no-store')
-    .sendFile('microduck-unavailable.html', { root: PUBLIC_ROOT });
+  try {
+    const html = readFileSync(
+      path.join(PUBLIC_ROOT, 'microduck-unavailable.html'),
+      'utf8',
+    ).replaceAll('__RDK_SIM2REAL_BASE_PATH__', configuredPublicBasePath());
+    response.status(503).setHeader('Cache-Control', 'no-store').type('html').send(html);
+  } catch {
+    response
+      .status(503)
+      .setHeader('Cache-Control', 'no-store')
+      .sendFile('microduck-unavailable.html', { root: PUBLIC_ROOT });
+  }
 }
 
 async function proxyMicroduck(request: express.Request, response: express.Response): Promise<void> {
@@ -866,10 +875,9 @@ export function createSim2RealWebApp(): Express {
       : {}),
   });
   app.use(observability.requestMiddleware);
+  // Bearer JWT → 同步会话 cookie 预中间件需位于审计、限流及大体积上传鉴权之前。
+  registerAuthPreMiddleware(app);
   app.use(createSim2RealAuditMiddleware(studioSsoAuth));
-  // user-center 模式的登录/回调/注销路由必须先于业务路由挂载（回调写入
-  // 的会话 cookie 由同步 resolvePrincipal 消费）。
-  registerAuthModeRoutes(app);
   app.use(
     createRateLimitMiddleware({
       resolveOwner: (request) => {
@@ -887,6 +895,7 @@ export function createSim2RealWebApp(): Express {
   // error boundary below converts parser failures into stable JSON responses.
   const normalJson = express.json({ limit: '2mb' });
   const imageChatJson = express.json({ limit: '6mb' });
+  const livePreviewSceneJson = express.json({ limit: '6mb' });
   const referenceJson = express.json({ limit: REFERENCE_JSON_LIMIT_BYTES });
   app.use((request, response, next) => {
     const referenceRoute =
@@ -917,12 +926,30 @@ export function createSim2RealWebApp(): Express {
       });
       return;
     }
+    const isLivePreviewSceneUpload =
+      request.method === 'POST' &&
+      /^\/api\/(?:sim2real|v1\/duck)\/runs\/[^/]+\/live-preview-scene\/?$/.test(request.path);
+    if (isLivePreviewSceneUpload) {
+      // Compiled 21-STL OriginMan scene descriptions are ~2.6 MiB uncompressed;
+      // require auth before accepting the larger 6 MiB JSON body.
+      if (requestOwner(request, response, studioSsoAuth) === null) return;
+      livePreviewSceneJson(request, response, next);
+      return;
+    }
     const parser =
       request.method === 'POST' && /^\/api\/sim2real\/dsh\/chat\/?$/.test(request.path)
         ? imageChatJson
         : normalJson;
     parser(request, response, next);
   });
+  // Mount order matters: CSRF & SSO hooks sit before credential relay and
+  // user-center auth POST endpoints so cross-site forms cannot post
+  // credentials, while body parsing and rate-limiting have already run.
+  registerSSORoutes(app);
+  app.use(ssoAuthMiddleware);
+  app.use(sim2RealCsrfMiddleware);
+  // user-center 模式的登录/回调/注销路由与 Bearer 预中间件仍先于全部业务路由挂载。
+  registerAuthModeRoutes(app);
 
   // studio-cookie 模式的独立登录页 + 直连登录中继（D-006 的轻量替代路径）：
   // 用户在本平台完成登录，凭据经服务端转发 Studio 直连 API，会话 cookie
@@ -965,6 +992,15 @@ export function createSim2RealWebApp(): Express {
     };
     app.post('/api/sim2real/auth/studio-direct/login', unavailable);
     app.post('/api/sim2real/auth/studio-direct/login.json', unavailable);
+    if (studioSsoAdapterMode() === 'user-center' && userCenterAuthConfigured()) {
+      // Unify `./login` links across standalone pages (run-detail, experiment,
+      // originman-reference-run) in user-center mode by forwarding to login.html.
+      app.get('/login', (request, response) => {
+        const queryIndex = request.originalUrl.indexOf('?');
+        const query = queryIndex >= 0 ? request.originalUrl.slice(queryIndex) : '';
+        response.redirect(302, `${configuredPublicBasePath()}/login.html${query}`);
+      });
+    }
   }
 
   // 当前会话身份（no-store）：顶栏“更多”菜单用它决定是否展示“账号/退出登录”。
@@ -984,7 +1020,7 @@ export function createSim2RealWebApp(): Express {
       ok: true,
       authenticated: Boolean(principal),
       ...(principal?.displayName ? { displayName: principal.displayName } : {}),
-      ...(principal && !principal.displayName ? { accountId: principal.accountId } : {}),
+      ...(principal ? { accountId: principal.accountId } : {}),
       ...(logoutUrl ? { logoutUrl } : {}),
     });
   });
@@ -1145,12 +1181,6 @@ export function createSim2RealWebApp(): Express {
   // auth/CSRF, rate-limit and parser responses are all retained. It records
   // only method/route/status and a verified principal when one exists;
   // unauthenticated attempts intentionally have no owner.
-  registerSSORoutes(app);
-  app.use(ssoAuthMiddleware);
-  // Mount order matters: the credential relay must sit behind the CSRF
-  // boundary so a cross-site page cannot post credentials through this
-  // service. Same-origin browser posts carry an allowed Origin and pass.
-  app.use(sim2RealCsrfMiddleware);
   const pluginAuthOrigin = URL.parse(
     process.env.RDK_SIM2REAL_PUBLIC_ORIGIN ?? process.env.RDK_STUDIO_WEB_PUBLIC_ORIGIN ?? '',
   );
@@ -1808,9 +1838,28 @@ export function createSim2RealWebApp(): Express {
       });
   });
 
+  app.get('/microduck-unavailable.html', (_request, response) =>
+    microduckUnavailablePage(response),
+  );
+
   // Keep direct `/index.html` navigations on the same dynamic path as `/` so
   // a bookmarked entry receives the configured mount prefix too.
   app.get('/index.html', (_request, response) => sendIndexDocument(response));
+
+  // Inject the configured mount prefix into the standalone OriginBot dashboard
+  // so API calls never rely on path guessing behind custom reverse proxies.
+  app.get('/originbot-dashboard.html', (_request, response) => {
+    try {
+      const html = readFileSync(path.join(PUBLIC_ROOT, 'originbot-dashboard.html'), 'utf8').replace(
+        '__RDK_SIM2REAL_BASE_PATH__',
+        configuredPublicBasePath(),
+      );
+      response.setHeader('Cache-Control', 'no-cache');
+      response.type('html').send(html);
+    } catch {
+      response.status(404).send('OriginBot dashboard unavailable');
+    }
+  });
 
   // The service is commonly mounted below a reverse-proxy prefix such as
   // `/sim2real/`.  Nginx strips that prefix before forwarding, so the browser
@@ -1882,8 +1931,12 @@ export function createSim2RealWebApp(): Express {
     const query = new URLSearchParams({ runId: String(ids.at(-1)) });
     if (ids.length === 2 && ids[0] !== ids[1]) query.set('baselineRunId', String(ids[0]));
     if (request.query.mode === 'independent') query.set('review', 'independent');
+    const sectionRaw =
+      typeof request.query.section === 'string' ? request.query.section.trim() : '';
+    const sectionHash = /^[1-8]$/.test(sectionRaw) ? `#dance-section-${sectionRaw}` : '';
+    if (sectionHash) query.set('section', sectionRaw);
     response.setHeader('Cache-Control', 'no-store');
-    response.redirect(302, publicPath('/run-detail.html') + '?' + query);
+    response.redirect(302, publicPath('/run-detail.html') + '?' + query + sectionHash);
   });
 
   app.get('/plugins/:filename', (request, response, next) => {
@@ -1979,6 +2032,28 @@ export function createSim2RealWebApp(): Express {
   });
 
   app.use('/help', createUsageManualRouter(path.resolve(SERVICE_ROOT, '../../docs'), publicPath));
+
+  // In source dev mode (`npm run dev:sim2real`), `originman-webgl.js` is built
+  // into `dist-server/services/sim2real-web/public/originman-webgl.js`. Fall
+  // back to that bundle when it is not present directly under PUBLIC_ROOT.
+  const BUILT_ORIGINMAN_WEBGL = path.resolve(
+    SERVICE_ROOT,
+    '../../dist-server/services/sim2real-web/public/originman-webgl.js',
+  );
+  app.get('/originman-webgl.js', (_request, response, next) => {
+    const direct = path.join(PUBLIC_ROOT, 'originman-webgl.js');
+    for (const candidate of [direct, BUILT_ORIGINMAN_WEBGL]) {
+      try {
+        accessSync(candidate, fsConstants.R_OK);
+        response.setHeader('Cache-Control', 'no-cache');
+        response.sendFile(candidate);
+        return;
+      } catch {
+        // Try next candidate.
+      }
+    }
+    next();
+  });
 
   app.use(
     express.static(PUBLIC_ROOT, {

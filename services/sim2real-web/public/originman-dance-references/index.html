@@ -4,12 +4,25 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>OriginMan 教学动作回放 · RDK Robot Learning</title>
-    <link rel="stylesheet" href="../tokens.css" />
-    <link rel="stylesheet" href="../experiment.css" />
-    <script type="module" src="../workshop-entry-page.mjs?v=reference-navigation"></script>
+    <script src="../theme-boot.js?v=2"></script>
+    <link rel="stylesheet" href="../tokens.css?v=4" />
+    <link rel="stylesheet" href="../experiment.css?v=live-progress-2" />
+    <script type="module" src="../workshop-entry-page.mjs?v=reference-navigation-2"></script>
   </head>
   <body>
-    <main class="experiment-layout">
+    <a class="skip-link" href="#reference-catalog-main">跳到教学回放内容</a>
+    <header class="experiment-header">
+      <a class="experiment-brand" href="../"><span class="experiment-brand-mark" aria-hidden="true">D</span>RDK Robot Learning</a>
+      <span class="experiment-header-crumb">教学动作回放库</span>
+      <nav class="page-subnav" aria-label="快捷导航">
+        <a href="../?robot=originman#overview">总览</a>
+        <a href="../?robot=originman#simulate">课堂</a>
+        <a href="../?robot=originman#train/configure">训练</a>
+        <a href="../?robot=originman#records/run-history">记录</a>
+      </nav>
+      <button class="page-theme-toggle" type="button" data-theme-toggle aria-label="切换明暗主题" title="切换明暗主题">◐</button>
+    </header>
+    <main id="reference-catalog-main" class="experiment-layout">
       <aside class="experiment-sidebar">
         <nav aria-label="舞蹈参考动作">
           <p><a href="../workshop.html" data-workshop-resource>返回舞蹈 Workshop</a></p>
@@ -35,6 +48,10 @@
             <a href="../originman-reference.html?mode=preset" data-workshop-resource>选预置舞蹈训练</a> ·
             <a href="../originman-reference.html?mode=blocks" data-workshop-resource>从训练动作库自由编排</a>
           </nav>
+          <div class="ref-catalog-toolbar">
+            <input id="ref-catalog-search" type="search" placeholder="筛选动作名或节拍（例如：摆臂、95 BPM、抬膝）" aria-label="筛选教学动作" />
+            <span id="ref-catalog-count" class="ref-catalog-count" role="status" aria-live="polite">共 10 支教学动作</span>
+          </div>
         </header>
         <section id="alternating-arms" aria-labelledby="alternating-arms-title">
           <div class="section-heading">

@@ -318,7 +318,12 @@ export class StudioDesktopBridge {
           }),
           redirect: 'error',
           signal: AbortSignal.any([
-            AbortSignal.timeout(Math.min(15000, Math.max(500, options.timeoutMs ?? 5000))),
+            AbortSignal.timeout(
+              Math.min(
+                pathname === '/v1/station/policy/upload' ? 120_000 : 30_000,
+                Math.max(500, options.timeoutMs ?? 5000),
+              ),
+            ),
             ...(options.signal ? [options.signal] : []),
           ]),
         },
@@ -414,6 +419,7 @@ export class StudioDesktopBridge {
       '/v1/station/policy',
       '/v1/station/policy/files',
       '/v1/station/drive',
+      '/v1/station/arm/status',
       '/v1/config',
     ];
     const post = [
@@ -426,6 +432,9 @@ export class StudioDesktopBridge {
       '/v1/station/policy/stop',
       '/v1/station/drive',
       '/v1/station/drive/stop',
+      '/v1/station/arm/move',
+      '/v1/station/arm/gripper',
+      '/v1/station/arm/stop',
     ];
     return method === 'GET'
       ? get.includes(pathname)

@@ -135,11 +135,49 @@ export function studioProcessRunning(appPath, platform = process.platform, run =
   }
   throw Error('无法确认Studio进程状态，未修改应用。');
 }
+export function inspectMacOsAsarProtection(target, platform = process.platform) {
+  if (platform !== 'darwin') return null;
+  const resourcesDir = path.dirname(target);
+  const contentsDir = path.dirname(resourcesDir);
+  const appDir = path.dirname(contentsDir);
+  if (
+    path.basename(resourcesDir) !== 'Resources' ||
+    path.basename(contentsDir) !== 'Contents' ||
+    !/\.app$/i.test(path.basename(appDir))
+  ) {
+    return null;
+  }
+  const infoPlist = path.join(contentsDir, 'Info.plist');
+  if (fs.existsSync(infoPlist)) {
+    try {
+      const text = fs.readFileSync(infoPlist, 'utf8');
+      if (text.includes('ElectronAsarIntegrity')) {
+        return {
+          kind: 'electron-asar-integrity',
+          message:
+            '检测到 macOS Studio 应用启用了 Electron ASAR 完整性校验（ElectronAsarIntegrity），原地修改 app.asar 会破坏完整性并导致应用无法启动；未修改应用。请升级至原生支持登录联动的 Studio 版本，或使用浏览器授权。',
+        };
+      }
+    } catch {
+      /* fall through to code-signature check */
+    }
+  }
+  const codeResources = path.join(contentsDir, '_CodeSignature', 'CodeResources');
+  if (fs.existsSync(codeResources)) {
+    return {
+      kind: 'macos-code-signature',
+      message:
+        '检测到 macOS Studio 应用已签名（Contents/_CodeSignature/CodeResources），原地修改 app.asar 会破坏应用签名并触发系统拦截；未修改应用。请升级至原生支持登录联动的 Studio 版本，或使用浏览器授权。',
+    };
+  }
+  return null;
+}
 export function installStudioLoginPatch({
   appPath,
   patch,
   platform = process.platform,
   isRunning = studioProcessRunning,
+  checkIntegrity = inspectMacOsAsarProtection,
 }) {
   const target = resolveStudioArchive(appPath, platform);
   const stat = fs.lstatSync(target);
@@ -147,6 +185,8 @@ export function installStudioLoginPatch({
   const input = fs.readFileSync(target);
   const { changes, output } = patchAsarBuffer(input, patch);
   if (!changes) return { installed: true, alreadyInstalled: true, filesChanged: 0 };
+  const protection = checkIntegrity(target, platform);
+  if (protection) throw Error(protection.message);
   if (isRunning(appPath, platform))
     throw Error('请先完全退出Studio，再重新双击安装；不会停止正在进行的任务或覆盖运行中的应用。');
   const suffix = randomBytes(8).toString('hex'),

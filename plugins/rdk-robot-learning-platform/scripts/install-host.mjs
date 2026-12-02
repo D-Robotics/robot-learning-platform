@@ -5,6 +5,8 @@ import os from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { LEARNING_CONNECTION_NAME } from '../configure.mjs';
 
+const PLUGIN_REGISTRY_ID = 'rdk-robot-learning-platform@user';
+const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const knownNames = ['rdk-learning-platform', 'rdk-learning-repaired', LEARNING_CONNECTION_NAME];
 const preservedEnv = [
   'RDK_SIM2REAL_MCP_BASE_URL',
@@ -101,6 +103,196 @@ export function mergeStudioConnection(
     wasDisabled: disabled?.includes(name) === true,
   };
 }
+function readPluginManifestVersion(pluginRoot) {
+  if (!pluginRoot) return null;
+  const manifestPath = path.join(pluginRoot, 'plugin.json');
+  if (!fs.existsSync(manifestPath)) return null;
+  const stat = fs.lstatSync(manifestPath);
+  if (stat.isSymbolicLink() || !stat.isFile() || stat.size > 256 * 1024) return null;
+  const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const version = typeof parsed?.version === 'string' ? parsed.version.trim() : '';
+  return SEMVER_PATTERN.test(version) ? version : null;
+}
+
+function normalizeComparablePath(targetPath) {
+  const resolved = fs.realpathSync(targetPath);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+export function syncStudioPluginRegistryVersion({
+  directory = studioDataDirectory(),
+  pluginRoot,
+  pluginVersion,
+  pluginId = PLUGIN_REGISTRY_ID,
+  createIfMissing = false,
+  now = () => Date.now(),
+} = {}) {
+  if (!pluginRoot || !fs.existsSync(directory)) return { synced: false, reason: 'not-applicable' };
+  if (fs.lstatSync(directory).isSymbolicLink() || !fs.statSync(directory).isDirectory())
+    throw Error('Studio数据目录必须是明确的常规目录。');
+  const registry = path.join(directory, 'plugins-registry.json');
+  const registryExists = fs.existsSync(registry);
+  if (!registryExists && !createIfMissing) return { synced: false, reason: 'missing-registry' };
+  let stat = null;
+  if (registryExists) {
+    stat = fs.lstatSync(registry);
+    if (stat.isSymbolicLink() || !stat.isFile() || stat.size > 2 * 1024 * 1024)
+      throw Error('Studio 插件登记文件不可安全读取。');
+  }
+  const explicitVersion = typeof pluginVersion === 'string' ? pluginVersion.trim() : '';
+  if (explicitVersion && !SEMVER_PATTERN.test(explicitVersion))
+    throw Error('插件版本号格式无效；未修改 Studio 插件登记文件。');
+  const resolvedVersion = explicitVersion || readPluginManifestVersion(pluginRoot);
+  if (!resolvedVersion) return { synced: false, reason: 'missing-manifest-version' };
+  if (!fs.existsSync(pluginRoot)) return { synced: false, reason: 'missing-plugin-root' };
+  const resolvedRoot = fs.realpathSync(pluginRoot);
+  const resolvedRootKey = normalizeComparablePath(pluginRoot);
+  const existing = registryExists ? fs.readFileSync(registry) : null;
+  const parsed = existing
+    ? JSON.parse(existing.toString('utf8'))
+    : { version: 1, plugins: {}, skillOverrides: {}, mcpServers: {} };
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+    throw Error('Studio 插件登记文件格式无效；未修改原文件。');
+  const plugins =
+    parsed.plugins && typeof parsed.plugins === 'object' && !Array.isArray(parsed.plugins)
+      ? parsed.plugins
+      : null;
+  if (parsed.plugins !== undefined && !plugins)
+    throw Error('Studio 插件登记文件格式无效；未修改原文件。');
+  const record = plugins?.[pluginId];
+  let nextRecord;
+  let previousVersion = '';
+  if (!record) {
+    if (!createIfMissing) return { synced: false, reason: 'unregistered' };
+    const timestamp = now();
+    nextRecord = {
+      scope: 'user',
+      installPath: resolvedRoot,
+      version: resolvedVersion,
+      enabled: true,
+      installedAt: timestamp,
+      lastUpdated: timestamp,
+      source: 'import',
+    };
+  } else {
+    if (typeof record !== 'object' || Array.isArray(record))
+      throw Error('Studio 插件登记条目格式无效；未修改原文件。');
+    if (
+      typeof record.installPath !== 'string' ||
+      !fs.existsSync(record.installPath) ||
+      normalizeComparablePath(record.installPath) !== resolvedRootKey
+    ) {
+      return { synced: false, reason: 'install-path-mismatch' };
+    }
+    previousVersion = typeof record.version === 'string' ? record.version.trim() : '';
+    if (previousVersion === resolvedVersion) {
+      return { synced: false, unchanged: true, version: resolvedVersion };
+    }
+    nextRecord = {
+      ...record,
+      version: resolvedVersion,
+      lastUpdated: now(),
+    };
+  }
+  const updated = {
+    ...parsed,
+    version: parsed.version ?? 1,
+    plugins: {
+      ...(plugins ?? {}),
+      [pluginId]: nextRecord,
+    },
+  };
+  const output = JSON.stringify(updated, null, 2) + '\n';
+  const suffix = randomBytes(8).toString('hex');
+  const temp = registry + '.' + suffix + '.tmp';
+  const mode = (stat ? stat.mode & 0o777 : 0) || 0o600;
+  try {
+    fs.writeFileSync(temp, output, { mode, flag: 'wx' });
+    if (existing) {
+      if (!fs.readFileSync(registry).equals(existing))
+        throw Error('Studio 插件登记文件正在被修改，请稍后重试；未覆盖原文件。');
+      replaceFileSync(temp, registry);
+    } else {
+      fs.copyFileSync(temp, registry, fs.constants.COPYFILE_EXCL);
+      fs.chmodSync(registry, 0o600);
+    }
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
+  return {
+    synced: true,
+    created: !record,
+    from: previousVersion || null,
+    to: resolvedVersion,
+  };
+}
+
+const SYNC_WAIT_BUFFER = new Int32Array(new SharedArrayBuffer(4));
+
+function replaceFileSync(temp, target) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      fs.renameSync(temp, target);
+      return;
+    } catch (error) {
+      if (
+        process.platform !== 'win32' ||
+        attempt >= 4 ||
+        !['EPERM', 'EACCES', 'EBUSY'].includes(error?.code)
+      ) {
+        throw error;
+      }
+      Atomics.wait(SYNC_WAIT_BUFFER, 0, 0, 20 * (attempt + 1));
+    }
+  }
+}
+
+function syncPreservedConfigToPluginManifest(pluginRoot, mergedConnection) {
+  if (!pluginRoot || !mergedConnection || typeof mergedConnection !== 'object') return false;
+  const manifestFile = path.join(pluginRoot, '.mcp.json');
+  if (!fs.existsSync(manifestFile)) return false;
+  const stat = fs.lstatSync(manifestFile);
+  if (stat.isSymbolicLink() || !stat.isFile() || stat.size > 256 * 1024) return false;
+  let existingText;
+  let parsed;
+  try {
+    existingText = fs.readFileSync(manifestFile, 'utf8');
+    parsed = JSON.parse(existingText);
+  } catch {
+    return false;
+  }
+  const entry = parsed?.mcpServers?.[LEARNING_CONNECTION_NAME];
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false;
+  const nextEntry = {
+    ...entry,
+    ...(mergedConnection.env && typeof mergedConnection.env === 'object'
+      ? { env: { ...entry.env, ...mergedConnection.env } }
+      : {}),
+    ...(mergedConnection.permissions && typeof mergedConnection.permissions === 'object'
+      ? { permissions: mergedConnection.permissions }
+      : {}),
+  };
+  const nextDoc = {
+    ...parsed,
+    mcpServers: {
+      ...parsed.mcpServers,
+      [LEARNING_CONNECTION_NAME]: nextEntry,
+    },
+  };
+  const output = JSON.stringify(nextDoc, null, 2) + '\n';
+  if (output === existingText) return false;
+  const suffix = randomBytes(8).toString('hex');
+  const temp = manifestFile + '.' + suffix + '.tmp';
+  const mode = stat.mode & 0o777 || 0o600;
+  try {
+    fs.writeFileSync(temp, output, { mode, flag: 'wx' });
+    replaceFileSync(temp, manifestFile);
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
+  return true;
+}
+
 export function secondaryStudioDataDirectories({
   platform = process.platform,
   home = os.homedir(),
@@ -118,45 +310,6 @@ export function secondaryStudioDataDirectories({
   if (effectivePrimary === appSupport) candidates.push(dotStudio);
   else if (effectivePrimary === dotStudio) candidates.push(appSupport);
   return candidates;
-}
-
-function syncStudioPluginRegistryVersion(directory, pluginRoot, pluginVersion) {
-  if (!pluginRoot || !pluginVersion || typeof pluginVersion !== 'string') return null;
-  const registry = path.join(directory, 'plugins-registry.json');
-  if (!fs.existsSync(registry)) return null;
-  const stat = fs.lstatSync(registry);
-  if (stat.isSymbolicLink() || !stat.isFile() || stat.size > 2 * 1024 * 1024) return null;
-  const parsed = JSON.parse(fs.readFileSync(registry, 'utf8'));
-  const record = parsed?.plugins?.['rdk-robot-learning-platform@user'];
-  if (!record || typeof record.installPath !== 'string' || !fs.existsSync(record.installPath)) {
-    return null;
-  }
-  if (fs.realpathSync(record.installPath) !== fs.realpathSync(pluginRoot)) return null;
-  const previousVersion = typeof record.version === 'string' ? record.version : null;
-  if (previousVersion === pluginVersion) return null;
-  const updated = {
-    ...parsed,
-    plugins: {
-      ...parsed.plugins,
-      'rdk-robot-learning-platform@user': {
-        ...record,
-        version: pluginVersion,
-        lastUpdated: Date.now(),
-      },
-    },
-  };
-  const suffix = randomBytes(8).toString('hex');
-  const temp = registry + '.' + suffix + '.tmp';
-  try {
-    fs.writeFileSync(temp, JSON.stringify(updated, null, 2) + '\n', {
-      mode: stat.mode & 0o777,
-      flag: 'wx',
-    });
-    fs.renameSync(temp, registry);
-  } finally {
-    fs.rmSync(temp, { force: true });
-  }
-  return { from: previousVersion, to: pluginVersion };
 }
 
 export function installStudioConnection(
@@ -183,14 +336,12 @@ export function installStudioConnection(
     const stat = fs.lstatSync(registry);
     if (stat.isSymbolicLink() || !stat.isFile() || stat.size > 2 * 1024 * 1024)
       throw Error('Studio 插件登记文件不可安全读取。');
-    const record = JSON.parse(fs.readFileSync(registry, 'utf8')).plugins?.[
-      'rdk-robot-learning-platform@user'
-    ];
+    const record = JSON.parse(fs.readFileSync(registry, 'utf8')).plugins?.[PLUGIN_REGISTRY_ID];
     if (
       record?.enabled === true &&
       typeof record.installPath === 'string' &&
       fs.existsSync(record.installPath) &&
-      fs.realpathSync(record.installPath) !== fs.realpathSync(pluginRoot)
+      normalizeComparablePath(record.installPath) !== normalizeComparablePath(pluginRoot)
     )
       return {
         installed: false,
@@ -199,27 +350,6 @@ export function installStudioConnection(
         reason:
           '本次只完成了新版配置。请在 Studio 插件中心更新 RDK Robot Learning Platform，选择本次解压后的完整插件目录。若当前 Studio 只提供「导入本地插件」，先移除插件中心的旧条目，再导入这个目录。完成后新建对话，用 rdk_plugin_status 核对运行版本。',
       };
-  }
-  const registryVersionSynced = syncStudioPluginRegistryVersion(
-    directory,
-    pluginRoot,
-    pluginVersion,
-  );
-  const secondaryTargets = Array.isArray(secondaryDirectories)
-    ? secondaryDirectories
-    : secondaryStudioDataDirectories({ primary: directory });
-  const syncedSecondaryDirectories = [];
-  for (const secondary of secondaryTargets) {
-    if (!secondary || !fs.existsSync(secondary)) continue;
-    try {
-      if (fs.lstatSync(secondary).isSymbolicLink() || !fs.statSync(secondary).isDirectory())
-        continue;
-      if (syncStudioPluginRegistryVersion(secondary, pluginRoot, pluginVersion)) {
-        syncedSecondaryDirectories.push(secondary);
-      }
-    } catch {
-      /* secondary directory sync is best-effort */
-    }
   }
   const target = path.join(directory, 'mcp.json');
   let existing = null,
@@ -234,42 +364,80 @@ export function installStudioConnection(
   const result = mergeStudioConnection(current, connection, { connectionName, configuredEnv });
   if (result.needsSelection) return { installed: false, ...result };
   const output = JSON.stringify(result.configuration, null, 2) + '\n';
-  if (existing?.toString('utf8') === output)
+  const mcpUnchanged = existing?.toString('utf8') === output;
+  let backup;
+  if (!mcpUnchanged) {
+    const suffix = randomBytes(8).toString('hex');
+    const temp = target + '.' + suffix + '.tmp';
+    try {
+      fs.writeFileSync(temp, output, { mode: 0o600, flag: 'wx' });
+      // A concurrent host edit must never be lost between preparation and publication.
+      if (existing) {
+        if (!fs.readFileSync(target).equals(existing))
+          throw Error('Studio配置正在被修改，请稍后重试；未覆盖原文件。');
+        backup = target + '.before-learning-' + suffix;
+        fs.writeFileSync(backup, existing, { mode: 0o600, flag: 'wx' });
+        replaceFileSync(temp, target);
+      } else {
+        fs.copyFileSync(temp, target, fs.constants.COPYFILE_EXCL);
+        fs.chmodSync(target, 0o600);
+      }
+    } finally {
+      fs.rmSync(temp, { force: true });
+    }
+  }
+  const mergedEntry = result.configuration.mcpServers[result.name];
+  const pluginManifestSynced = pluginRoot
+    ? syncPreservedConfigToPluginManifest(pluginRoot, mergedEntry)
+    : false;
+  const registrySync = pluginRoot
+    ? syncStudioPluginRegistryVersion({ directory, pluginRoot, pluginVersion })
+    : { synced: false };
+  const secondaryTargets = Array.isArray(secondaryDirectories)
+    ? secondaryDirectories
+    : secondaryStudioDataDirectories({ primary: directory });
+  const syncedSecondaryDirectories = [];
+  if (pluginRoot) {
+    for (const secondary of secondaryTargets) {
+      if (!secondary || !fs.existsSync(secondary)) continue;
+      try {
+        if (fs.lstatSync(secondary).isSymbolicLink() || !fs.statSync(secondary).isDirectory())
+          continue;
+        const secSync = syncStudioPluginRegistryVersion({
+          directory: secondary,
+          pluginRoot,
+          pluginVersion,
+        });
+        if (secSync.synced) {
+          syncedSecondaryDirectories.push(secondary);
+        }
+      } catch {
+        /* secondary directory sync is best-effort */
+      }
+    }
+  }
+  const registryField = registrySync.synced
+    ? { registryVersionSynced: { from: registrySync.from, to: registrySync.to } }
+    : {};
+  const secondaryField = syncedSecondaryDirectories.length ? { syncedSecondaryDirectories } : {};
+  if (mcpUnchanged && !pluginManifestSynced)
     return {
       installed: true,
-      unchanged: true,
+      ...(registrySync.synced || syncedSecondaryDirectories.length ? {} : { unchanged: true }),
       name: result.name,
       wasDisabled: result.wasDisabled,
-      ...(registryVersionSynced ? { registryVersionSynced } : {}),
-      ...(syncedSecondaryDirectories.length ? { syncedSecondaryDirectories } : {}),
+      ...registryField,
+      ...secondaryField,
     };
-  const suffix = randomBytes(8).toString('hex');
-  const temp = target + '.' + suffix + '.tmp';
-  let backup;
-  try {
-    fs.writeFileSync(temp, output, { mode: 0o600, flag: 'wx' });
-    // A concurrent host edit must never be lost between preparation and publication.
-    if (existing) {
-      if (!fs.readFileSync(target).equals(existing))
-        throw Error('Studio配置正在被修改，请稍后重试；未覆盖原文件。');
-      backup = target + '.before-learning-' + suffix;
-      fs.writeFileSync(backup, existing, { mode: 0o600, flag: 'wx' });
-      fs.renameSync(temp, target);
-    } else {
-      fs.copyFileSync(temp, target, fs.constants.COPYFILE_EXCL);
-      fs.chmodSync(target, 0o600);
-    }
-  } finally {
-    fs.rmSync(temp, { force: true });
-  }
   return {
     installed: true,
     name: result.name,
     ...(result.migratedFrom && { migratedFrom: result.migratedFrom }),
     wasDisabled: result.wasDisabled,
     ...(backup ? { backupCreated: true } : {}),
-    ...(registryVersionSynced ? { registryVersionSynced } : {}),
-    ...(syncedSecondaryDirectories.length ? { syncedSecondaryDirectories } : {}),
+    ...(pluginManifestSynced ? { pluginManifestSynced: true } : {}),
+    ...registryField,
+    ...secondaryField,
   };
 }
 

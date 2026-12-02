@@ -2768,7 +2768,13 @@ test('0.7.26 rdk_platform_status reports pluginUpdate availability from health.l
   assert.match(newer.structuredContent.pluginUpdate.downloadUrl, /studio-universal-latest\.zip$/);
   assert.match(newer.structuredContent.studentReply, /发现新版插件 9\.9\.9/);
 
-  const current = await makeProxy('0.7.30')('tools/call', {
+  const pluginVersion = JSON.parse(
+    fs.readFileSync(
+      new URL('../plugins/rdk-robot-learning-platform/plugin.json', import.meta.url),
+      'utf8',
+    ),
+  ).version;
+  const current = await makeProxy(pluginVersion)('tools/call', {
     name: 'rdk_platform_status',
     arguments: {},
   });
@@ -4093,4 +4099,514 @@ test('0.7.32 Studio host deduplicates rdk_docs_* tools, forwards catalog kind, a
     // createdAt is UTC; learners see their local time (UTC+8 here), never the raw UTC slice.
     /1\. 敬礼动作（`2c2825ec` · 11-30 22:47） — 已完成 · 可导出 X5 部署包/,
   );
+});
+
+test('OriginMan quick-check verdict, cpu_bundle_export ok/guards, replay download, and signed video links work end to end', async (t) => {
+  const { createHash } = await import('node:crypto');
+  const { experienceProxy, withDancePreview } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
+  const { connectAuthenticatedCore } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/authenticated-core.mjs');
+  const domain = 'https://platform.test/robotics-learning';
+  const policySha = 'a'.repeat(64);
+  const replaySha = 'b'.repeat(64);
+  const mp4Bytes = Buffer.from('fake-mp4-video-bytes-for-replay-download-verification');
+  const videoSha = createHash('sha256').update(mp4Bytes).digest('hex');
+
+  // 1. 8,192-step smoke run with small +1.17% PPO gain must stay passed-quick-check (never passed-improved)
+  const smokeRun = {
+    id: 'smoke-8192-gain-run',
+    status: 'completed',
+    mock: false,
+    taskId: 'originman-reference-track',
+    contractId: 'custom-policy-originman-reference-v2',
+    createdAt: '2026-12-01T12:00:00.000Z',
+    artifact: { format: 'onnx', sha256: policySha },
+    training: { originmanReferenceSummary: { trainingSteps: 8192, frames: 2570, fps: 50 } },
+    metrics: {
+      trainingSteps: 8192,
+      originmanReference: {
+        policySelection: 'ppo',
+        qualityGatePassed: true,
+        framesExpected: 2570,
+        framesEvaluated: 2570,
+        trackingRmseRad: 0.031486,
+        zeroResidualRmseRad: 0.031858,
+        zeroResidualFramesEvaluated: 2570,
+        ppoTrackingRmseRad: 0.031486,
+        ppoFramesEvaluated: 2570,
+        ppoStabilityPassed: true,
+        replay: { sha256: replaySha },
+        video: {
+          file: 'dance-replay.mp4',
+          sha256: videoSha,
+          sizeBytes: mp4Bytes.length,
+          fps: 50,
+          durationSeconds: 51.4,
+          policySha256: policySha,
+          sourceReplaySha256: replaySha,
+        },
+      },
+    },
+    links: {
+      danceVideo: `./api/v1/duck/runs/smoke-8192-gain-run/dance-video`,
+      danceVideoSigned: `./api/v1/duck/runs/smoke-8192-gain-run/dance-video?token=1893456000.YWxpY2U.${'A'.repeat(43)}`,
+    },
+  };
+
+  // 2. withDancePreview preserves verified same-origin danceVideoSigned and rejects cross-origin/tampered query
+  const previewOk = withDancePreview({ run: smokeRun }, domain);
+  assert.equal(
+    previewOk.links.danceVideoSigned,
+    `${domain}/api/v1/duck/runs/smoke-8192-gain-run/dance-video?token=1893456000.YWxpY2U.${'A'.repeat(43)}`,
+  );
+  const previewTampered = withDancePreview(
+    {
+      run: {
+        ...smokeRun,
+        links: {
+          danceVideo: smokeRun.links.danceVideo,
+          danceVideoSigned:
+            'https://evil.example/api/v1/duck/runs/smoke-8192-gain-run/dance-video?token=1893456000.YWxpY2U.' +
+            'A'.repeat(43),
+        },
+      },
+    },
+    domain,
+  );
+  assert.equal(previewTampered.links.danceVideoSigned, undefined);
+
+  // 3. authenticated-core exportOriginmanCpuBundle: ok flag, gate filtering/blocking, and downloadDanceVideo
+  const core = await connectAuthenticatedCore({
+    env: { RDK_SIM2REAL_MCP_BASE_URL: domain },
+    connect: () => ({ request: async () => ({ tools: [] }), close: async () => {} }),
+    authentication: {
+      audience: domain,
+      mode: 'browser-login',
+      recovery: 'relogin',
+      cookie: async () => 'rdk_sso_web_session=fixture',
+      status: async () => ({ authenticated: true, accountId: 'alice' }),
+      verifiedIdentity: async () => ({ accountId: 'alice', cookie: 'rdk_sso_web_session=fixture' }),
+      invalidate: async () => {},
+    },
+    fetchImpl: async (url) => {
+      const target = String(url);
+      if (target.includes('/api/sso/session')) {
+        return new Response(JSON.stringify({ authenticated: true, user: { id: 'alice' } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (target.includes('/runs?limit=12&taskId=originman-reference-track&view=summary')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            runs: [
+              {
+                id: 'ref-failed-gate',
+                status: 'completed',
+                mock: false,
+                taskId: 'originman-reference-track',
+                contractId: 'custom-policy-originman-reference-v2',
+                artifact: { format: 'onnx', sha256: policySha },
+                metrics: { originmanReference: { qualityGatePassed: false } },
+              },
+              {
+                id: 'ref-baseline-0pct',
+                label: 'G1 踏步鞠躬',
+                status: 'completed',
+                mock: false,
+                taskId: 'originman-reference-track',
+                contractId: 'custom-policy-originman-reference-v2',
+                artifact: { format: 'onnx', sha256: policySha },
+                training: {
+                  originmanReferenceSummary: { trainingSteps: 503808, frames: 309, fps: 50 },
+                },
+                metrics: {
+                  trainingSteps: 503808,
+                  originmanReference: {
+                    qualityGatePassed: true,
+                    policySelection: 'reference-baseline',
+                    trackingRmseRad: 0.031873,
+                    zeroResidualRmseRad: 0.031873,
+                  },
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (target.endsWith('/runs?limit=12&taskId=originman-reference-track')) {
+        return new Response(JSON.stringify({ ok: true, runs: [smokeRun] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (target.endsWith('/runs?limit=12&taskId=originman-dance')) {
+        return new Response(JSON.stringify({ ok: true, runs: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (target.endsWith('/runs/ref-failed-gate')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            run: {
+              id: 'ref-failed-gate',
+              status: 'completed',
+              mock: false,
+              taskId: 'originman-reference-track',
+              contractId: 'custom-policy-originman-reference-v2',
+              artifact: { format: 'onnx', sha256: policySha },
+              metrics: { originmanReference: { qualityGatePassed: false } },
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (target.endsWith('/runs/smoke-8192-gain-run/dance-video')) {
+        return new Response(mp4Bytes, {
+          status: 200,
+          headers: {
+            'content-type': 'video/mp4',
+            'content-length': String(mp4Bytes.length),
+            'x-artifact-sha256': videoSha,
+          },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    },
+  });
+  t.after(() => core.close());
+
+  const listResult = await core.exportOriginmanCpuBundle({});
+  assert.equal(listResult.ok, true);
+  assert.equal(listResult.status, 'select-run');
+  assert.equal(listResult.candidates.length, 1);
+  assert.equal(listResult.candidates[0].id, 'ref-baseline-0pct');
+  assert.equal(listResult.candidates[0].baselineFallback, true);
+  assert.equal(listResult.candidates[0].recommendedForBoard, false);
+
+  const blockedGate = await core.exportOriginmanCpuBundle({ runId: 'ref-failed-gate' });
+  assert.equal(blockedGate.ok, false);
+  assert.equal(blockedGate.status, 'blocked');
+  assert.equal(blockedGate.blocker, 'quality-gate-failed');
+
+  const downloadedVideo = await core.downloadDanceVideo(
+    'smoke-8192-gain-run',
+    smokeRun.metrics.originmanReference.video,
+  );
+  assert.equal(downloadedVideo.ok, true);
+  assert.equal(downloadedVideo.sha256, videoSha);
+  assert.equal(downloadedVideo.sizeBytes, mp4Bytes.length);
+  assert.equal(fs.existsSync(downloadedVideo.videoPath), true);
+  t.after(() =>
+    fs.rmSync(path.dirname(downloadedVideo.videoPath), { recursive: true, force: true }),
+  );
+
+  // 4. Proxy: smoke verdict, omitted runId finds reference-track replay, download:true attaches localVideoPath, export ok:true + warning
+  const proxy = experienceProxy(
+    {
+      async request(method, { name }) {
+        if (name === 'rdk_training_status')
+          return { structuredContent: { runId: smokeRun.id, status: 'completed', run: smokeRun } };
+        return { tools: [] };
+      },
+      async readTrainingRun() {
+        return smokeRun;
+      },
+      async readLearningRuns(opts) {
+        return core.readLearningRuns(opts);
+      },
+      async verifyPolicyDownload() {
+        return true;
+      },
+      async downloadDanceVideo(id, receipt, opts) {
+        return core.downloadDanceVideo(id, receipt, opts);
+      },
+      async exportOriginmanCpuBundle() {
+        return {
+          ok: true,
+          status: 'exported',
+          runId: 'ref-baseline-0pct',
+          frames: 309,
+          baselineFallback: true,
+          warnings: ['本包策略为零残差参考基线（PPO 未优于基线，跟踪提升 0%），不推荐直接上机。'],
+          zipPath: path.join(os.tmpdir(), 'ref-baseline-0pct.zip'),
+          bundleDir: path.join(os.tmpdir(), 'ref-baseline-0pct'),
+          targetBoardDir: '/root/originman-x5-cpu-ref-baseline-0pct',
+        };
+      },
+    },
+    { env: { RDK_SIM2REAL_MCP_BASE_URL: domain } },
+  );
+
+  const statusRes = (
+    await proxy('tools/call', { name: 'rdk_training_status', arguments: { runId: smokeRun.id } })
+  ).structuredContent;
+  assert.equal(statusRes.verdict, 'passed-quick-check');
+  assert.match(statusRes.studentReply, /链路快检通过/);
+  assert.doesNotMatch(statusRes.studentReply, /PPO 训练有效/);
+
+  const replayRes = (
+    await proxy('tools/call', {
+      name: 'rdk_originman_dance_replay_read',
+      arguments: { download: true },
+    })
+  ).structuredContent;
+  assert.equal(replayRes.ok, true);
+  assert.equal(replayRes.found, true);
+  assert.equal(replayRes.localVideoPath, downloadedVideo.videoPath);
+  assert.match(replayRes.studentReply, /已校验并下载回放视频到本机/);
+
+  const exportRes = (
+    await proxy('tools/call', {
+      name: 'rdk_originman_cpu_bundle_export',
+      arguments: { runId: 'ref-baseline-0pct' },
+    })
+  ).structuredContent;
+  assert.equal(exportRes.ok, true);
+  assert.match(exportRes.studentReply, /零残差参考基线/);
+});
+
+test('proxyRequestHeaders forwards desktop relay tokens, readTelemetrySummary keeps referenceReplay, and running/failed status hydrates localTimes and requestedVia', async (t) => {
+  const { connectAuthenticatedCore, proxyRequestHeaders } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/authenticated-core.mjs');
+  const { experienceProxy } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
+
+  const forwarded = proxyRequestHeaders(
+    {
+      'x-rdk-desktop-relay-token': 'relay-tok-1',
+      'x-rdk-studio-desktop-token': 'desktop-tok-2',
+      'x-unrelated-secret': 'must-drop',
+    },
+    Buffer.from('{}'),
+    'rdk_sso_web_session=abc',
+  );
+  assert.equal(forwarded['x-rdk-desktop-relay-token'], 'relay-tok-1');
+  assert.equal(forwarded['x-rdk-studio-desktop-token'], 'desktop-tok-2');
+  assert.equal(forwarded['x-unrelated-secret'], undefined);
+
+  const domain = 'https://rdkstudio.d-robotics.cc/robotics-learning';
+  const core = await connectAuthenticatedCore({
+    env: { RDK_SIM2REAL_MCP_BASE_URL: domain },
+    connect: () => ({ request: async () => ({ tools: [] }), close: async () => {} }),
+    authentication: {
+      audience: domain,
+      mode: 'browser-login',
+      recovery: 'relogin',
+      cookie: async () => 'rdk_sso_web_session=abc',
+      status: async () => ({ authenticated: true, accountId: 'alice' }),
+      verifiedIdentity: async () => ({ accountId: 'alice', cookie: 'rdk_sso_web_session=abc' }),
+      invalidate: async () => {},
+    },
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          ok: true,
+          runId: 'ref-run-summary-1',
+          frameCount: 0,
+          replay: { sampleCount: 0 },
+          evaluation: { status: 'pending', warnings: [] },
+          referenceReplay: {
+            source: 'originman-reference-simulation',
+            framesExpected: 309,
+            framesEvaluated: 309,
+            qualityGatePassed: true,
+            policySelection: 'ppo',
+            videoAvailable: true,
+          },
+        }),
+        { status: 200, headers: { 'x-rdk-telemetry-summary': '1' } },
+      ),
+  });
+  t.after(() => core.close());
+  const replaySummary = await core.readTelemetrySummary('rdk_runs_replay', {
+    runId: 'ref-run-summary-1',
+  });
+  assert.equal(replaySummary.referenceReplay.policySelection, 'ppo');
+  assert.equal(replaySummary.referenceReplay.framesEvaluated, 309);
+
+  const proxy = experienceProxy(
+    {
+      async request(_method, { name }) {
+        if (name === 'rdk_training_status') {
+          return {
+            structuredContent: {
+              runId: 'run-running-1',
+              status: 'failed',
+              run: { id: 'run-running-1', status: 'failed' },
+            },
+          };
+        }
+        return { tools: [] };
+      },
+      async readTrainingRun(runId) {
+        return {
+          id: runId,
+          status: 'failed',
+          createdAt: '2026-12-01T08:00:00.000Z',
+          finishedAt: '2026-12-01T08:05:00.000Z',
+          requestedVia: 'workbench',
+          failureDetail: { errorCode: 'cuda_oom', message: 'GPU OOM' },
+        };
+      },
+    },
+    {
+      env: {
+        RDK_SIM2REAL_MCP_BASE_URL: 'https://rdkstudio.d-robotics.cc/robotics-learning',
+        RDK_DISPLAY_TIMEZONE: 'Asia/Shanghai',
+      },
+    },
+  );
+  const failedStatus = (
+    await proxy('tools/call', {
+      name: 'rdk_training_status',
+      arguments: { runId: 'run-running-1' },
+    })
+  ).structuredContent;
+  assert.equal(failedStatus.requestedViaLabel, '工作台提交');
+  assert.match(failedStatus.localTimes.createdAt, /12-01 16:00/);
+  assert.equal(failedStatus.run.failureDetail.errorCode, 'cuda_oom');
+});
+
+test('retained-core exposes demonstrationRunId/syntheticSmoke, marks offline board health false, accepts policies, and keeps referenceReplay', async (t) => {
+  const http = await import('node:http');
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (url.pathname.endsWith('/board-station/health')) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify({ ok: true, available: false, state: 'offline', device: { id: 'b1' } }),
+      );
+      return;
+    }
+    if (url.pathname.endsWith('/board-station/policy/files')) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, policies: [{ filename: 'dance.onnx', bytes: 123 }] }));
+      return;
+    }
+    if (url.pathname.endsWith('/runs/run-ref/replay')) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          ok: true,
+          runId: 'run-ref',
+          frameCount: 0,
+          frames: [],
+          replay: { sampleCount: 0 },
+          evaluation: { status: 'passed', warnings: [] },
+          referenceReplay: { source: 'originman-reference-simulation', framesEvaluated: 350 },
+        }),
+      );
+      return;
+    }
+    res.writeHead(404, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ok: false }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const core = connectMcp({
+    command: process.execPath,
+    args: [
+      fileURLToPath(
+        new URL(
+          '../plugins/rdk-robot-learning-platform/scripts/start-core-mcp.mjs',
+          import.meta.url,
+        ),
+      ),
+    ],
+    env: {
+      PATH: process.env.PATH,
+      RDK_SIM2REAL_MCP_BASE_URL: baseUrl,
+      RDK_SIM2REAL_MCP_COOKIE: 'rdk_sso_web_session=test-cookie',
+    },
+  });
+  t.after(() => core.close());
+  await core.request('initialize', {
+    protocolVersion: '2025-11-25',
+    capabilities: {},
+    clientInfo: { name: 'retained-core-regression', version: '1.0.0' },
+  });
+  const listed = await core.request('tools/list');
+  const submit = listed.tools.find((tool) => tool.name === 'rdk_training_submit');
+  assert.ok(submit.inputSchema.properties.demonstrationRunId);
+  assert.ok(submit.inputSchema.properties.syntheticSmoke);
+
+  const health = readToolResult(
+    await core.request('tools/call', { name: 'rdk_board_health', arguments: {} }),
+  );
+  assert.equal(health.online, false);
+  assert.equal(health.agent.state, 'offline');
+
+  const files = readToolResult(
+    await core.request('tools/call', { name: 'rdk_board_policy_files', arguments: {} }),
+  );
+  assert.equal(files.files.length, 1);
+
+  const replay = readToolResult(
+    await core.request('tools/call', { name: 'rdk_runs_replay', arguments: { runId: 'run-ref' } }),
+  );
+  assert.equal(replay.referenceReplay.framesEvaluated, 350);
+});
+
+test('rdk_originman_dance_replay_read refuses unverified video download and setup-windows.cmd clears inherited args', async () => {
+  const { experienceProxy } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
+  let downloadInvoked = false;
+  const tamperedRun = {
+    id: 'run-tampered-video',
+    status: 'completed',
+    mock: false,
+    taskId: 'originman-reference-track',
+    createdAt: '2026-12-02T12:00:00.000Z',
+    artifact: { format: 'onnx', sha256: 'a'.repeat(64) },
+    metrics: {
+      originmanReference: {
+        replay: { sha256: 'b'.repeat(64) },
+        video: {
+          file: 'dance-replay.mp4',
+          sha256: 'c'.repeat(64),
+          policySha256: 'd'.repeat(64), // intentionally mismatches artifact.sha256
+          sourceReplaySha256: 'b'.repeat(64),
+        },
+      },
+    },
+    links: { danceVideo: './api/v1/duck/runs/run-tampered-video/dance-video' },
+  };
+  const proxy = experienceProxy(
+    {
+      async request() {
+        return { tools: [] };
+      },
+      async readTrainingRun() {
+        return tamperedRun;
+      },
+      async downloadDanceVideo() {
+        downloadInvoked = true;
+        return { videoPath: '/tmp/never.mp4', sizeBytes: 1 };
+      },
+    },
+    { env: { RDK_SIM2REAL_MCP_BASE_URL: 'https://platform.test/robotics-learning' } },
+  );
+  const res = await proxy('tools/call', {
+    name: 'rdk_originman_dance_replay_read',
+    arguments: { runId: tamperedRun.id, download: true },
+  });
+  assert.equal(res.isError, true);
+  assert.equal(downloadInvoked, false);
+  assert.match(JSON.stringify(res), /DANCE_VIDEO_UNVERIFIED|拒绝下载未校验文件/);
+
+  const cmdText = fs.readFileSync(
+    fileURLToPath(
+      new URL('../plugins/rdk-robot-learning-platform/setup-windows.cmd', import.meta.url),
+    ),
+    'utf8',
+  );
+  assert.match(cmdText, /for \/L %%i in \(0,1,15\) do set "RDK_SETUP_ARG_%%i="/i);
 });

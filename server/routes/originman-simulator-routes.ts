@@ -37,6 +37,19 @@ export function registerOriginmanSimulatorRoutes(
             : '仿真暂不可用，请重新启动；已有训练和评测记录仍保留。',
     );
   };
+  router.get(
+    deps.api('/workshops/originman/simulator-status'),
+    wrapAsync(async (request, response) => {
+      if (deps.owner(request, response) === null) return;
+      response.setHeader('Cache-Control', 'no-store');
+      response.json({
+        ok: true,
+        mujocoAvailable: simulator.available(),
+        controlHz: 50,
+        webglSupported: true,
+      });
+    }),
+  );
   router.post(
     deps.api('/workshops/originman/sessions'),
     wrapAsync(async (request, response) => {

@@ -11,7 +11,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 
 import { Sim2RealError } from './sim2real-errors.js';
@@ -38,8 +38,11 @@ const ENV_FLAG: Record<StationSwitch, string> = {
   arm: 'RDK_SIM2REAL_STATION_ARM_ENABLED',
 };
 
-function switchesFile(): string {
-  return path.join(resolveDataDir(), 'station-switches.json');
+function switchesFile(owner?: string): string {
+  const normalized = typeof owner === 'string' ? owner.trim() : '';
+  if (!normalized) return path.join(resolveDataDir(), 'station-switches.json');
+  const digest = createHash('sha256').update(normalized).digest('hex').slice(0, 24);
+  return path.join(resolveDataDir(), `station-switches.${digest}.json`);
 }
 
 interface StoredSwitches {
@@ -61,8 +64,8 @@ function storageUnavailable(detail: string, cause?: unknown): Sim2RealError {
   });
 }
 
-function readOverrides(): StoredSwitches {
-  const file = switchesFile();
+function readOverrides(owner?: string): StoredSwitches {
+  const file = switchesFile(owner);
   let descriptor: number | undefined;
   try {
     // O_NOFOLLOW prevents a symlinked override from changing the effective
@@ -126,8 +129,8 @@ function readOverrides(): StoredSwitches {
   }
 }
 
-function writeOverrides(next: StoredSwitches): void {
-  const file = switchesFile();
+function writeOverrides(next: StoredSwitches, owner?: string): void {
+  const file = switchesFile(owner);
   const temporary = `${file}.${randomUUID()}.tmp`;
   try {
     const dir = resolveDataDir();
@@ -149,22 +152,22 @@ function writeOverrides(next: StoredSwitches): void {
 }
 
 /** Current state of one platform switch (runtime override > env default). */
-export function stationSwitchEnabled(name: StationSwitch): boolean {
-  const override = readOverrides()[name];
+export function stationSwitchEnabled(name: StationSwitch, owner?: string): boolean {
+  const override = readOverrides(owner)[name];
   if (typeof override === 'boolean') return override;
   return String(process.env[ENV_FLAG[name]] ?? '').trim() === '1';
 }
 
 /** Persist an explicit override for one switch. */
-export function setStationSwitch(name: StationSwitch, enabled: boolean): void {
-  const next = { ...readOverrides(), [name]: enabled === true };
-  writeOverrides(next);
+export function setStationSwitch(name: StationSwitch, enabled: boolean, owner?: string): void {
+  const next = { ...readOverrides(owner), [name]: enabled === true };
+  writeOverrides(next, owner);
 }
 
 /** Drop one switch's override, falling back to the env default. */
-export function clearStationSwitch(name: StationSwitch): void {
-  const current = readOverrides();
+export function clearStationSwitch(name: StationSwitch, owner?: string): void {
+  const current = readOverrides(owner);
   if (!(name in current)) return;
   delete current[name];
-  writeOverrides(current);
+  writeOverrides(current, owner);
 }

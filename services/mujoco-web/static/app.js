@@ -227,17 +227,23 @@ boot().catch((error) => {
   $("#model-title").textContent = t(lang, "cannotConnect");
 });
 
-window.addEventListener("beforeunload", () => {
+function releaseActiveSession() {
+  if (pageUnloading) return;
   pageUnloading = true;
   if (frameObjectUrl) URL.revokeObjectURL(frameObjectUrl);
   frameObjectUrl = null;
   if (session?.id) {
+    const id = session.id;
+    session = null;
     // keepalive lets the browser finish the small DELETE while unloading;
     // the server-side TTL still protects clients that cannot send it.
-    fetch(`./api/sessions/${session.id}`, {
+    fetch(`./api/sessions/${id}`, {
       method: "DELETE",
       keepalive: true,
       headers: { accept: "application/json" },
     }).catch(() => {});
   }
-});
+}
+
+window.addEventListener("pagehide", releaseActiveSession);
+window.addEventListener("beforeunload", releaseActiveSession);

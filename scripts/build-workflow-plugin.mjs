@@ -228,10 +228,11 @@ if (fs.existsSync(windowsResultFile)) {
 }
 const authorizationGate = verifyPluginAuthRelease(out);
 const entries = [];
+const compareAscii = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 function inventory(directory) {
   for (const entry of fs
     .readdirSync(directory, { withFileTypes: true })
-    .sort((a, b) => a.name.localeCompare(b.name))) {
+    .sort((a, b) => compareAscii(a.name, b.name))) {
     const file = path.join(directory, entry.name);
     if (entry.isDirectory()) inventory(file);
     else if (entry.isFile() && file !== path.join(out, 'FILES.sha256'))
@@ -245,7 +246,7 @@ inventory(out);
 fs.writeFileSync(
   path.join(out, 'FILES.sha256'),
   entries
-    .sort(([a], [b]) => a.localeCompare(b))
+    .sort(([a], [b]) => compareAscii(a, b))
     .map(([name, hash]) => `${hash}  ${name}\n`)
     .join(''),
 );

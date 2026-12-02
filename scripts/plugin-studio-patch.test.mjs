@@ -118,3 +118,55 @@ test('a running Studio is never overwritten or stopped', (t) => {
   assert.ok(fs.readFileSync(target).equals(f.input));
   assert.equal(fs.readdirSync(dir).length, 1);
 });
+
+test('macOS signed or ASAR-integrity-protected .app bundles are never modified in-place', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-patch-macos-integrity-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const makeApp = (name, { plist, signed }) => {
+    const app = path.join(dir, name);
+    const contents = path.join(app, 'Contents');
+    const resources = path.join(contents, 'Resources');
+    fs.mkdirSync(resources, { recursive: true });
+    const f = fixture();
+    const asar = path.join(resources, 'app.asar');
+    fs.writeFileSync(asar, f.input);
+    if (plist) fs.writeFileSync(path.join(contents, 'Info.plist'), plist);
+    if (signed) {
+      fs.mkdirSync(path.join(contents, '_CodeSignature'), { recursive: true });
+      fs.writeFileSync(path.join(contents, '_CodeSignature', 'CodeResources'), '<plist/>');
+    }
+    return { app, asar, f };
+  };
+
+  const withIntegrity = makeApp('Integrity.app', {
+    plist: '<plist><dict><key>ElectronAsarIntegrity</key><dict/></dict></plist>',
+    signed: false,
+  });
+  assert.throws(
+    () =>
+      installStudioLoginPatch({
+        appPath: withIntegrity.app,
+        patch: withIntegrity.f.patch,
+        platform: 'darwin',
+        isRunning: () => false,
+      }),
+    /ElectronAsarIntegrity/,
+  );
+  assert.ok(fs.readFileSync(withIntegrity.asar).equals(withIntegrity.f.input));
+
+  const signedBundle = makeApp('Signed.app', {
+    plist: '<plist><dict><key>CFBundleName</key><string>RDK Studio</string></dict></plist>',
+    signed: true,
+  });
+  assert.throws(
+    () =>
+      installStudioLoginPatch({
+        appPath: signedBundle.app,
+        patch: signedBundle.f.patch,
+        platform: 'darwin',
+        isRunning: () => false,
+      }),
+    /已签名/,
+  );
+  assert.ok(fs.readFileSync(signedBundle.asar).equals(signedBundle.f.input));
+});

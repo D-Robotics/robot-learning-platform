@@ -27,6 +27,7 @@ from choreography_reference import (
 from dance_env import (
     ConfigurableChoreography, FOOT_SECTION_TYPES, TRACKED_SECTION_TYPES, squat_rise_phase,
 )
+from live_preview import LivePreviewRolloutEmitter
 
 
 def _json_default(value):
@@ -55,13 +56,14 @@ def resolve_training_device(requested: str) -> str:
 class WorkerProgress(BaseCallback):
     termination_reasons = ("contact", "tilt", "height", "travel", "nonfinite", "unknown")
 
-    def __init__(self, total_timesteps, rollout_size, engine="originman-dance-ppo"):
+    def __init__(self, total_timesteps, rollout_size, engine="originman-dance-ppo", preview_emitter=None):
         super().__init__()
         self.total_iterations = max(1, math.ceil(total_timesteps / rollout_size))
         self.rollout_size = rollout_size
         self.engine = engine
         self.started = time.monotonic()
         self.episode_outcomes = deque(maxlen=50)
+        self.preview_emitter = preview_emitter
 
     def _on_step(self):
         for info in self.locals.get("infos", []):
@@ -89,6 +91,14 @@ class WorkerProgress(BaseCallback):
             f"episodeTermination={termination_counts}",
             flush=True,
         )
+        if self.preview_emitter is not None:
+            self.preview_emitter.maybe_emit(
+                self.model,
+                iteration=iteration,
+                total_iterations=self.total_iterations,
+                timesteps=int(self.model.num_timesteps),
+                mean_reward=mean_reward,
+            )
 
 
 ENGINE_ID = "originman-dance-ppo"
@@ -268,7 +278,14 @@ def train(*, bundle: Path, output: Path, dance_config: dict, num_envs: int,
     total_timesteps = dance_config["trainingSteps"]
     steps_per_environment = min(256, 4096 // num_envs)
     rollout_size = num_envs * steps_per_environment
-    callback = WorkerProgress(total_timesteps, rollout_size)
+    preview_emitter = LivePreviewRolloutEmitter(
+        output,
+        dance,
+        engine=ENGINE_ID,
+        reset_options={"bpm": nominal_bpm},
+        action_wrapper=(lambda obs, act: reference.command(obs, act)) if reference is not None else None,
+    )
+    callback = WorkerProgress(total_timesteps, rollout_size, preview_emitter=preview_emitter)
     try:
         model = PPO(
             "MlpPolicy",

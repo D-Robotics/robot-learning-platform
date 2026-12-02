@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>本次实验 · RDK Robot Learning</title>
+    <script src="./theme-boot.js?v=2"></script>
     <link rel="stylesheet" href="./tokens.css" />
     <link rel="stylesheet" href="./experiment.css" />
     <script type="module" src="./experiment-page.mjs"></script>
@@ -11,8 +12,16 @@
   <body>
     <a class="skip-link" href="#experiment-main">跳到实验内容</a>
     <header class="experiment-header">
-      <a href="./">RDK Robot Learning</a><a id="return-workshop" href="./workshop.html?course=dance">返回舞蹈 Workshop</a>
+      <a class="experiment-brand" href="./"><span class="experiment-brand-mark" aria-hidden="true">D</span>RDK Robot Learning</a>
+      <a id="return-workshop" href="./workshop.html?course=dance">返回舞蹈 Workshop</a>
+      <nav class="page-subnav" aria-label="快捷导航">
+        <a href="./#overview">总览</a>
+        <a href="./?robot=originman#simulate">课堂</a>
+        <a href="./?robot=originman#train/configure">训练</a>
+        <a href="./#records/run-history">记录</a>
+      </nav>
       <span id="connection-status" role="status">正在连接本次实验</span>
+      <button class="page-theme-toggle" type="button" data-theme-toggle aria-label="切换明暗主题" title="切换明暗主题">◐</button>
     </header>
     <main id="experiment-main" class="experiment-layout">
       <aside aria-label="课程进度">

@@ -18,8 +18,20 @@ import statistics
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+
+if hasattr(sys.stdout, "reconfigure"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+if hasattr(sys.stderr, "reconfigure"):
+    try:
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
 
 import numpy as np
 
@@ -654,7 +666,11 @@ def main():
     ap.add_argument("--settle-deg", type=float, default=8.0, help="Abort if tilt exceeds this in first 1 s")
     ap.add_argument("--ramp-in", type=float, default=0.8, help="Ramp-in seconds from stance")
     ap.add_argument("--min-rate", type=float, default=0.0, help="Minimum achieved Hz in first 2 s (0 = 0.8 * rate)")
-    ap.add_argument("--csv", default="/tmp/originman-act-onnx.csv", help="Telemetry CSV output path")
+    ap.add_argument(
+        "--csv",
+        default=str(Path(tempfile.gettempdir()) / "originman-act-onnx.csv"),
+        help="Telemetry CSV output path",
+    )
     ap.add_argument("--device-id", default="", help="Optional board deviceId embedded in boardRunPayload for ledger upload")
     ap.add_argument("--notes", default="", help="Optional operator notes embedded in boardRunPayload")
     ap.add_argument(

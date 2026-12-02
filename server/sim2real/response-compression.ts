@@ -73,12 +73,15 @@ export function createResponseCompressionMiddleware(): RequestHandler {
     }
     const ext = path.extname(request.path || '');
     if (COMPRESSIBLE_EXT.has(ext)) {
-      // 首页、/index.html 与动态重定向入口由路由层处理（需注入 base-path meta 或 302），
+      // 首页、/index.html、/originbot-dashboard.html 与动态重定向入口由路由层处理（需注入 base-path meta 或 302），
       // 其余压缩交给静态分支。
       if (
         request.path === '/' ||
         request.path === '/index.html' ||
-        request.path === '/originman-reference.html'
+        request.path === '/originbot-dashboard.html' ||
+        request.path === '/originman-reference.html' ||
+        request.path === '/workshop.html' ||
+        request.path === '/microduck-unavailable.html'
       ) {
         patchJsonResponse(request, response);
         next();

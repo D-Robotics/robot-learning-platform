@@ -1,10 +1,22 @@
-# RDK Robot Learning 插件（Qoder / Studio） 0.7.37
+# RDK Robot Learning 插件（Qoder / Studio） 0.7.38
 
 **安装先运行对应的 setup。** 根目录的 `.mcp.json` 在安装前是待配置入口，安装后导入该文件。通用 MCP/DSH 宿主可复制它的命令、参数和平台地址。`mcp/source-checkout.example.json` 是平台源码开发者使用的示例。旧版 0.6.33 的传输诊断有限，遇到 `fetch failed` 请升级并调用 `rdk_platform_status` 核对平台地址、健康和登录状态。
 
 自建算力请看 [Worker 接入协议](references/runner-contract.md)，包括 `GET /healthz` 和 `POST /train`。
 
-0.7.37 全面优化插件与平台端到端执行链路延迟、上下文体积与 RDK Studio 1.6.0 协同体验：1）消除重复 `/api/sso/session` 往返（并发飞行去重 + 同次多步会话复用 + 服务端验签业务接口 30 秒免双重前置往返，公共动作库匿名优先），`rdk_originman_motion_library({kind:"presets"})` 并行附带 `onlineComputeSummary`（查预置+空闲卡 1 次调用答全，实测耗时 -80.8%）；2）`rdk_runs_list` 直连快通道并透出真实舞蹈名称/实验标签与精简 `studentReply`，配合平台 `GET /runs?view=summary` 轻量列表投影、`GET /originman-motion/catalog?kind=presets|motions` + `lstat` 缓存、共享 GPU 健康探测 SWR（消除单卡慢速/离线阻塞 5 秒）及 `/deployments`/`/overview` `O(1)` 索引；3）`rdk_originman_cpu_bundle_export` 改为单压缩包上传 + 单条 `oneShotPreflightCommand`（自动兼容新版 `act_onnx.py --preflight` 单进程与旧版服务端 `legacy-chained` 串联自检），同步并行组装部署包与静态 `joint_map.json` 缓存；4）RDK Studio 宿主自动去重 4 个与原生重名的 `rdk_docs_*` 工具（60 → 56），精简 `rdk_learning_guide` / `rdk_originman_dance_iterate` 重复 Schema、系统指令与 5 份核心 Skill（总 Skill 体积 -41.8%），并补齐 5 类高频只读/开页回执的事实边界口径及防重复截图/防 `capability_invoke` 误调约束。
+0.7.38 在 0.7.34–0.7.37（X5 统一在线语义、一键 `stage-preflight` 推包自检、`act_onnx.py` 零致动被动标定落盘与 `--export-payload`、Run 详情页文件导入/台账展示、Studio/Qoder 自助升级器）的基础上，整合全平台多端协同、OriginMan 3D 交互仿真与创意工坊、实时训练 3D 预览及深度安全/稳定性加固：1）平台与工作台新增 OriginMan 3D 实时互动操控录制（20-DOF 浏览器沙箱 + MuJoCo 物理切换）、RL 训练实时 3D 动作流（修复 `ReferenceTracking` 帧号/倾角/RMSE 计算、放宽 STL 场景 6 MiB 接收上限并跨 `/api/sim2real` 与 `/api/v1/duck` 共享缓存）、8 项 OriginMan 创意与教学能力（视频/摄像头扒舞、BGM 卡点 MV、2-DOF 头部表现力、`.d6a` 物理焕新、拖拽摆 Pose、全向踢馆、1v1 PK/多机齐舞、力学 X 光与幽灵叠影）以及全站独立子窗口明暗主题同步与 `returnTo` 登录闭环；2）修复反斜杠开放重定向、`user-center` Bearer 上传鉴权顺序、`GET /login` 兼容跳转、`workshop.html` 压缩拦截、CSP `media-src 'self' blob:`、无尾斜杠子路径解析、Studio Bridge 大体积策略上传 `E2BIG` 与超时透传，以及摄像头/音频/WebGL 资源离场回收；3）插件加固回放视频下载前完整性校验、`setup-windows.cmd` 环境变量残留清理、Windows 原子重命名重试、`retained-core` 双认证/离线板卡状态兼容、`install-host` 自动镜像 `.mcp.json` 保留配置并同步 Studio 双目录 `plugins-registry.json` 版本号与 macOS ASAR 签名保护。
+
+0.7.37 优化 Run 详情页 X5 面板排版与 `.summary.json` 本地文件一键导入、`act_onnx.py` 标定落盘（含符号反转拒写保护）及部署包 README、Qoder 台账自动同步与宿主进程检测，以及对应技能指引更新。
+
+0.7.36 新增云端到 RDK X5 一键 `stage-preflight` 推包零致动自检（`board-agent-x5.py` + 服务端 + OpenAPI + MCP + Run 详情页）、`act_onnx.py` `--export-payload` 与零致动被动标定、`originman-reference-run.html` 完整板端回执台账展示，以及零外部依赖插件自助升级器 `scripts/upgrade-plugin.mjs`（SHA-256 校验、原子切换与失败自动回滚）。
+
+0.7.35 修复 `setup.mjs` 透传 `pluginVersion` 至 `installStudioConnection`，确保 macOS 双 Studio 注册表自动同步版本。
+
+0.7.34 统一板卡在线语义（`online`/`agentReachable`/`connectionState`）、打通 `ACT_STOP` / `.summary.json` 原文解析与 Run 详情页四步真机回执登记闭环，并支持 Studio 双目录 `plugins-registry.json` 版本同步。
+
+0.7.33 彻底解决 13 项 OriginMan / MCP / RDK X5 端到端工作流问题：预置舞蹈 3D 预览后一键快训、强制 `ORIGINMAN_WORKER_REQUIRED` 与切换算力、Nginx `302 no-store` `-latest.zip` 原子发布、已完成真实 ONNX 自动登记与 `/artifacts` 去重富化、免 Cookie 签名回放视频链接、帧级 `telemetry.jsonl` 导出与 RMSE/倾角曲线、静默失败门禁与红黄绿语义态、`act_onnx.py` 全幅默认 + `--safe` 与串口互斥/动态超时保护、Studio Bridge 局域网直连路由与 `POST /deployments/board-runs` 上机登记、`rdk_training_status` `progressLimit` 压缩与 `hiddenToolsets` 可执行提示。
+
+0.7.32 全面优化插件与平台端到端执行链路延迟、上下文体积与 RDK Studio 1.6.0 协同体验：1）消除重复 `/api/sso/session` 往返（并发飞行去重 + 同次多步会话复用 + 服务端验签业务接口 30 秒免双重前置往返，公共动作库匿名优先），`rdk_originman_motion_library({kind:"presets"})` 并行附带 `onlineComputeSummary`（查预置+空闲卡 1 次调用答全，实测耗时 -80.8%）；2）`rdk_runs_list` 直连快通道并透出真实舞蹈名称/实验标签与精简 `studentReply`，配合平台 `GET /runs?view=summary` 轻量列表投影、`GET /originman-motion/catalog?kind=presets|motions` + `lstat` 缓存、共享 GPU 健康探测 SWR（消除单卡慢速/离线阻塞 5 秒）及 `/deployments`/`/overview` `O(1)` 索引；3）`rdk_originman_cpu_bundle_export` 改为单压缩包上传 + 单条 `oneShotPreflightCommand`（自动兼容新版 `act_onnx.py --preflight` 单进程与旧版服务端 `legacy-chained` 串联自检），同步并行组装部署包与静态 `joint_map.json` 缓存；4）RDK Studio 宿主自动去重 4 个与原生重名的 `rdk_docs_*` 工具（60 → 56），精简 `rdk_learning_guide` / `rdk_originman_dance_iterate` 重复 Schema、系统指令与 5 份核心 Skill（总 Skill 体积 -41.8%），并补齐 5 类高频只读/开页回执的事实边界口径及防重复截图/防 `capability_invoke` 误调约束。
 
 0.7.31 补齐 `rdk_originman_cpu_bundle_export`（候选清单 `#records` 与导出单条 `originman-reference-run.html?runId=...`）的 `studioNavigation` / `qoderNavigation` / WorkBuddy 浏览器链接，并同步修复上游 `cross-spawn` 依赖安全通告（`GHSA-ghv9-86vm-4v8m`）。
 

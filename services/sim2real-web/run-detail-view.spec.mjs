@@ -1164,3 +1164,314 @@ test('reference Run exposes the X5 CPU deployment zip link and runs 50 Hz X5 CPU
     /已读取 run-safe\.csv\.summary\.json.*dance_end.*918 帧/,
   );
 });
+
+test('running reference Run surfaces live stage progress, projects stale queued summary, renders single-point curve, and auto-loads logs on open', async (t) => {
+  const template = fs.readFileSync(
+    new URL('./public/originman-reference-run.html', import.meta.url),
+    'utf8',
+  );
+  const dom = new JSDOM(template, {
+    url: 'https://platform.test/robotics-learning/originman-reference-run.html?runId=run_live_1',
+    pretendToBeVisual: true,
+  });
+  t.after(() => dom.window.close());
+  dom.window.HTMLMediaElement.prototype.pause = () => {};
+  dom.window.HTMLMediaElement.prototype.load = () => {};
+  const { document, location } = dom.window;
+  const now = Date.parse('2026-12-01T10:00:30.000Z');
+  const baseRun = {
+    id: 'run_live_1',
+    modelId: 'originman-reference',
+    taskId: 'originman-reference-track',
+    status: 'running',
+    backend: 'local',
+    mock: false,
+    externalRunId: 'worker-live-1',
+    summary: '本地服务器训练已排队；训练进程由受控 worker 管理。',
+    createdAt: '2026-12-01T10:00:00.000Z',
+    training: {
+      algorithm: 'ppo',
+      engine: 'originman-reference-ppo',
+      numEnvs: 64,
+      maxIterations: 123,
+      originmanReferenceSummary: { trainingSteps: 503808, frames: 400 },
+    },
+    progress: [],
+  };
+  let pollCallback;
+  let pollStep = 0;
+  let logCalls = 0;
+  const detail = await startRunDetail({
+    document,
+    location,
+    now: () => now,
+    setTimeoutImpl: (cb) => {
+      pollCallback = cb;
+      return 1;
+    },
+    clearTimeoutImpl: () => {
+      pollCallback = undefined;
+    },
+    fetchImpl: async (url) => {
+      if (String(url).endsWith('/logs')) {
+        logCalls += 1;
+        return Response.json({
+          runId: baseRun.id,
+          lines: [
+            { n: 1, stream: 'stdout', text: '{"event":"reference-gate"}' },
+            {
+              n: 2,
+              stream: 'stdout',
+              text: '[originman-reference-ppo] iter 1/123 meanReward=0.42000 recentSuccess=0.0000 elapsed=18.2s',
+            },
+          ],
+        });
+      }
+      pollStep += 1;
+      if (pollStep === 1) return Response.json({ ok: true, run: baseRun });
+      if (pollStep === 2) {
+        return Response.json({
+          ok: true,
+          run: {
+            ...baseRun,
+            progress: [
+              {
+                iteration: 1,
+                totalIterations: 123,
+                meanReward: 0.42,
+                recentSuccess: 0,
+                elapsedSeconds: 18.2,
+              },
+            ],
+          },
+        });
+      }
+      return Response.json({
+        ok: true,
+        run: {
+          ...baseRun,
+          status: 'completed',
+          summary: '本地服务器训练已完成；训练进程由受控 worker 管理。',
+          progress: [
+            {
+              iteration: 1,
+              totalIterations: 123,
+              meanReward: 0.42,
+              recentSuccess: 0,
+              elapsedSeconds: 18.2,
+            },
+            {
+              iteration: 123,
+              totalIterations: 123,
+              meanReward: 2.15,
+              recentSuccess: 0,
+              elapsedSeconds: 510,
+            },
+          ],
+        },
+      });
+    },
+  });
+  t.after(() => detail.dispose());
+  const byId = (id) => document.getElementById(id);
+
+  // Immediately after submission (running, 0 points): live stage active, stale "已排队" projected, no misleading curve error
+  assert.equal(byId('reference-run-content').dataset.runPhase, 'active');
+  assert.equal(byId('run-live-stage').hidden, false);
+  assert.equal(byId('run-stage-queue').dataset.state, 'done');
+  assert.equal(byId('run-stage-init').dataset.state, 'active');
+  assert.equal(byId('run-stage-train').dataset.state, 'pending');
+  assert.doesNotMatch(byId('run-summary').textContent, /已排队/);
+  assert.match(byId('run-summary').textContent, /已启动/);
+  assert.match(byId('curve-caption').textContent, /初始化中/);
+  assert.doesNotMatch(byId('curve-caption').textContent, /未返回曲线采样/);
+  assert.equal(byId('completion-section').hidden, true);
+  assert.equal(byId('run-config-details').open, true);
+  assert.equal(byId('run-live-open-logs').hidden, false);
+  assert.equal(logCalls, 0);
+
+  // Clicking "查看实时引擎日志" opens logs and loads immediately
+  byId('run-live-open-logs').click();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(byId('run-logs').open, true);
+  assert.equal(logCalls, 1);
+  assert.match(byId('run-logs-output').textContent, /iter 1\/123/);
+
+  // Next poll delivers first rollout point: deterministic bar + visible single-point SVG circle + live summary + auto log refresh
+  assert.equal(typeof pollCallback, 'function');
+  const cb = pollCallback;
+  pollCallback = undefined;
+  cb();
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  assert.equal(byId('run-stage-init').dataset.state, 'done');
+  assert.equal(byId('run-stage-train').dataset.state, 'active');
+  assert.equal(byId('run-live-track').classList.contains('is-indeterminate'), false);
+  assert.match(byId('run-live-badge').textContent, /第 1 \/ 123 轮/);
+  assert.match(byId('run-summary').textContent, /第 1\/123 轮.*0\.420/);
+  assert.equal(byId('reward-chart').hasAttribute('hidden'), false);
+  assert.ok(byId('reward-chart').querySelector('circle.reward-point-latest'));
+  assert.match(byId('reward-chart').textContent, /目标 123 轮/);
+  assert.equal(logCalls, 2);
+
+  // Transition to completed: live stage hides, phase returns to terminal, sidebar updates, and open logs refresh one final time
+  assert.equal(typeof pollCallback, 'function');
+  const cbDone = pollCallback;
+  pollCallback = undefined;
+  cbDone();
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  assert.equal(byId('reference-run-content').dataset.runPhase, 'terminal');
+  assert.equal(byId('run-live-stage').hidden, true);
+  assert.equal(byId('run-step-progress').textContent, '训练已完成');
+  assert.equal(logCalls, 3);
+  assert.equal(pollCallback, undefined);
+});
+
+test('run-detail.html adapts live stage labels for non-reference engines and both run pages satisfy ID/ARIA invariants', async (t) => {
+  for (const file of ['./public/originman-reference-run.html', './public/run-detail.html']) {
+    const html = fs.readFileSync(new URL(file, import.meta.url), 'utf8');
+    const ids = new Map();
+    for (const m of html.matchAll(/\sid="([^"]+)"/g)) {
+      ids.set(m[1], (ids.get(m[1]) || 0) + 1);
+    }
+    const dups = [...ids].filter(([, n]) => n > 1).map(([id]) => id);
+    assert.deepEqual(dups, [], `${file} has duplicate IDs: ${dups.join(', ')}`);
+    for (const attr of ['aria-labelledby', 'aria-describedby', 'aria-controls']) {
+      for (const m of html.matchAll(new RegExp(`${attr}="([^"]+)"`, 'g'))) {
+        for (const targetId of m[1].split(/\s+/).filter(Boolean)) {
+          assert.ok(ids.has(targetId), `${file} ${attr}="${targetId}" does not resolve`);
+        }
+      }
+    }
+  }
+
+  const f = fixture('https://platform.test/robotics-learning/run-detail.html?runId=run_sac_1');
+  t.after(f.close);
+  const page = await startRunDetail({
+    document: f.document,
+    location: f.location,
+    setTimeoutImpl: () => 1,
+    clearTimeoutImpl: () => {},
+    fetchImpl: async () =>
+      Response.json({
+        ok: true,
+        run: {
+          id: 'run_sac_1',
+          modelId: 'originman-recovery',
+          taskId: 'originman-recovery',
+          status: 'running',
+          backend: 'local',
+          mock: false,
+          externalRunId: 'worker-sac-1',
+          summary: '本地服务器训练已排队；训练进程由受控 worker 管理。',
+          training: {
+            algorithm: 'sac',
+            engine: 'originman-recovery',
+            timesteps: 200000,
+            numEnvs: 8,
+          },
+          progress: [],
+        },
+      }),
+  });
+  t.after(() => page.dispose());
+  assert.equal(f.document.getElementById('run-detail-content').dataset.runPhase, 'active');
+  assert.equal(f.document.getElementById('run-live-stage').hidden, false);
+  assert.equal(
+    f.document.getElementById('run-stage-init').querySelector('strong').textContent,
+    '环境初始化',
+  );
+  assert.equal(
+    f.document.getElementById('run-stage-train').querySelector('strong').textContent,
+    'SAC 训练',
+  );
+  assert.equal(
+    f.document.getElementById('run-stage-export').querySelector('strong').textContent,
+    '评测与导出',
+  );
+  assert.doesNotMatch(f.document.getElementById('curve-empty').textContent, /4,096/);
+  assert.doesNotMatch(f.document.getElementById('run-live-metric-reward').textContent, /4,096/);
+  assert.equal(f.document.getElementById('run-live-metric-reward').textContent, '等待首个采样点');
+  assert.match(f.document.getElementById('run-summary').textContent, /已启动/);
+});
+
+test('run-detail.html exposes 401 login returnTo link, two-step cancel action, and immediate visibility refresh', async (t) => {
+  // 1) 401 shows clickable login prompt preserving exact run-detail returnTo
+  const f401 = fixture('https://platform.test/robotics-learning/run-detail.html?runId=run_auth_1');
+  t.after(f401.close);
+  const p401 = await startRunDetail({
+    document: f401.document,
+    location: f401.location,
+    setTimeoutImpl: () => 1,
+    clearTimeoutImpl: () => {},
+    fetchImpl: async () => Response.json({ ok: false, error: 'UNAUTHORIZED' }, { status: 401 }),
+  });
+  t.after(() => p401.dispose());
+  const loginPrompt = f401.document.getElementById('run-login-prompt');
+  assert.equal(loginPrompt.hidden, false);
+  const loginHref = new URL(loginPrompt.querySelector('a').href);
+  assert.equal(loginHref.pathname, '/robotics-learning/login');
+  assert.equal(
+    loginHref.searchParams.get('returnTo'),
+    '/robotics-learning/run-detail.html?runId=run_auth_1',
+  );
+
+  // 2) Active local run supports two-step cancel + immediate refresh on visibilitychange
+  const f = fixture('https://platform.test/robotics-learning/run-detail.html?runId=run_cancel_1');
+  t.after(f.close);
+  let status = 'running';
+  let getCalls = 0;
+  let cancelCalls = 0;
+  const page = await startRunDetail({
+    document: f.document,
+    location: f.location,
+    setTimeoutImpl: () => 1,
+    clearTimeoutImpl: () => {},
+    fetchImpl: async (url, init) => {
+      if (String(url).endsWith('/cancel') && init?.method === 'POST') {
+        cancelCalls += 1;
+        status = 'cancelling';
+        return Response.json({ ok: true, run: { id: 'run_cancel_1', status } });
+      }
+      getCalls += 1;
+      return Response.json({
+        ok: true,
+        run: {
+          id: 'run_cancel_1',
+          modelId: 'originman-dance',
+          taskId: 'originman-dance',
+          status,
+          backend: 'local',
+          mock: false,
+          externalRunId: 'worker-cancel-1',
+          training: { algorithm: 'ppo', engine: 'originman-dance-ppo', maxIterations: 10 },
+          progress: [],
+        },
+      });
+    },
+  });
+  t.after(() => page.dispose());
+  const cancelBtn = f.document.getElementById('run-live-cancel');
+  assert.equal(cancelBtn.hidden, false);
+  assert.equal(cancelBtn.textContent, '取消训练');
+
+  // Returning to visible tab refreshes immediately instead of waiting for next poll
+  Object.defineProperty(f.document, 'visibilityState', { value: 'visible', configurable: true });
+  f.document.dispatchEvent(new f.document.defaultView.Event('visibilitychange'));
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  assert.equal(getCalls, 2);
+
+  // First click enters confirm state without firing POST
+  cancelBtn.click();
+  assert.equal(cancelCalls, 0);
+  assert.equal(cancelBtn.dataset.confirming, 'true');
+  assert.equal(cancelBtn.textContent, '确认取消训练');
+
+  // Second click fires POST /cancel and refreshes into cancelling state (hiding cancel button)
+  cancelBtn.click();
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(cancelCalls, 1);
+  assert.equal(cancelBtn.hidden, true);
+  assert.equal(f.document.getElementById('run-status').textContent, '正在取消');
+});

@@ -80,17 +80,25 @@ export type StudioCookieIdentity = {
   expiresAt: number;
 };
 
-export function parseCookieValue(cookieHeader: unknown, name: string): string {
+export function parseCookieValues(cookieHeader: unknown, name: string): string[] {
   const header = Array.isArray(cookieHeader)
-    ? String(cookieHeader[0] ?? '')
+    ? cookieHeader.map((part) => String(part ?? '')).join('; ')
     : String(cookieHeader ?? '');
-  const match = header.match(new RegExp(`(?:^|;\\s*)${name}=([^;]*)`));
-  if (!match) return '';
-  try {
-    return decodeURIComponent(match[1]);
-  } catch {
-    return '';
+  if (!header) return [];
+  const results: string[] = [];
+  const pattern = new RegExp(`(?:^|;\\s*)${name}=([^;]*)`, 'g');
+  for (const match of header.matchAll(pattern)) {
+    try {
+      results.push(decodeURIComponent(match[1]));
+    } catch {
+      /* ignore malformed percent-encoding and check remaining occurrences */
+    }
   }
+  return results;
+}
+
+export function parseCookieValue(cookieHeader: unknown, name: string): string {
+  return parseCookieValues(cookieHeader, name)[0] ?? '';
 }
 
 /**
@@ -203,8 +211,12 @@ function resolveIdentity(
   request: Request,
   options: { secrets?: string[]; now?: () => number },
 ): StudioCookieIdentity | null {
-  const value = parseCookieValue(request.headers.cookie, STUDIO_WEB_CLOUD_SESSION_COOKIE);
-  const payload = decodeStudioWebCloudCookie(value, options);
+  const candidates = parseCookieValues(request.headers.cookie, STUDIO_WEB_CLOUD_SESSION_COOKIE);
+  let payload: WebCloudCookiePayload | null = null;
+  for (const value of candidates) {
+    payload = decodeStudioWebCloudCookie(value, options);
+    if (payload) break;
+  }
   if (!payload) return null;
   const accountId = safeAccountText(payload.user.id, MAX_ACCOUNT_ID_LENGTH);
   if (!accountId || accountId.includes('/')) return null;

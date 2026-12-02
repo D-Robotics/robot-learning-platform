@@ -147,6 +147,32 @@ describe('Studio bridge without curl uses bounded Python stdlib requests', () =>
     expect(executions[0]).toMatchObject({ code: 0, stderr: '' });
   });
 
+  it('streams >160 KiB /v1/station/policy/upload bodies via stdin without E2BIG and honors upload timeout', async () => {
+    const bigPayload = JSON.stringify({
+      filename: 'originman-big.onnx',
+      contentBase64: 'A'.repeat(180 * 1024),
+    });
+    let received = '';
+    requestHandler = (request, response) => {
+      expect(request.url).toBe('/v1/station/policy/upload');
+      expect(request.method).toBe('POST');
+      request.setEncoding('utf8').on('data', (chunk: string) => (received += chunk));
+      request.on('end', () => response.end(JSON.stringify({ ok: true, bytes: received.length })));
+    };
+    await expect(
+      stationAgentFetch('/v1/station/policy/upload', {
+        ...bridgeOptions,
+        method: 'POST',
+        body: bigPayload,
+        timeoutMs: 150_000,
+      }),
+    ).resolves.toEqual({ ok: true, bytes: bigPayload.length });
+    expect(received).toBe(bigPayload);
+    expect(executions[0]).toMatchObject({ code: 0, stderr: '' });
+    expect(executions[0].command).toContain('--max-time 150');
+    expect(executions[0].command).toContain('"timeoutSec":150');
+  });
+
   it('preserves a 409 JSON safety refusal instead of treating HTTPError as transport failure', async () => {
     requestHandler = (_request, response) => {
       response.writeHead(409, { 'content-type': 'application/json' });
@@ -154,7 +180,10 @@ describe('Studio bridge without curl uses bounded Python stdlib requests', () =>
     };
     await expect(
       stationAgentFetchWithStatus('/v1/station/drive', { ...bridgeOptions, method: 'POST' }),
-    ).resolves.toEqual({ status: 200, payload: { ok: false, error: 'drive_disabled' } });
+    ).resolves.toEqual({ status: 409, payload: { ok: false, error: 'drive_disabled' } });
+    await expect(
+      stationAgentFetch('/v1/station/drive', { ...bridgeOptions, method: 'POST' }),
+    ).resolves.toBeNull();
     expect(executions[0]).toMatchObject({ code: 0, stderr: '' });
   });
 

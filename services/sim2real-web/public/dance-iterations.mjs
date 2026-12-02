@@ -190,6 +190,7 @@ async function renderIterationPage({ document, location, fetchImpl, value }) {
         ? String(value.reason ?? states[value.state]).slice(0, 340)
         : states[value.state] + '。' + String(value.reason ?? '').slice(0, 340);
   if (status.textContent !== statusText) status.textContent = statusText;
+  status.dataset.status = value.state;
   const best = document.getElementById('iteration-best');
   const bestIndex = value.rounds.findIndex((round) => round.runId === value.bestRunId);
   if (typeof verified[bestIndex] === 'boolean' && best.dataset.runId !== value.bestRunId) {

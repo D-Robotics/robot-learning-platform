@@ -30,15 +30,29 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 /**
- * Every first-party classic script the workbench ships. Discovered instead of
- * listed so a new module cannot silently escape the audit — the failure mode a
- * hard-coded list would hide.
+ * Every first-party classic script and ES module the workbench ships under
+ * public/ (including nested directories like originbot-sim/, excluding
+ * archived design previews and vendored bundles). Discovered instead of
+ * listed so a new .js/.mjs module cannot silently escape the audit.
  */
 function discoverTargets() {
-  return readdirSync(path.join(HERE, 'public'), { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
-    .map((entry) => `public/${entry.name}`)
-    .sort();
+  const skippedDirs = new Set(['_archive', 'vendor']);
+  const results = [];
+  const walk = (absDir, relDir) => {
+    for (const entry of readdirSync(absDir, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        if (!skippedDirs.has(entry.name)) {
+          walk(path.join(absDir, entry.name), `${relDir}/${entry.name}`);
+        }
+        continue;
+      }
+      if (entry.isFile() && /\.(?:js|mjs)$/.test(entry.name)) {
+        results.push(`${relDir}/${entry.name}`);
+      }
+    }
+  };
+  walk(path.join(HERE, 'public'), 'public');
+  return results.sort();
 }
 
 /**

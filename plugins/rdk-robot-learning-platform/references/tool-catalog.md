@@ -31,8 +31,8 @@ node --import tsx/esm scripts/update-platform-plugin-catalog.mjs --check
 | `rdk_models_list` | 列出当前账号登记的模型 manifest。只读操作。 | true | false | — |
 | `rdk_model_validate` | 校验模型 manifest 与目标平台兼容性。只读操作。 | true | false | `platforms: array<string>`, `manifest: any` |
 | `rdk_model_register` | 登记一个已经校验过的模型 manifest。需要平台安全门控。 | false | false | `manifest: any` |
-| `rdk_runs_list` | 按模型、项目或状态列出训练运行。只读操作。 | true | false | `modelId: string`, `projectId: string`, `status: string`, `backend: string`, `query: string`, `limit: number` |
-| `rdk_artifacts_list` | 列出模型、检查点、录制和发布制品。只读操作。 | true | false | `type: string`, `modelId: string`, `runId: string`, `projectId: string`, `status: string`, `query: string`, `limit: number` |
+| `rdk_runs_list` | 按模型、项目或状态列出训练运行。只读操作。 | true | false | `modelId: string`, `projectId: string`, `taskId: string`, `status: string`, `backend: string`, `query: string`, `limit: number` |
+| `rdk_artifacts_list` | 列出模型、检查点、录制和发布制品。只读操作。 | true | false | `type: string`, `modelId: string`, `runId: string`, `projectId: string`, `taskId: string`, `status: string`, `query: string`, `limit: number` |
 | `rdk_evaluations_list` | 列出训练和真机评测记录。只读操作。 | true | false | `runId: string`, `artifactId: string`, `status: string`, `limit: number` |
 | `rdk_lineage_get` | 读取运行、制品、评测或项目的血缘关系。只读操作。 | true | false | `runId: string`, `artifactId: string`, `evaluationId: string`, `projectId: string` |
 | `rdk_compute_resources_list` | 列出本地、远程和云端训练资源。只读操作。 | true | false | — |
@@ -50,7 +50,7 @@ node --import tsx/esm scripts/update-platform-plugin-catalog.mjs --check
 | `rdk_board_station_command` | 执行白名单内的只读板端命令。只读操作。 | true | false | `id*: string` |
 | `rdk_board_policy_status` | 读取板端策略运行时与延迟证据状态。只读操作。 | true | false | — |
 | `rdk_board_policy_files` | 列出板端已暂存的 ONNX 策略制品。只读操作。 | true | false | — |
-| `rdk_training_submit` | 提交受控 GPU 强化学习训练任务。需要平台安全门控。 | false | false | `modelId: string`, `backend: string`, `profile: string`, `engine: string`, `demonstrationRunId: string`, `syntheticSmoke: boolean`, `originmanWorkshop: object`, `idempotencyKey: string`, `originmanDance: object`, `algorithm: string`, `numEnvs: number`, `maxIterations: number`, `runName: string`, `taskId: string`, `projectId: string`, `experimentId: string`, `label: string`, `datasetIds: array<string>`, `computeResourceId: string`, `video: boolean` |
+| `rdk_training_submit` | 提交受控 GPU 强化学习训练任务。需要平台安全门控。 | false | false | `modelId: string`, `backend: string`, `profile: string`, `engine: string`, `demonstrationRunId: string`, `syntheticSmoke: boolean`, `originmanWorkshop: object`, `idempotencyKey: string`, `originmanDance: object`, `ppo: any`, `taskTuning: any`, `resumeFrom: any`, `algorithm: string`, `numEnvs: number`, `maxIterations: number`, `runName: string`, `taskId: string`, `projectId: string`, `experimentId: string`, `label: string`, `datasetIds: array<string>`, `computeResourceId: string`, `video: boolean` |
 | `rdk_training_status` | 读取训练任务状态和指标。只读操作。 | true | false | `runId: string`, `progressLimit: number` |
 | `rdk_runs_replay` | 读取运行的遥测回放和聚合评测证据。只读操作。 | true | false | `runId*: string` |
 | `rdk_telemetry_list` | 读取运行的遥测分片和样本数量。只读操作。 | true | false | `runId*: string`, `limit: number` |

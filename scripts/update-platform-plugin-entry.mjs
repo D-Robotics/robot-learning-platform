@@ -23,12 +23,18 @@ const mcpServers = {
   'duck-lab': { type: 'stdio', command: 'node', args: ['--input-type=module', '-e', source] },
 };
 const configuration = await resolveConfig(path.join(root, 'package.json'));
-for (const [name, manifest] of [
-  ['mcp.json', { $schema: 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json', mcpServers }],
-  ['.mcp.json', { mcpServers }],
+for (const [name, manifest, exactJson] of [
+  [
+    'mcp/source-checkout.example.json',
+    { $schema: 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json', mcpServers },
+    false,
+  ],
+  ['.mcp.json', { mcpServers: {} }, true],
 ]) {
   const file = path.join(plugin, name);
-  const content = await format(JSON.stringify(manifest), { ...configuration, parser: 'json' });
+  const content = exactJson
+    ? JSON.stringify(manifest, null, 2) + '\n'
+    : await format(JSON.stringify(manifest), { ...configuration, parser: 'json' });
   if (args.includes('--check')) {
     if (fs.readFileSync(file, 'utf8') !== content) {
       throw new Error(`${name} differs from start-mcp.mjs; run npm run update:plugin-entry.`);

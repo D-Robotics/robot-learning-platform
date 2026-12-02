@@ -3,27 +3,41 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>OriginMan 仿真自动迭代</title>
-    <link rel="stylesheet" href="./tokens.css" />
-    <link rel="stylesheet" href="./experiment.css" />
-    <script type="module" src="./dance-iterations.mjs?v=74"></script>
+    <title>OriginMan 仿真自动迭代 · RDK Robot Learning</title>
+    <script src="./theme-boot.js?v=2"></script>
+    <link rel="stylesheet" href="./tokens.css?v=4" />
+    <link rel="stylesheet" href="./experiment.css?v=live-progress-2" />
+    <script type="module" src="./dance-iterations.mjs?v=75"></script>
   </head>
   <body>
     <a class="skip-link" href="#iteration-main">跳到迭代结果</a>
     <header class="experiment-header">
-      <a href="./">机器人学习平台</a>
-      <span>OriginMan 仿真</span>
+      <a class="experiment-brand" href="./"><span class="experiment-brand-mark" aria-hidden="true">D</span>机器人学习平台</a>
+      <span class="experiment-header-crumb">OriginMan 仿真自动迭代</span>
+      <nav class="page-subnav" aria-label="快捷导航">
+        <a href="./?robot=originman#overview">总览</a>
+        <a href="./?robot=originman#simulate">课堂</a>
+        <a href="./?robot=originman#train/configure">训练</a>
+        <a href="./?robot=originman#records/run-history">记录</a>
+      </nav>
+      <button class="page-theme-toggle" type="button" data-theme-toggle aria-label="切换明暗主题" title="切换明暗主题">◐</button>
     </header>
-    <main id="iteration-main" tabindex="-1" class="experiment-content">
+    <main id="iteration-main" tabindex="-1" class="iteration-shell experiment-content">
       <h1>自动迭代</h1>
-      <p id="iteration-status" role="status" aria-live="polite">正在读取本组 Run</p>
-      <dl>
-        <dt>算力</dt>
-        <dd id="iteration-compute">—</dd>
-        <dt>目标</dt>
-        <dd id="iteration-goal">通过舞蹈仿真质量门</dd>
-        <dt>本组授权训练预算</dt>
-        <dd id="iteration-budget">—</dd>
+      <p id="iteration-status" class="run-status-pill" role="status" aria-live="polite">正在读取本组 Run</p>
+      <dl class="iteration-meta-grid">
+        <div class="iteration-meta-card">
+          <dt>算力</dt>
+          <dd id="iteration-compute">—</dd>
+        </div>
+        <div class="iteration-meta-card">
+          <dt>目标</dt>
+          <dd id="iteration-goal">通过舞蹈仿真质量门</dd>
+        </div>
+        <div class="iteration-meta-card">
+          <dt>本组授权训练预算</dt>
+          <dd id="iteration-budget">—</dd>
+        </div>
       </dl>
       <p id="iteration-best"></p>
       <ol id="iteration-rounds" aria-label="逐轮仿真结果"></ol>

@@ -17,7 +17,9 @@ import {
   createSim2RealComputeResource,
   createSim2RealRun,
   getSim2RealRun,
+  invalidateSim2RealStoreCacheForTest,
   reserveSim2RealRun,
+  storeSim2RealDanceVideo,
   storeSim2RealRelayArtifact,
   updateSim2RealComputeResource,
   updateSim2RealRun,
@@ -4071,7 +4073,9 @@ describe('Sim2Real HTTP routes', () => {
         code: 'SIM2REAL_ACTIVE_RUN_QUOTA_EXCEEDED',
         retryable: true,
         retryAfterSeconds: 30,
+        details: { maxActiveRuns: 1 },
       });
+      expect((second.body as { message: string }).message).toContain('1 条');
       expect(calls).toBe(1);
     } finally {
       globalThis.fetch = originalFetch;
@@ -5594,6 +5598,7 @@ describe('Sim2Real HTTP routes', () => {
     roots.push(root);
     process.env.RDK_SIM2REAL_STORAGE_DIR = path.join(root, 'storage');
     process.env.RDK_DATA_DIR = path.join(root, 'data');
+    invalidateSim2RealStoreCacheForTest();
     const { studioDesktopRelay } = await import('../sim2real/studio-desktop-relay.js');
 
     const auth: Sim2RealAuthPort = {
@@ -5995,6 +6000,750 @@ describe('admin platform-config routes', () => {
       expect(summaryPassed?.training?.algorithm).toBeUndefined();
     } finally {
       globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('indexes OriginMan run artifacts & video in /artifacts, serves signed dance-video tokens, and enriches /replay', async () => {
+    const router = await fixture();
+    const policySha = 'a'.repeat(64);
+    const replaySha = 'b'.repeat(64);
+    const mp4Bytes = Buffer.from('signed-dance-video-mp4-bytes');
+    const videoSha = createHash('sha256').update(mp4Bytes).digest('hex');
+    await storeSim2RealDanceVideo(videoSha, mp4Bytes);
+    const run = await createSim2RealRun({
+      modelId: BUILTIN_MICRODUCK_MODEL.id,
+      backend: 'local',
+      externalRunId: 'ext-originman-art-1',
+      status: 'completed',
+      mock: false,
+      taskId: 'originman-reference-track',
+      contractId: 'custom-policy-originman-reference-v2',
+      label: 'OriginMan · 参考舞蹈',
+      summary: 'completed',
+      artifact: {
+        artifactId: 'originman-reference-ext-1',
+        artifactRef: 'artifact://originman-reference-ppo/ext-1/policy.onnx',
+        kind: 'compiled',
+        format: 'onnx',
+        runtime: 'onnxruntime-cpu',
+        sha256: policySha,
+        deployable: false,
+      },
+      metrics: {
+        trainingSteps: 503808,
+        originmanReference: {
+          qualityGatePassed: true,
+          policySelection: 'ppo',
+          framesExpected: 454,
+          framesEvaluated: 454,
+          trackingRmseRad: 0.021,
+          zeroResidualRmseRad: 0.0297,
+          maxTiltDeg: 24.6,
+          finalYawDeg: -0.18,
+          sections: [{ id: 'wave', framesExpected: 155, framesEvaluated: 155, completed: true }],
+          replay: { sha256: replaySha },
+          video: {
+            file: 'dance-replay.mp4',
+            sha256: videoSha,
+            sizeBytes: mp4Bytes.length,
+            fps: 50,
+            durationSeconds: 9.08,
+            policySha256: policySha,
+            sourceReplaySha256: replaySha,
+          },
+        },
+      },
+    });
+
+    // 1. /artifacts?runId=... must surface policy.onnx (with cpuBundleUri) and dance-replay.mp4.
+    const artifactsResp = await invoke(router, 'get', '/api/sim2real/artifacts', {
+      query: { runId: run.id },
+    });
+    expect(artifactsResp.statusCode).toBe(200);
+    const artBody = artifactsResp.body as {
+      available: number;
+      artifacts: Array<{
+        type: string;
+        format?: string;
+        uri?: string;
+        metadata?: Record<string, unknown>;
+      }>;
+    };
+    expect(artBody.available).toBe(2);
+    expect(artBody.artifacts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'artifact',
+          format: 'onnx',
+          uri: `./api/sim2real/runs/${encodeURIComponent(run.id)}/artifact`,
+          metadata: expect.objectContaining({
+            sha256: policySha,
+            cpuBundleUri: `./api/v1/duck/runs/${encodeURIComponent(run.id)}/originman-cpu-bundle`,
+          }),
+        }),
+        expect.objectContaining({
+          type: 'recording',
+          format: 'mp4',
+          uri: `./api/v1/duck/runs/${encodeURIComponent(run.id)}/dance-video`,
+        }),
+      ]),
+    );
+
+    // 2. /runs/:id/replay returns referenceReplay summary even when frame-level board telemetry is 0.
+    const replayResp = await invoke(router, 'get', '/api/sim2real/runs/:id/replay', {
+      params: { id: run.id },
+    });
+    expect(replayResp.statusCode).toBe(200);
+    expect(replayResp.body).toMatchObject({
+      ok: true,
+      frameCount: 0,
+      referenceReplay: {
+        framesExpected: 454,
+        framesEvaluated: 454,
+        qualityGatePassed: true,
+        policySelection: 'ppo',
+        videoAvailable: true,
+      },
+    });
+
+    // 3. Multi-user signed dance-video token grants cookie-free read access strictly for this Run and rejects tampering.
+    let currentOwner: string | null = 'alice';
+    const multiAuth = {
+      isMultiUserDeployment: () => true,
+      resolvePrincipal: () =>
+        currentOwner ? { accountId: currentOwner, roles: ['operator'] } : null,
+      resolveAccessToken: () => null,
+    };
+    const multiRouter = createSim2RealRouter({ auth: multiAuth }, { prefix: '/api/v1/duck' });
+    const ownedRun = await createSim2RealRun(
+      {
+        modelId: BUILTIN_MICRODUCK_MODEL.id,
+        backend: 'local',
+        externalRunId: 'ext-alice-video',
+        status: 'completed',
+        mock: false,
+        taskId: 'originman-reference-track',
+        summary: 'completed',
+        artifact: {
+          artifactId: 'policy',
+          artifactRef: 'artifact://policy.onnx',
+          kind: 'compiled',
+          format: 'onnx',
+          sha256: policySha,
+          deployable: false,
+        },
+        metrics: {
+          originmanReference: {
+            qualityGatePassed: true,
+            replay: { sha256: replaySha },
+            video: {
+              file: 'dance-replay.mp4',
+              sha256: videoSha,
+              sizeBytes: mp4Bytes.length,
+              fps: 50,
+              durationSeconds: 9.08,
+              policySha256: policySha,
+              sourceReplaySha256: replaySha,
+            },
+          },
+        },
+      },
+      'alice',
+    );
+    const runRead = await invoke(multiRouter, 'get', '/api/v1/duck/runs/:id', {
+      params: { id: ownedRun.id },
+    });
+    expect(runRead.statusCode).toBe(200);
+    const signedHref = (runRead.body as { run: { links?: { danceVideoSigned?: string } } }).run
+      .links?.danceVideoSigned;
+    expect(signedHref).toContain('?token=');
+    const token = new URL(signedHref!, 'https://platform.test').searchParams.get('token')!;
+
+    // Drop auth cookie/principal to simulate anonymous script / curl download.
+    currentOwner = null;
+    const anonNoToken = await invoke(multiRouter, 'get', '/api/v1/duck/runs/:id/dance-video', {
+      params: { id: ownedRun.id },
+    });
+    expect(anonNoToken.statusCode).toBe(401);
+
+    const anonSigned = await invoke(multiRouter, 'get', '/api/v1/duck/runs/:id/dance-video', {
+      params: { id: ownedRun.id },
+      query: { token },
+    });
+    expect(anonSigned.statusCode).toBe(200);
+    expect(anonSigned.headers['referrer-policy']).toBe('no-referrer');
+    expect(anonSigned.headers['x-artifact-sha256']).toBe(videoSha);
+
+    const tampered = await invoke(multiRouter, 'get', '/api/v1/duck/runs/:id/dance-video', {
+      params: { id: ownedRun.id },
+      query: { token: token.slice(0, -1) + (token.endsWith('A') ? 'B' : 'A') },
+    });
+    expect(tampered.statusCode).toBe(401);
+  });
+
+  it('auto-reconciles or safely cancels unconfirmed queued local runs via worker idempotency lookup', async () => {
+    await fixture();
+    process.env.RDK_SIM2REAL_LOCAL_RUNNER_URL = 'http://127.0.0.1:19197/train';
+    process.env.RDK_SIM2REAL_MAX_ACTIVE_RUNS = '1';
+    let maintenance: (() => Promise<void>) | undefined;
+    const router = createSim2RealRouter(
+      {},
+      { registerRunMaintenance: (action) => (maintenance = action) },
+    );
+    const manifest = userManifest();
+    manifest.simulator.backends = ['local'];
+    const modelRes = await invoke(router, 'post', '/api/sim2real/models', { body: { manifest } });
+    const modelId = (modelRes.body as { model: { id: string } }).model.id;
+
+    // Simulate a network timeout right after reservation, leaving a queued run with no externalRunId.
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      throw new TypeError('network interrupted during POST /train');
+    }) as typeof fetch;
+    let stuckRunId: string;
+    try {
+      const submit = await invoke(router, 'post', '/api/sim2real/runs', {
+        body: { modelId, backend: 'local', idempotencyKey: 'unconfirmed-key-cancel-1' },
+      });
+      expect(submit.statusCode).toBe(201);
+      const body = submit.body as { run: { id: string; status: string; externalRunId?: string } };
+      expect(body.run.status).toBe('queued');
+      expect(body.run.externalRunId).toBeUndefined();
+      stuckRunId = body.run.id;
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+
+    // Worker confirms it NEVER received 'unconfirmed-key-cancel-1' → cancel releases quota immediately.
+    globalThis.fetch = (async (input) => {
+      const url = String(input);
+      if (url.includes('/runs/by-idempotency/unconfirmed-key-cancel-1')) {
+        return new Response(JSON.stringify({ ok: false, error: 'run_not_found' }), {
+          status: 404,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ status: 'queued', runId: 'fresh-run-after-cancel' }), {
+        status: 202,
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as typeof fetch;
+    try {
+      const cancelled = await invoke(router, 'post', '/api/sim2real/runs/:id/cancel', {
+        params: { id: stuckRunId },
+      });
+      expect(cancelled.statusCode).toBe(200);
+      expect(cancelled.body).toMatchObject({
+        ok: true,
+        processStopConfirmed: true,
+        reconciledNotFound: true,
+        run: { id: stuckRunId, status: 'cancelled' },
+      });
+      // Active-run quota slot is immediately free for a new submission!
+      const next = await invoke(router, 'post', '/api/sim2real/runs', {
+        body: { modelId, backend: 'local', idempotencyKey: 'fresh-after-cancel-2' },
+      });
+      expect(next.statusCode).toBe(201);
+      expect((next.body as { run: { externalRunId: string } }).run.externalRunId).toBe(
+        'fresh-run-after-cancel',
+      );
+
+      // Also verify background maintenance auto-reconciles an unconfirmed reservation once the worker answers 200,
+      // and releases a >60s unconfirmed reservation when the worker answers 404 run_not_found.
+      const reconRun = await reserveSim2RealRun(
+        {
+          modelId,
+          backend: 'local',
+          status: 'queued',
+          summary: 'unconfirmed waiting for maintenance',
+        },
+        undefined,
+        { idempotencyKey: 'unconfirmed-maint-key-3' },
+      );
+      const staleMissingRun = await reserveSim2RealRun(
+        {
+          modelId,
+          backend: 'local',
+          status: 'queued',
+          summary: 'unconfirmed missing on worker',
+        },
+        undefined,
+        { idempotencyKey: 'unconfirmed-maint-missing-4' },
+      );
+      const ledgerFile = path.join(process.env.RDK_SIM2REAL_STORAGE_DIR!, 'sim2real.json');
+      const ledgerJson = JSON.parse(await fs.readFile(ledgerFile, 'utf8')) as {
+        runs: Array<{ id: string; createdAt: string }>;
+      };
+      const row = ledgerJson.runs.find((item) => item.id === reconRun.run.id);
+      row!.createdAt = new Date(Date.now() - 30_000).toISOString();
+      const missingRow = ledgerJson.runs.find((item) => item.id === staleMissingRun.run.id);
+      missingRow!.createdAt = new Date(Date.now() - 90_000).toISOString();
+      await fs.writeFile(ledgerFile, JSON.stringify(ledgerJson, null, 2), 'utf8');
+      invalidateSim2RealStoreCacheForTest();
+
+      globalThis.fetch = (async (input) => {
+        const url = String(input);
+        if (url.includes('/runs/by-idempotency/unconfirmed-maint-key-3')) {
+          return new Response(
+            JSON.stringify({ status: 'completed', runId: 'worker-reconciled-3' }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        if (url.includes('/runs/by-idempotency/unconfirmed-maint-missing-4')) {
+          return new Response(JSON.stringify({ ok: false, error: 'run_not_found' }), {
+            status: 404,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return new Response(null, { status: 404 });
+      }) as typeof fetch;
+      await maintenance!();
+      const afterMaint = await getSim2RealRun(reconRun.run.id);
+      expect(afterMaint).toMatchObject({
+        id: reconRun.run.id,
+        externalRunId: 'worker-reconciled-3',
+        status: 'completed',
+      });
+      const afterMissing = await getSim2RealRun(staleMissingRun.run.id);
+      expect(afterMissing).toMatchObject({
+        id: staleMissingRun.run.id,
+        status: 'failed',
+        failureDetail: { errorCode: 'worker_submission_not_received' },
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('classifies 8192-step OriginMan quick-check PPO runs as quick-check instead of proven PPO gain', async () => {
+    await fixture();
+    const owner = 'user-ref-smoke-summary';
+    const router = createSim2RealRouter({
+      auth: {
+        isMultiUserDeployment: () => true,
+        resolvePrincipal: () => ({ accountId: owner }),
+        resolveAccessToken: () => null,
+      },
+    });
+    const worker = await createSim2RealComputeResource(
+      {
+        name: 'Reference Smoke Worker',
+        runnerUrl: 'http://127.0.0.1:19198/train',
+        source: 'server-runner',
+        status: 'online',
+        mock: false,
+        engines: ['originman-reference-ppo'],
+      },
+      owner,
+    );
+    const smokeRun = await createSim2RealRun(
+      {
+        modelId: BUILTIN_MICRODUCK_MODEL.id,
+        backend: 'local',
+        taskId: 'originman-reference-track',
+        computeResourceId: worker.id,
+        status: 'running',
+        externalRunId: 'ext-smoke-ppo-8192',
+        mock: false,
+        summary: 'running',
+        training: {
+          engine: 'originman-reference-ppo',
+          algorithm: 'ppo',
+          originmanReferenceSummary: {
+            trainingSteps: 8192,
+            seed: 7,
+            frames: 1126,
+            seconds: 22.52,
+            trajectorySha256: 'a'.repeat(64),
+          },
+        },
+      },
+      owner,
+    );
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input) => {
+      const url = String(input);
+      if (url.endsWith('/runs/ext-smoke-ppo-8192')) {
+        return Response.json({
+          status: 'completed',
+          runId: 'ext-smoke-ppo-8192',
+          message: 'Local training completed',
+          mock: false,
+          metrics: {
+            engine: 'originman-reference-ppo',
+            contractValid: true,
+            observationSize: 78,
+            actionSize: 18,
+            trainingSteps: 8192,
+            originmanReference: {
+              framesExpected: 1126,
+              framesEvaluated: 1126,
+              completed: true,
+              trackingMaeRad: 0.025,
+              trackingRmseRad: 0.03657,
+              zeroResidualRmseRad: 0.037,
+              zeroResidualFramesEvaluated: 1126,
+              ppoTrackingRmseRad: 0.03657,
+              ppoFramesEvaluated: 1126,
+              ppoStabilityPassed: true,
+              policySelection: 'ppo',
+              maxTiltDeg: 18.4,
+              finalYawDeg: 0.3,
+              qualityGatePassed: true,
+              referenceSha256: 'b'.repeat(64),
+              sceneSha256: 'c'.repeat(64),
+            },
+          },
+        });
+      }
+      return new Response(null, { status: 404 });
+    }) as typeof fetch;
+    try {
+      const resp = await invoke(router, 'get', '/api/sim2real/runs/:id', {
+        params: { id: smokeRun.id },
+      });
+      expect(resp.statusCode).toBe(200);
+      const summary = (resp.body as { run: { summary: string } }).run.summary;
+      expect(summary).toContain('链路快检通过');
+      expect(summary).not.toContain('PPO 训练有效');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('refreshes stale queued host summaries on running and completed local worker polls', async () => {
+    await fixture();
+    const owner = 'summary-sync-user';
+    const router = createSim2RealRouter({
+      auth: {
+        isMultiUserDeployment: () => true,
+        resolvePrincipal: () => ({ accountId: owner }),
+        resolveAccessToken: () => null,
+      },
+    });
+    const worker = await createSim2RealComputeResource(
+      {
+        name: 'Summary Sync Worker',
+        runnerUrl: 'http://127.0.0.1:18198/train',
+        source: 'server-runner',
+        status: 'online',
+        mock: false,
+        engines: ['originman-reference-ppo'],
+      },
+      owner,
+    );
+    const trainRun = await createSim2RealRun(
+      {
+        modelId: BUILTIN_MICRODUCK_MODEL.id,
+        backend: 'local',
+        taskId: 'originman-reference-track',
+        computeResourceId: worker.id,
+        status: 'queued',
+        externalRunId: 'ext-train-sync',
+        mock: false,
+        summary: '本地服务器训练已排队；训练进程由受控 worker 管理。',
+      },
+      owner,
+    );
+    const evalRun = await createSim2RealRun(
+      {
+        modelId: BUILTIN_MICRODUCK_MODEL.id,
+        backend: 'local',
+        taskId: 'originman-recovery',
+        computeResourceId: worker.id,
+        status: 'queued',
+        externalRunId: 'ext-eval-sync',
+        mock: false,
+        summary: '本地服务器评测已排队；评测进程由受控 worker 管理。',
+      },
+      owner,
+    );
+    let trainPoll = 0;
+    let evalPoll = 0;
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input) => {
+      const url = String(input);
+      if (url.endsWith('/runs/ext-train-sync')) {
+        trainPoll += 1;
+        if (trainPoll === 1) {
+          return Response.json({ status: 'running', runId: 'ext-train-sync', mock: false });
+        }
+        if (trainPoll === 2) {
+          return Response.json({
+            status: 'running',
+            runId: 'ext-train-sync',
+            mock: false,
+            progress: [{ iteration: 3, totalIterations: 20, meanReward: 1.25, recentSuccess: 0 }],
+          });
+        }
+        return Response.json({
+          status: 'running',
+          runId: 'ext-train-sync',
+          mock: false,
+          message: '训练与策略导出已完成，正在渲染本次仿真回放视频…',
+        });
+      }
+      if (url.endsWith('/runs/ext-eval-sync')) {
+        evalPoll += 1;
+        if (evalPoll === 1) {
+          return Response.json({ status: 'running', runId: 'ext-eval-sync', mock: false });
+        }
+        return Response.json({ status: 'completed', runId: 'ext-eval-sync', mock: false });
+      }
+      return new Response(null, { status: 404 });
+    }) as typeof fetch;
+    try {
+      const p1 = await invoke(router, 'get', '/api/sim2real/runs/:id', {
+        params: { id: trainRun.id },
+      });
+      expect((p1.body as { run: { summary: string } }).run.summary).toBe(
+        '本地服务器训练已启动；训练进程由受控 worker 管理。',
+      );
+      const p2 = await invoke(router, 'get', '/api/sim2real/runs/:id', {
+        params: { id: trainRun.id },
+      });
+      expect((p2.body as { run: { summary: string } }).run.summary).toBe(
+        '训练进行中：第 3/20 轮（15%）· 平均奖励 1.250',
+      );
+      const p3 = await invoke(router, 'get', '/api/sim2real/runs/:id', {
+        params: { id: trainRun.id },
+      });
+      expect((p3.body as { run: { summary: string } }).run.summary).toBe(
+        '训练与策略导出已完成，正在渲染本次仿真回放视频…',
+      );
+
+      const e1 = await invoke(router, 'get', '/api/sim2real/runs/:id', {
+        params: { id: evalRun.id },
+      });
+      expect((e1.body as { run: { summary: string } }).run.summary).toBe(
+        '本地服务器评测已启动；评测进程由受控 worker 管理。',
+      );
+      const e2 = await invoke(router, 'get', '/api/sim2real/runs/:id', {
+        params: { id: evalRun.id },
+      });
+      expect((e2.body as { run: { summary: string } }).run.summary).toBe(
+        '本地服务器评测已完成；评测进程由受控 worker 管理。',
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('preserves originmanReference policySelection and RMSE metrics in summary run views', async () => {
+    const router = await fixture();
+    const run = await createSim2RealRun({
+      modelId: BUILTIN_MICRODUCK_MODEL.id,
+      backend: 'local',
+      taskId: 'originman-reference-track',
+      contractId: 'custom-policy-originman-reference-v2',
+      status: 'completed',
+      mock: false,
+      summary: 'completed',
+      metrics: {
+        trainingSteps: 500000,
+        originmanReference: {
+          qualityGatePassed: true,
+          framesExpected: 309,
+          framesEvaluated: 309,
+          maxTiltDeg: 8.5,
+          policySelection: 'reference-baseline',
+          trackingRmseRad: 0.12,
+          zeroResidualRmseRad: 0.12,
+        },
+      },
+    });
+    const listRes = await invoke(router, 'get', '/api/sim2real/runs', {
+      query: { view: 'summary', taskId: 'originman-reference-track' },
+    });
+    expect(listRes.statusCode).toBe(200);
+    const summaryItem = (listRes.body as { runs: Array<Record<string, unknown>> }).runs.find(
+      (item) => item.id === run.id,
+    );
+    expect(summaryItem).toMatchObject({
+      id: run.id,
+      metrics: {
+        trainingSteps: 500000,
+        originmanReference: {
+          qualityGatePassed: true,
+          policySelection: 'reference-baseline',
+          trackingRmseRad: 0.12,
+          zeroResidualRmseRad: 0.12,
+        },
+      },
+    });
+  });
+
+  it('does not let an empty Desktop Relay session short-circuit Web Local Bridge devices', async () => {
+    await fixture();
+    const multiAuth = {
+      isMultiUserDeployment: () => true,
+      resolvePrincipal: () => ({ accountId: 'relay-user', roles: ['operator'] }),
+      resolveAccessToken: () => null,
+    };
+    const router = createSim2RealRouter({ auth: multiAuth }, { prefix: '/api/v1/duck' });
+    const previousStudioOrigin = process.env.RDK_SIM2REAL_STUDIO_ORIGIN;
+    process.env.RDK_SIM2REAL_STUDIO_ORIGIN = 'https://studio.example.test';
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input) => {
+      if (String(input).endsWith('/api/local-bridge/status')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            bridges: [
+              {
+                bridgeId: 'web-bridge-1',
+                online: true,
+                devices: [{ id: 'dev-web-1', host: '10.0.0.8', name: 'Web X5', username: 'root' }],
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response(null, { status: 404 });
+    }) as typeof fetch;
+    let relaySessionId = '';
+    let relayToken = '';
+    try {
+      const openRelay = await invoke(router, 'post', '/api/v1/duck/desktop-relay/sessions', {
+        body: { devices: [] },
+      });
+      expect(openRelay.statusCode).toBe(200);
+      relaySessionId = (openRelay.body as { sessionId: string }).sessionId;
+      relayToken = (openRelay.body as { relayToken: string }).relayToken;
+
+      const statusRes = await invoke(router, 'get', '/api/v1/duck/local-bridge/status', {
+        headers: { cookie: 'studio_session=abc123' },
+      });
+      expect(statusRes.statusCode).toBe(200);
+      expect(statusRes.body).toMatchObject({
+        ok: true,
+        bridges: [
+          expect.objectContaining({
+            bridgeId: 'web-bridge-1',
+            devices: [expect.objectContaining({ id: 'dev-web-1', name: 'Web X5' })],
+          }),
+        ],
+      });
+    } finally {
+      if (relaySessionId) {
+        await invoke(router, 'delete', '/api/v1/duck/desktop-relay/sessions/:sessionId', {
+          params: { sessionId: relaySessionId },
+          headers: { 'x-rdk-desktop-relay-token': relayToken },
+        });
+      }
+      globalThis.fetch = originalFetch;
+      if (previousStudioOrigin === undefined) delete process.env.RDK_SIM2REAL_STUDIO_ORIGIN;
+      else process.env.RDK_SIM2REAL_STUDIO_ORIGIN = previousStudioOrigin;
+    }
+  });
+
+  it('shares live-preview and live-preview-scene caches across /api/v1/duck and /api/sim2real routers and bounds scene geoms', async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'rdk-live-preview-cache-'));
+    const prevStorageDir = process.env.RDK_SIM2REAL_STORAGE_DIR;
+    process.env.RDK_SIM2REAL_STORAGE_DIR = path.join(tempDir, 'storage');
+    try {
+      const duckRouter = createSim2RealRouter({}, { prefix: '/api/v1/duck' });
+      const simRouter = createSim2RealRouter({}, { prefix: '/api/sim2real' });
+      const run = await createSim2RealRun({
+        modelId: BUILTIN_MICRODUCK_MODEL.id,
+        backend: 'local',
+        status: 'running',
+        mock: false,
+        taskId: 'originman-reference-track',
+        contractId: 'custom-policy-originman-reference-v2',
+        summary: 'running live preview',
+      });
+
+      const previewBody = {
+        schemaVersion: 1,
+        engine: 'originman-reference-ppo',
+        iteration: 2,
+        totalIterations: 8,
+        timesteps: 8192,
+        fps: 25,
+        maxTiltDeg: 3.2,
+        frames: [
+          {
+            t: 0,
+            rootPos: [0, 0, 0.28],
+            rootQuat: [1, 0, 0, 0],
+            joints: Array(20).fill(0),
+            tiltDeg: 3.2,
+          },
+        ],
+      };
+      const pushPreview = await invoke(duckRouter, 'post', '/api/v1/duck/runs/:id/live-preview', {
+        params: { id: run.id },
+        body: previewBody,
+      });
+      expect(pushPreview.statusCode).toBe(200);
+
+      const readPreview = await invoke(simRouter, 'get', '/api/sim2real/runs/:id/live-preview', {
+        params: { id: run.id },
+      });
+      expect(readPreview.statusCode).toBe(200);
+      expect(readPreview.body).toMatchObject({
+        ok: true,
+        runId: run.id,
+        available: true,
+        source: 'cache',
+      });
+
+      const sceneSha256 = 'c'.repeat(64);
+      const pushScene = await invoke(
+        duckRouter,
+        'post',
+        '/api/v1/duck/runs/:id/live-preview-scene',
+        {
+          params: { id: run.id },
+          body: {
+            sceneSha256,
+            scene: {
+              version: 1,
+              bodyCount: 22,
+              geoms: [],
+              meshes: { '0': { vertices: '', faces: '' } },
+            },
+          },
+        },
+      );
+      expect(pushScene.statusCode).toBe(200);
+
+      const readScene = await invoke(
+        simRouter,
+        'get',
+        '/api/sim2real/runs/:id/live-preview-scene',
+        {
+          params: { id: run.id },
+        },
+      );
+      expect(readScene.statusCode).toBe(200);
+      expect(readScene.body).toMatchObject({
+        ok: true,
+        runId: run.id,
+        available: true,
+        source: 'cache',
+        sceneSha256,
+      });
+
+      const oversizedScene = await invoke(
+        duckRouter,
+        'post',
+        '/api/v1/duck/runs/:id/live-preview-scene',
+        {
+          params: { id: run.id },
+          body: {
+            sceneSha256,
+            scene: { version: 1, bodyCount: 22, geoms: Array(600).fill({}), meshes: {} },
+          },
+        },
+      );
+      expect(oversizedScene.statusCode).toBe(400);
+    } finally {
+      if (prevStorageDir === undefined) delete process.env.RDK_SIM2REAL_STORAGE_DIR;
+      else process.env.RDK_SIM2REAL_STORAGE_DIR = prevStorageDir;
+      await fs.rm(tempDir, { recursive: true, force: true });
     }
   });
 });

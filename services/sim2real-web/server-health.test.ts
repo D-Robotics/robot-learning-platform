@@ -763,7 +763,8 @@ describe('standalone Sim2Real health and optional simulator surface', () => {
     expect(response.status).toBe(503);
     expect(response.headers.get('cache-control')).toBe('no-store');
     expect(html).toContain('MicroDuck 仿真资源尚未挂载');
-    expect(html).toContain('href="../../#simulate"');
+    expect(html).toContain('href="/#simulate"');
+    expect(html).not.toContain('__RDK_SIM2REAL_BASE_PATH__');
   });
 
   it('does not reflect MicroDuck upstream details in a proxy error response', async () => {
@@ -955,5 +956,27 @@ describe('standalone Sim2Real health and optional simulator surface', () => {
       app.locals.dobsReporter?.dispose?.();
     }
     expect(process.listenerCount('uncaughtExceptionMonitor')).toBe(beforeMonitor);
+  });
+
+  it('injects configured public base path into originbot-dashboard.html even when client accepts gzip', async () => {
+    delete process.env.RDK_SIM2REAL_PUBLIC_BASE_PATH;
+    const { baseUrl: rootBase } = await fixture();
+    const rootRes = await fetch(`${rootBase}/originbot-dashboard.html`, {
+      headers: { 'accept-encoding': 'gzip' },
+    });
+    expect(rootRes.status).toBe(200);
+    const rootHtml = await rootRes.text();
+    expect(rootHtml).toContain('<meta name="rdk-sim2real-base-path" content="">');
+    expect(rootHtml).not.toContain('__RDK_SIM2REAL_BASE_PATH__');
+
+    process.env.RDK_SIM2REAL_PUBLIC_BASE_PATH = '/sim2real';
+    const { baseUrl: prefixedBase } = await fixture();
+    const prefixedRes = await fetch(`${prefixedBase}/originbot-dashboard.html`, {
+      headers: { 'accept-encoding': 'gzip' },
+    });
+    expect(prefixedRes.status).toBe(200);
+    const prefixedHtml = await prefixedRes.text();
+    expect(prefixedHtml).toContain('<meta name="rdk-sim2real-base-path" content="/sim2real">');
+    expect(prefixedHtml).not.toContain('__RDK_SIM2REAL_BASE_PATH__');
   });
 });

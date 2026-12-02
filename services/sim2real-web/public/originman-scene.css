@@ -158,7 +158,7 @@
 .originman-scene-details .originman-scene-actions { margin-bottom: 8px; }
 
 @media (max-width: 1080px) {
-  body:has([data-view-section='classroom']:not([hidden])) > #agent-floating-toggle {
+  body:has([data-view-section='simulate']:not([hidden])) > #agent-floating-toggle {
     display: none;
   }
 }
@@ -308,20 +308,48 @@
   width: 4.5rem;
 }
 .originman-ref-curve-box {
-  display: grid;
-  gap: 8px;
   min-width: 0;
-  padding: 12px;
+}
+.originman-ref-curve-meta {
+  font-weight: 400;
+  font-size: var(--fs-meta);
+  color: var(--muted);
+}
+.originman-ref-curve-body {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.originman-ref-curve-body p {
+  margin: 0;
+}
+.originman-ref-curve-frame {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: var(--ui-radius-md);
-  background: var(--panel-soft);
+  background: var(--panel);
 }
 .originman-ref-curve-box svg {
   display: block;
   width: 100%;
-  max-width: 720px;
-  height: auto;
+  height: 124px;
   color: var(--accent);
+}
+.originman-ref-curve-zero {
+  stroke: var(--line-strong);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+}
+.originman-ref-curve-axis {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  font-size: var(--fs-meta);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 .originman-ref-screen-list {
   margin: 0;
@@ -373,6 +401,472 @@
 }
 @media (max-width: 720px) {
   .originman-ref-card {
+    padding: 12px;
+  }
+}
+
+/* OriginMan Creative Lab & Stage Arena (8-feature interactive suite) */
+.originman-creative-lab {
+  grid-column: 1 / -1;
+  min-width: 0;
+  margin-top: 16px;
+}
+.originman-creative-shell {
+  display: grid;
+  gap: 16px;
+  padding: 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-radius-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+.originman-creative-header {
+  display: grid;
+  gap: 12px;
+}
+.originman-creative-header h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+}
+.originman-creative-header p {
+  margin: 4px 0 0;
+}
+.originman-creative-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.originman-creative-nav-btn {
+  padding: 8px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-radius-md);
+  background: var(--panel-soft);
+  color: var(--text);
+  font-size: var(--fs-body);
+  font-weight: 600;
+  cursor: pointer;
+}
+.originman-creative-nav-btn.is-active,
+.originman-creative-nav-btn[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.originman-creative-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.originman-creative-stage-col {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.originman-creative-viewport {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-radius-lg);
+  background: var(--frame-navy);
+}
+.originman-creative-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+}
+.originman-creative-canvas:active {
+  cursor: grabbing;
+}
+.originman-creative-fallback {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 20px;
+  text-align: center;
+  color: var(--mist);
+  font-size: var(--fs-body);
+}
+.originman-creative-fallback[hidden] {
+  display: none;
+}
+.originman-creative-stage-badge {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--ui-radius-md);
+  background: var(--panel);
+  color: var(--text);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  pointer-events: none;
+}
+.originman-creative-ghost-badge {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  padding: 4px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-radius-md);
+  background: var(--panel);
+  color: var(--cyan);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  pointer-events: none;
+}
+.originman-creative-ghost-badge[hidden] {
+  display: none;
+}
+.originman-creative-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.originman-creative-toolbar [aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.originman-creative-scrubber {
+  flex: 1 1 120px;
+  accent-color: var(--accent);
+}
+.originman-creative-telemetry {
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--ui-radius-md);
+  background: var(--panel-soft);
+  color: var(--muted-strong);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+}
+.originman-creative-cta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.originman-creative-deck-slot {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--ui-radius-lg);
+  background: var(--panel-soft);
+}
+.originman-deck-body,
+.originman-deck-stack {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.originman-deck-body h4 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+}
+.originman-deck-body p {
+  margin: 0;
+}
+.originman-deck-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.originman-deck-row select,
+.originman-deck-row input[type='file'] {
+  max-width: 100%;
+  min-width: 0;
+}
+.originman-capture-preview {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--ui-radius-md);
+  background: var(--frame-navy);
+}
+.originman-capture-preview[hidden] {
+  display: none;
+}
+.originman-capture-video,
+.originman-capture-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.originman-wave-canvas,
+.originman-keypose-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-radius-md);
+  background: var(--frame-navy);
+  touch-action: none;
+}
+.originman-preset-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.originman-section-pills,
+.originman-arena-roster {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.originman-section-pills li,
+.originman-arena-roster li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--ui-radius-md);
+  background: var(--panel);
+  color: var(--text);
+  font-size: var(--fs-meta);
+}
+.originman-section-pills li.is-chorus,
+.originman-arena-roster li.is-star {
+  border-color: var(--amber-border);
+  background: var(--amber-soft);
+  color: var(--amber-text);
+}
+.originman-arena-roster li.is-fallen {
+  border-color: var(--red-border);
+  background: var(--red-soft);
+  color: var(--red-text);
+}
+.originman-chip-remove {
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  cursor: pointer;
+}
+.originman-gauntlet-hud {
+  padding: 8px 12px;
+  border: 1px solid var(--accent-ring);
+  border-radius: var(--ui-radius-md);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: var(--fs-body);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.originman-slider-field {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr) 78px;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-meta);
+  color: var(--muted-strong);
+}
+.originman-slider-field input[type='range'] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+/* OriginMan 3D Live Simulation Control & Recording Studio */
+.originman-sim-studio {
+  grid-column: 1 / -1;
+  min-width: 0;
+  margin-top: 16px;
+}
+.originman-sim-shell {
+  display: grid;
+  gap: 16px;
+  padding: 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-radius-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+.originman-sim-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.originman-sim-header h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+}
+.originman-sim-header p {
+  margin: 4px 0 0;
+}
+.originman-sim-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.originman-sim-status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border: 1px solid var(--green-border);
+  border-radius: 999px;
+  background: var(--green-soft);
+  color: var(--green-text);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+}
+.originman-sim-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.originman-sim-stage-col,
+.originman-sim-control-col {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.originman-sim-viewport {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-radius-lg);
+  background: var(--frame-navy);
+}
+.originman-sim-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  outline: none;
+}
+.originman-sim-canvas:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.originman-sim-canvas:active {
+  cursor: grabbing;
+}
+.originman-sim-hud-pill,
+.originman-sim-rec-pill,
+.originman-sim-key-hint {
+  position: absolute;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  pointer-events: none;
+}
+.originman-sim-hud-pill {
+  top: 10px;
+  left: 10px;
+  background: var(--navy-deep);
+  border: 1px solid var(--line-strong);
+  color: var(--frost);
+}
+.originman-sim-rec-pill {
+  top: 10px;
+  right: 10px;
+  background: var(--red);
+  color: var(--white);
+}
+.originman-sim-rec-pill[hidden] {
+  display: none;
+}
+.originman-sim-key-hint {
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  border-radius: var(--ui-radius-md);
+  background: var(--navy-deep);
+  color: var(--mist);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.originman-sim-control-card {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--ui-radius-md);
+  background: var(--panel-soft);
+  min-width: 0;
+}
+.originman-sim-control-card h4 {
+  margin: 0;
+  font-size: var(--fs-body);
+  font-weight: 700;
+  color: var(--text);
+}
+.originman-sim-dpad {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.originman-sim-pad-btn {
+  padding: 10px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-radius-md);
+  background: var(--panel);
+  color: var(--text);
+  font-size: var(--fs-body);
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+}
+.originman-sim-pad-btn.is-active,
+.originman-sim-pad-btn:active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.originman-sim-recorder-bar {
+  display: grid;
+  gap: 10px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--ui-radius-md);
+  background: var(--panel-soft);
+}
+.originman-sim-rec-count {
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  color: var(--muted-strong);
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 1080px) {
+  .originman-creative-grid,
+  .originman-sim-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 720px) {
+  .originman-creative-shell,
+  .originman-creative-deck-slot,
+  .originman-sim-shell,
+  .originman-sim-recorder-bar {
     padding: 12px;
   }
 }

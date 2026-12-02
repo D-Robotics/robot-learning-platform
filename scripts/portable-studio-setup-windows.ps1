@@ -69,5 +69,14 @@ try {
 if ($digest -cne $runtime.binarySha256) {
   throw 'Node checksum failed. Extract the verified archive again.'
 }
-& $node (Join-Path $root 'setup-studio.mjs')
+$forwardedArgs = @()
+if ($args.Count -gt 0) {
+  $forwardedArgs = @($args)
+} else {
+  for ($i = 0; $i -lt 16; $i++) {
+    $value = [Environment]::GetEnvironmentVariable("RDK_PORTABLE_SETUP_ARG_$i")
+    if ($null -ne $value -and $value -ne '') { $forwardedArgs += $value }
+  }
+}
+& $node (Join-Path $root 'setup-studio.mjs') @forwardedArgs
 exit $LASTEXITCODE

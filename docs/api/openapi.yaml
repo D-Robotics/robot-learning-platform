@@ -1244,6 +1244,128 @@ paths:
             endpoint, or rejected Worker credentials.
         "503":
           description: Worker temporarily unreachable; retryable.
+  /api/v1/duck/runs/{runId}/live-preview:
+    parameters:
+      - $ref: "#/components/parameters/RunId"
+    get:
+      tags: [runs]
+      summary: Read the latest lightweight 3D live training motion snapshot
+      operationId: getRunLivePreview
+      description: >-
+        Returns the latest cached or worker-proxied 20-DOF pose clip emitted
+        during OriginMan RL training for real-time WebGL 3D playback on the
+        run detail page. Returns available=false gracefully when the run or
+        worker does not emit live previews.
+      responses:
+        "200":
+          description: Live preview availability and optional pose snapshot.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, runId, status, available]
+                properties:
+                  ok: { type: boolean }
+                  runId: { type: string }
+                  status: { type: string }
+                  available: { type: boolean }
+                  source: { type: string }
+                  reason: { type: string }
+                  preview: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [runs]
+      summary: Push a lightweight 3D live training motion snapshot
+      operationId: pushRunLivePreview
+      description: >-
+        Accepts a validated <=256 KB 20-DOF live pose snapshot from a training
+        worker or relay and caches it in memory for browser 3D visualization.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        "200":
+          description: Live preview accepted and cached.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, runId, iteration, frames]
+                properties:
+                  ok: { type: boolean }
+                  runId: { type: string }
+                  iteration: { type: integer }
+                  frames: { type: integer }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413":
+          description: Snapshot payload exceeds the 512 KB limit.
+  /api/v1/duck/runs/{runId}/live-preview-scene:
+    parameters:
+      - $ref: "#/components/parameters/RunId"
+    get:
+      tags: [runs]
+      summary: Read the compiled MuJoCo 3D mesh scene description for live training playback
+      operationId: getRunLivePreviewScene
+      description: >-
+        Returns the cached, worker-proxied, motion-library, or bundled 21-STL
+        OriginMan scene description used by the run detail 3D viewport to render
+        live body poses.
+      responses:
+        "200":
+          description: Scene availability and optional compiled mesh scene description.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, runId, available]
+                properties:
+                  ok: { type: boolean }
+                  runId: { type: string }
+                  available: { type: boolean }
+                  source: { type: string }
+                  sceneSha256: { type: string }
+                  scene: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [runs]
+      summary: Push a compiled MuJoCo 3D mesh scene description for a run
+      operationId: pushRunLivePreviewScene
+      description: >-
+        Accepts a validated compiled MuJoCo scene description (<=6 MiB) from a
+        training worker or relay and caches it in memory for browser 3D playback.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        "200":
+          description: Scene description accepted and cached.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, runId, sceneSha256, bodyCount]
+                properties:
+                  ok: { type: boolean }
+                  runId: { type: string }
+                  sceneSha256: { type: string }
+                  bodyCount: { type: integer }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413":
+          description: Scene description payload exceeds the 6 MiB limit.
   /api/v1/duck/runs/{runId}/replay-video:
     parameters:
       - $ref: "#/components/parameters/RunId"
@@ -3709,6 +3831,14 @@ paths:
       responses:
         "200": { description: Verified instructor reference media }
         "409": { description: Reference unavailable or digest mismatch }
+  /api/v1/duck/workshops/originman/simulator-status:
+    get:
+      tags: [workspace]
+      summary: Read OriginMan interactive simulator runtime availability
+      operationId: getOriginmanClassroomSimulatorStatus
+      responses:
+        "200": { description: Interactive simulator availability and control frequency, content: { application/json: { schema: { type: object } } } }
+        "401": { $ref: "#/components/responses/AuthRequired" }
   /api/v1/duck/workshops/originman/sessions:
     post:
       tags: [workspace]

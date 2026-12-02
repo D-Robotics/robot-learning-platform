@@ -77,6 +77,7 @@ const GET_PATHS = new Set([
   '/v1/station/policy',
   '/v1/station/policy/files',
   '/v1/station/drive',
+  '/v1/station/arm/status',
   '/v1/config',
   '/v1/station/camera.snapshot',
 ]);
@@ -90,6 +91,9 @@ const POST_PATHS = new Set([
   '/v1/station/policy/stop',
   '/v1/station/drive',
   '/v1/station/drive/stop',
+  '/v1/station/arm/move',
+  '/v1/station/arm/gripper',
+  '/v1/station/arm/stop',
 ]);
 function fail(status: number, code: string): never {
   throw new StudioDesktopRelayError(status, code);

@@ -113,6 +113,78 @@ function episodeOutcome(samples, completed, terminations) {
   };
 }
 
+function formatWorkerElapsed(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) return '';
+  const total = Math.round(seconds);
+  if (total < 60) return `${total} 秒`;
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return secs > 0 ? `${mins} 分 ${secs} 秒` : `${mins} 分钟`;
+}
+
+function parseEngineStageEvent(lineText, job) {
+  if (
+    job.status !== 'running' ||
+    job.cancelRequestedAt ||
+    job.timedOutAt ||
+    !lineText.startsWith('{') ||
+    !lineText.includes('"event"')
+  ) {
+    return;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(lineText);
+  } catch {
+    return;
+  }
+  const event = typeof parsed?.event === 'string' ? parsed.event : '';
+  if (event === 'reference-gate') {
+    const tilt = Number(parsed?.gate?.maxTiltDeg);
+    const gateFailed = parsed?.gate?.completed === false || (Number.isFinite(tilt) && tilt >= 32);
+    job.message = gateFailed
+      ? '参考轨迹零残差物理门禁未通过，正在整理失败诊断…'
+      : '参考轨迹物理门禁已通过，正在拉起并行仿真环境准备训练…';
+    return;
+  }
+  if (event === 'reference-train-start') {
+    const envs = Number(parsed.numEnvs);
+    const budget = Number(parsed.budget);
+    const envNote = Number.isSafeInteger(envs) && envs > 0 ? `（${envs} 路并行）` : '';
+    const stepNote =
+      Number.isSafeInteger(budget) && budget > 0
+        ? `，目标 ${budget.toLocaleString('en-US')} 步`
+        : '';
+    job.message = `并行仿真环境已就绪${envNote}${stepNote}，正在执行首轮 PPO 采样（每 4,096 步上报一次曲线）…`;
+    return;
+  }
+  if (event === 'reference-checkpoint-evaluation') {
+    const steps = Number(parsed.steps);
+    const rmse = Number(parsed.trackingRmseRad);
+    const tilt = Number(parsed.maxTiltDeg);
+    const parts = [];
+    if (Number.isSafeInteger(steps) && steps > 0) parts.push(`${steps.toLocaleString('en-US')} 步`);
+    if (Number.isFinite(rmse)) parts.push(`RMSE ${rmse.toFixed(4)} rad`);
+    if (Number.isFinite(tilt)) parts.push(`峰值倾角 ${tilt.toFixed(1)}°`);
+    job.message = parts.length
+      ? `已完成检查点评测（${parts.join(' · ')}），继续训练中…`
+      : '已完成阶段检查点评测，继续训练中…';
+    return;
+  }
+  if (event === 'reference-render-start') {
+    job.message = '训练与策略导出已完成，正在渲染本次仿真回放视频…';
+    return;
+  }
+  if (event === 'live-preview-updated') {
+    job.livePreviewMeta = {
+      iteration: Number(parsed.iteration) || 0,
+      timesteps: Number(parsed.timesteps) || 0,
+      frames: Number(parsed.frames) || 0,
+      updatedAt: new Date().toISOString(),
+    };
+  }
+}
+
 function parseProgressLine(chunk, job) {
   for (const match of String(chunk).matchAll(PROGRESS_LINE_RE)) {
     const iteration = Number(match[1]);
@@ -157,6 +229,13 @@ function parseProgressLine(chunk, job) {
     (job.progress ??= []).push(point);
     if (job.progress.length > MAX_PROGRESS_POINTS) {
       job.progress.splice(0, job.progress.length - MAX_PROGRESS_POINTS);
+    }
+    if (job.status === 'running' && !job.cancelRequestedAt && !job.timedOutAt) {
+      const pct = Math.min(100, Math.round((iteration / total) * 100));
+      const elapsedNote = Number.isFinite(elapsed)
+        ? ` · 已用时 ${formatWorkerElapsed(elapsed)}`
+        : '';
+      job.message = `训练进行中：第 ${iteration}/${total} 轮（${pct}%）· 平均奖励 ${meanReward.toFixed(3)}${elapsedNote}`;
     }
   }
 }
@@ -315,7 +394,10 @@ function scrubLog(value, max = 2000) {
 function appendLogLine(job, stream, rawLine) {
   const lineText = scrubLog(String(rawLine), MAX_LOG_LINE_CHARS);
   if (!lineText.trim()) return;
-  if (stream === 'stdout') parseProgressLine(lineText, job);
+  if (stream === 'stdout') {
+    parseProgressLine(lineText, job);
+    parseEngineStageEvent(lineText, job);
+  }
   const ring = (job.logRing ??= []);
   const line = { n: (job.logSeq ?? 0) + 1, stream, text: lineText };
   job.logSeq = line.n;
@@ -1077,6 +1159,7 @@ async function launch(job, config) {
   activeChildren.add(child);
   jobChildren.set(job, child);
   job.status = 'running';
+  job.message = '训练进程已启动，正在初始化仿真环境并执行首轮采样…';
   job.startedAt = new Date().toISOString();
   job.pid = child.pid;
   let stdout = '';
@@ -1655,6 +1738,33 @@ async function handleStatus(request, response, runId) {
     return;
   }
   const job = await readWorkerJob(runId, owner);
+  if (!job) {
+    json(response, 404, { ok: false, error: 'run_not_found' });
+    return;
+  }
+  json(response, 200, publicJob(job));
+}
+
+async function handleLookupByIdempotency(request, response, key) {
+  await ensureJobsLoaded();
+  let owner;
+  try {
+    owner = accountId(request, {});
+  } catch {
+    json(response, 401, { ok: false, error: 'account_required' });
+    return;
+  }
+  const normalized = text(key, 128);
+  if (!normalized || !/^[\x21-\x7e]{1,128}$/.test(normalized)) {
+    json(response, 400, { ok: false, error: 'invalid_idempotency_key' });
+    return;
+  }
+  const archivedId = archivedJobKeys.get(archivedJobKey(owner, normalized));
+  const job = archivedId
+    ? await readWorkerJob(archivedId, owner)
+    : [...jobs.values()].find(
+        (item) => item.accountId === owner && item.idempotencyKey === normalized,
+      );
   if (!job) {
     json(response, 404, { ok: false, error: 'run_not_found' });
     return;
@@ -2501,15 +2611,39 @@ async function handleTelemetry(request, response) {
     }
     if (hasReplayAssets) {
       try {
+        const refEngine = (() => {
+          try {
+            return engineFor({ training: { engine: REFERENCE_ENGINE } });
+          } catch {
+            return null;
+          }
+        })();
+        let pythonBin = process.env.RDK_PYTHON || 'python3';
+        if (refEngine) {
+          if (refEngine.executable === '/usr/bin/env' && refEngine.args.length >= 2) {
+            const candidate = refEngine.args.find((arg) => /python(?:3(?:\.\d+)?)?$/.test(arg));
+            if (candidate && engineExecutableReady(candidate)) pythonBin = candidate;
+          } else if (
+            /python(?:3(?:\.\d+)?)?$/.test(refEngine.executable) &&
+            engineExecutableReady(refEngine.executable)
+          ) {
+            pythonBin = refEngine.executable;
+          }
+        }
         await new Promise((resolve, reject) => {
           const pyCode = [
-            'import json, math, sys, numpy as np',
+            'import json, math, os, sys, numpy as np',
             'npz_path, ref_path, out_path = sys.argv[1:4]',
             'qpos = np.load(npz_path)["qpos"]',
-            'ref = json.load(open(ref_path, "r", encoding="utf-8"))',
-            'hz = float(ref.get("hz") or 50.0)',
-            'frames = ref.get("frames") or []',
-            'n = min(len(qpos), len(frames))',
+            'with open(ref_path, "r", encoding="utf-8") as fh:',
+            '    ref = json.load(fh)',
+            'hz = float(ref.get("fps") or ref.get("hz") or 50.0)',
+            'if not math.isfinite(hz) or hz <= 0:',
+            '    hz = 50.0',
+            'ref_frames = ref.get("joint_pos") or ref.get("frames")',
+            'n = min(len(qpos), len(ref_frames)) if isinstance(ref_frames, list) and len(ref_frames) > 0 else len(qpos)',
+            'if n <= 0:',
+            '    raise ValueError("empty_replay")',
             'rows = []',
             'for i in range(n):',
             '    q = qpos[i]',
@@ -2520,14 +2654,17 @@ async function handleTelemetry(request, response) {
             '    h = float(q[2])',
             '    row = {"t": round((i + 1) / hz, 4), "controlHz": int(round(hz)), "controlPeriodSeconds": round(1.0 / hz, 4), "tiltDeg": round(tilt, 3), "yawDeg": round(yaw, 3), "heightM": round(h, 4), "phase": round((i + 1) / max(1, n), 5), "done": i == n - 1, "fall": False}',
             '    rows.append(json.dumps(row, separators=(",", ":"), allow_nan=False))',
-            'open(out_path, "w", encoding="utf-8").write("\\n".join(rows) + ("\\n" if rows else ""))',
+            'tmp_path = f"{out_path}.{os.getpid()}.tmp"',
+            'with open(tmp_path, "w", encoding="utf-8") as fh:',
+            '    fh.write("\\n".join(rows) + "\\n")',
+            'os.replace(tmp_path, out_path)',
           ].join('\n');
           execFile(
-            process.env.RDK_PYTHON || 'python3',
+            pythonBin,
             ['-c', pyCode, replayNpz, refJson, filePath],
             {
               timeout: 15_000,
-              env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' },
+              env: childEnvironment(job),
             },
             (err) => (err ? reject(err) : resolve()),
           );
@@ -2578,13 +2715,14 @@ async function handleTelemetry(request, response) {
 async function handleLogs(request, response) {
   await ensureJobsLoaded();
   let url;
+  let runId;
   try {
     url = new URL(request.url || '/', 'http://localhost');
+    runId = decodeURIComponent(url.pathname.slice('/runs/'.length, -'/logs'.length));
   } catch {
     json(response, 400, { ok: false, error: 'invalid_log_request' });
     return;
   }
-  const runId = decodeURIComponent(url.pathname.slice('/runs/'.length, -'/logs'.length));
   let owner;
   try {
     owner = accountId(request, {});
@@ -2619,6 +2757,134 @@ async function handleLogs(request, response) {
       text: line.text,
     })),
   });
+}
+
+const MAX_LIVE_PREVIEW_BYTES = 524_288;
+const MAX_LIVE_PREVIEW_SCENE_BYTES = 5 * 1024 * 1024;
+
+/**
+ * GET /runs/:id/live-preview — lightweight latest 3D pose clip captured during
+ * active RL training (written atomically by live_preview.py as live-preview.json).
+ */
+async function handleLivePreview(request, response) {
+  await ensureJobsLoaded();
+  let url;
+  let runId;
+  try {
+    url = new URL(request.url || '/', 'http://localhost');
+    runId = decodeURIComponent(url.pathname.slice('/runs/'.length, -'/live-preview'.length));
+  } catch {
+    json(response, 400, { ok: false, error: 'invalid_live_preview_request' });
+    return;
+  }
+  let owner;
+  try {
+    owner = accountId(request, {});
+  } catch {
+    json(response, 401, { ok: false, error: 'account_required' });
+    return;
+  }
+  const job = await readWorkerJob(runId, owner);
+  if (!job) {
+    json(response, 404, { ok: false, error: 'run_not_found' });
+    return;
+  }
+  if (job.mock || !job.dir) {
+    json(response, 200, { ok: true, runId, status: job.status, available: false });
+    return;
+  }
+  const previewPath = path.join(job.dir, 'live-preview.json');
+  try {
+    const info = await stat(previewPath);
+    if (!info.isFile() || info.size <= 0 || info.size > MAX_LIVE_PREVIEW_BYTES) {
+      json(response, 200, { ok: true, runId, status: job.status, available: false });
+      return;
+    }
+    const parsed = JSON.parse(await readFile(previewPath, 'utf8'));
+    const hasBodies =
+      typeof parsed?.bodiesSamples === 'string' &&
+      Number.isInteger(parsed?.bodyCount) &&
+      Number.isInteger(parsed?.frameCount);
+    const hasFrames = Array.isArray(parsed?.frames);
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      parsed.schemaVersion !== 1 ||
+      (!hasBodies && !hasFrames)
+    ) {
+      json(response, 200, { ok: true, runId, status: job.status, available: false });
+      return;
+    }
+    json(response, 200, {
+      ok: true,
+      runId,
+      status: job.status,
+      available: true,
+      preview: parsed,
+    });
+  } catch {
+    json(response, 200, { ok: true, runId, status: job.status, available: false });
+  }
+}
+
+/**
+ * GET /runs/:id/live-preview-scene — compiled real MuJoCo STL mesh description
+ * exported once per training run by live_preview.py (`live-preview-scene.json`).
+ */
+async function handleLivePreviewScene(request, response) {
+  await ensureJobsLoaded();
+  let url;
+  let runId;
+  try {
+    url = new URL(request.url || '/', 'http://localhost');
+    runId = decodeURIComponent(url.pathname.slice('/runs/'.length, -'/live-preview-scene'.length));
+  } catch {
+    json(response, 400, { ok: false, error: 'invalid_live_preview_scene_request' });
+    return;
+  }
+  let owner;
+  try {
+    owner = accountId(request, {});
+  } catch {
+    json(response, 401, { ok: false, error: 'account_required' });
+    return;
+  }
+  const job = await readWorkerJob(runId, owner);
+  if (!job) {
+    json(response, 404, { ok: false, error: 'run_not_found' });
+    return;
+  }
+  if (job.mock || !job.dir) {
+    json(response, 200, { ok: true, runId, available: false });
+    return;
+  }
+  const scenePath = path.join(job.dir, 'live-preview-scene.json');
+  try {
+    const info = await stat(scenePath);
+    if (!info.isFile() || info.size <= 0 || info.size > MAX_LIVE_PREVIEW_SCENE_BYTES) {
+      json(response, 200, { ok: true, runId, available: false });
+      return;
+    }
+    const parsed = JSON.parse(await readFile(scenePath, 'utf8'));
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      !parsed.scene ||
+      typeof parsed.sceneSha256 !== 'string'
+    ) {
+      json(response, 200, { ok: true, runId, available: false });
+      return;
+    }
+    json(response, 200, {
+      ok: true,
+      runId,
+      available: true,
+      sceneSha256: parsed.sceneSha256,
+      scene: parsed.scene,
+    });
+  } catch {
+    json(response, 200, { ok: true, runId, available: false });
+  }
 }
 
 const CUDA_DISABLED_VALUES = new Set(['', '-1', 'none', 'nodevfiles']);
@@ -2861,6 +3127,30 @@ export function createLocalTrainingWorkerServer({ probeGpu } = {}) {
         request.url.split('?')[0].endsWith('/logs')
       ) {
         await handleLogs(request, response);
+        return;
+      }
+      if (
+        request.method === 'GET' &&
+        request.url?.startsWith('/runs/') &&
+        request.url.split('?')[0].endsWith('/live-preview')
+      ) {
+        await handleLivePreview(request, response);
+        return;
+      }
+      if (
+        request.method === 'GET' &&
+        request.url?.startsWith('/runs/') &&
+        request.url.split('?')[0].endsWith('/live-preview-scene')
+      ) {
+        await handleLivePreviewScene(request, response);
+        return;
+      }
+      if (request.method === 'GET' && request.url?.startsWith('/runs/by-idempotency/')) {
+        await handleLookupByIdempotency(
+          request,
+          response,
+          decodeURIComponent(request.url.slice('/runs/by-idempotency/'.length).split('?')[0]),
+        );
         return;
       }
       if (request.method === 'GET' && request.url?.startsWith('/runs/')) {

@@ -1821,6 +1821,277 @@ test('reference choreography forwards compatible projectId with empty datasetIds
   assert.equal(submitted[0].taskId, 'originman-reference-track');
 });
 
+test('originman motion preview collapses joint curve inspection with Chinese labels, body groups, and degree ranges', async (t) => {
+  const { describeOriginmanJoint, formatJointOptionLabel, formatJointRangeSummary } =
+    await import('./public/originman-motion-editor.mjs');
+
+  assert.deepEqual(describeOriginmanJoint('r_el'), {
+    raw: 'r_el',
+    label: '右肘',
+    display: '右肘（r_el）',
+    group: 'right-arm',
+    known: true,
+  });
+  assert.deepEqual(describeOriginmanJoint('custom_joint'), {
+    raw: 'custom_joint',
+    label: 'custom_joint',
+    display: 'custom_joint',
+    group: 'other',
+    known: false,
+  });
+  assert.equal(
+    formatJointOptionLabel({ name: 'r_el', min: -1.037, max: 1.409 }, { isMostActive: true }),
+    '右肘（r_el） · 摆幅最大 140°',
+  );
+  assert.equal(
+    formatJointOptionLabel({ name: 'head_pan', min: 0, max: 0 }),
+    '头部左右转（head_pan） · 保持站姿',
+  );
+  assert.equal(
+    formatJointOptionLabel({ name: 'l_sho_roll', min: 1.571, max: 1.571 }),
+    '左肩侧抬（l_sho_roll） · 固定角度 +90°',
+  );
+  assert.equal(
+    formatJointRangeSummary({ name: 'r_el', min: -1.037, max: 1.409 }),
+    '右肘角度范围：-59° 至 +81°（-1.037 至 1.409 rad，相对站姿）。',
+  );
+  assert.equal(
+    formatJointRangeSummary({ name: 'head_pan', min: 0, max: 0 }),
+    '头部左右转在此动作中基本保持站姿（0°，0.000 至 0.000 rad）。',
+  );
+
+  const page = await fs.readFile(new URL('./public/index.html', import.meta.url), 'utf8');
+  const { window } = new JSDOM(page, {
+    url: 'https://platform.test/?robot=originman#train/configure',
+  });
+  t.after(() => window.close());
+  const get = (id) => window.document.getElementById('reference-' + id);
+  const editor = mountOriginmanMotion({
+    api: async (route) => {
+      if (route === 'originman-motion/catalog') {
+        return {
+          presets: [
+            {
+              id: 'f3_routine',
+              displayName: '标准套路',
+              seconds: 18.4,
+              referenceMode: 'source-exact',
+            },
+            { id: 'g1_show', displayName: '开场秀', seconds: 33.7, referenceMode: 'source-exact' },
+          ],
+          motions: [],
+        };
+      }
+      if (route === 'originman-motion/preview') {
+        return {
+          preview: {
+            trajectorySha256: 'd'.repeat(64),
+            frames: 920,
+            seconds: 18.4,
+            beats: 30.7,
+            referenceMode: 'source-exact',
+            joints: [
+              { name: 'head_pan', min: 0, max: 0, values: [0, 0, 0] },
+              { name: 'l_sho_pitch', min: -0.5, max: 0.7, values: [-0.5, 0.2, 0.7] },
+              { name: 'r_el', min: -1.037, max: 1.409, values: [-1.037, 0, 1.409] },
+              { name: 'l_knee', min: 0, max: 0.35, values: [0, 0.35, 0] },
+            ],
+          },
+        };
+      }
+      throw new Error('Unexpected route: ' + route);
+    },
+    changed() {},
+    initialMode: 'preset',
+    document: window.document,
+  });
+
+  await editor.start();
+  get('motion-prepare').click();
+  await settle();
+
+  const details = get('motion-result');
+  assert.equal(details.tagName, 'DETAILS');
+  assert.equal(details.hidden, false);
+  assert.equal(details.open, false, 'joint curve drawer stays collapsed by default for beginners');
+  assert.match(get('motion-status').textContent, /^已校验通过 · 18\.40 秒 · 920 帧/);
+  assert.equal(get('motion-summary-meta').textContent, ' · 共 4 关节，摆幅最大：右肘 140°');
+  assert.equal(get('motion-duration').textContent, '18.4 秒');
+
+  const select = get('motion-joint');
+  assert.deepEqual(
+    [...select.querySelectorAll('optgroup')].map((group) => group.label),
+    ['头部', '左臂', '右臂', '左腿'],
+  );
+  assert.equal(select.value, '2', 'defaults to the most active joint (r_el)');
+  assert.equal(
+    get('motion-range').textContent,
+    '右肘角度范围：-59° 至 +81°（-1.037 至 1.409 rad，相对站姿）。',
+  );
+  assert.equal(get('motion-curve').getAttribute('aria-label'), '右肘目标角度随时间变化曲线');
+  assert.ok(
+    get('motion-curve').querySelector('[data-curve-line]').getAttribute('d').startsWith('M '),
+  );
+
+  // Switch to static head joint
+  select.value = '0';
+  select.dispatchEvent(new window.Event('change'));
+  assert.equal(
+    get('motion-range').textContent,
+    '头部左右转在此动作中基本保持站姿（0°，0.000 至 0.000 rad）。',
+  );
+  assert.equal(get('motion-curve').getAttribute('aria-label'), '头部左右转目标角度随时间变化曲线');
+
+  // Changing preset hides and resets open state
+  details.open = true;
+  get('motion-preset').value = 'g1_show';
+  get('motion-preset').dispatchEvent(new window.Event('change'));
+  assert.equal(details.hidden, true);
+  assert.equal(details.open, false);
+});
+
+test('originman reference workbench shows beginner budget/BPM hints and Chinese joint/link labels in calibration and screening', async (t) => {
+  const { describeOriginmanLink, formatOriginmanAngle } =
+    await import('./public/originman-motion-editor.mjs');
+  assert.equal(formatOriginmanAngle(1.8), '+103°（1.800 rad）');
+  assert.equal(formatOriginmanAngle(0), '0°（0.000 rad）');
+  assert.equal(describeOriginmanLink('body_link'), '机身（body_link）');
+  assert.equal(describeOriginmanLink('l_hand_link'), '左手（l_hand_link）');
+  assert.equal(describeOriginmanLink('custom_link'), 'custom_link');
+
+  const page = await fs.readFile(new URL('./public/index.html', import.meta.url), 'utf8');
+  const digest = 'e'.repeat(64);
+  let screenCall = 0;
+  const { get, mount } = referencePageFixture(
+    t,
+    page,
+    'https://platform.test/course/?robot=originman&mode=preset&computeResourceId=classroom#train/configure',
+    async (target) => {
+      const route = target.pathname.split('/api/v1/duck/')[1];
+      if (route === 'originman-reference') {
+        return Response.json({
+          ok: true,
+          authenticated: true,
+          calibration: {
+            robot: { jointOrder: ['head_pan', 'r_el'], massKg: 1.992 },
+            source: { name: 'OriginMan 标定', date: '2026-11-27' },
+            servoMap: [
+              {
+                joint: 'head_pan',
+                channel: 'PWM2',
+                pwm_zero: 1500,
+                sign: -1,
+                evidence: 'measured',
+              },
+              { joint: 'r_el', servo: 14, pwm_zero: 500, sign: 1, evidence: 'measured' },
+            ],
+          },
+        });
+      }
+      if (route === 'compute-resources') {
+        return Response.json({ ok: true, computeResources: [readyReferenceWorker] });
+      }
+      if (route === 'originman-motion/catalog') {
+        return Response.json({
+          ok: true,
+          catalogSource: 'configured-library',
+          presets: [
+            {
+              id: 'f3_routine',
+              displayName: '标准套路',
+              seconds: 4,
+              referenceMode: 'source-exact',
+            },
+          ],
+          motions: [{ id: 'wave', displayName: '挥手', category: '手势', frames: 50 }],
+          limits: { maxBlocks: 128, maxSeconds: 240, maxRepeats: 8 },
+        });
+      }
+      if (route === 'originman-motion/preview') {
+        return Response.json({
+          ok: true,
+          preview: {
+            trajectorySha256: digest,
+            stanceProfile: 'source-neutral-v1',
+            frames: 200,
+            seconds: 4,
+            beats: 6.7,
+            joints: [{ name: 'r_el', min: -1.037, max: 1.409, values: [-1.037, 0, 1.409] }],
+          },
+        });
+      }
+      if (route === 'originman-reference/screen') {
+        screenCall++;
+        return Response.json({
+          ok: true,
+          result:
+            screenCall === 1
+              ? {
+                  passed: false,
+                  trajectorySha256: digest,
+                  stanceProfile: 'source-neutral-v1',
+                  firstFailedFrame: 15,
+                  limitViolation: {
+                    joint: 'r_el',
+                    targetRad: 1.8,
+                    minRad: -1.5,
+                    maxRad: 1.5,
+                    framesOutside: 12,
+                  },
+                }
+              : {
+                  passed: false,
+                  trajectorySha256: digest,
+                  stanceProfile: 'source-neutral-v1',
+                  framesEvaluated: 90,
+                  framesExpected: 200,
+                  maxTiltDeg: 35.2,
+                  firstFailedFrame: 90,
+                  failure: {
+                    nonFootContacts: ['body_link', 'l_hand_link'],
+                  },
+                },
+        });
+      }
+      throw new Error('Unexpected route: ' + route);
+    },
+  );
+  const controller = mount();
+  await controller.start();
+  await settle();
+
+  // Beginner hints are visible right away before preview
+  assert.equal(get('budget-hint').hidden, false);
+  assert.match(get('budget-hint').textContent, /首次体验建议先选「快检」/);
+  assert.match(get('motion-timing-hint').textContent, /BPM 仅用于换算拍数，不会改变动作快慢/);
+  assert.equal(get('motion-bpm').getAttribute('aria-describedby'), 'reference-motion-timing-hint');
+
+  // Calibration table shows Chinese joint labels with raw IDs
+  const jointCells = [...get('joints').querySelectorAll('tr')].map(
+    (tr) => tr.children[1].textContent,
+  );
+  assert.deepEqual(jointCells, ['头部左右转（head_pan）', '右肘（r_el）']);
+
+  // Screening reports show Chinese joint/link labels and degrees
+  get('motion-prepare').click();
+  await settle();
+  assert.match(get('budget-hint').textContent, /按每个并行环境折算/);
+
+  get('screen-current').click();
+  await settle();
+  assert.match(
+    get('screen-results').textContent,
+    /右肘（r_el） 目标角 \+103°（1\.800 rad），允许 -86°（-1\.500 rad） 至 \+86°（1\.500 rad），共 12 帧超限/,
+  );
+
+  get('screen-current').click();
+  await settle();
+  assert.match(
+    get('screen-results').textContent,
+    /非足底碰撞体触地（机身（body_link）、左手（l_hand_link））/,
+  );
+});
+
 test('quick-train button on preset dance validates, picks an online GPU worker, and submits in one click', async (t) => {
   const page = await fs.readFile(new URL('./public/index.html', import.meta.url), 'utf8');
   const digest = 'b'.repeat(64);
@@ -1879,10 +2150,12 @@ test('quick-train button on preset dance validates, picks an online GPU worker, 
   await controller.start();
   await settle();
 
+  // Initial load keeps worker unselected (existing invariant) and shows clear submit hint
   assert.equal(get('worker').value, '');
   assert.equal(get('submit').disabled, true);
   assert.match(get('submit-hint').textContent, /用这支训练/);
 
+  // Preset quick-train button is immediately clickable
   const trainPreset = get('motion-train-preset');
   assert.equal(trainPreset.disabled, false);
   trainPreset.click();
