@@ -140,6 +140,8 @@ export class OriginmanSimulator {
           LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH,
           MUJOCO_GL: defaultOriginmanMuJoCoGl(),
           PYTHONUNBUFFERED: '1',
+          PYTHONIOENCODING: 'utf-8',
+          PYTHONUTF8: '1',
           MESA_SHADER_CACHE_DISABLE: 'true',
           OPENBLAS_NUM_THREADS: '1',
           OMP_NUM_THREADS: '1',

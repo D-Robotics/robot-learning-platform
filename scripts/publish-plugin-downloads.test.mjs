@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  buildNginxLatestRedirectsConf,
   buildRemoteInstallScript,
   collectPublishArtifacts,
   patchMarketplaceJson,
@@ -52,6 +53,21 @@ test('collectPublishArtifacts hashes all three archives and builds deterministic
     assert.match(
       remoteScript,
       /ln -sfn 'rdk-robot-learning-platform-0\.7\.29-studio-universal\.zip' '\/opt\/ducklab-plugins\/rdk-robot-learning-platform-studio-universal-latest\.zip'/,
+    );
+    assert.match(
+      remoteScript,
+      /return 302 \/robotics-learning\/plugins\/rdk-robot-learning-platform-0\.7\.29\.zip;/,
+    );
+    assert.match(remoteScript, /Cache-Control "no-store, max-age=0" always/);
+    assert.match(remoteScript, /latest-redirects\.conf/);
+    const nginx = buildNginxLatestRedirectsConf(result);
+    assert.match(
+      nginx,
+      /location = \/ducklab-mcp\/plugins\/rdk-robot-learning-platform-studio-darwin-arm64-latest\.zip/,
+    );
+    assert.match(
+      nginx,
+      /return 302 \/ducklab-mcp\/plugins\/rdk-robot-learning-platform-0\.7\.29-studio-darwin-arm64\.zip;/,
     );
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

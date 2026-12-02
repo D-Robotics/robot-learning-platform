@@ -225,8 +225,17 @@
       if (run.id !== runId || replyRunId !== runId)
         throw new Error('响应的运行编号与当前记录不一致，无法加载回放。');
       const prepared = core.prepareFrames(replay.frames);
-      if (!prepared.frames.length)
+      if (!prepared.frames.length) {
+        const ref = replay.referenceReplay;
+        if (ref) {
+          const rmse = Number.isFinite(ref.trackingRmseRad) ? `，RMSE ${ref.trackingRmseRad.toFixed(4)} rad` : '';
+          const tilt = Number.isFinite(ref.maxTiltDeg) ? `，最大倾角 ${ref.maxTiltDeg.toFixed(1)}°` : '';
+          throw new Error(
+            `参考跟跳仿真已完成 ${ref.framesEvaluated ?? '—'}/${ref.framesExpected ?? '—'} 帧${rmse}${tilt}；该历史 Run 暂无逐帧遥测采样，请打开任务报告查看仿真视频与分段评测。`,
+          );
+        }
         throw new Error(`Run ${runId} 没有含有效时间戳的原始遥测，不能绘制诊断。`);
+      }
       const summary = replay.replay || {};
       // /replay returns provenance inside its replay summary. Keep an explicit
       // fresh rejection instead of inheriting a previously attested Run row.

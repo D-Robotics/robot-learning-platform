@@ -359,10 +359,16 @@ function referenceVerdict(run, reference) {
     };
   }
   if (improvementPct !== null && improvementPct > 0.05) {
+    const strictGate = ppo / baseline <= 0.75;
+    const strictNote = strictGate
+      ? '，已达 25% 严格增益门线（ratio ≤ 0.75）'
+      : '，未达 25% 严格增益门线（ratio ≤ 0.75）';
     return {
       kind: 'passed-improved',
       reasons: [],
-      summaryLead: `结论：仿真达标，PPO 训练有效（跟踪 RMSE 较基线下降 ${improvementPct.toFixed(2)}%）。`,
+      silentFailure: false,
+      meetsStrictGainGate: strictGate,
+      summaryLead: `结论：仿真达标，PPO 训练有效（跟踪 RMSE 较基线下降 ${improvementPct.toFixed(2)}%${strictNote}）。`,
       nextStep: (hasReplay, canDownload) =>
         `结论：仿真达标，PPO 跟踪误差较基线下降 ${improvementPct.toFixed(2)}%。建议：` +
         (hasReplay ? '先播放上方仿真回放确认动作连贯度，' : '') +
@@ -371,9 +377,25 @@ function referenceVerdict(run, reference) {
           : '可查看下方同源评测与训练曲线。'),
     };
   }
+  if (isPpo && improvementPct !== null && improvementPct <= 0.05) {
+    return {
+      kind: 'no-gain',
+      reasons: [],
+      silentFailure: true,
+      meetsStrictGainGate: false,
+      summaryLead: `结论：仿真通过但 PPO 无有效增益（跟踪 RMSE 变化仅 ${improvementPct.toFixed(2)}%，属于静默失败，不推荐直接上机）。`,
+      nextStep: (hasReplay, canDownload) =>
+        `结论：仿真通过但 PPO 增益接近 0%（${improvementPct.toFixed(2)}%，静默失败，不推荐直接上机）。` +
+        '建议：核对下方逐帧误差与训练曲线，提高训练步数或调整编排重训，目标是 RMSE 较基线下降 ≥ 25%。' +
+        (hasReplay ? '可播放本轮回放。' : '') +
+        (canDownload ? '交付 ONNX 仅作排障对照。' : ''),
+    };
+  }
   return {
     kind: 'passed',
     reasons: [],
+    silentFailure: false,
+    meetsStrictGainGate: false,
     summaryLead: '结论：仿真完整度与稳定性达标。',
     nextStep: (hasReplay, canDownload) =>
       '结论：仿真达标。建议：' +
@@ -424,9 +446,15 @@ function referenceQualityRows(evidence, composition) {
         ppoFrames === evaluated && Number.isFinite(ppoRmse) && evidence.zeroResidualRmseRad > 0) {
       const difference = 100 * (ppoRmse / evidence.zeroResidualRmseRad - 1);
       rows.push([compensated ? 'PPO 相对补偿后基线的 RMSE 变化' : 'PPO 相对纯参考的 RMSE 变化', (difference > 0 ? '+' : '') + difference.toFixed(2) + '%']);
+      const ratio = (evidence.trackingRmseRad ?? ppoRmse) / evidence.zeroResidualRmseRad;
+      const strictPass = evidence.policySelection === 'ppo' && evidence.qualityGatePassed === true && ratio <= 0.75;
+      rows.push(['严格增益门线（RMSE 比值 ≤ 0.75）', `${ratio.toFixed(3)}× · ${strictPass ? '已达标（降幅 ≥ 25%）' : '未达 25% 降幅门线'}`]);
     } else if (evidence.policySelection || Number.isFinite(ppoRmse)) {
       rows.push(['PPO 训练收益', '缺少全程同帧的对照']);
     }
+  }
+  if (evidence.silentFailure === true || evidence.policySelection === 'reference-baseline') {
+    rows.push(['静默失败检测', '已触发（0% 有效增益 / 保底基线回退，不推荐直接上机）']);
   }
   if (Number.isFinite(evidence.onnxMaxAbsError))
     rows.push(['ONNX 最大推理差异', evidence.onnxMaxAbsError.toExponential(2)]);
@@ -507,9 +535,42 @@ function renderQuality(document, run) {
       : null;
   const isDance = run.taskId === 'originman-dance' || Boolean(evidence);
   const gateLabel = tracking ? (policy ? '交付策略' : '跟跳评测') : '风格门';
-  text(document, 'quality-status', referenceMismatch ? '评测来源不一致' :
-    passed === true ? gateLabel + '通过' : passed === false ? gateLabel + '未通过' : '待核验');
   const trackingVerdict = tracking && reference ? referenceVerdict(run, reference) : null;
+  const verdictTone = referenceMismatch
+    ? 'failed'
+    : trackingVerdict
+      ? trackingVerdict.kind === 'failed'
+        ? 'failed'
+        : trackingVerdict.kind === 'baseline-fallback' || trackingVerdict.kind === 'no-gain'
+          ? 'warning-silent-failure'
+          : trackingVerdict.kind === 'quick-check'
+            ? 'quick-check'
+            : 'passed'
+      : passed === true
+        ? 'passed'
+        : passed === false
+          ? 'failed'
+          : '';
+  const qualityStatusText = referenceMismatch
+    ? '评测来源不一致'
+    : trackingVerdict?.kind === 'baseline-fallback'
+      ? '保底基线（0% 增益 · 不推荐上机）'
+      : trackingVerdict?.kind === 'no-gain'
+        ? '无有效增益（静默失败 · 不推荐上机）'
+        : trackingVerdict?.kind === 'quick-check'
+          ? '快检通过（未达正式预算）'
+          : passed === true
+            ? gateLabel + '通过'
+            : passed === false
+              ? gateLabel + '未通过'
+              : '待核验';
+  text(document, 'quality-status', qualityStatusText);
+  for (const id of ['quality-status', 'quality-summary', 'quality-section']) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    if (verdictTone) el.dataset.verdict = verdictTone;
+    else delete el.dataset.verdict;
+  }
   text(document, 'quality-summary', tracking
     ? referenceMismatch
       ? 'Worker 回执与本轮训练的参考轨迹或初始站姿不一致。请核对本轮日志与训练配置。'
@@ -598,19 +659,21 @@ function verifiedDanceVideo(run) {
 }
 
 function danceVideoUrl(location, run, runId) {
-  const candidate = run.links?.danceVideo ?? replayEvidenceFor(run)?.video?.url ??
+  const candidate = run.links?.danceVideo ?? run.links?.danceVideoSigned ?? replayEvidenceFor(run)?.video?.url ??
     new URLSearchParams(location.search).get('videoUrl') ??
     (run.taskId === REFERENCE_TASK ? `./api/v1/duck/runs/${encodeURIComponent(runId)}/dance-video` : null);
   if (typeof candidate !== 'string' || candidate.length > 2048) return null;
   try {
     const href = new URL(candidate, location.href);
     const expectedSuffix = `/api/v1/duck/runs/${encodeURIComponent(runId)}/dance-video`;
+    const params = [...href.searchParams.keys()];
+    const allowedSearch = params.length === 0 || (params.length === 1 && params[0] === 'token');
     if (
       !['http:', 'https:'].includes(href.protocol) ||
       href.origin !== location.origin ||
       href.username ||
       href.password ||
-      href.search ||
+      !allowedSearch ||
       href.hash ||
       href.pathname !== new URL(`.${expectedSuffix}`, location.href).pathname
     ) return null;
@@ -748,7 +811,7 @@ function renderVideo(document, location, run, runId) {
       : '回放生成后会校验策略与轨迹摘要，再显示本次视频。');
 }
 
-function renderRun(document, location, run, runId, evidenceIssue, artifactRegistry) {
+function renderRun(document, location, run, runId, evidenceIssue, artifactRegistry, artifactRetention) {
   const tracking = run.taskId === REFERENCE_TASK;
   const recovery = run.taskId === 'originman-recovery';
   const evidenceMessage = recovery && run.status === 'completed' ? workshopEvidenceMessage(evidenceIssue) : '';
@@ -792,8 +855,26 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
   const download = document.getElementById('run-policy-download');
   const canDownload = run.status === 'completed' && run.backend === 'local' && !run.mock &&
     !referenceEvidenceMismatch(run) &&
-    run.externalRunId && run.artifact?.format?.toLowerCase() === 'onnx' &&
+    Boolean(run.externalRunId || artifactRetention?.available) &&
+    run.artifact?.format?.toLowerCase() === 'onnx' &&
     SHA256_PATTERN.test(run.artifact.sha256 ?? '');
+  const artifactSummary = document.getElementById('run-artifact-summary');
+  if (artifactSummary) {
+    const hasArtifact = run.status === 'completed' && run.artifact && SHA256_PATTERN.test(run.artifact.sha256 ?? '');
+    artifactSummary.hidden = !hasArtifact;
+    if (hasArtifact) {
+      const sizeKb = Number.isFinite(run.artifact.sizeBytes) ? `${(run.artifact.sizeBytes / 1024).toFixed(1)} KB` : '';
+      const retentionLabel = artifactRetention?.available ? '平台已归档（离线可下）' : run.externalRunId ? '可从训练节点下载' : '';
+      const regCount = Array.isArray(artifactRegistry) && artifactRegistry.length ? `制品库 ${artifactRegistry.length} 条记录` : '';
+      artifactSummary.textContent = [
+        `交付制品：${String(run.artifact.format || 'ONNX').toUpperCase()}`,
+        sizeKb,
+        `SHA-256 ${run.artifact.sha256.slice(0, 12)}…`,
+        retentionLabel,
+        regCount,
+      ].filter(Boolean).join(' · ');
+    }
+  }
   if (canDownload) {
     download.href = new URL(`./api/sim2real/runs/${encodeURIComponent(runId)}/artifact`, location.href).href;
     const label = tracking ? referencePolicyLabel(reference) : '';
@@ -806,6 +887,7 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
   const canCpuBundle =
     canDownload &&
     tracking &&
+    reference?.qualityGatePassed !== false &&
     run.contractId === 'custom-policy-originman-reference-v2' &&
     SHA256_PATTERN.test(
       reference?.trajectorySha256 ?? run.training?.originmanReferenceSummary?.trajectorySha256 ?? '',
@@ -816,6 +898,24 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
         `./api/v1/duck/runs/${encodeURIComponent(runId)}/originman-cpu-bundle`,
         location.href,
       ).href;
+      const steps =
+        run?.metrics?.trainingSteps ??
+        run?.training?.originmanReferenceSummary?.trainingSteps ??
+        run?.training?.originmanReference?.trainingSteps;
+      const isQuick = Number.isFinite(steps) && steps > 0 && steps <= REFERENCE_QUICK_CHECK_MAX_STEPS;
+      const isSilentNoGain = reference?.policySelection === 'ppo' &&
+        (reference?.silentFailure === true ||
+          (Number.isFinite(reference?.zeroResidualRmseRad) && reference.zeroResidualRmseRad > 0 &&
+            Number.isFinite(reference?.trackingRmseRad) &&
+            (1 - reference.trackingRmseRad / reference.zeroResidualRmseRad) * 100 <= 0.05));
+      cpuBundleDownload.textContent =
+        reference?.policySelection === 'reference-baseline'
+          ? '下载保底基线 X5 CPU 部署包（.zip · 提升 0%，不推荐上机）'
+          : isSilentNoGain && !isQuick
+            ? '下载无增益 X5 CPU 部署包（.zip · 静默失败，不推荐上机）'
+            : isQuick
+              ? '下载快检 X5 CPU 部署包（.zip · 仅验链路，不推荐上机）'
+              : '下载 X5 CPU 完整部署包（.zip）';
     } else {
       cpuBundleDownload.removeAttribute('href');
     }
@@ -930,6 +1030,20 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
   }
   renderDance(document, run);
   renderQuality(document, run);
+  const statusEl = document.getElementById('run-status');
+  const summaryEl = document.getElementById('run-summary');
+  const qualityEl = document.getElementById('quality-status');
+  const verdictTone = run.status === 'completed' ? qualityEl?.dataset?.verdict || '' : '';
+  if (statusEl) {
+    statusEl.dataset.status = run.status ?? '';
+    if (verdictTone) statusEl.dataset.verdict = verdictTone;
+    else delete statusEl.dataset.verdict;
+  }
+  if (summaryEl) {
+    summaryEl.dataset.status = run.status ?? '';
+    if (verdictTone) summaryEl.dataset.verdict = verdictTone;
+    else delete summaryEl.dataset.verdict;
+  }
   renderDanceReferenceLinks(document, run, SECTION_LABELS);
   if (tracking) text(document, 'run-kind', 'OriginMan · 参考轨迹仿真');
   drawCurve(document, run);
@@ -937,7 +1051,78 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
   if (completionSection) completionSection.hidden = !isDance;
   if (tracking || isDance) drawCurve(document, run, true);
   renderVideo(document, location, run, runId);
+  const telemetrySection = document.getElementById('telemetry-curve-section');
+  if (telemetrySection) {
+    const showTelemetry = tracking && run.status === 'completed' && !run.mock && !referenceEvidenceMismatch(run);
+    telemetrySection.hidden = !showTelemetry;
+    if (showTelemetry && Array.isArray(reference?.sections) && reference.sections.length > 0 &&
+        document.getElementById('telemetry-charts-grid')?.hidden) {
+      renderTelemetrySectionPreview(document, reference.sections);
+    }
+  }
   text(document, 'run-connection-status', '已连接并定位到本次 Run');
+}
+
+function drawSimpleSeriesSvg(document, svg, points, { lineClass, unit, limitValue = null, maxFloor = 0.01 } = {}) {
+  if (!svg) return;
+  const ns = 'http://www.w3.org/2000/svg';
+  const el = (tag, attrs = {}, textContent = '') => {
+    const node = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+    if (textContent) node.textContent = textContent;
+    return node;
+  };
+  svg.replaceChildren();
+  if (!points.length) return;
+  const w = 720, h = 180, padL = 52, padR = 16, padT = 16, padB = 28;
+  const plotW = w - padL - padR, plotH = h - padT - padB;
+  const xMin = points[0].x, xMax = Math.max(xMin + 1e-6, points[points.length - 1].x);
+  const rawMax = Math.max(maxFloor, ...points.map((p) => p.y), limitValue ?? 0);
+  const yMax = rawMax * 1.12;
+  const sx = (x) => padL + ((x - xMin) / (xMax - xMin)) * plotW;
+  const sy = (y) => padT + plotH - (Math.max(0, y) / yMax) * plotH;
+  svg.append(
+    el('line', { x1: padL, y1: padT, x2: padL, y2: padT + plotH, class: 'reward-axis' }),
+    el('line', { x1: padL, y1: padT + plotH, x2: padL + plotW, y2: padT + plotH, class: 'reward-axis' }),
+    el('text', { x: padL - 6, y: padT + 4, 'text-anchor': 'end', class: 'reward-label' }, yMax.toFixed(yMax < 1 ? 3 : 1) + unit),
+    el('text', { x: padL - 6, y: padT + plotH + 4, 'text-anchor': 'end', class: 'reward-label' }, '0' + unit),
+    el('text', { x: padL, y: h - 6, class: 'reward-label' }, `${xMin.toFixed(1)}s`),
+    el('text', { x: padL + plotW, y: h - 6, 'text-anchor': 'end', class: 'reward-label' }, `${xMax.toFixed(1)}s`),
+  );
+  if (limitValue !== null && limitValue <= yMax) {
+    const ly = sy(limitValue);
+    svg.append(
+      el('line', { x1: padL, y1: ly.toFixed(1), x2: padL + plotW, y2: ly.toFixed(1), class: 'telemetry-limit-line' }),
+      el('text', { x: padL + plotW - 4, y: Math.max(padT + 12, ly - 4).toFixed(1), 'text-anchor': 'end', class: 'reward-label' }, `上限 ${limitValue}${unit}`),
+    );
+  }
+  const stride = Math.max(1, Math.ceil(points.length / 360));
+  const sampled = points.filter((_, idx) => idx % stride === 0 || idx === points.length - 1);
+  const d = sampled.map((p, i) => `${i === 0 ? 'M' : 'L'}${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`).join(' ');
+  svg.append(el('path', { d, class: lineClass }));
+}
+
+function renderTelemetrySectionPreview(document, sections) {
+  const rmsePts = [];
+  const tiltPts = [];
+  sections.forEach((sec, idx) => {
+    if (Number.isFinite(sec?.trackingRmseRad)) rmsePts.push({ x: idx + 1, y: sec.trackingRmseRad });
+    if (Number.isFinite(sec?.maxTiltDeg)) tiltPts.push({ x: idx + 1, y: sec.maxTiltDeg });
+  });
+  if (!rmsePts.length && !tiltPts.length) return;
+  const grid = document.getElementById('telemetry-charts-grid');
+  if (grid) grid.hidden = false;
+  if (rmsePts.length) {
+    drawSimpleSeriesSvg(document, document.getElementById('telemetry-rmse-chart'), rmsePts, {
+      lineClass: 'telemetry-line-rmse', unit: ' rad', maxFloor: 0.05,
+    });
+  }
+  if (tiltPts.length) {
+    drawSimpleSeriesSvg(document, document.getElementById('telemetry-tilt-chart'), tiltPts, {
+      lineClass: 'telemetry-line-tilt', unit: '°', limitValue: 32, maxFloor: 35,
+    });
+  }
+  text(document, 'telemetry-curve-caption', `分段概览（${sections.length} 段）`);
 }
 
 function renderReferenceQueue(document, run, queue, now) {
@@ -1203,6 +1388,61 @@ export async function startRunDetail({
     }
   };
   logsButton?.addEventListener('click', loadLogs);
+  const telemetryLoadButton = document.getElementById('telemetry-curve-load');
+  let loadingTelemetry = false;
+  const loadTelemetryCurves = async () => {
+    if (disposed || loadingTelemetry || !telemetryLoadButton) return;
+    loadingTelemetry = true;
+    telemetryLoadButton.disabled = true;
+    text(document, 'telemetry-curve-status', '正在读取逐帧仿真遥测…');
+    try {
+      const url = new URL(`./api/v1/duck/runs/${encodeURIComponent(runId)}/replay`, location.href);
+      const response = await fetchImpl(url.href, { credentials: 'same-origin', cache: 'no-store' });
+      const payload = await response.json().catch(() => null);
+      if (disposed) return;
+      if (!response.ok || payload?.ok !== true) {
+        throw Error(payload?.message || '暂时无法读取逐帧遥测。');
+      }
+      const frames = Array.isArray(payload.frames) ? payload.frames : [];
+      const rmsePts = frames
+        .filter((f) => Number.isFinite(f?.t) && Number.isFinite(f?.trackingRmseRad))
+        .map((f) => ({ x: f.t, y: f.trackingRmseRad }));
+      const tiltPts = frames
+        .filter((f) => Number.isFinite(f?.t) && Number.isFinite(f?.tiltDeg))
+        .map((f) => ({ x: f.t, y: f.tiltDeg }));
+      const grid = document.getElementById('telemetry-charts-grid');
+      if (rmsePts.length || tiltPts.length) {
+        if (grid) grid.hidden = false;
+        if (rmsePts.length) {
+          drawSimpleSeriesSvg(document, document.getElementById('telemetry-rmse-chart'), rmsePts, {
+            lineClass: 'telemetry-line-rmse', unit: ' rad', maxFloor: 0.05,
+          });
+          const peakRmse = Math.max(...rmsePts.map((p) => p.y));
+          text(document, 'telemetry-rmse-caption', `逐帧关节跟踪误差 RMSE（峰值 ${peakRmse.toFixed(4)} rad · ${rmsePts.length} 帧）`);
+        }
+        if (tiltPts.length) {
+          drawSimpleSeriesSvg(document, document.getElementById('telemetry-tilt-chart'), tiltPts, {
+            lineClass: 'telemetry-line-tilt', unit: '°', limitValue: 32, maxFloor: 35,
+          });
+          const peakTilt = Math.max(...tiltPts.map((p) => p.y));
+          text(document, 'telemetry-tilt-caption', `逐帧机身倾角（峰值 ${peakTilt.toFixed(1)}° · 红虚线 32° 上限）`);
+        }
+        text(document, 'telemetry-curve-caption', `逐帧曲线 · ${frames.length} 帧`);
+        text(document, 'telemetry-curve-status', `已加载 ${frames.length} 帧仿真评测遥测。`);
+      } else if (Array.isArray(payload.referenceReplay?.sections) && payload.referenceReplay.sections.length) {
+        renderTelemetrySectionPreview(document, payload.referenceReplay.sections);
+        text(document, 'telemetry-curve-status', `该历史 Run 暂未保留逐帧遥测，已展示 ${payload.referenceReplay.sections.length} 个舞段汇总指标。`);
+      } else {
+        text(document, 'telemetry-curve-status', '该 Run 暂无可绘制的逐帧跟踪遥测（新训练将自动生成）。');
+      }
+    } catch (cause) {
+      if (!disposed) text(document, 'telemetry-curve-status', cause.message || '逐帧遥测读取失败。');
+    } finally {
+      loadingTelemetry = false;
+      telemetryLoadButton.disabled = false;
+    }
+  };
+  telemetryLoadButton?.addEventListener('click', loadTelemetryCurves);
   const x5DeviceSelect = document.getElementById('run-x5-device');
   const x5RefreshButton = document.getElementById('run-x5-refresh');
   const x5RehearseButton = document.getElementById('run-x5-rehearse');
@@ -1353,7 +1593,7 @@ export async function startRunDetail({
       if (referenceContent) referenceContent.hidden = false;
       active = ['queued', 'running', 'cancelling', 'ready'].includes(run.status);
       if (error) error.hidden = true;
-      renderRun(document, location, run, runId, payload.workshopEvidenceIssue, payload.artifactRegistry);
+      renderRun(document, location, run, runId, payload.workshopEvidenceIssue, payload.artifactRegistry, payload.artifactRetention);
       if (previousRun?.status !== run.status || !quiet) void checkIndependentReview();
       renderReferenceQueue(document, run, payload.queue, now());
       if (queueButton) queueButton.hidden = !run.computeResourceId;
@@ -1408,6 +1648,7 @@ export async function startRunDetail({
       x5DeviceSelect?.removeEventListener('change', syncX5RehearseState);
       x5RefreshButton?.removeEventListener('click', loadX5Devices);
       x5RehearseButton?.removeEventListener('click', runX5CpuRehearsal);
+      telemetryLoadButton?.removeEventListener('click', loadTelemetryCurves);
       if (replayTimer !== null) clearTimeoutImpl(replayTimer);
       for (const event of playbackEvents) video?.removeEventListener(event, onPlayback);
       for (const event of ['loadedmetadata', 'timeupdate']) video?.removeEventListener(event, onPlaybackTime);

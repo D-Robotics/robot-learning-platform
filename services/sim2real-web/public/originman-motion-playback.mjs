@@ -1,5 +1,5 @@
 /** Read-only playback of catalog simulations in the existing OriginMan viewer. */
-export function mountMotionPlayback({ document, api }) {
+export function mountMotionPlayback({ document, api, onQuickTrain }) {
   const panel = document.getElementById('motion-playback');
   if (!panel) return null;
   const win = document.defaultView;
@@ -11,6 +11,8 @@ export function mountMotionPlayback({ document, api }) {
   const status = panel.querySelector('[role=status]');
   const title = panel.querySelector('#motion-playback-title, h3, h4');
   const controls = panel.querySelector('.motion-playback-controls');
+  const trainBar = panel.querySelector('#motion-playback-train-bar');
+  const trainButton = panel.querySelector('#motion-playback-train');
   let generation = 0;
   let controller;
   let renderer;
@@ -29,6 +31,7 @@ export function mountMotionPlayback({ document, api }) {
     renderer?.dispose();
     renderer = clip = samples = undefined;
     panel.hidden = canvas.hidden = controls.hidden = true;
+    if (trainBar) trainBar.hidden = true;
     status.textContent = '';
   }
 
@@ -140,6 +143,7 @@ export function mountMotionPlayback({ document, api }) {
           '。训练结果在对应 Run 查看。';
       canvas.hidden = false;
       controls.hidden = clip.method === 'pose';
+      if (trainBar) trainBar.hidden = clip.method === 'pose' || !onQuickTrain;
       range.max = String(clip.frames / clip.fps);
       seek(0);
     } catch (cause) {
@@ -151,5 +155,10 @@ export function mountMotionPlayback({ document, api }) {
   panel.querySelectorAll('[data-view-angle]').forEach((control) => {
     control.onclick = () => renderer?.setCamera({ azimuth: Number(control.dataset.viewAngle) });
   });
+  if (trainButton) {
+    trainButton.onclick = () => {
+      if (clip && clip.method !== 'pose') onQuickTrain?.();
+    };
+  }
   return { open, reset };
 }

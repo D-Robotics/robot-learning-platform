@@ -400,7 +400,11 @@ test('dance reference page and replay assets cover every supported action', (t) 
   showWorkshopEntry(document, pageUrl + '?computeResourceId=worker-1');
   assert.match(document.querySelector('h1').textContent, /教学动作回放/);
   assert.deepEqual(
-    [...document.querySelectorAll('[data-workshop-resource]')].map((link) => {
+    [
+      ...document.querySelectorAll(
+        'aside [data-workshop-resource], header [data-workshop-resource]',
+      ),
+    ].map((link) => {
       const url = new URL(link.href);
       return [
         url.pathname,
@@ -417,10 +421,16 @@ test('dance reference page and replay assets cover every supported action', (t) 
   for (const reference of catalog.references) {
     const section = referencePage.window.document.getElementById(reference.type);
     assert.equal(section.querySelector('video').getAttribute('src'), reference.video);
+    const links = Array.from(section.querySelectorAll('a'));
     assert.deepEqual(
-      Array.from(section.querySelectorAll('a'), (link) => link.getAttribute('href')),
+      links.slice(0, 2).map((link) => link.getAttribute('href')),
       [reference.policy, reference.verification],
     );
+    const trainUrl = new URL(links[2].href);
+    assert.equal(trainUrl.pathname, '/learning/originman-reference.html');
+    assert.equal(trainUrl.searchParams.get('mode'), 'blocks');
+    assert.equal(trainUrl.searchParams.get('motionId'), reference.type);
+    assert.equal(trainUrl.searchParams.get('computeResourceId'), 'worker-1');
     for (const [file, sha256] of [
       [reference.policy, reference.policySha256],
       [reference.video, reference.videoSha256],
@@ -873,7 +883,9 @@ test('reference Run discloses the delivered baseline and compares the evaluated 
   const detail = await open();
   t.after(() => detail.dispose());
   const byId = (id) => document.getElementById(id);
-  assert.equal(byId('quality-status').textContent, '交付策略通过');
+  assert.equal(byId('quality-status').textContent, '保底基线（0% 增益 · 不推荐上机）');
+  assert.equal(byId('quality-status').dataset.verdict, 'warning-silent-failure');
+  assert.equal(byId('run-status').dataset.verdict, 'warning-silent-failure');
   assert.match(byId('quality-summary').textContent, /纯参考基线/);
   assert.equal(byId('run-policy-download').textContent, '下载纯参考基线 ONNX');
   assert.match(byId('quality-body').textContent, /本轮 PPO 候选 RMSE0\.0148 rad · 200\/200 帧/);

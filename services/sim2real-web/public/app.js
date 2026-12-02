@@ -4722,6 +4722,40 @@ function renderHistory() {
       : record.runId
         ? String(record.runId).slice(0, 8)
         : '';
+    const refMetrics =
+      isRun && !mockRun && record.taskId === 'originman-reference-track'
+        ? record.metrics?.originmanReference
+        : null;
+    const refFailedGate = isRun && status === 'completed' && refMetrics?.qualityGatePassed === false;
+    const refSilentFail =
+      isRun &&
+      status === 'completed' &&
+      refMetrics?.qualityGatePassed === true &&
+      (refMetrics.silentFailure === true ||
+        refMetrics.policySelection === 'reference-baseline' ||
+        (refMetrics.policySelection === 'ppo' &&
+          Number.isFinite(refMetrics.zeroResidualRmseRad) &&
+          refMetrics.zeroResidualRmseRad > 0 &&
+          Number.isFinite(refMetrics.trackingRmseRad) &&
+          (1 - refMetrics.trackingRmseRad / refMetrics.zeroResidualRmseRad) * 100 <= 0.05));
+    const displayStatusClass = refFailedGate
+      ? 'failed'
+      : refSilentFail
+        ? 'warning'
+        : status;
+    const displayStatusText = mockRun
+      ? '协议演示'
+      : syntheticRun || demoTelemetry
+        ? '演示样例'
+        : refFailedGate
+          ? '仿真未达标'
+          : refSilentFail
+            ? refMetrics?.policySelection === 'reference-baseline'
+              ? '保底回退 · 0% 增益'
+              : '无有效增益 · 静默失败'
+            : record.recordType === 'artifact' && record.label
+              ? record.label
+              : statusLabel(status);
     row.innerHTML =
       '<span class="history-time">' +
       escapeHtml(formatDate(isRun ? runRecordTime(record) : record.createdAt)) +
@@ -4745,12 +4779,9 @@ function renderHistory() {
         : '') +
       (parentRunShortId ? '<span class="history-run-id">Run ' + escapeHtml(parentRunShortId) + '</span>' : '') +
       '</span><span class="history-status history-status-' +
-      escapeHtml(status) +
+      escapeHtml(displayStatusClass) +
       '">' +
-      escapeHtml(
-        mockRun ? '协议演示' : syntheticRun || demoTelemetry ? '演示样例'
-          : record.recordType === 'artifact' && record.label ? record.label : statusLabel(status),
-      ) +
+      escapeHtml(displayStatusText) +
       '</span>';
     row.querySelector('.history-status')?.classList.toggle(
       'history-status-demo',
@@ -4942,10 +4973,55 @@ function renderRecordEvaluation(section, run, linked) {
     section.append(retrainingElement('strong', '', status));
     if (linked.summary) section.append(retrainingElement('p', 'small-note', linked.summary));
   }
+  const refEvidence = !demo && (current?.metrics?.originmanReference ?? run.metrics?.originmanReference);
+  const hasRefGate = typeof refEvidence?.qualityGatePassed === 'boolean';
   if (typeof gate?.passed === 'boolean') {
     section.append(retrainingElement('strong', gate.passed ? 'run-result-pass' : 'run-result-fail',
       gate.passed ? '评测质量门通过' : '评测质量门未通过'));
     for (const reason of gate.errors || []) section.append(retrainingElement('p', 'small-note', reason));
+  } else if (hasRefGate) {
+    const refSteps =
+      run.metrics?.trainingSteps ??
+      run.training?.originmanReferenceSummary?.trainingSteps ??
+      run.training?.originmanReference?.trainingSteps;
+    const isQuickCheck = Number.isFinite(refSteps) && refSteps > 0 && refSteps <= 32768;
+    const isSilentFail =
+      refEvidence.qualityGatePassed === true &&
+      (refEvidence.silentFailure === true ||
+        refEvidence.policySelection === 'reference-baseline' ||
+        (refEvidence.policySelection === 'ppo' &&
+          Number.isFinite(refEvidence.zeroResidualRmseRad) &&
+          refEvidence.zeroResidualRmseRad > 0 &&
+          Number.isFinite(refEvidence.trackingRmseRad) &&
+          (1 - refEvidence.trackingRmseRad / refEvidence.zeroResidualRmseRad) * 100 <= 0.05));
+    const refClass = !refEvidence.qualityGatePassed
+      ? 'run-result-fail'
+      : isSilentFail || isQuickCheck
+        ? 'run-result-warn'
+        : 'run-result-pass';
+    const refTitle = !refEvidence.qualityGatePassed
+      ? '参考跟跳仿真门禁未通过'
+      : refEvidence.policySelection === 'reference-baseline'
+        ? '参考跟跳仿真通过 · 保底回退（0% 增益，不建议上机）'
+        : isSilentFail
+          ? '参考跟跳仿真通过 · 静默失败（PPO 无有效增益，不建议上机）'
+          : isQuickCheck
+            ? '参考跟跳链路快检通过（未达正式预算）'
+            : '参考跟跳仿真门禁通过（PPO 训练有效）';
+    section.append(retrainingElement('strong', refClass, refTitle));
+    const refParts = [
+      typeof refEvidence.framesEvaluated === 'number' && typeof refEvidence.framesExpected === 'number'
+        ? `帧数 ${refEvidence.framesEvaluated}/${refEvidence.framesExpected}`
+        : '',
+      typeof refEvidence.maxTiltDeg === 'number'
+        ? `最大倾角 ${refEvidence.maxTiltDeg.toFixed(1)}°`
+        : '',
+      typeof refEvidence.improvementPct === 'number'
+        ? `RMSE 降幅 ${refEvidence.improvementPct.toFixed(1)}%`
+        : '',
+      refEvidence.policySelection === 'reference-baseline' ? '保底参考基线（不建议直接上机）' : '',
+    ].filter(Boolean);
+    if (refParts.length) section.append(retrainingElement('p', 'small-note', refParts.join(' · ')));
   }
   if (cards) {
     section.insertAdjacentHTML('beforeend', cards); // escape-audit:allow renderRunMetricCards escapes all fields
@@ -5422,11 +5498,34 @@ function openRecordDetails(record) {
       : '');
   const replayId = (isTelemetry || isEvaluation) ? record.runId : '';
   if (isArtifact && record.runId) {
+    const actions = retrainingElement('div', 'training-plans-actions');
     const result = document.createElement('a');
     result.className = 'button button-primary button-small';
     result.textContent = '打开产出该策略的 Run →';
     result.href = recordedRunLink({ id: record.runId, taskId: record.taskId });
-    body.prepend(result);
+    actions.append(result);
+    const parentRun = (state.overview?.runs || []).find((item) => item.id === record.runId);
+    const canDownloadOnnx =
+      String(record.format || '').toLowerCase() === 'onnx' &&
+      /^[a-f0-9]{64}$/i.test(record.sha256 || '') &&
+      (!parentRun || (parentRun.status === 'completed' && !parentRun.mock && parentRun.backend === 'local'));
+    if (canDownloadOnnx) {
+      const onnxLink = document.createElement('a');
+      onnxLink.className = 'button button-ghost button-small';
+      onnxLink.textContent = '下载 ONNX';
+      onnxLink.href = apiPath('/sim2real/runs/' + encodeURIComponent(record.runId) + '/artifact');
+      onnxLink.download = 'policy-' + record.runId + '.onnx';
+      actions.append(onnxLink);
+    }
+    if (parentRun && isOriginmanCpuBundleEligible(parentRun)) {
+      const bundleLink = document.createElement('a');
+      bundleLink.className = 'button button-ghost button-small';
+      bundleLink.textContent = '下载 X5 CPU 部署包 (.zip)';
+      bundleLink.href = apiPath('/sim2real/runs/' + encodeURIComponent(record.runId) + '/originman-cpu-bundle');
+      bundleLink.download = 'originman-x5-cpu-' + record.runId.slice(0, 8) + '.zip';
+      actions.append(bundleLink);
+    }
+    body.prepend(actions);
   }
   if (replayId) {
     const inspect = document.createElement('button');
@@ -7473,7 +7572,19 @@ async function fetchAndMountReplay(runId, { interactive = false, mountInspector 
     if (!current()) return false;
     const frames = (Array.isArray(payload?.frames) ? payload.frames : []).map((sample) => ({ ...sample, t: Number(sample.t ?? sample.time ?? 0) })).sort((a, b) => a.t - b.t);
     if (!frames.length) {
-      if (interactive) showToast('该运行没有原始遥测帧', 'normal');
+      if (interactive) {
+        const ref = payload?.referenceReplay;
+        if (ref) {
+          const rmseText = Number.isFinite(ref.trackingRmseRad) ? ` · RMSE ${ref.trackingRmseRad.toFixed(4)} rad` : '';
+          const tiltText = Number.isFinite(ref.maxTiltDeg) ? ` · 最大倾角 ${ref.maxTiltDeg.toFixed(1)}°` : '';
+          showToast(
+            `参考跟跳已完成 ${ref.framesEvaluated ?? '—'}/${ref.framesExpected ?? '—'} 帧${rmseText}${tiltText}（请打开任务报告查看仿真回放与曲线）`,
+            'normal',
+          );
+        } else {
+          showToast('该运行没有原始遥测帧', 'normal');
+        }
+      }
       return false;
     }
     stopReplay();
@@ -9904,17 +10015,35 @@ function recordCollection() {
         })()),
       ),
     );
-  if (state.productId === 'originman') {
-    for (const run of runs) {
-      const artifact = run.artifact;
-      if (run.status !== 'completed' || run.mock !== false || artifact?.format?.toLowerCase() !== 'onnx' ||
-          !/^[a-f0-9]{64}$/.test(artifact.sha256 || '')) continue;
-      artifacts.push({
-        ...artifact, ref: artifact.artifactRef, id: 'run-artifact:' + run.id, runId: run.id, taskId: run.taskId,
-        kind: 'artifact · policy', recordType: 'artifact', role: 'policy', status: 'registered',
-        label: '已生成', summary: runRecordTitle(run), modelId: run.modelId, createdAt: run.updatedAt || run.createdAt,
-      });
-    }
+  const seenRunArtifactKeys = new Set();
+  for (const item of state.overview?.artifacts || []) {
+    if (item.modelId && !currentModelIds().has(item.modelId)) continue;
+    if (item.runId && item.sha256) seenRunArtifactKeys.add(`${item.runId}:${item.sha256}`);
+    const parentRun = item.runId ? (state.overview?.runs || []).find((r) => r.id === item.runId) : null;
+    artifacts.push({
+      ...item,
+      id: 'registry-artifact:' + item.id,
+      kind: 'artifact · ' + (item.role || item.format || 'policy'),
+      recordType: 'artifact',
+      status: item.status || 'draft',
+      label: ARTIFACT_STATUS_LABELS[item.status] || '已登记',
+      summary: item.name || item.artifactId || 'policy.onnx',
+      taskId: parentRun?.taskId,
+      createdAt: item.updatedAt || item.createdAt,
+    });
+  }
+  for (const run of runs) {
+    const artifact = run.artifact;
+    if (run.status !== 'completed' || run.mock !== false || artifact?.format?.toLowerCase() !== 'onnx' ||
+        !/^[a-f0-9]{64}$/.test(artifact.sha256 || '')) continue;
+    const key = `${run.id}:${artifact.sha256}`;
+    if (seenRunArtifactKeys.has(key)) continue;
+    seenRunArtifactKeys.add(key);
+    artifacts.push({
+      ...artifact, ref: artifact.artifactRef, id: 'run-artifact:' + run.id, runId: run.id, taskId: run.taskId,
+      kind: 'artifact · policy', recordType: 'artifact', role: 'policy', status: 'registered',
+      label: '已生成', summary: runRecordTitle(run), modelId: run.modelId, createdAt: run.finishedAt || run.updatedAt || run.createdAt,
+    });
   }
   const evidence = currentTelemetry();
   const latest = latestRun();
@@ -14671,12 +14800,14 @@ function wireInteractiveUXEnhancements() {
     }
   } catch { /* ignore invalid URL in file:// */ }
   // 站内 OriginMan 舞蹈课堂：10 套动作切换 + 统一进入主工作台参考动作库编舞配置。
+  state.studioSelectedDanceMotion = 'alternating-arms';
   document.querySelectorAll('[data-dance-studio-motion]').forEach((button) => {
     button.addEventListener('click', () => {
       const motion = button.dataset.danceStudioMotion;
       const label = button.dataset.danceStudioLabel || button.textContent || '';
       const video = $('studio-dance-video');
       if (!motion || !(video instanceof HTMLVideoElement)) return;
+      state.studioSelectedDanceMotion = motion;
       document.querySelectorAll('[data-dance-studio-motion]').forEach((item) => {
         item.classList.toggle('is-active', item === button);
       });
@@ -14691,9 +14822,11 @@ function wireInteractiveUXEnhancements() {
   document.querySelectorAll('[data-studio-dance-train]').forEach((button) => {
     button.addEventListener('click', () => {
       const budget = button.dataset.studioDanceTrain === 'formal' ? 'formal' : 'quick';
+      const selectedMotion = state.studioSelectedDanceMotion || undefined;
       showTrainStep('configure');
       openOriginmanReference('preset', {
         budget,
+        ...(selectedMotion ? { presetId: selectedMotion, motionId: selectedMotion } : {}),
         computeResourceId: state.selectedComputeResourceId || undefined,
       });
     });
@@ -14703,8 +14836,10 @@ function wireInteractiveUXEnhancements() {
       const mode = link.dataset.studioReferenceMode;
       if (!mode) return;
       event.preventDefault();
+      const selectedMotion = state.studioSelectedDanceMotion || undefined;
       showTrainStep('configure');
       openOriginmanReference(mode, {
+        ...(selectedMotion ? { presetId: selectedMotion, motionId: selectedMotion } : {}),
         computeResourceId: state.selectedComputeResourceId || undefined,
       });
     });

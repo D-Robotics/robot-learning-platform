@@ -62,7 +62,7 @@ export function groupOriginmanPresets(presets = []) {
   return groups;
 }
 
-export function mountOriginmanMotion({ api, changed, initialMode, initialSelection, document = globalThis.document }) {
+export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, initialSelection, document = globalThis.document }) {
   const byId = (name) => document.getElementById('reference-' + name);
   const { Option } = document.defaultView;
   const mode = byId('mode');
@@ -88,8 +88,9 @@ export function mountOriginmanMotion({ api, changed, initialMode, initialSelecti
   const result = byId('motion-result');
   const joint = byId('motion-joint');
   const curve = byId('motion-curve');
-  const visual = mountMotionPlayback({ document, api });
+  const visual = mountMotionPlayback({ document, api, onQuickTrain });
   const showPreset = byId('motion-show-preset');
+  const trainPreset = byId('motion-train-preset');
   const showAction = byId('motion-show-action');
   let catalog;
   let preview;
@@ -194,6 +195,7 @@ export function mountOriginmanMotion({ api, changed, initialMode, initialSelecti
     action.disabled = locked || !action.value;
     add.disabled = action.disabled || blocks.length >= 128;
     if (showPreset) showPreset.disabled = locked || !preset.value;
+    if (trainPreset) trainPreset.disabled = locked || !preset.value;
     if (showAction) showAction.disabled = action.disabled;
   }
 
@@ -361,6 +363,9 @@ export function mountOriginmanMotion({ api, changed, initialMode, initialSelecti
   preset.addEventListener('change', () => { visual?.reset(); invalidate(); });
   action.addEventListener('change', () => { visual?.reset(); setCatalogControls(); });
   showPreset?.addEventListener('click', () => void visual?.open({ presetId: preset.value }));
+  trainPreset?.addEventListener('click', () => {
+    if (!locked && preset.value) onQuickTrain?.();
+  });
   showAction?.addEventListener('click', () => void visual?.open({ motionId: action.value }));
   for (const input of [bpm, transition]) input.addEventListener('input', () => {
     if (input.value && input.validity.valid) saveDraft();
@@ -377,9 +382,9 @@ export function mountOriginmanMotion({ api, changed, initialMode, initialSelecti
     invalidate();
   });
   joint.addEventListener('change', plot);
-  prepare.addEventListener('click', async () => {
+  async function prepareCurrent() {
     const selected = recipe();
-    if (!selected) return;
+    if (!selected) return false;
     const current = ++generation;
     submission = undefined;
     prepare.disabled = true;
@@ -388,7 +393,7 @@ export function mountOriginmanMotion({ api, changed, initialMode, initialSelecti
     changed();
     try {
       const response = await api('originman-motion/preview', selected);
-      if (current !== generation) return;
+      if (current !== generation) return false;
       preview = response.preview;
       submission = {
         composition: selected,
@@ -412,15 +417,18 @@ export function mountOriginmanMotion({ api, changed, initialMode, initialSelecti
       }
       result.hidden = false;
       plot();
+      return true;
     } catch (error) {
       if (current === generation) status.textContent = error.message;
+      return false;
     } finally {
       if (current === generation) {
         setPrepareState();
         changed();
       }
     }
-  });
+  }
+  prepare.addEventListener('click', () => void prepareCurrent());
 
   return {
     start(scope) {
@@ -465,6 +473,7 @@ export function mountOriginmanMotion({ api, changed, initialMode, initialSelecti
       visual?.reset();
     },
     isUpload,
+    prepare: prepareCurrent,
     submission: () => isUpload() ? undefined : submission,
     previewFrames: () => submission ? preview.frames : undefined,
     setLocked(value) {

@@ -1886,6 +1886,47 @@ export function createSim2RealWebApp(): Express {
     response.redirect(302, publicPath('/run-detail.html') + '?' + query);
   });
 
+  app.get('/plugins/:filename', (request, response, next) => {
+    const filename = String(request.params.filename || '').trim();
+    if (!/^[a-z0-9][a-z0-9._-]{0,160}\.(?:zip|txt)$/.test(filename)) {
+      return next();
+    }
+    const latestMatch = filename.match(
+      /^(rdk-robot-learning-platform)(-(?:studio-universal|studio-darwin-arm64))?-latest\.zip$/,
+    );
+    if (latestMatch && BUNDLED_PLUGIN_VERSION) {
+      const [, prefix, variant = ''] = latestMatch;
+      const versioned = `${prefix}-${BUNDLED_PLUGIN_VERSION}${variant}.zip`;
+      response.setHeader('Cache-Control', 'no-store, max-age=0');
+      response.redirect(302, publicPath(`/plugins/${versioned}`));
+      return;
+    }
+    const configuredDir = String(process.env.RDK_SIM2REAL_PLUGIN_DOWNLOAD_DIR || '').trim();
+    const dirs = [
+      ...(configuredDir ? [path.resolve(configuredDir)] : []),
+      path.resolve(SERVICE_ROOT, '..', '..', 'dist', 'plugins'),
+    ];
+    for (const dir of dirs) {
+      const candidate = path.resolve(dir, filename);
+      if (!candidate.startsWith(dir + path.sep)) continue;
+      try {
+        accessSync(candidate, fsConstants.R_OK);
+        response.setHeader('X-Content-Type-Options', 'nosniff');
+        response.setHeader(
+          'Cache-Control',
+          filename.includes('-latest.')
+            ? 'no-store, max-age=0'
+            : 'public, max-age=31536000, immutable',
+        );
+        response.sendFile(candidate);
+        return;
+      } catch {
+        // Try next configured directory.
+      }
+    }
+    next();
+  });
+
   app.get('/originman-reference.html', (request, response) => {
     const query = new URLSearchParams({ robot: 'originman' });
     const mode = typeof request.query.mode === 'string' ? request.query.mode : '';

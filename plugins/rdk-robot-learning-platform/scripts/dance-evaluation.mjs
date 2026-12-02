@@ -176,7 +176,18 @@ export function referenceVerdict(report, { trainingSteps } = {}) {
       nextChoices: ['打开本轮详情页查看评测记录与日志', '检查 Worker 状态后重新核对原 Run'],
     };
   }
-  const comparison = referenceLearningResult(report);
+  const comparison = referenceLearningResult(report, { trainingSteps });
+  const structuredMetrics = {
+    improvementPct: comparison.improvementPct ?? null,
+    rmseRatio: comparison.rmseRatio ?? null,
+    rmseGateThreshold: comparison.rmseGateThreshold ?? 0.75,
+    meetsStrictGainGate: comparison.meetsStrictGainGate ?? false,
+    silentFailure: comparison.silentFailure ?? false,
+    ...(comparison.silentFailureReason
+      ? { silentFailureReason: comparison.silentFailureReason }
+      : {}),
+    recommendedForBoard: comparison.recommendedForBoard ?? false,
+  };
   const quickCheck =
     Number.isFinite(trainingSteps) &&
     trainingSteps > 0 &&
@@ -189,6 +200,8 @@ export function referenceVerdict(report, { trainingSteps } = {}) {
     return {
       verdict: 'failed',
       verdictLabel: '仿真未达标',
+      ...structuredMetrics,
+      recommendedForBoard: false,
       failureReasons,
       summary: `结论：仿真未达标（不能算训练成功；原因：${reasonText}）。`,
       nextStep:
@@ -200,11 +213,13 @@ export function referenceVerdict(report, { trainingSteps } = {}) {
       ],
     };
   }
-  if (comparison.policySelection === 'reference-baseline') {
-    if (quickCheck) {
+  if (quickCheck) {
+    if (comparison.policySelection === 'reference-baseline') {
       return {
         verdict: 'passed-quick-check',
         verdictLabel: '快检链路通过（已保底参考基线）',
+        ...structuredMetrics,
+        recommendedForBoard: false,
         failureReasons: [],
         summary: `结论：链路快检通过（${trainingSteps.toLocaleString('zh-CN')} 步仅验证流程、不判定训练效果；已保底交付参考基线）。`,
         nextStep:
@@ -216,21 +231,72 @@ export function referenceVerdict(report, { trainingSteps } = {}) {
         ],
       };
     }
+    const pct =
+      comparison.learningStatus === 'improved' &&
+      Number.isFinite(comparison.zeroResidualRmseRad) &&
+      comparison.zeroResidualRmseRad > 0
+        ? ((1 - comparison.ppoTrackingRmseRad / comparison.zeroResidualRmseRad) * 100).toFixed(1)
+        : null;
+    return {
+      verdict: 'passed-quick-check',
+      verdictLabel: '快检链路通过（未达正式训练预算）',
+      ...structuredMetrics,
+      recommendedForBoard: false,
+      failureReasons: [],
+      summary:
+        `结论：链路快检通过（${trainingSteps.toLocaleString('zh-CN')} 步仅验证流程、不判定正式训练效果` +
+        (pct ? `，跟踪 RMSE 暂降 ${pct}%` : '') +
+        '；不建议直接当作正式策略上机）。',
+      nextStep:
+        '下一步建议：回到 Workshop 将预算提升到正式训练（如 50 万–200 万步），重新训练后再评估是否上机。',
+      nextChoices: [
+        '将预算提升至 50 万–200 万步，提交正式跟跳训练',
+        '打开本轮页面先看快检仿真回放确认动作衔接',
+        '换一支预置舞蹈做对照训练',
+      ],
+    };
+  }
+  if (comparison.policySelection === 'reference-baseline') {
     const why =
       comparison.learningStatus === 'unstable'
         ? '本轮 PPO 候选未通过仿真稳定性检查'
         : '本轮 PPO 候选尚未超过参考基线';
     return {
       verdict: 'passed-baseline-fallback',
-      verdictLabel: '仿真通过（交付保底基线）',
+      verdictLabel: '仿真通过（交付零残差保底基线，不推荐上机）',
+      ...structuredMetrics,
+      silentFailure: true,
+      recommendedForBoard: false,
       failureReasons: [],
-      summary: `结论：仿真通过（已保底交付参考基线，${why}）。`,
+      summary: `结论：仿真通过（已保底交付零残差参考基线，${why}，跟踪提升 0%，属于静默失败，不推荐直接上机）。`,
       nextStep:
-        '下一步建议：打开本轮详情核对分段误差与训练曲线，可增大训练步数或换预置舞对照重训。',
+        '下一步建议：不要把零残差保底策略直接上机；先打开本轮详情核对分段误差与训练曲线，可增大训练步数或调整编排后重训。',
       nextChoices: [
         '打开本轮详情核对分段误差与训练曲线',
-        '增大训练步数或更换预置舞蹈重训对照',
-        '下载当前保底参考基线 ONNX 做仿真或 X5 零致动核验',
+        '增大训练步数或调整动作编排重训对照',
+        '换一支预置舞蹈重训以获取有效 PPO 跟踪增益',
+      ],
+    };
+  }
+  if (
+    comparison.policySelection === 'ppo' &&
+    typeof comparison.improvementPct === 'number' &&
+    comparison.improvementPct <= 0.05
+  ) {
+    return {
+      verdict: 'passed-no-gain',
+      verdictLabel: '仿真通过但 PPO 无有效增益（静默失败，不推荐上机）',
+      ...structuredMetrics,
+      silentFailure: true,
+      recommendedForBoard: false,
+      failureReasons: [],
+      summary: `结论：仿真通过但 PPO 跟踪增益仅 ${comparison.improvementPct.toFixed(2)}%（≤ 0.05%，属于静默失败，不推荐直接上机）。`,
+      nextStep:
+        '下一步建议：不要将无有效增益的策略直接上机；请检查训练步数、学习率或动作编排后重新训练，目标是使 RMSE 较基线下降 ≥ 25%（ratio ≤ 0.75）。',
+      nextChoices: [
+        '打开本轮详情核对逐帧误差与训练曲线',
+        '提升训练步数（50 万–200 万步）重新训练以突破增益门线',
+        '换一支预置舞蹈做对照训练',
       ],
     };
   }
@@ -243,11 +309,15 @@ export function referenceVerdict(report, { trainingSteps } = {}) {
       (1 - comparison.ppoTrackingRmseRad / comparison.zeroResidualRmseRad) *
       100
     ).toFixed(1);
+    const gateNote = comparison.meetsStrictGainGate
+      ? '，已达 25% 严格增益门线（ratio ≤ 0.75）'
+      : '，尚未达到 25% 严格增益门线（ratio ≤ 0.75），如需更高跟踪精度可继续增加步数';
     return {
       verdict: 'passed-improved',
       verdictLabel: '仿真达标（PPO 训练有效）',
+      ...structuredMetrics,
       failureReasons: [],
-      summary: `结论：仿真达标，PPO 训练有效（跟踪 RMSE 较基线下降 ${pct}%）。`,
+      summary: `结论：仿真达标，PPO 训练有效（跟踪 RMSE 较基线下降 ${pct}%${gateNote}）。`,
       nextStep:
         '下一步建议：打开右侧页面播放仿真回放确认动作连贯度，随后可下载 ONNX 策略或导出 X5 CPU 部署包做零致动自检。',
       nextChoices: [
@@ -260,6 +330,7 @@ export function referenceVerdict(report, { trainingSteps } = {}) {
   return {
     verdict: 'passed',
     verdictLabel: '仿真达标',
+    ...structuredMetrics,
     failureReasons: [],
     summary: '结论：仿真完整度和稳定性达标。',
     nextStep:
@@ -272,9 +343,10 @@ export function referenceVerdict(report, { trainingSteps } = {}) {
   };
 }
 
-export function referenceLearningResult(report) {
+export function referenceLearningResult(report, { trainingSteps } = {}) {
   const baseline = report?.zeroResidualRmseRad;
   const candidate = report?.ppoTrackingRmseRad ?? report?.trackingRmseRad;
+  const delivered = report?.trackingRmseRad ?? candidate;
   const candidateFrames = report?.ppoFramesEvaluated ?? report?.framesEvaluated;
   const candidateStable = report?.ppoStabilityPassed ?? report?.qualityGatePassed;
   const comparable =
@@ -296,6 +368,58 @@ export function referenceLearningResult(report) {
           : difference < 0
             ? 'improved'
             : 'regressed';
+  const hasRatio =
+    Number.isFinite(baseline) && baseline > 0 && Number.isFinite(delivered) && delivered >= 0;
+  const rmseRatio =
+    typeof report?.rmseRatio === 'number' && Number.isFinite(report.rmseRatio)
+      ? report.rmseRatio
+      : hasRatio
+        ? Number((delivered / baseline).toFixed(6))
+        : null;
+  const improvementPct =
+    typeof report?.improvementPct === 'number' && Number.isFinite(report.improvementPct)
+      ? report.improvementPct
+      : report?.policySelection === 'reference-baseline' && hasRatio
+        ? 0
+        : hasRatio
+          ? Number(((1 - delivered / baseline) * 100).toFixed(4))
+          : null;
+  const quickCheck =
+    Number.isFinite(trainingSteps) &&
+    trainingSteps > 0 &&
+    trainingSteps <= REFERENCE_QUICK_CHECK_MAX_STEPS;
+  const meetsStrictGainGate =
+    typeof report?.meetsStrictGainGate === 'boolean'
+      ? report.meetsStrictGainGate
+      : Boolean(
+          report?.qualityGatePassed === true &&
+          report?.policySelection === 'ppo' &&
+          rmseRatio !== null &&
+          rmseRatio <= 0.75,
+        );
+  const silentFailure =
+    typeof report?.silentFailure === 'boolean'
+      ? report.silentFailure
+      : Boolean(
+          report?.qualityGatePassed === true &&
+          (report?.policySelection === 'reference-baseline' ||
+            (report?.policySelection === 'ppo' &&
+              improvementPct !== null &&
+              improvementPct <= 0.05)),
+        );
+  const silentFailureReason =
+    report?.silentFailureReason ??
+    (silentFailure
+      ? report?.policySelection === 'reference-baseline'
+        ? candidateStable === false
+          ? 'ppo-unstable-fallback'
+          : 'baseline-fallback-zero-gain'
+        : 'ppo-negligible-gain'
+      : undefined);
+  const recommendedForBoard =
+    typeof report?.recommendedForBoard === 'boolean'
+      ? report.recommendedForBoard
+      : Boolean(report?.qualityGatePassed === true && !silentFailure && !quickCheck);
   return {
     stabilityStatus:
       report?.qualityGatePassed === true
@@ -306,6 +430,12 @@ export function referenceLearningResult(report) {
     learningStatus,
     ...(report?.policySelection && { policySelection: report.policySelection }),
     ...(difference !== null && { ppoTrackingRmseRad: candidate, zeroResidualRmseRad: baseline }),
+    ...(improvementPct !== null && { improvementPct }),
+    ...(rmseRatio !== null && { rmseRatio, rmseGateThreshold: 0.75 }),
+    meetsStrictGainGate,
+    silentFailure,
+    ...(silentFailureReason && { silentFailureReason }),
+    recommendedForBoard,
   };
 }
 

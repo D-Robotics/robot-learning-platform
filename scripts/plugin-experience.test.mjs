@@ -174,6 +174,13 @@ test('a stable selected baseline still reports the original PPO regression', asy
       policySelection: 'reference-baseline',
       ppoTrackingRmseRad: 0.0906,
       zeroResidualRmseRad: 0.09,
+      improvementPct: 0,
+      rmseRatio: 1,
+      rmseGateThreshold: 0.75,
+      meetsStrictGainGate: false,
+      silentFailure: true,
+      silentFailureReason: 'baseline-fallback-zero-gain',
+      recommendedForBoard: false,
     },
   );
 });
@@ -2294,15 +2301,16 @@ test('0.7.23 curates default tools/list to core surface, supports RDK_MCP_TOOLSE
       { env },
     );
 
-  // 1. Default curated surface: exactly 60 full-loop tools (train/compute-onboarding/iterate/eval/deploy/sim2real/X5), zero arm/board-extra/advanced/legacy/studio/unavailable
+  // 1. Default curated surface: exactly 61 full-loop tools (train/compute-onboarding/iterate/eval/deploy/sim2real/X5/board-run ledger), zero arm/board-extra/advanced/legacy/studio/unavailable
   const defaultProxy = make({});
   const defaultCatalog = (await defaultProxy('tools/list')).tools;
   const defaultNames = new Set(defaultCatalog.map((t) => t.name));
-  assert.equal(defaultCatalog.length, 60);
+  assert.equal(defaultCatalog.length, 61);
   for (const requiredCore of [
     'rdk_compute_resource_register',
     'rdk_artifact_promote',
     'rdk_deployment_preflight',
+    'rdk_deployment_record_board_run',
     'rdk_device_discover',
     'rdk_device_connect',
     'rdk_board_health',
@@ -2333,20 +2341,20 @@ test('0.7.23 curates default tools/list to core surface, supports RDK_MCP_TOOLSE
   ).structuredContent;
   assert.deepEqual(pluginStatus.diagnostics.toolsets.active, ['core']);
 
-  // 2. Desktop Studio relay env automatically enables studio compute tools (60 -> 63)
+  // 2. Desktop Studio relay env automatically enables studio compute tools (61 -> 64)
   const studioProxy = make({
     RDK_LEARNING_STUDIO_HOST_ORIGIN: 'http://127.0.0.1:19999',
     RDK_LEARNING_STUDIO_HOST_TOKEN: 'studio-secret',
   });
   const studioNames = new Set((await studioProxy('tools/list')).tools.map((t) => t.name));
-  assert.equal(studioNames.size, 63);
+  assert.equal(studioNames.size, 64);
   for (const name of MCP_TOOLSETS.studio) assert.ok(studioNames.has(name));
 
-  // 3. Opt-in toolsets: arm (+4), board-extra (+6), hardware alias (+10), all (99 working, still excluding 9 unavailable)
+  // 3. Opt-in toolsets: arm (+4), board-extra (+6), hardware alias (+10), all (100 working, still excluding 9 unavailable)
   const armExtra = (await make({ RDK_MCP_TOOLSETS: 'arm,board-extra' })('tools/list')).tools;
-  assert.equal(armExtra.length, 60 + MCP_TOOLSETS.arm.length + MCP_TOOLSETS['board-extra'].length);
+  assert.equal(armExtra.length, 61 + MCP_TOOLSETS.arm.length + MCP_TOOLSETS['board-extra'].length);
   const allWorking = (await make({ RDK_MCP_TOOLSETS: 'all' })('tools/list')).tools;
-  assert.equal(allWorking.length, 99);
+  assert.equal(allWorking.length, 100);
   for (const broken of MCP_TOOLSETS.unavailable) {
     assert.equal(
       allWorking.some((t) => t.name === broken),
@@ -2355,7 +2363,7 @@ test('0.7.23 curates default tools/list to core surface, supports RDK_MCP_TOOLSE
     );
   }
   const fullRaw = (await make({ RDK_MCP_TOOLSETS: 'all,studio,unavailable' })('tools/list')).tools;
-  assert.equal(fullRaw.length, 107);
+  assert.equal(fullRaw.length, 108);
 
   // 4. Alias resolution works cleanly (hardware -> arm + board-extra, board -> board-extra)
   const aliased = resolveToolsets({ RDK_MCP_TOOLSETS: 'hardware' });
@@ -2429,7 +2437,88 @@ test('0.7.24 rdk_originman_cpu_bundle_export guides candidate selection and enfo
   assert.match(exportRes.instructions, /step2bOfflineOnnxruntimeFallback/);
   assert.match(exportRes.instructions, /--selftest/);
   assert.match(exportRes.instructions, /严禁执行带 --confirm YES/);
+  assert.match(exportRes.instructions, /--safe --confirm YES/);
+  assert.match(exportRes.instructions, /rdk_deployment_record_board_run/);
   assert.deepEqual(calls, [{}, { runId: '8bda4c0d' }]);
+});
+
+test('rdk_deployment_record_board_run forwards physical board run evidence without authorizing motion and deduplicates source-mode catalog', async () => {
+  const { experienceProxy } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
+  const recordedInputs = [];
+  const digest = 'a'.repeat(64);
+  const proxy = experienceProxy({
+    request: async (method) =>
+      method === 'tools/list'
+        ? {
+            tools: [
+              {
+                name: 'rdk_deployment_record_board_run',
+                description: 'upstream copy',
+                inputSchema: { type: 'object', properties: {} },
+              },
+            ],
+          }
+        : {},
+    recordBoardDeploymentRun: async (input) => {
+      recordedInputs.push(input);
+      return {
+        ok: true,
+        duplicate: false,
+        telemetryRecorded: 0,
+        deployment: {
+          id: 'dep-board-1',
+          runId: input.runId,
+          modelId: 'originman-ref',
+          deviceId: input.deviceId,
+          mode: 'board-run',
+          status: input.status,
+          boardRunEvidence: {
+            stopReason: input.stopReason,
+            policySha256: input.policySha256,
+            frames: input.frames,
+            seconds: input.seconds,
+            attested: false,
+          },
+        },
+      };
+    },
+  });
+  // Source-mode upstream exposing rdk_deployment_record_board_run must not collide.
+  const listed = await proxy('tools/list');
+  const matches = listed.tools.filter((t) => t.name === 'rdk_deployment_record_board_run');
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].annotations.readOnlyHint, false);
+  assert.equal(matches[0].annotations.destructiveHint, false);
+
+  const res = (
+    await proxy('tools/call', {
+      name: 'rdk_deployment_record_board_run',
+      arguments: {
+        runId: 'run-ref-1',
+        deviceId: 'x5-usb-01',
+        policySha256: digest,
+        status: 'completed',
+        stopReason: 'trajectory_complete',
+        frames: 800,
+        seconds: 16.0,
+        tiltPeakDeg: 8.4,
+        alpha: 0.25,
+        speed: 0.5,
+        writeHz: 25,
+        writesSent: 400,
+      },
+    })
+  ).structuredContent;
+  assert.equal(res.ok, true);
+  assert.equal(res.deploymentId, 'dep-board-1');
+  assert.equal(res.mode, 'board-run');
+  assert.equal(res.attested, false);
+  assert.equal(res.motionAuthorized, false);
+  assert.match(res.studentReply, /dep-board-1/);
+  assert.match(res.studentReply, /trajectory_complete/);
+  assert.equal(recordedInputs.length, 1);
+  assert.equal(recordedInputs[0].writeHz, 25);
 });
 
 test('0.7.25 purifies initialize.instructions against hidden toolsets and drops repeated simulation-only board prefixes', async () => {

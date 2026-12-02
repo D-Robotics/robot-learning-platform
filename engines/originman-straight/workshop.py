@@ -9,6 +9,14 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+for _stream in (sys.stdout, sys.stderr):
+    _reconfigure = getattr(_stream, "reconfigure", None)
+    if callable(_reconfigure):
+        try:
+            _reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
 from monitor import digest, write_json
 
 HERE = Path(__file__).resolve().parent

@@ -49,6 +49,7 @@ import { deriveRdkGoldenPath } from '../../shared/rdk-golden-path.js';
 type WorkspaceDeps = {
   requestOwner: (request: Request, response: Response) => string | undefined | null;
   storageError: (request: Request, response: Response, error: unknown, scope: string) => void;
+  signDanceVideoToken?: (runId: string, owner: string | undefined, videoSha256: string) => string;
 };
 
 export type Sim2RealArtifactCatalogRecord = {
@@ -108,8 +109,12 @@ export function buildArtifactCatalog(input: {
   runs: Awaited<ReturnType<typeof listSim2RealRuns>>;
   datasets: Awaited<ReturnType<typeof listSim2RealDatasets>>;
   deployments: Awaited<ReturnType<typeof listSim2RealDeployments>>;
+  owner?: string;
+  signDanceVideoToken?: (runId: string, owner: string | undefined, videoSha256: string) => string;
+  registeredRunDigests?: Set<string>;
 }): Sim2RealArtifactCatalogRecord[] {
   const records: Sim2RealArtifactCatalogRecord[] = [];
+  const modelById = new Map(input.models.map((model) => [model.id, model]));
   for (const model of input.models) {
     for (const artifact of model.manifest.artifacts ?? []) {
       records.push({
@@ -141,6 +146,87 @@ export function buildArtifactCatalog(input: {
         taskId: run.taskId,
         uri: run.checkpoint.artifactRef,
         metadata: { iteration: run.checkpoint.iteration, experimentId: run.experimentId },
+      });
+    }
+    if (
+      run.status === 'completed' &&
+      run.artifact &&
+      (run.artifact.sha256 || run.artifact.artifactRef)
+    ) {
+      const digestKey = run.artifact.sha256 ? `${run.id}:${run.artifact.sha256}` : '';
+      if (!digestKey || !input.registeredRunDigests?.has(digestKey)) {
+        const canDirectDownload =
+          run.backend === 'local' &&
+          run.mock !== true &&
+          Boolean(run.externalRunId || run.artifact.sha256);
+        const resolvedContractId =
+          run.contractId ?? modelById.get(run.modelId)?.manifest.contract.id;
+        const isOriginmanRefV2 =
+          run.taskId === 'originman-reference-track' &&
+          resolvedContractId === 'custom-policy-originman-reference-v2' &&
+          run.metrics?.originmanReference?.qualityGatePassed !== false;
+        records.push({
+          id: `run-artifact:${run.id}:${run.artifact.artifactId}`,
+          type: 'artifact',
+          name: run.artifact.artifactId || 'policy.onnx',
+          status: run.status,
+          createdAt: run.finishedAt ?? run.createdAt,
+          modelId: run.modelId,
+          runId: run.id,
+          projectId: run.projectId,
+          taskId: run.taskId,
+          format: run.artifact.format,
+          uri: canDirectDownload
+            ? `./api/sim2real/runs/${encodeURIComponent(run.id)}/artifact`
+            : run.artifact.artifactRef,
+          sizeBytes: run.artifact.sizeBytes,
+          metadata: {
+            source: 'run',
+            artifactId: run.artifact.artifactId,
+            artifactRef: run.artifact.artifactRef,
+            kind: run.artifact.kind,
+            runtime: run.artifact.runtime,
+            workload: run.artifact.workload,
+            sha256: run.artifact.sha256,
+            deployable: run.artifact.deployable === true,
+            ...(isOriginmanRefV2
+              ? {
+                  cpuBundleUri: `./api/v1/duck/runs/${encodeURIComponent(run.id)}/originman-cpu-bundle`,
+                }
+              : {}),
+          },
+        });
+      }
+    }
+    const simVideo =
+      run.taskId === 'originman-reference-track'
+        ? run.metrics?.originmanReference?.video
+        : run.metrics?.originmanDance?.video;
+    if (run.status === 'completed' && simVideo?.sha256 && simVideo.file === 'dance-replay.mp4') {
+      const signedUri = input.signDanceVideoToken
+        ? `./api/v1/duck/runs/${encodeURIComponent(run.id)}/dance-video?token=${encodeURIComponent(input.signDanceVideoToken(run.id, input.owner, simVideo.sha256))}`
+        : undefined;
+      records.push({
+        id: `dance-video:${run.id}`,
+        type: 'recording',
+        name: `${run.label || `仿真回放 ${run.id.slice(0, 8)}`} · 回放视频`,
+        status: run.status,
+        createdAt: run.finishedAt ?? run.createdAt,
+        modelId: run.modelId,
+        runId: run.id,
+        projectId: run.projectId,
+        taskId: run.taskId,
+        format: 'mp4',
+        uri: `./api/v1/duck/runs/${encodeURIComponent(run.id)}/dance-video`,
+        sizeBytes: simVideo.sizeBytes,
+        metadata: {
+          source: 'simulation-video',
+          sha256: simVideo.sha256,
+          fps: simVideo.fps,
+          durationSeconds: simVideo.durationSeconds,
+          policySha256: simVideo.policySha256,
+          ...(signedUri ? { signedUri } : {}),
+        },
       });
     }
     const replay = run.evaluation?.replay;
@@ -788,9 +874,54 @@ export function registerSim2RealWorkspaceRoutes(
       const limit = Number.isFinite(rawLimit)
         ? Math.max(1, Math.min(500, Math.trunc(rawLimit)))
         : 200;
+      const runById = new Map(runs.map((run) => [run.id, run]));
+      const modelById = new Map(models.map((model) => [model.id, model]));
+      const registeredRunDigests = new Set(
+        registryArtifacts
+          .filter((item) => item.runId && item.sha256)
+          .map((item) => `${item.runId}:${item.sha256}`),
+      );
+      const enrichedRegistry = registryArtifacts.map((item) => {
+        const base = registryArtifactCatalogRecord(item);
+        const parentRun = item.runId ? runById.get(item.runId) : undefined;
+        if (!parentRun || parentRun.status !== 'completed' || parentRun.mock === true) return base;
+        const canDirectDownload =
+          parentRun.backend === 'local' && Boolean(parentRun.externalRunId || item.sha256);
+        const resolvedContractId =
+          parentRun.contractId ?? modelById.get(parentRun.modelId)?.manifest.contract.id;
+        const isOriginmanRefV2 =
+          parentRun.taskId === 'originman-reference-track' &&
+          resolvedContractId === 'custom-policy-originman-reference-v2' &&
+          parentRun.metrics?.originmanReference?.qualityGatePassed !== false;
+        return {
+          ...base,
+          ...(parentRun.projectId ? { projectId: parentRun.projectId } : {}),
+          ...(parentRun.taskId ? { taskId: parentRun.taskId } : {}),
+          ...(canDirectDownload
+            ? { uri: `./api/sim2real/runs/${encodeURIComponent(parentRun.id)}/artifact` }
+            : {}),
+          metadata: {
+            ...base.metadata,
+            ...(canDirectDownload ? { artifactRef: item.ref } : {}),
+            ...(isOriginmanRefV2
+              ? {
+                  cpuBundleUri: `./api/v1/duck/runs/${encodeURIComponent(parentRun.id)}/originman-cpu-bundle`,
+                }
+              : {}),
+          },
+        };
+      });
       const all = [
-        ...buildArtifactCatalog({ models, runs, datasets, deployments }),
-        ...registryArtifacts.map(registryArtifactCatalogRecord),
+        ...buildArtifactCatalog({
+          models,
+          runs,
+          datasets,
+          deployments,
+          owner,
+          signDanceVideoToken: deps.signDanceVideoToken,
+          registeredRunDigests,
+        }),
+        ...enrichedRegistry,
       ].sort(
         (a, b) => Date.parse(b.updatedAt ?? b.createdAt) - Date.parse(a.updatedAt ?? a.createdAt),
       );

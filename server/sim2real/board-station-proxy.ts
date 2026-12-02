@@ -421,7 +421,7 @@ function studioBridgePythonCommand(
     snapshot,
     maxBytes: snapshot ? MAX_STATION_SNAPSHOT_BYTES : MAX_STATION_JSON_BYTES,
   });
-  return `python3 -c ${shellQuote(STUDIO_BRIDGE_PYTHON_REQUEST)} ${shellQuote(config)}`;
+  return `PYTHONIOENCODING=utf-8 PYTHONUTF8=1 python3 -c ${shellQuote(STUDIO_BRIDGE_PYTHON_REQUEST)} ${shellQuote(config)}`;
 }
 
 function studioBridgeCommand(

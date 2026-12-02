@@ -370,7 +370,14 @@ function compactFailureDetailRecord(detail) {
   return out;
 }
 
-function compactStatusRun(run) {
+function normalizeProgressLimit(value, fallback = 3) {
+  if (value === undefined || value === null) return fallback;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 50) return fallback;
+  return parsed;
+}
+
+function compactStatusRun(run, { progressLimit } = {}) {
   if (!run || typeof run !== 'object' || Array.isArray(run)) return run;
   let changed = false;
   const out = { ...run };
@@ -381,9 +388,14 @@ function compactStatusRun(run) {
       changed = true;
     }
   }
-  if (Array.isArray(run.progress) && run.progress.length > 3) {
-    out.progress = run.progress.slice(-3);
+  const limit = normalizeProgressLimit(progressLimit, 3);
+  if (Array.isArray(run.progress) && run.progress.length > limit) {
+    out.progress =
+      limit === 1
+        ? [run.progress[run.progress.length - 1]]
+        : [run.progress[0], ...run.progress.slice(-(limit - 1))];
     out.progressTotal = run.progress.length;
+    out.progressTruncated = true;
     changed = true;
   }
   if (Array.isArray(run.logs) && run.logs.length > 5) {
@@ -991,6 +1003,51 @@ const ORIGINMAN_CPU_BUNDLE_EXPORT_TOOL = {
   annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
 };
 
+const DEPLOYMENT_RECORD_BOARD_RUN_TOOL = {
+  name: 'rdk_deployment_record_board_run',
+  title: '登记真机板端执行结果到部署台账',
+  description:
+    '将离线 CPU 包或真机板端实际执行结果（含 ACT_STOP / <csv>.summary.json 的 policySha256、stopReason、frames、seconds、tiltPeakDeg、alpha、speed、writeHz、writesSent）登记到平台部署台账（mode=board-run，attested=false）。服务端会强制核验 policySha256 与指定训练 Run 的 ONNX 摘要一致；此工具不触发板端动作。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      runId: { type: 'string', minLength: 1, maxLength: 120 },
+      deviceId: { type: 'string', minLength: 1, maxLength: 120 },
+      policySha256: { type: 'string', pattern: '^[a-fA-F0-9]{64}$' },
+      status: { type: 'string', enum: ['completed', 'failed'] },
+      stopReason: { type: 'string', minLength: 1, maxLength: 120 },
+      targetPlatform: { type: 'string', maxLength: 64 },
+      source: {
+        type: 'string',
+        enum: ['cpu-bundle-cli', 'studio-ssh', 'board-agent-cli', 'manual-import'],
+      },
+      bundleSha256: { type: 'string', pattern: '^[a-fA-F0-9]{64}$' },
+      artifactId: { type: 'string', maxLength: 120 },
+      executedAt: { type: 'string', maxLength: 64 },
+      idempotencyKey: { type: 'string', maxLength: 128 },
+      deviceLabel: { type: 'string', maxLength: 120 },
+      runner: { type: 'string', maxLength: 120 },
+      csvPath: { type: 'string', maxLength: 240 },
+      notes: { type: 'string', maxLength: 500 },
+      frames: { type: 'number', minimum: 0 },
+      seconds: { type: 'number', minimum: 0 },
+      hz: { type: 'number', minimum: 0 },
+      tiltPeakDeg: { type: 'number' },
+      tiltLpDeg: { type: 'number' },
+      alpha: { type: 'number', minimum: 0, maximum: 2 },
+      speed: { type: 'number', minimum: 0, maximum: 4 },
+      writeHz: { type: 'number', minimum: 0 },
+      writesSent: { type: 'number', minimum: 0 },
+      readPeriodSec: { type: 'number', minimum: 0 },
+      obsAgeStopMs: { type: 'number', minimum: 0 },
+      batteryMv: { type: 'number', minimum: 0 },
+    },
+    required: ['runId', 'deviceId', 'policySha256', 'status', 'stopReason'],
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+};
+
 const ORIGINMAN_REFERENCE_TOOL = {
   name: 'rdk_originman_reference_track',
   title: 'OriginMan · 参考轨迹跟跳',
@@ -1035,6 +1092,7 @@ export const EXPERIENCE_TOOLS = [
   DANCE_ACCEPTANCE_TOOL,
   DANCE_CPU_REHEARSAL_TOOL,
   ORIGINMAN_CPU_BUNDLE_EXPORT_TOOL,
+  DEPLOYMENT_RECORD_BOARD_RUN_TOOL,
   DANCE_REPLAY_READ_TOOL,
   ...WORKSHOP_TOOLS,
   DEVELOPMENT_TARGET_TOOL,
@@ -1054,6 +1112,12 @@ export const EXPERIENCE_TOOLS = [
           type: 'string',
           pattern: '^[a-f0-9-]{36}$',
           description: '只传上一条等待回执的nextPollArguments中的游标，接续同一Run。',
+        },
+        progressLimit: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 50,
+          description: '可选：最多返回多少条训练轮次进度（保留首轮 + 最近 N-1 轮，默认 3）。',
         },
       },
       required: ['runId'],
@@ -1162,6 +1226,18 @@ const TOOL_TO_TOOLSET = new Map(
     names.map((toolName) => [toolName, setName]),
   ),
 );
+
+function hiddenToolsetsDirectory(enabledToolsets) {
+  const hidden = {};
+  for (const bucket of ['arm', 'board-extra', 'advanced', 'legacy']) {
+    if (enabledToolsets.has(bucket)) continue;
+    hidden[bucket] = {
+      enableWith: `RDK_MCP_TOOLSETS=${bucket}`,
+      tools: [...MCP_TOOLSETS[bucket]],
+    };
+  }
+  return hidden;
+}
 
 const TOOLSET_ALIASES = Object.freeze({
   hardware: ['arm', 'board-extra'],
@@ -1367,12 +1443,12 @@ export function experienceProxy(
     });
     return verified === candidate ? expected : value;
   };
-  const runResults = async (payload, runId, signal) => {
-    if ((payload.run?.status ?? payload.status) !== 'completed')
-      return verifiedPreview(payload, runId, signal);
-    const detail = runVisualizationLink(baseUrl, runId);
-    if (!detail || (payload.run?.id ?? payload.run?.runId ?? payload.runId) !== runId)
-      return payload;
+  const runResults = async (payload, runId, signal, { progressLimit } = {}) => {
+    const finalizeRunPayload = (result) => {
+      if (!result?.run || typeof result.run !== 'object') return result;
+      const compacted = compactStatusRun(result.run, { progressLimit });
+      return compacted === result.run ? result : { ...result, run: compacted };
+    };
     const optional = async (read) => {
       try {
         return await read();
@@ -1381,6 +1457,28 @@ export function experienceProxy(
         return null;
       }
     };
+    const currentStatus = payload.run?.status ?? payload.status;
+    if (currentStatus !== 'completed') {
+      const needsHydrate =
+        upstream.readTrainingRun &&
+        (payload.run?.id ?? payload.run?.runId ?? payload.runId) === runId &&
+        (!(payload.run?.createdAt ?? payload.createdAt) ||
+          !(payload.run?.requestedVia ?? payload.requestedVia) ||
+          (currentStatus === 'failed' && !(payload.run?.failureDetail ?? payload.failureDetail)));
+      if (needsHydrate) {
+        const exact = await optional(() =>
+          upstream.readTrainingRun(runId, {
+            signal,
+            progressLimit: normalizeProgressLimit(progressLimit, 3),
+          }),
+        );
+        if (exact?.id === runId) payload = { ...payload, run: exact };
+      }
+      return finalizeRunPayload(await verifiedPreview(payload, runId, signal));
+    }
+    const detail = runVisualizationLink(baseUrl, runId);
+    if (!detail || (payload.run?.id ?? payload.run?.runId ?? payload.runId) !== runId)
+      return finalizeRunPayload(payload);
     if (
       upstream.readTrainingRun &&
       (!payload.run?.artifact?.sha256 ||
@@ -1390,7 +1488,12 @@ export function experienceProxy(
         ((payload.run?.taskId ?? payload.taskId) === REFERENCE_TRACKING_TASK &&
           !payload.run?.metrics?.originmanReference))
     ) {
-      const exact = await optional(() => upstream.readTrainingRun(runId, { signal }));
+      const exact = await optional(() =>
+        upstream.readTrainingRun(runId, {
+          signal,
+          progressLimit: normalizeProgressLimit(progressLimit, 3),
+        }),
+      );
       if (exact?.id === runId && exact.status === 'completed') payload = { ...payload, run: exact };
     }
     const run = payload.run ?? payload;
@@ -1433,7 +1536,7 @@ export function experienceProxy(
       }
     }
     if (policyVerified === true) links.policyDownload = policyUrl;
-    return {
+    return finalizeRunPayload({
       ...value,
       links,
       runDelivery: {
@@ -1450,7 +1553,7 @@ export function experienceProxy(
         replay,
         policy: policyVerified === true ? 'available' : 'unavailable',
       },
-    };
+    });
   };
   const readRun = async (runId, signal) => {
     const value = readToolResult(
@@ -1584,8 +1687,12 @@ export function experienceProxy(
     if (
       typeof args.runId !== 'string' ||
       !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(args.runId) ||
-      Object.keys(args).some((key) => !['runId', 'pollCursor'].includes(key)) ||
-      (args.pollCursor !== undefined && !/^[a-f0-9-]{36}$/.test(args.pollCursor))
+      Object.keys(args).some((key) => !['runId', 'pollCursor', 'progressLimit'].includes(key)) ||
+      (args.pollCursor !== undefined && !/^[a-f0-9-]{36}$/.test(args.pollCursor)) ||
+      (args.progressLimit !== undefined &&
+        (!Number.isInteger(args.progressLimit) ||
+          args.progressLimit < 1 ||
+          args.progressLimit > 50))
     )
       throw Error('请使用原 Run 及上一条回执提供的续查参数。');
     const key = tool + ':' + args.runId;
@@ -1746,6 +1853,10 @@ export function experienceProxy(
     return value;
   };
   const reservedNames = new Set(EXPERIENCE_TOOLS.map((tool) => tool.name));
+  const overridableUpstreamNames = new Set([
+    LEARNING_GUIDE_TOOL.name,
+    DEPLOYMENT_RECORD_BOARD_RUN_TOOL.name,
+  ]);
   const validateCatalogPage = (page) => {
     if (
       !Array.isArray(page?.tools) ||
@@ -1757,13 +1868,13 @@ export function experienceProxy(
     const names = page.tools.map((tool) => tool.name);
     if (new Set(names).size !== names.length)
       throw new Error('Duplicate names in upstream tool catalog.');
-    if (names.some((name) => reservedNames.has(name) && name !== LEARNING_GUIDE_TOOL.name))
+    if (names.some((name) => reservedNames.has(name) && !overridableUpstreamNames.has(name)))
       throw new Error('Upstream tool name collides with a reserved experience extension tool.');
-    // The bundled core also has a guide. The host always receives the richer
-    // wrapper contract, matching the handler that dispatches this tool.
+    // The bundled core / source server may already declare guide or board-run
+    // ledger tools; the host always receives the wrapper's validated descriptor.
     return {
       ...page,
-      tools: page.tools.filter((tool) => tool.name !== LEARNING_GUIDE_TOOL.name),
+      tools: page.tools.filter((tool) => !overridableUpstreamNames.has(tool.name)),
     };
   };
   const readCatalog = async (signal) => {
@@ -1968,7 +2079,7 @@ export function experienceProxy(
           '\n' +
           STUDIO_WORKSHOP_NAVIGATION +
           ' 认证：需登录时提示「连接学习平台」，确认后调 rdk_auth_login（Studio 优先 openBrowser:false + studio_open_url），一次授权 14 天免登，不索取密码/Cookie。' +
-          '\n回复铁律：简短自然中文，按“当前进度→本次结果→下一步”回答；训练/评测首句给明确判定不隐瞒未达标，再给 2–3 条编号下一步；只读查询或打开页面末尾带一句真实边界（如“本轮为只读查询，尚未执行训练/页面渲染未验证，等待你确认后再开始”）；严禁把底层 JSON 字段名、长 SHA-256 或内部工具名堆给普通用户；收到 studioNavigation 立即调 studio_open_url，优先用 studentReply；失败或 stopWorkflow=true 停止自动提交，仍可只读查询原Run（SUBMISSION_REFERENCE_SAVE_FAILED 表示已提交）。默认核心工具集，可选 RDK_MCP_TOOLSETS=arm,board-extra,advanced,legacy,docs（或 all）。原生计算配置：' +
+          '\n回复铁律：简短自然中文，按“当前进度→本次结果→下一步”回答；训练/评测首句给明确判定不隐瞒未达标，再给 2–3 条编号下一步；只读查询或打开页面末尾带一句真实边界（如“本轮为只读查询，尚未执行训练/页面渲染未验证，等待你确认后再开始”）；严禁把底层 JSON 字段名、长 SHA-256 或内部工具名堆给普通用户；收到 studioNavigation 立即调 studio_open_url，优先用 studentReply；失败或 stopWorkflow=true 停止自动提交，仍可只读查询原Run（SUBMISSION_REFERENCE_SAVE_FAILED 表示已提交）。默认核心工具集，可选分组（arm 机械臂 / board-extra 板端运维与回放 / advanced 算力更新与遥测回放明细 / legacy 历史课程与跨会话恢复）默认隐藏，可通过 RDK_MCP_TOOLSETS=arm,board-extra,advanced,legacy,docs（或 all）按需启用，完整隐藏工具清单查 rdk_plugin_status。原生计算配置：' +
           clientContext().nativeCompute.configuration +
           '。' +
           (enabledToolsets.has('legacy')
@@ -2010,11 +2121,22 @@ export function experienceProxy(
     if (method === 'tools/list') {
       const result = validateCatalogPage(await upstream.request(method, params, { signal }));
       const forUi = (tool) => {
-        if (tool.name === 'rdk_training_status')
+        if (tool.name === 'rdk_training_status') {
+          const inputSchema = tool.inputSchema ? structuredClone(tool.inputSchema) : undefined;
+          if (inputSchema?.properties && !inputSchema.properties.progressLimit) {
+            inputSchema.properties.progressLimit = {
+              type: 'integer',
+              minimum: 1,
+              maximum: 50,
+              description: '可选：最多返回多少条训练轮次进度（保留首轮 + 最近 N-1 轮，默认 3）。',
+            };
+          }
           tool = {
             ...tool,
+            ...(inputSchema ? { inputSchema } : {}),
             description: RUN_LOOKUP_INSTRUCTIONS + '\n' + (tool.description ?? ''),
           };
+        }
         if (tool.name === 'rdk_runs_list')
           tool = {
             ...tool,
@@ -2054,7 +2176,7 @@ export function experienceProxy(
             ? {
                 ...t,
                 description:
-                  '仅用于真机遥测视频渲染；OriginMan短训评测的视频已随评测Run生成，不能用本工具。请rdk_experiment_resume优先获取links.experiment；旧平台使用links.workbench并在页面内选择本次Run、打开播放器。\n' +
+                  `仅用于真机遥测视频渲染；OriginMan短训评测的视频已随评测Run生成，不能用本工具。请${enabledToolsets.has('legacy') ? '使用 rdk_experiment_resume 优先获取 links.experiment' : '使用 rdk_training_status 或 rdk_originman_dance_replay_read 获取已核验回放链接'}；旧平台使用links.workbench并在页面内选择本次Run、打开播放器。\n` +
                   t.description,
               }
             : t.name === 'rdk_workshop_catalog'
@@ -2163,8 +2285,9 @@ export function experienceProxy(
         error: {
           platformCode: 'ORIGINMAN_REPLAY_ROUTE',
           message: 'OriginMan评测视频不使用真机遥测渲染工具。',
-          nextAction:
-            '调用rdk_experiment_resume，优先打开links.experiment；旧平台打开links.workbench并按selection选择本次Run、打开播放器。不要新建评测或渲染任务。',
+          nextAction: enabledToolsets.has('legacy')
+            ? '调用rdk_experiment_resume，优先打开links.experiment；旧平台打开links.workbench并按selection选择本次Run、打开播放器。不要新建评测或渲染任务。'
+            : '调用 rdk_training_status 或 rdk_originman_dance_replay_read 获取本轮已核验的仿真回放链接与页面入口。不要新建评测或渲染任务。',
         },
       };
       return {
@@ -2365,10 +2488,19 @@ export function experienceProxy(
             }),
           };
         } else if (params.name === 'rdk_originman_motion_preview') {
-          const prepared = await prepareReferenceDance(input, operationId, upstream, signal);
+          const [prepared, onlineComputeSummary] = await Promise.all([
+            prepareReferenceDance(input, operationId, upstream, signal),
+            input.computeResourceId === undefined &&
+            typeof upstream.readOnlineComputeSummary === 'function'
+              ? upstream.readOnlineComputeSummary({ signal }).catch(() => null)
+              : null,
+          ]);
           referenceDancePlans.set(operationId, prepared.plan);
           if (referenceDancePlans.size > 32)
             referenceDancePlans.delete(referenceDancePlans.keys().next().value);
+          const responseWithCompute = onlineComputeSummary
+            ? { ...prepared.response, onlineComputeSummary }
+            : prepared.response;
           const dance = prepared.plan.arguments.dance;
           const exactPreview = dance.presetId
             ? {
@@ -2386,7 +2518,7 @@ export function experienceProxy(
               link.searchParams.set(key, value);
             const url = link.href;
             payload = {
-              ...prepared.response,
+              ...responseWithCompute,
               links: { simulationPreview: url },
               studioNavigation: { tool: 'studio_open_url', arguments: { url } },
               qoderNavigation: qoderOpenSteps(url),
@@ -2394,7 +2526,7 @@ export function experienceProxy(
                 '立即按 studioNavigation（studio_open_url）在 Studio 右侧打开参考轨迹 3D 预览页。' +
                 prepared.response.delivery,
             };
-          } else payload = prepared.response;
+          } else payload = responseWithCompute;
         } else if (params.name === DANCE_ACCEPTANCE_TOOL.name) {
           payload = await completeDanceAcceptance(params.arguments ?? {}, signal);
         } else if (params.name === DANCE_CPU_REHEARSAL_TOOL.name) {
@@ -2459,7 +2591,15 @@ export function experienceProxy(
                     : null,
                   item.referenceSource ? `来源 ${item.referenceSource}` : null,
                   item.trainingSteps ? `${item.trainingSteps} 步` : null,
+                  item.improvementPct != null ? `提升 ${item.improvementPct}%` : null,
                   item.policySha256 ? `ONNX ${String(item.policySha256).slice(0, 12)}` : null,
+                  item.baselineFallback
+                    ? '⚠ 零残差保底·不推荐上机'
+                    : item.silentFailure
+                      ? '⚠ 静默退化（无有效增益）·不推荐上机'
+                      : item.quickCheck
+                        ? '⚠ 快检·仅验链路'
+                        : null,
                 ].filter(Boolean);
                 return `${index + 1}. ${item.label}（Run \`${item.id}\`${details.length ? `，${details.join('，')}` : ''}）`;
               })
@@ -2502,11 +2642,41 @@ export function experienceProxy(
                 `【步骤 1】单文件上传 zipPath（${payload.zipPath ?? payload.bundleDir}）到板端 ${payload.remoteZipPath ?? payload.targetBoardDir}；` +
                 `【步骤 2】在板端执行 1 条聚合命令 boardWorkflow.oneShotPreflightCommand（自动解压并完成 SHA256SUMS.txt + --dry-synthetic 50 Hz 推理核验 + 只读 --selftest 串口占用/电池 ≥12.75V/IMU 直立角/18 路舵机检测，不动电机无需 --confirm YES${payload.supportsPreflight === false ? '；当前服务端为兼容模式，已自动串联 sha256sum && --dry-synthetic && --selftest' : '，单进程 --preflight 模式'}）。` +
                 `异常处理：① 若回报 onnxruntime_missing，板端联网时先执行 python3 -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple "onnxruntime<1.22"；仅插 Type-C 离线时按 boardWorkflow.step2bOfflineOnnxruntimeFallback 离线安装后重跑原自检命令；② 若回报 originman_service_active，先执行 sudo systemctl stop originman.service 再复跑自检。` +
-                `完成自检后必须立即停下，向用户报告电池电压、IMU 倾角、舵机读取结果、50 Hz CPU 推理耗时和推荐全舞运行时长，并提醒讲师扶稳机器人、确认周围无遮挡；未收到用户下一轮明确回复确认前，严禁执行带 --confirm YES 的上电运动命令（收到确认后执行 --speed 0.5 --alpha 0.25 --confirm YES，默认按总帧数自动跑满整支舞，无需额外传 --seconds）。若当前宿主未连接开发板 SSH，请告知本地 zipPath / bundleDir 路径及上述步骤。` +
+                `完成自检后必须立即停下，向用户报告电池电压、IMU 倾角、舵机读取结果、50 Hz CPU 推理耗时和推荐全舞运行时长，并提醒讲师扶稳机器人、确认周围无遮挡；未收到用户下一轮明确回复确认前，严禁执行带 --confirm YES 的上电运动命令（收到确认后先执行 --safe --confirm YES 首跑减权保护［alpha=0.25、speed=0.5，默认写总线 25 Hz / 读 0.06s］，默认按总帧数自动跑满整支舞无需 --seconds；首跑稳定后可阶梯放权到 --alpha 0.6 --speed 1.0 --confirm YES，最后全权限 --alpha 1.0 --speed 1.0 --confirm YES）。实机跑测结束后，请调用 rdk_deployment_record_board_run 将板端 ACT_STOP / <csv>.summary.json 证据回写到平台部署台账。若当前宿主未连接开发板 SSH，请告知本地 zipPath / bundleDir 路径及上述步骤。` +
                 (nav.studioNavigation
                   ? '（Studio 可按 studioNavigation 在右侧打开该 Run 详情页供用户核对回放与摘要。）'
                   : ''),
             };
+          }
+        } else if (params.name === DEPLOYMENT_RECORD_BOARD_RUN_TOOL.name) {
+          const input = params.arguments ?? {};
+          if (upstream.recordBoardDeploymentRun) {
+            const recorded = await upstream.recordBoardDeploymentRun(input, { signal });
+            const deployment = recorded?.deployment ?? {};
+            const evidence = deployment.boardRunEvidence ?? {};
+            const nav = workbenchViewNavigation(baseUrl, '#deploy', 'deploy');
+            payload = {
+              ok: recorded?.ok !== false,
+              deploymentId: deployment.id ?? null,
+              runId: deployment.runId ?? input.runId,
+              modelId: deployment.modelId ?? null,
+              deviceId: deployment.deviceId ?? input.deviceId,
+              mode: deployment.mode ?? 'board-run',
+              status: deployment.status ?? input.status,
+              duplicate: recorded?.duplicate === true,
+              telemetryRecorded:
+                typeof recorded?.telemetryRecorded === 'number' ? recorded.telemetryRecorded : 0,
+              boardRunEvidence: evidence,
+              attested: false,
+              motionAuthorized: false,
+              ...nav,
+              ...(nav.links ? { links: { ...nav.links } } : {}),
+              studentReply:
+                `已将板端真机执行结果登记到平台部署台账（部署 ID \`${deployment.id ?? '—'}\`，Run \`${deployment.runId ?? input.runId}\`，设备 \`${deployment.deviceId ?? input.deviceId}\`，状态 ${deployment.status ?? input.status}，停止原因 \`${evidence.stopReason ?? input.stopReason}\`，attested=false；仅记录实测证据，未下发任何新动作）。` +
+                (nav.links?.deploy ? `\n[在工作台查看部署台账](${nav.links.deploy})` : ''),
+            };
+          } else {
+            return upstream.request('tools/call', params, { signal });
           }
         } else if (params.name === DANCE_REPLAY_READ_TOOL.name) {
           payload = await readDanceReplay(params.arguments ?? {}, signal);
@@ -2652,6 +2822,7 @@ export function experienceProxy(
                 active: [...enabledToolsets],
                 availableOptional: ['arm', 'board-extra', 'advanced', 'legacy'],
                 configureEnv: 'RDK_MCP_TOOLSETS',
+                hiddenToolsets: hiddenToolsetsDirectory(enabledToolsets),
               },
               layers: {
                 mcp: 'responding',
@@ -2914,19 +3085,70 @@ export function experienceProxy(
         else if (DANCE_TRAINING_TOOLS.some((tool) => tool.name === params.name)) {
           if (isReferenceDance(input.dance)) {
             const plan = referenceDancePlans.get(input.contextId);
+            const normalizedInputWorker =
+              typeof input.computeResourceId === 'string' ? input.computeResourceId.trim() : '';
+            const explicitWorkerKey = Object.hasOwn(input, 'computeResourceId');
+            let submitInput = input;
             if (plan) {
-              const expected = {
-                ...plan.arguments,
-                computeResourceId: plan.arguments.computeResourceId ?? input.computeResourceId,
+              const planWorker =
+                typeof plan.arguments.computeResourceId === 'string'
+                  ? plan.arguments.computeResourceId.trim()
+                  : '';
+              const resolvedResourceId = explicitWorkerKey
+                ? normalizedInputWorker
+                : normalizedInputWorker || planWorker;
+              if (!resolvedResourceId) {
+                throw new PluginRequestError(
+                  'ORIGINMAN_WORKER_REQUIRED',
+                  '缺少训练算力 computeResourceId。请先查可用算力（rdk_compute_resources_list 或 rdk_development_targets），将选中的 computeResourceId 补进预览返回的 nextArguments 后再提交。',
+                  { httpStatus: 400 },
+                );
+              }
+              const { computeResourceId: _planWorker, ...expectedRecipe } = plan.arguments;
+              const { computeResourceId: _inputWorker, ...rawInputRecipe } = input;
+              const normalizedInputRecipe = {
+                ...rawInputRecipe,
+                ...(rawInputRecipe.numEnvs === undefined && expectedRecipe.numEnvs !== undefined
+                  ? { numEnvs: expectedRecipe.numEnvs }
+                  : {}),
+                ...(rawInputRecipe.referenceTrainingSteps === undefined &&
+                expectedRecipe.referenceTrainingSteps !== undefined
+                  ? { referenceTrainingSteps: expectedRecipe.referenceTrainingSteps }
+                  : {}),
               };
-              if (!isDeepStrictEqual(input, expected))
-                throw Error('参考配方或训练配置已变更，请重新预览和确认。');
+              if (!isDeepStrictEqual(normalizedInputRecipe, expectedRecipe)) {
+                const budgetChanged =
+                  normalizedInputRecipe.referenceTrainingSteps !==
+                    expectedRecipe.referenceTrainingSteps ||
+                  normalizedInputRecipe.numEnvs !== expectedRecipe.numEnvs;
+                throw new PluginRequestError(
+                  'ORIGINMAN_PLAN_MISMATCH',
+                  budgetChanged
+                    ? '参考配方或训练配置已变更（训练步数或并行环境数与预览不一致）。请在 rdk_originman_motion_preview 中直接传入目标 referenceTrainingSteps / numEnvs 重新预览，再提交 nextArguments。'
+                    : '参考配方或训练配置已变更，请重新预览和确认。',
+                  { httpStatus: 400 },
+                );
+              }
+              submitInput = {
+                ...normalizedInputRecipe,
+                computeResourceId: resolvedResourceId,
+              };
+            } else if (!normalizedInputWorker) {
+              throw new PluginRequestError(
+                'ORIGINMAN_WORKER_REQUIRED',
+                '缺少训练算力 computeResourceId。请先查可用算力（rdk_compute_resources_list 或 rdk_development_targets），再补齐 computeResourceId 提交。',
+                { httpStatus: 400 },
+              );
             }
-            payload = await trainReferenceDance(input, upstream, signal, plan);
+            payload = await trainReferenceDance(submitInput, upstream, signal, plan);
           } else {
             const plan = confirmedDancePlans.get(input.contextId);
             if (plan && !isDeepStrictEqual(input, plan))
-              throw Error('配方已变更，请重新预览并确认本轮参数。');
+              throw new PluginRequestError(
+                'DANCE_PLAN_MISMATCH',
+                '配方已变更，请重新预览并确认本轮参数。',
+                { httpStatus: 400 },
+              );
             payload = await submitDance(input, signal);
           }
         } else if (params.name === 'rdk_classroom_guide')
@@ -3221,7 +3443,9 @@ export function experienceProxy(
         }
         if (params.name === 'rdk_training_wait') payload = observe(payload, params.arguments.runId);
         if (params.name === 'rdk_training_wait')
-          payload = await runResults(payload, params.arguments.runId, signal);
+          payload = await runResults(payload, params.arguments.runId, signal, {
+            progressLimit: params.arguments?.progressLimit,
+          });
         if (params.name === 'rdk_training_wait')
           payload = attachRunVisualization(
             payload,
@@ -3462,6 +3686,15 @@ export function experienceProxy(
       const { query: _q, section: _s, limit: _l, ...upstreamDocsArgs } = effectiveParams.arguments;
       effectiveParams = { ...effectiveParams, arguments: upstreamDocsArgs };
     }
+    if (
+      method === 'tools/call' &&
+      params.name === 'rdk_training_status' &&
+      effectiveParams.arguments &&
+      Object.hasOwn(effectiveParams.arguments, 'progressLimit')
+    ) {
+      const { progressLimit: _pl, ...upstreamStatusArgs } = effectiveParams.arguments;
+      effectiveParams = { ...effectiveParams, arguments: upstreamStatusArgs };
+    }
     let response;
     if (
       method === 'tools/call' &&
@@ -3496,7 +3729,41 @@ export function experienceProxy(
         );
       }
     } else {
-      response = await upstream.request(method, effectiveParams, { signal });
+      try {
+        response = await upstream.request(method, effectiveParams, { signal });
+      } catch (error) {
+        signal?.throwIfAborted();
+        const gatedBucket = method === 'tools/call' ? TOOL_TO_TOOLSET.get(params.name) : undefined;
+        if (gatedBucket && /未知工具|unknown tool/i.test(String(error?.message ?? ''))) {
+          const isUnavailable = gatedBucket === 'unavailable';
+          const payload = {
+            ok: false,
+            error: {
+              platformCode: isUnavailable ? 'TOOL_UNAVAILABLE' : 'TOOLSET_DISABLED',
+              httpStatus: isUnavailable ? 501 : 400,
+              tool: params.name,
+              toolset: gatedBucket,
+              configureEnv: 'RDK_MCP_TOOLSETS',
+              ...(isUnavailable ? {} : { recommendedEnv: `RDK_MCP_TOOLSETS=${gatedBucket}` }),
+              message: isUnavailable
+                ? `工具 ${params.name} 属于已停用/平台未实现的工具集（unavailable）。`
+                : `工具 ${params.name} 属于可选工具集「${gatedBucket}」，默认未暴露在工具列表中。`,
+              nextAction: isUnavailable
+                ? '请改用默认核心工具（如 rdk_training_status / rdk_originman_dance_acceptance / rdk_originman_cpu_bundle_export）。'
+                : `如需在 tools/list 中启用该工具，请在 MCP 配置中设置 RDK_MCP_TOOLSETS=${gatedBucket}（或 RDK_MCP_TOOLSETS=all），详情可调用 rdk_plugin_status 查看 hiddenToolsets。`,
+            },
+          };
+          return enrichToolError(
+            {
+              isError: true,
+              structuredContent: payload,
+              content: [{ type: 'text', text: JSON.stringify(payload) }],
+            },
+            params.name,
+          );
+        }
+        throw error;
+      }
     }
     if (method === 'tools/call' && params.name === 'rdk_docs_toc' && !response.isError) {
       try {
@@ -4042,7 +4309,9 @@ export function experienceProxy(
         return runLookupFailure(input.runId, 'WORKSPACE_RUN_MISMATCH', 502);
       const resolved =
         runId === input.runId ? original : { ...original, requestedRunId: input.runId };
-      let value = await runResults(observe(resolved, runId), runId, signal);
+      let value = await runResults(observe(resolved, runId), runId, signal, {
+        progressLimit: params.arguments?.progressLimit,
+      });
       value = applyHostSurface(
         attachRunVisualization(
           value,
@@ -4050,7 +4319,9 @@ export function experienceProxy(
           authentication?.audience ?? env.RDK_SIM2REAL_MCP_BASE_URL,
         ),
       );
-      const compactedRun = value.run ? compactStatusRun(value.run) : value.run;
+      const compactedRun = value.run
+        ? compactStatusRun(value.run, { progressLimit: params.arguments?.progressLimit })
+        : value.run;
       const runCompacted = compactedRun !== value.run;
       if (runCompacted) value = { ...value, run: compactedRun };
       const timeZone = displayTimeZone(env);

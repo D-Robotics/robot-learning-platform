@@ -69,6 +69,7 @@
         "contractId": { "type": "string" },
         "sourceRunId": { "type": "string" },
         "sampleCount": { "type": "number" },
+        "sha256": { "type": "string" },
         "sizeBytes": { "type": "number" }
       },
       "required": ["name"],
@@ -351,7 +352,7 @@
     "description": "读取训练任务状态和指标。只读操作。",
     "inputSchema": {
       "type": "object",
-      "properties": { "runId": { "type": "string" } },
+      "properties": { "runId": { "type": "string" }, "progressLimit": { "type": "number" } },
       "additionalProperties": true
     },
     "annotations": { "readOnlyHint": true, "destructiveHint": false }
@@ -520,6 +521,45 @@
     "annotations": { "readOnlyHint": false, "destructiveHint": true }
   },
   {
+    "name": "rdk_deployment_record_board_run",
+    "description": "登记离线或真机板端执行结果到平台部署台账（仅记录核验过的真实跑测证据，不触发板端动作）。需要平台安全门控。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "runId": { "type": "string" },
+        "deviceId": { "type": "string" },
+        "policySha256": { "type": "string" },
+        "status": { "type": "string" },
+        "stopReason": { "type": "string" },
+        "targetPlatform": { "type": "string" },
+        "source": { "type": "string" },
+        "bundleSha256": { "type": "string" },
+        "artifactId": { "type": "string" },
+        "executedAt": { "type": "string" },
+        "idempotencyKey": { "type": "string" },
+        "deviceLabel": { "type": "string" },
+        "runner": { "type": "string" },
+        "csvPath": { "type": "string" },
+        "notes": { "type": "string" },
+        "frames": { "type": "number" },
+        "seconds": { "type": "number" },
+        "hz": { "type": "number" },
+        "tiltPeakDeg": { "type": "number" },
+        "tiltLpDeg": { "type": "number" },
+        "alpha": { "type": "number" },
+        "speed": { "type": "number" },
+        "writeHz": { "type": "number" },
+        "writesSent": { "type": "number" },
+        "readPeriodSec": { "type": "number" },
+        "obsAgeStopMs": { "type": "number" },
+        "batteryMv": { "type": "number" }
+      },
+      "required": ["runId", "deviceId", "policySha256", "status", "stopReason"],
+      "additionalProperties": true
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": false }
+  },
+  {
     "name": "rdk_board_policy_stage",
     "description": "将真实训练制品暂存到板端策略目录。需要平台安全门控。",
     "inputSchema": {
@@ -535,7 +575,11 @@
     "description": "在板端加载已暂存的 ONNX 策略。需要平台安全门控。",
     "inputSchema": {
       "type": "object",
-      "properties": { "path": { "type": "string" }, "rehearsalReceipt": {} },
+      "properties": {
+        "path": { "type": "string" },
+        "artifactSha256": { "type": "string" },
+        "rehearsalReceipt": {}
+      },
       "required": ["path"],
       "additionalProperties": true
     },

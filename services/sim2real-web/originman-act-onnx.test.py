@@ -310,6 +310,75 @@ class OriginmanActOnnxTests(unittest.TestCase):
             self.assertFalse(bad_payload["sha256Check"]["ok"])
             self.assertFalse(bad_payload["motorsTouched"])
 
+    def test_runtime_defaults_safe_preset_bus_timing_lock_and_summary_sidecar(self):
+        import types
+
+        # 1. Default authority/speed is full (1.0/1.0), write_hz=25.0, read_period=0.06
+        full_args = types.SimpleNamespace(
+            safe=False, alpha=None, speed=None, write_hz=25.0, read_period=0.06, read_ch=6, obs_age_stop_ms=300.0
+        )
+        full_cfg = runner.resolve_runtime_params(full_args, n_channels=18)
+        self.assertEqual(full_cfg["alpha"], 1.0)
+        self.assertEqual(full_cfg["speed"], 1.0)
+        self.assertEqual(full_cfg["writeHz"], 25.0)
+        self.assertEqual(full_cfg["readPeriodSec"], 0.06)
+        self.assertFalse(full_cfg["reducedAuthority"])
+        self.assertGreater(full_cfg["obsAgeStopMs"], 360.0)
+
+        # 2. --safe preset sets cautious 0.25 / 0.5 and flags reducedAuthority=True
+        safe_args = types.SimpleNamespace(
+            safe=True, alpha=None, speed=None, write_hz=25.0, read_period=0.06, read_ch=6, obs_age_stop_ms=300.0
+        )
+        safe_cfg = runner.resolve_runtime_params(safe_args, n_channels=18)
+        self.assertEqual(safe_cfg["alpha"], 0.25)
+        self.assertEqual(safe_cfg["speed"], 0.5)
+        self.assertTrue(safe_cfg["safePreset"])
+        self.assertTrue(safe_cfg["reducedAuthority"])
+
+        # 3. Explicit --alpha / --speed overrides --safe
+        override_args = types.SimpleNamespace(
+            safe=True, alpha=0.6, speed=1.0, write_hz=20.0, read_period=0.08, read_ch=6, obs_age_stop_ms=300.0
+        )
+        override_cfg = runner.resolve_runtime_params(override_args, n_channels=18)
+        self.assertEqual(override_cfg["alpha"], 0.6)
+        self.assertEqual(override_cfg["speed"], 1.0)
+        self.assertTrue(override_cfg["reducedAuthority"])
+        # --read-period 0.08 across 18/6=3 cycles must scale obs-age stop ceiling well above 450 ms
+        self.assertGreaterEqual(override_cfg["obsAgeStopMs"], 460.0)
+
+        # 4. write_servos_locked acquires board.servo_read_lock before writing
+        events = []
+
+        class SpyLock:
+            def __enter__(self):
+                events.append("enter")
+                return self
+
+            def __exit__(self, *_exc):
+                events.append("exit")
+
+        class SpyBoard:
+            def __init__(self):
+                self.servo_read_lock = SpyLock()
+
+            def bus_servo_set_position(self, dt_sec, targets):
+                events.append(("write", dt_sec, len(targets)))
+
+        runner.write_servos_locked(SpyBoard(), 0.04, [[1, 500], [2, 510]])
+        self.assertEqual(events, ["enter", ("write", 0.04, 2), "exit"])
+
+        # 5. Summary sidecar persists next to CSV path
+        with tempfile.TemporaryDirectory(prefix="act-onnx-summary-") as tmp:
+            csv_path = str(Path(tmp) / "run.csv")
+            sidecar_path = runner.write_summary_sidecar(
+                csv_path,
+                {"runId": "r1", "reason": "dance_end", "tilt_peak": 7.4, "writes_sent": 842, "hz": 49.8},
+            )
+            self.assertTrue(sidecar_path.endswith("run.csv.summary.json"))
+            loaded = json.loads(Path(sidecar_path).read_text(encoding="utf-8"))
+            self.assertEqual(loaded["tilt_peak"], 7.4)
+            self.assertEqual(loaded["writes_sent"], 842)
+
 
 if __name__ == "__main__":
     unittest.main()

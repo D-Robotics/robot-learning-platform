@@ -106,6 +106,7 @@
             <span id="run-id-label">等待 Run ID</span>
           </div>
           <p id="run-summary" class="empty-state">尚未取得运行记录。</p>
+          <p id="run-artifact-summary" class="run-artifact-summary" hidden></p>
           <p id="run-hardware-readiness" hidden></p>
           <p><a id="run-policy-download" download hidden>下载本次 ONNX 策略</a></p>
           <p><a id="run-cpu-bundle-download" download hidden>下载 X5 CPU 完整部署包（.zip）</a></p>
@@ -128,6 +129,27 @@
             <button type="button" id="run-logs-load">读取日志</button>
             <pre id="run-logs-output" class="empty-state" tabindex="0" aria-label="本轮引擎日志">等待读取。</pre>
           </details>
+        </section>
+
+        <section id="telemetry-curve-section" class="run-section-telemetry" aria-labelledby="telemetry-curve-heading" hidden>
+          <div class="section-heading">
+            <h2 id="telemetry-curve-heading">逐帧跟踪误差与机身倾角曲线</h2>
+            <span id="telemetry-curve-caption">待读取</span>
+          </div>
+          <div class="run-logs-toolbar">
+            <button type="button" id="telemetry-curve-load">加载逐帧遥测曲线</button>
+            <span id="telemetry-curve-status" class="run-logs-status" role="status" aria-live="polite">点击读取本次仿真逐帧跟踪 RMSE 与倾角曲线。</span>
+          </div>
+          <div id="telemetry-charts-grid" class="telemetry-charts-grid" hidden>
+            <figure class="telemetry-chart-card">
+              <figcaption id="telemetry-rmse-caption">逐帧关节跟踪误差 RMSE（rad）</figcaption>
+              <svg id="telemetry-rmse-chart" viewBox="0 0 720 180" role="img" aria-label="逐帧关节跟踪误差 RMSE 曲线"></svg>
+            </figure>
+            <figure class="telemetry-chart-card">
+              <figcaption id="telemetry-tilt-caption">逐帧机身倾角（°，红虚线为 32° 稳定上限）</figcaption>
+              <svg id="telemetry-tilt-chart" viewBox="0 0 720 180" role="img" aria-label="逐帧机身倾角曲线"></svg>
+            </figure>
+          </div>
         </section>
 
         <section aria-labelledby="curve-heading">

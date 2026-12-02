@@ -2386,7 +2386,12 @@ h2 {
 }
 .history-status-failed {
   color: var(--red-text);
-  background: rgba(220, 38, 38, 0.1);
+  background: var(--red-soft);
+}
+.history-status-warning {
+  color: var(--amber-text);
+  background: var(--amber-soft);
+  border: 1px solid var(--amber-border);
 }
 
 .run-progress-card {
@@ -2675,6 +2680,7 @@ h2 {
   background: var(--bg-deep);
 }
 .run-result-pass { color: var(--green-text); }
+.run-result-warn { color: var(--amber-text); }
 .run-result-fail { color: var(--red-text); }
 .run-result-technical > summary {
   cursor: pointer;

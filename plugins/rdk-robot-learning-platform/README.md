@@ -1,10 +1,10 @@
-# RDK Robot Learning 插件（Qoder / Studio） 0.7.32
+# RDK Robot Learning 插件（Qoder / Studio） 0.7.33
 
 **安装先运行对应的 setup。** 根目录的 `.mcp.json` 在安装前是待配置入口，安装后导入该文件。通用 MCP/DSH 宿主可复制它的命令、参数和平台地址。`mcp/source-checkout.example.json` 是平台源码开发者使用的示例。旧版 0.6.33 的传输诊断有限，遇到 `fetch failed` 请升级并调用 `rdk_platform_status` 核对平台地址、健康和登录状态。
 
 自建算力请看 [Worker 接入协议](references/runner-contract.md)，包括 `GET /healthz` 和 `POST /train`。
 
-0.7.32 全面优化插件与平台端到端执行链路延迟、上下文体积与 RDK Studio 1.6.0 协同体验：1）消除重复 `/api/sso/session` 往返（并发飞行去重 + 同次多步会话复用 + 服务端验签业务接口 30 秒免双重前置往返，公共动作库匿名优先），`rdk_originman_motion_library({kind:"presets"})` 并行附带 `onlineComputeSummary`（查预置+空闲卡 1 次调用答全，实测耗时 -80.8%）；2）`rdk_runs_list` 直连快通道并透出真实舞蹈名称/实验标签与精简 `studentReply`，配合平台 `GET /runs?view=summary` 轻量列表投影、`GET /originman-motion/catalog?kind=presets|motions` + `lstat` 缓存、共享 GPU 健康探测 SWR（消除单卡慢速/离线阻塞 5 秒）及 `/deployments`/`/overview` `O(1)` 索引；3）`rdk_originman_cpu_bundle_export` 改为单压缩包上传 + 单条 `oneShotPreflightCommand`（自动兼容新版 `act_onnx.py --preflight` 单进程与旧版服务端 `legacy-chained` 串联自检），同步并行组装部署包与静态 `joint_map.json` 缓存；4）RDK Studio 宿主自动去重 4 个与原生重名的 `rdk_docs_*` 工具（60 → 56），精简 `rdk_learning_guide` / `rdk_originman_dance_iterate` 重复 Schema、系统指令与 5 份核心 Skill（总 Skill 体积 -41.8%），并补齐 5 类高频只读/开页回执的事实边界口径及防重复截图/防 `capability_invoke` 误调约束。
+0.7.33 全面优化插件与平台端到端执行链路延迟、上下文体积与 RDK Studio 1.6.0 协同体验：1）消除重复 `/api/sso/session` 往返（并发飞行去重 + 同次多步会话复用 + 服务端验签业务接口 30 秒免双重前置往返，公共动作库匿名优先），`rdk_originman_motion_library({kind:"presets"})` 并行附带 `onlineComputeSummary`（查预置+空闲卡 1 次调用答全，实测耗时 -80.8%）；2）`rdk_runs_list` 直连快通道并透出真实舞蹈名称/实验标签与精简 `studentReply`，配合平台 `GET /runs?view=summary` 轻量列表投影、`GET /originman-motion/catalog?kind=presets|motions` + `lstat` 缓存、共享 GPU 健康探测 SWR（消除单卡慢速/离线阻塞 5 秒）及 `/deployments`/`/overview` `O(1)` 索引；3）`rdk_originman_cpu_bundle_export` 改为单压缩包上传 + 单条 `oneShotPreflightCommand`（自动兼容新版 `act_onnx.py --preflight` 单进程与旧版服务端 `legacy-chained` 串联自检），同步并行组装部署包与静态 `joint_map.json` 缓存；4）RDK Studio 宿主自动去重 4 个与原生重名的 `rdk_docs_*` 工具（60 → 56），精简 `rdk_learning_guide` / `rdk_originman_dance_iterate` 重复 Schema、系统指令与 5 份核心 Skill（总 Skill 体积 -41.8%），并补齐 5 类高频只读/开页回执的事实边界口径及防重复截图/防 `capability_invoke` 误调约束。
 
 0.7.31 补齐 `rdk_originman_cpu_bundle_export`（候选清单 `#records` 与导出单条 `originman-reference-run.html?runId=...`）的 `studioNavigation` / `qoderNavigation` / WorkBuddy 浏览器链接，并同步修复上游 `cross-spawn` 依赖安全通告（`GHSA-ghv9-86vm-4v8m`）。
 
@@ -85,3 +85,5 @@ Studio 用户：解压到最终目录后，Windows 双击 setup-windows.cmd，ma
 Studio 打开 Workshop 后，在训练配置里选择共享 GPU 和训练预算，再提交。已有实验可凭原 Run 查看曲线、策略和回放。
 
 安装包内的 `provenance.json` 和 `FILES.sha256` 用于核对版本与文件。原始分享包可分发，配置后的本机副本包含本机路径。
+
+终端编码提示（Windows / 非 UTF-8 终端）：如在 Windows 控制台或外部脚本查看中文实验名/标签出现乱码，请先执行 `chcp 65001` 并设置 `PYTHONIOENCODING=utf-8`（Python 3.7+ 亦可加 `PYTHONUTF8=1`）。

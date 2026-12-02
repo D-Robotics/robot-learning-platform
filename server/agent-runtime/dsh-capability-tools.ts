@@ -63,6 +63,11 @@ const names: Array<[string, string, boolean]> = [
   ['rdk_deployment_history', '读取部署计划的历史和验证证据', true],
   ['rdk_deployment_version_switch', '为部署计划创建另一个模型版本的只读预检计划', false],
   ['rdk_deployment_cancel', '取消尚未执行板端动作的部署计划', false],
+  [
+    'rdk_deployment_record_board_run',
+    '登记离线或真机板端执行结果到平台部署台账（仅记录核验过的真实跑测证据，不触发板端动作）',
+    false,
+  ],
   ['rdk_board_policy_stage', '将真实训练制品暂存到板端策略目录', false],
   ['rdk_board_policy_load', '在板端加载已暂存的 ONNX 策略', false],
   ['rdk_board_policy_start', '在三重安全开关通过后启动板端策略', false],

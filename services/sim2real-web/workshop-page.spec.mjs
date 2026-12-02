@@ -1820,3 +1820,81 @@ test('reference choreography forwards compatible projectId with empty datasetIds
   assert.deepEqual(submitted[0].datasetIds, []);
   assert.equal(submitted[0].taskId, 'originman-reference-track');
 });
+
+test('quick-train button on preset dance validates, picks an online GPU worker, and submits in one click', async (t) => {
+  const page = await fs.readFile(new URL('./public/index.html', import.meta.url), 'utf8');
+  const digest = 'b'.repeat(64);
+  const runs = [];
+  const url = new URL('https://platform.test/course/?robot=originman&mode=preset#train/configure');
+  const { get, navigations, mount } = referencePageFixture(t, page, url, async (target, init) => {
+    const route = target.pathname.split('/api/v1/duck/')[1];
+    if (route === 'originman-reference') {
+      return Response.json({
+        ok: true,
+        authenticated: true,
+        calibration: {
+          robot: { jointOrder: ['head_pan', 'r_el'], massKg: 3 },
+          source: {},
+          servoMap: [],
+        },
+      });
+    }
+    if (route === 'compute-resources') {
+      return Response.json({ ok: true, computeResources: [readyReferenceWorker] });
+    }
+    if (route === 'originman-motion/catalog') {
+      return Response.json({
+        ok: true,
+        catalogSource: 'library',
+        presets: [
+          { id: 'moonwalk', displayName: '太空步', seconds: 8.2, referenceMode: 'source-exact' },
+        ],
+        motions: [],
+      });
+    }
+    if (route === 'originman-motion/preview') {
+      return Response.json({
+        ok: true,
+        preview: {
+          frames: 410,
+          seconds: 8.2,
+          beats: 14,
+          referenceMode: 'source-exact',
+          trajectorySha256: digest,
+          stanceProfile: 'source-neutral-v1',
+          joints: [{ name: 'r_el', min: -0.5, max: 0.7, values: [-0.5, 0.7] }],
+        },
+      });
+    }
+    if (route === 'originman-reference/model') {
+      return Response.json({ ok: true, modelId: 'om-ref-model-1' });
+    }
+    if (route === 'runs') {
+      runs.push(JSON.parse(init.body));
+      return Response.json({ ok: true, run: { id: 'run-quick-1' } });
+    }
+    throw new Error('Unexpected route: ' + route);
+  });
+  const controller = mount();
+  await controller.start();
+  await settle();
+
+  assert.equal(get('worker').value, '');
+  assert.equal(get('submit').disabled, true);
+  assert.match(get('submit-hint').textContent, /用这支训练/);
+
+  const trainPreset = get('motion-train-preset');
+  assert.equal(trainPreset.disabled, false);
+  trainPreset.click();
+  await settle();
+
+  assert.equal(get('worker').value, 'classroom');
+  assert.equal(get('envs').value, '64');
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].computeResourceId, 'classroom');
+  assert.equal(runs[0].training.originmanReference.expectedTrajectorySha256, digest);
+  assert.equal(
+    navigations.at(-1),
+    'https://platform.test/course/originman-reference-run.html?runId=run-quick-1',
+  );
+});

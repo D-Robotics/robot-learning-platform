@@ -4190,6 +4190,135 @@ export async function createSim2RealDeployment(
   return (await createSim2RealDeploymentWithResult(input, owner)).deployment;
 }
 
+export interface RecordSim2RealBoardRunInput {
+  runId: string;
+  deviceId: string;
+  targetPlatform: string;
+  status: 'completed' | 'failed';
+  policySha256: string;
+  artifactId?: string;
+  summary: string;
+  compatibility: Sim2RealDeploymentRecord['compatibility'];
+  steps: Sim2RealDeploymentRecord['steps'];
+  verification: NonNullable<Sim2RealDeploymentRecord['verification']>;
+  boardRunEvidence: NonNullable<Sim2RealDeploymentRecord['boardRunEvidence']>;
+  executedAt: string;
+}
+
+/**
+ * Persist a verified physical-board execution record (e.g. X5 CPU bundle run)
+ * directly into the durable deployment ledger without relaxing canary/live
+ * release gates. Verifies run ownership, non-mock completion, and exact
+ * policy SHA-256 lineage atomically inside the ledger write queue.
+ */
+export async function recordSim2RealBoardRunDeployment(
+  input: RecordSim2RealBoardRunInput,
+  owner: string | undefined,
+  options: { idempotencyKey?: string; requestFingerprint?: string } = {},
+): Promise<Sim2RealDeploymentCreateResult> {
+  ensureWritable();
+  return serialized(async () => {
+    const ledger = await readLedger();
+    const run = ledger.runs.find((item) => item.id === input.runId && ownerMatches(item, owner));
+    if (!run || run.status !== 'completed' || run.mock === true) {
+      throw new Sim2RealError('sim2real_run_lineage_invalid');
+    }
+    const sha = String(input.policySha256 ?? '')
+      .trim()
+      .toLowerCase();
+    if (!/^[a-f0-9]{64}$/.test(sha) || run.artifact?.sha256?.toLowerCase() !== sha) {
+      throw new Sim2RealError('sim2real_artifact_lineage_invalid');
+    }
+    let artifactId = input.artifactId;
+    if (artifactId) {
+      const artifact = ledger.artifacts.find(
+        (item) => item.id === artifactId && ownerMatches(item, owner),
+      );
+      if (
+        !artifact ||
+        artifact.status === 'revoked' ||
+        artifact.sha256?.toLowerCase() !== sha ||
+        (artifact.runId && artifact.runId !== run.id)
+      ) {
+        throw new Sim2RealError('sim2real_artifact_lineage_invalid');
+      }
+    } else {
+      const matched = ledger.artifacts
+        .filter(
+          (item) =>
+            ownerMatches(item, owner) &&
+            item.runId === run.id &&
+            item.status !== 'revoked' &&
+            item.sha256?.toLowerCase() === sha,
+        )
+        .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0];
+      if (matched) artifactId = matched.id;
+    }
+    const idempotencyKey = String(options.idempotencyKey ?? '').trim();
+    if (idempotencyKey) {
+      const existing = ledger.deployments.find(
+        (item) => item._idempotencyKey === idempotencyKey && ownerMatches(item, owner),
+      );
+      if (existing) {
+        if (
+          options.requestFingerprint &&
+          existing._requestFingerprint &&
+          options.requestFingerprint !== existing._requestFingerprint
+        ) {
+          throw new Sim2RealError('sim2real_deployment_idempotency_conflict');
+        }
+        return { deployment: copy(withoutDeploymentPrivate(existing)), duplicate: true };
+      }
+    }
+    if (quotaReached(ledger.deployments, owner, DEPLOYMENT_CAP, DEPLOYMENT_LEDGER_CAP)) {
+      throw new Sim2RealError('sim2real_deployment_quota_exceeded');
+    }
+    const now = new Date().toISOString();
+    const record: StoredDeployment = {
+      id: randomUUID(),
+      modelId: run.modelId,
+      runId: run.id,
+      ...(artifactId ? { artifactId } : {}),
+      artifactSha256: sha,
+      deviceId: input.deviceId,
+      targetPlatform: input.targetPlatform,
+      mode: 'board-run',
+      status: input.status,
+      summary: input.summary,
+      compatibility: copy(input.compatibility),
+      steps: copy(input.steps),
+      verification: copy(input.verification),
+      boardRunEvidence: copy({ ...input.boardRunEvidence, policySha256: sha, attested: false }),
+      executedAt: input.executedAt,
+      createdAt: now,
+      updatedAt: now,
+      history: [
+        {
+          id: randomUUID(),
+          type: 'board_run_recorded',
+          status: input.status,
+          summary: input.summary,
+          createdAt: now,
+        },
+      ],
+      ...(owner ? { owner } : {}),
+      ...(idempotencyKey ? { _idempotencyKey: idempotencyKey } : {}),
+      ...(options.requestFingerprint ? { _requestFingerprint: options.requestFingerprint } : {}),
+    };
+    await writeLedger({
+      ...ledger,
+      deployments: [record, ...ledger.deployments],
+    });
+    void emitSim2RealEvent(
+      'deployment.created',
+      record.id,
+      withoutDeploymentPrivate(record),
+      owner,
+    );
+    return { deployment: copy(withoutDeploymentPrivate(record)), duplicate: false };
+  });
+}
+
 /**
  * Record the human decision that authorizes a canary/live plan. This changes
  * only the durable control-plane state; a separate board-agent executor must

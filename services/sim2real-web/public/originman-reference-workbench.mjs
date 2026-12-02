@@ -64,6 +64,7 @@ export function mountOriginmanReference({
   const error = byId('reference-error');
   const trainingError = byId('reference-training-error');
   const submit = byId('reference-submit');
+  const submitHint = byId('reference-submit-hint');
   const file = byId('reference-file');
   const appendFile = byId('reference-append');
   const speedSelect = byId('reference-speed');
@@ -208,7 +209,7 @@ export function mountOriginmanReference({
   const requestedMode = query.get('mode');
   const initialMode = VALID_MODES.has(requestedMode) ? requestedMode : defaultMode;
   const motion = mountOriginmanMotion({
-    api, changed: refresh, initialMode,
+    api, changed: refresh, onQuickTrain: () => void quickTrainCurrentDance(), initialMode,
     initialSelection: {
       presetId: query.get('presetId'),
       motionId: query.get('motionId'),
@@ -340,6 +341,24 @@ export function mountOriginmanReference({
     const failed = passed === false;
     submit.disabled = editing || checking || !authenticated || !ready || !selectedWorkerReady() || failed;
     submit.textContent = submitting ? '正在校验并提交…' : '开始仿真训练';
+    if (submitHint) {
+      if (submitting) submitHint.textContent = '';
+      else if (!authenticated) submitHint.textContent = '请先登录工作区后再提交训练。';
+      else if (failed) submitHint.textContent = '当前轨迹未通过物理筛查，请调整轨迹或重新筛查后再提交。';
+      else if (!ready && !selectedWorkerReady()) {
+        submitHint.textContent = motion.isUpload()
+          ? '请先导入并校验轨迹，并在上方选择在线训练 Worker。'
+          : '请先点上方「用这支训练」（自动校验并匹配在线算力），或先「校验编排并准备训练」并选择训练 Worker。';
+      } else if (!ready) {
+        submitHint.textContent = motion.isUpload()
+          ? '请先导入并校验参考轨迹。'
+          : '请先点击上方「校验编排并准备训练」，或直接点「用这支训练」。';
+      } else if (!selectedWorkerReady()) {
+        submitHint.textContent = '请先在上方选择在线的训练 Worker。';
+      } else {
+        submitHint.textContent = '轨迹与算力已就绪，点击「开始仿真训练」即可提交。';
+      }
+    }
     if (!screening && displayedScreenKey !== key) {
       screenResults.replaceChildren();
       screenStatus.textContent = passed === true ? '当前轨迹已在所选 Worker 通过筛查。'
@@ -623,8 +642,13 @@ export function mountOriginmanReference({
   });
   screenCancel.addEventListener('click', () => screening?.abort());
 
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault();
+  function pickReadyWorker() {
+    const spread = anotherWorkshopWorker(resources, '', Date.now(), { spreadSeed: workerSpreadSeed });
+    if (spread?.ready) return spread;
+    return resources.find((item) => item.ready && item.cuda === true) ?? resources.find((item) => item.ready);
+  }
+
+  async function submitReferenceRun() {
     const reference = currentReference();
     const passed = screenings.get(currentScreenKey());
     if (submitting || checking || preparing || screening || !selectedWorkerReady() || !reference ||
@@ -678,6 +702,51 @@ export function mountOriginmanReference({
       submitting = false;
       refresh();
     }
+  }
+
+  async function quickTrainCurrentDance() {
+    if (submitting || preparing || checking || screening) return;
+    showError(trainingError);
+    if (!authenticated) {
+      showLoginPrompt();
+      byId('reference-login')?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+      byId('reference-login-link')?.focus?.();
+      return;
+    }
+    if (!motion.isUpload() && !motion.submission()) {
+      const ok = await motion.prepare();
+      if (!ok || !motion.submission()) {
+        byId('reference-motion-status')?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+        return;
+      }
+    }
+    if (!currentReference()) {
+      byId('reference-status')?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+      return;
+    }
+    if (!selectedWorkerReady() && !requestedWorkerUnavailable) {
+      const candidate = pickReadyWorker();
+      if (candidate) {
+        worker.value = candidate.id;
+        worker.dispatchEvent(new EventCtor('change'));
+      }
+    }
+    if (!selectedWorkerReady()) {
+      showError(trainingError, '当前没有自动匹配到在线训练 Worker，请先在下方选择可用算力后再点击「开始仿真训练」。');
+      worker.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+      worker.focus?.();
+      return;
+    }
+    if (screenings.get(currentScreenKey()) === false) {
+      byId('reference-screen-blocker')?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+      return;
+    }
+    await submitReferenceRun();
+  }
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    await submitReferenceRun();
   });
 
   async function loadSetup({ fromLink = false, requestedResource } = {}) {

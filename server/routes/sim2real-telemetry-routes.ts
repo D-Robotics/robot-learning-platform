@@ -5,6 +5,7 @@ import type { Device } from '../../shared/types.js';
 import {
   SIM2REAL_CONTRACT_LIMITS,
   type Sim2RealEvaluationSummary,
+  type Sim2RealRunRecord,
   type Sim2RealActionOutput,
   type Sim2RealTelemetryActionScale,
   type Sim2RealTelemetryBoardSessionEvent,
@@ -87,6 +88,10 @@ export interface Sim2RealTelemetryRouteDeps {
   storageError: StorageError;
   /** Optional external verifier; the local HMAC verifier remains the default. */
   resolveTelemetryIdentity?: Sim2RealTelemetryIdentityResolver;
+  /** Optional signed dance-video token generator shared with the main router. */
+  signDanceVideoToken?: (runId: string, owner: string | undefined, videoSha256: string) => string;
+  /** Optional lazy evaluation-telemetry attach hook for completed local runs. */
+  ensureEvaluationTelemetry?: (run: Sim2RealRunRecord, owner: string | undefined) => Promise<void>;
   /**
    * Optional ops-event hook fired when a telemetry append throws after
    * validation (storage failures, shard write errors). Receives only
@@ -593,6 +598,25 @@ function normalizeTelemetrySample(
     );
     if (controlPeriodSeconds.error) return { error: controlPeriodSeconds.error };
     sample.controlPeriodSeconds = controlPeriodSeconds.value;
+  }
+  for (const [field, min, max] of [
+    ['trackingRmseRad', 0, 20],
+    ['trackingMaeRad', 0, 20],
+    ['maxAbsErrRad', 0, 20],
+    ['tiltDeg', 0, 180],
+    ['yawDeg', -180, 180],
+    ['heightM', -10, 10],
+    ['phase', 0, 1],
+  ] as const) {
+    if (source[field] == null) continue;
+    const bounded = boundedTelemetryNumber(source[field], `samples[${index}].${field}`, min, max);
+    if (bounded.error) return { error: bounded.error };
+    sample[field] = bounded.value;
+  }
+  if (source.sectionId != null) {
+    const sectionId = boundedEventString(source.sectionId, `samples[${index}].sectionId`, 64);
+    if (sectionId.error) return { error: sectionId.error };
+    if (sectionId.value) sample.sectionId = sectionId.value;
   }
   if (source.cameraFrame != null) {
     // Carried through verbatim after `validateCameraFrames` has checked it. This
@@ -1446,7 +1470,8 @@ export function registerSim2RealTelemetryRoutes(
       if (owner === null) return;
       noStore(response);
       const runId = String(request.params.id || '').trim();
-      if (!(await getSim2RealRun(runId, owner))) {
+      const run = await getSim2RealRun(runId, owner);
+      if (!run) {
         response.status(404).json({
           ok: false,
           error: 'SIM2REAL_RUN_NOT_FOUND',
@@ -1456,7 +1481,18 @@ export function registerSim2RealTelemetryRoutes(
       }
       const rawLimit = request.query.limit;
       const limit = Array.isArray(rawLimit) ? rawLimit[0] : rawLimit;
-      const telemetry = await listSim2RealTelemetry(runId, owner, Number(limit) || 200);
+      let telemetry = await listSim2RealTelemetry(runId, owner, Number(limit) || 200);
+      if (
+        telemetry.length === 0 &&
+        run.status === 'completed' &&
+        run.mock !== true &&
+        run.backend === 'local' &&
+        run.externalRunId &&
+        deps.ensureEvaluationTelemetry
+      ) {
+        await deps.ensureEvaluationTelemetry(run, owner).catch(() => undefined);
+        telemetry = await listSim2RealTelemetry(runId, owner, Number(limit) || 200);
+      }
       const metadataOnly = request.query.includeSamples === 'false';
       if (metadataOnly) response.setHeader('X-RDK-Telemetry-Summary', '1');
       response.json({
@@ -1487,7 +1523,18 @@ export function registerSim2RealTelemetryRoutes(
       }
       // Evaluation/replay must consume every accepted chunk. The store's
       // record cap is an explicit rejection guard, never a silent truncation.
-      const telemetry = await listSim2RealTelemetry(runId, owner, SIM2REAL_TELEMETRY_RECORD_CAP);
+      let telemetry = await listSim2RealTelemetry(runId, owner, SIM2REAL_TELEMETRY_RECORD_CAP);
+      if (
+        telemetry.length === 0 &&
+        run.status === 'completed' &&
+        run.mock !== true &&
+        run.backend === 'local' &&
+        run.externalRunId &&
+        deps.ensureEvaluationTelemetry
+      ) {
+        await deps.ensureEvaluationTelemetry(run, owner).catch(() => undefined);
+        telemetry = await listSim2RealTelemetry(runId, owner, SIM2REAL_TELEMETRY_RECORD_CAP);
+      }
       const evaluation = run.evaluation ?? buildEvaluation(telemetry, undefined);
       // Expose the accepted raw samples alongside the aggregate summary so a
       // client can implement deterministic frame seeking without guessing at
@@ -1505,7 +1552,48 @@ export function registerSim2RealTelemetryRoutes(
           0,
         );
       if (metadataOnly) response.setHeader('X-RDK-Telemetry-Summary', '1');
-      response.json({ ok: true, runId, replay: evaluation.replay, evaluation, frameCount, frames });
+      const refEvidence =
+        run.taskId === 'originman-reference-track' ? run.metrics?.originmanReference : undefined;
+      const danceVideoSigned =
+        refEvidence?.video?.sha256 && deps.signDanceVideoToken
+          ? `./api/v1/duck/runs/${encodeURIComponent(runId)}/dance-video?token=${encodeURIComponent(deps.signDanceVideoToken(runId, owner, refEvidence.video.sha256))}`
+          : undefined;
+      response.json({
+        ok: true,
+        runId,
+        replay: evaluation.replay,
+        evaluation,
+        frameCount,
+        frames,
+        ...(refEvidence
+          ? {
+              referenceReplay: {
+                source: 'originman-reference-simulation',
+                framesExpected: refEvidence.framesExpected ?? null,
+                framesEvaluated: refEvidence.framesEvaluated ?? null,
+                qualityGatePassed: refEvidence.qualityGatePassed ?? null,
+                policySelection: refEvidence.policySelection ?? null,
+                trackingRmseRad: refEvidence.trackingRmseRad ?? null,
+                zeroResidualRmseRad: refEvidence.zeroResidualRmseRad ?? null,
+                improvementPct: refEvidence.improvementPct ?? null,
+                rmseRatio: refEvidence.rmseRatio ?? null,
+                rmseGateThreshold: refEvidence.rmseGateThreshold ?? 0.75,
+                meetsStrictGainGate: refEvidence.meetsStrictGainGate ?? null,
+                silentFailure: refEvidence.silentFailure ?? null,
+                ...(refEvidence.silentFailureReason
+                  ? { silentFailureReason: refEvidence.silentFailureReason }
+                  : {}),
+                recommendedForBoard: refEvidence.recommendedForBoard ?? null,
+                maxTiltDeg: refEvidence.maxTiltDeg ?? null,
+                finalYawDeg: refEvidence.finalYawDeg ?? null,
+                sections: Array.isArray(refEvidence.sections) ? refEvidence.sections : [],
+                videoAvailable: Boolean(refEvidence.video?.sha256),
+                danceVideoUrl: `./api/v1/duck/runs/${encodeURIComponent(runId)}/dance-video`,
+                ...(danceVideoSigned ? { danceVideoSigned } : {}),
+              },
+            }
+          : {}),
+      });
     }),
   );
 

@@ -42,7 +42,7 @@ import { registerSim2RealTrainingPlanRoutes } from './sim2real-training-plan-rou
 import { Router, type Request, type Response } from 'express';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -120,7 +120,9 @@ import {
 } from '../sim2real/sim2real-service.js';
 import {
   assertSim2RealActiveRunQuota,
+  createSim2RealArtifactWithResult,
   createSim2RealDeploymentWithResult,
+  recordSim2RealBoardRunDeployment,
   createSim2RealModel,
   createSim2RealRun,
   findSim2RealRunByIdempotency,
@@ -1710,6 +1712,78 @@ const STORAGE_ERROR_HTTP: Readonly<
   },
 };
 
+const PROCESS_DANCE_VIDEO_TOKEN_SECRET = randomBytes(32);
+const DANCE_VIDEO_TOKEN_TTL_SECONDS = 15 * 60;
+
+function danceVideoSigningKey(): Buffer {
+  const configured = String(
+    process.env.RDK_STUDIO_COOKIE_SECRET ??
+      process.env.RDK_SIM2REAL_UC_SESSION_SECRET ??
+      process.env.RDK_SIM2REAL_TRUSTED_PROXY_SECRET ??
+      '',
+  ).trim();
+  return createHash('sha256')
+    .update('rdk-dance-video-token-v1:')
+    .update(configured ? Buffer.from(configured, 'utf8') : PROCESS_DANCE_VIDEO_TOKEN_SECRET)
+    .digest();
+}
+
+function signDanceVideoToken(
+  runId: string,
+  owner: string | undefined,
+  videoSha256: string,
+  nowMs = Date.now(),
+): string {
+  const exp = Math.floor(nowMs / 1000) + DANCE_VIDEO_TOKEN_TTL_SECONDS;
+  const ownerPart = owner ? Buffer.from(owner, 'utf8').toString('base64url') : '_';
+  const mac = createHmac('sha256', danceVideoSigningKey())
+    .update(`dance-video:v1:${runId}:${exp}:${ownerPart}:${videoSha256}`)
+    .digest('base64url');
+  return `${exp}.${ownerPart}.${mac}`;
+}
+
+function parseDanceVideoToken(
+  raw: unknown,
+  nowMs = Date.now(),
+): { exp: number; ownerPart: string; owner: string | undefined; mac: string } | null {
+  if (typeof raw !== 'string' || raw.length > 512) return null;
+  const parts = raw.split('.');
+  if (parts.length !== 3) return null;
+  const [expRaw, ownerPart, mac] = parts;
+  if (!/^\d{10,13}$/.test(expRaw) || !/^[A-Za-z0-9_-]{1,256}$/.test(ownerPart)) return null;
+  if (!/^[A-Za-z0-9_-]{43}$/.test(mac)) return null;
+  const exp = Number(expRaw);
+  const nowSec = Math.floor(nowMs / 1000);
+  if (
+    !Number.isSafeInteger(exp) ||
+    exp <= nowSec ||
+    exp > nowSec + DANCE_VIDEO_TOKEN_TTL_SECONDS + 60
+  )
+    return null;
+  let owner: string | undefined;
+  if (ownerPart !== '_') {
+    try {
+      owner = Buffer.from(ownerPart, 'base64url').toString('utf8');
+      if (!owner || /[\u0000-\u001f\u007f]/.test(owner) || owner.includes('/')) return null;
+    } catch {
+      return null;
+    }
+  }
+  return { exp, ownerPart, owner, mac };
+}
+
+function verifyDanceVideoTokenMac(
+  parsed: { exp: number; ownerPart: string; mac: string },
+  runId: string,
+  videoSha256: string,
+): boolean {
+  const expected = createHmac('sha256', danceVideoSigningKey())
+    .update(`dance-video:v1:${runId}:${parsed.exp}:${parsed.ownerPart}:${videoSha256}`)
+    .digest();
+  const actual = Buffer.from(parsed.mac, 'base64url');
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+
 function storageError(request: Request, response: Response, error: unknown, scope: string): void {
   const code = sim2RealErrorCode(error);
   // Runner-level codes (sim2real_robogo_*) are caught upstream and become
@@ -2313,6 +2387,9 @@ function deploymentSummary(mode: Sim2RealDeploymentMode, deployable: boolean): s
       ? 'Canary 请求已登记；真实制品下发与执行必须由受控 board agent 完成。'
       : 'Canary 被阻止：先为目标板型准备匹配的编译制品。';
   }
+  if (mode === 'board-run') {
+    return '已登记离线/真机板端执行证据到部署台账。';
+  }
   return 'Live 执行被阻止：RDK Studio 网页层不会直接开启电机控制。';
 }
 
@@ -2915,6 +2992,9 @@ export function createSim2RealRouter(
       if (improvementPct !== null && improvementPct > 0.05) {
         return `仿真达标，PPO 训练有效（${ref.framesEvaluated}/${ref.framesExpected} 帧，峰值倾角 ${ref.maxTiltDeg.toFixed(1)}°，跟踪 RMSE 较基线下降 ${improvementPct.toFixed(1)}%）。`;
       }
+      if (improvementPct !== null && improvementPct <= 0.05) {
+        return `仿真通过但 PPO 跟踪增益接近 0%（${ref.framesEvaluated}/${ref.framesExpected} 帧，RMSE 变化 ${improvementPct.toFixed(2)}%，属于静默失败，不推荐上机）。`;
+      }
       return `仿真达标（${ref.framesEvaluated}/${ref.framesExpected} 帧，峰值倾角 ${ref.maxTiltDeg.toFixed(1)}°）。`;
     }
     return latest.message || undefined;
@@ -2949,11 +3029,63 @@ export function createSim2RealRouter(
       },
       owner,
     );
+    const autoRegisterRunArtifact = async (completedRun: Sim2RealRunRecord) => {
+      const artifact = completedRun.artifact;
+      if (!artifact || completedRun.mock === true) return;
+      const sha256 = artifact.sha256;
+      if (
+        artifact.format?.toLowerCase() !== 'onnx' ||
+        typeof sha256 !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(sha256)
+      ) {
+        return;
+      }
+      const rawArtifactId = String(artifact.artifactId || `policy-${completedRun.id.slice(0, 12)}`)
+        .replace(/[^a-zA-Z0-9._-]/g, '-')
+        .slice(0, 120);
+      const artifactId = /^[a-zA-Z]/.test(rawArtifactId) ? rawArtifactId : `p-${rawArtifactId}`;
+      const version = `run-${completedRun.id.slice(0, 8)}`.replace(/[^A-Za-z0-9._-]/g, '');
+      const ref = SAFE_ARTIFACT_REF.test(artifact.artifactRef ?? '')
+        ? artifact.artifactRef
+        : `artifact://sim2real/${completedRun.id}/policy.onnx`;
+      try {
+        await createSim2RealArtifactWithResult(
+          {
+            artifactId,
+            version,
+            name: completedRun.label
+              ? `${completedRun.label} · policy.onnx`
+              : `${artifactId} · policy.onnx`,
+            role: 'policy',
+            kind: artifact.kind === 'source' ? 'source' : 'compiled',
+            format: 'onnx',
+            ref,
+            sha256,
+            ...(typeof artifact.sizeBytes === 'number' && Number.isSafeInteger(artifact.sizeBytes)
+              ? { sizeBytes: artifact.sizeBytes }
+              : {}),
+            modelId: completedRun.modelId,
+            runId: completedRun.id,
+            datasetIds: completedRun.datasetIds ?? [],
+            evaluationIds: completedRun.evaluationId ? [completedRun.evaluationId] : [],
+            ...(completedRun.contractId ? { contractId: completedRun.contractId } : {}),
+            ...(artifact.runtime ? { runtime: artifact.runtime } : {}),
+            ...(artifact.workload ? { workload: artifact.workload } : {}),
+            status: 'draft',
+          },
+          owner,
+          { idempotencyKey: `run-policy-${completedRun.id}` },
+        );
+      } catch {
+        // Non-fatal: lineage validation or duplicate versions must never block completion status.
+      }
+    };
     if (current?.status === 'completed') {
       await Promise.all([
         attachEvalTelemetryForRun(current, owner),
         retainCompletedDanceVideo(current, owner, accountId),
         retainCompletedTrainingPolicy(current, owner, accountId),
+        autoRegisterRunArtifact(current),
       ]);
     }
     return current ?? run;
@@ -3346,6 +3478,7 @@ export function createSim2RealRouter(
     {
       requestOwner: (request, response) => requestOwner(request, response, auth),
       storageError,
+      signDanceVideoToken,
     },
     { prefix },
   );
@@ -4159,6 +4292,8 @@ export function createSim2RealRouter(
       requestOwner: (request, response) => requestOwner(request, response, auth),
       visibleDevices: visibleDevicesForAuth,
       storageError,
+      signDanceVideoToken,
+      ensureEvaluationTelemetry: attachEvalTelemetryForRun,
       ...(options.onTelemetryIngestFailure
         ? { onIngestFailure: options.onTelemetryIngestFailure }
         : {}),
@@ -4285,6 +4420,27 @@ export function createSim2RealRouter(
           await visibleDevicesForAuth(owner),
           ownerKey(owner) ?? (auth.isMultiUserDeployment() ? null : 'local:default'),
         ),
+      listDesktopRelayDevices: (owner) => {
+        const presence = desktopRelayBridgeStatus(owner);
+        if (!presence) return [];
+        return presence.bridges.flatMap((bridge) =>
+          bridge.devices.map((device) => ({
+            id: device.platformDeviceId ?? device.id,
+            bridgeDeviceId: device.bridgeDeviceId ?? device.id,
+            bridgeId: bridge.bridgeId,
+            provider: 'studio-desktop-relay',
+            source: 'studio-desktop-relay',
+            transport: 'studio-relay',
+            name: device.name,
+            host: 'studio-local',
+            port: 22,
+            username: 'studio',
+            status: device.status,
+            ...(device.boardPlatform ? { boardPlatform: device.boardPlatform } : {}),
+            ...(device.boardModel ? { boardModel: device.boardModel } : {}),
+          })),
+        );
+      },
     },
     { prefix },
   );
@@ -4665,6 +4821,28 @@ export function createSim2RealRouter(
             .filter((item) => item.runId === current.id && item.sha256 === current.artifact?.sha256)
             .map(({ id, status, version }) => ({ id, status, version }))
         : undefined;
+      const rawProgressLimit =
+        typeof request.query.progressLimit === 'string'
+          ? Number(request.query.progressLimit.trim())
+          : NaN;
+      const progressLimit =
+        Number.isInteger(rawProgressLimit) && rawProgressLimit >= 1 && rawProgressLimit <= 1000
+          ? rawProgressLimit
+          : null;
+      const projectedCurrent =
+        progressLimit !== null &&
+        Array.isArray(current.progress) &&
+        current.progress.length > progressLimit
+          ? {
+              ...current,
+              progress:
+                progressLimit === 1
+                  ? [current.progress[current.progress.length - 1]]
+                  : [current.progress[0], ...current.progress.slice(-(progressLimit - 1))],
+              progressTotal: current.progress.length,
+              progressTruncated: true,
+            }
+          : current;
       response.json({
         ok: true,
         artifactRetention: await getRunPolicyRetention(current, owner),
@@ -4675,12 +4853,13 @@ export function createSim2RealRouter(
         }),
         run: available
           ? {
-              ...current,
+              ...projectedCurrent,
               links: {
                 danceVideo: `./api/v1/duck/runs/${encodeURIComponent(current.id)}/dance-video`,
+                danceVideoSigned: `./api/v1/duck/runs/${encodeURIComponent(current.id)}/dance-video?token=${encodeURIComponent(signDanceVideoToken(current.id, owner, video.sha256))}`,
               },
             }
-          : current,
+          : projectedCurrent,
       });
     }),
   );
@@ -4801,11 +4980,56 @@ export function createSim2RealRouter(
   router.get(
     api('/runs/:id/dance-video'),
     wrapAsync(async (request, response) => {
-      const owner = requestOwner(request, response, auth);
-      if (owner === null) return;
+      const runId = String(request.params.id || '');
+      const rawToken = typeof request.query.token === 'string' ? request.query.token.trim() : '';
+      let owner: string | undefined | null;
+      let signedToken: ReturnType<typeof parseDanceVideoToken> = null;
+      if (rawToken) {
+        signedToken = parseDanceVideoToken(rawToken);
+        if (!signedToken) {
+          noStore(response);
+          sendApiError(
+            response,
+            401,
+            'SIM2REAL_AUTH_REQUIRED',
+            '仿真回放临时链接无效或已过期，请重新查询 Run 获取新链接。',
+            { retryable: false },
+          );
+          return;
+        }
+        if (auth.isMultiUserDeployment() && !signedToken.owner) {
+          noStore(response);
+          sendApiError(
+            response,
+            401,
+            'SIM2REAL_AUTH_REQUIRED',
+            '仿真回放临时链接缺少有效账号签名。',
+            { retryable: false },
+          );
+          return;
+        }
+        owner = auth.isMultiUserDeployment() ? signedToken.owner : undefined;
+        response.setHeader('Referrer-Policy', 'no-referrer');
+      } else {
+        owner = requestOwner(request, response, auth);
+        if (owner === null) return;
+      }
       noStore(response);
-      const run = await getSim2RealRun(String(request.params.id || ''), owner);
+      const run = await getSim2RealRun(runId, owner);
       const video = run && verifiedDanceVideoReceipt(run);
+      if (
+        signedToken &&
+        (!run || !video || !verifyDanceVideoTokenMac(signedToken, run.id, video.sha256))
+      ) {
+        sendApiError(
+          response,
+          401,
+          'SIM2REAL_AUTH_REQUIRED',
+          '仿真回放临时链接无效或已过期，请重新查询 Run 获取新链接。',
+          { retryable: false },
+        );
+        return;
+      }
       if (!run || !video) {
         sendApiError(
           response,
@@ -4817,7 +5041,7 @@ export function createSim2RealRouter(
         return;
       }
       const accountId =
-        auth.resolvePrincipal(request)?.accountId ??
+        (signedToken ? owner : auth.resolvePrincipal(request)?.accountId) ??
         owner ??
         (!auth.isMultiUserDeployment() ? 'local-dev' : '');
       const bytes = await loadDanceVideo(run, video, owner, accountId);
@@ -6578,6 +6802,329 @@ export function createSim2RealRouter(
         });
       } catch (error) {
         storageError(request, response, error, 'sim2real-deployment-create');
+      }
+    }),
+  );
+
+  /**
+   * POST /deployments/board-runs — record a verified physical-board execution
+   * (e.g. RDK X5 CPU bundle `act_onnx.py` run) into the durable deployment ledger.
+   * Validates run ownership, non-mock completion, and exact policy SHA-256 match
+   * without touching or relaxing canary/live remote release gates.
+   */
+  router.post(
+    api('/deployments/board-runs'),
+    wrapAsync(async (request, response) => {
+      const owner = requestOwner(request, response, auth);
+      if (owner === null) return;
+      noStore(response);
+      const body =
+        request.body && typeof request.body === 'object' && !Array.isArray(request.body)
+          ? (request.body as Record<string, unknown>)
+          : {};
+      const idempotency = requestIdempotencyKey(request, body);
+      if (idempotency.error) {
+        sendApiError(response, 400, 'SIM2REAL_INVALID_BOARD_RUN', idempotency.error, {
+          retryable: false,
+        });
+        return;
+      }
+      const idempotencyKey = idempotency.key;
+      const runId = String(body.runId ?? '').trim();
+      const deviceId = String(body.deviceId ?? '')
+        .trim()
+        .slice(0, 128);
+      const policySha256 = String(body.policySha256 ?? '')
+        .trim()
+        .toLowerCase();
+      const statusRaw = String(body.status ?? '')
+        .trim()
+        .toLowerCase();
+      const status =
+        statusRaw === 'completed' || statusRaw === 'failed'
+          ? (statusRaw as 'completed' | 'failed')
+          : null;
+      const stopReason = String(body.stopReason ?? '')
+        .trim()
+        .slice(0, 200);
+      const finiteNum = (value: unknown): number | undefined => {
+        if (value === undefined || value === null || value === '') return undefined;
+        const parsed = Number(value);
+        return Number.isFinite(parsed) ? parsed : undefined;
+      };
+      const frames = finiteNum(body.frames) ?? 0;
+      const seconds = finiteNum(body.seconds) ?? 0;
+      if (
+        !runId ||
+        !deviceId ||
+        !/^[a-f0-9]{64}$/.test(policySha256) ||
+        !status ||
+        !stopReason ||
+        frames < 0 ||
+        seconds < 0
+      ) {
+        sendApiError(
+          response,
+          400,
+          'SIM2REAL_INVALID_BOARD_RUN',
+          'runId、deviceId、64位十六进制 policySha256、status(completed|failed) 与 stopReason 为必填项，frames/seconds 不得为负。',
+          { retryable: false },
+        );
+        return;
+      }
+      const run = await getSim2RealRun(runId, owner);
+      if (!run) {
+        sendApiError(
+          response,
+          404,
+          'SIM2REAL_RUN_NOT_FOUND',
+          '运行记录不存在，或不属于当前账号。',
+          {
+            retryable: false,
+          },
+        );
+        return;
+      }
+      if (run.status !== 'completed' || run.mock === true) {
+        sendApiError(
+          response,
+          409,
+          'SIM2REAL_BOARD_RUN_ELIGIBILITY_FAILED',
+          '仅允许为已完成且非模拟的真实训练运行登记真机部署证据。',
+          { retryable: false },
+        );
+        return;
+      }
+      if (run.artifact?.sha256?.toLowerCase() !== policySha256) {
+        sendApiError(
+          response,
+          409,
+          'SIM2REAL_BOARD_RUN_DIGEST_MISMATCH',
+          '提交的 policySha256 与该训练运行产出的策略摘要不一致，拒绝写入台账。',
+          { retryable: false },
+        );
+        return;
+      }
+      const rawSource = String(body.source ?? 'offline-cpu-bundle').trim();
+      const source: 'offline-cpu-bundle' | 'board-agent' | 'manual' =
+        rawSource === 'board-agent' || rawSource === 'manual' ? rawSource : 'offline-cpu-bundle';
+      const targetPlatform =
+        String(body.targetPlatform ?? 'rdk-x5')
+          .trim()
+          .slice(0, 64) || 'rdk-x5';
+      const executedAtRaw = String(body.executedAt ?? '').trim();
+      const executedAt =
+        executedAtRaw && !Number.isNaN(Date.parse(executedAtRaw))
+          ? new Date(executedAtRaw).toISOString()
+          : new Date().toISOString();
+      const hz = finiteNum(body.hz);
+      const tiltPeakDeg = finiteNum(body.tiltPeakDeg);
+      const tiltLpDeg = finiteNum(body.tiltLpDeg);
+      const alpha = finiteNum(body.alpha);
+      const speed = finiteNum(body.speed);
+      const writeHz = finiteNum(body.writeHz);
+      const writesSent = finiteNum(body.writesSent);
+      const readPeriodSec = finiteNum(body.readPeriodSec);
+      const obsAgeStopMs = finiteNum(body.obsAgeStopMs);
+      const batteryMv = finiteNum(body.batteryMv);
+      const bundleSha256Raw = String(body.bundleSha256 ?? '')
+        .trim()
+        .toLowerCase();
+      const bundleSha256 = /^[a-f0-9]{64}$/.test(bundleSha256Raw) ? bundleSha256Raw : undefined;
+      const runner = String(body.runner ?? 'act_onnx.py')
+        .trim()
+        .slice(0, 120);
+      const deviceLabel = String(body.deviceLabel ?? '')
+        .trim()
+        .slice(0, 120);
+      const csvPath = String(body.csvPath ?? '')
+        .trim()
+        .slice(0, 260);
+      const notes = String(body.notes ?? '')
+        .trim()
+        .slice(0, 500);
+      const artifactId = String(body.artifactId ?? '').trim() || undefined;
+
+      const model = await getSim2RealModel(run.modelId, owner);
+      const compatibility = model
+        ? compatibilityForManifest(model.manifest, targetPlatform)
+        : {
+            platformId: targetPlatform,
+            status: 'compatible' as const,
+            result: {
+              status: 'compatible' as const,
+              platform: null,
+              reasons: [`Verified physical board run on ${targetPlatform} (${source}).`],
+            },
+            deployable: true,
+            reason: `已完成 ${targetPlatform} 真机运行核验（${source}）。`,
+          };
+      const metricBits = [
+        `${Math.round(frames)} 帧 / ${seconds.toFixed(1)}s`,
+        hz !== undefined ? `${hz.toFixed(1)} Hz` : null,
+        tiltPeakDeg !== undefined ? `峰值倾角 ${tiltPeakDeg.toFixed(1)}°` : null,
+        alpha !== undefined || speed !== undefined
+          ? `alpha=${alpha ?? '—'} speed=${speed ?? '—'}`
+          : null,
+        `停止原因 ${stopReason}`,
+      ].filter(Boolean);
+      const summary = `真机运行${status === 'completed' ? '完成' : '异常中止'}（${targetPlatform} / ${deviceLabel || deviceId}）：${metricBits.join('，')}`;
+      const requestFingerprint = JSON.stringify({
+        runId,
+        deviceId,
+        policySha256,
+        status,
+        stopReason,
+        frames,
+        seconds,
+        executedAt:
+          typeof body.executedAt === 'string' && body.executedAt.trim()
+            ? body.executedAt.trim()
+            : null,
+      });
+      try {
+        const created = await recordSim2RealBoardRunDeployment(
+          {
+            runId,
+            deviceId,
+            targetPlatform,
+            status,
+            policySha256,
+            ...(artifactId ? { artifactId } : {}),
+            summary,
+            compatibility,
+            steps: [
+              {
+                id: 'verify-policy-digest',
+                label: '核验策略 SHA-256 与训练运行血缘',
+                status: 'completed',
+                detail: `已确认 policy.onnx 摘要 ${policySha256.slice(0, 16)}… 与 Run ${runId} 一致。`,
+              },
+              {
+                id: 'board-execution',
+                label: '记录真机板端执行结果',
+                status: status === 'completed' ? 'completed' : 'failed',
+                detail: summary,
+              },
+            ],
+            verification: {
+              passed: status === 'completed',
+              checkedAt: executedAt,
+              mock: false,
+              checks: {
+                policySha256,
+                stopReason,
+                frames: Math.round(frames),
+                seconds: Number(seconds.toFixed(2)),
+                hz: hz !== undefined ? Number(hz.toFixed(2)) : null,
+                tiltPeakDeg: tiltPeakDeg !== undefined ? Number(tiltPeakDeg.toFixed(2)) : null,
+                alpha: alpha !== undefined ? Number(alpha.toFixed(3)) : null,
+                speed: speed !== undefined ? Number(speed.toFixed(3)) : null,
+                writeHz: writeHz !== undefined ? Number(writeHz.toFixed(2)) : null,
+                writesSent: writesSent !== undefined ? Math.round(writesSent) : null,
+              },
+            },
+            boardRunEvidence: {
+              source,
+              ...(runner ? { runner } : {}),
+              ...(deviceLabel ? { deviceLabel } : {}),
+              policySha256,
+              ...(bundleSha256 ? { bundleSha256 } : {}),
+              stopReason,
+              frames: Math.round(frames),
+              seconds: Number(seconds.toFixed(2)),
+              ...(hz !== undefined ? { hz: Number(hz.toFixed(2)) } : {}),
+              ...(tiltPeakDeg !== undefined ? { tiltPeakDeg: Number(tiltPeakDeg.toFixed(2)) } : {}),
+              ...(tiltLpDeg !== undefined ? { tiltLpDeg: Number(tiltLpDeg.toFixed(2)) } : {}),
+              ...(alpha !== undefined ? { alpha: Number(alpha.toFixed(4)) } : {}),
+              ...(speed !== undefined ? { speed: Number(speed.toFixed(4)) } : {}),
+              ...(writeHz !== undefined ? { writeHz: Number(writeHz.toFixed(2)) } : {}),
+              ...(writesSent !== undefined ? { writesSent: Math.round(writesSent) } : {}),
+              ...(readPeriodSec !== undefined
+                ? { readPeriodSec: Number(readPeriodSec.toFixed(4)) }
+                : {}),
+              ...(obsAgeStopMs !== undefined
+                ? { obsAgeStopMs: Number(obsAgeStopMs.toFixed(1)) }
+                : {}),
+              ...(batteryMv !== undefined ? { batteryMv: Math.round(batteryMv) } : {}),
+              ...(csvPath ? { csvPath } : {}),
+              ...(notes ? { notes } : {}),
+              attested: false,
+            },
+            executedAt,
+          },
+          owner,
+          {
+            ...(idempotencyKey ? { idempotencyKey } : {}),
+            ...(idempotencyKey ? { requestFingerprint } : {}),
+          },
+        );
+        let telemetryRecorded = 0;
+        if (
+          Array.isArray(body.telemetrySamples) &&
+          body.telemetrySamples.length > 0 &&
+          !created.duplicate
+        ) {
+          const normalizedSamples: Sim2RealTelemetrySample[] = [];
+          for (const raw of body.telemetrySamples.slice(0, 2000)) {
+            if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+            const rec = raw as Record<string, unknown>;
+            const t = finiteNum(rec.t);
+            if (t === undefined || t < 0) continue;
+            const sample: Sim2RealTelemetrySample = { t };
+            const tiltDeg = finiteNum(rec.tiltDeg);
+            if (tiltDeg !== undefined) sample.tiltDeg = tiltDeg;
+            const yawDeg = finiteNum(rec.yawDeg);
+            if (yawDeg !== undefined) sample.yawDeg = yawDeg;
+            const heightM = finiteNum(rec.heightM);
+            if (heightM !== undefined) sample.heightM = heightM;
+            const trackingRmseRad = finiteNum(rec.trackingRmseRad);
+            if (trackingRmseRad !== undefined) sample.trackingRmseRad = trackingRmseRad;
+            const trackingMaeRad = finiteNum(rec.trackingMaeRad);
+            if (trackingMaeRad !== undefined) sample.trackingMaeRad = trackingMaeRad;
+            const maxAbsErrRad = finiteNum(rec.maxAbsErrRad);
+            if (maxAbsErrRad !== undefined) sample.maxAbsErrRad = maxAbsErrRad;
+            const phase = finiteNum(rec.phase);
+            if (phase !== undefined) sample.phase = phase;
+            const controlHz = finiteNum(rec.controlHz);
+            if (controlHz !== undefined && controlHz > 0) sample.controlHz = controlHz;
+            if (typeof rec.sectionId === 'string' && rec.sectionId.trim()) {
+              sample.sectionId = rec.sectionId.trim().slice(0, 80);
+            }
+            if (typeof rec.done === 'boolean') sample.done = rec.done;
+            if (typeof rec.fall === 'boolean') sample.fall = rec.fall;
+            normalizedSamples.push(sample);
+          }
+          if (normalizedSamples.length > 0) {
+            try {
+              await appendSim2RealTelemetryWithResult(
+                {
+                  runId,
+                  modelId: created.deployment.modelId,
+                  deviceId,
+                  source: 'import',
+                  attested: false,
+                  samples: normalizedSamples,
+                  idempotencyKey: `board-run-telemetry-${created.deployment.id}`,
+                },
+                owner,
+              );
+              telemetryRecorded = normalizedSamples.length;
+            } catch {
+              // Telemetry attachment is best-effort; never fail a persisted board-run ledger write.
+            }
+          }
+        }
+        if (idempotencyKey) response.setHeader('Idempotency-Key', idempotencyKey);
+        response.status(created.duplicate ? 200 : 201).json({
+          ok: true,
+          duplicate: created.duplicate,
+          deployment: created.deployment,
+          ...(created.duplicate ? { idempotentReplay: true } : {}),
+          ...(telemetryRecorded > 0 ? { telemetryRecorded } : {}),
+        });
+      } catch (error) {
+        storageError(request, response, error, 'sim2real-deployment-board-run');
       }
     }),
   );

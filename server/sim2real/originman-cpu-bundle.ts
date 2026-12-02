@@ -417,6 +417,80 @@ export async function buildOriginmanX5CpuBundle(
   const referenceJsonBytes = Buffer.from(JSON.stringify(trajectory) + '\n', 'utf8');
   const jointMapBytes = loadJointMapBytes();
 
+  const qualityGatePassed = Boolean(
+    refMetrics?.qualityGatePassed ??
+    (refMetrics?.gate as { completed?: boolean } | undefined)?.completed,
+  );
+  const policySelection =
+    typeof refMetrics?.policySelection === 'string' ? refMetrics.policySelection : null;
+  const trainingSteps =
+    typeof run.metrics?.trainingSteps === 'number' && Number.isFinite(run.metrics.trainingSteps)
+      ? run.metrics.trainingSteps
+      : typeof run.training?.originmanReferenceSummary?.trainingSteps === 'number' &&
+          Number.isFinite(run.training.originmanReferenceSummary.trainingSteps)
+        ? run.training.originmanReferenceSummary.trainingSteps
+        : null;
+  const trackingRmseRad =
+    typeof refMetrics?.trackingRmseRad === 'number' && Number.isFinite(refMetrics.trackingRmseRad)
+      ? refMetrics.trackingRmseRad
+      : null;
+  const zeroResidualRmseRad =
+    typeof refMetrics?.zeroResidualRmseRad === 'number' &&
+    Number.isFinite(refMetrics.zeroResidualRmseRad)
+      ? refMetrics.zeroResidualRmseRad
+      : null;
+  const improvementPct =
+    typeof refMetrics?.improvementPct === 'number' && Number.isFinite(refMetrics.improvementPct)
+      ? refMetrics.improvementPct
+      : trackingRmseRad !== null && zeroResidualRmseRad !== null && zeroResidualRmseRad > 0
+        ? Number(((1 - trackingRmseRad / zeroResidualRmseRad) * 100).toFixed(2))
+        : null;
+  const rmseRatio =
+    typeof refMetrics?.rmseRatio === 'number' && Number.isFinite(refMetrics.rmseRatio)
+      ? refMetrics.rmseRatio
+      : trackingRmseRad !== null && zeroResidualRmseRad !== null && zeroResidualRmseRad > 0
+        ? Number((trackingRmseRad / zeroResidualRmseRad).toFixed(4))
+        : null;
+  const rmseGateThreshold =
+    typeof refMetrics?.rmseGateThreshold === 'number' &&
+    Number.isFinite(refMetrics.rmseGateThreshold)
+      ? refMetrics.rmseGateThreshold
+      : 0.75;
+  const meetsStrictGainGate =
+    typeof refMetrics?.meetsStrictGainGate === 'boolean'
+      ? refMetrics.meetsStrictGainGate
+      : rmseRatio !== null
+        ? rmseRatio <= rmseGateThreshold
+        : null;
+  const baselineFallback = policySelection === 'reference-baseline';
+  const quickCheck = trainingSteps !== null && trainingSteps > 0 && trainingSteps <= 32_768;
+  const silentFailure =
+    typeof refMetrics?.silentFailure === 'boolean'
+      ? refMetrics.silentFailure
+      : baselineFallback || (improvementPct !== null && improvementPct <= 0.05);
+  const silentFailureReason =
+    typeof refMetrics?.silentFailureReason === 'string' && refMetrics.silentFailureReason.trim()
+      ? refMetrics.silentFailureReason.trim()
+      : baselineFallback
+        ? 'baseline-fallback-zero-gain'
+        : silentFailure
+          ? 'ppo-zero-gain'
+          : null;
+  const recommendedForBoard = !baselineFallback && !quickCheck && !silentFailure;
+  const recommendedFlags = {
+    safe: '--safe --confirm YES',
+    staged: '--alpha 0.6 --speed 1.0 --confirm YES',
+    full: '--alpha 1.0 --speed 1.0 --confirm YES',
+    lowHzFallback: '--read-period 0.08 --write-hz 20 --confirm YES',
+  };
+  const deploymentAdvisory = baselineFallback
+    ? '警告：本包策略为零残差参考基线（PPO 未优于基线，跟踪提升 0%），仅原速回放、无残差补偿，不推荐直接上机。'
+    : silentFailure
+      ? `警告：本包策略相对零残差基线无有效跟踪增益（提升 ${improvementPct ?? 0}%），属于静默失败风险产物，不推荐直接上机。`
+      : quickCheck
+        ? `警告：本包为低步数快检产物（${trainingSteps} 步），仅用于验证链路，不代表正式训练效果，不推荐直接上机。`
+        : null;
+
   const manifest = {
     schemaVersion: 1,
     runId: run.id,
@@ -427,6 +501,8 @@ export async function buildOriginmanX5CpuBundle(
       bpuQuantizationRequired: false,
       threads: 1,
       controlHz: 50,
+      defaultWriteHz: 25,
+      defaultReadPeriodSec: 0.06,
     },
     policySha256,
     trajectorySha256,
@@ -444,12 +520,24 @@ export async function buildOriginmanX5CpuBundle(
     residualScale18: [...RESIDUAL_SCALE_18],
     jointLimitsRad18: Array.from({ length: 18 }, () => [-2.09, 2.09]),
     observationLayout: referenceManifest.contract.observationLayout,
-    qualityGatePassed: Boolean(
-      refMetrics?.qualityGatePassed ??
-      (refMetrics?.gate as { completed?: boolean } | undefined)?.completed,
-    ),
+    qualityGatePassed,
+    ...(policySelection ? { policySelection } : {}),
+    ...(trainingSteps !== null ? { trainingSteps } : {}),
+    ...(trackingRmseRad !== null ? { trackingRmseRad } : {}),
+    ...(zeroResidualRmseRad !== null ? { zeroResidualRmseRad } : {}),
+    ...(improvementPct !== null ? { improvementPct } : {}),
+    ...(rmseRatio !== null ? { rmseRatio } : {}),
+    rmseGateThreshold,
+    ...(meetsStrictGainGate !== null ? { meetsStrictGainGate } : {}),
+    baselineFallback,
+    quickCheck,
+    silentFailure,
+    ...(silentFailureReason ? { silentFailureReason } : {}),
+    recommendedForBoard,
+    recommendedFlags,
+    ...(deploymentAdvisory ? { deploymentAdvisory } : {}),
     calibrationNotice:
-      'joint_map.json 中的 rad_per_pwm=0.00418 为工程默认比例；真机运行前请先执行 --selftest、扶机保护并从 --speed 0.5 半速与低 alpha 开始。',
+      'joint_map.json 中的 rad_per_pwm=0.00418 为工程默认比例；真机运行前请先执行 --preflight、扶机保护并从 --safe（等价 --alpha 0.25 --speed 0.5）分阶段提幅至 --alpha 0.6 与 --alpha 1.0。',
   };
   const manifestBytes = Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8');
 
@@ -458,7 +546,7 @@ export async function buildOriginmanX5CpuBundle(
 本包使用 **RDK X5 CPU + ONNX Runtime（CPUExecutionProvider）** 直接推理 \`78 -> 18\` 策略，**无需 BPU 编译/量化**。
 
 - Run ID：\`${run.id}\`
-- 契约：\`${REFERENCE_CONTRACT}\`（50 Hz，78 维观测 → 18 路关节残差）
+- 契约：\`${REFERENCE_CONTRACT}\`（50 Hz 推理与 IMU，默认 25 Hz 舵机写入 + 0.06s 轮询防串口竞争）
 - 帧数 / 时长：${trajectory.joint_pos.length} 帧（${(trajectory.joint_pos.length / trajectory.fps).toFixed(2)} 秒，超前补偿 ${referenceLeadFrames} 帧）
 - 策略 SHA-256：\`${policySha256}\`
 - 轨迹 SHA-256：\`${trajectorySha256}\`
@@ -477,15 +565,16 @@ python3 act_onnx.py --bundle . --preflight
 sudo systemctl stop originman.service
 python3 act_onnx.py --bundle . --preflight
 
-# 3) 有人扶机保护下，先半速（--speed 0.5）低幅度（--alpha 0.3）跑完完整舞段（默认按总帧数自动计算时长，无需手写 --seconds）
-python3 act_onnx.py --speed 0.5 --alpha 0.3 --confirm YES --csv /tmp/run-half.csv
+# 3) 有人扶机保护下，先用谨慎档 --safe（等价 --alpha 0.25 --speed 0.5）跑完完整舞段（默认按总帧数自动计算时长，无需手写 --seconds）
+python3 act_onnx.py --safe --confirm YES --csv /tmp/run-safe.csv
 
-# 4) 确认方向与姿态正常后再按需调至原速（自动跑满完整舞段）；结束后恢复系统服务
-python3 act_onnx.py --speed 1.0 --alpha 0.6 --confirm YES --csv /tmp/run-full.csv
+# 4) 确认方向与姿态正常后分阶段提幅（默认 --alpha 1.0 --speed 1.0 全幅原速；若串口偏忙可加 --read-period 0.08 --write-hz 20）；结束后恢复系统服务
+python3 act_onnx.py --alpha 0.6 --speed 1.0 --confirm YES --csv /tmp/run-staged.csv
+python3 act_onnx.py --alpha 1.0 --speed 1.0 --confirm YES --csv /tmp/run-full.csv
 sudo systemctl start originman.service
 \`\`\`
 
-> 安全守卫：电池 < 12.75 V 拒跑；起播非直立拒跑；回读陈旧 > 300 ms 自动停；倾角超限自动停并回站姿。\`joint_map.json\` 中 \`rad_per_pwm\` 仍为默认比例，请务必保持现场扶机保护。
+> 安全守卫：电池 < 12.75 V 拒跑；起播非直立拒跑；回读陈旧自动按 \`--read-period\` 计算阈值防误杀；倾角超限自动停并回站姿。每次运行会在 \`<csv>.summary.json\` 写出结构化摘要（含 \`tilt_peak\`、\`writes_sent\`、\`hz\`、\`reason\`），可通过平台 \`rdk_deployment_record_board_run\` 或 \`POST /api/sim2real/deployments/board-runs\` 回写部署台账。\`joint_map.json\` 中 \`rad_per_pwm\` 仍为默认比例，请务必保持现场扶机保护。
 `;
   const readmeBytes = Buffer.from(readmeText, 'utf8');
 
@@ -509,6 +598,17 @@ sudo systemctl start originman.service
     sha256: sha256Hex(archive),
     policySha256,
     trajectorySha256,
+    qualityGatePassed,
+    policySelection,
+    baselineFallback,
+    quickCheck,
+    silentFailure,
+    ...(silentFailureReason ? { silentFailureReason } : {}),
+    ...(improvementPct !== null ? { improvementPct } : {}),
+    ...(rmseRatio !== null ? { rmseRatio } : {}),
+    ...(meetsStrictGainGate !== null ? { meetsStrictGainGate } : {}),
+    recommendedForBoard,
+    recommendedFlags,
     filename: `originman-x5-cpu-${run.id}.zip`,
   };
 }

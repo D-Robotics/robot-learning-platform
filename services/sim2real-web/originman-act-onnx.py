@@ -32,6 +32,78 @@ RECORDING_SLOT = np.array([1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=np.flo
 MIN_BATTERY_MV = 12750
 SELFTEST_DEFAULT_SECONDS = 2.0
 AUTO_DURATION_PADDING_SECONDS = 3.0
+DEFAULT_ALPHA = 1.0
+DEFAULT_SPEED = 1.0
+SAFE_ALPHA = 0.25
+SAFE_SPEED = 0.5
+DEFAULT_WRITE_HZ = 25.0
+DEFAULT_READ_PERIOD = 0.06
+RECOMMENDED_FLAGS = {
+    "safe": "--safe --confirm YES",
+    "staged": "--alpha 0.6 --speed 1.0 --confirm YES",
+    "full": "--alpha 1.0 --speed 1.0 --confirm YES",
+    "lowHzFallback": "--read-period 0.08 --write-hz 20 --confirm YES",
+}
+
+
+def compute_effective_obs_age_stop_ms(
+    requested_ms: float,
+    read_period: float,
+    read_ch: int,
+    n_channels: int = 18,
+) -> float:
+    """Guarantee stale-obs watchdog stays comfortably above a full round-robin servo poll cycle."""
+    cycles = math.ceil(max(1, int(n_channels)) / max(1, int(read_ch)))
+    min_safe_ms = cycles * max(0.005, float(read_period)) * 1000.0 * 1.45 + 120.0
+    return round(max(float(requested_ms), min_safe_ms), 1)
+
+
+def resolve_runtime_params(args, n_channels: int = 18) -> dict:
+    """Resolve effective authority/speed/bus-timing parameters (--safe preset vs full defaults)."""
+    safe_preset = bool(getattr(args, "safe", False))
+    raw_alpha = getattr(args, "alpha", None)
+    raw_speed = getattr(args, "speed", None)
+    alpha = float(raw_alpha) if raw_alpha is not None else (SAFE_ALPHA if safe_preset else DEFAULT_ALPHA)
+    speed = float(raw_speed) if raw_speed is not None else (SAFE_SPEED if safe_preset else DEFAULT_SPEED)
+    alpha = max(0.0, min(1.0, alpha))
+    speed = max(0.05, speed)
+    write_hz = float(getattr(args, "write_hz", DEFAULT_WRITE_HZ))
+    read_period = max(0.005, float(getattr(args, "read_period", DEFAULT_READ_PERIOD)))
+    read_ch = max(1, int(getattr(args, "read_ch", 6)))
+    requested_obs_age_ms = float(getattr(args, "obs_age_stop_ms", 300.0))
+    effective_obs_age_ms = compute_effective_obs_age_stop_ms(
+        requested_obs_age_ms, read_period, read_ch, n_channels
+    )
+    reduced_authority = alpha < 0.999 or speed < 0.999
+    return {
+        "safePreset": safe_preset,
+        "alpha": round(alpha, 4),
+        "speed": round(speed, 4),
+        "writeHz": round(write_hz, 2),
+        "readPeriodSec": round(read_period, 4),
+        "readCh": read_ch,
+        "requestedObsAgeStopMs": round(requested_obs_age_ms, 1),
+        "obsAgeStopMs": effective_obs_age_ms,
+        "reducedAuthority": reduced_authority,
+    }
+
+
+def write_servos_locked(board, dt_sec: float, targets):
+    """Serialize bus-servo writes against background read_pos polling on half-duplex UART."""
+    bus_lock = getattr(board, "servo_read_lock", None)
+    if bus_lock is not None:
+        with bus_lock:
+            board.bus_servo_set_position(dt_sec, targets)
+    else:
+        board.bus_servo_set_position(dt_sec, targets)
+
+
+def write_summary_sidecar(csv_path: str, summary: dict) -> str:
+    """Persist structured run summary next to the CSV log for ledger ingestion."""
+    sidecar = Path(str(csv_path) + ".summary.json")
+    sidecar.parent.mkdir(parents=True, exist_ok=True)
+    sidecar.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return str(sidecar)
 
 
 def sha256_file(path: Path) -> str:
@@ -406,10 +478,31 @@ def main():
     )
     ap.add_argument("--dry", action="store_true", help="Read real sensors and run CPU inference without writing servos")
     ap.add_argument("--confirm", default="", help="Pass YES to authorize live motor actuation")
-    ap.add_argument("--alpha", type=float, default=0.3, help="Authority blend from stance (0.3 cautious .. 1.0 full)")
+    ap.add_argument(
+        "--safe",
+        action="store_true",
+        help="Cautious first-run preset: sets --alpha 0.25 --speed 0.5 (explicit --alpha/--speed still override)",
+    )
+    ap.add_argument(
+        "--alpha",
+        type=float,
+        default=None,
+        help="Authority blend from stance (default 1.0 full; 0.25 when --safe is set)",
+    )
     ap.add_argument("--act-scale", type=float, default=1.0, help="Residual scale (0.0 = pure reference tracking)")
-    ap.add_argument("--speed", type=float, default=0.5, help="Playback speed multiplier (start at 0.5 half-speed)")
+    ap.add_argument(
+        "--speed",
+        type=float,
+        default=None,
+        help="Playback speed multiplier (default 1.0 full; 0.5 when --safe is set)",
+    )
     ap.add_argument("--rate", type=float, default=50.0, help="Control loop target Hz")
+    ap.add_argument(
+        "--write-hz",
+        type=float,
+        default=DEFAULT_WRITE_HZ,
+        help="Max bus-servo write rate in Hz (default 25.0 to prevent serial contention; <=0 writes every tick)",
+    )
     ap.add_argument(
         "--seconds",
         type=float,
@@ -418,9 +511,19 @@ def main():
     )
     ap.add_argument("--slew", type=float, default=0.08, help="Max per-step target delta (rad)")
     ap.add_argument("--slew-meas", type=float, default=0.35, help="Max delta from measured angle (rad)")
-    ap.add_argument("--obs-age-stop-ms", type=float, default=300.0, help="Abort when servo readback is older than this (ms)")
+    ap.add_argument(
+        "--obs-age-stop-ms",
+        type=float,
+        default=300.0,
+        help="Minimum stale-obs abort limit in ms (auto-scaled upward when --read-period increases)",
+    )
     ap.add_argument("--read-ch", type=int, default=6, help="Servos polled per readback cycle")
-    ap.add_argument("--read-period", type=float, default=0.04, help="Readback polling period (s)")
+    ap.add_argument(
+        "--read-period",
+        type=float,
+        default=DEFAULT_READ_PERIOD,
+        help="Readback polling period in seconds (default 0.06 to reduce UART contention)",
+    )
     ap.add_argument("--tilt-stop", type=float, default=32.0, help="Filtered tilt watchdog limit (deg)")
     ap.add_argument("--settle-deg", type=float, default=8.0, help="Abort if tilt exceeds this in first 1 s")
     ap.add_argument("--ramp-in", type=float, default=0.8, help="Ramp-in seconds from stance")
@@ -471,11 +574,16 @@ def main():
         print("REFUSED: pass --confirm YES after stopping originman.service and preparing a spotter.")
         sys.exit(2)
 
-    recommended_run_seconds = compute_run_seconds(len(joint_pos), fps, a.speed, None, selftest=False)
+    runtime_cfg = resolve_runtime_params(a, n_channels=18)
+    eff_alpha = runtime_cfg["alpha"]
+    eff_speed = runtime_cfg["speed"]
+    eff_write_hz = runtime_cfg["writeHz"]
+    eff_read_period = runtime_cfg["readPeriodSec"]
+    recommended_run_seconds = compute_run_seconds(len(joint_pos), fps, eff_speed, None, selftest=False)
     effective_seconds = compute_run_seconds(
-        len(joint_pos), fps, a.speed, a.seconds, selftest=bool(a.selftest or a.preflight)
+        len(joint_pos), fps, eff_speed, a.seconds, selftest=bool(a.selftest or a.preflight)
     )
-    recommended_start_cmd = "python3 act_onnx.py --bundle . --speed 0.5 --alpha 0.25 --confirm YES"
+    recommended_start_cmd = "python3 act_onnx.py --bundle . --safe --confirm YES"
 
     try:
         session = create_cpu_session(policy_bytes)
@@ -701,7 +809,7 @@ def main():
                     with lock:
                         snap[ch] = p
                         stamp[ch] = time.monotonic()
-            rest = a.read_period - (time.monotonic() - t_poll)
+            rest = eff_read_period - (time.monotonic() - t_poll)
             if rest > 0:
                 time.sleep(rest)
 
@@ -730,6 +838,7 @@ def main():
                     "selftest": summary,
                     "recommendedRunSeconds": recommended_run_seconds,
                     "recommendedStartCommand": recommended_start_cmd,
+                    "recommendedFlags": RECOMMENDED_FLAGS,
                     "blockers": summary["blockers"],
                 }
                 print(f"PREFLIGHT_{'PASS' if ok else 'FAIL'} " + json.dumps(combined))
@@ -788,7 +897,28 @@ def main():
                 v = float(np.clip(q_rad20[idx], -2.09, 2.09))
                 pwm = int(round(pwm_zero[name] + sign[name] * ((v - stance20[idx]) / rad_per_pwm)))
                 targets.append([ch, max(0, min(1000, pwm))])
-            board.bus_servo_set_position(dt_sec, targets)
+            write_servos_locked(board, dt_sec, targets)
+
+        runtime_cfg = resolve_runtime_params(a, n_channels=max(1, len(servo)))
+        effective_obs_age_stop_ms = runtime_cfg["obsAgeStopMs"]
+        run_config_payload = {
+            "runId": manifest.get("runId"),
+            "policySha256": manifest.get("policySha256"),
+            "mode": "dry" if a.dry else "live",
+            **runtime_cfg,
+            "actScale": round(float(a.act_scale), 4),
+            "rateHz": round(float(a.rate), 2),
+            "tiltStopDeg": round(float(a.tilt_stop), 2),
+            "seconds": effective_seconds,
+        }
+        print("RUN_CONFIG " + json.dumps(run_config_payload), flush=True)
+        if runtime_cfg["reducedAuthority"]:
+            print(
+                f"WARNING: REDUCED AUTHORITY ACTIVE (alpha={eff_alpha}, speed={eff_speed}"
+                + (", --safe preset" if runtime_cfg["safePreset"] else "")
+                + ") -- motion amplitude/speed is scaled down; pass --alpha 1.0 --speed 1.0 for full authority.",
+                flush=True,
+            )
 
         q_meas20, _ = measure_q20(stance20)
         prev_q18 = q_meas20[2:].copy()
@@ -798,8 +928,14 @@ def main():
         ref18 = joint_pos[:, 2:]
         n_frames = len(ref18)
         dt = 1.0 / a.rate
+        write_interval = (1.0 / eff_write_hz) if eff_write_hz > 0 else 0.0
+        write_dt = max(dt, write_interval) if write_interval > 0 else dt
         min_rate = a.min_rate if a.min_rate > 0 else 0.8 * a.rate
         tilt_lp = 0.0
+        tilt_peak = 0.0
+        tilt_lp_peak = 0.0
+        writes_sent = 0
+        last_write_t = -1e9
         stale_s = 0.0
         t0 = time.time()
         t_prev = 0.0
@@ -829,16 +965,20 @@ def main():
                     cos_t = float(np.clip(np.dot(acc / nrm, ref_grav), -1.0, 1.0))
                     tilt_deg = float(math.degrees(math.acos(cos_t)))
                     tilt_lp = 0.85 * tilt_lp + 0.15 * tilt_deg
+                    if tilt_deg > tilt_peak:
+                        tilt_peak = tilt_deg
+                    if tilt_lp > tilt_lp_peak:
+                        tilt_lp_peak = tilt_lp
                     if tilt_lp > a.tilt_stop:
                         stop_reason = f"tilt {tilt_lp:.1f}>{a.tilt_stop}"
                         break
 
                     q_meas20, obs_age = measure_q20(q_meas20)
                     dt_real = max(1e-3, now - t_prev) if step_idx > 0 else dt
-                    if obs_age > a.obs_age_stop_ms / 1000.0:
+                    if obs_age > effective_obs_age_stop_ms / 1000.0:
                         stale_s += dt_real
                         if stale_s > 0.5:
-                            stop_reason = f"obs_stale age={obs_age * 1000:.0f}ms"
+                            stop_reason = f"obs_stale age={obs_age * 1000:.0f}ms>{effective_obs_age_stop_ms:.0f}ms"
                             break
                     else:
                         stale_s = 0.0
@@ -853,14 +993,14 @@ def main():
                         R_IMU, np.radians(np.array(imu[3:6], dtype=np.float32))
                     ).astype(np.float32)
 
-                    frame = int(now * fps * a.speed)
+                    frame = int(now * fps * eff_speed)
                     if frame >= n_frames:
                         frame = n_frames - 1
                         stop_reason = "dance_end"
                     cmd_frame = min(frame + lead_frames, n_frames - 1)
 
                     obs = build_observation_78(
-                        up_body, gyro_rad, q18, dq18_lp, neutral18, ref18[frame], frame, n_frames, now * a.speed, bpm
+                        up_body, gyro_rad, q18, dq18_lp, neutral18, ref18[frame], frame, n_frames, now * eff_speed, bpm
                     )
                     (raw_act,) = session.run(["action"], {"observation": obs})
                     prev_act18, raw_tgt18 = step_residual_target(
@@ -870,15 +1010,21 @@ def main():
                     raw_tgt20[2:] = raw_tgt18
 
                     frac = 1.0 if a.ramp_in <= 0 else min(1.0, now / a.ramp_in)
-                    a_eff = a.alpha * frac
+                    a_eff = eff_alpha * frac
                     if now < 1.0 and tilt_lp > a.settle_deg:
                         stop_reason = f"not_ready tilt {tilt_lp:.1f}>{a.settle_deg} in first 1s"
                         break
                     tgt20 = stance20 + a_eff * (raw_tgt20 - stance20)
                     tgt20 = np.clip(tgt20, prev_tgt20 - a.slew, prev_tgt20 + a.slew)
                     tgt20 = np.clip(tgt20, q_meas20 - a.slew_meas, q_meas20 + a.slew_meas)
-                    if not a.dry:
-                        write_q20(tgt20, dt)
+                    if not a.dry and (
+                        write_interval <= 0.0
+                        or (now - last_write_t) >= (write_interval - 1e-4)
+                        or stop_reason == "dance_end"
+                    ):
+                        write_q20(tgt20, write_dt)
+                        last_write_t = now
+                        writes_sent += 1
                     prev_tgt20 = tgt20
 
                     writer.writerow(
@@ -908,18 +1054,31 @@ def main():
                     except Exception as exc:
                         print("return-to-stance warning:", exc)
                 elapsed = round(time.time() - t0, 2)
-                print(
-                    "ACT_STOP "
-                    + json.dumps(
-                        {
-                            "reason": stop_reason,
-                            "frames": step_idx,
-                            "seconds": elapsed,
-                            "tilt_lp": round(tilt_lp, 2),
-                            "hz": round(step_idx / max(1e-6, elapsed), 1),
-                        }
-                    )
-                )
+                stop_summary = {
+                    "runId": manifest.get("runId"),
+                    "policySha256": manifest.get("policySha256"),
+                    "mode": "dry" if a.dry else "live",
+                    "status": "completed" if stop_reason in ("completed", "dance_end", "time_limit") else "failed",
+                    "reason": stop_reason,
+                    "frames": step_idx,
+                    "seconds": elapsed,
+                    "tilt_lp": round(tilt_lp, 2),
+                    "tilt_peak": round(tilt_peak, 2),
+                    "tilt_lp_peak": round(tilt_lp_peak, 2),
+                    "hz": round(step_idx / max(1e-6, elapsed), 1),
+                    "alpha": eff_alpha,
+                    "speed": eff_speed,
+                    "write_hz": eff_write_hz,
+                    "read_period": eff_read_period,
+                    "obs_age_stop_ms": effective_obs_age_stop_ms,
+                    "writes_sent": writes_sent,
+                    "csvPath": str(Path(a.csv)),
+                }
+                try:
+                    stop_summary["summaryPath"] = write_summary_sidecar(a.csv, stop_summary)
+                except Exception as exc:
+                    print("summary-sidecar warning:", exc)
+                print("ACT_STOP " + json.dumps(stop_summary))
     finally:
         stop_reader.set()
 

@@ -378,4 +378,111 @@ print("ZIP_AND_NPZ_OK")
     expect(crossOwner.ok).toBe(false);
     if (!crossOwner.ok) expect(crossOwner.code).toBe('ORIGINMAN_CPU_BUNDLE_TRAJECTORY_UNAVAILABLE');
   });
+
+  it('surfaces silentFailure, recommendedFlags, bus defaults, and unified --safe README for zero-gain baseline fallback runs', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'originman-cpu-silent-fail-'));
+    tempDirs.push(root);
+    process.env.RDK_SIM2REAL_STORAGE_DIR = root;
+    process.env.RDK_SIM2REAL_DEPLOYMENT = 'local';
+    invalidateSim2RealStoreCacheForTest();
+
+    const prepared = await prepareOriginmanMotion({ presetId: 'example-arms-preset' });
+    const onnxBytes = Buffer.from('originman-baseline-fallback-onnx');
+    const policySha256 = createHash('sha256').update(onnxBytes).digest('hex');
+    await retainPolicyArtifact(policySha256, onnxBytes, undefined);
+
+    const run = await createSim2RealRun({
+      modelId: BUILTIN_MICRODUCK_MODEL.id,
+      backend: 'local',
+      status: 'completed',
+      mock: false,
+      taskId: 'originman-reference-track',
+      contractId: 'custom-policy-originman-reference-v2',
+      externalRunId: 'worker-ref-silent-fail-1',
+      summary: 'completed',
+      training: {
+        profile: 'standard',
+        engine: 'originman-reference-ppo',
+        algorithm: 'ppo',
+        video: false,
+        originmanReferenceComposition: prepared.provenance,
+        originmanReferenceSummary: {
+          trainingSteps: 524288,
+          seed: 7,
+          frames: prepared.trajectory.joint_pos.length,
+          fps: prepared.trajectory.fps,
+          trajectorySha256: prepared.provenance.trajectorySha256,
+        },
+      },
+      artifact: {
+        artifactId: 'policy',
+        artifactRef: 'artifact://policy.onnx',
+        kind: 'compiled',
+        format: 'onnx',
+        sha256: policySha256,
+        deployable: false,
+      },
+      metrics: {
+        engine: 'originman-reference-ppo',
+        contractValid: true,
+        observationSize: 78,
+        actionSize: 18,
+        trainingSteps: 524288,
+        originmanReference: {
+          trajectorySha256: prepared.provenance.trajectorySha256,
+          sceneSha256: MESH_SCENE,
+          referenceLeadFrames: 4,
+          qualityGatePassed: true,
+          policySelection: 'reference-baseline',
+          trackingRmseRad: 0.09,
+          zeroResidualRmseRad: 0.09,
+        },
+      },
+    });
+
+    const exported = await buildOriginmanX5CpuBundle(run, undefined, 'local-dev');
+    expect(exported.ok).toBe(true);
+    if (!exported.ok) return;
+    expect(exported.baselineFallback).toBe(true);
+    expect(exported.policySelection).toBe('reference-baseline');
+    expect(exported.quickCheck).toBe(false);
+    expect(exported.silentFailure).toBe(true);
+    expect(exported.recommendedForBoard).toBe(false);
+    expect(exported.recommendedFlags).toEqual({
+      safe: '--safe --confirm YES',
+      staged: '--alpha 0.6 --speed 1.0 --confirm YES',
+      full: '--alpha 1.0 --speed 1.0 --confirm YES',
+      lowHzFallback: '--read-period 0.08 --write-hz 20 --confirm YES',
+    });
+    const zipPath = path.join(root, exported.filename);
+    await fs.writeFile(zipPath, exported.bytes);
+    const py = spawnSync(
+      'python3',
+      [
+        '-c',
+        `import json, sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "r") as zf:
+    m = json.loads(zf.read("manifest.json").decode("utf-8"))
+    readme = zf.read("README.md").decode("utf-8")
+assert m["policySelection"] == "reference-baseline"
+assert m["baselineFallback"] is True
+assert m["quickCheck"] is False
+assert m["silentFailure"] is True
+assert m["recommendedForBoard"] is False
+assert m["improvementPct"] == 0
+assert m["recommendedFlags"]["safe"] == "--safe --confirm YES"
+assert m["recommendedFlags"]["full"] == "--alpha 1.0 --speed 1.0 --confirm YES"
+assert m["runtime"]["defaultWriteHz"] == 25
+assert m["runtime"]["defaultReadPeriodSec"] == 0.06
+assert "零残差" in m["deploymentAdvisory"]
+assert "--safe --confirm YES" in readme
+assert "--alpha 0.3" not in readme
+print("MANIFEST_GUARD_OK")`,
+        zipPath,
+      ],
+      { encoding: 'utf8' },
+    );
+    expect(py.status, py.stderr).toBe(0);
+    expect(py.stdout).toContain('MANIFEST_GUARD_OK');
+  });
 });

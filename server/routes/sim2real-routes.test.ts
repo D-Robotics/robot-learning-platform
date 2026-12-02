@@ -5466,6 +5466,218 @@ describe('Sim2Real HTTP routes', () => {
     await fs.writeFile(path.join(root, 'package.json'), JSON.stringify({ version: '9.9.9-test' }));
     expect(workspacePackageVersion(moduleDirectory)).toBe('9.9.9-test');
   });
+
+  it('persists verified physical board runs via POST /deployments/board-runs with digest verification, idempotency, and unattested telemetry', async () => {
+    const router = await fixture();
+    const policySha256 = 'c'.repeat(64);
+    const run = await createSim2RealRun({
+      modelId: BUILTIN_MICRODUCK_MODEL.id,
+      backend: 'local',
+      mock: false,
+      status: 'completed',
+      contractId: 'custom-policy-originman-reference-v2',
+      taskId: 'originman-reference-track',
+      training: { engine: 'originman-reference-v2', profile: 'standard' },
+      artifact: {
+        artifactId: 'art-policy-1',
+        artifactRef: 'runs/test/policy.onnx',
+        kind: 'source',
+        format: 'onnx',
+        runtime: 'cpu-onnx',
+        sha256: policySha256,
+        deployable: true,
+      },
+    });
+
+    // Digest mismatch must be rejected with 409.
+    const mismatch = await invoke(router, 'post', '/api/sim2real/deployments/board-runs', {
+      body: {
+        runId: run.id,
+        deviceId: 'x5-board-01',
+        policySha256: 'd'.repeat(64),
+        status: 'completed',
+        stopReason: 'trajectory_complete',
+        frames: 800,
+        seconds: 16,
+      },
+    });
+    expect(mismatch.statusCode).toBe(409);
+    expect(mismatch.body).toMatchObject({ ok: false, error: 'SIM2REAL_BOARD_RUN_DIGEST_MISMATCH' });
+
+    // Valid board run persists mode='board-run', attested=false, and attaches unattested telemetry.
+    const created = await invoke(router, 'post', '/api/sim2real/deployments/board-runs', {
+      headers: { 'idempotency-key': 'board-run-idem-1' },
+      body: {
+        runId: run.id,
+        deviceId: 'x5-board-01',
+        deviceLabel: 'OriginMan X5 #1',
+        targetPlatform: 'rdk-x5',
+        source: 'cpu-bundle-cli',
+        runner: 'act_onnx.py',
+        policySha256,
+        status: 'completed',
+        stopReason: 'trajectory_complete',
+        frames: 800,
+        seconds: 16.0,
+        hz: 50.0,
+        tiltPeakDeg: 8.7,
+        alpha: 0.25,
+        speed: 0.5,
+        writeHz: 25,
+        writesSent: 400,
+        readPeriodSec: 0.06,
+        telemetrySamples: [
+          { t: 0.0, tiltDeg: 1.2 },
+          { t: 0.5, tiltDeg: 8.7 },
+        ],
+      },
+    });
+    expect(created.statusCode).toBe(201);
+    const createdBody = created.body as {
+      ok: boolean;
+      duplicate: boolean;
+      telemetryRecorded: number;
+      deployment: {
+        id: string;
+        mode: string;
+        status: string;
+        boardRunEvidence?: { attested: boolean; stopReason: string; writeHz?: number };
+      };
+    };
+    expect(createdBody.ok).toBe(true);
+    expect(createdBody.duplicate).toBe(false);
+    expect(createdBody.telemetryRecorded).toBe(2);
+    expect(createdBody.deployment.mode).toBe('board-run');
+    expect(createdBody.deployment.status).toBe('completed');
+    expect(createdBody.deployment.boardRunEvidence).toMatchObject({
+      attested: false,
+      stopReason: 'trajectory_complete',
+      writeHz: 25,
+    });
+
+    // Idempotent replay returns 200 with the exact same deployment id without re-writing telemetry.
+    const replay = await invoke(router, 'post', '/api/sim2real/deployments/board-runs', {
+      headers: { 'idempotency-key': 'board-run-idem-1' },
+      body: {
+        runId: run.id,
+        deviceId: 'x5-board-01',
+        deviceLabel: 'OriginMan X5 #1',
+        targetPlatform: 'rdk-x5',
+        source: 'cpu-bundle-cli',
+        runner: 'act_onnx.py',
+        policySha256,
+        status: 'completed',
+        stopReason: 'trajectory_complete',
+        frames: 800,
+        seconds: 16.0,
+      },
+    });
+    expect(replay.statusCode).toBe(200);
+    expect(replay.body as { duplicate: boolean; deployment: { id: string } }).toMatchObject({
+      duplicate: true,
+      deployment: { id: createdBody.deployment.id },
+    });
+
+    // Recorded deployment is visible in GET /deployments.
+    const listed = await invoke(router, 'get', '/api/sim2real/deployments');
+    expect(listed.statusCode).toBe(200);
+    const deployments = (listed.body as { deployments: Array<{ id: string; mode: string }> })
+      .deployments;
+    expect(
+      deployments.some((d) => d.id === createdBody.deployment.id && d.mode === 'board-run'),
+    ).toBe(true);
+  });
+
+  it('routes Studio Desktop Relay devices without SSH and fails fast on cloud RFC1918 SSH targets', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'rdk-sim2real-relay-connect-'));
+    roots.push(root);
+    process.env.RDK_SIM2REAL_STORAGE_DIR = path.join(root, 'storage');
+    process.env.RDK_DATA_DIR = path.join(root, 'data');
+    const { studioDesktopRelay } = await import('../sim2real/studio-desktop-relay.js');
+
+    const auth: Sim2RealAuthPort = {
+      isMultiUserDeployment: () => true,
+      resolvePrincipal: (request) => {
+        const accountId = String(request.headers['x-test-account'] || '');
+        return accountId ? { accountId } : null;
+      },
+      resolveAccessToken: () => null,
+    };
+    const router = createSim2RealRouter({ auth });
+
+    // 1. Live Studio Desktop Relay device appears in GET /device-connections and connects directly (200, no SSH).
+    const relayDeviceId = 'studio-0123456789abcdef01234567';
+    const relay = studioDesktopRelay.register('alice', [
+      {
+        id: relayDeviceId,
+        name: 'OriginMan X5 Relay',
+        status: 'connected',
+        boardPlatform: 'rdk-x5',
+        boardModel: 'RDK X5',
+      },
+    ]);
+    try {
+      const discovered = await invoke(router, 'get', '/api/sim2real/device-connections', {
+        headers: { 'x-test-account': 'alice' },
+      });
+      expect(discovered.statusCode).toBe(200);
+      expect(discovered.body).toMatchObject({
+        studioDesktop: { relayOnline: true, relayDeviceCount: 1 },
+        studioDevices: expect.arrayContaining([
+          expect.objectContaining({
+            id: relayDeviceId,
+            provider: 'studio-desktop-relay',
+            status: 'connected',
+          }),
+        ]),
+      });
+
+      const connected = await invoke(
+        router,
+        'post',
+        '/api/sim2real/device-connections/:connectionId/connect',
+        {
+          headers: { 'x-test-account': 'alice' },
+          params: { connectionId: relayDeviceId },
+        },
+      );
+      expect(connected.statusCode).toBe(200);
+      expect(connected.body).toMatchObject({
+        ok: true,
+        connection: { id: relayDeviceId, transport: 'studio-desktop-relay', tunnelActive: true },
+        probe: { ok: true, transport: 'studio-desktop-relay' },
+      });
+    } finally {
+      studioDesktopRelay.close('alice', relay.sessionId, relay.sessionToken);
+    }
+
+    // 2. Cloud multi-user mode fails fast (422) instead of timing out SSH on a private LAN IP.
+    const saved = await invoke(router, 'post', '/api/sim2real/device-connections', {
+      headers: { 'x-test-account': 'alice' },
+      body: {
+        label: 'Local USB X5',
+        host: '192.168.127.10',
+        username: 'root',
+        port: 22,
+      },
+    });
+    expect(saved.statusCode).toBe(201);
+    const savedId = (saved.body as { connection: { id: string } }).connection.id;
+    const blocked = await invoke(
+      router,
+      'post',
+      '/api/sim2real/device-connections/:connectionId/connect',
+      {
+        headers: { 'x-test-account': 'alice' },
+        params: { connectionId: savedId },
+      },
+    );
+    expect(blocked.statusCode).toBe(422);
+    expect(blocked.body).toMatchObject({
+      ok: false,
+      error: 'SIM2REAL_PRIVATE_LAN_REQUIRES_BRIDGE',
+    });
+  });
 });
 
 describe('admin platform-config routes', () => {

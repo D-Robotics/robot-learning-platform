@@ -11,6 +11,14 @@ import struct
 import subprocess
 import sys
 
+for _stream in (sys.stdout, sys.stderr):
+    _reconfigure = getattr(_stream, "reconfigure", None)
+    if callable(_reconfigure):
+        try:
+            _reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
 import gymnasium as gym
 import mujoco
 import numpy as np
@@ -253,22 +261,53 @@ class ReferenceTracking(gym.Env):
             "failure": failure,
             "tilt": tilt,
             "yaw": math.degrees(yaw),
+            "heightM": height,
             "jointAbsError": float(np.mean(np.abs(error))),
+            "jointMaxAbsError": float(np.max(np.abs(error))),
             "jointSquaredError": float(np.mean(error ** 2)),
         }
 
 
-def evaluate(env, policy, ranges=()):
+def evaluate(env, policy, ranges=(), telemetry_out=None):
     observations, _ = env.reset()
     frames = [env.data.qpos.copy()]
     errors, squared, tilts, peak = [], [], [], 0
-    for _ in env.target:
-        observations, _, failed, complete, data = env.step(policy(observations))
+    total_frames = max(1, len(env.target))
+    section_by_frame = {}
+    if telemetry_out is not None:
+        telemetry_out.clear()
+        for item in ranges:
+            for idx in range(item["from"], item["to"]):
+                section_by_frame[idx] = item["id"]
+    for idx, _ in enumerate(env.target):
+        action = policy(observations)
+        observations, reward, failed, complete, data = env.step(action)
         frames.append(env.data.qpos.copy())
         errors.append(data["jointAbsError"])
         squared.append(data["jointSquaredError"])
         tilts.append(data["tilt"])
         peak = max(peak, data["tilt"])
+        if telemetry_out is not None:
+            sample = {
+                "t": round((idx + 1) / HZ, 4),
+                "action": [round(float(v), 5) for v in np.asarray(action, dtype=np.float64).reshape(-1)],
+                "reward": round(float(reward), 5),
+                "done": bool(failed or complete),
+                "fall": bool(failed),
+                "controlHz": HZ,
+                "controlPeriodSeconds": round(1.0 / HZ, 4),
+                "trackingRmseRad": round(float(math.sqrt(data["jointSquaredError"])), 5),
+                "trackingMaeRad": round(float(data["jointAbsError"]), 5),
+                "maxAbsErrRad": round(float(data["jointMaxAbsError"]), 5),
+                "tiltDeg": round(float(data["tilt"]), 3),
+                "yawDeg": round(float(data["yaw"]), 3),
+                "heightM": round(float(data["heightM"]), 4),
+                "phase": round((idx + 1) / total_frames, 5),
+            }
+            section_id = section_by_frame.get(idx)
+            if section_id:
+                sample["sectionId"] = section_id
+            telemetry_out.append(sample)
         if failed or complete:
             break
     passed = (not failed and complete and peak < PROFILE["evaluation"]["maxTiltDeg"]
@@ -548,7 +587,8 @@ def train_and_export(bundle, output, trajectory, budget, num_envs, seed, evaluat
                     parity_error = max(parity_error, float(np.max(np.abs(values - torch_values))))
                 return values
 
-            result, frames = evaluate(evaluation_env, predict, ranges)
+            ckpt_telemetry = []
+            result, frames = evaluate(evaluation_env, predict, ranges, telemetry_out=ckpt_telemetry)
             if verify_parity:
                 result["onnxMaxAbsError"] = parity_error
                 if parity_error >= 1e-6:
@@ -561,7 +601,7 @@ def train_and_export(bundle, output, trajectory, budget, num_envs, seed, evaluat
             if best is None or score > best[0]:
                 candidate_weights.replace(output / "final.zip")
                 candidate_policy.replace(output / "policy.onnx")
-                best = (score, policy_sha, {**result, "selectedCheckpointSteps": learner.num_timesteps}, frames)
+                best = (score, policy_sha, {**result, "selectedCheckpointSteps": learner.num_timesteps}, frames, ckpt_telemetry)
             print(json.dumps({"event": "reference-checkpoint-evaluation", **checkpoints[-1]},
                              allow_nan=False), flush=True)
             if stop_when_passing and (
@@ -572,7 +612,7 @@ def train_and_export(bundle, output, trajectory, budget, num_envs, seed, evaluat
                        else learner.device.type)
         candidate_weights.unlink(missing_ok=True)
         candidate_policy.unlink(missing_ok=True)
-        _, policy_sha, result, frames = best
+        _, policy_sha, result, frames, best_telemetry = best
         if baseline is not None:
             comparison = {
                 "ppoTrackingRmseRad": result["trackingRmseRad"],
@@ -592,16 +632,23 @@ def train_and_export(bundle, output, trajectory, budget, num_envs, seed, evaluat
                     baseline_parity = max(baseline_parity, float(np.max(np.abs(values))))
                     return values
 
-                result, frames = evaluate(evaluation_env, predict_baseline, ranges)
+                baseline_telemetry = []
+                result, frames = evaluate(evaluation_env, predict_baseline, ranges, telemetry_out=baseline_telemetry)
                 if (not result["qualityGatePassed"] or baseline_parity >= 1e-6 or
                         abs(result["trackingRmseRad"] - baseline["trackingRmseRad"]) > 1e-9):
                     raise ValueError("exported reference baseline differs from its original simulation")
                 result.update(selectedCheckpointSteps=0, policySelection="reference-baseline",
                               onnxMaxAbsError=baseline_parity)
+                best_telemetry = baseline_telemetry
             else:
                 result["policySelection"] = "ppo"
             result.update(comparison)
         baseline_weights.unlink(missing_ok=True)
+        if best_telemetry:
+            (output / "telemetry.jsonl").write_text(
+                "\n".join(json.dumps(row, separators=(",", ":"), allow_nan=False) for row in best_telemetry) + "\n",
+                encoding="utf-8",
+            )
         if use_feedback:
             result["trainingFramesObserved"] = progress.observed_frames
         return str(learner.device), device_name, learner.num_timesteps, policy_sha, result, frames, checkpoints
@@ -675,6 +722,42 @@ def main():
                    referenceLeadFrames=env.reference_lead_frames,
                    zeroResidualRmseRad=report["gate"]["trackingRmseRad"],
                    zeroResidualFramesEvaluated=report["gate"]["framesEvaluated"])
+    zero_rmse = results.get("zeroResidualRmseRad")
+    delivered_rmse = results.get("trackingRmseRad")
+    if isinstance(zero_rmse, (int, float)) and zero_rmse > 0 and isinstance(delivered_rmse, (int, float)):
+        rmse_ratio = round(float(delivered_rmse) / float(zero_rmse), 6)
+        improvement_pct = 0.0 if results.get("policySelection") == "reference-baseline" else round((1.0 - rmse_ratio) * 100.0, 4)
+        quick_check = actual_steps <= 32_768
+        meets_strict = bool(
+            results.get("qualityGatePassed") is True
+            and results.get("policySelection") == "ppo"
+            and rmse_ratio <= 0.75
+        )
+        silent_failure = bool(
+            results.get("qualityGatePassed") is True
+            and (
+                results.get("policySelection") == "reference-baseline"
+                or (results.get("policySelection") == "ppo" and improvement_pct <= 0.05)
+            )
+        )
+        silent_reason = (
+            "ppo-unstable-fallback"
+            if silent_failure and results.get("policySelection") == "reference-baseline" and results.get("ppoStabilityPassed") is False
+            else "baseline-fallback-zero-gain"
+            if silent_failure and results.get("policySelection") == "reference-baseline"
+            else "ppo-negligible-gain"
+            if silent_failure
+            else None
+        )
+        results.update(
+            improvementPct=improvement_pct,
+            rmseRatio=rmse_ratio,
+            rmseGateThreshold=0.75,
+            meetsStrictGainGate=meets_strict,
+            silentFailure=silent_failure,
+            recommendedForBoard=bool(results.get("qualityGatePassed") is True and not silent_failure and not quick_check),
+            **({"silentFailureReason": silent_reason} if silent_reason else {}),
+        )
     if report.get("uncompensatedGate", {}).get("qualityGatePassed"):
         results["uncompensatedRmseRad"] = report["uncompensatedGate"]["trackingRmseRad"]
     if stance_profile:

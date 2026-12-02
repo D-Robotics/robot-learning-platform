@@ -142,6 +142,19 @@ export interface Sim2RealRunMetrics {
     maxTiltDeg: number;
     finalYawDeg: number;
     qualityGatePassed: boolean;
+    /** Delivered policy tracking RMSE improvement vs zero-residual baseline (%). */
+    improvementPct?: number;
+    /** Delivered policy tracking RMSE divided by zero-residual baseline RMSE. */
+    rmseRatio?: number;
+    /** Strict gain gate ratio ceiling (default 0.75 => >=25% RMSE reduction). */
+    rmseGateThreshold?: number;
+    /** True only when PPO passed quality gate and met strict gain ratio <= 0.75. */
+    meetsStrictGainGate?: boolean;
+    /** True when simulation gate passed but delivered policy gained <= 0.05% (baseline fallback or collapsed PPO). */
+    silentFailure?: boolean;
+    silentFailureReason?: string;
+    /** True only when quality gate passed, not a silent failure, and trained beyond quick-check budget. */
+    recommendedForBoard?: boolean;
     referenceSha256: string;
     sceneSha256: string;
     stanceProfile?: 'source-neutral-v1';
@@ -372,6 +385,22 @@ export interface Sim2RealTelemetrySample {
   controlHz?: number;
   /** Effective period corresponding to controlHz, in seconds. */
   controlPeriodSeconds?: number;
+  /** Frame-level joint tracking RMSE (rad) for reference-tracking evaluation rollouts. */
+  trackingRmseRad?: number;
+  /** Frame-level joint tracking MAE (rad) for reference-tracking evaluation rollouts. */
+  trackingMaeRad?: number;
+  /** Frame-level max absolute joint tracking error (rad). */
+  maxAbsErrRad?: number;
+  /** Frame-level torso tilt angle (degrees). */
+  tiltDeg?: number;
+  /** Frame-level torso yaw angle (degrees). */
+  yawDeg?: number;
+  /** Frame-level pelvis height (meters). */
+  heightM?: number;
+  /** Normalized choreography phase in [0, 1]. */
+  phase?: number;
+  /** Optional choreography section identifier covering this frame. */
+  sectionId?: string;
   /** Aligned camera frame for a vision policy; absent for vector-only runs. */
   cameraFrame?: Sim2RealTelemetryCameraFrame;
   /** Lifecycle event marker; event samples never carry observation/action. */

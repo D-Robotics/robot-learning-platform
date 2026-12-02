@@ -30,6 +30,32 @@ export interface Sim2RealDeviceConnectionRouteDeps {
   auth: Sim2RealAuthPort;
   requestOwner: (request: Request, response: Response) => string | undefined | null;
   listRegisteredLocalBridgeDevices?: (owner?: string) => Promise<Record<string, unknown>[]>;
+  listDesktopRelayDevices?: (owner?: string) => Record<string, unknown>[];
+}
+
+/** Detect RFC1918, link-local, CGNAT, ULA, or mDNS `.local` hosts unreachable from cloud SSH. */
+export function isPrivateLanHost(rawHost: string): boolean {
+  const host = String(rawHost ?? '')
+    .trim()
+    .replace(/^\[|\]$/g, '')
+    .toLowerCase();
+  if (!host) return false;
+  if (host.endsWith('.local')) return true;
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (ipv4) {
+    const a = Number(ipv4[1]);
+    const b = Number(ipv4[2]);
+    if (a === 10) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    return false;
+  }
+  if (host.includes(':')) {
+    return /^fe[89ab][0-9a-f]:/i.test(host) || /^f[cd][0-9a-f]{2}:/i.test(host);
+  }
+  return false;
 }
 
 export interface Sim2RealDeviceConnectionRouteOptions {
@@ -114,7 +140,7 @@ export function registerSim2RealDeviceConnectionRoutes(
 ): void {
   const prefix = normalizePrefix(options.prefix);
   const api = (suffix: string): string => `${prefix}${suffix}`;
-  const { auth, requestOwner, listRegisteredLocalBridgeDevices } = deps;
+  const { auth, requestOwner, listRegisteredLocalBridgeDevices, listDesktopRelayDevices } = deps;
   const multiUser = auth.isMultiUserDeployment();
   const activeTunnels = () => new Set(activeDeviceConnections());
 
@@ -130,6 +156,16 @@ export function registerSim2RealDeviceConnectionRoutes(
         studioDesktopBridge.catalog(),
         listRegisteredLocalBridgeDevices?.(owner) ?? [],
       ]);
+      const relayDevices = listDesktopRelayDevices?.(owner) ?? [];
+      const seenStudioIds = new Set<string>();
+      const studioDevices = [...desktop.devices, ...relayDevices, ...localBridgeDevices].filter(
+        (device) => {
+          const id = typeof device.id === 'string' ? device.id : '';
+          if (!id || seenStudioIds.has(id)) return false;
+          seenStudioIds.add(id);
+          return true;
+        },
+      );
       const connections = listDeviceConnections(multiUser ? owner : undefined).map((record) =>
         serializeConnection(
           record,
@@ -141,8 +177,14 @@ export function registerSim2RealDeviceConnectionRoutes(
       response.json({
         ok: true,
         connections,
-        studioDesktop: { state: desktop.state, ...(desktop.code ? { code: desktop.code } : {}) },
-        studioDevices: [...desktop.devices, ...localBridgeDevices],
+        studioDesktop: {
+          state: desktop.state,
+          ...(desktop.code ? { code: desktop.code } : {}),
+          ...(relayDevices.length
+            ? { relayOnline: true, relayDeviceCount: relayDevices.length }
+            : {}),
+        },
+        studioDevices,
         sshNote:
           '隧道使用服务器本机 ssh 与已有密钥/代理跳转（与 deploy-x5-board-agent.sh 相同），不存储密码。',
       });
@@ -199,13 +241,100 @@ export function registerSim2RealDeviceConnectionRoutes(
     }),
   );
 
-  /** POST /device-connections/:id/connect — open the tunnel and probe. */
+  /** POST /device-connections/:id/connect — open the tunnel (or confirm Studio Desktop/Relay) and probe. */
   router.post(
     api('/device-connections/:connectionId/connect'),
     wrapAsync(async (request, response) => {
       const owner = requestOwner(request, response);
       if (owner === null) return;
       const id = String(request.params.connectionId || '');
+      const [desktop, relayDevices] = await Promise.all([
+        studioDesktopBridge.catalog(),
+        Promise.resolve(listDesktopRelayDevices?.(owner) ?? []),
+      ]);
+      const bridgeDevice =
+        desktop.devices.find((item) => item.id === id) ??
+        relayDevices.find((item) => item.id === id);
+      if (bridgeDevice) {
+        const record = bridgeDevice as Record<string, unknown>;
+        const transport =
+          record.bridgeId === 'studio-desktop-relay' || record.provider === 'studio-desktop-relay'
+            ? 'studio-desktop-relay'
+            : 'studio-desktop';
+        if (record.status !== 'connected') {
+          noStore(response);
+          sendApiError(
+            response,
+            409,
+            'SIM2REAL_STUDIO_DEVICE_DISCONNECTED',
+            '目标板卡在 RDK Studio Desktop 中尚未连接；请先在 Studio 侧边栏连接该设备后重试。',
+            { retryable: true, transport },
+          );
+          return;
+        }
+        const checkedAt = new Date().toISOString();
+        noStore(response);
+        response.json({
+          ok: true,
+          connection: {
+            id,
+            label: String(record.name ?? id),
+            host: String(record.host ?? 'studio-local'),
+            port: Number(record.port ?? 22),
+            username: String(record.username ?? 'root'),
+            agentPort: 19100,
+            transport,
+            bridgeId: String(record.bridgeId ?? transport),
+            tunnelActive: true,
+            ...(typeof record.boardPlatform === 'string'
+              ? { boardPlatform: record.boardPlatform }
+              : {}),
+            ...(typeof record.boardModel === 'string' ? { boardModel: record.boardModel } : {}),
+            createdAt: checkedAt,
+            lastCheckedAt: checkedAt,
+            lastCheckOk: true,
+            lastCheckMessage: `已通过 ${transport} 本地桥接通道连接`,
+          },
+          probe: {
+            ok: true,
+            transport,
+            platform: typeof record.boardPlatform === 'string' ? record.boardPlatform : '',
+            model: typeof record.boardModel === 'string' ? record.boardModel : '',
+            message: `已通过 ${transport} 本地桥接通道连接`,
+          },
+        });
+        return;
+      }
+      const savedRecord = listDeviceConnections(multiUser ? owner : undefined).find(
+        (item) => item.id === id,
+      );
+      if (
+        multiUser &&
+        savedRecord &&
+        isPrivateLanHost(savedRecord.host) &&
+        process.env.RDK_SIM2REAL_ALLOW_CLOUD_PRIVATE_SSH !== '1'
+      ) {
+        const localBridgeDevices = (await listRegisteredLocalBridgeDevices?.(owner)) ?? [];
+        const onlineBridges =
+          relayDevices.filter((item) => item.status === 'connected').length +
+          desktop.devices.filter((item) => item.status === 'connected').length +
+          localBridgeDevices.length;
+        noStore(response);
+        sendApiError(
+          response,
+          422,
+          'SIM2REAL_PRIVATE_LAN_REQUIRES_BRIDGE',
+          `云端服务无法直连私网/USB 地址 ${savedRecord.host}，已快速失败以免 SSH 超时；请在与开发板同局域网的宿主机上开启 RDK Studio Desktop / Local Bridge 连接该板卡，或对 OriginMan X5 跟跳任务直接导出 X5 CPU 离线部署包并在本地 SSH 执行。`,
+          {
+            retryable: false,
+            host: savedRecord.host,
+            onlineBridgeCount: onlineBridges,
+            nextAction:
+              '1) 在同局域网宿主机登录同一账号的 RDK Studio Desktop（或 Studio Local Bridge）并连接开发板，然后调用 rdk_device_discover 使用 studio-* 设备 ID；2) 若为 OriginMan X5 参考跟跳模型，直接调用 rdk_originman_cpu_bundle_export 导出离线包，并在执行完 act_onnx.py 后用 rdk_deployment_record_board_run 回写部署台账。',
+          },
+        );
+        return;
+      }
       const result = await openDeviceConnectionTunnel(id, multiUser ? owner : undefined);
       if ('error' in result) {
         if (result.error.startsWith('SSH 连接失败') || result.error.includes('板端 agent')) {

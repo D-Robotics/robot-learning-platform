@@ -725,6 +725,72 @@ function safeReferenceMetrics(
       : firstFailedFrame === null
         ? null
         : undefined;
+  const safeQualityGatePassed =
+    qualityGatePassed &&
+    framesEvaluated === framesExpected &&
+    maxTiltDeg < limits.maxTiltDeg &&
+    Math.abs(finalYawDeg) < limits.maxAbsFinalYawDeg;
+  const safeTrackingRmse =
+    typeof trackingRmseRad === 'number' &&
+    Number.isFinite(trackingRmseRad) &&
+    trackingRmseRad >= 0 &&
+    trackingRmseRad <= 20
+      ? trackingRmseRad
+      : undefined;
+  const safeZeroResidualRmse =
+    typeof zeroResidualRmseRad === 'number' &&
+    Number.isFinite(zeroResidualRmseRad) &&
+    zeroResidualRmseRad >= 0 &&
+    zeroResidualRmseRad <= 20 &&
+    typeof zeroResidualFramesEvaluated === 'number' &&
+    Number.isSafeInteger(zeroResidualFramesEvaluated) &&
+    zeroResidualFramesEvaluated > 0 &&
+    zeroResidualFramesEvaluated <= framesExpected
+      ? zeroResidualRmseRad
+      : undefined;
+  const safePolicySelection =
+    policySelection === 'reference-baseline' || policySelection === 'ppo'
+      ? policySelection
+      : undefined;
+  const derivedGain = (() => {
+    if (
+      safeZeroResidualRmse === undefined ||
+      safeZeroResidualRmse <= 0 ||
+      safeTrackingRmse === undefined
+    ) {
+      return {};
+    }
+    const rmseRatio = Number((safeTrackingRmse / safeZeroResidualRmse).toFixed(6));
+    const improvementPct =
+      safePolicySelection === 'reference-baseline'
+        ? 0
+        : Number(((1 - safeTrackingRmse / safeZeroResidualRmse) * 100).toFixed(4));
+    const quickCheck =
+      typeof trainingSteps === 'number' && trainingSteps > 0 && trainingSteps <= 32_768;
+    const meetsStrictGainGate =
+      safeQualityGatePassed && safePolicySelection === 'ppo' && rmseRatio <= 0.75;
+    const silentFailure =
+      safeQualityGatePassed &&
+      (safePolicySelection === 'reference-baseline' ||
+        (safePolicySelection === 'ppo' && improvementPct <= 0.05));
+    const silentFailureReason = silentFailure
+      ? safePolicySelection === 'reference-baseline'
+        ? ppoStabilityPassed === false
+          ? 'ppo-unstable-fallback'
+          : 'baseline-fallback-zero-gain'
+        : 'ppo-negligible-gain'
+      : undefined;
+    const recommendedForBoard = safeQualityGatePassed && !silentFailure && !quickCheck;
+    return {
+      improvementPct,
+      rmseRatio,
+      rmseGateThreshold: 0.75,
+      meetsStrictGainGate,
+      silentFailure,
+      ...(silentFailureReason ? { silentFailureReason } : {}),
+      recommendedForBoard,
+    };
+  })();
   return {
     framesExpected,
     framesEvaluated,
@@ -732,10 +798,7 @@ function safeReferenceMetrics(
     ...(safeFirstFailedFrame !== undefined && { firstFailedFrame: safeFirstFailedFrame }),
     ...(hasFailure && { failure: parsedFailure }),
     trackingMaeRad,
-    ...(typeof trackingRmseRad === 'number' &&
-      Number.isFinite(trackingRmseRad) &&
-      trackingRmseRad >= 0 &&
-      trackingRmseRad <= 20 && { trackingRmseRad }),
+    ...(safeTrackingRmse !== undefined && { trackingRmseRad: safeTrackingRmse }),
     ...(typeof onnxMaxAbsError === 'number' &&
       Number.isFinite(onnxMaxAbsError) &&
       onnxMaxAbsError >= 0 &&
@@ -754,20 +817,11 @@ function safeReferenceMetrics(
       Number.isFinite(uncompensatedRmseRad) &&
       uncompensatedRmseRad >= 0 &&
       uncompensatedRmseRad <= 20 && { uncompensatedRmseRad }),
-    ...(typeof zeroResidualRmseRad === 'number' &&
-      Number.isFinite(zeroResidualRmseRad) &&
-      zeroResidualRmseRad >= 0 &&
-      zeroResidualRmseRad <= 20 &&
-      typeof zeroResidualFramesEvaluated === 'number' &&
-      Number.isSafeInteger(zeroResidualFramesEvaluated) &&
-      zeroResidualFramesEvaluated > 0 &&
-      zeroResidualFramesEvaluated <= framesExpected && {
-        zeroResidualRmseRad,
-        zeroResidualFramesEvaluated,
-      }),
-    ...(policySelection === 'reference-baseline' || policySelection === 'ppo'
-      ? { policySelection }
-      : {}),
+    ...(safeZeroResidualRmse !== undefined && {
+      zeroResidualRmseRad: safeZeroResidualRmse,
+      zeroResidualFramesEvaluated: zeroResidualFramesEvaluated as number,
+    }),
+    ...(safePolicySelection ? { policySelection: safePolicySelection } : {}),
     ...(typeof ppoTrackingRmseRad === 'number' &&
       Number.isFinite(ppoTrackingRmseRad) &&
       ppoTrackingRmseRad >= 0 &&
@@ -784,11 +838,8 @@ function safeReferenceMetrics(
     ...(sections && { sections }),
     maxTiltDeg,
     finalYawDeg,
-    qualityGatePassed:
-      qualityGatePassed &&
-      framesEvaluated === framesExpected &&
-      maxTiltDeg < limits.maxTiltDeg &&
-      Math.abs(finalYawDeg) < limits.maxAbsFinalYawDeg,
+    qualityGatePassed: safeQualityGatePassed,
+    ...derivedGain,
     referenceSha256,
     sceneSha256,
     ...(stanceProfile === ORIGINMAN_SOURCE_STANCE &&

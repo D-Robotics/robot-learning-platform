@@ -585,9 +585,59 @@ export async function connectAuthenticatedCore({
     const accountId = await verifiedWorkspaceAccount();
     const catalog = await readWorkspaceJson('/device-connections', signal, accountId);
     const device = catalog.studioDevices?.find(
-      (item) => item.id === connectionId && item.provider === 'studio-local-bridge',
+      (item) =>
+        item.id === connectionId &&
+        (item.provider === 'studio-local-bridge' ||
+          item.provider === 'studio-desktop' ||
+          item.provider === 'studio-desktop-relay' ||
+          item.source === 'studio-desktop' ||
+          item.bridgeId === 'studio-desktop-relay'),
     );
     if (!device) return null;
+    const isDesktopRelay =
+      device.provider === 'studio-desktop-relay' ||
+      device.provider === 'studio-desktop' ||
+      device.source === 'studio-desktop' ||
+      device.bridgeId === 'studio-desktop-relay';
+    if (isDesktopRelay) {
+      const presence = await readWorkspaceJson('/local-bridge/status', signal, accountId).catch(
+        () => null,
+      );
+      const relayBridge = (presence?.bridges ?? []).find(
+        (bridge) =>
+          bridge.online === true &&
+          (bridge.devices ?? []).some(
+            (entry) =>
+              entry.id === connectionId ||
+              entry.bridgeDeviceId === connectionId ||
+              entry.platformDeviceId === connectionId,
+          ),
+      );
+      const deviceConnected =
+        device.status === 'connected' ||
+        relayBridge?.devices?.some(
+          (entry) =>
+            (entry.id === connectionId ||
+              entry.bridgeDeviceId === connectionId ||
+              entry.platformDeviceId === connectionId) &&
+            entry.status === 'connected',
+        );
+      if (!relayBridge && device.status !== 'connected') {
+        throw new PluginRequestError(
+          'SIM2REAL_STUDIO_DEVICE_DISCONNECTED',
+          '该 Studio Desktop 设备当前离线或未建立本地桥接通道，请先在 RDK Studio 本机确认板卡已连接。',
+          { httpStatus: 409 },
+        );
+      }
+      return {
+        connectionId,
+        transport: relayBridge ? 'studio-desktop-relay' : 'studio-desktop',
+        bridgeId: relayBridge?.bridgeId ?? device.bridgeId ?? 'studio-desktop',
+        sessionBound: Boolean(deviceConnected),
+        verification: 'studio-desktop-presence',
+        motionStarted: false,
+      };
+    }
     const runConnect = async () => {
       const presence = await readWorkspaceJson('/local-bridge/status', signal, accountId);
       const matches = (presence.bridges ?? []).flatMap((bridge) =>
@@ -800,8 +850,14 @@ export async function connectAuthenticatedCore({
       'format',
       'modelId',
       'runId',
+      'projectId',
+      'taskId',
       'uri',
+      'sizeBytes',
       'sampleCount',
+      'createdAt',
+      'updatedAt',
+      'metadata',
     ];
     return {
       total,
@@ -1151,12 +1207,65 @@ export async function connectAuthenticatedCore({
               item.mock === false &&
               item.taskId === 'originman-reference-track' &&
               item.contractId === 'custom-policy-originman-reference-v2' &&
+              item.metrics?.originmanReference?.qualityGatePassed !== false &&
               (item.artifact?.format === undefined || item.artifact.format === 'onnx'),
           )
           .slice(0, 6)
           .map((item) => {
             const frames = item.training?.originmanReferenceSummary?.frames ?? null;
             const fps = item.training?.originmanReferenceSummary?.fps ?? 50;
+            const trainingSteps =
+              item.training?.originmanReferenceSummary?.trainingSteps ??
+              item.metrics?.trainingSteps ??
+              null;
+            const ref = item.metrics?.originmanReference ?? null;
+            const policySelection =
+              typeof ref?.policySelection === 'string' ? ref.policySelection : null;
+            const baselineFallback = policySelection === 'reference-baseline';
+            const quickCheck =
+              typeof trainingSteps === 'number' && trainingSteps > 0 && trainingSteps <= 32_768;
+            const trackingRmseRad =
+              typeof ref?.trackingRmseRad === 'number' ? ref.trackingRmseRad : null;
+            const zeroResidualRmseRad =
+              typeof ref?.zeroResidualRmseRad === 'number' ? ref.zeroResidualRmseRad : null;
+            const improvementPct =
+              typeof ref?.improvementPct === 'number'
+                ? ref.improvementPct
+                : trackingRmseRad !== null &&
+                    zeroResidualRmseRad !== null &&
+                    zeroResidualRmseRad > 0
+                  ? Number(((1 - trackingRmseRad / zeroResidualRmseRad) * 100).toFixed(2))
+                  : null;
+            const rmseRatio =
+              typeof ref?.rmseRatio === 'number'
+                ? ref.rmseRatio
+                : trackingRmseRad !== null &&
+                    zeroResidualRmseRad !== null &&
+                    zeroResidualRmseRad > 0
+                  ? Number((trackingRmseRad / zeroResidualRmseRad).toFixed(4))
+                  : null;
+            const silentFailure =
+              ref?.silentFailure === true ||
+              baselineFallback ||
+              (improvementPct !== null && improvementPct <= 0.05);
+            const silentFailureReason =
+              typeof ref?.silentFailureReason === 'string'
+                ? ref.silentFailureReason
+                : baselineFallback
+                  ? 'PPO 未优于零残差基线，当前导出为零残差参考基线（跟踪提升 0%）。'
+                  : silentFailure
+                    ? '交付策略相对零残差基线的跟踪提升 ≤ 0.05%（疑似静默退化）。'
+                    : null;
+            const meetsStrictGainGate =
+              typeof ref?.meetsStrictGainGate === 'boolean'
+                ? ref.meetsStrictGainGate
+                : rmseRatio !== null
+                  ? rmseRatio <= 0.75 && !baselineFallback
+                  : null;
+            const recommendedForBoard =
+              typeof ref?.recommendedForBoard === 'boolean'
+                ? ref.recommendedForBoard
+                : !baselineFallback && !silentFailure && !quickCheck;
             return {
               id: item.id,
               label:
@@ -1166,7 +1275,7 @@ export async function connectAuthenticatedCore({
               createdAt: item.createdAt ?? null,
               contractId: item.contractId,
               profile: item.training?.profile ?? null,
-              trainingSteps: item.training?.originmanReferenceSummary?.trainingSteps ?? null,
+              trainingSteps,
               referenceSource: item.training?.originmanReferenceComposition?.source ?? null,
               frames,
               fps,
@@ -1175,6 +1284,15 @@ export async function connectAuthenticatedCore({
                   ? Number((frames / fps).toFixed(2))
                   : null,
               policySha256: item.artifact?.sha256 ?? null,
+              ...(policySelection ? { policySelection } : {}),
+              ...(improvementPct !== null ? { improvementPct } : {}),
+              ...(rmseRatio !== null ? { rmseRatio } : {}),
+              ...(meetsStrictGainGate !== null ? { meetsStrictGainGate } : {}),
+              baselineFallback,
+              silentFailure,
+              ...(silentFailureReason ? { silentFailureReason } : {}),
+              quickCheck,
+              recommendedForBoard,
               exportable: true,
             };
           });
@@ -1342,14 +1460,136 @@ export async function connectAuthenticatedCore({
         ? 'python3 act_onnx.py --bundle . --preflight'
         : 'sha256sum -c SHA256SUMS.txt && python3 act_onnx.py --bundle . --dry-synthetic && python3 act_onnx.py --bundle . --selftest';
       const oneShotPreflightCommand = `mkdir -p '${targetBoardDir}' && python3 -c "import zipfile; zipfile.ZipFile('${remoteZipPath}').extractall('${targetBoardDir}')" && rm -f '${remoteZipPath}' && cd '${targetBoardDir}' && ${preflightTail}`;
+      const refMetrics = run.metrics?.originmanReference ?? null;
+      const policySelection =
+        manifest.policySelection ??
+        (typeof refMetrics?.policySelection === 'string' ? refMetrics.policySelection : null);
+      const trainingSteps =
+        manifest.trainingSteps ??
+        run.metrics?.trainingSteps ??
+        run.training?.originmanReferenceSummary?.trainingSteps ??
+        null;
+      const baselineFallback =
+        manifest.baselineFallback === true || policySelection === 'reference-baseline';
+      const quickCheck =
+        manifest.quickCheck === true ||
+        (typeof trainingSteps === 'number' && trainingSteps > 0 && trainingSteps <= 32_768);
+      const trackingRmseRad =
+        typeof manifest.trackingRmseRad === 'number'
+          ? manifest.trackingRmseRad
+          : typeof refMetrics?.trackingRmseRad === 'number'
+            ? refMetrics.trackingRmseRad
+            : null;
+      const zeroResidualRmseRad =
+        typeof manifest.zeroResidualRmseRad === 'number'
+          ? manifest.zeroResidualRmseRad
+          : typeof refMetrics?.zeroResidualRmseRad === 'number'
+            ? refMetrics.zeroResidualRmseRad
+            : null;
+      const improvementPct =
+        typeof manifest.improvementPct === 'number'
+          ? manifest.improvementPct
+          : typeof refMetrics?.improvementPct === 'number'
+            ? refMetrics.improvementPct
+            : trackingRmseRad !== null && zeroResidualRmseRad !== null && zeroResidualRmseRad > 0
+              ? Number(((1 - trackingRmseRad / zeroResidualRmseRad) * 100).toFixed(2))
+              : null;
+      const rmseRatio =
+        typeof manifest.rmseRatio === 'number'
+          ? manifest.rmseRatio
+          : typeof refMetrics?.rmseRatio === 'number'
+            ? refMetrics.rmseRatio
+            : trackingRmseRad !== null && zeroResidualRmseRad !== null && zeroResidualRmseRad > 0
+              ? Number((trackingRmseRad / zeroResidualRmseRad).toFixed(4))
+              : null;
+      const rmseGateThreshold =
+        typeof manifest.rmseGateThreshold === 'number'
+          ? manifest.rmseGateThreshold
+          : typeof refMetrics?.rmseGateThreshold === 'number'
+            ? refMetrics.rmseGateThreshold
+            : 0.75;
+      const silentFailure =
+        manifest.silentFailure === true ||
+        refMetrics?.silentFailure === true ||
+        baselineFallback ||
+        (improvementPct !== null && improvementPct <= 0.05);
+      const silentFailureReason =
+        typeof manifest.silentFailureReason === 'string'
+          ? manifest.silentFailureReason
+          : typeof refMetrics?.silentFailureReason === 'string'
+            ? refMetrics.silentFailureReason
+            : baselineFallback
+              ? '本包策略为零残差参考基线（PPO 未优于基线，跟踪提升 0%），仅原速回放、无残差补偿，不推荐直接上机。'
+              : silentFailure
+                ? '本包策略相对零残差基线的跟踪提升 ≤ 0.05%（疑似静默退化），不推荐直接上机。'
+                : null;
+      const meetsStrictGainGate =
+        typeof manifest.meetsStrictGainGate === 'boolean'
+          ? manifest.meetsStrictGainGate
+          : typeof refMetrics?.meetsStrictGainGate === 'boolean'
+            ? refMetrics.meetsStrictGainGate
+            : rmseRatio !== null
+              ? rmseRatio <= rmseGateThreshold && !baselineFallback
+              : null;
+      const recommendedForBoard =
+        typeof manifest.recommendedForBoard === 'boolean'
+          ? manifest.recommendedForBoard
+          : typeof refMetrics?.recommendedForBoard === 'boolean'
+            ? refMetrics.recommendedForBoard
+            : !baselineFallback && !silentFailure && !quickCheck;
+      const recommendedFlags = manifest.recommendedFlags ?? {
+        firstRunSupervised: ['--safe', '--confirm', 'YES'],
+        stagedMedium: ['--alpha', '0.6', '--speed', '1.0', '--confirm', 'YES'],
+        fullAuthority: ['--alpha', '1.0', '--speed', '1.0', '--confirm', 'YES'],
+        defaultAlpha: 1.0,
+        defaultSpeed: 1.0,
+        safeAlpha: 0.25,
+        safeSpeed: 0.5,
+        defaultWriteHz: 25,
+        defaultReadPeriodSec: 0.06,
+      };
+      const warnings = [
+        ...(baselineFallback
+          ? [
+              '本包策略为零残差参考基线（PPO 未优于基线，跟踪提升 0%），仅原速回放、无残差补偿，不推荐直接上机。',
+            ]
+          : silentFailure && silentFailureReason
+            ? [silentFailureReason]
+            : []),
+        ...(quickCheck
+          ? [
+              `本包为低步数快检产物（${trainingSteps} 步），仅用于验证链路，不代表正式训练效果，不推荐直接上机。`,
+            ]
+          : []),
+      ];
       return {
+        ok: true,
         status: 'exported',
         runId: run.id,
         contractId: run.contractId,
-        runtime: manifest.runtime ?? { provider: 'CPUExecutionProvider', controlHz: 50 },
+        runtime: manifest.runtime ?? {
+          provider: 'CPUExecutionProvider',
+          controlHz: 50,
+          defaultWriteHz: 25,
+          defaultReadPeriodSec: 0.06,
+        },
         motionAuthorized: false,
         requiresHumanHoldConfirmation: true,
         supportsPreflight,
+        qualityGatePassed: manifest.qualityGatePassed ?? refMetrics?.qualityGatePassed ?? null,
+        ...(policySelection ? { policySelection } : {}),
+        ...(trainingSteps !== null ? { trainingSteps } : {}),
+        ...(improvementPct !== null ? { improvementPct } : {}),
+        ...(rmseRatio !== null ? { rmseRatio } : {}),
+        rmseGateThreshold,
+        ...(meetsStrictGainGate !== null ? { meetsStrictGainGate } : {}),
+        baselineFallback,
+        silentFailure,
+        ...(silentFailureReason ? { silentFailureReason } : {}),
+        quickCheck,
+        recommendedForBoard,
+        recommendedFlags,
+        ...(warnings.length ? { warnings } : {}),
         bundleSha256,
         policySha256: manifest.policySha256,
         trajectorySha256: manifest.trajectorySha256,
@@ -1379,9 +1619,70 @@ export async function connectAuthenticatedCore({
             ? 'python3 act_onnx.py --bundle . --selftest（已内置于 --preflight；纯只读免 --confirm YES，2s JSON 汇报串口占用/电池 ≥12.75V/IMU 直立角/舵机）'
             : 'python3 act_onnx.py --bundle . --selftest（已串联进 oneShotPreflightCommand；纯只读免 --confirm YES，2s JSON 汇报串口占用/电池 ≥12.75V/IMU 直立角/舵机）',
           step5SupervisedStartAfterHumanConfirm:
-            'python3 act_onnx.py --bundle . --speed 0.5 --alpha 0.25 --confirm YES（默认自动跑满整支舞，无需 --seconds）',
+            'python3 act_onnx.py --bundle . --safe --confirm YES（首跑减权保护：alpha=0.25、speed=0.5，默认写总线 25 Hz / 读 0.06s 防串口阻塞，自动跑满整支舞无需 --seconds）',
+          step5bStagedAndFull:
+            '首跑稳定后阶梯放权：python3 act_onnx.py --bundle . --alpha 0.6 --speed 1.0 --confirm YES → 确认稳定后全权限 python3 act_onnx.py --bundle . --alpha 1.0 --speed 1.0 --confirm YES（不传 --safe 时脚本默认即 alpha=1.0、speed=1.0，启动时会打印 RUN_CONFIG）',
+          step6RecordBoardRunLedger:
+            '实机跑完后调用 rdk_deployment_record_board_run，把板端 ACT_STOP / <csv>.summary.json 结果回写到平台部署台账（标明 attested=false，供回放与合规追溯）。',
         },
       };
+    },
+    async recordBoardDeploymentRun(input = {}, { signal } = {}) {
+      const { accountId, cookie: sessionCookie } = await verifiedWorkspaceSession();
+      const requestSignal = AbortSignal.any([
+        AbortSignal.timeout(30_000),
+        ...(signal ? [signal] : []),
+      ]);
+      const idempotencyKey =
+        typeof input.idempotencyKey === 'string' && input.idempotencyKey.trim()
+          ? input.idempotencyKey.trim().slice(0, 128)
+          : undefined;
+      const body = {};
+      for (const key of [
+        'runId',
+        'deviceId',
+        'policySha256',
+        'status',
+        'stopReason',
+        'targetPlatform',
+        'source',
+        'bundleSha256',
+        'artifactId',
+        'executedAt',
+        'deviceLabel',
+        'runner',
+        'csvPath',
+        'notes',
+        'frames',
+        'seconds',
+        'hz',
+        'tiltPeakDeg',
+        'tiltLpDeg',
+        'alpha',
+        'speed',
+        'writeHz',
+        'writesSent',
+        'readPeriodSec',
+        'obsAgeStopMs',
+        'batteryMv',
+        'telemetrySamples',
+      ]) {
+        if (input[key] !== undefined) body[key] = input[key];
+      }
+      return readWorkspaceJson(
+        '/deployments/board-runs',
+        requestSignal,
+        accountId,
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            ...(idempotencyKey ? { 'idempotency-key': idempotencyKey } : {}),
+          },
+          body: JSON.stringify(body),
+        },
+        sessionCookie,
+      );
     },
     async rehearseOriginmanDanceCpu({ runId, deviceId }, { signal } = {}) {
       const { accountId, cookie: sessionCookie } = await verifiedWorkspaceSession();
@@ -1592,13 +1893,20 @@ export async function connectAuthenticatedCore({
         ),
       };
     },
-    async readTrainingRun(runId, { signal, allowPrefix = false } = {}) {
+    async readTrainingRun(runId, { signal, allowPrefix = false, progressLimit } = {}) {
       if (typeof runId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(runId))
         throw Error('原 Run 标识无效。');
-      const response = await fetchPlatform('/api/v1/duck/runs/' + encodeURIComponent(runId), {
-        headers: { accept: 'application/json' },
-        signal,
-      });
+      const query =
+        Number.isInteger(progressLimit) && progressLimit >= 1 && progressLimit <= 1000
+          ? `?progressLimit=${progressLimit}`
+          : '';
+      const response = await fetchPlatform(
+        '/api/v1/duck/runs/' + encodeURIComponent(runId) + query,
+        {
+          headers: { accept: 'application/json' },
+          signal,
+        },
+      );
       const value = await response.json();
       const code = value?.code ?? value?.error;
       if (

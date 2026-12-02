@@ -1155,8 +1155,13 @@ export function createDshCapabilityHandlers(
       const input = argsRecord(args);
       const runId = argString(input, 'runId');
       if (!runId) throw new CapabilityError('DSH_CAPABILITY_REJECTED', '请提供 runId。');
+      const rawLimit = argNumber(input, 'progressLimit');
+      const limitQuery =
+        rawLimit !== undefined && Number.isInteger(rawLimit) && rawLimit >= 1 && rawLimit <= 50
+          ? `?progressLimit=${rawLimit}`
+          : '';
       const result = await run(exec.signal).fetch(
-        `/api/sim2real/runs/${encodeURIComponent(runId)}`,
+        `/api/sim2real/runs/${encodeURIComponent(runId)}${limitQuery}`,
         { method: 'GET' },
       );
       if (!result.ok) fail(result.status, result.body, '训练状态查询失败');
@@ -1424,7 +1429,39 @@ export function createDshCapabilityHandlers(
       const overview = await run(exec.signal).fetch('/api/sim2real/overview', { method: 'GET' });
       if (!overview.ok) fail(overview.status, overview.body, '工作区读取失败');
       const modelId = argString(input, 'modelId') || firstModelId(overview.body);
-      const deviceId = argString(input, 'deviceId') || firstDeviceId(overview.body);
+      let deviceId = argString(input, 'deviceId') || firstDeviceId(overview.body);
+      if (!deviceId) {
+        const discovered = await run(exec.signal).fetch('/api/sim2real/device-connections', {
+          method: 'GET',
+        });
+        if (discovered.ok) {
+          const studioDevices = Array.isArray(discovered.body.studioDevices)
+            ? (discovered.body.studioDevices as Array<Record<string, unknown>>)
+            : [];
+          const connections = Array.isArray(discovered.body.connections)
+            ? (discovered.body.connections as Array<Record<string, unknown>>)
+            : [];
+          const pickedStudio =
+            studioDevices.find(
+              (item) => typeof item?.id === 'string' && item.status === 'connected',
+            ) ?? studioDevices.find((item) => typeof item?.id === 'string');
+          const pickedConn =
+            connections.find((item) => typeof item?.id === 'string' && item.tunnelActive === true) ??
+            connections.find((item) => typeof item?.id === 'string');
+          deviceId =
+            (typeof pickedStudio?.id === 'string' && pickedStudio.id) ||
+            (typeof pickedConn?.id === 'string' && pickedConn.id) ||
+            null;
+          if (!deviceId) {
+            const studioDesktop = objectValue(discovered.body.studioDesktop);
+            const state = str(studioDesktop.state) || 'disconnected';
+            throw new CapabilityError(
+              'SIM2REAL_NO_BOARD_CONNECTED',
+              `当前没有可用的已连接目标板卡（Studio Desktop 桥接状态：${state}）。请先在 RDK Studio 本机通过 Local Bridge / Studio Desktop 连接板卡并调用 rdk_device_discover / rdk_device_connect；若为 OriginMan 参考跟跳离线 CPU 包部署，请改用 rdk_originman_cpu_bundle_export 并在实机跑测后调用 rdk_deployment_record_board_run 登记结果。`,
+            );
+          }
+        }
+      }
       if (!deviceId) throw new CapabilityError('DSH_CAPABILITY_REJECTED', '当前没有可用目标板卡。');
       const idempotencyKey = dshIdempotencyKey('deploy');
       const created = await run(exec.signal).fetch('/api/sim2real/deployments', {
@@ -1526,6 +1563,87 @@ export function createDshCapabilityHandlers(
       if (!result.ok) fail(result.status, result.body, '部署计划取消失败');
       const deployment = objectValue(result.body.deployment);
       return { deploymentId: id, status: str(deployment.status) || 'cancelled' };
+    },
+
+    async rdk_deployment_record_board_run(args: unknown, exec: ToolRunContext) {
+      const input = argsRecord(args);
+      const runId = requiredArg(input, 'runId', '请提供训练 runId。');
+      const deviceId = requiredArg(input, 'deviceId', '请提供目标板卡 deviceId。');
+      const policySha256 = requiredArg(
+        input,
+        'policySha256',
+        '请提供板端实际加载的 policy.onnx 64 位 SHA-256 摘要。',
+      );
+      const status = requiredArg(input, 'status', '请提供执行结果 status（completed 或 failed）。');
+      const stopReason = requiredArg(input, 'stopReason', '请提供板端停止原因 stopReason。');
+      const targetPlatform = argString(input, 'targetPlatform');
+      const source = argString(input, 'source');
+      const bundleSha256 = argString(input, 'bundleSha256');
+      const artifactId = argString(input, 'artifactId');
+      const executedAt = argString(input, 'executedAt');
+      const idempotencyKey = argString(input, 'idempotencyKey') || dshIdempotencyKey('board-run');
+      const deviceLabel = argText(input, 'deviceLabel', 120);
+      const runner = argText(input, 'runner', 120);
+      const csvPath = argText(input, 'csvPath', 240);
+      const notes = argText(input, 'notes', 500);
+      const frames = argNumber(input, 'frames');
+      const seconds = argNumber(input, 'seconds');
+      const hz = argNumber(input, 'hz');
+      const tiltPeakDeg = argNumber(input, 'tiltPeakDeg');
+      const tiltLpDeg = argNumber(input, 'tiltLpDeg');
+      const alpha = argNumber(input, 'alpha');
+      const speed = argNumber(input, 'speed');
+      const writeHz = argNumber(input, 'writeHz');
+      const writesSent = argNumber(input, 'writesSent');
+      const readPeriodSec = argNumber(input, 'readPeriodSec');
+      const obsAgeStopMs = argNumber(input, 'obsAgeStopMs');
+      const batteryMv = argNumber(input, 'batteryMv');
+      const result = await run(exec.signal).fetch('/api/sim2real/deployments/board-runs', {
+        method: 'POST',
+        idempotencyKey,
+        json: {
+          runId,
+          deviceId,
+          policySha256,
+          status,
+          stopReason,
+          ...(targetPlatform ? { targetPlatform } : {}),
+          ...(source ? { source } : {}),
+          ...(bundleSha256 ? { bundleSha256 } : {}),
+          ...(artifactId ? { artifactId } : {}),
+          ...(executedAt ? { executedAt } : {}),
+          ...(deviceLabel ? { deviceLabel } : {}),
+          ...(runner ? { runner } : {}),
+          ...(csvPath ? { csvPath } : {}),
+          ...(notes ? { notes } : {}),
+          ...(frames !== undefined ? { frames } : {}),
+          ...(seconds !== undefined ? { seconds } : {}),
+          ...(hz !== undefined ? { hz } : {}),
+          ...(tiltPeakDeg !== undefined ? { tiltPeakDeg } : {}),
+          ...(tiltLpDeg !== undefined ? { tiltLpDeg } : {}),
+          ...(alpha !== undefined ? { alpha } : {}),
+          ...(speed !== undefined ? { speed } : {}),
+          ...(writeHz !== undefined ? { writeHz } : {}),
+          ...(writesSent !== undefined ? { writesSent } : {}),
+          ...(readPeriodSec !== undefined ? { readPeriodSec } : {}),
+          ...(obsAgeStopMs !== undefined ? { obsAgeStopMs } : {}),
+          ...(batteryMv !== undefined ? { batteryMv } : {}),
+        },
+      });
+      if (!result.ok) fail(result.status, result.body, '板端真机运行登记失败');
+      const deployment = objectValue(result.body.deployment);
+      return {
+        deploymentId: str(deployment.id),
+        runId: str(deployment.runId) || runId,
+        modelId: str(deployment.modelId),
+        deviceId: str(deployment.deviceId) || deviceId,
+        mode: str(deployment.mode) || 'board-run',
+        status: str(deployment.status) || status,
+        duplicate: result.body.duplicate === true,
+        telemetryRecorded:
+          typeof result.body.telemetryRecorded === 'number' ? result.body.telemetryRecorded : 0,
+        boardRunEvidence: defined(deployment.boardRunEvidence),
+      };
     },
 
     async rdk_board_policy_stage(args: unknown, exec: ToolRunContext) {

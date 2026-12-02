@@ -506,8 +506,8 @@ describe('duck-lab-mcp protocol surface', () => {
       result?: { tools?: Array<Record<string, unknown>> };
     };
     const tools = response.result?.tools ?? [];
-    // The embedded catalog (60 rdk_* tools) plus rdk_platform_status.
-    expect(tools).toHaveLength(61);
+    // The embedded catalog (61 rdk_* tools) plus rdk_platform_status.
+    expect(tools).toHaveLength(62);
     const byName = new Map(tools.map((tool) => [tool.name as string, tool]));
     expect(byName.get('rdk_workspace_overview')).toMatchObject({
       annotations: { readOnlyHint: true, destructiveHint: false },
@@ -566,7 +566,7 @@ describe('duck-lab-mcp protocol surface', () => {
       );
       const helpers = new Map<string, string>();
       for (const match of body.matchAll(
-        /(requiredArg|argText|argString|argNumber|argStringList)\(\s*(?:input|args)\s*,\s*['"]([a-zA-Z]+)['"]/g,
+        /(requiredArg|argText|argString|argNumber|argStringList)\(\s*(?:input|args)\s*,\s*['"]([a-zA-Z][a-zA-Z0-9]*)['"]/g,
       )) {
         const previous = helpers.get(match[2]);
         if (!previous || match[1] === 'requiredArg') helpers.set(match[2], match[1]);

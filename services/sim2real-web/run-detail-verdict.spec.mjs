@@ -68,6 +68,8 @@ test('reference Run detail page renders explicit failure verdict, reasons, and n
   });
 
   assert.equal(byId('quality-status').textContent, '交付策略未通过');
+  assert.equal(byId('quality-status').dataset.verdict, 'failed');
+  assert.equal(byId('run-status').dataset.verdict, 'failed');
   assert.match(byId('quality-summary').textContent, /结论：仿真未达标（不能算训练成功/);
   assert.match(byId('quality-summary').textContent, /峰值倾角 34\.5° ≥ 32°/);
   assert.match(byId('quality-body').textContent, /首个异常帧第 1200 帧/);
@@ -186,4 +188,82 @@ test('reference Run detail page gives actionable guidance for failed and blocked
     mock: false,
   });
   assert.match(blockedById('run-next-action').textContent, /平台门禁阻断/);
+});
+
+test('reference Run detail flags collapsed 0%-gain PPO as silent failure and plots frame telemetry curves on demand', async (t) => {
+  const dom = new JSDOM(TEMPLATE, {
+    url: 'https://platform.test/robotics-learning/originman-reference-run.html?runId=ref-collapsed-ppo',
+  });
+  t.after(() => dom.window.close());
+  dom.window.HTMLMediaElement.prototype.pause = () => {};
+  dom.window.HTMLMediaElement.prototype.load = () => {};
+  const run = {
+    id: 'ref-collapsed-ppo',
+    modelId: 'originman-reference',
+    taskId: 'originman-reference-track',
+    backend: 'local',
+    externalRunId: 'ext-collapsed',
+    status: 'completed',
+    mock: false,
+    contractId: 'custom-policy-originman-reference-v2',
+    artifact: { format: 'onnx', sha256: digest('a'), sizeBytes: 40960, deployable: false },
+    training: {
+      engine: 'originman-reference-ppo',
+      algorithm: 'ppo',
+      originmanReferenceSummary: { trainingSteps: 503808, trajectorySha256: digest('b') },
+    },
+    metrics: {
+      trainingSteps: 503808,
+      originmanReference: {
+        policySelection: 'ppo',
+        qualityGatePassed: true,
+        framesExpected: 300,
+        framesEvaluated: 300,
+        maxTiltDeg: 18.2,
+        finalYawDeg: 0.2,
+        trackingRmseRad: 0.03187,
+        zeroResidualRmseRad: 0.031875,
+        zeroResidualFramesEvaluated: 300,
+        ppoTrackingRmseRad: 0.03187,
+        ppoFramesEvaluated: 300,
+        ppoStabilityPassed: true,
+        trajectorySha256: digest('b'),
+      },
+    },
+  };
+  const detail = await startRunDetail({
+    document: dom.window.document,
+    location: dom.window.location,
+    fetchImpl: async (url) => {
+      if (String(url).endsWith('/replay')) {
+        return Response.json({
+          ok: true,
+          runId: run.id,
+          frameCount: 3,
+          frames: [
+            { t: 0.02, trackingRmseRad: 0.021, tiltDeg: 4.2 },
+            { t: 0.04, trackingRmseRad: 0.035, tiltDeg: 11.8 },
+            { t: 0.06, trackingRmseRad: 0.029, tiltDeg: 9.5 },
+          ],
+        });
+      }
+      return Response.json({ ok: true, run, artifactRetention: { available: true } });
+    },
+  });
+  t.after(() => detail.dispose());
+  const byId = (id) => dom.window.document.getElementById(id);
+  assert.equal(byId('quality-status').dataset.verdict, 'warning-silent-failure');
+  assert.equal(byId('run-status').dataset.verdict, 'warning-silent-failure');
+  assert.match(byId('quality-status').textContent, /静默失败/);
+  assert.match(byId('quality-summary').textContent, /无有效增益/);
+  assert.match(byId('run-cpu-bundle-download').textContent, /静默失败，不推荐上机/);
+  assert.equal(byId('run-artifact-summary').hidden, false);
+  assert.match(byId('run-artifact-summary').textContent, /ONNX.*平台已归档/);
+  assert.equal(byId('telemetry-curve-section').hidden, false);
+  byId('telemetry-curve-load').click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(byId('telemetry-charts-grid').hidden, false);
+  assert.match(byId('telemetry-curve-caption').textContent, /3 帧/);
+  assert.ok(byId('telemetry-rmse-chart').querySelector('path.telemetry-line-rmse'));
+  assert.ok(byId('telemetry-tilt-chart').querySelector('path.telemetry-line-tilt'));
 });

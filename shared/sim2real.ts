@@ -637,7 +637,7 @@ export interface Sim2RealProjectRecord {
   updatedAt: string;
 }
 
-export type Sim2RealDeploymentMode = 'preflight' | 'canary' | 'live';
+export type Sim2RealDeploymentMode = 'preflight' | 'canary' | 'live' | 'board-run';
 export type Sim2RealDeploymentStatus =
   'planned' | 'running' | 'ready' | 'blocked' | 'failed' | 'completed' | 'cancelled';
 export type Sim2RealStepStatus = 'pending' | 'running' | 'completed' | 'blocked' | 'failed';
@@ -657,6 +657,7 @@ export type Sim2RealDeploymentEventType =
   | 'version_switched'
   | 'approval_approved'
   | 'approval_rejected'
+  | 'board_run_recorded'
   | 'updated';
 
 export type Sim2RealDeploymentApprovalStatus = 'pending' | 'approved' | 'rejected';
@@ -688,6 +689,32 @@ export interface Sim2RealDeploymentVerification {
   mock?: boolean;
 }
 
+/** Structured evidence recorded after an operator/agent executes a policy on a physical RDK board. */
+export interface Sim2RealBoardRunEvidence {
+  source: 'offline-cpu-bundle' | 'board-agent' | 'manual';
+  runner?: string;
+  deviceLabel?: string;
+  policySha256: string;
+  bundleSha256?: string;
+  stopReason: string;
+  frames: number;
+  seconds: number;
+  hz?: number;
+  tiltPeakDeg?: number;
+  tiltLpDeg?: number;
+  alpha?: number;
+  speed?: number;
+  writeHz?: number;
+  writesSent?: number;
+  readPeriodSec?: number;
+  obsAgeStopMs?: number;
+  batteryMv?: number;
+  csvPath?: string;
+  notes?: string;
+  /** Operator/CLI reported board runs are explicitly marked unattested (no board HMAC). */
+  attested: false;
+}
+
 export interface Sim2RealDeploymentRecord {
   id: string;
   modelId: string;
@@ -695,7 +722,7 @@ export interface Sim2RealDeploymentRecord {
   runId?: string;
   /** Immutable registry artifact authorized by the release gate. */
   artifactId?: string;
-  /** Exact artifact digest selected for a read-only preflight. */
+  /** Exact artifact digest selected for a read-only preflight or verified board run. */
   artifactSha256?: string;
   /** First-class evaluation evidence used for canary/live planning. */
   evaluationId?: string;
@@ -710,6 +737,8 @@ export interface Sim2RealDeploymentRecord {
   /** Explicit human gate for canary/live execution. */
   approval?: Sim2RealDeploymentApproval;
   verification?: Sim2RealDeploymentVerification;
+  /** Physical board execution evidence attached by POST /deployments/board-runs. */
+  boardRunEvidence?: Sim2RealBoardRunEvidence;
   releaseGate?: {
     passed: boolean;
     checkedAt: string;

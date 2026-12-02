@@ -770,6 +770,8 @@ function childEnvironment(job) {
   }
   return {
     ...environment,
+    PYTHONIOENCODING: 'utf-8',
+    PYTHONUTF8: '1',
     RDK_SIM2REAL_JOB_ID: job.runId,
     RDK_SIM2REAL_JOB_DIR: job.dir,
     RDK_SIM2REAL_REQUEST_FILE: path.join(job.dir, 'request.json'),
@@ -1781,6 +1783,8 @@ async function handleEnginePreflight(request, response, engineId) {
       env.RDK_ORIGINMAN_PREFLIGHT_ENGINE = engineId;
     }
     env.PYTHONDONTWRITEBYTECODE = '1';
+    env.PYTHONIOENCODING = 'utf-8';
+    env.PYTHONUTF8 = '1';
     const report = await new Promise((resolve, reject) => {
       const child = spawn(config.executable, config.preflightArgs, {
         cwd: DATA_DIR,
@@ -2301,7 +2305,7 @@ async function handleReferenceReplay(request, response, runId) {
           python,
           [renderer, '--scene', scene, '--replay', source, '--output', target],
           {
-            env: environment,
+            env: { ...environment, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' },
             stdio: 'ignore',
             signal: AbortSignal.timeout(1_200_000),
           },
@@ -2483,12 +2487,64 @@ async function handleTelemetry(request, response) {
   try {
     info = await stat(filePath);
   } catch {
-    json(response, 409, {
-      ok: false,
-      error: 'telemetry_file_missing',
-      message: '评测遥测文件缺失（引擎未写出或已被清理）。',
-    });
-    return;
+    // Older originman-reference-ppo runs wrote reference-replay.npz + reference.json
+    // before frame-level telemetry.jsonl export existed. Derive frame-level tracking
+    // telemetry from those persisted simulation files on demand (never attested).
+    const replayNpz = path.join(job.dir, 'reference-replay.npz');
+    const refJson = path.join(job.dir, 'reference.json');
+    let hasReplayAssets;
+    try {
+      const [npzStat, refStat] = await Promise.all([stat(replayNpz), stat(refJson)]);
+      hasReplayAssets = npzStat.isFile() && refStat.isFile();
+    } catch {
+      hasReplayAssets = false;
+    }
+    if (hasReplayAssets) {
+      try {
+        await new Promise((resolve, reject) => {
+          const pyCode = [
+            'import json, math, sys, numpy as np',
+            'npz_path, ref_path, out_path = sys.argv[1:4]',
+            'qpos = np.load(npz_path)["qpos"]',
+            'ref = json.load(open(ref_path, "r", encoding="utf-8"))',
+            'hz = float(ref.get("hz") or 50.0)',
+            'frames = ref.get("frames") or []',
+            'n = min(len(qpos), len(frames))',
+            'rows = []',
+            'for i in range(n):',
+            '    q = qpos[i]',
+            '    w, x, y, z = float(q[3]), float(q[4]), float(q[5]), float(q[6])',
+            '    r22 = max(-1.0, min(1.0, 1.0 - 2.0 * (x*x + y*y)))',
+            '    tilt = math.degrees(math.acos(r22))',
+            '    yaw = math.degrees(math.atan2(2.0*(w*z + x*y), 1.0 - 2.0*(y*y + z*z)))',
+            '    h = float(q[2])',
+            '    row = {"t": round((i + 1) / hz, 4), "controlHz": int(round(hz)), "controlPeriodSeconds": round(1.0 / hz, 4), "tiltDeg": round(tilt, 3), "yawDeg": round(yaw, 3), "heightM": round(h, 4), "phase": round((i + 1) / max(1, n), 5), "done": i == n - 1, "fall": False}',
+            '    rows.append(json.dumps(row, separators=(",", ":"), allow_nan=False))',
+            'open(out_path, "w", encoding="utf-8").write("\\n".join(rows) + ("\\n" if rows else ""))',
+          ].join('\n');
+          execFile(
+            process.env.RDK_PYTHON || 'python3',
+            ['-c', pyCode, replayNpz, refJson, filePath],
+            {
+              timeout: 15_000,
+              env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' },
+            },
+            (err) => (err ? reject(err) : resolve()),
+          );
+        });
+        info = await stat(filePath);
+      } catch {
+        info = null;
+      }
+    }
+    if (!info) {
+      json(response, 409, {
+        ok: false,
+        error: 'telemetry_file_missing',
+        message: '评测遥测文件缺失（引擎未写出或已被清理）。',
+      });
+      return;
+    }
   }
   if (!info.isFile() || info.size <= 0 || info.size > MAX_ARTIFACT_BYTES) {
     json(response, 409, {

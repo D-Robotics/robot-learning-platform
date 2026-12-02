@@ -2008,6 +2008,58 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/DeploymentResponse" } } }
         "400": { $ref: "#/components/responses/BadRequest" }
         "409": { description: Board detection, compatibility, or release-evidence gate is not satisfied. }
+  /api/v1/duck/deployments/board-runs:
+    post:
+      tags: [deployments]
+      summary: Record a verified physical-board or offline CPU-bundle execution in the deployment ledger (mode=board-run, attested=false)
+      operationId: recordBoardRunDeployment
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [runId, deviceId, policySha256, status, stopReason]
+              properties:
+                runId: { type: string }
+                deviceId: { type: string }
+                deviceLabel: { type: string }
+                targetPlatform: { type: string }
+                source: { type: string, enum: [cpu-bundle-cli, studio-ssh, board-agent-cli, manual-import] }
+                runner: { type: string }
+                policySha256: { type: string }
+                bundleSha256: { type: string }
+                artifactId: { type: string }
+                status: { type: string, enum: [completed, failed] }
+                stopReason: { type: string }
+                frames: { type: number }
+                seconds: { type: number }
+                hz: { type: number }
+                tiltPeakDeg: { type: number }
+                tiltLpDeg: { type: number }
+                alpha: { type: number }
+                speed: { type: number }
+                writeHz: { type: number }
+                writesSent: { type: number }
+                readPeriodSec: { type: number }
+                obsAgeStopMs: { type: number }
+                batteryMv: { type: number }
+                csvPath: { type: string }
+                notes: { type: string }
+                executedAt: { type: string }
+                telemetrySamples: { type: array, items: { type: object } }
+      responses:
+        "201":
+          description: Physical-board run recorded in deployment ledger.
+          content: { application/json: { schema: { $ref: "#/components/schemas/DeploymentResponse" } } }
+        "200":
+          description: Idempotent replay.
+          content: { application/json: { schema: { $ref: "#/components/schemas/DeploymentResponse" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: Policy SHA-256 mismatch, uncompleted/mock run, or idempotency conflict. }
   /api/v1/duck/deployments/{deploymentId}:
     parameters:
       - $ref: "#/components/parameters/DeploymentId"

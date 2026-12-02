@@ -1196,6 +1196,7 @@
                             <select id="reference-motion-preset" disabled></select>
                           </label>
                           <button id="reference-motion-show-preset" class="button button-ghost button-small" type="button" disabled>看整支仿真</button>
+                          <button id="reference-motion-train-preset" class="button button-primary button-small" type="button" disabled>用这支训练</button>
                         </div>
                         <div id="reference-motion-blocks" class="originman-ref-stack" hidden>
                           <div class="originman-ref-row">
@@ -1229,6 +1230,9 @@
                             <label class="originman-ref-inline">倍速 <select><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option></select></label>
                             <button class="button button-ghost button-small" type="button" data-view-angle="35">正侧视角</button>
                             <button class="button button-ghost button-small" type="button" data-view-angle="125">背侧视角</button>
+                          </div>
+                          <div id="motion-playback-train-bar" class="originman-ref-actions" hidden>
+                            <button id="motion-playback-train" class="button button-primary button-small" type="button">用这支训练</button>
                           </div>
                         </section>
                         <div id="reference-motion-draft" class="originman-ref-stack" hidden>
@@ -1352,6 +1356,7 @@
                         <div class="originman-ref-actions">
                           <button id="reference-submit" class="button button-primary" type="submit" disabled>开始仿真训练</button>
                         </div>
+                        <p id="reference-submit-hint" class="small-note" role="status"></p>
                       </form>
                     </section>
                     <details class="originman-ref-details">

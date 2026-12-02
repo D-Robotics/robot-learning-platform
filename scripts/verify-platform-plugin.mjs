@@ -492,8 +492,8 @@ async function main(distribution) {
     );
     assert.equal(
       curatedTools.length,
-      60,
-      `Default curated MCP surface must expose 60 tools (got ${curatedTools.length})`,
+      61,
+      `Default curated MCP surface must expose 61 tools (got ${curatedTools.length})`,
     );
     const extendedTools = await probeMcp(
       {
@@ -526,6 +526,21 @@ async function main(distribution) {
         );
         originalContract.inputSchema = structuredClone(originalContract.inputSchema);
         typeField(originalContract.inputSchema).enum = expected.danceActions;
+      }
+      if (originalContract.name === 'rdk_training_status') {
+        const progressLimit = contract.inputSchema?.properties?.progressLimit;
+        assert.equal(
+          progressLimit?.type,
+          'integer',
+          'rdk_training_status progressLimit must be integer',
+        );
+        assert.equal(progressLimit?.minimum, 1);
+        assert.equal(progressLimit?.maximum, 50);
+        originalContract.inputSchema = structuredClone(originalContract.inputSchema);
+        originalContract.inputSchema.properties = {
+          ...originalContract.inputSchema.properties,
+          progressLimit,
+        };
       }
       assert.deepEqual(
         contract,
@@ -576,6 +591,7 @@ async function main(distribution) {
       'rdk_originman_dance_acceptance',
       'rdk_originman_dance_cpu_rehearse',
       'rdk_originman_dance_iterate',
+      'rdk_deployment_record_board_run',
       'rdk_originman_evaluate',
       'rdk_originman_short_train',
       'rdk_originman_short_evaluate',

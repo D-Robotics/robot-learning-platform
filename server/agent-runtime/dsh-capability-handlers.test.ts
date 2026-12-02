@@ -417,6 +417,116 @@ describe('DSH capability handlers', () => {
     expect(result.passed).toBe(false);
   });
 
+  it('discovers a connected Studio Desktop device during preflight when overview omits devices, and gives actionable guidance when none exist', async () => {
+    const emptyOverview = {
+      ...overviewPayload,
+      devices: [],
+    };
+    const { fetchImpl, calls } = fakeLoopback([
+      () => ({ status: 200, body: emptyOverview }),
+      () => ({
+        status: 200,
+        body: {
+          ok: true,
+          connections: [],
+          studioDevices: [
+            { id: 'studio-x5-1', status: 'connected', provider: 'studio-desktop-relay' },
+          ],
+          studioDesktop: { state: 'ready' },
+        },
+      }),
+      () => ({
+        status: 201,
+        body: { ok: true, deployment: { id: 'dep-studio-1', status: 'created' } },
+      }),
+      () => ({
+        status: 200,
+        body: { ok: true, preflight: { passed: true, mock: false, checks: [] } },
+      }),
+    ]);
+    const handlers = createDshCapabilityHandlers({ fetchImpl });
+    const okResult = (await handlers.rdk_deployment_preflight({}, {
+      signal: new AbortController().signal,
+    } as never)) as Record<string, unknown>;
+    expect(okResult.deviceId).toBe('studio-x5-1');
+    expect(okResult.passed).toBe(true);
+    expect(calls.some((call) => call.path === '/api/sim2real/device-connections')).toBe(true);
+
+    const { fetchImpl: noBoardFetch } = fakeLoopback([
+      () => ({ status: 200, body: emptyOverview }),
+      () => ({
+        status: 200,
+        body: {
+          ok: true,
+          connections: [],
+          studioDevices: [],
+          studioDesktop: { state: 'disconnected' },
+        },
+      }),
+    ]);
+    const noBoardHandlers = createDshCapabilityHandlers({ fetchImpl: noBoardFetch });
+    await expect(
+      noBoardHandlers.rdk_deployment_preflight({}, {
+        signal: new AbortController().signal,
+      } as never),
+    ).rejects.toMatchObject({
+      code: 'SIM2REAL_NO_BOARD_CONNECTED',
+      message: expect.stringContaining('rdk_deployment_record_board_run'),
+    });
+  });
+
+  it('records physical board run evidence through POST /api/sim2real/deployments/board-runs', async () => {
+    const digest = 'b'.repeat(64);
+    const { fetchImpl, calls } = fakeLoopback([
+      () => ({
+        status: 201,
+        body: {
+          ok: true,
+          duplicate: false,
+          telemetryRecorded: 0,
+          deployment: {
+            id: 'dep-br-1',
+            runId: 'run-ref-9',
+            modelId: 'originman-ref',
+            deviceId: 'x5-usb',
+            mode: 'board-run',
+            status: 'completed',
+            boardRunEvidence: {
+              stopReason: 'trajectory_complete',
+              policySha256: digest,
+              frames: 600,
+              seconds: 12,
+              attested: false,
+            },
+          },
+        },
+      }),
+    ]);
+    const handlers = createDshCapabilityHandlers({ fetchImpl });
+    const res = (await handlers.rdk_deployment_record_board_run(
+      {
+        runId: 'run-ref-9',
+        deviceId: 'x5-usb',
+        policySha256: digest,
+        status: 'completed',
+        stopReason: 'trajectory_complete',
+        frames: 600,
+        seconds: 12,
+        tiltPeakDeg: 9.2,
+        alpha: 0.25,
+        speed: 0.5,
+        writeHz: 25,
+        writesSent: 300,
+      },
+      { signal: new AbortController().signal } as never,
+    )) as Record<string, unknown>;
+    expect(res.deploymentId).toBe('dep-br-1');
+    expect(res.mode).toBe('board-run');
+    expect(res.status).toBe('completed');
+    expect(calls[0].path).toBe('/api/sim2real/deployments/board-runs');
+    expect(calls[0].method).toBe('POST');
+  });
+
   it('fails board stop when either stop route does not confirm', async () => {
     const { fetchImpl } = fakeLoopback([
       () => ({ status: 200, body: { ok: true } }),
