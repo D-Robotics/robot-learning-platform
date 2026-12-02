@@ -345,6 +345,10 @@ rollback() {
 set -euo pipefail
 BASE=$1; PREV=$2; CPU_WAS_ACTIVE=$3; shift 3; UNITS=("$@")
 ln -sfn "releases/$PREV" "$BASE/current"
+if [ "$(systemctl show sim2real-web-standby.service --property=LoadState --value 2>/dev/null || true)" = "loaded" ]; then
+  ln -sfn "releases/$PREV" "$BASE/standby-current"
+  systemctl restart sim2real-web-standby.service || true
+fi
 for unit in "${UNITS[@]}"; do
   if [ "$unit" = sim2real-cpu-worker.service ] && [ "$CPU_WAS_ACTIVE" != 1 ]; then
     # 首次安装的 CPU worker 在旧 release 未必能启动，恢复其原先停用状态。
@@ -373,10 +377,33 @@ REMOTE
 
 PREV_RELEASE=$(ssh -o BatchMode=yes "$HOST" "basename \$(readlink -f $BASE/current)")
 
-echo "== [6/7] 切换软链 + 重启服务 =="
+echo "== [6/7] 切换软链 + 重启服务（已装 standby 时先热预热备槽实现零停机）=="
 if ! remote_bash "$BASE" "$RELEASE" "${DEPLOY_UNITS[@]}" <<'REMOTE'
 set -euo pipefail
 BASE=$1; RELEASE=$2; shift 2; UNITS=("$@")
+STANDBY_UNIT=sim2real-web-standby.service
+STANDBY_PORT=18112
+if [ "${DEPLOY_USE_STANDBY:-1}" != "0" ] && [ "$(systemctl show "$STANDBY_UNIT" --property=LoadState --value 2>/dev/null || true)" = "loaded" ]; then
+  PREV_STANDBY="$(basename "$(readlink -f "$BASE/standby-current" 2>/dev/null || readlink -f "$BASE/current")")"
+  ln -sfn "releases/$RELEASE" "$BASE/standby-current"
+  systemctl restart "$STANDBY_UNIT"
+  standby_ready=0
+  for _ in $(seq 1 20); do
+    sleep 1
+    if systemctl is-active --quiet "$STANDBY_UNIT" \
+      && [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 4 "http://127.0.0.1:$STANDBY_PORT/readyz" || true)" = "200" ]; then
+      standby_ready=1
+      break
+    fi
+  done
+  if [ "$standby_ready" != "1" ]; then
+    echo "FATAL: 备槽 $STANDBY_UNIT ($STANDBY_PORT) 预热未就绪，已回滚备槽且未触碰在线主槽。" >&2
+    ln -sfn "releases/$PREV_STANDBY" "$BASE/standby-current"
+    systemctl restart "$STANDBY_UNIT" || true
+    exit 1
+  fi
+  echo "备槽 $STANDBY_UNIT ($STANDBY_PORT) 已预热就绪（readyz=200），开始零停机切换主槽。"
+fi
 ln -sfn "releases/$RELEASE" "$BASE/current"
 for unit in "${UNITS[@]}"; do systemctl restart "$unit"; done
 sleep 6
@@ -424,6 +451,10 @@ for endpoint in healthz readyz metrics; do
   code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "http://127.0.0.1:18102/$endpoint")
   [ "$code" = "200" ] || { echo "$endpoint=$code" >&2; exit 1; }
 done
+if [ "$(systemctl show sim2real-web-standby.service --property=LoadState --value 2>/dev/null || true)" = "loaded" ]; then
+  standby_code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 "http://127.0.0.1:18112/readyz")
+  [ "$standby_code" = "200" ] || { echo "standby-readyz=$standby_code" >&2; exit 1; }
+fi
 worker_health=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 http://127.0.0.1:19090/healthz)
 [ "$worker_health" = "200" ] || { echo "worker healthz=$worker_health" >&2; exit 1; }
 worker=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 -X POST \
@@ -454,6 +485,10 @@ BASE=$1; CURR=$2; PREV=$3; KEEP=$4
 # Never delete the active release, the rollback target, or any release still
 # referenced directly by a loaded systemd unit.
 PROTECTED=$(printf '%s\n%s\n' "$CURR" "$PREV")
+STANDBY_REL=$(basename "$(readlink -f "$BASE/standby-current" 2>/dev/null || true)" 2>/dev/null || true)
+if [ -n "$STANDBY_REL" ]; then
+  PROTECTED=$(printf '%s\n%s\n' "$PROTECTED" "$STANDBY_REL")
+fi
 UNIT_REFS=$(systemctl cat 'sim2real-*.service' 2>/dev/null | grep -oE "$BASE/releases/[^/[:space:]\"']+" | sed "s#^$BASE/releases/##" || true)
 if [ -n "$UNIT_REFS" ]; then
   PROTECTED=$(printf '%s\n%s\n' "$PROTECTED" "$UNIT_REFS")

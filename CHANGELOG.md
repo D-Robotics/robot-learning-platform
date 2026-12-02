@@ -4,6 +4,17 @@
 （`npm run verify`）的提交；门禁含 API 契约、UI IA、escape 审计、训练溯源与
 本地 E2E 冒烟。
 
+## 0.7.41（2026-12）
+
+### 高并发加固、零停机主备热切、PostgreSQL 存储适配与全栈模块化（30–50 并发教室场景实证）
+
+- **存储层 Group Commit + `WeakMap` 读写索引 + PostgreSQL `StoragePort` 运行时**：`sim2real-store.ts` 落地持久化写合并（`mutateLedger`）、无变更 `updateSim2RealRun` 写盘/SSE 抑制、`storage-lease.ts` 15 秒新鲜窗口节流（保持外部冲突/损坏实时 fail-closed），并为 16 条查询路径接入按不可变快照自动回收的 `WeakMap` `O(1)`/`O(ownerRows)` 索引；拆出 `ledger-schema.ts` 与 `storage-port.ts`，新增 `db/postgres/003_control_plane_ledger.sql`（RLS + 租户幂等约束）与 `server/sim2real/postgres-storage-port.ts` 完整多写者适配器。
+- **真正只读/热备模式与零停机滚动发布**：落齐 `RDK_SIM2REAL_STORAGE_READ_ONLY=1` 与 `RDK_SIM2REAL_STANDBY_MODE=1` 运行时语义（读台账透明可用、写操作 fail-closed 返回 `503 SIM2REAL_STORAGE_READ_ONLY` + `Retry-After: 2`、不碰写者租约、跳过后台对账循环、`/readyz` 如实返回 `role: "standby"` 且不计入降级）；新增 `services/sim2real-web/ha/`（Nginx `sim2real_web_app` 主备 upstream + `sim2real-web-standby.service`），并升级 `scripts/deploy-sim2real-production.sh` 在切主槽前先预热并校验备槽 `/readyz == 200`，失败自动回滚不伤主流量。
+- **服务端防惊群与有界并发队列**：新增 `concurrency-control.ts`（`AsyncSemaphore` + `SingleFlight`），接入 `GET /runs/:id` 状态刷新、独立舞蹈评测（默认 4 并发 / 32 排队）、`ffmpeg` 回放导出（默认 4 并发 / 32 排队）、X5 CPU 部署包异步 `deflateRaw` 组装、DSH 对话并发守卫（默认 24 并发 / 32 排队）；OriginMan / MuJoCo 仿真会话上限改为可配（默认 32 / 48）；非 `/api/` 只读静态资源免扣教室单出口 NAT IP 限流令牌；HTML 模板与 SSH 探测加缓存；HTTP 与本地 worker 显式配置 `backlog=511`。
+- **生产运维加固、单体拆解与开箱即看演示态**：生产 systemd unit 补齐 `LimitNOFILE=65536`，`sim2real.production.env.example` 默认开启 `65000ms/66000ms` Nginx 兼容 Keep-Alive，`docs/operations.md` 补齐 20–50 并发 Nginx SSE/代理模板；从 `sim2real-routes.ts` 拆出 `sim2real-studio-bridge.ts` 与 `sim2real-preflight-helpers.ts`，从 `experience-mcp.mjs` 拆出 `experience-formatters.mjs`，从 `app.js` 拆出 `workbench-catalog.js`；为 `scripts/demo-sim2real.mjs` 预置严格标明 `[示例数据]` / `mock: true` / `deployable: false` 的全闭环示例台账。
+- **插件侧并发韧性与精简工具集**：`authenticated-core.mjs` 对只读非板端 `GET`/`HEAD` 增加瞬时 `429` 退避重试与高频只读 `SingleFlight` 合并；`experience-mcp.mjs` 增加 `rdk_training_wait` ±20% 轮询抖动及 `RDK_MCP_TOOLSETS=compact`（27 工具核心档）。
+- **自动化压测与回归**：新增 `npm run verify:concurrency`（默认 30 并发、支持 `RDK_CONCURRENCY_USERS=50` 教室单出口 NAT 压测），新增 `concurrency-control.test.ts`、`sim2real-store-concurrency.test.ts`、`postgres-storage-port.test.ts`、`server-standby.test.ts`、`demo-sim2real-seed.test.ts` 与 `plugin-concurrency-resilience.test.mjs`。
+
 ## 未发布（2026-09-20）
 
 ### 功能缺口收敛

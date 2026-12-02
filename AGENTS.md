@@ -9,7 +9,7 @@ RDK Robot Learning Platform（`@d-robotics/robot-learning-platform`）是面向
 D-Robotics RDK 设备（X5 / S600 等）× MicroDuck 机器人的学习工作台：浏览器仿真
 与轨迹录制、强化学习训练（多引擎）、Sim2Real 评测、制品签发与受控部署反馈。
 同一套服务同时服务本地 standalone 部署与 Studio 集成；工作台 UI 是
-`services/sim2real-web/public/`（无框架原生 JS，8 视图 + 11 流程子项）。
+`services/sim2real-web/public/`（无框架原生 JS，9 视图 + 11 流程子项）。
 
 真实主链路：
 

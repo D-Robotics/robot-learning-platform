@@ -2,7 +2,14 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { deflateRawSync } from 'node:zlib';
+import { promisify } from 'node:util';
+import { deflateRaw, deflateRawSync } from 'node:zlib';
+import { SingleFlight } from './concurrency-control.js';
+
+const deflateRawAsync = promisify(deflateRaw);
+const cpuBundleFlight = new SingleFlight<
+  Awaited<ReturnType<typeof buildOriginmanX5CpuBundleInternal>>
+>();
 
 import {
   ORIGINMAN_REFERENCE_ENGINE,
@@ -143,6 +150,80 @@ export function buildZipArchive(entries: readonly ZipEntryInput[]): Buffer {
     const central = Buffer.alloc(46);
     central.writeUInt32LE(0x02014b50, 0);
     central.writeUInt16LE((3 << 8) | 20, 4); // Unix creator
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(0x0800, 8);
+    central.writeUInt16LE(method, 10);
+    central.writeUInt16LE(dosTime, 12);
+    central.writeUInt16LE(dosDate, 14);
+    central.writeUInt32LE(sum, 16);
+    central.writeUInt32LE(payload.length, 20);
+    central.writeUInt32LE(uncompressed.length, 24);
+    central.writeUInt16LE(nameBytes.length, 28);
+    central.writeUInt16LE(0, 30);
+    central.writeUInt16LE(0, 32);
+    central.writeUInt16LE(0, 34);
+    central.writeUInt16LE(0, 36);
+    central.writeUInt32LE((mode << 16) >>> 0, 38);
+    central.writeUInt32LE(offset, 42);
+    centralParts.push(central, nameBytes);
+
+    offset += local.length + nameBytes.length + payload.length;
+  }
+
+  const centralDir = Buffer.concat(centralParts);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(0, 4);
+  end.writeUInt16LE(0, 6);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(centralDir.length, 12);
+  end.writeUInt32LE(offset, 16);
+  end.writeUInt16LE(0, 20);
+  return Buffer.concat([...localParts, centralDir, end]);
+}
+
+/** Non-blocking deterministic ZIP builder that offloads zlib deflation to libuv threads. */
+export async function buildZipArchiveAsync(entries: readonly ZipEntryInput[]): Promise<Buffer> {
+  const prepared = await Promise.all(
+    entries.map(async (entry) => {
+      const uncompressed = entry.data;
+      const deflated = entry.compress === false ? null : await deflateRawAsync(uncompressed);
+      return { entry, deflated };
+    }),
+  );
+  const localParts: Buffer[] = [];
+  const centralParts: Buffer[] = [];
+  let offset = 0;
+  const dosTime = 0;
+  const dosDate = ((2026 - 1980) << 9) | (11 << 5) | 30;
+
+  for (const { entry, deflated } of prepared) {
+    const nameBytes = Buffer.from(entry.name, 'utf8');
+    const uncompressed = entry.data;
+    const sum = crc32(uncompressed);
+    const useDeflate = deflated !== null && deflated.length < uncompressed.length;
+    const payload = useDeflate ? deflated : uncompressed;
+    const method = useDeflate ? 8 : 0;
+    const mode = entry.mode ?? 0o100644;
+
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0x0800, 6);
+    local.writeUInt16LE(method, 8);
+    local.writeUInt16LE(dosTime, 10);
+    local.writeUInt16LE(dosDate, 12);
+    local.writeUInt32LE(sum, 14);
+    local.writeUInt32LE(payload.length, 18);
+    local.writeUInt32LE(uncompressed.length, 22);
+    local.writeUInt16LE(nameBytes.length, 26);
+    local.writeUInt16LE(0, 28);
+    localParts.push(local, nameBytes, payload);
+
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE((3 << 8) | 20, 4);
     central.writeUInt16LE(20, 6);
     central.writeUInt16LE(0x0800, 8);
     central.writeUInt16LE(method, 10);
@@ -328,6 +409,22 @@ async function resolveRunReferenceTrajectory(
 }
 
 export async function buildOriginmanX5CpuBundle(
+  run: Sim2RealRunRecord,
+  owner: string | undefined,
+  accountId: string,
+) {
+  const policySha256 = run.artifact?.sha256 ?? '';
+  const refMetrics = run.metrics?.originmanReference as Record<string, unknown> | undefined;
+  const trajectorySha256 = String(
+    refMetrics?.trajectorySha256 ?? run.training?.originmanReferenceSummary?.trajectorySha256 ?? '',
+  );
+  const flightKey = `${owner ?? ''}:${run.id}:${policySha256}:${trajectorySha256}`;
+  return cpuBundleFlight.run(flightKey, () =>
+    buildOriginmanX5CpuBundleInternal(run, owner, accountId),
+  );
+}
+
+async function buildOriginmanX5CpuBundleInternal(
   run: Sim2RealRunRecord,
   owner: string | undefined,
   accountId: string,
@@ -602,7 +699,10 @@ sudo systemctl start originman.service
     bodyFiles.map((item) => `${sha256Hex(item.data)}  ${item.name}\n`).join(''),
     'utf8',
   );
-  const archive = buildZipArchive([...bodyFiles, { name: 'SHA256SUMS.txt', data: sums }]);
+  const archive = await buildZipArchiveAsync([
+    ...bodyFiles,
+    { name: 'SHA256SUMS.txt', data: sums },
+  ]);
   return {
     ok: true as const,
     bytes: archive,

@@ -59,11 +59,23 @@ if (!args.length) {
 const envFile = process.env.RDK_SIM2REAL_ENV_FILE || path.join(process.cwd(), '.env');
 loadEnv(path.resolve(envFile));
 
-const child = spawn(args[0], args.slice(1), {
+const command = args[0] === 'node' ? process.execPath : args[0];
+const child = spawn(command, args.slice(1), {
   cwd: process.cwd(),
   env: process.env,
   stdio: 'inherit',
 });
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      try {
+        child.kill(signal);
+      } catch {
+        /* child already exited */
+      }
+    }
+  });
+}
 child.once('error', (error) => {
   console.error('[run-with-env] failed to start command:', error.message);
   process.exitCode = 1;

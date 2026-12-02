@@ -43,6 +43,16 @@
   （双开关、双钳制、急停恒可用）+ 平台代理 + agent 工具 + API 契约。真机验收
   清单见 [`arm-drive.md`](arm-drive.md)——完成前不宣称 D6A 闭环可用。
 
+## 2026-12 增量（教室高并发加固、模块化拆解与插件韧性）
+
+- **单实例 30–50 并发教室承载能力已实证（`npm run verify:concurrency`）**：
+  - 存储层落地持久化 Group Commit 写合并、`updateSim2RealRun` 无变更写/SSE 抑制、租约 15 秒新鲜窗口刷新节流（外部冲突/损坏仍实时 fail-closed），以及基于不可变快照的 `WeakMap` 惰性读写索引（ID 查 `O(1)`、租户列表 `O(ownerRows)`）；同步抽出 [`ledger-schema.ts`](../server/sim2real/ledger-schema.ts) 与六边形存储边界 [`storage-port.ts`](../server/sim2real/storage-port.ts)（便于对接 `db/postgres/`）。
+  - 服务端补齐 `GET /runs/:id` 与 X5 CPU 部署包（异步 `deflateRaw`）`SingleFlight`、舞蹈评测/`ffmpeg`/DSH 有界信号量排队、OriginMan/MuJoCo 仿真会话可配扩容（32/48）、教室单出口 NAT IP 静态资源免扣限流、高频 HTML 缓存、SSH 探测缓存、监听 `backlog=511`、systemd `LimitNOFILE=65536` 与 Nginx 65s Keep-Alive 生产模板默认配置。
+  - 从 `sim2real-routes.ts` 拆出独立模块 [`sim2real-studio-bridge.ts`](../server/routes/sim2real-studio-bridge.ts) 与 [`sim2real-preflight-helpers.ts`](../server/routes/sim2real-preflight-helpers.ts)（净减 666 行），从 `experience-mcp.mjs` 拆出 [`experience-formatters.mjs`](../plugins/rdk-robot-learning-platform/scripts/experience-formatters.mjs)，从 `app.js` 拆出 [`workbench-catalog.js`](../services/sim2real-web/public/workbench-catalog.js)。
+  - 落齐 `RDK_SIM2REAL_STORAGE_READ_ONLY=1` / `RDK_SIM2REAL_STANDBY_MODE=1` 热备只读语义与 `services/sim2real-web/ha/` 两阶段零停机滚动发布，补齐 [`postgres-storage-port.ts`](../server/sim2real/postgres-storage-port.ts) + [`003_control_plane_ledger.sql`](../db/postgres/003_control_plane_ledger.sql) PostgreSQL 多写者适配器与 [`demo-sim2real-seed.mjs`](../scripts/demo-sim2real-seed.mjs) 开箱示例闭环。
+  - 插件侧补齐只读非板端 `GET`/`HEAD` 瞬时 `429` 按 `Retry-After` 退避重试、高频只读接口 `SingleFlight` 合并、`rdk_training_wait` ±20% 轮询抖动及面向中小模型的 `RDK_MCP_TOOLSETS=compact`（27 工具精简档）。
+  - 剩余硬件现场项（第二实体机型独立验证、生产对象存储/PostgreSQL 多写者跨版本回滚演练与版权主体确认）仍按 `release-checklist.md` 如实保留为待现场补证。
+
 ## 验收命令
 
 ```bash

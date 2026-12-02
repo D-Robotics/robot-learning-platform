@@ -56,6 +56,7 @@ ExecStartPre=/usr/bin/env node --version
 ExecStart=/usr/bin/env node /opt/rdk-robot-learning-platform/current/dist-server/services/sim2real-web/server.js
 Restart=always
 RestartSec=3
+LimitNOFILE=65536
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true

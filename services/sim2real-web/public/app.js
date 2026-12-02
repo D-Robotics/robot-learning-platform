@@ -1,5 +1,13 @@
-const CONTRACT_ID = 'microduck-policy-v1';
-const SIMULATOR_PATH = '/mujoco/microduck/';
+const {
+  CONTRACT_ID,
+  SIMULATOR_PATH,
+  PRODUCT_PROFILES,
+  MICRODUCK_CONTROLS,
+  ACTION_TASKS,
+  ORIGINBOT_TASK_IDS,
+  TASK_OPTION_GROUPS,
+  taskEngineRequirement,
+} = globalThis.RDK_WORKBENCH_CATALOG;
 // Keep manifest imports aligned with the server's 2 MiB JSON body limit. The
 // telemetry limit is owned by telemetry-core.js so the parser and file reader
 // cannot drift apart.
@@ -24,103 +32,6 @@ function appRelativePath(value) {
   if (!raw || raw.startsWith('//') || /^https?:\/\//i.test(raw)) return raw;
   if (BASE_PATH && (raw.startsWith('/mujoco/') || raw.startsWith('/originbot-sim/'))) return BASE_PATH + raw;
   return raw;
-}
-const PRODUCT_PROFILES = Object.freeze({
-  microduck: {
-    id: 'microduck',
-    displayName: 'MicroDuck',
-    projectName: 'MicroDuck · X5 Starter',
-    kitName: 'RDK X5 Starter Kit',
-    contractId: CONTRACT_ID,
-    simulatorPath: SIMULATOR_PATH,
-  },
-  originbot: {
-    id: 'originbot',
-    displayName: 'OriginBot',
-    projectName: 'OriginBot · X5 Mobile',
-    kitName: 'RDK X5 + OriginBot',
-    contractId: 'originbot-policy-v1',
-    simulatorPath: '/originbot-sim/',
-  },
-  originman: {
-    id: 'originman',
-    displayName: 'OriginMan',
-    projectName: 'OriginMan · 人形机器人',
-    kitName: 'OriginMan 人形机器人',
-    contractId: 'custom-policy-originman-dance-v2',
-    simulatorPath: '',
-  },
-  'rdk-duck': {
-    id: 'rdk-duck',
-    displayName: 'RDK Duck',
-    projectName: 'RDK Duck · X5 Product',
-    kitName: 'RDK X5 + 配件套件',
-    contractId: 'rdk-duck-policy-v1',
-    simulatorPath: '',
-  },
-  custom: {
-    id: 'custom',
-    displayName: '通用 RDK 设备',
-    projectName: '通用 RDK 设备 · 自定义契约',
-    kitName: '任意 RDK 板卡 + 差速底盘/自定义执行器',
-    contractId: 'custom-policy-v1',
-    simulatorPath: '',
-  },
-});
-
-// Keep the MicroDuck template aligned with the upstream physical-key map and
-// the overlay. These are runtime/UI bindings, not claims that every action
-// has a separate ONNX artifact.
-const MICRODUCK_CONTROLS = Object.freeze([
-  { id: 'move', label: '移动', keys: ['W', 'A', 'S', 'D', '↑', '↓', '←', '→'], description: 'W/A/S/D 或方向键：前进、后退、左转、右转。', source: 'keyboard' },
-  { id: 'kick-left', label: '左脚踢球', keys: ['Q'], description: '触发左脚踢球动作。', source: 'keyboard' },
-  { id: 'kick-right', label: '右脚踢球', keys: ['E'], description: '触发右脚踢球动作。', source: 'keyboard' },
-  { id: 'alternate-kick', label: '换脚踢球', keys: ['F'], description: '由仿真引擎自动选择下一只脚。', source: 'keyboard' },
-  { id: 'sit-toggle', label: '坐下 / 站起', keys: ['R'], description: '切换坐下与站立状态。', source: 'keyboard' },
-  { id: 'ground-pick', label: '拾取', keys: ['G'], description: '触发喙朝地面的拾取动作。', source: 'keyboard' },
-  { id: 'chase-camera', label: '跟随视角', keys: ['C'], description: '切换跟随镜头，不是相机硬件控制。', source: 'keyboard' },
-  { id: 'locomotion-mode', label: '移动模式', keys: ['M'], description: '在双足与滚轮模式之间切换。', source: 'keyboard' },
-  { id: 'quack', label: '叫一声', keys: ['B'], description: '平台覆盖层快捷键（上游桌面键盘未绑定）；移动端按钮和手柄也可触发。', source: 'ui' },
-  { id: 'reset', label: '重置仿真', keys: ['Space'], description: '重新开始当前仿真。', source: 'keyboard' },
-  { id: 'spawn-ball', label: '生成球', description: '通过移动端完整控制面板或仿真 API 触发。', source: 'ui' },
-]);
-
-const ACTION_TASKS = Object.freeze({
-  walk: { label: '行走', hint: '稳定步态与速度控制' },
-  turn: { label: '转向', hint: '左右转向与姿态保持' },
-  sit: { label: '坐下 / 站起', hint: '动作切换与自恢复' },
-  recover: { label: '自恢复', hint: '跌倒检测与起身策略' },
-  kick: { label: '踢球', hint: '目标交互与动作衔接' },
-  'balance-basketball': { label: '篮球平衡 · 循环策略', hint: '鸭子立于滚球，LSTM 从姿态历史推断球运动', scene: '滚球平衡' },
-  'balance-stilts': { label: '高跷平衡 · 循环策略', hint: '固定枢轴双杆高跷，质量随高度联动', scene: '双杆高跷' },
-  'balance-ball': { label: '球面平衡 · 循环策略', hint: '鸭子立于大号稳定球，惯性更大，隐藏球态的时间窗更长', scene: '大稳定球' },
-  'balance-ladder': { label: '梯面攀爬 · 循环策略', hint: '攀爬段代理：爬升率跟踪，梯档相位不可观测，节奏靠动作历史推断', scene: '垂直梯杆' },
-  'swing-pump': { label: '摆动旋转 · 循环策略', hint: '荡秋千：按指令方向泵动摆幅，泵动相位需从姿态历史推断', scene: '悬挂秋千' },
-  'football-single-goal-kick': { label: '足球：单鸭射门', hint: 'MuJoCo 单鸭追球并把球踢入球门', scene: '1 鸭 · 单球门' },
-  'football-2v2': { label: '足球：2v2', hint: '双鸭协作、对手脚本与共享进球奖励', scene: '4 鸭 · 双方各 2 · 双球门' },
-  'football-3v3': { label: '足球：3v3', hint: '三鸭协作、多智能体比赛与 GPU 并行训练', scene: '6 鸭 · 双方各 3 · 双球门 · GPU 并行' },
-  custom: { label: '自定义动作', hint: '使用自己的策略包' },
-  'goal-navigation': { label: '目标导航', hint: '基于 odom/IMU 的目标点导航' },
-  'visual-twist': { label: '视觉跟随', hint: '相机观测到线速度/角速度' },
-  'data-collection': { label: '数据采集', hint: '同步记录图像、状态和动作' },
-});
-
-const ORIGINBOT_TASK_IDS = Object.freeze(['goal-navigation', 'visual-twist', 'data-collection', 'custom']);
-
-// The selector mixes two kinds of entries: basic actions recordable in the
-// browser sandbox, and engine-side training scenes (recurrent balance/swing,
-// football) that never change the sandbox picture. Group them so an operator
-// sees that difference before selecting, not only in the fine-print note.
-const TASK_OPTION_GROUPS = Object.freeze([
-  { label: '基础动作', ids: ['walk', 'turn', 'sit', 'recover', 'kick'] },
-  { label: '循环策略 · 引擎侧场景', match: (id) => id.startsWith('balance-') || id.startsWith('swing-') },
-  { label: '足球 · 引擎侧场景', match: (id) => id.startsWith('football-') },
-]);
-
-function taskEngineRequirement(taskId) {
-  if (taskId.startsWith('football-')) return 'microduck-football';
-  if (taskId.startsWith('balance-') || taskId.startsWith('swing-')) return 'microduck-recurrent';
-  return '';
 }
 
 function readTaskPreference() {

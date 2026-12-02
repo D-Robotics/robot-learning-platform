@@ -14,6 +14,7 @@
 
 export type Sim2RealErrorCode =
   | 'sim2real_storage_not_configured'
+  | 'sim2real_storage_read_only'
   | 'sim2real_storage_unavailable'
   | 'sim2real_storage_quota_exceeded'
   | 'sim2real_storage_writer_conflict'
@@ -106,6 +107,7 @@ export function sim2RealErrorCode(error: unknown): Sim2RealErrorCode | null {
 
 const SIM2REAL_ERROR_CODE_SET = new Set<string>([
   'sim2real_storage_not_configured',
+  'sim2real_storage_read_only',
   'sim2real_storage_unavailable',
   'sim2real_storage_quota_exceeded',
   'sim2real_storage_writer_conflict',

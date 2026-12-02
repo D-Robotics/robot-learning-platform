@@ -1,0 +1,78 @@
+[Unit]
+Description=RDK standalone Sim2Real web platform (zero-downtime read-only standby)
+After=network-online.target rdstudio-web-opt.service
+Wants=network-online.target
+ConditionPathExists=/opt/sim2real-web/standby-current/dist-server/services/sim2real-web/server.js
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/opt/sim2real-web/standby-current
+RuntimeDirectory=sim2real-web-standby
+RuntimeDirectoryMode=0700
+EnvironmentFile=-/etc/sim2real-web-auth.env
+EnvironmentFile=-/etc/sim2real-web-runner.env
+EnvironmentFile=-/etc/rdkstudio-web.env
+EnvironmentFile=-/etc/sim2real-web-release.env
+EnvironmentFile=-/etc/sim2real-web-cpu-runner.env
+EnvironmentFile=-/etc/sim2real-web-vision.env
+EnvironmentFile=-/etc/sim2real-web-studio-bridge.env
+EnvironmentFile=-/etc/sim2real-web-s100-agent.env
+EnvironmentFile=-/etc/rdk-simulation-auth.env
+EnvironmentFile=-/opt/rdk-originman-workshop/production-reference.env
+EnvironmentFile=-/etc/sim2real-web-classroom-gpu.env
+EnvironmentFile=-/etc/sim2real-web-classroom-gpu-pool.env
+Environment=NODE_ENV=production
+Environment=SSO_REQUIRED=1
+Environment=EXPRESS_TRUST_PROXY=1
+Environment=RDK_STUDIO_DEPLOYMENT_PROFILE=web-cloud
+Environment=RDK_STUDIO_APP_ROOT=/opt/sim2real-web/standby-current
+Environment=RDK_STUDIO_REQUIRE_DIST=1
+Environment=RDK_STUDIO_DISABLE_TYPEC_DIRECT=1
+Environment=RDK_STUDIO_WEB_PUBLIC_ORIGIN=https://rdkstudio.d-robotics.cc
+Environment=RDK_DATA_DIR=/opt/rdkstudio-web-opt/data
+Environment=RDK_SIM2REAL_BIND_HOST=127.0.0.1
+Environment=RDK_SIM2REAL_PUBLIC_BASE_PATH=/robotics-learning
+Environment=RDK_SIM2REAL_STORAGE_DIR=/opt/sim2real-web/data
+Environment=RDK_SIM2REAL_MICRODUCK_ROOT=/opt/microduck-web/current
+Environment=RDK_SIM2REAL_REQUIRE_MICRODUCK=1
+Environment=RDK_SIM2REAL_ADMIN_ACCOUNTS=lx199710
+Environment=RDK_SIM2REAL_HTTP_KEEP_ALIVE_TIMEOUT_MS=65000
+Environment=RDK_SIM2REAL_HTTP_HEADERS_TIMEOUT_MS=66000
+Environment=RDK_SIM2REAL_MUJOCO_WEB_URL=http://127.0.0.1:18100
+Environment=RDK_ORIGINMAN_DANCE_EVAL_PYTHON=/opt/rdk-originman-workshop/venv/bin/python
+Environment=RDK_ORIGINMAN_DANCE_EVAL_BUNDLE=/opt/sim2real-web/candidates/dance-eval.MEB8dx/bundle
+Environment=RDK_ORIGINMAN_DANCE_EVAL_BUNDLE_ROOT=/opt/sim2real-web/dance-evaluation-bundles
+Environment=RDK_ORIGINMAN_SIM_PYTHON=/opt/rdk-originman-workshop/venv/bin/python
+Environment=RDK_ORIGINMAN_SCENE_PATH=/opt/rdk-originman-workshop/classroom-assets-01/scene/scene.xml
+Environment=RDK_ORIGINMAN_SIM_GL=egl
+Environment=RDK_ORIGINMAN_PREVIEW_PATH=/opt/sim2real-web/standby-current/originman-model.png
+Environment=RDK_ORIGINMAN_MOTION_DIR=/opt/sim2real-web/originman-kit-v11-8b20ce3
+Environment=PATH=/opt/node-v24.19.0-linux-x64/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
+# Use /usr/bin/env in ExecStart so standby port, read-only ledger, isolated audit
+# path, and disabled background loops always win over any EnvironmentFile entry.
+ExecStart=/usr/bin/env \
+  RDK_SIM2REAL_PORT=18112 \
+  RDK_SIM2REAL_STANDBY_MODE=1 \
+  RDK_SIM2REAL_STORAGE_READ_ONLY=1 \
+  RDK_SIM2REAL_STORAGE_LEASE=0 \
+  RDK_SIM2REAL_DSH_RUNTIME=0 \
+  RDK_SIM2REAL_DOBS_REPORT_ENABLED=0 \
+  RDK_SIM2REAL_AUDIT_FILE=/run/sim2real-web-standby/audit.jsonl \
+  /opt/node-v24.19.0-linux-x64/bin/node /opt/sim2real-web/standby-current/dist-server/services/sim2real-web/server.js
+Restart=always
+RestartSec=3
+TimeoutStopSec=15
+KillSignal=SIGTERM
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+PrivateDevices=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadOnlyPaths=/opt/rdstudio-web-opt/data /opt/sim2real-web/data
+
+[Install]
+WantedBy=multi-user.target

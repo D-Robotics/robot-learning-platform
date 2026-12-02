@@ -6,6 +6,11 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import type { Request, Response, Router } from 'express';
 import type { Sim2RealRunRecord } from '../../shared/sim2real.js';
+import {
+  AsyncSemaphore,
+  boundedConcurrencyEnv,
+  isConcurrencyLimitError,
+} from '../sim2real/concurrency-control.js';
 import { wrapAsync } from '../sim2real/http-helpers.js';
 
 const execute = promisify(execFile);
@@ -35,6 +40,31 @@ export async function resolveOriginmanDanceEvaluationBundle(
   return null;
 }
 const inFlight = new Map<string, Promise<void>>();
+const DEFAULT_MAX_CONCURRENT_DANCE_EVALS = 4;
+const DEFAULT_MAX_QUEUED_DANCE_EVALS = 32;
+let danceEvalSemaphore: AsyncSemaphore | null = null;
+let danceEvalSemaphoreKey = '';
+
+function getDanceEvalSemaphore(): AsyncSemaphore {
+  const maxConcurrent = boundedConcurrencyEnv(
+    'RDK_SIM2REAL_MAX_CONCURRENT_DANCE_EVALS',
+    DEFAULT_MAX_CONCURRENT_DANCE_EVALS,
+    1,
+    16,
+  );
+  const maxQueued = boundedConcurrencyEnv(
+    'RDK_SIM2REAL_MAX_QUEUED_DANCE_EVALS',
+    DEFAULT_MAX_QUEUED_DANCE_EVALS,
+    0,
+    128,
+  );
+  const key = `${maxConcurrent}:${maxQueued}`;
+  if (!danceEvalSemaphore || danceEvalSemaphoreKey !== key) {
+    danceEvalSemaphore = new AsyncSemaphore({ maxConcurrent, maxQueued });
+    danceEvalSemaphoreKey = key;
+  }
+  return danceEvalSemaphore;
+}
 const evaluator = fileURLToPath(
   new URL('../../engines/originman-dance-ppo/evaluate_policy.py', import.meta.url),
 );
@@ -179,72 +209,74 @@ export function registerSim2RealDanceEvaluationRoutes(router: Router, deps: Depe
       }
       let work = inFlight.get(scope.key);
       if (!work) {
-        if (inFlight.size >= 2) {
-          response
-            .status(429)
-            .json({ ok: false, message: '舞蹈评测资源忙，请稍后重试同一条记录。' });
-          return;
-        }
-        work = (async () => {
-          const artifact = await deps.fetchArtifact(scope.run, scope.owner);
-          if (!artifact || digest(artifact.bytes) !== scope.source.policySha256)
-            throw new Error('policy-unavailable');
-          await mkdir(scope.root, { recursive: true, mode: 0o700 });
-          // Keep partial outputs outside the backup-managed directory.
-          await mkdir(path.join(path.dirname(scope.root), 'dance-evaluation-staging'), {
-            recursive: true,
-            mode: 0o700,
-          });
-          const temporary = await mkdtemp(
-            path.join(path.dirname(scope.root), 'dance-evaluation-staging', 'job-'),
-          );
-          try {
-            await writeFile(path.join(temporary, 'policy.onnx'), artifact.bytes, { mode: 0o600 });
-            await writeFile(path.join(temporary, 'input.json'), JSON.stringify(scope.source), {
-              mode: 0o600,
-            });
-            await execute(python, [evaluator, temporary, bundle], {
-              timeout: 100_000,
-              maxBuffer: 64 * 1024,
-            });
-            const reportFile = path.join(temporary, 'report.json');
-            const report = JSON.parse(await readFile(reportFile, 'utf8'));
-            const video = await readFile(path.join(temporary, 'replay.mp4'));
-            const trace = await readFile(path.join(temporary, 'dance-replay.npz'));
-            if (
-              !video.length ||
-              video.length > 50 * 1024 * 1024 ||
-              digest(video) !== report.replay?.videoSha256 ||
-              digest(trace) !== report.replay?.sha256
-            )
-              throw new Error('invalid-replay');
-            const published = path.join(temporary, 'published');
-            await mkdir(published, { mode: 0o700 });
-            await rename(
-              path.join(temporary, 'replay.mp4'),
-              path.join(published, report.replay.videoSha256 + '.mp4'),
-            );
-            await rename(
-              path.join(temporary, 'dance-replay.npz'),
-              path.join(published, report.replay.sha256 + '.npz'),
-            );
-            await writeFile(
-              path.join(published, 'report.json'),
-              JSON.stringify({
-                ...report,
-                source: scope.source,
-                evaluatedAt: new Date().toISOString(),
-              }),
-            );
-            try {
-              await rename(published, scope.directory);
-            } catch (error) {
-              if (!(await readReport(scope.directory, scope.source))) throw error;
-            }
-          } finally {
-            await rm(temporary, { force: true, recursive: true });
-          }
-        })().finally(() => inFlight.delete(scope.key));
+        const semaphore = getDanceEvalSemaphore();
+        work = semaphore
+          .run(
+            async () => {
+              const artifact = await deps.fetchArtifact(scope.run, scope.owner);
+              if (!artifact || digest(artifact.bytes) !== scope.source.policySha256)
+                throw new Error('policy-unavailable');
+              await mkdir(scope.root, { recursive: true, mode: 0o700 });
+              // Keep partial outputs outside the backup-managed directory.
+              await mkdir(path.join(path.dirname(scope.root), 'dance-evaluation-staging'), {
+                recursive: true,
+                mode: 0o700,
+              });
+              const temporary = await mkdtemp(
+                path.join(path.dirname(scope.root), 'dance-evaluation-staging', 'job-'),
+              );
+              try {
+                await writeFile(path.join(temporary, 'policy.onnx'), artifact.bytes, {
+                  mode: 0o600,
+                });
+                await writeFile(path.join(temporary, 'input.json'), JSON.stringify(scope.source), {
+                  mode: 0o600,
+                });
+                await execute(python, [evaluator, temporary, bundle], {
+                  timeout: 100_000,
+                  maxBuffer: 64 * 1024,
+                });
+                const reportFile = path.join(temporary, 'report.json');
+                const report = JSON.parse(await readFile(reportFile, 'utf8'));
+                const video = await readFile(path.join(temporary, 'replay.mp4'));
+                const trace = await readFile(path.join(temporary, 'dance-replay.npz'));
+                if (
+                  !video.length ||
+                  video.length > 50 * 1024 * 1024 ||
+                  digest(video) !== report.replay?.videoSha256 ||
+                  digest(trace) !== report.replay?.sha256
+                )
+                  throw new Error('invalid-replay');
+                const published = path.join(temporary, 'published');
+                await mkdir(published, { mode: 0o700 });
+                await rename(
+                  path.join(temporary, 'replay.mp4'),
+                  path.join(published, report.replay.videoSha256 + '.mp4'),
+                );
+                await rename(
+                  path.join(temporary, 'dance-replay.npz'),
+                  path.join(published, report.replay.sha256 + '.npz'),
+                );
+                await writeFile(
+                  path.join(published, 'report.json'),
+                  JSON.stringify({
+                    ...report,
+                    source: scope.source,
+                    evaluatedAt: new Date().toISOString(),
+                  }),
+                );
+                try {
+                  await rename(published, scope.directory);
+                } catch (error) {
+                  if (!(await readReport(scope.directory, scope.source))) throw error;
+                }
+              } finally {
+                await rm(temporary, { force: true, recursive: true });
+              }
+            },
+            { queueFullMessage: '舞蹈评测排队已满，请稍后重试同一条记录。' },
+          )
+          .finally(() => inFlight.delete(scope.key));
         inFlight.set(scope.key, work);
       }
       try {
@@ -252,6 +284,13 @@ export function registerSim2RealDanceEvaluationRoutes(router: Router, deps: Depe
         const evaluation = await readReport(scope.directory, scope.source);
         response.json({ ok: true, evaluation });
       } catch (error) {
+        if (isConcurrencyLimitError(error)) {
+          response
+            .status(429)
+            .setHeader('Retry-After', '5')
+            .json({ ok: false, message: error.message });
+          return;
+        }
         const unavailable = error instanceof Error && error.message === 'policy-unavailable';
         if (!unavailable)
           console.warn(

@@ -82,6 +82,7 @@ for (const name of [
   'robot-onboarding.mjs',
   'qoder-install.mjs',
   'experience.mjs',
+  'experience-formatters.mjs',
   'experience-mcp.mjs',
   'workflow-inspection.mjs',
   'workspace-evidence.mjs',

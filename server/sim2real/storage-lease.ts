@@ -38,6 +38,8 @@ import { redactInternalError } from './http-helpers.js';
 export const STORAGE_LEASE_SCHEMA_VERSION = 1 as const;
 export const STORAGE_LEASE_FILE_NAME = 'writer-lease.json';
 export const DEFAULT_STORAGE_LEASE_STALE_SECONDS = 300;
+/** Minimum interval between on-disk heartbeat rewrites when this incarnation already owns the lease. */
+export const DEFAULT_STORAGE_LEASE_REFRESH_MS = 15_000;
 /** Lower bound keeps a nonsense value from preempting a live cross-host writer instantly. */
 export const MIN_STORAGE_LEASE_STALE_SECONDS = 10;
 /** Upper bound keeps a typo from disabling cross-host takeover for weeks. */
@@ -239,6 +241,8 @@ export interface StorageLeaseDeps {
   nowMs: number;
   isProcessAlive: (pid: number) => boolean;
   staleMs: number;
+  /** Skip rewriting the lease file on self-renewal while the on-disk heartbeat is fresher than this. */
+  minRefreshMs: number;
 }
 
 /**
@@ -365,6 +369,10 @@ export async function acquireStorageLease(
   const nowMs = deps.nowMs ?? Date.now();
   const alive = deps.isProcessAlive ?? isProcessAlive;
   const staleMs = deps.staleMs ?? storageLeaseStaleSeconds() * 1_000;
+  const minRefreshMs = Math.max(
+    0,
+    deps.minRefreshMs ?? Math.min(DEFAULT_STORAGE_LEASE_REFRESH_MS, Math.floor(staleMs / 4)),
+  );
   // Two attempts: the first may lose the exclusive-create race to a second
   // instance that also observed "no lease". The retry re-reads, so that race
   // becomes a reported conflict instead of an overwrite.
@@ -373,6 +381,22 @@ export async function acquireStorageLease(
     const verdict = evaluateLease({ existing, self, nowMs, isProcessAlive: alive, staleMs });
     if (verdict === 'conflict') {
       throw writerConflictError(conflictDetail(existing, self, staleMs));
+    }
+    // Under burst write concurrency, avoid redundant open+write+fsync+rename of
+    // writer-lease.json when we just verified on disk that this exact process
+    // incarnation holds a fresh lease. Any external takeover, deletion, or
+    // corruption is still detected immediately by readStorageLease() above.
+    if (verdict === 'renew' && existing && minRefreshMs > 0) {
+      const existingHeartbeatMs = Date.parse(existing.heartbeatAt);
+      if (
+        Number.isFinite(existingHeartbeatMs) &&
+        nowMs >= existingHeartbeatMs &&
+        nowMs - existingHeartbeatMs < minRefreshMs
+      ) {
+        heldLeaseDirs.add(path.resolve(storageDir));
+        registerExitCleanup();
+        return { verdict: 'renew', lease: existing };
+      }
     }
     const lease: StorageLeaseRecord = {
       schemaVersion: STORAGE_LEASE_SCHEMA_VERSION,

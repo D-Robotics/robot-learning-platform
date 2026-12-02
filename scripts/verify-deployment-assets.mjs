@@ -187,6 +187,25 @@ assertUnit('services/sim2real-web/sim2real-local-worker.service', {
   ],
 });
 
+assertUnit('services/sim2real-web/ha/sim2real-web-standby.service', {
+  requiredUnit: [
+    /ConditionPathExists=.*\/opt\/sim2real-web\/standby-current\/dist-server\/services\/sim2real-web\/server\.js/,
+  ],
+  requiredService: [
+    /LimitNOFILE=65536/,
+    /RDK_SIM2REAL_PORT=18112/,
+    /RDK_SIM2REAL_STANDBY_MODE=1/,
+    /RDK_SIM2REAL_STORAGE_READ_ONLY=1/,
+    /RDK_SIM2REAL_STORAGE_LEASE=0/,
+    /ReadOnlyPaths=.*\/opt\/sim2real-web\/data/,
+  ],
+});
+const haUpstream = read('services/sim2real-web/ha/00-sim2real-upstream.conf');
+assert.match(haUpstream, /upstream\s+sim2real_web_app\s*\{/);
+assert.match(haUpstream, /server\s+127\.0\.0\.1:18102\b/);
+assert.match(haUpstream, /server\s+127\.0\.0\.1:18112\s+backup\b/);
+assert.match(haUpstream, /keepalive\s+64;/);
+
 const backupScript = read('scripts/sim2real-nightly-backup.sh');
 const assetCopyScript = read('scripts/copy-server-assets.mjs');
 assert.match(

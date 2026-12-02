@@ -5,6 +5,12 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
 import type { Sim2RealTelemetrySample } from '../../shared/sim2real-telemetry.js';
+import {
+  AsyncSemaphore,
+  SingleFlight,
+  boundedConcurrencyEnv,
+  isConcurrencyLimitError,
+} from './concurrency-control.js';
 import { resolveDataDir } from './standalone-adapters.js';
 import { platformSetting } from './platform-config.js';
 
@@ -24,6 +30,32 @@ const REPLAY_VIDEO_MAX_FRAMES_BYTES = 12 * 1024 * 1024;
 const REPLAY_VIDEO_MAX_INPUT_BYTES = 2 * 1024 * 1024 * 1024;
 const REPLAY_VIDEO_MAX_DURATION_SECONDS = 6 * 60 * 60;
 const FFMPEG_TIMEOUT_MS = 180_000;
+const DEFAULT_MAX_CONCURRENT_FFMPEG = 4;
+const DEFAULT_MAX_QUEUED_FFMPEG = 32;
+const replayVideoFlight = new SingleFlight<ReplayVideoResult>();
+let ffmpegSemaphore: AsyncSemaphore | null = null;
+let ffmpegSemaphoreKey = '';
+
+function getFfmpegSemaphore(): AsyncSemaphore {
+  const maxConcurrent = boundedConcurrencyEnv(
+    'RDK_SIM2REAL_MAX_CONCURRENT_FFMPEG',
+    DEFAULT_MAX_CONCURRENT_FFMPEG,
+    1,
+    16,
+  );
+  const maxQueued = boundedConcurrencyEnv(
+    'RDK_SIM2REAL_MAX_QUEUED_FFMPEG',
+    DEFAULT_MAX_QUEUED_FFMPEG,
+    0,
+    128,
+  );
+  const key = `${maxConcurrent}:${maxQueued}`;
+  if (!ffmpegSemaphore || ffmpegSemaphoreKey !== key) {
+    ffmpegSemaphore = new AsyncSemaphore({ maxConcurrent, maxQueued });
+    ffmpegSemaphoreKey = key;
+  }
+  return ffmpegSemaphore;
+}
 
 export type ReplayVideoPlan =
   | {
@@ -212,6 +244,29 @@ export type ReplayVideoResult =
  * interpreted by concat. Files and partial output are removed on every exit.
  */
 export async function renderReplayVideo(
+  plan: Extract<ReplayVideoPlan, { ok: true }>,
+  targetFile: string,
+): Promise<ReplayVideoResult> {
+  const resolvedTarget = path.resolve(targetFile);
+  return replayVideoFlight.run(resolvedTarget, async () => {
+    try {
+      return await getFfmpegSemaphore().run(() => renderReplayVideoInternal(plan, targetFile), {
+        queueFullMessage: '视频编码队列已满，请稍后重试。',
+      });
+    } catch (error) {
+      if (isConcurrencyLimitError(error)) {
+        return {
+          ok: false,
+          code: 'replay_video_busy',
+          message: error.message,
+        };
+      }
+      throw error;
+    }
+  });
+}
+
+async function renderReplayVideoInternal(
   plan: Extract<ReplayVideoPlan, { ok: true }>,
   targetFile: string,
 ): Promise<ReplayVideoResult> {

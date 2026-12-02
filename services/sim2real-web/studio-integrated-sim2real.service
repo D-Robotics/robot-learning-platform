@@ -73,6 +73,7 @@ ExecStartPre=/usr/bin/test ${RDK_SIM2REAL_STORAGE_DIR} = /opt/sim2real-web/data
 ExecStart=/usr/bin/env node /opt/sim2real-web/current/dist-server/services/sim2real-web/server.js
 Restart=always
 RestartSec=3
+LimitNOFILE=65536
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true

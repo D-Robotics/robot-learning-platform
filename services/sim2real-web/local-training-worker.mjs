@@ -3218,7 +3218,7 @@ if (isDirectEntry()) {
   const server = createLocalTrainingWorkerServer();
   server.requestTimeout = 10_000;
   server.headersTimeout = 5_000;
-  server.listen(PORT, HOST, () =>
+  server.listen(PORT, HOST, 511, () =>
     console.log(`[sim2real-local] listening on http://${HOST}:${PORT}`),
   );
   const close = async () => {

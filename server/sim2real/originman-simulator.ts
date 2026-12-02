@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { boundedConcurrencyEnv } from './concurrency-control.js';
 import { OriginmanTeleopRehearsal } from './originman-teleop-rehearsal.mjs';
 
 const driveDirections = ['walk-forward', 'walk-backward', 'turn-left', 'turn-right'];
@@ -92,7 +93,25 @@ export function validateSimulationCommand(value: unknown): SimulationCommand {
     throw new Error('invalid_command');
   return v as SimulationCommand;
 }
-const MAX_SIMULATION_SESSIONS = 12;
+export const DEFAULT_MAX_SIMULATION_SESSIONS = 32;
+export const DEFAULT_MAX_SIMULATION_SESSIONS_PER_OWNER = 2;
+
+export function originmanSimulationSessionLimits(): { total: number; perOwner: number } {
+  return {
+    total: boundedConcurrencyEnv(
+      'RDK_ORIGINMAN_SIM_MAX_SESSIONS',
+      DEFAULT_MAX_SIMULATION_SESSIONS,
+      1,
+      128,
+    ),
+    perOwner: boundedConcurrencyEnv(
+      'RDK_ORIGINMAN_SIM_MAX_SESSIONS_PER_OWNER',
+      DEFAULT_MAX_SIMULATION_SESSIONS_PER_OWNER,
+      1,
+      16,
+    ),
+  };
+}
 type Reply = Record<string, unknown>;
 type Session = {
   owner: string;
@@ -151,9 +170,10 @@ export class OriginmanSimulator {
   ) {
     this.sweep();
     if (!this.available()) throw new Error('simulation_not_configured');
+    const limits = originmanSimulationSessionLimits();
     if (
-      this.sessions.size >= MAX_SIMULATION_SESSIONS ||
-      [...this.sessions.values()].filter((s) => s.owner === owner).length >= 2
+      this.sessions.size >= limits.total ||
+      [...this.sessions.values()].filter((s) => s.owner === owner).length >= limits.perOwner
     )
       throw new Error('simulation_quota');
     if (

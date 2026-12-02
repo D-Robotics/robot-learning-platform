@@ -137,3 +137,40 @@
 6. 若教室局域网内有演示 X5 板卡需接入云端平台执行零致动 CPU 演练，可在讲师电脑运行 `examples/workshop-edge-bridge.sh --board <board-ip> --platform <user@platform-host> --provision-key --background` 建立反向隧道。
 
 容量规划与扩容路径见 [`scalability.md`](scalability.md)。生产环境请显式设置保留天数，避免遥测无界增长后在写入侧被 fail-closed 挡住。
+
+## 20–50 并发教室/团队 Nginx 反向代理参考配置
+
+生产 systemd unit 已配置 `LimitNOFILE=65536`，生产 env 模板已默认开启 `RDK_SIM2REAL_HTTP_KEEP_ALIVE_TIMEOUT_MS=65000` / `RDK_SIM2REAL_HTTP_HEADERS_TIMEOUT_MS=66000`（略高于 Nginx 默认 60s upstream keepalive，避免并发下的偶发 502 `ECONNRESET`）。反向代理侧按以下要点配置即可稳扛 30–50 并发（含教室单出口 NAT IP）：
+
+```nginx
+upstream sim2real_backend {
+    server 127.0.0.1:18102;
+    keepalive 64;
+}
+
+# SSE 长连接必须关闭缓冲并放宽读超时
+location /sim2real/api/v1/duck/events {
+    proxy_pass http://sim2real_backend/api/v1/duck/events;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_read_timeout 3600s;
+}
+
+location /sim2real/ {
+    proxy_pass http://sim2real_backend/;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    client_max_body_size 32m;
+    proxy_read_timeout 180s;
+}
+```
+
+> 关键核对：后端同时设置 `EXPRESS_TRUST_PROXY=1`，确保已登录学员按各自 SSO 账号独立计数限流（而非共用一个教室出口 IP 桶）；本地 GPU Worker 按显存将 `RDK_SIM2REAL_MAX_CONCURRENT_JOBS` 设为 `2`–`4`（超出任务自动在 worker 队列排队并展示 `queuePosition`）。

@@ -12,9 +12,34 @@ finish() {
 }
 trap finish EXIT
 compatible() {
+  [ -n "${1:-}" ] && [ -x "$1" ] && [ ! -d "$1" ] || return 1
   "$1" -e 'const v=process.versions.node.match(/\d+/g).map(Number);process.exit((v[0]===22&&(v[1]>22||(v[1]===22&&v[2]>=2)))||(v[0]===24&&v[1]>=15)||v[0]>=26?0:1)' >/dev/null 2>&1
 }
-node_path="$(command -v node || true)"
+find_existing_node() {
+  local cand base
+  cand="$(command -v node || true)"
+  if compatible "$cand"; then printf '%s' "$cand"; return 0; fi
+  for cand in \
+    /opt/homebrew/opt/node@24/bin/node \
+    /opt/homebrew/opt/node@22/bin/node \
+    /usr/local/opt/node@24/bin/node \
+    /usr/local/opt/node@22/bin/node \
+    /opt/homebrew/bin/node \
+    /usr/local/bin/node \
+    "$HOME/.volta/bin/node" \
+    "$HOME/.asdf/shims/node"; do
+    if compatible "$cand"; then printf '%s' "$cand"; return 0; fi
+  done
+  for base in "$HOME/.nvm/versions/node" "$HOME/.fnm/node-versions"; do
+    if [ -d "$base" ]; then
+      while IFS= read -r cand; do
+        if compatible "$cand"; then printf '%s' "$cand"; return 0; fi
+      done < <(find "$base" -maxdepth 4 -type f -name node 2>/dev/null | sort -r)
+    fi
+  done
+  return 1
+}
+node_path="$(find_existing_node || true)"
 if [ -z "$node_path" ] || ! compatible "$node_path"; then
   case "$(uname -m)" in arm64) target="darwin-arm64";; x86_64) target="darwin-x64";; *) printf '暂不支持这台 Mac 的处理器架构。\n' >&2; exit 1;; esac
   manifest="$root/runtime-downloads.json"
@@ -45,7 +70,13 @@ if [ -z "$node_path" ] || ! compatible "$node_path"; then
     actual="$(/usr/bin/shasum -a 256 "$temp/node.tar.gz" | /usr/bin/awk '{print $1}')"
     [ "$actual" = "$expected" ] || { printf '运行环境下载校验不一致，已停止安装。\n' >&2; exit 1; }
     /usr/bin/tar -xzf "$temp/node.tar.gz" -C "$temp"
-    [ ! -e "$cache/$folder" ] || { printf '已有运行环境无效，请检查个人缓存后重试。\n' >&2; exit 1; }
+    if [ -L "$cache/$folder" ]; then
+      printf '已有运行环境路径为符号链接，已停止安装，请检查个人缓存后重试。\n' >&2
+      exit 1
+    fi
+    if [ -e "$cache/$folder" ]; then
+      rm -rf "$cache/$folder"
+    fi
     mv "$temp/$folder" "$cache/$folder"
   fi
 fi

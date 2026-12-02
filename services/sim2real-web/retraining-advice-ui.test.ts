@@ -14,9 +14,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
  */
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'public');
-const [html, telemetrySource, appSource] = await Promise.all([
+const [html, telemetrySource, catalogSource, appSource] = await Promise.all([
   readFile(path.join(root, 'index.html'), 'utf8'),
   readFile(path.join(root, 'telemetry-core.js'), 'utf8'),
+  readFile(path.join(root, 'workbench-catalog.js'), 'utf8'),
   readFile(path.join(root, 'app.js'), 'utf8'),
 ]);
 
@@ -331,6 +332,7 @@ async function boot(options: BootOptions = {}) {
   };
   window.cancelAnimationFrame = () => undefined;
   window.eval(telemetrySource);
+  window.eval(catalogSource);
   window.eval(appSource);
 
   for (let attempt = 0; attempt < 50; attempt += 1) {

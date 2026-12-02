@@ -826,6 +826,7 @@ test('runtime version requires matching loaded source hashes and rejects a stale
   );
   for (const name of [
     'experience-mcp.mjs',
+    'experience-formatters.mjs',
     'experience.mjs',
     'workflow-inspection.mjs',
     'workspace-evidence.mjs',
@@ -868,6 +869,7 @@ test('runtime version requires matching loaded source hashes and rejects a stale
         wrapperSources: Object.fromEntries(
           [
             'experience-mcp.mjs',
+            'experience-formatters.mjs',
             'experience.mjs',
             'workflow-inspection.mjs',
             'workspace-evidence.mjs',

@@ -4,6 +4,11 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  findCompatibleNodeOnHost,
+  quickstartCommand,
+  supportedNodeVersion,
+} from './lib/compatible-node.mjs';
 
 const root = process.cwd();
 const args = new Set(process.argv.slice(2));
@@ -20,15 +25,7 @@ function run(command, commandArgs, options = {}) {
 }
 
 function supportedNode(version) {
-  const [major, minor, patch] = version.split('.').map(Number);
-  return (
-    Number.isInteger(major) &&
-    Number.isInteger(minor) &&
-    Number.isInteger(patch) &&
-    ((major === 22 && (minor > 22 || (minor === 22 && patch >= 2))) ||
-      (major === 24 && (minor > 15 || (minor === 15 && patch >= 0))) ||
-      major >= 26)
-  );
+  return supportedNodeVersion(version);
 }
 
 function pythonProbe(python) {
@@ -45,12 +42,20 @@ function section(title) {
 section('RDK 平台首次启动');
 console.log(`当前 Node: ${process.version} · 推荐 .nvmrc: ${nvmrc}`);
 if (!supportedNode(process.versions.node)) {
+  const found = findCompatibleNodeOnHost();
+  const quickstart = quickstartCommand();
   console.error('当前 Node 不在支持范围，先切换运行时再继续：');
-  console.error(`  nvm install ${nvmrc} && nvm use ${nvmrc}`);
-  console.error(
-    '没有 nvm 时：brew install nvm，然后按 nvm 官方提示加载 shell；Linux 也建议使用 nvm。',
-  );
-  console.error('切换后重新执行：npm run setup');
+  if (found) {
+    const binDir = path.dirname(found.path);
+    console.error(`  已在本机发现兼容 Node v${found.version}：${found.path}`);
+    if (process.platform === 'win32') {
+      console.error(`  $env:Path = "${binDir};$env:Path"; npm run setup`);
+    } else {
+      console.error(`  PATH="${binDir}:$PATH" npm run setup`);
+    }
+  }
+  console.error(`  或直接运行零配置一键体验入口（自动准备校验版 Node 24 LTS）：${quickstart}`);
+  console.error(`  也可通过 nvm 切换：nvm install ${nvmrc} && nvm use ${nvmrc}`);
   process.exitCode = 2;
   process.exit();
 }
@@ -71,7 +76,14 @@ if (!nodeModules) {
   }
 } else console.log('npm 依赖已就绪。');
 
-const python = process.env.RDK_STARTER_ENGINE_PYTHON || 'python3';
+const venvPython = path.join(
+  root,
+  '.venv',
+  process.platform === 'win32' ? 'Scripts' : 'bin',
+  process.platform === 'win32' ? 'python.exe' : 'python',
+);
+const python =
+  process.env.RDK_STARTER_ENGINE_PYTHON || (fs.existsSync(venvPython) ? venvPython : 'python3');
 const pythonReady =
   spawnSync(python, ['--version'], { encoding: 'utf8' }).status === 0 && pythonProbe(python);
 if (pythonReady) {

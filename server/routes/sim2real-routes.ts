@@ -47,7 +47,7 @@ import { registerSim2RealTrainingPlanRoutes } from './sim2real-training-plan-rou
 import { Router, type Request, type Response } from 'express';
 import { readFileSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzip } from 'node:zlib';
@@ -57,12 +57,9 @@ import { buildOriginmanX5CpuBundle } from '../sim2real/originman-cpu-bundle.js';
 import { readPolicyArtifact } from '../sim2real/policy-artifact-store.js';
 import type { Device } from '../../shared/types.js';
 import type {
-  Sim2RealArtifact,
-  Sim2RealArtifactRecord,
   Sim2RealBoardRunEvidence,
   Sim2RealDeploymentMode,
   Sim2RealDeploymentRecord,
-  Sim2RealDeploymentStep,
   Sim2RealAvailableContract,
   Sim2RealModelRecord,
   Sim2RealRunArtifactMetadata,
@@ -106,7 +103,6 @@ import {
   type Sim2RealErrorCode,
 } from '../sim2real/sim2real-errors.js';
 import {
-  buildBoardPreflightCommand,
   isForeignOwnedDevice,
   isWebCloudDeployment,
   readDevices,
@@ -180,7 +176,7 @@ import {
   listSim2RealFeedbackRecords,
   summarizeSim2RealFeedbackRecords,
 } from '../sim2real/sim2real-store.js';
-import { platformSetting } from '../sim2real/platform-config.js';
+import { SingleFlight } from '../sim2real/concurrency-control.js';
 import {
   requestLocalTraining,
   requestLocalTrainingStatus,
@@ -311,462 +307,35 @@ function computeRunnerTokenError(runnerUrl: string, runnerToken: string): string
  * response is never forwarded verbatim, and a stalled or chunked upstream
  * cannot make this process retain an unbounded body.
  */
-export const SIM2REAL_STUDIO_UPSTREAM_TIMEOUT_MS = 15_000;
-export const SIM2REAL_STUDIO_UPSTREAM_MAX_RESPONSE_BYTES = 256 * 1024;
-const SIM2REAL_STUDIO_PAIRING_MAX_RESPONSE_BYTES = 64 * 1024;
-const SIM2REAL_STUDIO_COOKIE_MAX_LENGTH = 8 * 1024;
-const SIM2REAL_STUDIO_COMMAND_MAX_LENGTH = 64 * 1024;
-const SIM2REAL_STUDIO_BRIDGE_MAX_COUNT = 32;
-const SIM2REAL_STUDIO_DEVICE_MAX_COUNT = 128;
-const SIM2REAL_STUDIO_TIMEOUT_ENV = 'RDK_SIM2REAL_STUDIO_UPSTREAM_TIMEOUT_MS';
-const STUDIO_BRIDGE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
-const STUDIO_BRIDGE_DEVICE_ID = /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,159}$/;
-const STUDIO_TEXT_CONTROL = /[\u0000-\u001f\u007f]/;
-const STUDIO_CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+import {
+  SIM2REAL_STUDIO_PAIRING_MAX_RESPONSE_BYTES,
+  SIM2REAL_STUDIO_UPSTREAM_MAX_RESPONSE_BYTES,
+  SIM2REAL_STUDIO_UPSTREAM_TIMEOUT_MS,
+  fetchStudioBridgeJson,
+  projectStudioBridgeStatus,
+  projectStudioConnect,
+  projectStudioPairing,
+  studioBridgeConfigError,
+  studioBridgeConnectError,
+  studioBridgeDeviceProjection,
+  studioBridgeUpstreamError,
+  studioConnectRequestBody,
+  studioPairingRequestBody,
+  studioSafeBridgeDeviceId,
+  studioSafeId,
+} from './sim2real-studio-bridge.js';
+import {
+  deploymentSummary,
+  markStep,
+  parseDanceVideoToken,
+  parsePreflightOutput,
+  preflightArtifact,
+  preflightCommand,
+  signDanceVideoToken,
+  verifyDanceVideoTokenMac,
+} from './sim2real-preflight-helpers.js';
 
-function studioUpstreamTimeoutMs(): number {
-  const configured = Number(platformSetting(SIM2REAL_STUDIO_TIMEOUT_ENV));
-  return Number.isSafeInteger(configured) && configured >= 100 && configured <= 30_000
-    ? configured
-    : SIM2REAL_STUDIO_UPSTREAM_TIMEOUT_MS;
-}
-
-function studioSafeText(value: unknown, maxLength: number): string | undefined {
-  if (typeof value !== 'string') return undefined;
-  const text = value.trim();
-  if (
-    !text ||
-    text.length > maxLength ||
-    Buffer.byteLength(text, 'utf8') > maxLength ||
-    STUDIO_TEXT_CONTROL.test(text)
-  ) {
-    return undefined;
-  }
-  return text;
-}
-
-/** Shell scripts may contain line breaks, but never terminal escape/control bytes. */
-function studioSafeCommand(value: unknown): string | undefined {
-  if (typeof value !== 'string') return undefined;
-  const text = value.trim();
-  if (
-    !text ||
-    text.length > SIM2REAL_STUDIO_COMMAND_MAX_LENGTH ||
-    Buffer.byteLength(text, 'utf8') > SIM2REAL_STUDIO_COMMAND_MAX_LENGTH ||
-    STUDIO_CONTROL.test(text)
-  ) {
-    return undefined;
-  }
-  return text;
-}
-
-function studioSafeId(value: unknown): string | undefined {
-  const text = studioSafeText(value, 160);
-  return text && STUDIO_BRIDGE_ID.test(text) ? text : undefined;
-}
-
-/** Studio SSH discovery ids include the user/host separator, e.g. ssh:root@host:22. */
-function studioSafeBridgeDeviceId(value: unknown): string | undefined {
-  const text = studioSafeText(value, 160);
-  return text && value === text && STUDIO_BRIDGE_DEVICE_ID.test(text) ? text : undefined;
-}
-
-function studioSafePort(value: unknown): number | undefined {
-  const port = typeof value === 'number' ? value : Number(value);
-  return Number.isSafeInteger(port) && port >= 1 && port <= 65_535 ? port : undefined;
-}
-
-function studioObject(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
-function studioForwardCookie(request: Request): string | undefined {
-  const value = request.headers?.cookie;
-  if (
-    typeof value !== 'string' ||
-    !value ||
-    value.length > SIM2REAL_STUDIO_COOKIE_MAX_LENGTH ||
-    /[\u0000-\u001f\u007f]/.test(value)
-  ) {
-    return undefined;
-  }
-  return value;
-}
-
-async function readBoundedStudioResponseText(
-  response: globalThis.Response,
-  maxBytes: number,
-  signal: AbortSignal,
-): Promise<string> {
-  const declared = response.headers.get('content-length');
-  if (declared !== null) {
-    const normalized = declared.trim();
-    if (!/^\d+$/.test(normalized)) throw new Error('studio_bridge_response_invalid_length');
-    const length = Number(normalized);
-    if (!Number.isSafeInteger(length) || length > maxBytes) {
-      throw new Error('studio_bridge_response_too_large');
-    }
-  }
-  // A real Fetch response exposes a readable body for JSON. Treat a null
-  // body as a protocol failure instead of calling an adapter-provided
-  // unbounded text() fallback.
-  if (!response.body) throw new Error('studio_bridge_response_empty');
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  const cancelOnAbort = () => {
-    void reader.cancel().catch(() => undefined);
-  };
-  signal.addEventListener('abort', cancelOnAbort, { once: true });
-  try {
-    while (true) {
-      if (signal.aborted) throw new Error('studio_bridge_timeout');
-      const next = await reader.read();
-      if (next.done) break;
-      const chunk = next.value;
-      total += chunk.byteLength;
-      if (!Number.isSafeInteger(total) || total > maxBytes) {
-        await reader.cancel().catch(() => undefined);
-        throw new Error('studio_bridge_response_too_large');
-      }
-      chunks.push(chunk);
-    }
-  } finally {
-    signal.removeEventListener('abort', cancelOnAbort);
-    reader.releaseLock();
-  }
-  return new TextDecoder().decode(Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))));
-}
-
-interface StudioBridgeJsonResponse {
-  status: number;
-  ok: boolean;
-  payload: Record<string, unknown>;
-  deviceCookies: string[];
-}
-
-/**
- * Fetch one fixed Studio endpoint.  The timeout races both fetch and body
- * consumption, while the signal is still passed to fetch so real transports
- * close their socket as soon as the deadline expires.
- */
-async function fetchStudioBridgeJson(
-  origin: string,
-  path: string,
-  request: Request,
-  options: {
-    method?: 'GET' | 'POST';
-    body?: Record<string, unknown>;
-    maxBytes?: number;
-  } = {},
-): Promise<StudioBridgeJsonResponse | null> {
-  const timeoutSignal = AbortSignal.timeout(studioUpstreamTimeoutMs());
-  let onAbort: ((event: Event) => void) | undefined;
-  const timeout = new Promise<never>((_resolve, reject) => {
-    onAbort = () => reject(new Error('studio_bridge_timeout'));
-    if (timeoutSignal.aborted) onAbort(new Event('abort'));
-    else timeoutSignal.addEventListener('abort', onAbort, { once: true });
-  });
-  let upstream: globalThis.Response | undefined;
-  try {
-    const headers: Record<string, string> = { accept: 'application/json' };
-    const cookie = studioForwardCookie(request);
-    if (cookie) headers.cookie = cookie;
-    let body: string | undefined;
-    if (options.body) {
-      headers['content-type'] = 'application/json';
-      body = JSON.stringify(options.body);
-    }
-    upstream = await Promise.race([
-      fetch(`${origin}${path}`, {
-        method: options.method ?? 'GET',
-        headers,
-        ...(body === undefined ? {} : { body }),
-        redirect: 'error',
-        signal: timeoutSignal,
-      }),
-      timeout,
-    ]);
-    const raw = await Promise.race([
-      readBoundedStudioResponseText(
-        upstream,
-        options.maxBytes ?? SIM2REAL_STUDIO_UPSTREAM_MAX_RESPONSE_BYTES,
-        timeoutSignal,
-      ),
-      timeout,
-    ]);
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      return null;
-    }
-    const payload = studioObject(parsed);
-    if (!payload) return null;
-    const deviceCookies = (upstream.headers.getSetCookie?.() ?? []).filter(
-      (cookie) =>
-        cookie.length <= 4096 &&
-        /^rdk_studio_devices=[^;\s]+;/.test(cookie) &&
-        !/[\u0000-\u001f\u007f]/.test(cookie) &&
-        /;\s*HttpOnly(?:;|$)/i.test(cookie) &&
-        /;\s*Secure(?:;|$)/i.test(cookie) &&
-        !/;\s*Domain=/i.test(cookie),
-    );
-    return { status: upstream.status, ok: upstream.ok, payload, deviceCookies };
-  } catch {
-    // Do not expose fetch/redirect/proxy text to the browser.  Cancellation is
-    // best-effort because a custom test adapter may not implement body.cancel.
-    void upstream?.body?.cancel().catch(() => undefined);
-    return null;
-  } finally {
-    if (onAbort) timeoutSignal.removeEventListener('abort', onAbort);
-  }
-}
-
-function studioBridgeDeviceProjection(
-  value: unknown,
-  options: { requireHost?: boolean } = {},
-): Record<string, unknown> | null {
-  const source = studioObject(value);
-  if (!source) return null;
-  const id = studioSafeId(source.id);
-  const bridgeDeviceId = studioSafeBridgeDeviceId(source.bridgeDeviceId ?? source.id);
-  if (!bridgeDeviceId) return null;
-  const host = studioSafeText(source.host, 255);
-  if (options.requireHost && !host) return null;
-  const name = studioSafeText(source.name, 120);
-  const label = studioSafeText(source.label, 120);
-  const username = studioSafeText(source.username, 160) || studioSafeText(source.sshUser, 160);
-  const port = source.port == null ? undefined : studioSafePort(source.port);
-  if (source.port != null && port === undefined) return null;
-  const rawTransport = source.bridgeTransport ?? source.transport;
-  const transport =
-    rawTransport === 'ssh' || rawTransport === 'usb-ethernet' || rawTransport === 'serial'
-      ? rawTransport
-      : undefined;
-  const boardPlatform =
-    studioSafeText(source.boardPlatform, 80) || studioSafeText(source.platform, 80);
-  const boardModel = studioSafeText(source.boardModel, 120) || studioSafeText(source.model, 120);
-  const authStatus =
-    source.authStatus === 'verified' ||
-    source.authStatus === 'failed' ||
-    source.authStatus === 'unknown'
-      ? source.authStatus
-      : undefined;
-  const authError = studioSafeText(source.authError, 240);
-  const probeOk =
-    typeof source.probeOk === 'boolean'
-      ? source.probeOk
-      : authStatus === 'verified'
-        ? true
-        : authStatus === 'failed'
-          ? false
-          : undefined;
-  return {
-    bridgeDeviceId,
-    ...(id ? { id } : {}),
-    ...(studioSafeId(source.bridgeId) ? { bridgeId: studioSafeId(source.bridgeId) } : {}),
-    ...(name ? { name } : {}),
-    ...(label ? { label } : {}),
-    ...(host ? { host } : {}),
-    ...(port === undefined ? {} : { port }),
-    ...(username ? { username } : {}),
-    ...(transport ? { transport } : {}),
-    ...(typeof probeOk === 'boolean' ? { probeOk } : {}),
-    ...(authStatus ? { authStatus } : {}),
-    ...(authError ? { authError } : {}),
-    ...(boardPlatform ? { boardPlatform } : {}),
-    ...(boardModel ? { boardModel } : {}),
-  };
-}
-
-function projectStudioBridgeStatus(payload: Record<string, unknown>) {
-  if (!Array.isArray(payload.bridges)) return null;
-  const bridges = payload.bridges.slice(0, SIM2REAL_STUDIO_BRIDGE_MAX_COUNT).flatMap((value) => {
-    const source = studioObject(value);
-    const bridgeId = studioSafeId(source?.bridgeId);
-    if (!source || !bridgeId) return [];
-    const devices = Array.isArray(source.devices)
-      ? source.devices
-          .slice(0, SIM2REAL_STUDIO_DEVICE_MAX_COUNT)
-          .map((device) => studioBridgeDeviceProjection(device))
-          .filter((device): device is Record<string, unknown> => device !== null)
-      : [];
-    return [
-      {
-        bridgeId,
-        online: source.online === true,
-        devices,
-      },
-    ];
-  });
-  return {
-    ...(payload.ok === true ? { ok: true } : {}),
-    bridges,
-  };
-}
-
-function projectStudioPairing(payload: Record<string, unknown>): Record<string, unknown> | null {
-  const command = studioSafeCommand(payload.command);
-  if (!command) return null;
-  const oneliner = studioSafeCommand(payload.oneliner);
-  const message = studioSafeText(payload.message, 400);
-  return {
-    ok: true,
-    command,
-    ...(oneliner ? { oneliner } : {}),
-    ...(message ? { message } : {}),
-  };
-}
-
-function projectStudioConnect(payload: Record<string, unknown>): {
-  response: Record<string, unknown>;
-  device: Record<string, unknown>;
-  studioDeviceId: string;
-} | null {
-  const source = studioObject(payload.device);
-  const device = studioBridgeDeviceProjection(source, { requireHost: true });
-  // Native Studio exec resolves the registered UUID, not the discovery id.
-  // A modern connect response must supply it canonically before registration.
-  const studioDeviceId = studioSafeId(source?.id);
-  if (!device || !studioDeviceId || source?.id !== studioDeviceId) return null;
-  const message = studioSafeText(payload.message, 400);
-  return {
-    device,
-    studioDeviceId,
-    response: {
-      ok: true,
-      device,
-      ...(message ? { message } : {}),
-    },
-  };
-}
-
-function studioBridgeUpstreamError(
-  response: Response,
-  upstream?: StudioBridgeJsonResponse | null,
-): void {
-  const code = typeof upstream?.payload?.error === 'string' ? upstream.payload.error : '';
-  if (upstream?.status === 401) {
-    noStore(response);
-    sendApiError(
-      response,
-      401,
-      'SIM2REAL_STUDIO_AUTH_REQUIRED',
-      'Studio 会话已过期或未登录，请重新登录后再使用 Local Bridge。',
-      { retryable: false },
-    );
-    return;
-  }
-  if (upstream?.status === 400 && code === 'LOCAL_BRIDGE_WEB_ONLY') {
-    noStore(response);
-    sendApiError(
-      response,
-      400,
-      'SIM2REAL_STUDIO_BRIDGE_WEB_ONLY',
-      '本地 Bridge 仅用于网页版连接；请从浏览器打开学习平台并通过本机终端运行配对脚本。',
-      { retryable: false },
-    );
-    return;
-  }
-  noStore(response);
-  sendApiError(
-    response,
-    502,
-    'SIM2REAL_STUDIO_BRIDGE_UNAVAILABLE',
-    'Studio Bridge 暂时不可用，请稍后重试。',
-    { retryable: true },
-  );
-}
-
-function studioBridgeConnectError(
-  response: Response,
-  upstream: StudioBridgeJsonResponse | null,
-): void {
-  const code = typeof upstream?.payload?.error === 'string' ? upstream.payload.error : '';
-  if (upstream?.status === 400 && code === 'LOCAL_BRIDGE_AUTH_REQUIRED') {
-    noStore(response);
-    sendApiError(
-      response,
-      400,
-      'SIM2REAL_STUDIO_BRIDGE_AUTH_REQUIRED',
-      '本地 Bridge SSH 尚未通过验证：请在「② 本地 Bridge 配对脚本」中填写正确的板卡 SSH 密码，重新生成配对脚本并在本机终端运行。',
-      { retryable: true },
-    );
-    return;
-  }
-  if (upstream?.status === 404 && code === 'BRIDGE_DEVICE_NOT_FOUND') {
-    noStore(response);
-    sendApiError(
-      response,
-      404,
-      'SIM2REAL_STUDIO_BRIDGE_DEVICE_NOT_FOUND',
-      '本地 Bridge 暂未发现这台设备，请确认本机 Bridge 终端仍在运行且板卡已连通，然后刷新重试。',
-      { retryable: true },
-    );
-    return;
-  }
-  if (upstream?.status === 400 && code === 'LOCAL_BRIDGE_WEB_ONLY') {
-    noStore(response);
-    sendApiError(
-      response,
-      400,
-      'SIM2REAL_STUDIO_BRIDGE_WEB_ONLY',
-      '本地 Bridge 仅用于网页版连接；请从浏览器打开学习平台并通过本机终端运行配对脚本。',
-      { retryable: false },
-    );
-    return;
-  }
-  studioBridgeUpstreamError(response);
-}
-
-function studioBridgeConfigError(response: Response): void {
-  noStore(response);
-  sendApiError(
-    response,
-    503,
-    'SIM2REAL_STUDIO_BRIDGE_UNAVAILABLE',
-    'Studio Bridge 地址未通过安全校验。',
-    { retryable: false },
-  );
-}
-
-function studioPairingRequestBody(value: unknown): Record<string, unknown> | null {
-  const source = studioObject(value);
-  if (!source) return null;
-  const host = studioSafeText(source.host, 255);
-  const sshUser = studioSafeText(source.sshUser, 160);
-  if (!host || !sshUser) return null;
-  const sshPort = source.sshPort == null ? undefined : studioSafePort(source.sshPort);
-  if (source.sshPort != null && sshPort === undefined) return null;
-  let sshPassword: string | undefined;
-  if (source.sshPassword != null) {
-    if (
-      typeof source.sshPassword !== 'string' ||
-      source.sshPassword.length > 4_096 ||
-      /[\u0000-\u001f\u007f]/.test(source.sshPassword)
-    ) {
-      return null;
-    }
-    sshPassword = source.sshPassword;
-  }
-  return {
-    host,
-    sshUser,
-    ...(sshPort === undefined ? {} : { sshPort }),
-    ...(sshPassword === undefined ? {} : { sshPassword }),
-  };
-}
-
-function studioConnectRequestBody(value: unknown): Record<string, unknown> | null {
-  const source = studioObject(value);
-  if (!source) return null;
-  if (source.bridgeId == null) return {};
-  const bridgeId = studioSafeId(source.bridgeId);
-  return bridgeId ? { bridgeId } : null;
-}
+export { SIM2REAL_STUDIO_UPSTREAM_MAX_RESPONSE_BYTES, SIM2REAL_STUDIO_UPSTREAM_TIMEOUT_MS };
 
 type RegisteredWorker = NonNullable<Awaited<ReturnType<typeof getSim2RealComputeResourceSecret>>>;
 
@@ -1497,6 +1066,7 @@ function validationPayload(input: unknown, platforms: readonly string[]) {
  */
 const STORAGE_HTTP_CODES = [
   'sim2real_storage_not_configured',
+  'sim2real_storage_read_only',
   'sim2real_storage_unavailable',
   'sim2real_storage_writer_conflict',
   'sim2real_storage_quota_exceeded',
@@ -1559,6 +1129,13 @@ const STORAGE_ERROR_HTTP: Readonly<
     code: 'SIM2REAL_STORAGE_NOT_CONFIGURED',
     message: '当前 Web Cloud 尚未配置 sim2real 持久化存储；只读仿真入口仍可使用。',
     retryable: false,
+  },
+  sim2real_storage_read_only: {
+    status: 503,
+    code: 'SIM2REAL_STORAGE_READ_ONLY',
+    message: '当前实例处于只读/热备模式，暂时拒绝写入；主实例就绪后请稍后重试。',
+    retryable: true,
+    retryAfterSeconds: 2,
   },
   sim2real_storage_unavailable: {
     status: 503,
@@ -1764,78 +1341,6 @@ const STORAGE_ERROR_HTTP: Readonly<
     retryable: true,
   },
 };
-
-const PROCESS_DANCE_VIDEO_TOKEN_SECRET = randomBytes(32);
-const DANCE_VIDEO_TOKEN_TTL_SECONDS = 15 * 60;
-
-function danceVideoSigningKey(): Buffer {
-  const configured = String(
-    process.env.RDK_STUDIO_COOKIE_SECRET ??
-      process.env.RDK_SIM2REAL_UC_SESSION_SECRET ??
-      process.env.RDK_SIM2REAL_TRUSTED_PROXY_SECRET ??
-      '',
-  ).trim();
-  return createHash('sha256')
-    .update('rdk-dance-video-token-v1:')
-    .update(configured ? Buffer.from(configured, 'utf8') : PROCESS_DANCE_VIDEO_TOKEN_SECRET)
-    .digest();
-}
-
-function signDanceVideoToken(
-  runId: string,
-  owner: string | undefined,
-  videoSha256: string,
-  nowMs = Date.now(),
-): string {
-  const exp = Math.floor(nowMs / 1000) + DANCE_VIDEO_TOKEN_TTL_SECONDS;
-  const ownerPart = owner ? Buffer.from(owner, 'utf8').toString('base64url') : '_';
-  const mac = createHmac('sha256', danceVideoSigningKey())
-    .update(`dance-video:v1:${runId}:${exp}:${ownerPart}:${videoSha256}`)
-    .digest('base64url');
-  return `${exp}.${ownerPart}.${mac}`;
-}
-
-function parseDanceVideoToken(
-  raw: unknown,
-  nowMs = Date.now(),
-): { exp: number; ownerPart: string; owner: string | undefined; mac: string } | null {
-  if (typeof raw !== 'string' || raw.length > 512) return null;
-  const parts = raw.split('.');
-  if (parts.length !== 3) return null;
-  const [expRaw, ownerPart, mac] = parts;
-  if (!/^\d{10,13}$/.test(expRaw) || !/^[A-Za-z0-9_-]{1,256}$/.test(ownerPart)) return null;
-  if (!/^[A-Za-z0-9_-]{43}$/.test(mac)) return null;
-  const exp = Number(expRaw);
-  const nowSec = Math.floor(nowMs / 1000);
-  if (
-    !Number.isSafeInteger(exp) ||
-    exp <= nowSec ||
-    exp > nowSec + DANCE_VIDEO_TOKEN_TTL_SECONDS + 60
-  )
-    return null;
-  let owner: string | undefined;
-  if (ownerPart !== '_') {
-    try {
-      owner = Buffer.from(ownerPart, 'base64url').toString('utf8');
-      if (!owner || /[\u0000-\u001f\u007f]/.test(owner) || owner.includes('/')) return null;
-    } catch {
-      return null;
-    }
-  }
-  return { exp, ownerPart, owner, mac };
-}
-
-function verifyDanceVideoTokenMac(
-  parsed: { exp: number; ownerPart: string; mac: string },
-  runId: string,
-  videoSha256: string,
-): boolean {
-  const expected = createHmac('sha256', danceVideoSigningKey())
-    .update(`dance-video:v1:${runId}:${parsed.exp}:${parsed.ownerPart}:${videoSha256}`)
-    .digest();
-  const actual = Buffer.from(parsed.mac, 'base64url');
-  return actual.length === expected.length && timingSafeEqual(actual, expected);
-}
 
 function storageError(request: Request, response: Response, error: unknown, scope: string): void {
   const code = sim2RealErrorCode(error);
@@ -2441,174 +1946,6 @@ async function dispatchRunBackend(input: {
   };
 }
 
-function deploymentSummary(mode: Sim2RealDeploymentMode, deployable: boolean): string {
-  if (mode === 'preflight') {
-    return deployable
-      ? '只读板端预检计划已生成；通过后仍需显式批准 canary。'
-      : '预检计划已生成，但当前模型还没有可用于该板型的编译制品。';
-  }
-  if (mode === 'canary') {
-    return deployable
-      ? 'Canary 请求已登记；真实制品下发与执行必须由受控 board agent 完成。'
-      : 'Canary 被阻止：先为目标板型准备匹配的编译制品。';
-  }
-  if (mode === 'board-run') {
-    return '已登记离线/真机板端执行证据到部署台账。';
-  }
-  return 'Live 执行被阻止：RDK Studio 网页层不会直接开启电机控制。';
-}
-
-function preflightCommand(): string {
-  return buildBoardPreflightCommand();
-}
-
-function preflightArtifact(
-  run: Sim2RealRunRecord | null,
-  artifact: Sim2RealArtifactRecord | null,
-  modelId: string,
-  sha256: string,
-  registryId?: string,
-): Sim2RealArtifact | null {
-  if (
-    !run ||
-    run.modelId !== modelId ||
-    run.status !== 'completed' ||
-    run.mock === true ||
-    run.evaluation?.replay?.source === 'demo-fixture' ||
-    !/^[a-f0-9]{64}$/.test(sha256)
-  )
-    return null;
-  if (registryId) {
-    if (
-      !artifact ||
-      artifact.runId !== run.id ||
-      artifact.modelId !== modelId ||
-      artifact.id !== registryId ||
-      artifact.status === 'revoked' ||
-      artifact.sha256 !== sha256 ||
-      !['policy', 'compiled-policy'].includes(artifact.role)
-    )
-      return null;
-    return artifact;
-  }
-  const output = run.artifact;
-  if (!output || output.sha256 !== sha256) return null;
-  return {
-    ...output,
-    id: output.artifactId,
-    name: output.artifactId,
-    role: output.kind === 'compiled' ? 'compiled-policy' : 'policy',
-    ref: output.artifactRef,
-  };
-}
-
-const PREFLIGHT_BEGIN = '__STUDIO_SIM2REAL_PREFLIGHT_BEGIN__';
-const PREFLIGHT_END = '__STUDIO_SIM2REAL_PREFLIGHT_END__';
-const PREFLIGHT_MIN_DISK_BYTES = 100 * 1024 * 1024;
-
-type PreflightCheck = {
-  arch: string;
-  kernel: string;
-  python3: string;
-  tros: string;
-  diskBytes: number | null;
-  /** 'present' only when the fixed probe found hbdk-sim + a runtime tool. */
-  bpuToolchain: 'present' | 'missing' | '';
-};
-
-function parsePreflightOutput(output: string): {
-  checks: PreflightCheck;
-  valid: boolean;
-  reason: string;
-} {
-  // `runOnDevice` applies its own stdout limit, but this parser is also called
-  // from injected adapters and must remain bounded at its trust boundary.
-  const text = String(output ?? '').slice(0, 12_000);
-  const begin = text.indexOf(PREFLIGHT_BEGIN);
-  const end = text.indexOf(PREFLIGHT_END, begin + PREFLIGHT_BEGIN.length);
-  const empty: PreflightCheck = {
-    arch: '',
-    kernel: '',
-    python3: '',
-    tros: '',
-    diskBytes: null,
-    bpuToolchain: '',
-  };
-  if (begin < 0 || end < 0 || end <= begin) {
-    return { checks: empty, valid: false, reason: '板端预检缺少完整的协议标记。' };
-  }
-  const fields = new Map<string, string>();
-  for (const line of text.slice(begin + PREFLIGHT_BEGIN.length, end).split(/\r?\n/)) {
-    const separator = line.indexOf('=');
-    if (separator <= 0) continue;
-    const key = line
-      .slice(0, separator)
-      .replace(/[\u0000-\u001f\u007f]/g, '')
-      .trim()
-      .slice(0, 64);
-    const value = line
-      .slice(separator + 1)
-      .replace(/[\u0000-\u001f\u007f]/g, '')
-      .trim()
-      .slice(0, 512);
-    if (key) fields.set(key, value);
-  }
-  const bpuField = fields.get('bpu_toolchain') || '';
-  const checks: PreflightCheck = {
-    arch: fields.get('arch') || '',
-    kernel: fields.get('kernel') || '',
-    python3: fields.get('python3') || '',
-    tros: fields.get('tros') || '',
-    diskBytes: (() => {
-      const value = Number(fields.get('disk_bytes'));
-      return Number.isSafeInteger(value) && value >= 0 ? value : null;
-    })(),
-    bpuToolchain: bpuField === 'present' ? 'present' : bpuField === 'missing' ? 'missing' : '',
-  };
-  const archOk = /^(?:aarch64|arm64)$/i.test(checks.arch);
-  const kernelOk = /^[^\u0000-\u001f\u007f\r\n]{1,160}$/.test(checks.kernel);
-  const pythonOk = /^\/[A-Za-z0-9._+@%=-]{1,511}(?:\/[A-Za-z0-9._+@%=-]{1,511})*$/.test(
-    checks.python3,
-  );
-  const trosOk = checks.tros === 'present';
-  const diskOk = checks.diskBytes !== null && checks.diskBytes >= PREFLIGHT_MIN_DISK_BYTES;
-  if (!archOk || !kernelOk || !pythonOk || !trosOk || !diskOk) {
-    const missing = [
-      !archOk ? 'aarch64/arm64 架构' : '',
-      !kernelOk ? 'kernel' : '',
-      !pythonOk ? 'python3' : '',
-      !trosOk ? 'TROS/ROS' : '',
-      !diskOk ? '至少 100MiB 可用磁盘' : '',
-    ].filter(Boolean);
-    return {
-      checks,
-      valid: false,
-      reason: `板端预检未满足：${missing.join('、')}。`,
-    };
-  }
-  return {
-    checks,
-    valid: true,
-    reason:
-      checks.bpuToolchain === 'present'
-        ? '板端预检协议和基础环境检查通过；BPU 工具链（hbdk-sim + 运行时工具）已就位。'
-        : checks.bpuToolchain === 'missing'
-          ? '板端预检协议和基础环境检查通过；未探测到 BPU 工具链，本部署继续按 CPU ONNX 制品下发。'
-          : '板端预检协议和基础环境检查通过。',
-  };
-}
-
-function markStep(
-  steps: readonly Sim2RealDeploymentStep[],
-  id: string,
-  status: Sim2RealDeploymentStep['status'],
-  detail?: string,
-): Sim2RealDeploymentStep[] {
-  return steps.map((step) =>
-    step.id === id ? { ...step, status, ...(detail ? { detail } : {}) } : { ...step },
-  );
-}
-
 export const SIM2REAL_API_PREFIX = '/api/sim2real';
 export const SIM2REAL_VERSIONED_API_PREFIX = '/api/v1/duck';
 
@@ -2926,6 +2263,13 @@ export function createSim2RealRouter(
 
   const prefix = normalizeApiPrefix(options.prefix);
   const api = (suffix: string): string => `${prefix}${suffix}`;
+  // Coalesce concurrent status polls for the same active run (e.g. multiple
+  // browser tabs, MCP plugin, and reconciler hitting GET /runs/:id at once)
+  // into a single upstream worker lookup and store update.
+  const runStatusRefreshFlight = new SingleFlight<{
+    current: Sim2RealRunRecord;
+    workerQueue?: Sim2RealRobogoRunResult['queue'];
+  }>();
 
   // Public, immutable seed assets for the first task-pack flywheel.
   router.get(
@@ -5147,28 +4491,35 @@ export function createSim2RealRouter(
                     runnerToken: selectedResource!.runnerToken ?? '',
                   }
                 : {};
-            const latest =
-              run.backend === 'local'
-                ? await requestLocalTrainingStatus({
-                    accountId,
-                    externalRunId: run.externalRunId,
-                    ...selectedRunner,
-                  })
-                : await requestRobogoTrainingStatus({
-                    accountId,
-                    requestToken,
-                    allowEnvironmentToken: !auth.isMultiUserDeployment(),
-                    externalRunId: run.externalRunId,
-                  });
-            current = await recordWorkerStatus(run, latest, owner, accountId);
-            if (
-              current.status === 'queued' &&
-              run.backend === 'local' &&
-              run.mock !== true &&
-              latest.mock !== true &&
-              latest.externalRunId === run.externalRunId
-            ) {
-              workerQueue = latest.queue;
+            const flightKey = `${run.backend}:${owner ?? ''}:${run.id}:${run.externalRunId}`;
+            const refreshed = await runStatusRefreshFlight.run(flightKey, async () => {
+              const latest =
+                run.backend === 'local'
+                  ? await requestLocalTrainingStatus({
+                      accountId,
+                      externalRunId: run.externalRunId!,
+                      ...selectedRunner,
+                    })
+                  : await requestRobogoTrainingStatus({
+                      accountId,
+                      requestToken,
+                      allowEnvironmentToken: !auth.isMultiUserDeployment(),
+                      externalRunId: run.externalRunId!,
+                    });
+              const updatedRun = await recordWorkerStatus(run, latest, owner, accountId);
+              const queue =
+                updatedRun.status === 'queued' &&
+                run.backend === 'local' &&
+                run.mock !== true &&
+                latest.mock !== true &&
+                latest.externalRunId === run.externalRunId
+                  ? latest.queue
+                  : undefined;
+              return { current: updatedRun, ...(queue ? { workerQueue: queue } : {}) };
+            });
+            current = refreshed.current;
+            if (refreshed.workerQueue) {
+              workerQueue = refreshed.workerQueue;
             }
           } catch (error) {
             if (isSim2RealRunnerNotFound(error)) {
@@ -5211,6 +4562,7 @@ export function createSim2RealRouter(
             const message = error instanceof Error ? error.message : String(error ?? '');
             if (
               message === 'sim2real_storage_not_configured' ||
+              message === 'sim2real_storage_read_only' ||
               message === 'sim2real_storage_unavailable' ||
               message === 'sim2real_storage_quota_exceeded'
             ) {
@@ -6661,6 +6013,7 @@ export function createSim2RealRouter(
         const message = error instanceof Error ? error.message : String(error ?? '');
         if (
           message === 'sim2real_storage_not_configured' ||
+          message === 'sim2real_storage_read_only' ||
           message === 'sim2real_storage_unavailable' ||
           message === 'sim2real_storage_quota_exceeded'
         ) {
@@ -7075,7 +6428,11 @@ export function createSim2RealRouter(
         storageError(
           request,
           response,
-          new Sim2RealError('sim2real_storage_not_configured'),
+          new Sim2RealError(
+            sim2RealStorageInfo().readOnly
+              ? 'sim2real_storage_read_only'
+              : 'sim2real_storage_not_configured',
+          ),
           'sim2real-run-preflight',
         );
         return;

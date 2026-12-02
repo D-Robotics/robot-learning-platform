@@ -4,7 +4,7 @@
 
 ## 结论先行
 
-当前存储层是**单进程、单实例、文件型**的：一个 JSON 台账（`<storage>/sim2real.json`）加每个 run 一个遥测分片（`<storage>/telemetry/<runId>.jsonl`）。它足以支撑单机演示、单团队内网部署和参考实现验收，**不支撑多副本、水平扩容或高并发写入**。
+当前存储层是**单进程、单写者、文件型**的：一个 JSON 台账（`<storage>/sim2real.json`）加每个 run 一个遥测分片（`<storage>/telemetry/<runId>.jsonl`）。经过持久化 Group Commit 写合并、租约刷新节流、SingleFlight 轮询合并与有界并发信号量加固后，单实例已实测稳定支撑 **30–50 并发教室/团队用户（含单出口 NAT IP）**，可经 `npm run verify:concurrency` 复验；仍**不支撑多写者水平扩容**（多写者需迁移至 PostgreSQL + 对象存储）。
 
 ## 具体边界
 
@@ -15,16 +15,16 @@
 | 台账配额 | 100 自定义模型 / 10,000 run / 200 部署计划 / 768 MiB | 到顶 fail-closed，返回 `507`，不静默淘汰 |
 | 遥测容量 | 每 run 最多 `SIM2REAL_TELEMETRY_RECORD_CAP = 100_000` 条记录，append-only | 到顶 fail-closed；无自动淘汰时需人工清理 |
 | 遥测读取 | 小 `limit` 的列表请求只解析需要的头部记录（有界读） | 已优化；`/replay`、`/evaluate` 仍需全量，这是刻意设计 |
-| 蓝绿 / 滚动发布 | 无共享存储与租约协调 | 不成立 |
+| 蓝绿 / 滚动发布 | 主备双槽零停机切换（Nginx `backup` + 只读备槽预热） | 已落地（`services/sim2real-web/ha/`）；主槽重启约 2s 期间读/页面无缝切至备槽（0-502），写请求收到可重试 `503 + Retry-After: 2` |
 
 ## 支持的部署形态
 
 | 形态 | 是否支持 | 说明 |
 | --- | --- | --- |
 | 单实例读写 | ✅ | 默认形态 |
-| **1 写 + N 只读副本** | ✅ | 写实例正常；只读副本设 `RDK_SIM2REAL_STORAGE_READ_ONLY=1`，共享同一 `RDK_SIM2REAL_STORAGE_DIR`。读是原子的（台账 tmp+rename），副本永不写、也不碰租约文件 |
-| 多写者 | ❌ | 第二个写者会 fail-fast；要真多写者必须换 PostgreSQL 等共享事务存储 |
-| 蓝绿 / 滚动发布 | ❌ | 需要共享存储与租约交接，当前不具备 |
+| **1 写 + N 只读副本 / 热备** | ✅ | 写实例正常；只读副本/备槽设 `RDK_SIM2REAL_STORAGE_READ_ONLY=1`（备槽另设 `RDK_SIM2REAL_STANDBY_MODE=1`），共享同一 `RDK_SIM2REAL_STORAGE_DIR`。读是原子的（台账 tmp+rename），副本永不写、也不碰租约文件 |
+| 零停机滚动发布（只读兜底） | ✅ | `scripts/deploy-sim2real-production.sh` 先用新 release 预热备槽并校验 `18112/readyz=200`，再切主槽，失败自动回滚双槽 |
+| 多写者（PostgreSQL 适配器） | 🟡 适配器已就绪 | `db/postgres/003_control_plane_ledger.sql` + `server/sim2real/postgres-storage-port.ts` 已实现完整 `Sim2RealStoragePort`（RLS fail-closed + 租户幂等）；需在目标环境部署 PostgreSQL 并安装可选驱动 `pg` 后经 `RDK_SIM2REAL_STORAGE_BACKEND=postgres` 启用 |
 
 ## 已经做的缓解
 
@@ -35,6 +35,15 @@
 4. **遥测保留**：`RDK_SIM2REAL_TELEMETRY_RETENTION_DAYS`（默认 `0` = 关闭）。设为正整数时，写入路径会同时淘汰分片中过期记录**和**台账里对应的索引行，保证两侧一致（不会出现孤儿索引或孤儿分片）。非法值（非数字、≤0、>3650）一律按 `0` 处理。
 5. **遥测与台账分离**：分片先落盘、台账后提交；崩溃只会留下不可见的孤儿行，而不会留下悬空索引。
 6. **台账读缓存**：解析结果按 `(size, mtimeMs)` 校验复用，运维在备份/恢复时原子替换台账也能立刻失效缓存（不会读旧值、更不会用旧值覆盖新文件）。
+7. **持久化 Group Commit + 无变更写抑制 + 租约刷新节流**：并发写请求按严格 FIFO 在内存中完成校验与状态演进，再合并为单次原子 `tmp + fsync + rename` 落盘，所有调用方仍等待对应 `fsync` 成功后才返回或广播 SSE（零持久性降级）；`updateSim2RealRun` 对无变化轮询直接跳过落盘与重复 SSE；`writer-lease.json` 每次写仍完整读盘检测外部冲突/损坏（fail-closed），但在 15 秒新鲜窗口内跳过重复 `fsync` 续约。
+8. **防惊群与有界并发队列**：
+   - `GET /runs/:id` 状态刷新与 X5 CPU 部署包组装（异步 `deflateRaw`）均经 `SingleFlight` 合并并发重复请求；
+   - 独立舞蹈评测（`RDK_SIM2REAL_MAX_CONCURRENT_DANCE_EVALS`，默认 4 / 排队 32）、`ffmpeg` 回放编码（`RDK_SIM2REAL_MAX_CONCURRENT_FFMPEG`，默认 4 / 排队 32）、DSH 对话（`RDK_SIM2REAL_DSH_MAX_CONCURRENT_TURNS`，默认 24 / 排队 32）使用有界信号量平滑排队并在满队时返回 `429 + Retry-After`；
+   - OriginMan 仿真会话上限（`RDK_ORIGINMAN_SIM_MAX_SESSIONS`，默认 32）与 MuJoCo Web 会话上限（`MUJOCO_WEB_MAX_SESSIONS`，默认 48）按教室并发可调；
+   - 非 `/api/` 的只读静态资源免扣限流令牌，避免 20–50 名学员共用同一教室 NAT IP 时在登录前耗尽匿名限流桶；
+   - 插件侧对只读非板端 `GET`/`HEAD` 遇到瞬时 `429` 自动按 `Retry-After` 退避重试（最多 2 次，绝不重试写操作或板端动作），训练等待轮询带 ±20% 随机抖动。
+   - Nginx 反向代理场景建议在生产 env 中配置 `RDK_SIM2REAL_HTTP_KEEP_ALIVE_TIMEOUT_MS=65000` 与 `RDK_SIM2REAL_HTTP_HEADERS_TIMEOUT_MS=66000`（高于 Nginx 默认 60s upstream keepalive），消除并发下的偶发 502 `ECONNRESET`。
+   - 验收命令：`npm run verify:concurrency`（默认 30 并发教室单出口 NAT 压测，可用 `RDK_CONCURRENCY_USERS=50` 复测更高档位）。
 
 ## 扩容路径（按投入排序）
 

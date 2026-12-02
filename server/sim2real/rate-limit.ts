@@ -71,6 +71,8 @@ export type RateLimitMiddlewareOptions = RateLimitKeyOptions & {
   windowMs?: number;
   maxKeys?: number;
   now?: () => number;
+  /** Optional predicate to bypass token consumption (e.g. read-only static assets). */
+  skip?: (request: Request) => boolean;
 };
 
 export type RateLimitMiddleware = RequestHandler & {
@@ -206,7 +208,7 @@ export function createRateLimitMiddleware(
   const peek = (key: string): RateLimitDecision => evaluate(key, false);
 
   const middleware = ((request, response, next) => {
-    if (limit <= 0 || isRateLimitExemptPath(request.path)) {
+    if (limit <= 0 || isRateLimitExemptPath(request.path) || options.skip?.(request)) {
       next();
       return;
     }

@@ -151,12 +151,27 @@ function normalizePort(value: unknown, fallback: number, min: number, max: numbe
   return Number.isSafeInteger(port) && port >= min && port <= max ? port : fallback;
 }
 
+const SSH_PROBE_TTL_MS = 60_000;
+let sshAvailabilityCache: { pathEnv: string; available: boolean; checkedAt: number } | null = null;
+
 function isSshAvailable(): boolean {
+  const pathEnv = process.env.PATH ?? '';
+  const now = Date.now();
+  if (
+    sshAvailabilityCache &&
+    sshAvailabilityCache.pathEnv === pathEnv &&
+    now - sshAvailabilityCache.checkedAt < SSH_PROBE_TTL_MS
+  ) {
+    return sshAvailabilityCache.available;
+  }
   // Bounded probe: a broken PATH entry (or a hung ssh shim) must never
   // wedge the request. 2s is far above a real `ssh -V` and far below the
-  // HTTP layer's patience.
+  // HTTP layer's patience. Cache briefly per PATH so concurrent connections do
+  // not block the Node event loop with repeated synchronous spawns.
   const probe = spawnSync('ssh', ['-V'], { stdio: 'ignore', timeout: 2000 });
-  return probe.status === 0 || probe.error === undefined;
+  const available = probe.status === 0 || probe.error === undefined;
+  sshAvailabilityCache = { pathEnv, available, checkedAt: now };
+  return available;
 }
 
 function storageUnavailable(detail: string, cause?: unknown): Sim2RealError {

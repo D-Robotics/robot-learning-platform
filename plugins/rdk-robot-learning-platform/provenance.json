@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "rdk-robot-learning-platform",
-  "version": "0.7.40",
+  "version": "0.7.41",
   "description": "通用机器人学习插件，支持按机型和任务进入仿真与录制、强化学习与模仿学习、Sim2Real 评测与回放、制品管理和受控部署。OriginMan Workshop 提供预置舞蹈、动作组自由编排和舞蹈仿真回放。",
   "composition": "retained-core-with-host-neutral-workflow-extension",
   "coreBundleSha256": "ccd805b7927d7bd8a1e67dd4f8c42fe826ccb7e39e12c8c14046ff105b2a62c1",
@@ -25,13 +25,14 @@
     "scripts/robot-onboarding.mjs": "c8ac06adf47bed664194b513332226249c5c6a33d7646f94dff7af994c2c6421",
     "scripts/qoder-install.mjs": "d2e80a47fee3106eebb71fae40b8639220b4ac532d0bff5428fc22d1c9fd53a9",
     "scripts/experience.mjs": "cc66d31e44f4fb09286e840896288d7225afbe0c41b6a2b71c97d219cef08e8f",
-    "scripts/experience-mcp.mjs": "997fff954a1da338aae00884a7b1bbcf0bfb326be86bdfe7b5547103f08e03fb",
+    "scripts/experience-formatters.mjs": "094eef95cc7cd0d042c6bec0302004a8c9830607bc129d58381270eac534197f",
+    "scripts/experience-mcp.mjs": "99218de3d7d3d58acfcb09dcf9ff9bddd98e8060b1ae992064e6fbfc37d4f0bd",
     "scripts/workflow-inspection.mjs": "fcc0ae25513cf3c71a2a6b29cc14e9d3aa246ae79aa206037c72e8cb2b6642a8",
     "scripts/workspace-evidence.mjs": "f38473ba6a44a84320410d2df217bf5b07243f320190e5199e743e0de3fec96a",
     "scripts/experiment-context.mjs": "59bd3dc740d3229c6c8a1567f3275bc8bfa1a9af8b40a616a7fc1027bd25ce87",
     "scripts/short-training.mjs": "9c93eab6d2876c1435498895a5be4cb0e02cbc8fccbbf3e204051e42b5fed85e",
     "scripts/plugin-auth.mjs": "1c180779c94e773ca739c9cf953b2ec4e58522f028f9525b0f05bbd9d19bfc42",
-    "scripts/authenticated-core.mjs": "58617def85f3df5849542fefb8bc608f5e6dfabe49e9db153cc8b7e18a82e3c6",
+    "scripts/authenticated-core.mjs": "7f315ab9dfbdac18fe5b4a9f3b14721f2a7a5160577c13d0a88b98ab4145a39f",
     "scripts/plugin-errors.mjs": "6bb02f5bb4f0cd1ffed565c30fa18c1c76469b3ebe858665bd46bfe248eeb389",
     "scripts/course-setup.mjs": "5b3606ed3d38c930213260a0103a3fd76db680af435fb96f735f3bee32014fb9",
     "scripts/submission-journal.mjs": "3a860e2075ced99dca2cf95a2bd7bcab17248b14ddf264b942cb8342fcbc044f",
@@ -45,8 +46,8 @@
     "mcp/source-checkout.example.json": "90083a11362304cab596b10d3432bb587f7939db1e0961e5c44d4ec5e4f66d31",
     "scripts/start-core-mcp.mjs": "8a194ecf0b7189bbcfdd5781096a119aca9b9056cb17545ef449e95b89781f53",
     "setup.mjs": "edf4b18fb803c4766e2b61b2c0c51010a54c77fcf7455f4ee4bbe9eb71b3678f",
-    "setup-windows.ps1": "f7656d872d1d64ac28a8e9b887bb3d30612a35aa9258fe69807704f704292923",
-    "setup-macos.command": "9b5ae861c5bca580e1a997b24502d53e6719feb4ffbcf428706b52045314ace2",
+    "setup-windows.ps1": "efe497dc39141e47eb6de8e9048989ac70df38780617f9cc8112a66dd3d48771",
+    "setup-macos.command": "991d805c1d7ada2f066c305110d6b7b80cef5fdd65552897d1f809f12d43fd34",
     "setup-qoder-macos.command": "93df7254bf6dcc25ff206ebdc3d135333fb4b1528f340cfc2544da34b2ef7516",
     "setup-qoder-windows.cmd": "eef275abd7f7f607afeac4f6519585d57ceffcbc606e24ebbf2703c6bf328877",
     "runtime-downloads.json": "73ac7276ca81776aa1680cfdb94a817c4c33ecb3e41c024aeaf27663e281f999",
@@ -63,7 +64,7 @@
     "inputs": {
       "node_modules/@modelcontextprotocol/ext-apps/dist/src/app-with-deps.js": "d24b6ae50dbc989539db8287e217f41f0833f2b0a81ac4c6dbde444715ef5cd0",
       "services/sim2real-web/public/experiment-view.mjs": "e6e5b6934523fe9e8c4a14c2acea65c27104fc9c37507d98e196d6726ae2fa04",
-      "plugins/rdk-robot-learning-platform/plugin.json": "64295f1c9b2911db4954e45073c58713c8c61baa5e69111819c25bedaea7108f",
+      "plugins/rdk-robot-learning-platform/plugin.json": "f380c58edbc10894cb0817abbcc972179468fbad92b9fac30f2b39ba1fcf35ee",
       "plugins/rdk-robot-learning-platform/ui/experiment-app.mjs": "d735263c46f20143ec8fee49c5f50a0129685e7ae522a32d11390b00fe2a2996",
       "services/sim2real-web/public/tokens.css": "24d201823263378877ab0f4e2342b24c94069eef663d22073346241e75eed21e",
       "services/sim2real-web/public/experiment.css": "ca02e213ba29336e6b4fd1778deeac2708d8d57c9d895394608ae15bf0dc677c",
@@ -71,5 +72,5 @@
     }
   },
   "studioHostPatchIncluded": false,
-  "pluginVersion": "0.7.38"
+  "pluginVersion": "0.7.41"
 }

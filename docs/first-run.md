@@ -4,7 +4,44 @@
 
 已打开工作台的用户可直接查看[使用指引](user-guide.md)。
 
-## 1. 运营端本机立即启动（不需要真机或 CUDA）
+## 0. 新电脑 30 秒直接体验（免手工装 Node / Python / CUDA）
+
+如果你拿到一台全新电脑（未安装 Node，或 Homebrew 默认装了 Node 25 / Ubuntu 默认装了 Node 20），推荐直接用以下三种零门槛方式之一：
+
+### 方式 A：源码目录一键体验（自动准备校验版 Node 24 LTS）
+
+```bash
+# macOS / Linux
+./scripts/quickstart.sh
+```
+
+```powershell
+# Windows PowerShell (x64 / ARM64)
+.\scripts\quickstart.ps1
+```
+
+脚本会自动探测本机已有兼容 Node（`22.22.2+` / `24.15.0+` / `26+`，含 Homebrew / nvm / fnm / volta / 插件缓存）；若未找到，会自动下载官方 `Node 24.15.0` 并严格校验 SHA-256 放入用户私有缓存（**不需要 sudo / 管理员权限，不覆盖系统 Node**），补齐 `.env` 与 `node_modules`，自动避让已占用端口，拉起完整本地体验栈并打开浏览器。仅体检环境不启动服务可加 `--check`（Windows `-Check`）。
+
+### 方式 B：Docker 一键体验（零本机依赖）
+
+```bash
+docker compose up --build
+```
+
+打开 `http://127.0.0.1:18102/?demo=1` 即可体验完整隔离栈（`web` + `mock-worker` + 只读 `board-agent`，内建 `nofile=65536` 与 `/readyz` 健康检查）。如需同时预览 PostgreSQL 表结构迁移，可运行 `docker compose --profile postgres up --build`。
+
+### 方式 C：让本机 AI 插件直连刚启动的本地平台（免云端账号）
+
+体验栈就绪后，终端会打印本机体验地址（默认 `http://127.0.0.1:18102`）。如果希望在 RDK Studio、Qoder、Claude Code、Codex 等宿主里直接试用 MCP 插件，可运行：
+
+```bash
+# macOS（或双击 plugins/rdk-robot-learning-platform/setup-macos.command）
+./plugins/rdk-robot-learning-platform/setup-macos.command --host other --platform-url http://127.0.0.1:18102
+```
+
+也可在另一终端运行 `npm run dev:mcp` 直接以 stdio 启动本地源码版 MCP 服务。
+
+## 1. 运营端本机立即启动（手工步骤，不需要真机或 CUDA）
 
 ```bash
 nvm install && nvm use

@@ -1,0 +1,17 @@
+.git
+.github
+.venv
+.data
+node_modules
+dist
+dist-server
+coverage
+gui-test-screenshots
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+MUJOCO_LOG.TXT
+:memory:.ses
+.dist-server-assets.lock

@@ -282,6 +282,36 @@ export async function connectAuthenticatedCore({
     });
     res.end(JSON.stringify(value));
   };
+  const MAX_READ_429_RETRIES = 2;
+  const MAX_RETRY_AFTER_MS = 3_000;
+  const SINGLEFLIGHT_READ_PATH_RE =
+    /^\/api\/(?:v1\/duck|sim2real)\/(?:overview|models|compute-resources|workspace-summary|originman-motion\/catalog|runs)(?:$|\?)/;
+  const inFlightReadGets = new Map();
+  const parseRetryAfterMs = (header, attempt) => {
+    const raw = String(header ?? '').trim();
+    if (/^\d+$/.test(raw)) {
+      return Math.min(MAX_RETRY_AFTER_MS, Math.max(100, Number(raw) * 1000));
+    }
+    const base = 250 * 2 ** attempt;
+    const jitter = Math.round(base * (0.8 + Math.random() * 0.4));
+    return Math.min(MAX_RETRY_AFTER_MS, jitter);
+  };
+  const sleepWithSignal = (ms, signal) =>
+    new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(signal.reason ?? new Error('Aborted'));
+        return;
+      }
+      const onAbort = () => {
+        clearTimeout(timer);
+        reject(signal.reason ?? new Error('Aborted'));
+      };
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+      }, ms);
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
   const fetchPlatform = async (pathname, options = {}, accountId, verifiedCookie = null) => {
     const { allowAnonymous = false, skipAuth = false, ...fetchOptions } = options;
     const sessionProbe = pathname === '/api/sim2real/auth/session' && fetchOptions.method === 'GET';
@@ -300,25 +330,86 @@ export async function connectAuthenticatedCore({
       );
     const requestCookie =
       cookie && boardRoute && bridgeSession ? `${cookie}; ${bridgeSession.deviceCookie}` : cookie;
-    const response = await fetchImpl(auth.audience + pathname, {
-      ...fetchOptions,
-      headers: { ...fetchOptions.headers, ...(requestCookie ? { cookie: requestCookie } : {}) },
-      redirect: 'error',
-      signal: AbortSignal.any([
-        ...(fetchOptions.signal ? [fetchOptions.signal] : []),
-        AbortSignal.timeout(120000),
-      ]),
-    });
-    if (response.status === 401) {
-      bridgeSession = null;
-      if (cookie) await auth.invalidate(cookie);
-      throw loginRequired(
-        'LOGIN_REQUIRED',
-        '学习平台拒绝了插件当前的授权（已过期或被撤销），需要重新授权一次。',
-        { nextAction: auth.recovery },
-      );
+    const method = String(fetchOptions.method ?? 'GET').toUpperCase();
+    const canRetry429 = (method === 'GET' || method === 'HEAD') && !boardRoute;
+    const executeFetch = async (signalOverride) => {
+      const activeSignal = signalOverride === undefined ? fetchOptions.signal : signalOverride;
+      let res;
+      for (let attempt = 0; ; attempt += 1) {
+        res = await fetchImpl(auth.audience + pathname, {
+          ...fetchOptions,
+          headers: { ...fetchOptions.headers, ...(requestCookie ? { cookie: requestCookie } : {}) },
+          redirect: 'error',
+          signal: AbortSignal.any([
+            ...(activeSignal ? [activeSignal] : []),
+            AbortSignal.timeout(120000),
+          ]),
+        });
+        if (res.status === 429 && canRetry429 && attempt < MAX_READ_429_RETRIES) {
+          const retryMs = parseRetryAfterMs(res.headers?.get?.('retry-after'), attempt);
+          await res.body?.cancel?.().catch(() => {});
+          await sleepWithSignal(retryMs, activeSignal);
+          continue;
+        }
+        break;
+      }
+      if (res.status === 401) {
+        bridgeSession = null;
+        if (cookie) await auth.invalidate(cookie);
+        throw loginRequired(
+          'LOGIN_REQUIRED',
+          '学习平台拒绝了插件当前的授权（已过期或被撤销），需要重新授权一次。',
+          { nextAction: auth.recovery },
+        );
+      }
+      return res;
+    };
+    const canCoalesceRead =
+      method === 'GET' && !boardRoute && SINGLEFLIGHT_READ_PATH_RE.test(pathname);
+    if (!canCoalesceRead) return executeFetch();
+    const callerSignal = fetchOptions.signal;
+    callerSignal?.throwIfAborted?.();
+    const flightKey = `${requestCookie ?? ''}\0${pathname}`;
+    let shared = inFlightReadGets.get(flightKey);
+    if (!shared) {
+      // Run the shared fetch independent of any single waiter's AbortSignal so
+      // one disconnected client cannot cancel other concurrent waiters.
+      shared = (async () => {
+        const res = await executeFetch(null);
+        const bytes = await res.arrayBuffer();
+        const headers = [];
+        res.headers?.forEach?.((value, key) => headers.push([key, value]));
+        return { status: res.status, statusText: res.statusText ?? '', headers, bytes };
+      })().finally(() => {
+        if (inFlightReadGets.get(flightKey) === shared) inFlightReadGets.delete(flightKey);
+      });
+      inFlightReadGets.set(flightKey, shared);
     }
-    return response;
+    const snapshot = callerSignal
+      ? await new Promise((resolve, reject) => {
+          const onAbort = () => reject(callerSignal.reason ?? new Error('Aborted'));
+          if (callerSignal.aborted) {
+            onAbort();
+            return;
+          }
+          callerSignal.addEventListener('abort', onAbort, { once: true });
+          shared.then(
+            (value) => {
+              callerSignal.removeEventListener('abort', onAbort);
+              resolve(value);
+            },
+            (error) => {
+              callerSignal.removeEventListener('abort', onAbort);
+              reject(error);
+            },
+          );
+        })
+      : await shared;
+    return new Response(snapshot.bytes.slice(0), {
+      status: snapshot.status,
+      statusText: snapshot.statusText,
+      headers: snapshot.headers,
+    });
   };
   async function supportsRecordings(signal) {
     try {

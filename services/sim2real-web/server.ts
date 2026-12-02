@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import {
   realpathSync,
   readFileSync,
+  statSync,
   mkdirSync,
   accessSync,
   constants as fsConstants,
@@ -41,6 +42,11 @@ import { platformSetting } from '../../server/sim2real/platform-config.js';
 import { createStudioLoginRelayRouter } from '../../server/sim2real/studio-login-relay.js';
 import { createStudioPluginAuthRouter } from '../../server/sim2real/studio-plugin-auth.js';
 import { createRateLimitMiddleware } from '../../server/sim2real/rate-limit.js';
+import {
+  AsyncSemaphore,
+  boundedConcurrencyEnv,
+  isConcurrencyLimitError,
+} from '../../server/sim2real/concurrency-control.js';
 import { createMujocoApiBridge } from '../../server/sim2real/mujoco-bridge.js';
 import { createResponseCompressionMiddleware } from '../../server/sim2real/response-compression.js';
 import { redactInternalError } from '../../server/sim2real/http-helpers.js';
@@ -94,7 +100,10 @@ import {
   registerCapability,
 } from '../../server/agent-runtime/plugins/registry.js';
 import { listDshCapabilityCatalog } from '../../server/agent-runtime/dsh-capability-tools.js';
-import { sim2RealStorageReadiness } from '../../server/sim2real/sim2real-store.js';
+import {
+  isSim2RealStorageReadOnly,
+  sim2RealStorageReadiness,
+} from '../../server/sim2real/sim2real-store.js';
 import {
   studioSsoAdapterConfigured,
   studioSsoAdapterMode,
@@ -161,6 +170,72 @@ const SIM2REAL_DSH_MAX_RESPONSE_CHARS = 20_000;
 /** Reasoning is a diagnostic trace, so its budget is tighter than the reply's. */
 const SIM2REAL_DSH_MAX_REASONING_CHARS = 8_000;
 const SIM2REAL_DSH_MAX_TOOL_TRAIL = 30;
+const DEFAULT_DSH_MAX_CONCURRENT_TURNS = 24;
+const DEFAULT_DSH_MAX_QUEUED_TURNS = 32;
+const STATIC_ASSET_RATE_LIMIT_SKIP_RE =
+  /\.(?:js|mjs|css|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|wasm|stl|npz|onnx|map)$/i;
+
+function isStaticReadOnlyAssetRequest(request: express.Request): boolean {
+  const method = String(request.method || '').toUpperCase();
+  if (method !== 'GET' && method !== 'HEAD') return false;
+  const reqPath = String(request.path || '');
+  if (!reqPath || reqPath.startsWith('/api/')) return false;
+  return STATIC_ASSET_RATE_LIMIT_SKIP_RE.test(reqPath);
+}
+
+let dshTurnSemaphore: AsyncSemaphore | null = null;
+let dshTurnSemaphoreKey = '';
+
+function getDshTurnSemaphore(): AsyncSemaphore {
+  const maxConcurrent = boundedConcurrencyEnv(
+    'RDK_SIM2REAL_DSH_MAX_CONCURRENT_TURNS',
+    DEFAULT_DSH_MAX_CONCURRENT_TURNS,
+    1,
+    128,
+  );
+  const maxQueued = boundedConcurrencyEnv(
+    'RDK_SIM2REAL_DSH_MAX_QUEUED_TURNS',
+    DEFAULT_DSH_MAX_QUEUED_TURNS,
+    0,
+    256,
+  );
+  const key = `${maxConcurrent}:${maxQueued}`;
+  if (!dshTurnSemaphore || dshTurnSemaphoreKey !== key) {
+    dshTurnSemaphore = new AsyncSemaphore({ maxConcurrent, maxQueued });
+    dshTurnSemaphoreKey = key;
+  }
+  return dshTurnSemaphore;
+}
+
+const publicHtmlCache = new Map<
+  string,
+  { size: number; mtimeMs: number; basePath: string; html: string }
+>();
+
+function isSim2RealStandbyMode(): boolean {
+  return String(process.env.RDK_SIM2REAL_STANDBY_MODE ?? '').trim() === '1';
+}
+
+function readCachedPublicHtml(filename: string, basePath: string, replaceAll = false): string {
+  const fullPath = path.join(PUBLIC_ROOT, filename);
+  const stat = statSync(fullPath);
+  const cacheKey = `${filename}:${replaceAll ? 'all' : 'first'}`;
+  const cached = publicHtmlCache.get(cacheKey);
+  if (
+    cached &&
+    cached.size === stat.size &&
+    cached.mtimeMs === stat.mtimeMs &&
+    cached.basePath === basePath
+  ) {
+    return cached.html;
+  }
+  const raw = readFileSync(fullPath, 'utf8');
+  const html = replaceAll
+    ? raw.replaceAll('__RDK_SIM2REAL_BASE_PATH__', basePath)
+    : raw.replace('__RDK_SIM2REAL_BASE_PATH__', basePath);
+  publicHtmlCache.set(cacheKey, { size: stat.size, mtimeMs: stat.mtimeMs, basePath, html });
+  return html;
+}
 const SAFE_DSH_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/;
 const REFERENCE_JSON_LIMIT_BYTES = 16 * 1024 * 1024;
 
@@ -468,9 +543,24 @@ export function publicDshToolTrail(
 export const SIM2REAL_MICRODUCK_PROXY_MAX_BYTES = 64 * 1024 * 1024;
 
 export function hardenSim2RealHttpServer(server: HttpServer): void {
+  const keepAliveTimeout = boundedConcurrencyEnv(
+    'RDK_SIM2REAL_HTTP_KEEP_ALIVE_TIMEOUT_MS',
+    SIM2REAL_HTTP_KEEP_ALIVE_TIMEOUT_MS,
+    1_000,
+    300_000,
+  );
+  const headersTimeout = Math.max(
+    keepAliveTimeout + 1_000,
+    boundedConcurrencyEnv(
+      'RDK_SIM2REAL_HTTP_HEADERS_TIMEOUT_MS',
+      SIM2REAL_HTTP_HEADERS_TIMEOUT_MS,
+      5_000,
+      305_000,
+    ),
+  );
   server.requestTimeout = SIM2REAL_HTTP_REQUEST_TIMEOUT_MS;
-  server.headersTimeout = SIM2REAL_HTTP_HEADERS_TIMEOUT_MS;
-  server.keepAliveTimeout = SIM2REAL_HTTP_KEEP_ALIVE_TIMEOUT_MS;
+  server.headersTimeout = headersTimeout;
+  server.keepAliveTimeout = keepAliveTimeout;
   server.maxRequestsPerSocket = SIM2REAL_HTTP_MAX_REQUESTS_PER_SOCKET;
 }
 
@@ -547,10 +637,7 @@ export function configuredPublicBasePath(): string {
 
 function sendIndexDocument(response: express.Response): void {
   try {
-    const html = readFileSync(path.join(PUBLIC_ROOT, 'index.html'), 'utf8').replace(
-      '__RDK_SIM2REAL_BASE_PATH__',
-      configuredPublicBasePath(),
-    );
+    const html = readCachedPublicHtml('index.html', configuredPublicBasePath());
     response.setHeader('Cache-Control', 'no-cache');
     response.type('html').send(html);
   } catch {
@@ -668,10 +755,11 @@ export function microduckSurface(): MicroduckSurface {
 
 function microduckUnavailablePage(response: express.Response): void {
   try {
-    const html = readFileSync(
-      path.join(PUBLIC_ROOT, 'microduck-unavailable.html'),
-      'utf8',
-    ).replaceAll('__RDK_SIM2REAL_BASE_PATH__', configuredPublicBasePath());
+    const html = readCachedPublicHtml(
+      'microduck-unavailable.html',
+      configuredPublicBasePath(),
+      true,
+    );
     response.status(503).setHeader('Cache-Control', 'no-store').type('html').send(html);
   } catch {
     response
@@ -880,6 +968,7 @@ export function createSim2RealWebApp(): Express {
   app.use(createSim2RealAuditMiddleware(studioSsoAuth));
   app.use(
     createRateLimitMiddleware({
+      skip: isStaticReadOnlyAssetRequest,
       resolveOwner: (request) => {
         // Reuse the composition root's verified auth port instead of inventing
         // a second identity path. Single-user mode is one principal, so the
@@ -1080,9 +1169,12 @@ export function createSim2RealWebApp(): Express {
       parseDirectBoardAgentUrl(platformSetting('RDK_SIM2REAL_BOARD_AGENT_URL')),
     );
     const boardAgentReady = isBoardAgentConfigured();
+    const standby = isSim2RealStandbyMode();
+    const role = standby ? 'standby' : 'primary';
     const degraded: string[] = [];
     if (surface.state === 'missing') degraded.push('microduck-not-mounted');
-    if (!storage.writable) degraded.push('storage-not-configured');
+    const storageHealthy = storage.readOnly ? storage.readable === true : storage.writable;
+    if (!storageHealthy) degraded.push('storage-not-configured');
     if (authRequired && !authAdapterConfigured) degraded.push('sso-adapter-required');
     if (directBoardAgentConfigured && !boardAgentReady) {
       degraded.push(
@@ -1095,12 +1187,13 @@ export function createSim2RealWebApp(): Express {
     // once an append has failed, stop accepting traffic until the operator
     // repairs the audit volume. Local development remains usable while a
     // transient log directory is being created.
-    if (isProductionEnv() && !audit.healthy) {
+    if (isProductionEnv() && !audit.healthy && !storage.readOnly) {
       degraded.push('audit-unavailable');
     }
     return {
       ok: true,
       service: 'sim2real-web',
+      role,
       schemaVersion: SIM2REAL_SCHEMA_VERSION,
       contractId: MICRODUCK_SIM2REAL_CONTRACT.id,
       ...(BUNDLED_PLUGIN_VERSION ? { latestPluginVersion: BUNDLED_PLUGIN_VERSION } : {}),
@@ -1452,12 +1545,19 @@ export function createSim2RealWebApp(): Express {
         }
         runQuery.forget(sessionLockKey);
         const work = () =>
-          askDsh(runtime, turnPrompt, {
-            ...(model ? { model } : {}),
-            sessionId: backendSessionId,
-            signal: requestAbort.signal,
-            ...(image ? { image } : {}),
-          });
+          getDshTurnSemaphore().run(
+            () =>
+              askDsh(runtime, turnPrompt, {
+                ...(model ? { model } : {}),
+                sessionId: backendSessionId,
+                signal: requestAbort.signal,
+                ...(image ? { image } : {}),
+              }),
+            {
+              signal: requestAbort.signal,
+              queueFullMessage: '当前对话并发较多，请稍等片刻后重试。',
+            },
+          );
         const reply = await (channel ? channel.withAuth(forwarded, work) : work());
         return {
           text: publicDshText(reply.text),
@@ -1472,6 +1572,16 @@ export function createSim2RealWebApp(): Express {
       if (turnRecord) completeDshTurn(turnRecord, replyPayload);
       response.json(replyPayload);
     } catch (error) {
+      if (isConcurrencyLimitError(error)) {
+        const body = {
+          ok: false,
+          error: 'SIM2REAL_DSH_BUSY',
+          message: error.message,
+        };
+        if (turnId) failDshTurnById(turnId, 429, body);
+        response.status(429).setHeader('Retry-After', '5').json(body);
+        return;
+      }
       if (error instanceof DshImageFailure) {
         if (turnId) {
           failDshTurnById(turnId, error.httpStatus, {
@@ -1850,10 +1960,7 @@ export function createSim2RealWebApp(): Express {
   // so API calls never rely on path guessing behind custom reverse proxies.
   app.get('/originbot-dashboard.html', (_request, response) => {
     try {
-      const html = readFileSync(path.join(PUBLIC_ROOT, 'originbot-dashboard.html'), 'utf8').replace(
-        '__RDK_SIM2REAL_BASE_PATH__',
-        configuredPublicBasePath(),
-      );
+      const html = readCachedPublicHtml('originbot-dashboard.html', configuredPublicBasePath());
       response.setHeader('Cache-Control', 'no-cache');
       response.type('html').send(html);
     } catch {
@@ -2331,7 +2438,8 @@ export async function startSim2RealWebServer(): Promise<void> {
   // RBAC, motion switches and release gates apply to model-initiated actions
   // exactly as they do to the web UI.
   const dshAuthChannel = createDshAuthChannel();
-  if (dshRuntimeEnabled()) {
+  const readOnlyOrStandby = isSim2RealStandbyMode() || isSim2RealStorageReadOnly();
+  if (dshRuntimeEnabled() && !readOnlyOrStandby) {
     try {
       const capabilityHandlers = createDshCapabilityHandlers();
       // Sandboxed units (ProtectSystem=strict) keep only the storage directory
@@ -2369,25 +2477,33 @@ export async function startSim2RealWebServer(): Promise<void> {
   for (const warning of envConfig.warnings) {
     console.warn('[sim2real-web] config warning:', warning);
   }
-  const server = app.listen(envConfig.port, envConfig.host, () => {
+  const server = app.listen(envConfig.port, envConfig.host, 511, () => {
     console.log(
       '[sim2real-web] listening on http://' +
         envConfig.host +
         ':' +
         envConfig.port +
-        ' (contract=' +
+        ' (role=' +
+        (isSim2RealStandbyMode() ? 'standby' : 'primary') +
+        ', contract=' +
         MICRODUCK_SIM2REAL_CONTRACT.id +
         ')',
     );
   });
   hardenSim2RealHttpServer(server);
-  const reconcileRuns = () => {
-    void app.locals.reconcileLocalWorkerRuns().catch((error: unknown) => {
-      console.warn('[sim2real-web] worker reconciliation unavailable:', redactInternalError(error));
-    });
-  };
-  const runMaintenance = setInterval(reconcileRuns, 20_000);
-  runMaintenance.unref();
+  let runMaintenance: ReturnType<typeof setInterval> | undefined;
+  if (!readOnlyOrStandby) {
+    const reconcileRuns = () => {
+      void app.locals.reconcileLocalWorkerRuns().catch((error: unknown) => {
+        console.warn(
+          '[sim2real-web] worker reconciliation unavailable:',
+          redactInternalError(error),
+        );
+      });
+    };
+    runMaintenance = setInterval(reconcileRuns, 20_000);
+    runMaintenance.unref();
+  }
 
   let closing = false;
   const close = (signal: string): void => {
