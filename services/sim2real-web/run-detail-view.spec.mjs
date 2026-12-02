@@ -931,6 +931,7 @@ test('reference Run exposes the X5 CPU deployment zip link and runs 50 Hz X5 CPU
   const trajSha = 'b'.repeat(64);
   const sceneSha = 'bfc52f6ebd4ecdb81f1e62dc4ec337c268aff3f89760c29ebafcab33c94cd7f8';
   const calls = [];
+  const recordedBoardRuns = [];
   const detail = await startRunDetail({
     document,
     location,
@@ -1033,21 +1034,7 @@ test('reference Run exposes the X5 CPU deployment zip link and runs 50 Hz X5 CPU
       if (parsed.pathname.endsWith('/deployments') && (!init?.method || init.method === 'GET')) {
         return Response.json({
           ok: true,
-          deployments: [
-            {
-              id: 'dep-board-1',
-              runId: 'run_cpu_1',
-              deviceId: 'x5-classroom-1',
-              mode: 'board-run',
-              status: 'completed',
-              boardRunEvidence: {
-                stopReason: 'dance_end',
-                frames: 918,
-                seconds: 18.36,
-                tiltPeakDeg: 7.4,
-              },
-            },
-          ],
+          deployments: recordedBoardRuns,
         });
       }
       if (parsed.pathname.endsWith('/deployments/board-runs')) {
@@ -1059,6 +1046,19 @@ test('reference Run exposes the X5 CPU deployment zip link and runs 50 Hz X5 CPU
         assert.equal(body.stopReason, 'dance_end');
         assert.equal(body.tiltPeakDeg, 7.4);
         assert.equal(body.writeHz, 25);
+        recordedBoardRuns.push({
+          id: 'dep-board-1',
+          runId: 'run_cpu_1',
+          deviceId: 'x5-classroom-1',
+          mode: 'board-run',
+          status: 'completed',
+          boardRunEvidence: {
+            stopReason: 'dance_end',
+            frames: 918,
+            seconds: 18.36,
+            tiltPeakDeg: 7.4,
+          },
+        });
         return Response.json(
           {
             ok: true,
@@ -1101,6 +1101,16 @@ test('reference Run exposes the X5 CPU deployment zip link and runs 50 Hz X5 CPU
   assert.match(
     document.getElementById('run-x5-status').textContent,
     /一键推包自检完成.*发送舵机指令 0 条.*13\.15V/,
+  );
+
+  // Expanding the X5 board-run disclosure auto-loads ledger and surfaces helpful empty-state text
+  const boardRunDetails = document.getElementById('run-x5-board-run-details');
+  boardRunDetails.open = true;
+  boardRunDetails.dispatchEvent(new document.defaultView.Event('toggle'));
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.match(
+    document.getElementById('run-x5-board-run-status').textContent,
+    /本轮尚无已登记的真机执行记录.*summary\.json/,
   );
 
   // Board four-step command preview, receipt submission, and live board-run ledger list

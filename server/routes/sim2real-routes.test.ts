@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -5591,6 +5592,153 @@ describe('Sim2Real HTTP routes', () => {
     expect(
       deployments.some((d) => d.id === createdBody.deployment.id && d.mode === 'board-run'),
     ).toBe(true);
+  });
+
+  it('closes the act_onnx.py CLI calibration + --export-payload -> POST /deployments/board-runs -> GET /deployments loop', async () => {
+    const router = await fixture();
+    const policySha256 = 'e'.repeat(64);
+    const run = await createSim2RealRun({
+      modelId: BUILTIN_MICRODUCK_MODEL.id,
+      backend: 'local',
+      mock: false,
+      status: 'completed',
+      contractId: 'custom-policy-originman-reference-v2',
+      taskId: 'originman-reference-track',
+      training: { engine: 'originman-reference-ppo', profile: 'standard' },
+      artifact: {
+        artifactId: 'art-policy-cli-loop',
+        artifactRef: 'runs/cli-loop/policy.onnx',
+        kind: 'source',
+        format: 'onnx',
+        runtime: 'cpu-onnx',
+        sha256: policySha256,
+        deployable: true,
+      },
+    });
+    const work = await fs.mkdtemp(path.join(os.tmpdir(), 'rdk-act-onnx-loop-'));
+    roots.push(work);
+    const actOnnxPath = path.resolve(process.cwd(), 'services/sim2real-web/originman-act-onnx.py');
+    const pythonBin = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+
+    // 1. Passive calibration tolerates unmeasured null sign/pwm_zero joints and writes joint_map.calibrated.json.
+    await fs.writeFile(
+      path.join(work, 'joint_map.json'),
+      JSON.stringify({
+        rad_per_pwm_default: 0.00418,
+        joints: {
+          l_knee: { servo: 3, pwm_zero: 500, sign: 1, evidence: 'measured' },
+          r_knee: { servo: 11, pwm_zero: 500, sign: -1, evidence: 'measured' },
+          l_hand: { servo: 17, pwm_zero: 500, sign: null, evidence: 'unmeasured' },
+          r_hand: { servo: 18, pwm_zero: null, sign: null, evidence: 'unmeasured' },
+        },
+      }),
+    );
+    const measPath = path.join(work, 'meas.json');
+    await fs.writeFile(
+      measPath,
+      JSON.stringify({
+        neutral_pwm: { l_knee: 504, r_knee: 496, l_hand: 502 },
+        posed_pwm: { l_knee: 604, r_knee: 396 },
+        posed_rad: { l_knee: 0.42, r_knee: 0.42 },
+      }),
+    );
+    const calibratedPath = path.join(work, 'joint_map.calibrated.json');
+    const calProc = spawnSync(
+      pythonBin,
+      [
+        actOnnxPath,
+        '--bundle',
+        work,
+        '--apply-calibration',
+        measPath,
+        '--write-joint-map',
+        calibratedPath,
+      ],
+      { encoding: 'utf8', timeout: 20_000 },
+    );
+    expect(calProc.status, calProc.stderr).toBe(0);
+    expect(calProc.stdout).toContain('CALIBRATION_WRITTEN');
+    const calibratedMap = JSON.parse(await fs.readFile(calibratedPath, 'utf8')) as {
+      rad_per_pwm_status: string;
+      joints: { l_hand: { sign: number | null }; l_knee: { pwm_zero: number } };
+    };
+    expect(calibratedMap.rad_per_pwm_status).toBe('measured-passive');
+    expect(calibratedMap.joints.l_knee.pwm_zero).toBe(504);
+    expect(calibratedMap.joints.l_hand.sign).toBeNull();
+
+    // 2. CLI --export-payload produces an unmodified JSON body accepted directly by POST /deployments/board-runs.
+    const summaryPath = path.join(work, 'run-safe.csv.summary.json');
+    await fs.writeFile(
+      summaryPath,
+      JSON.stringify({
+        runId: run.id,
+        policySha256,
+        status: 'completed',
+        reason: 'dance_end',
+        frames: 918,
+        seconds: 18.36,
+        hz: 50.0,
+        tilt_peak: 6.8,
+        alpha: 0.25,
+        speed: 0.5,
+        write_hz: 25,
+        writes_sent: 420,
+        read_period: 0.06,
+      }),
+    );
+    const exportProc = spawnSync(
+      pythonBin,
+      [
+        actOnnxPath,
+        '--export-payload',
+        summaryPath,
+        '--device-id',
+        'x5-loopback-01',
+        '--notes',
+        'software loopback e2e',
+      ],
+      { encoding: 'utf8', timeout: 20_000 },
+    );
+    expect(exportProc.status, exportProc.stderr).toBe(0);
+    const cliPayload = JSON.parse(exportProc.stdout) as Record<string, unknown>;
+
+    const posted = await invoke(router, 'post', '/api/sim2real/deployments/board-runs', {
+      headers: { 'idempotency-key': 'cli-loop-idem-1' },
+      body: cliPayload,
+    });
+    expect(posted.statusCode, JSON.stringify(posted.body)).toBe(201);
+    const listed = await invoke(router, 'get', '/api/sim2real/deployments');
+    expect(listed.statusCode).toBe(200);
+    const deployments = (
+      listed.body as {
+        deployments: Array<{
+          runId: string;
+          deviceId: string;
+          mode: string;
+          status: string;
+          boardRunEvidence?: {
+            stopReason: string;
+            tiltPeakDeg?: number;
+            writesSent?: number;
+            attested: boolean;
+          };
+        }>;
+      }
+    ).deployments;
+    expect(deployments).toContainEqual(
+      expect.objectContaining({
+        runId: run.id,
+        deviceId: 'x5-loopback-01',
+        mode: 'board-run',
+        status: 'completed',
+        boardRunEvidence: expect.objectContaining({
+          stopReason: 'dance_end',
+          tiltPeakDeg: 6.8,
+          writesSent: 420,
+          attested: false,
+        }),
+      }),
+    );
   });
 
   it('routes Studio Desktop Relay devices without SSH and fails fast on cloud RFC1918 SSH targets', async () => {

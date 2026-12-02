@@ -212,7 +212,10 @@ export function detectRunningHostProcess(host = 'studio', { platform = process.p
 export function syncQoderInstalledRegistry(
   installedRoot,
   version,
-  { registryPath = path.join(os.homedir(), '.qoder', 'plugins', 'installed_plugins_v2.json') } = {},
+  {
+    registryPath = path.join(os.homedir(), '.qoder', 'plugins', 'installed_plugins_v2.json'),
+    previousRoot = null,
+  } = {},
 ) {
   if (!installedRoot || !version || !fs.existsSync(registryPath)) return null;
   const stat = fs.lstatSync(registryPath);
@@ -224,15 +227,19 @@ export function syncQoderInstalledRegistry(
   if (!entry || typeof entry.installPath !== 'string' || !fs.existsSync(entry.installPath)) {
     return null;
   }
-  if (fs.realpathSync(entry.installPath) !== fs.realpathSync(installedRoot)) return null;
+  const entryReal = fs.realpathSync(entry.installPath);
+  const targetReal = fs.realpathSync(installedRoot);
+  const prevReal =
+    previousRoot && fs.existsSync(previousRoot) ? fs.realpathSync(previousRoot) : null;
+  if (entryReal !== targetReal && (!prevReal || entryReal !== prevReal)) return null;
   const previousVersion = typeof entry.version === 'string' ? entry.version : null;
-  if (previousVersion === version) return null;
+  if (previousVersion === version && entryReal === targetReal) return null;
   const updated = {
     ...parsed,
     plugins: {
       ...parsed.plugins,
       [`${PLUGIN_NAME}@local`]: [
-        { ...entry, version, installedAt: new Date().toISOString() },
+        { ...entry, installPath: installedRoot, version, installedAt: new Date().toISOString() },
         ...entries.slice(1),
       ],
     },
@@ -248,7 +255,7 @@ export function syncQoderInstalledRegistry(
   } finally {
     fs.rmSync(temp, { force: true });
   }
-  return { from: previousVersion, to: version, registryPath };
+  return { from: previousVersion, to: version, installPath: installedRoot, registryPath };
 }
 
 export async function applyPluginUpgrade({
@@ -315,17 +322,29 @@ export async function applyPluginUpgrade({
     const verifiedFiles = verifyExtractedInventory(candidate);
 
     // Atomic stage + swap next to pluginRoot with full rollback on error.
+    // For Qoder versioned cache dirs (e.g. .../rdk-robot-learning-platform/0.7.37),
+    // install into sibling .../<newVersion> so the on-disk folder matches installed_plugins_v2.json.
     const parent = path.dirname(resolvedRoot);
+    const migrateQoderVersionDir =
+      host === 'qoder' &&
+      path.basename(resolvedRoot) === check.currentVersion &&
+      candidateManifest.version !== check.currentVersion;
+    const targetRoot = migrateQoderVersionDir
+      ? path.join(parent, candidateManifest.version)
+      : resolvedRoot;
     const suffix = randomBytes(6).toString('hex');
-    const stagedSibling = path.join(parent, `.${path.basename(resolvedRoot)}.stage-${suffix}`);
-    const backupSibling = path.join(parent, `.${path.basename(resolvedRoot)}.bak-${suffix}`);
+    const stagedSibling = path.join(parent, `.${path.basename(targetRoot)}.stage-${suffix}`);
+    const backupSibling = path.join(parent, `.${path.basename(targetRoot)}.bak-${suffix}`);
+    const hadExistingTarget = fs.existsSync(targetRoot);
     fs.cpSync(candidate, stagedSibling, { recursive: true });
     try {
-      fs.renameSync(resolvedRoot, backupSibling);
-      fs.renameSync(stagedSibling, resolvedRoot);
+      if (hadExistingTarget) {
+        fs.renameSync(targetRoot, backupSibling);
+      }
+      fs.renameSync(stagedSibling, targetRoot);
     } catch (swapError) {
-      if (fs.existsSync(backupSibling) && !fs.existsSync(resolvedRoot)) {
-        fs.renameSync(backupSibling, resolvedRoot);
+      if (hadExistingTarget && fs.existsSync(backupSibling) && !fs.existsSync(targetRoot)) {
+        fs.renameSync(backupSibling, targetRoot);
       }
       fs.rmSync(stagedSibling, { recursive: true, force: true });
       throw swapError;
@@ -335,7 +354,7 @@ export async function applyPluginUpgrade({
     try {
       if (typeof runSetup === 'function') {
         setupResult = await runSetup({
-          installedRoot: resolvedRoot,
+          installedRoot: targetRoot,
           candidateRoot: candidate,
           host,
           baseUrl,
@@ -364,7 +383,7 @@ export async function applyPluginUpgrade({
         setupResult = { status: child.status, stdout: child.stdout.trim() };
       } else {
         const setupArgs = [
-          path.join(resolvedRoot, 'setup.mjs'),
+          path.join(targetRoot, 'setup.mjs'),
           '--host',
           host,
           '--platform-url',
@@ -379,19 +398,20 @@ export async function applyPluginUpgrade({
       }
     } catch (setupError) {
       // Roll back to previous working plugin directory if post-swap verification fails.
-      fs.rmSync(resolvedRoot, { recursive: true, force: true });
-      fs.renameSync(backupSibling, resolvedRoot);
+      fs.rmSync(targetRoot, { recursive: true, force: true });
+      if (hadExistingTarget && fs.existsSync(backupSibling)) {
+        fs.renameSync(backupSibling, targetRoot);
+      }
       throw setupError;
     }
     let qoderRegistrySynced = null;
     if (host === 'qoder') {
-      fs.rmSync(path.join(resolvedRoot, 'Qoder本机导入包.zip'), { force: true });
+      fs.rmSync(path.join(targetRoot, 'Qoder本机导入包.zip'), { force: true });
       try {
-        qoderRegistrySynced = syncQoderInstalledRegistry(
-          resolvedRoot,
-          candidateManifest.version,
-          qoderRegistryPath ? { registryPath: qoderRegistryPath } : {},
-        );
+        qoderRegistrySynced = syncQoderInstalledRegistry(targetRoot, candidateManifest.version, {
+          ...(qoderRegistryPath ? { registryPath: qoderRegistryPath } : {}),
+          previousRoot: migrateQoderVersionDir ? resolvedRoot : null,
+        });
       } catch {
         /* best-effort Qoder registry sync */
       }
@@ -404,6 +424,7 @@ export async function applyPluginUpgrade({
       upgraded: true,
       host,
       variant: check.variant,
+      installedRoot: targetRoot,
       upgradedFrom: check.currentVersion,
       upgradedTo: candidateManifest.version,
       archiveSha256: actualZipSha,

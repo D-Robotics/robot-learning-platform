@@ -204,4 +204,42 @@ test('checkPluginUpdate and applyPluginUpgrade verify inventory, swap atomically
       .version,
     '0.7.37',
   );
+
+  // 5. Qoder versioned cache directory migrates .../<oldVer> -> .../<newVer> and updates installPath + version
+  const qoderCacheBase = path.join(work, 'qoder-cache', 'rdk-robot-learning-platform');
+  const qoderOld = path.join(qoderCacheBase, '0.7.35');
+  fs.mkdirSync(path.join(qoderOld, 'scripts'), { recursive: true });
+  fs.writeFileSync(
+    path.join(qoderOld, 'plugin.json'),
+    JSON.stringify({ name: 'rdk-robot-learning-platform', version: '0.7.35' }),
+  );
+  const qoderReg2 = path.join(work, 'installed_plugins_v2_versioned.json');
+  fs.writeFileSync(
+    qoderReg2,
+    JSON.stringify({
+      plugins: {
+        'rdk-robot-learning-platform@local': [
+          { scope: 'user', installPath: qoderOld, version: '0.7.35' },
+        ],
+      },
+    }),
+  );
+  const qoderApplied = await applyPluginUpgrade({
+    pluginRoot: qoderOld,
+    baseUrl: 'https://rdkstudio.d-robotics.cc/robotics-learning',
+    host: 'qoder',
+    qoderRegistryPath: qoderReg2,
+    fetchImpl: mockFetch,
+    runSetup: async ({ installedRoot }) => ({ ok: true, installedRoot }),
+  });
+  const expectedNewDir = path.join(fs.realpathSync(qoderCacheBase), '0.7.36');
+  assert.equal(qoderApplied.upgraded, true);
+  assert.equal(qoderApplied.installedRoot, expectedNewDir);
+  assert.equal(fs.existsSync(path.join(expectedNewDir, 'scripts', 'marker.txt')), true);
+  assert.equal(qoderApplied.qoderRegistrySynced?.to, '0.7.36');
+  const updatedEntry = JSON.parse(fs.readFileSync(qoderReg2, 'utf8')).plugins[
+    'rdk-robot-learning-platform@local'
+  ][0];
+  assert.equal(updatedEntry.version, '0.7.36');
+  assert.equal(fs.realpathSync(updatedEntry.installPath), expectedNewDir);
 });

@@ -1,8 +1,10 @@
-# RDK Robot Learning 插件（Qoder / Studio） 0.7.38
+# RDK Robot Learning 插件（Qoder / Studio） 0.7.39
 
 **安装先运行对应的 setup。** 根目录的 `.mcp.json` 在安装前是待配置入口，安装后导入该文件。通用 MCP/DSH 宿主可复制它的命令、参数和平台地址。`mcp/source-checkout.example.json` 是平台源码开发者使用的示例。旧版 0.6.33 的传输诊断有限，遇到 `fetch failed` 请升级并调用 `rdk_platform_status` 核对平台地址、健康和登录状态。
 
 自建算力请看 [Worker 接入协议](references/runner-contract.md)，包括 `GET /healthz` 和 `POST /train`。
+
+0.7.39 在 0.7.38（OriginMan 3D 实时互动操控/创意工坊/训练实时 3D 预览及 30 项安全稳定性加固）与 0.7.34–0.7.37 基础上，补齐最后几项非真机闭环细节：`act_onnx.py` 被动标定容错未标定舵机（`sign/pwm_zero: null`）、Run 详情页 X5 回执空态引导、Qoder 自升级版本目录自动迁移（`.../<oldVer> -> .../<newVer>` 同步 `installPath` + `version`），以及 `act_onnx.py` CLI 与 `/deployments/board-runs` 跨语言回环端到端测试。
 
 0.7.38 在 0.7.34–0.7.37（X5 统一在线语义、一键 `stage-preflight` 推包自检、`act_onnx.py` 零致动被动标定落盘与 `--export-payload`、Run 详情页文件导入/台账展示、Studio/Qoder 自助升级器）的基础上，整合全平台多端协同、OriginMan 3D 交互仿真与创意工坊、实时训练 3D 预览及深度安全/稳定性加固：1）平台与工作台新增 OriginMan 3D 实时互动操控录制（20-DOF 浏览器沙箱 + MuJoCo 物理切换）、RL 训练实时 3D 动作流（修复 `ReferenceTracking` 帧号/倾角/RMSE 计算、放宽 STL 场景 6 MiB 接收上限并跨 `/api/sim2real` 与 `/api/v1/duck` 共享缓存）、8 项 OriginMan 创意与教学能力（视频/摄像头扒舞、BGM 卡点 MV、2-DOF 头部表现力、`.d6a` 物理焕新、拖拽摆 Pose、全向踢馆、1v1 PK/多机齐舞、力学 X 光与幽灵叠影）以及全站独立子窗口明暗主题同步与 `returnTo` 登录闭环；2）修复反斜杠开放重定向、`user-center` Bearer 上传鉴权顺序、`GET /login` 兼容跳转、`workshop.html` 压缩拦截、CSP `media-src 'self' blob:`、无尾斜杠子路径解析、Studio Bridge 大体积策略上传 `E2BIG` 与超时透传，以及摄像头/音频/WebGL 资源离场回收；3）插件加固回放视频下载前完整性校验、`setup-windows.cmd` 环境变量残留清理、Windows 原子重命名重试、`retained-core` 双认证/离线板卡状态兼容、`install-host` 自动镜像 `.mcp.json` 保留配置并同步 Studio 双目录 `plugins-registry.json` 版本号与 macOS ASAR 签名保护。
 

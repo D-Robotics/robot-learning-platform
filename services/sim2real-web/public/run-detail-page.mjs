@@ -2033,9 +2033,16 @@ export async function startRunDetail({
       const items = Array.isArray(payload?.deployments) ? payload.deployments : [];
       const matching = items.filter((d) => d?.runId === runId && d?.mode === 'board-run');
       x5BoardRunsList.replaceChildren();
+      const currentStatus = document.getElementById('run-x5-board-run-status')?.textContent?.trim();
       if (!matching.length) {
         x5BoardRunsList.hidden = true;
-        if (!quiet) text(document, 'run-x5-board-run-status', '本轮尚无已登记的真机执行记录。');
+        if (!quiet || !currentStatus) {
+          text(
+            document,
+            'run-x5-board-run-status',
+            '本轮尚无已登记的真机执行记录；板端完成 --dry / --safe 后可导入 .summary.json 登记。',
+          );
+        }
         return;
       }
       for (const dep of matching.slice(0, 8)) {
@@ -2046,7 +2053,9 @@ export async function startRunDetail({
         x5BoardRunsList.append(li);
       }
       x5BoardRunsList.hidden = false;
-      if (!quiet) text(document, 'run-x5-board-run-status', `本轮已有 ${matching.length} 条真机执行记录。`);
+      if (!quiet || !currentStatus) {
+        text(document, 'run-x5-board-run-status', `本轮已有 ${matching.length} 条真机执行记录。`);
+      }
     } catch (cause) {
       if (!quiet) text(document, 'run-x5-board-run-status', cause.message || '读取真机台账失败。');
     }
