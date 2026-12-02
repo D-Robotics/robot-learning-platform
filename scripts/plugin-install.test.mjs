@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -438,3 +439,44 @@ test('installStudioConnection syncs plugins-registry.json version across primary
     '0.7.34',
   );
 });
+
+test(
+  'setup.mjs passes pluginVersion to installStudioConnection and syncs Studio plugins-registry.json end-to-end',
+  { skip: !supportedNode(process.versions.node) },
+  (t) => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rdk-setup-registry-sync-'));
+    t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    const pluginCopy = path.join(tmp, 'plugin');
+    fs.cpSync(path.resolve('plugins/rdk-robot-learning-platform'), pluginCopy, { recursive: true });
+    const expectedVersion = JSON.parse(
+      fs.readFileSync(path.join(pluginCopy, 'plugin.json'), 'utf8'),
+    ).version;
+    const studioData = path.join(tmp, 'studio-data');
+    fs.mkdirSync(studioData);
+    fs.writeFileSync(
+      path.join(studioData, 'plugins-registry.json'),
+      JSON.stringify({
+        plugins: {
+          'rdk-robot-learning-platform@user': {
+            enabled: true,
+            installPath: pluginCopy,
+            version: '0.7.32',
+          },
+        },
+      }),
+    );
+    const run = spawnSync(
+      process.execPath,
+      [path.join(pluginCopy, 'setup.mjs'), '--host', 'studio', '--studio-data-dir', studioData],
+      { encoding: 'utf8', timeout: 15_000 },
+    );
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, /"registryVersionSynced":\{"from":"0\.7\.32"/);
+    assert.equal(
+      JSON.parse(fs.readFileSync(path.join(studioData, 'plugins-registry.json'), 'utf8')).plugins[
+        'rdk-robot-learning-platform@user'
+      ].version,
+      expectedVersion,
+    );
+  },
+);

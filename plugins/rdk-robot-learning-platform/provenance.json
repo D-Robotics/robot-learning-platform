@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "rdk-robot-learning-platform",
-  "version": "0.7.34",
+  "version": "0.7.35",
   "description": "通用机器人学习插件，支持按机型和任务进入仿真与录制、强化学习与模仿学习、Sim2Real 评测与回放、制品管理和受控部署。OriginMan Workshop 提供预置舞蹈、动作组自由编排和舞蹈仿真回放。",
   "composition": "retained-core-with-host-neutral-workflow-extension",
   "coreBundleSha256": "fe7e5f440cbc357b47de476bee5b8b15facc7940d7bbcc7a8975adbd4e1bfca5",
@@ -44,7 +44,7 @@
     "mcp/bundle.mjs": "512c385b487a2e2baef3cb9b0a690b9b4ee7c2521984dd876309beff16da606c",
     "mcp/source-checkout.example.json": "90083a11362304cab596b10d3432bb587f7939db1e0961e5c44d4ec5e4f66d31",
     "scripts/start-core-mcp.mjs": "8a194ecf0b7189bbcfdd5781096a119aca9b9056cb17545ef449e95b89781f53",
-    "setup.mjs": "a9b7ee2ab1dbc5a46134d809de599683e689a581bd78d46605629b8dadbfafa4",
+    "setup.mjs": "edf4b18fb803c4766e2b61b2c0c51010a54c77fcf7455f4ee4bbe9eb71b3678f",
     "setup-windows.ps1": "fbdbdf48c580fe574384c836af3ffff76be96c23720253e3e9f492c3c1ff0551",
     "setup-macos.command": "9b5ae861c5bca580e1a997b24502d53e6719feb4ffbcf428706b52045314ace2",
     "setup-qoder-macos.command": "93df7254bf6dcc25ff206ebdc3d135333fb4b1528f340cfc2544da34b2ef7516",
@@ -71,5 +71,5 @@
     }
   },
   "studioHostPatchIncluded": false,
-  "pluginVersion": "0.7.34"
+  "pluginVersion": "0.7.35"
 }

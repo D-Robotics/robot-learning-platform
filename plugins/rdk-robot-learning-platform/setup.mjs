@@ -43,12 +43,14 @@ try {
     inheritStudioLogin,
     studioPermissions: !options['--host'] || options['--host'] === 'studio',
   });
+  const pluginVersion = JSON.parse(fs.readFileSync(path.join(root, 'plugin.json'), 'utf8')).version;
   const installed = ['other', 'qoder'].includes(options['--host'])
     ? { installed: false, needsHostImport: true }
     : installStudioConnection(configured.manifest.mcpServers[LEARNING_CONNECTION_NAME], {
         directory: options['--studio-data-dir'],
         connectionName: options['--connection-name'],
         pluginRoot: root,
+        pluginVersion,
         configuredEnv: [
           ...(options['--platform-url'] ? ['RDK_SIM2REAL_MCP_BASE_URL'] : []),
           ...(options['--resource-id'] ? ['RDK_WORKSHOP_COMPUTE_RESOURCE_ID'] : []),
@@ -72,7 +74,6 @@ try {
     options['--host'] === 'qoder'
       ? (await import('./scripts/qoder-install.mjs')).createQoderImportZip(root)
       : null;
-  const pluginVersion = JSON.parse(fs.readFileSync(path.join(root, 'plugin.json'), 'utf8')).version;
   let qoderUpgrade = null;
   if (qoderImport) {
     try {
@@ -152,11 +153,15 @@ try {
     );
   else if (installed.wasDisabled)
     console.log('连接已配置。您此前禁用了这条连接，请在Studio设置中启用后继续。');
-  else if (installed.installed)
+  else if (installed.installed) {
+    if (installed.registryVersionSynced)
+      console.log(
+        `已同步 Studio 插件台账版本（${installed.registryVersionSynced.from ?? '未知'} -> ${installed.registryVersionSynced.to}）；如 Studio 正在运行，请在扩展中心重新启停一次插件或重启 Studio 释放旧版进程。`,
+      );
     console.log(
       '安装配置完成。在 Studio 说“打开机器人学习工作台”开始。需要访问平台数据时再说“连接学习平台”。',
     );
-  else
+  } else
     console.log(
       installed.reason ??
         '配置已生成。导入完整插件目录即可使用本地知识；需要平台数据时再按浏览器提示登录。',
