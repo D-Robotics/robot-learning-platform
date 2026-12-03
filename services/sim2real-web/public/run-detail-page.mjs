@@ -2248,7 +2248,8 @@ export async function startRunDetail({
       telemetryLoadButton.disabled = false;
     }
   };
-  telemetryLoadButton?.addEventListener('click', () => void loadTelemetryCurves({ quiet: false }));
+  const onTelemetryLoadClick = () => void loadTelemetryCurves({ quiet: false });
+  telemetryLoadButton?.addEventListener('click', onTelemetryLoadClick);
   const x5DeviceSelect = document.getElementById('run-x5-device');
   const x5OneClickPreflightButton = document.getElementById('run-x5-oneclick-preflight');
   const x5RefreshButton = document.getElementById('run-x5-refresh');
@@ -2288,6 +2289,9 @@ export async function startRunDetail({
   let x5PreflightTokenExpiresAt = 0;
   let x5CalibrateChecked = false;
   let x5LiveActive = false;
+  let x5ActiveDeviceId = '';
+  let x5LivePollErrors = 0;
+  let x5PollGen = 0;
   let x5LiveTimer = null;
   let lastBoardFailureDiagnosis = null;
   const copyX5Commands = async () => {
@@ -2330,7 +2334,8 @@ export async function startRunDetail({
         const li = document.createElement('li');
         const ev = dep.boardRunEvidence ?? {};
         const tilt = ev.tiltPeakDeg !== undefined ? `，峰值倾角 ${ev.tiltPeakDeg}°` : '';
-        li.textContent = `${dep.id} · 设备 ${dep.deviceId} · ${dep.status}（${ev.stopReason ?? '—'}，${ev.frames ?? 0} 帧 / ${ev.seconds ?? 0}s${tilt}，attested=false）`;
+        const attestedFlag = ev.attested === true ? 'true' : 'false';
+        li.textContent = `${dep.id} · 设备 ${dep.deviceId} · ${dep.status}（${ev.stopReason ?? '—'}，${ev.frames ?? 0} 帧 / ${ev.seconds ?? 0}s${tilt}，attested=${attestedFlag}）`;
         x5BoardRunsList.append(li);
       }
       x5BoardRunsList.hidden = false;
@@ -2475,23 +2480,23 @@ export async function startRunDetail({
       lastRun?.contractId === 'custom-policy-originman-reference-v2' &&
       lastRun?.status === 'completed' &&
       lastRun?.metrics?.originmanReference?.qualityGatePassed !== false;
-    if (x5EnvCheckButton) x5EnvCheckButton.disabled = !hasDevice;
-    if (x5RehearseButton) x5RehearseButton.disabled = !hasDevice;
-    if (x5StagePreflightButton) x5StagePreflightButton.disabled = !hasDevice || !canBundle;
+    if (x5EnvCheckButton) x5EnvCheckButton.disabled = !hasDevice || x5LiveActive;
+    if (x5RehearseButton) x5RehearseButton.disabled = !hasDevice || x5LiveActive;
+    if (x5StagePreflightButton) x5StagePreflightButton.disabled = !hasDevice || !canBundle || x5LiveActive;
     if (x5CalibrateCheckButton) x5CalibrateCheckButton.disabled = !hasDevice || !canBundle || x5LiveActive;
     if (x5CalibrateApplyButton) {
       x5CalibrateApplyButton.disabled = !hasDevice || !canBundle || !x5CalibrateChecked || x5LiveActive;
     }
     if (x5OneClickPreflightButton) {
-      x5OneClickPreflightButton.disabled = !canBundle;
+      x5OneClickPreflightButton.disabled = !canBundle || x5LiveActive;
     }
     if (x5LiveStartButton) {
       const tokenOk = hasValidX5PreflightToken(deviceId);
       const spotterOk = Boolean(x5SpotterConfirm?.checked);
       x5LiveStartButton.disabled = !hasDevice || !canBundle || !tokenOk || !spotterOk || x5LiveActive;
     }
-    // Emergency stop stays enabled whenever an X5 device is selected.
-    if (x5LiveStopButton) x5LiveStopButton.disabled = !hasDevice;
+    // Emergency stop stays enabled whenever an X5 device is selected or active.
+    if (x5LiveStopButton) x5LiveStopButton.disabled = !hasDevice && !x5ActiveDeviceId;
     syncX5TokenBadge();
     if (x5BoardRunDevice && !x5BoardRunDevice.value && x5DeviceSelect?.value) {
       x5BoardRunDevice.value = x5DeviceSelect.value;
@@ -2546,7 +2551,9 @@ export async function startRunDetail({
           await runX5EnvPrepare(deviceId, { startOriginmanService: true }, '正在恢复 originman.service…');
         });
       }
-      if (env.serialDevicePresent === true) {
+      if (env.serialDevicePresent === true && env.serialPermissionOk === false) {
+        addPill('/dev/ttyS1 无读写权限', 'warn');
+      } else if (env.serialDevicePresent === true) {
         addPill('/dev/ttyS1 就绪', 'ok');
       } else if (env.serialDevicePresent === false) {
         addPill('未检测到 /dev/ttyS1', 'warn');
@@ -2795,7 +2802,10 @@ export async function startRunDetail({
         throw Error(receipt?.message || '板端推包只读自检失败。');
       }
       const blockers = Array.isArray(receipt.preflight?.blockers) ? receipt.preflight.blockers : [];
-      const batt = receipt.preflight?.batteryMv ? `，电池 ${(receipt.preflight.batteryMv / 1000).toFixed(2)}V` : '';
+      const rawBattMv = receipt.preflight?.selftest?.batteryMv ?? receipt.preflight?.batteryMv;
+      const batt = typeof rawBattMv === 'number' && Number.isFinite(rawBattMv)
+        ? `，电池 ${(rawBattMv / 1000).toFixed(2)}V`
+        : '';
       if (receipt.preflightPassed && typeof receipt.preflightToken === 'string' && receipt.preflightToken.trim()) {
         x5PreflightToken = receipt.preflightToken.trim();
         x5PreflightTokenDeviceId = deviceId;
@@ -2875,11 +2885,15 @@ export async function startRunDetail({
       if (!response.ok || res?.ok !== true) {
         throw Error(res?.message || res?.error || '应用校准未通过，原 joint_map.json 已保留。');
       }
-      if (typeof res.preflightToken === 'string' && res.preflightToken.trim()) {
+      if (res.preflightPassed && typeof res.preflightToken === 'string' && res.preflightToken.trim()) {
         x5PreflightToken = res.preflightToken.trim();
         x5PreflightTokenDeviceId = deviceId;
         const parsedExp = Date.parse(res.preflightTokenExpiresAt ?? '');
         x5PreflightTokenExpiresAt = Number.isFinite(parsedExp) ? parsedExp : now() + 10 * 60 * 1000;
+      } else {
+        x5PreflightToken = '';
+        x5PreflightTokenDeviceId = '';
+        x5PreflightTokenExpiresAt = 0;
       }
       text(
         document,
@@ -2903,25 +2917,33 @@ export async function startRunDetail({
     if (x5FeedbackOptimizeButton) x5FeedbackOptimizeButton.hidden = kind !== 'optimize';
     lastBoardFailureDiagnosis = diagnosis ?? null;
   };
+  const clearX5PreflightToken = () => {
+    x5PreflightToken = '';
+    x5PreflightTokenDeviceId = '';
+    x5PreflightTokenExpiresAt = 0;
+  };
   const stopX5LivePolling = () => {
+    x5PollGen += 1;
     if (x5LiveTimer !== null) {
       clearTimeoutImpl(x5LiveTimer);
       x5LiveTimer = null;
     }
   };
-  const pollX5LiveStatus = async (deviceId, modeUsed) => {
-    if (disposed || !deviceId) return;
+  const pollX5LiveStatus = async (deviceId, modeUsed, gen = x5PollGen) => {
+    if (disposed || !deviceId || gen !== x5PollGen) return;
     try {
       const url = new URL('./api/v1/duck/board-station/originman-cpu-bundle/status', location.href);
       url.searchParams.set('deviceId', deviceId);
       const response = await fetchImpl(url.href, { credentials: 'same-origin', cache: 'no-store' });
       const res = await response.json().catch(() => null);
-      if (disposed) return;
+      if (disposed || gen !== x5PollGen) return;
       if (!response.ok || res?.ok === false) {
         throw Error(res?.message || '查询真机运行状态失败。');
       }
+      x5LivePollErrors = 0;
       if (res.active === true) {
         x5LiveActive = true;
+        x5ActiveDeviceId = deviceId;
         text(
           document,
           'run-x5-live-status',
@@ -2930,11 +2952,12 @@ export async function startRunDetail({
         syncX5RehearseState();
         x5LiveTimer = setTimeoutImpl(() => {
           x5LiveTimer = null;
-          void pollX5LiveStatus(deviceId, modeUsed);
+          void pollX5LiveStatus(deviceId, modeUsed, gen);
         }, 1500);
         return;
       }
       x5LiveActive = false;
+      x5ActiveDeviceId = '';
       stopX5LivePolling();
       const br = res.boardRunPayload ?? {};
       const autoId = res.autoRecordedDeployment?.deploymentId;
@@ -2959,28 +2982,57 @@ export async function startRunDetail({
           });
         }
       } else {
+        clearX5PreflightToken();
         text(
           document,
           'run-x5-live-status',
-          `OriginMan 真机运行已结束（状态 ${res.state ?? 'stopped'}，停止原因：${stopReason}${tilt}）${autoNote}。`,
+          `OriginMan 真机运行已结束（状态 ${res.state ?? 'stopped'}，停止原因：${stopReason}${tilt}）${autoNote}。自检令牌已按安全策略失效，复跑前请重新自检。`,
         );
-        showX5BoardFeedback({
-          kind: 'optimize',
-          message: `真机实测触发停机（${stopReason}${tilt}）。可直接把本次真机故障回流到编排器，自动降速、拉长过渡并替换高风险片段后重新训练！`,
-          diagnosis: {
-            source: 'board',
+        const isPreMotionOrOperatorStop =
+          /^(battery_low|ref_not_upright|preflight_refused|imu_read_failed|operator[-_]stop|exit-[23567])/.test(
             stopReason,
-            tiltPeakDeg: br.tiltPeakDeg,
-            firstFailedFrame: br.frames,
-            framesExpected: lastRun?.metrics?.originmanReference?.framesExpected,
-          },
-        });
+          );
+        if (isPreMotionOrOperatorStop) {
+          showX5BoardFeedback({
+            kind: 'warn',
+            message: `本次停机为硬件前置保护或人工急停（${stopReason}），请检查电池电量/直立摆放/串口状态并重新执行只读自检后再启动。`,
+          });
+        } else {
+          showX5BoardFeedback({
+            kind: 'optimize',
+            message: `真机实测触发停机（${stopReason}${tilt}）。可直接把本次真机故障回流到编排器，自动降速、拉长过渡并替换高风险片段后重新训练！`,
+            diagnosis: {
+              source: 'board',
+              stopReason,
+              tiltPeakDeg: br.tiltPeakDeg,
+              firstFailedFrame: br.frames,
+              framesExpected: lastRun?.metrics?.originmanReference?.framesExpected,
+            },
+          });
+        }
       }
       void loadBoardRunLedger(true);
     } catch (cause) {
-      x5LiveActive = false;
-      stopX5LivePolling();
-      text(document, 'run-x5-live-status', cause.message || '轮询真机状态失败，请现场确认机器人状态。');
+      if (disposed || gen !== x5PollGen) return;
+      x5LivePollErrors += 1;
+      if (x5LivePollErrors < 3) {
+        text(
+          document,
+          'run-x5-live-status',
+          `状态轮询暂连失败（第 ${x5LivePollErrors} 次重试中），机器人可能仍在运行，请现场留意或随时点击红色急停！`,
+        );
+        x5LiveTimer = setTimeoutImpl(() => {
+          x5LiveTimer = null;
+          void pollX5LiveStatus(deviceId, modeUsed, gen);
+        }, 1500);
+      } else {
+        stopX5LivePolling();
+        text(
+          document,
+          'run-x5-live-status',
+          `${cause.message || '连续多次轮询真机状态失败'}——请立即现场确认机器人状态，或点击红色急停按钮！`,
+        );
+      }
     } finally {
       syncX5RehearseState();
     }
@@ -2995,6 +3047,8 @@ export async function startRunDetail({
       return;
     }
     x5LiveActive = true;
+    x5ActiveDeviceId = deviceId;
+    x5LivePollErrors = 0;
     if (x5FeedbackCard) x5FeedbackCard.hidden = true;
     syncX5RehearseState();
     text(document, 'run-x5-live-status', `正在以 ${mode} 档位启动 ${deviceId} 真机闭环运行（confirm=YES）…`);
@@ -3015,6 +3069,9 @@ export async function startRunDetail({
       });
       const res = await response.json().catch(() => null);
       if (!response.ok || res?.ok !== true) {
+        if (String(res?.error ?? '').startsWith('ORIGINMAN_RUN_PREFLIGHT_')) {
+          clearX5PreflightToken();
+        }
         throw Error(res?.message || res?.detail || '真机启动被拒绝，请检查自检令牌与质量门状态。');
       }
       text(
@@ -3022,15 +3079,17 @@ export async function startRunDetail({
         'run-x5-live-status',
         `已在 ${deviceId} 启动真机运行（档位 ${res.mode ?? mode}，会话 ${res.sessionId ?? '—'}）。正在实时监测，随时可点红色按钮紧急停止。`,
       );
-      void pollX5LiveStatus(deviceId, res.mode ?? mode);
+      stopX5LivePolling();
+      void pollX5LiveStatus(deviceId, res.mode ?? mode, x5PollGen);
     } catch (cause) {
       x5LiveActive = false;
+      x5ActiveDeviceId = '';
       text(document, 'run-x5-live-status', cause.message || '真机启动请求失败。');
       syncX5RehearseState();
     }
   };
   const runX5LiveStop = async () => {
-    const deviceId = x5DeviceSelect?.value;
+    const deviceId = x5ActiveDeviceId || x5DeviceSelect?.value;
     if (!deviceId || !x5LiveStopButton) return;
     stopX5LivePolling();
     text(document, 'run-x5-live-status', `正在向 ${deviceId} 发送紧急停止指令…`);
@@ -3049,18 +3108,20 @@ export async function startRunDetail({
         throw Error(res?.message || '紧急停止未获板端确认，请现场立即扶稳或断电！');
       }
       x5LiveActive = false;
+      x5ActiveDeviceId = '';
+      x5LivePollErrors = 0;
+      if (res.wasRunning) clearX5PreflightToken();
       const autoId = res.autoRecordedDeployment?.deploymentId;
       text(
         document,
         'run-x5-live-status',
         (res.wasRunning
-          ? `已对 ${deviceId} 发出紧急停止并确认进程退出。`
+          ? `已对 ${deviceId} 发出紧急停止并确认进程退出（自检令牌已自动失效，复跑前请重新自检）。`
           : `${deviceId} 当前已处于静止空闲状态。`) +
           (autoId ? ` 停机摘要已入账（${autoId}）。` : ''),
       );
       void loadBoardRunLedger(true);
     } catch (cause) {
-      x5LiveActive = false;
       text(document, 'run-x5-live-status', cause.message || '急停请求异常，请现场立即扶稳或断电！');
     } finally {
       syncX5RehearseState();
@@ -3437,7 +3498,12 @@ export async function startRunDetail({
       syncX5RehearseState();
     }
   };
-  x5OneClickPreflightButton?.addEventListener('click', () => void runX5OneClickPreflight());
+  const onX5OneClickPreflight = () => void runX5OneClickPreflight();
+  const onX5LiveModeChange = () => {
+    if (x5SpotterConfirm) x5SpotterConfirm.checked = false;
+    syncX5RehearseState();
+  };
+  x5OneClickPreflightButton?.addEventListener('click', onX5OneClickPreflight);
   x5DeviceSelect?.addEventListener('change', onX5DeviceChange);
   x5RefreshButton?.addEventListener('click', loadX5Devices);
   x5EnvCheckButton?.addEventListener('click', onX5EnvCheckClick);
@@ -3445,6 +3511,7 @@ export async function startRunDetail({
   x5StagePreflightButton?.addEventListener('click', runX5StagePreflight);
   x5CalibrateCheckButton?.addEventListener('click', runX5CalibrateCheck);
   x5CalibrateApplyButton?.addEventListener('click', runX5CalibrateApply);
+  x5LiveModeSelect?.addEventListener('change', onX5LiveModeChange);
   x5SpotterConfirm?.addEventListener('change', syncX5RehearseState);
   x5LiveStartButton?.addEventListener('click', runX5LiveStart);
   x5LiveStopButton?.addEventListener('click', runX5LiveStop);
@@ -3670,6 +3737,7 @@ export async function startRunDetail({
       if (cancelConfirmTimer !== null) clearTimeoutImpl(cancelConfirmTimer);
       replayRetry?.removeEventListener('click', retryReplay);
       independentButton?.removeEventListener('click', startIndependentReview);
+      x5OneClickPreflightButton?.removeEventListener('click', onX5OneClickPreflight);
       x5DeviceSelect?.removeEventListener('change', onX5DeviceChange);
       x5RefreshButton?.removeEventListener('click', loadX5Devices);
       x5EnvCheckButton?.removeEventListener('click', onX5EnvCheckClick);
@@ -3677,6 +3745,7 @@ export async function startRunDetail({
       x5StagePreflightButton?.removeEventListener('click', runX5StagePreflight);
       x5CalibrateCheckButton?.removeEventListener('click', runX5CalibrateCheck);
       x5CalibrateApplyButton?.removeEventListener('click', runX5CalibrateApply);
+      x5LiveModeSelect?.removeEventListener('change', onX5LiveModeChange);
       x5SpotterConfirm?.removeEventListener('change', syncX5RehearseState);
       x5LiveStartButton?.removeEventListener('click', runX5LiveStart);
       x5LiveStopButton?.removeEventListener('click', runX5LiveStop);
@@ -3691,7 +3760,7 @@ export async function startRunDetail({
       x5BoardRunDetails?.removeEventListener('toggle', onBoardRunDetailsToggle);
       x5BoardRunSubmit?.removeEventListener('click', submitBoardRunReceipt);
       x5BoardRunsRefresh?.removeEventListener('click', onBoardRunsRefreshClick);
-      telemetryLoadButton?.removeEventListener('click', loadTelemetryCurves);
+      telemetryLoadButton?.removeEventListener('click', onTelemetryLoadClick);
       if (replayTimer !== null) clearTimeoutImpl(replayTimer);
       for (const event of playbackEvents) video?.removeEventListener(event, onPlayback);
       for (const event of ['loadedmetadata', 'timeupdate']) video?.removeEventListener(event, onPlaybackTime);

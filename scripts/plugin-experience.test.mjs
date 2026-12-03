@@ -5447,3 +5447,89 @@ test('bound default dev machine is freely switchable and automatically inherited
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('Hardware safety audit: partial E-STOP failure screams manual power-off and explicit-deviceId stop bypasses stale device list', async () => {
+  const { experienceProxy } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
+  const { connectAuthenticatedCore } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/authenticated-core.mjs');
+
+  // 1. Partial broadcast E-STOP failure must NEVER report calm idle state.
+  const proxy = experienceProxy(
+    {
+      request: async (method) => {
+        if (method === 'initialize')
+          return { instructions: 'base', serverInfo: { name: 'duck-lab-mcp' } };
+        if (method === 'tools/list') return { tools: [] };
+        return {};
+      },
+      originmanBoardStop: async () => ({
+        ok: false,
+        broadcastStop: true,
+        wasRunning: false,
+        deviceId: 'x5-a, x5-b',
+        deviceName: 'X5-A、X5-B',
+        stoppedDevices: [
+          { deviceId: 'x5-a', deviceName: 'X5-A', ok: true, wasRunning: false },
+          { deviceId: 'x5-b', deviceName: 'X5-B', ok: false, error: 'BOARD_UNREACHABLE' },
+        ],
+      }),
+    },
+    { env: {} },
+  );
+  const stopReply = await proxy('tools/call', {
+    name: 'rdk_originman_board_stop',
+    arguments: {},
+  });
+  assert.match(stopReply.structuredContent?.studentReply ?? '', /紧急停止未获全部板卡确认/);
+  assert.match(stopReply.structuredContent?.studentReply ?? '', /X5-B/);
+  assert.match(stopReply.structuredContent?.studentReply ?? '', /断电/);
+
+  // 2. Explicit deviceId E-STOP fires POST /stop directly without pre-fetching /board-station/devices.
+  const hitPaths = [];
+  const baseUrl = 'https://rdkstudio.example.test/learning';
+  const core = await connectAuthenticatedCore({
+    env: { RDK_SIM2REAL_MCP_BASE_URL: baseUrl },
+    connect: () => ({ request: async () => ({ tools: [] }), close: async () => {} }),
+    authentication: {
+      audience: baseUrl,
+      mode: 'browser-login',
+      recovery: 'relogin',
+      cookie: async () => 'rdk_sso_web_session=tok',
+      status: async () => ({ authenticated: true, accountId: 'alice' }),
+      verifiedIdentity: async () => ({ accountId: 'alice', cookie: 'rdk_sso_web_session=tok' }),
+      invalidate: async () => {},
+    },
+    fetchImpl: async (url, init = {}) => {
+      const parsed = new URL(url);
+      hitPaths.push(`${init.method || 'GET'} ${parsed.pathname}${parsed.search}`);
+      if (parsed.pathname.endsWith('/board-station/originman-cpu-bundle/stop')) {
+        return new Response(JSON.stringify({ ok: true, wasRunning: true, deviceId: 'x5-direct' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ ok: false, error: 'UNEXPECTED' }), {
+        status: 500,
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+  });
+  try {
+    const res = await core.originmanBoardStop({ deviceId: 'x5-direct' });
+    assert.equal(res.ok, true);
+    assert.equal(res.wasRunning, true);
+    assert.ok(
+      hitPaths.includes(
+        'POST /learning/api/v1/duck/board-station/originman-cpu-bundle/stop?deviceId=x5-direct',
+      ),
+      `expected direct stop hit, got: ${hitPaths.join(', ')}`,
+    );
+    assert.ok(
+      !hitPaths.some((p) => p.includes('/board-station/devices')),
+      `explicit-deviceId E-STOP must not pre-gate on /board-station/devices: ${hitPaths.join(', ')}`,
+    );
+  } finally {
+    await core.close();
+  }
+});

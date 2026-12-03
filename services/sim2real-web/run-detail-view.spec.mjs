@@ -2043,4 +2043,118 @@ test('OriginMan reference run supports warm-start resume, multi-round evolution 
   document.getElementById('run-x5-live-stop').click();
   await new Promise((r) => setTimeout(r, 25));
   assert.ok(calls.some((c) => c.path.endsWith('/originman-cpu-bundle/stop')));
+
+  // Mode change from safe -> full must uncheck spotter confirm so operator re-confirms higher authority.
+  document.getElementById('run-x5-spotter-confirm').checked = true;
+  document.getElementById('run-x5-live-mode').value = 'full';
+  document.getElementById('run-x5-live-mode').dispatchEvent(new dom.window.Event('change'));
+  assert.equal(document.getElementById('run-x5-spotter-confirm').checked, false);
+});
+
+test('run-detail X5 console reads nested selftest.batteryMv and invalidates preflight token on failed run', async (t) => {
+  const runId = 'run-hw-ui-1';
+  const refHtml = fs.readFileSync(
+    new URL('./public/originman-reference-run.html', import.meta.url),
+    'utf8',
+  );
+  const dom = new JSDOM(refHtml, {
+    url: `https://platform.test/originman-reference-run.html?runId=${runId}`,
+  });
+  dom.window.HTMLMediaElement.prototype.pause = () => {};
+  dom.window.HTMLMediaElement.prototype.load = () => {};
+  t.after(() => dom.window.close());
+  const { document, location } = dom.window;
+  const page = await startRunDetail({
+    document,
+    location,
+    fetchImpl: async (url) => {
+      const p = new URL(url, 'https://platform.test').pathname;
+      if (p.endsWith(`/runs/${runId}`)) {
+        return Response.json({
+          run: {
+            id: runId,
+            status: 'completed',
+            mock: false,
+            taskId: 'originman-reference-tracking',
+            contractId: 'custom-policy-originman-reference-v2',
+            artifact: { sha256: 'a'.repeat(64) },
+            metrics: {
+              originmanReference: {
+                qualityGatePassed: true,
+                framesEvaluated: 300,
+                framesExpected: 300,
+              },
+            },
+          },
+        });
+      }
+      if (p.endsWith('/board-station/devices')) {
+        return Response.json({
+          ok: true,
+          devices: [{ id: 'x5-hw-1', name: 'X5 HW', boardPlatform: 'rdk-x5', status: 'connected' }],
+        });
+      }
+      if (p.endsWith('/board-station/originman-env')) {
+        return Response.json({
+          ok: true,
+          serialDevicePresent: true,
+          serialPermissionOk: false,
+          inferenceMode: 'numpy-mlp-fallback',
+          zeroExtraDepsReady: true,
+          blockers: ['serial_permission_denied'],
+        });
+      }
+      if (p.endsWith('/originman-cpu-bundle/stage-preflight')) {
+        return Response.json({
+          ok: true,
+          preflightPassed: true,
+          preflightToken: 'tok-nested-batt-1',
+          preflightTokenExpiresAt: new Date(Date.now() + 600_000).toISOString(),
+          stagedDir: '/var/lib/rdk-board-agent/originman-bundles/originman-cpu-run-hw-ui-1',
+          nextSafeCommand: 'python3 act_onnx.py --safe --confirm YES',
+          preflight: { ok: true, blockers: [], selftest: { batteryMv: 13150 } },
+        });
+      }
+      if (p.endsWith('/originman-cpu-bundle/run')) {
+        return Response.json({ ok: true, mode: 'safe', sessionId: 'sess-hw-1', runId });
+      }
+      if (p.endsWith('/originman-cpu-bundle/status')) {
+        return Response.json({
+          ok: true,
+          active: false,
+          state: 'failed',
+          mode: 'safe',
+          stopReason: 'battery_low:BATTERY_LOW 11900 mV',
+          boardRunPayload: {
+            frames: 0,
+            seconds: 0.2,
+            stopReason: 'battery_low:BATTERY_LOW 11900 mV',
+          },
+        });
+      }
+      return Response.json({ ok: true });
+    },
+  });
+  t.after(() => page.dispose());
+  await new Promise((r) => setTimeout(r, 25));
+
+  document.getElementById('run-x5-refresh').click();
+  await new Promise((r) => setTimeout(r, 25));
+  // Serial permission error must NOT display as ready!
+  assert.match(document.getElementById('run-x5-env-bar').textContent, /无读写权限/);
+
+  // Preflight reads nested preflight.selftest.batteryMv (13.15V).
+  document.getElementById('run-x5-stage-preflight').click();
+  await new Promise((r) => setTimeout(r, 25));
+  assert.match(document.getElementById('run-x5-status').textContent, /13\.15V/);
+  assert.match(document.getElementById('run-x5-token-status').textContent, /自检令牌有效/);
+
+  // Failed battery_low run clears preflight token and does NOT suggest re-choreographing dance.
+  document.getElementById('run-x5-spotter-confirm').checked = true;
+  document.getElementById('run-x5-spotter-confirm').dispatchEvent(new dom.window.Event('change'));
+  document.getElementById('run-x5-live-start').click();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.match(document.getElementById('run-x5-token-status').textContent, /待推包自检获取令牌/);
+  assert.equal(document.getElementById('run-x5-live-start').disabled, true);
+  assert.equal(document.getElementById('run-x5-feedback-optimize').hidden, true);
 });

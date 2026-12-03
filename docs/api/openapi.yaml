@@ -3696,7 +3696,7 @@ paths:
           schema: { type: string, maxLength: 160 }
       responses:
         "200": { description: Structured 5-hop readiness score, plugin compatibility contract, and recommended context. }
-        "401": { $ref: "#/components/responses/Unauthorized" }
+        "401": { $ref: "#/components/responses/AuthRequired" }
   /api/v1/duck/compute-resources/recommend:
     post:
       tags: [workspace]

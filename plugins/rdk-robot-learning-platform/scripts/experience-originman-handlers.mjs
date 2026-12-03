@@ -1171,11 +1171,22 @@ export async function handleOriginmanExperienceTool({
       const autoNote = res.autoRecordedDeployment?.deploymentId
         ? `停机摘要已自动登记台账（部署 ID \`${res.autoRecordedDeployment.deploymentId}\`）。`
         : '';
+      const failedDevices = Array.isArray(res.stoppedDevices)
+        ? res.stoppedDevices.filter((item) => item?.ok === false)
+        : [];
+      const reply =
+        res.ok === false
+          ? `⚠️ 紧急停止未获全部板卡确认！${
+              failedDevices.length
+                ? `未确认设备：${failedDevices.map((d) => `${d.deviceName ?? d.deviceId}（${d.error ?? '不可达'}）`).join('、')}。`
+                : `设备 ${res.deviceName ?? res.deviceId ?? '目标 X5'} 未确认急停。`
+            }请现场立即手动扶稳或断电！`
+          : res.wasRunning
+            ? `已对 RDK X5（${res.deviceName ?? res.deviceId}）发出 OriginMan 急停指令并确认进程退出。${autoNote}`
+            : `RDK X5（${res.deviceName ?? res.deviceId}）当前已处于静止空闲状态。${autoNote}`;
       payload = {
         ...res,
-        studentReply: res.wasRunning
-          ? `已对 RDK X5（${res.deviceName ?? res.deviceId}）发出 OriginMan 急停指令并确认进程退出。${autoNote}`
-          : `RDK X5（${res.deviceName ?? res.deviceId}）当前已处于静止空闲状态。${autoNote}`,
+        studentReply: reply,
       };
     }
   } else if (params.name === ORIGINMAN_BOARD_CLOSED_LOOP_TOOL.name) {

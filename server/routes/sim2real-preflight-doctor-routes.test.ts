@@ -115,8 +115,11 @@ describe('5-hop preflight doctor & expanded SSE linkage', () => {
     expect(blocked.hops.find((h) => h.id === 'compute-worker')?.status).toBe('pass');
     expect(blocked.recommendedContext.computeName).toBe('Lab 5090');
 
+    const pkgJson = JSON.parse(
+      await fs.readFile(path.resolve(process.cwd(), 'package.json'), 'utf8'),
+    ) as { version?: string };
     const okRes = await fetch(`${baseUrl}/api/v1/duck/preflight-doctor`, {
-      headers: { 'x-rdk-plugin-version': '0.7.45' },
+      headers: { 'x-rdk-plugin-version': pkgJson.version ?? '0.7.46' },
     });
     const okBody = (await okRes.json()) as {
       ok: boolean;

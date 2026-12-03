@@ -428,7 +428,7 @@ export class StudioDesktopRelayBroker {
     if (!session) fail(404, 'DESKTOP_RELAY_DEVICE_UNAVAILABLE');
     if (session.pending.size >= this.pendingSessionLimit || this.pendingCount >= this.pendingLimit)
       fail(429, 'DESKTOP_RELAY_REQUEST_QUOTA');
-    const timeoutMs = Math.min(numeric(options.timeoutMs, 15_000), 120_000);
+    const timeoutMs = Math.min(numeric(options.timeoutMs, 15_000), 190_000);
     const command: DesktopRelayCommand = {
       ...parsed,
       requestId: randomBytes(24).toString('base64url'),

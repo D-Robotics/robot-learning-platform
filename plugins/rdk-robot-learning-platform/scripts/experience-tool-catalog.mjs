@@ -450,7 +450,8 @@ export const ORIGINMAN_BOARD_ENV_TOOL = {
       wheelDir: {
         type: 'string',
         maxLength: 260,
-        description: '可选：离线安装 wheel 目录（仅限 /tmp/ 或 /root/ 下）。',
+        description:
+          '可选：离线安装 wheel 目录（推荐 /var/lib/rdk-board-agent/wheels 或 /root/ 下；勿用 /tmp，systemd PrivateTmp 会隔离）。',
       },
       profile: {
         type: 'string',

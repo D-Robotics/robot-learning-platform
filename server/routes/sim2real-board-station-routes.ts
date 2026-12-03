@@ -2257,7 +2257,7 @@ export function registerSim2RealBoardStationRoutes(
       const agent = await stationAgentFetchWithStatus('/v1/station/originman-env', {
         ...options,
         method: 'GET',
-        timeoutMs: 12_000,
+        timeoutMs: 18_000,
       });
       if (!agent) {
         sendApiError(
@@ -2387,8 +2387,17 @@ export function registerSim2RealBoardStationRoutes(
         );
         return;
       }
+      const envErrorMsg =
+        agent.status >= 400
+          ? typeof agent.payload.message === 'string' && agent.payload.message.trim()
+            ? agent.payload.message
+            : typeof agent.payload.detail === 'string' && agent.payload.detail.trim()
+              ? agent.payload.detail
+              : undefined
+          : undefined;
       response.status(agent.status).json({
         ...agent.payload,
+        ...(envErrorMsg ? { message: envErrorMsg } : {}),
         deviceId: station.device.id,
         deviceName: station.device.name || station.device.id,
       });
@@ -2406,12 +2415,19 @@ export function registerSim2RealBoardStationRoutes(
           : {};
       const runId = typeof body.runId === 'string' ? body.runId.trim() : '';
       const action = typeof body.action === 'string' ? body.action.trim().toLowerCase() : 'check';
-      if (!runId || !/^[\w.-]{1,120}$/.test(runId) || !['check', 'apply'].includes(action)) {
+      const queryDeviceId =
+        typeof request.query.deviceId === 'string' ? request.query.deviceId.trim() : '';
+      if (
+        !runId ||
+        !/^[\w.-]{1,120}$/.test(runId) ||
+        !['check', 'apply'].includes(action) ||
+        !queryDeviceId
+      ) {
         sendApiError(
           response,
           400,
           'ORIGINMAN_CALIBRATE_INVALID_ARGUMENTS',
-          '请提供有效的 runId 与 action（check 或 apply）。',
+          '请提供有效的 deviceId、runId 与 action（check 或 apply）。',
         );
         return;
       }
@@ -2506,8 +2522,17 @@ export function registerSim2RealBoardStationRoutes(
           station.owner,
         );
       }
+      const calErrorMsg =
+        agent.status >= 400
+          ? typeof agent.payload.message === 'string' && agent.payload.message.trim()
+            ? agent.payload.message
+            : typeof agent.payload.detail === 'string' && agent.payload.detail.trim()
+              ? agent.payload.detail
+              : undefined
+          : undefined;
       response.status(agent.status).json({
         ...agent.payload,
+        ...(calErrorMsg ? { message: calErrorMsg } : {}),
         runId,
         deviceId: station.device.id,
         deviceName: station.device.name || station.device.id,
@@ -2529,6 +2554,17 @@ export function registerSim2RealBoardStationRoutes(
         typeof body.preflightToken === 'string' ? body.preflightToken.trim() : '';
       const confirm = typeof body.confirm === 'string' ? body.confirm.trim() : '';
       const mode = typeof body.mode === 'string' ? body.mode.trim().toLowerCase() : 'safe';
+      const queryDeviceId =
+        typeof request.query.deviceId === 'string' ? request.query.deviceId.trim() : '';
+      if (!queryDeviceId) {
+        sendApiError(
+          response,
+          400,
+          'ORIGINMAN_RUN_DEVICE_REQUIRED',
+          '请明确指定目标 RDK X5 设备 ID（deviceId），避免多板环境下误操作。',
+        );
+        return;
+      }
       if (!runId || !/^[\w.-]{1,120}$/.test(runId)) {
         sendApiError(
           response,
@@ -2620,6 +2656,18 @@ export function registerSim2RealBoardStationRoutes(
         );
         return;
       }
+      for (const numericField of ['seconds', 'writeHz', 'readPeriod', 'tiltStop'] as const) {
+        const rawNum = body[numericField];
+        if (rawNum !== undefined && (typeof rawNum !== 'number' || !Number.isFinite(rawNum))) {
+          sendApiError(
+            response,
+            400,
+            'ORIGINMAN_RUN_INVALID_PARAMETER',
+            `参数 ${numericField} 必须为有限数值。`,
+          );
+          return;
+        }
+      }
       const agent = await stationAgentFetchWithStatus('/v1/station/originman-cpu-bundle/run', {
         ...options,
         method: 'POST',
@@ -2632,10 +2680,18 @@ export function registerSim2RealBoardStationRoutes(
           mode,
           deviceId: station.device.id,
           ...(body.stopOriginmanService === true ? { stopOriginmanService: true } : {}),
-          ...(typeof body.seconds === 'number' ? { seconds: body.seconds } : {}),
-          ...(typeof body.writeHz === 'number' ? { writeHz: body.writeHz } : {}),
-          ...(typeof body.readPeriod === 'number' ? { readPeriod: body.readPeriod } : {}),
-          ...(typeof body.tiltStop === 'number' ? { tiltStop: body.tiltStop } : {}),
+          ...(typeof body.seconds === 'number' && Number.isFinite(body.seconds)
+            ? { seconds: body.seconds }
+            : {}),
+          ...(typeof body.writeHz === 'number' && Number.isFinite(body.writeHz)
+            ? { writeHz: body.writeHz }
+            : {}),
+          ...(typeof body.readPeriod === 'number' && Number.isFinite(body.readPeriod)
+            ? { readPeriod: body.readPeriod }
+            : {}),
+          ...(typeof body.tiltStop === 'number' && Number.isFinite(body.tiltStop)
+            ? { tiltStop: body.tiltStop }
+            : {}),
           ...(typeof body.notes === 'string' && body.notes.trim()
             ? { notes: body.notes.trim().slice(0, 500) }
             : {}),
@@ -2674,8 +2730,17 @@ export function registerSim2RealBoardStationRoutes(
           station.owner,
         );
       }
+      const runErrorMsg =
+        agent.status >= 400
+          ? typeof agent.payload.message === 'string' && agent.payload.message.trim()
+            ? agent.payload.message
+            : typeof agent.payload.detail === 'string' && agent.payload.detail.trim()
+              ? agent.payload.detail
+              : undefined
+          : undefined;
       response.status(agent.status).json({
         ...agent.payload,
+        ...(runErrorMsg ? { message: runErrorMsg } : {}),
         runId: run.id,
         deviceId: station.device.id,
         deviceName: station.device.name || station.device.id,
@@ -2819,8 +2884,18 @@ export function registerSim2RealBoardStationRoutes(
           method: 'POST',
           timeoutMs: 10_000,
         });
-        response.status(fallback?.status ?? 200).json({
-          ...(fallback?.payload ?? { ok: true }),
+        if (!fallback) {
+          sendApiError(
+            response,
+            502,
+            'ORIGINMAN_BUNDLE_BOARD_UNREACHABLE',
+            '板端 agent 不可达，无法确认 OriginMan 急停，请现场立即手动扶稳或断电！',
+            { retryable: true },
+          );
+          return;
+        }
+        response.status(fallback.status).json({
+          ...fallback.payload,
           deviceId: station.device.id,
           legacyStopFallback: true,
         });

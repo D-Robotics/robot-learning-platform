@@ -355,10 +355,7 @@ export async function connectAuthenticatedCore({
             ...(requestCookie ? { cookie: requestCookie } : {}),
           },
           redirect: 'error',
-          signal: AbortSignal.any([
-            ...(activeSignal ? [activeSignal] : []),
-            AbortSignal.timeout(120000),
-          ]),
+          signal: activeSignal ?? AbortSignal.timeout(120000),
         });
         const latestHdr = res.headers?.get?.('x-rdk-platform-plugin-latest');
         const minHdr = res.headers?.get?.('x-rdk-platform-plugin-min');
@@ -545,9 +542,15 @@ export async function connectAuthenticatedCore({
       const code = value?.error ?? value?.code;
       const screening =
         value?.screening && typeof value.screening === 'object' ? value.screening : null;
+      const rawErrText =
+        typeof value?.message === 'string' && value.message.trim()
+          ? value.message
+          : typeof value?.detail === 'string' && value.detail.trim()
+            ? value.detail
+            : null;
       let message =
-        fetchRequest.method && typeof value?.message === 'string'
-          ? value.message.slice(0, 500)
+        fetchRequest.method && rawErrText
+          ? rawErrText.slice(0, 500)
           : '平台未能完成这项工作区查询。';
       if (screening) {
         const loc = screening.failureLocation;
@@ -1890,7 +1893,7 @@ export async function connectAuthenticatedCore({
       }
       const zipPath = path.join(finalDir, `originman-x5-cpu-${run.id}.zip`);
       const bundleDir = path.join(finalDir, 'bundle');
-      const targetBoardDir = `/root/originman-x5-cpu-${run.id}`;
+      const targetBoardDir = `$HOME/originman-x5-cpu-${run.id}`;
       const remoteZipPath = `/tmp/originman-x5-cpu-${run.id}.zip`;
       const runnerText = entries.get('act_onnx.py')?.toString('utf8') ?? '';
       const supportsPreflight =
@@ -1898,7 +1901,7 @@ export async function connectAuthenticatedCore({
       const preflightTail = supportsPreflight
         ? 'python3 act_onnx.py --bundle . --preflight'
         : 'sha256sum -c SHA256SUMS.txt && python3 act_onnx.py --bundle . --dry-synthetic && python3 act_onnx.py --bundle . --selftest';
-      const oneShotPreflightCommand = `mkdir -p '${targetBoardDir}' && python3 -c "import zipfile; zipfile.ZipFile('${remoteZipPath}').extractall('${targetBoardDir}')" && rm -f '${remoteZipPath}' && cd '${targetBoardDir}' && ${preflightTail}`;
+      const oneShotPreflightCommand = `mkdir -p "${targetBoardDir}" && python3 -c "import os, zipfile; zipfile.ZipFile('${remoteZipPath}').extractall(os.path.expandvars('${targetBoardDir}'))" && rm -f '${remoteZipPath}' && cd "${targetBoardDir}" && ${preflightTail}`;
       const refMetrics = run.metrics?.originmanReference ?? null;
       const policySelection =
         manifest.policySelection ??
@@ -2050,7 +2053,7 @@ export async function connectAuthenticatedCore({
             ? 'sha256sum -c SHA256SUMS.txt（已内置于 --preflight）'
             : 'sha256sum -c SHA256SUMS.txt（已串联进 oneShotPreflightCommand）',
           step2bOfflineOnnxruntimeFallback:
-            '若板端回报 onnxruntime_missing：有外网时执行 python3 -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple "onnxruntime<1.22"；仅接 Type-C 无外网时，在宿主本机下载 cp310 aarch64 wheel（python3 -m pip download -i https://pypi.tuna.tsinghua.edu.cn/simple --dest /tmp/x5-ort-wheels --only-binary=:all: --platform manylinux_2_27_aarch64 --platform manylinux_2_28_aarch64 --platform manylinux2014_aarch64 --python-version 310 --implementation cp --abi cp310 "onnxruntime==1.20.1" "numpy==1.26.4" && rm -f /tmp/x5-ort-wheels/numpy-*.whl），scp 传至板端 /tmp/x5-ort-wheels/ 后执行 python3 -m pip install --no-index --find-links /tmp/x5-ort-wheels onnxruntime && rm -rf /tmp/x5-ort-wheels',
+            '若板端回报 onnxruntime_missing：本包已内置纯 NumPy 50Hz 推理引擎可直接运行；如需安装 onnxruntime，有外网时执行 python3 -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple "onnxruntime<1.22"；无外网时在宿主下载 cp310 aarch64 wheel 并 scp 到板端 /var/lib/rdk-board-agent/wheels（勿放 /tmp，systemd PrivateTmp 会隔离），再以 wheelDir="/var/lib/rdk-board-agent/wheels" 调用 env prepare 或本机 pip install --no-index 安装。',
           step3DrySynthetic: supportsPreflight
             ? 'python3 act_onnx.py --bundle . --dry-synthetic（已内置于 --preflight）'
             : 'python3 act_onnx.py --bundle . --dry-synthetic（已串联进 oneShotPreflightCommand）',
@@ -2524,6 +2527,15 @@ export async function connectAuthenticatedCore({
       ]);
       const read = (route, options) =>
         readWorkspaceJson(route, requestSignal, accountId, options, sessionCookie);
+      // E-STOP fast-path: when deviceId is explicitly provided, fire POST /stop immediately
+      // without pre-gating on a potentially stale /board-station/devices status cache.
+      if (typeof deviceId === 'string' && deviceId.trim()) {
+        return read(
+          '/board-station/originman-cpu-bundle/stop?' +
+            new URLSearchParams({ deviceId: deviceId.trim() }),
+          { method: 'POST' },
+        );
+      }
       const { devices } = await read('/board-station/devices');
       const eligible = Array.isArray(devices)
         ? devices.filter((item) => item?.boardPlatform === 'rdk-x5' && item.status === 'connected')

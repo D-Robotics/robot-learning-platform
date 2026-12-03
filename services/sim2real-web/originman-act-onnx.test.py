@@ -658,6 +658,130 @@ class OriginmanActOnnxTests(unittest.TestCase):
         self.assertFalse(ok_dead)
         self.assertIn("imu_read_failed", sum_dead["blockers"])
 
+    def test_pre_power_on_safety_guards_estop_hold_unmeasured_joints_velocity_ramp_and_battery(self):
+        import os
+        import threading
+
+        # 1. Shutdown policy: only normal end returns to stance; E-STOP / tilt / faults hold current pose.
+        self.assertEqual(runner.decide_shutdown_action("dance_end"), ("completed", "return_to_stance"))
+        self.assertEqual(runner.decide_shutdown_action("time_limit"), ("completed", "return_to_stance"))
+        self.assertEqual(runner.decide_shutdown_action("operator_stop"), ("stopped", "hold_current"))
+        self.assertEqual(runner.decide_shutdown_action("tilt 34.5>32.0"), ("failed", "hold_current"))
+        self.assertEqual(runner.decide_shutdown_action("nonfinite_policy_action"), ("failed", "hold_current"))
+        self.assertEqual(runner.decide_shutdown_action("exception:RuntimeError"), ("failed", "hold_current"))
+
+        # 2. Unmeasured joints (sign=None or pwm_zero=None) never crash and are excluded from actuation.
+        jm = {
+            "rad_per_pwm_default": 0.00418,
+            "joints": {
+                "l_knee": {"servo": 3, "pwm_zero": 500, "sign": 1, "evidence": "measured"},
+                "l_hand": {"servo": 17, "pwm_zero": 500, "sign": None, "evidence": "unmeasured"},
+                "r_hand": {"servo": 18, "pwm_zero": None, "sign": None, "evidence": "unmeasured"},
+            },
+        }
+        pwm_zero, sign, actuated, skipped = runner.resolve_joint_calibration(jm)
+        self.assertEqual(pwm_zero["r_hand"], 500.0)
+        self.assertEqual(sign["l_hand"], 0.0)
+        self.assertEqual(sign["r_hand"], 0.0)
+        self.assertEqual(actuated, {"l_knee"})
+        self.assertEqual(skipped, ["l_hand", "r_hand"])
+
+        # 3. Round-robin velocity estimation uses actual per-servo stamp_dt (0.18s), not 0.02s (avoids 9x spike).
+        q0 = np.zeros(18, dtype=np.float32)
+        q1 = np.zeros(18, dtype=np.float32)
+        q1[0] = 0.18  # 1.0 rad/s over 0.18s poll interval
+        dq = np.zeros(18, dtype=np.float32)
+        st0 = np.full(18, 10.0, dtype=np.float64)
+        st1 = np.full(18, 10.0, dtype=np.float64)
+        st1[0] = 10.18
+        dq_next, prev_q, prev_st = runner.update_joint_velocity_estimate(q1, q0, dq, st1, st0, dt_real=0.02)
+        self.assertAlmostEqual(float(dq_next[0]), 0.4 * 1.0, places=3)  # NOT 0.4 * 9.0 = 3.6!
+        # Unpolled tick gently decays velocity instead of slamming to 0.
+        dq_decay, _, _ = runner.update_joint_velocity_estimate(q1, prev_q, dq_next, st1, prev_st, dt_real=0.02)
+        self.assertAlmostEqual(float(dq_decay[0]), float(dq_next[0]) * 0.92, places=4)
+
+        # 4. Smooth startup ramp starts at q_start20 (zero jump) and converges to stance + alpha*(raw - stance).
+        q_start = np.full(20, 0.3, dtype=np.float32)
+        stance = np.zeros(20, dtype=np.float32)
+        raw_tgt = np.full(20, 0.6, dtype=np.float32)
+        np.testing.assert_allclose(runner.compute_ramped_target(q_start, stance, raw_tgt, 0.25, 0.0), q_start, atol=1e-6)
+        np.testing.assert_allclose(runner.compute_ramped_target(q_start, stance, raw_tgt, 0.25, 1.0), np.full(20, 0.15), atol=1e-6)
+
+        # 5. Intermittent None get_battery() still catches low battery during selftest & startup retry.
+        class FlakyBatteryBoard:
+            def __init__(self):
+                self.batt_calls = 0
+
+            def get_imu(self):
+                return [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+            def get_battery(self):
+                self.batt_calls += 1
+                return 12100 if self.batt_calls == 2 else None
+
+        fb = FlakyBatteryBoard()
+        self.assertEqual(runner.sample_battery_mv(fb, attempts=4, delay_sec=0.0), 12100)
+        fb2 = FlakyBatteryBoard()
+        ok_b, sum_b = runner.run_hardware_selftest(
+            board=fb2,
+            channels=list(range(1, 19)),
+            snap={ch: 500 for ch in range(1, 19)},
+            lock=threading.Lock(),
+            duration_seconds=0.08,
+            service_active=False,
+            recommended_run_seconds=20.0,
+            sample_period=0.01,
+        )
+        self.assertFalse(ok_b)
+        self.assertIn("battery_low", sum_b["blockers"])
+
+        # 6. build_calibrated_joint_map refuses out-of-bounds pwm_zero drift (>180) and extreme scale.
+        with self.assertRaises(ValueError):
+            runner.build_calibrated_joint_map(
+                jm,
+                {"warnings": [], "jointsMeasured": 0, "joints": {"l_knee": {"measuredPwmZero": 750.0}}},
+            )
+        with self.assertRaises(ValueError):
+            runner.build_calibrated_joint_map(
+                jm,
+                {"warnings": [], "jointsMeasured": 1, "recommendedRadPerPwm": 0.02, "joints": {}},
+            )
+
+        # 7. Live --confirm YES mode refuses tampered SHA256SUMS.txt before touching serial.
+        with tempfile.TemporaryDirectory(prefix="act-onnx-sha-live-") as tmp:
+            bdir = Path(tmp)
+            policy_bytes = b"dummy-policy"
+            (bdir / "policy.onnx").write_bytes(policy_bytes)
+            joint_pos = np.zeros((30, 20), dtype=np.float32)
+            np.savez(bdir / "ref.npz", joint_pos=joint_pos, joint_vel=np.zeros_like(joint_pos), fps=np.array([50], dtype=np.int32))
+            (bdir / "joint_map.json").write_text(json.dumps({"servo_index": {}, "joints": {}}), encoding="utf-8")
+            (bdir / "manifest.json").write_text(
+                json.dumps({
+                    "schemaVersion": 1,
+                    "runId": "sha-live-test",
+                    "contractId": "custom-policy-originman-reference-v2",
+                    "policySha256": hashlib.sha256(policy_bytes).hexdigest(),
+                    "refNpzSha256": hashlib.sha256((bdir / "ref.npz").read_bytes()).hexdigest(),
+                    "bpm": 100,
+                    "referenceLeadFrames": 0,
+                    "jointOrder": [f"j{i}" for i in range(20)],
+                    "stanceRad20": [0.0] * 20,
+                    "residualScale18": [0.05] * 18,
+                    "jointLimitsRad18": [[-2.09, 2.09]] * 18,
+                }),
+                encoding="utf-8",
+            )
+            (bdir / "SHA256SUMS.txt").write_text("0" * 64 + "  joint_map.json\n", encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(HERE / "originman-act-onnx.py"), "--bundle", str(bdir), "--confirm", "YES"],
+                capture_output=True,
+                text=True,
+                env=dict(os.environ),
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 4, proc.stdout + proc.stderr)
+            self.assertIn("SHA256SUMS.txt mismatch", proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

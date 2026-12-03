@@ -54,6 +54,7 @@ READ_CMD_POS = 0x05
 READ_FMT_POS = "<BBbh"
 RECORDING_SLOT = np.array([1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float32)
 MIN_BATTERY_MV = 12750
+MIN_RUNTIME_BATTERY_MV = 12000
 SELFTEST_DEFAULT_SECONDS = 2.0
 AUTO_DURATION_PADDING_SECONDS = 3.0
 DEFAULT_ALPHA = 1.0
@@ -69,6 +70,139 @@ RECOMMENDED_FLAGS = {
     "full": "--alpha 1.0 --speed 1.0 --confirm YES",
     "lowHzFallback": "--read-period 0.08 --write-hz 20 --confirm YES",
 }
+
+
+def decide_shutdown_action(stop_reason: str):
+    """Map stop_reason to (status, shutdown_action).
+
+    Only clean end-of-dance/time-limit exits smoothly return to stance20.
+    Operator E-STOP, tilt cutoff, sensor faults, and exceptions must NEVER
+    slam all 18 servos toward stance20; they hold current pose and exit fast.
+    """
+    if stop_reason in ("completed", "dance_end", "time_limit"):
+        return "completed", "return_to_stance"
+    if stop_reason == "operator_stop":
+        return "stopped", "hold_current"
+    return "failed", "hold_current"
+
+
+def resolve_joint_calibration(jm: dict):
+    """Parse joint_map.json safely without guessing polarity for unmeasured joints.
+
+    Joints with missing/null pwm_zero or null/zero sign (e.g. unmeasured hand
+    servos) are marked non-actuated so live control never drives them blindly.
+    """
+    pwm_zero = {}
+    sign = {}
+    actuated = set()
+    skipped_unmeasured = []
+    for name, info in (jm.get("joints") or {}).items():
+        if not isinstance(info, dict):
+            continue
+        raw_zero = info.get("pwm_zero")
+        raw_sign = info.get("sign")
+        has_zero = raw_zero is not None and math.isfinite(float(raw_zero))
+        has_sign = raw_sign is not None and math.isfinite(float(raw_sign)) and float(raw_sign) != 0.0
+        pwm_zero[name] = float(raw_zero) if has_zero else 500.0
+        if has_zero and has_sign:
+            sign[name] = float(raw_sign)
+            actuated.add(name)
+        else:
+            sign[name] = 0.0
+            if "servo" in info:
+                skipped_unmeasured.append(name)
+    return pwm_zero, sign, actuated, sorted(skipped_unmeasured)
+
+
+def update_joint_velocity_estimate(
+    q18: np.ndarray,
+    prev_q18: np.ndarray,
+    dq18_lp: np.ndarray,
+    stamps18: np.ndarray,
+    prev_stamps18: np.ndarray,
+    dt_real: float,
+    max_vel: float = 12.0,
+):
+    """Estimate joint velocities using each servo's actual poll interval.
+
+    Avoids the ~9x velocity spike created when round-robin polling updates each
+    servo every ~0.18s while the main loop runs at 50Hz (0.02s).
+    """
+    out_dq = dq18_lp.astype(np.float32, copy=True)
+    out_q = prev_q18.astype(np.float32, copy=True)
+    out_stamps = prev_stamps18.astype(np.float64, copy=True)
+    min_dt = max(1e-3, float(dt_real))
+    for i in range(len(q18)):
+        stamp_dt = float(stamps18[i] - prev_stamps18[i])
+        if stamp_dt > 1e-3 and math.isfinite(float(q18[i])) and math.isfinite(float(prev_q18[i])):
+            eff_dt = max(min_dt, stamp_dt)
+            raw_vel = float(np.clip((float(q18[i]) - float(prev_q18[i])) / eff_dt, -max_vel, max_vel))
+            out_dq[i] = np.float32(0.6 * float(out_dq[i]) + 0.4 * raw_vel)
+            out_q[i] = np.float32(q18[i])
+            out_stamps[i] = float(stamps18[i])
+        else:
+            out_dq[i] = np.float32(0.92 * float(out_dq[i]))
+    return out_dq, out_q, out_stamps
+
+
+def compute_ramped_target(
+    q_start20: np.ndarray,
+    stance20: np.ndarray,
+    raw_tgt20: np.ndarray,
+    eff_alpha: float,
+    frac: float,
+) -> np.ndarray:
+    """Smoothly blend from initial measured pose q_start20 into ramped dance target.
+
+    At frac=0.0, returns q_start20 (zero startup jerk even if initial pose differs
+    slightly from stance20). At frac=1.0, matches stance20 + eff_alpha*(raw-stance20).
+    """
+    f = max(0.0, min(1.0, float(frac)))
+    a_eff = float(eff_alpha) * f
+    goal20 = stance20 + a_eff * (raw_tgt20 - stance20)
+    return (q_start20 + f * (goal20 - q_start20)).astype(np.float32)
+
+
+def sample_battery_mv(board, attempts: int = 4, delay_sec: float = 0.04):
+    """Read battery millivolts safely with bounded retry for non-blocking UART queues."""
+    if not hasattr(board, "get_battery"):
+        return None
+    for idx in range(max(1, int(attempts))):
+        try:
+            vin = board.get_battery()
+        except Exception:
+            vin = None
+        if vin is not None:
+            try:
+                val = int(round(float(vin)))
+                if val > 0:
+                    return val
+            except (TypeError, ValueError):
+                pass
+        if idx + 1 < attempts and delay_sec > 0:
+            time.sleep(delay_sec)
+    return None
+
+
+def update_sha256sums_file(bundle_dir: Path, filename: str) -> None:
+    """Refresh one file's digest inside SHA256SUMS.txt if the manifest exists."""
+    sums_path = bundle_dir / "SHA256SUMS.txt"
+    target = bundle_dir / filename
+    if not sums_path.is_file() or not target.is_file():
+        return
+    new_digest = sha256_file(target)
+    out_lines = []
+    seen = False
+    for raw_line in sums_path.read_text(encoding="utf-8").splitlines():
+        parts = raw_line.strip().split(None, 1)
+        if len(parts) == 2 and parts[1].lstrip("*").strip() == filename:
+            out_lines.append(f"{new_digest}  {filename}")
+            seen = True
+        else:
+            out_lines.append(raw_line)
+    if not seen:
+        out_lines.append(f"{new_digest}  {filename}")
+    sums_path.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
 
 
 def compute_effective_obs_age_stop_ms(
@@ -239,20 +373,33 @@ def compute_servo_scale_calibration(
 
 
 def build_calibrated_joint_map(joint_map: dict, calibration: dict) -> dict:
-    """Apply verified passive calibration into a new joint_map dict; fail closed on sign inversion."""
+    """Apply verified passive calibration into a new joint_map dict; fail closed on bad bounds or sign inversion."""
     warnings = calibration.get("warnings") or []
     inverted = [w for w in warnings if "sign inverted" in str(w)]
     if inverted:
         raise ValueError("Refusing to write calibrated joint_map with inverted signs: " + "; ".join(inverted))
     updated = json.loads(json.dumps(joint_map))
-    if calibration.get("jointsMeasured", 0) > 0 and calibration.get("recommendedRadPerPwm"):
-        updated["rad_per_pwm_default"] = float(calibration["recommendedRadPerPwm"])
+    default_scale = float(updated.get("rad_per_pwm_default") or 0.00418879)
+    if calibration.get("jointsMeasured", 0) > 0 and calibration.get("recommendedRadPerPwm") is not None:
+        rec_scale = float(calibration["recommendedRadPerPwm"])
+        if not math.isfinite(rec_scale) or rec_scale < 0.5 * default_scale or rec_scale > 1.5 * default_scale:
+            raise ValueError(
+                f"Refusing to write out-of-range rad_per_pwm={rec_scale} (expected within 50%-150% of {default_scale})"
+            )
+        updated["rad_per_pwm_default"] = rec_scale
         updated["rad_per_pwm_status"] = "measured-passive"
     cal_joints = calibration.get("joints") or {}
     for jname, cfg in (updated.get("joints") or {}).items():
         meas = cal_joints.get(jname)
         if isinstance(cfg, dict) and isinstance(meas, dict) and meas.get("measuredPwmZero") is not None:
-            cfg["pwm_zero"] = round(float(meas["measuredPwmZero"]), 2)
+            meas_zero = float(meas["measuredPwmZero"])
+            raw_base = cfg.get("pwm_zero")
+            base_zero = float(raw_base) if raw_base is not None else 500.0
+            if not math.isfinite(meas_zero) or meas_zero < 0.0 or meas_zero > 1000.0 or abs(meas_zero - base_zero) > 180.0:
+                raise ValueError(
+                    f"Refusing to write out-of-range pwm_zero={meas_zero} for {jname} (base={base_zero})"
+                )
+            cfg["pwm_zero"] = round(meas_zero, 2)
             cfg["evidence"] = "measured-passive"
     updated["calibratedAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     return updated
@@ -284,7 +431,7 @@ def verify_sha256sums(bundle_dir: Path) -> dict:
         if len(parts) != 2 or len(parts[0]) != 64:
             mismatches.append({"file": line, "reason": "malformed_row"})
             continue
-        expected_hex, rel_name = parts[0].lower(), parts[1].strip()
+        expected_hex, rel_name = parts[0].lower(), parts[1].lstrip("*").strip()
         if rel_name.startswith("/") or ".." in Path(rel_name).parts or "/" in rel_name or "\\" in rel_name:
             mismatches.append({"file": rel_name, "reason": "invalid_path"})
             continue
@@ -983,6 +1130,7 @@ def run_hardware_selftest(
     rec = {ch: [] for ch in channels}
     accs = []
     imu_ok, imu_bad, polls = 0, 0, 0
+    vin_latest = None
     t_start = time.monotonic()
     last_imu_t = t_start
     max_imu_gap_s = 0.0
@@ -998,9 +1146,17 @@ def run_hardware_selftest(
             max_imu_gap_s = max(max_imu_gap_s, now_poll - last_imu_t)
             last_imu_t = now_poll
             v = np.array(imu[:3], dtype=np.float32)
-            n = float(np.linalg.norm(v))
-            if 0.8 < n < 1.25:
-                accs.append(v / n)
+            if np.isfinite(v).all():
+                n = float(np.linalg.norm(v))
+                if 0.8 < n < 1.25:
+                    accs.append(v / n)
+        if hasattr(board, "get_battery"):
+            try:
+                cur_vin = board.get_battery()
+                if cur_vin is not None and int(round(float(cur_vin))) > 0:
+                    vin_latest = int(round(float(cur_vin)))
+            except Exception:
+                pass
         with lock:
             cur = dict(snap)
         for ch, val in cur.items():
@@ -1012,7 +1168,7 @@ def run_hardware_selftest(
     stds = [(statistics.pstdev(vals), ch) for ch, vals in rec.items() if len(vals) >= 5]
     worst_std = round(max((s for s, _ in stds), default=999.0), 3)
     imu_check = evaluate_imu_upright(accs)
-    vin = board.get_battery() if hasattr(board, "get_battery") else None
+    vin = vin_latest if vin_latest is not None else sample_battery_mv(board, attempts=3, delay_sec=0.02)
     battery_mv = int(vin) if vin is not None else None
     battery_v = round(battery_mv / 1000.0, 3) if battery_mv is not None else None
     battery_ok = True if battery_mv is None else battery_mv >= MIN_BATTERY_MV
@@ -1227,6 +1383,8 @@ def main():
             sys.exit(2)
         out_path = Path(a.write_joint_map) if a.write_joint_map else (bundle_dir / "joint_map.calibrated.json")
         out_path.write_text(json.dumps(calibrated, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        if out_path.resolve() == (bundle_dir / "joint_map.json").resolve():
+            update_sha256sums_file(bundle_dir, "joint_map.json")
         print(
             "CALIBRATION_WRITTEN "
             + json.dumps(
@@ -1257,22 +1415,31 @@ def main():
         return
 
     bundle_dir = Path(a.bundle).resolve()
-    sha_check = verify_sha256sums(bundle_dir) if a.preflight else None
-    if a.preflight and sha_check is not None and sha_check["present"] and not sha_check["ok"]:
-        print(
-            "PREFLIGHT_FAIL "
-            + json.dumps(
-                {
-                    "ok": False,
-                    "mode": "preflight",
-                    "motorsTouched": False,
-                    "sha256Check": sha_check,
-                    "blockers": ["sha256_mismatch"],
-                    "action": "Re-upload bundle zip and verify SHA256SUMS.txt",
-                }
+    read_only_mode = bool(a.selftest or a.preflight or a.dry or a.calibrate_scale_check)
+    check_sha = bool(a.preflight or (not a.dry_synthetic and not read_only_mode))
+    sha_check = verify_sha256sums(bundle_dir) if check_sha else None
+    if sha_check is not None and sha_check["present"] and not sha_check["ok"]:
+        if a.preflight:
+            print(
+                "PREFLIGHT_FAIL "
+                + json.dumps(
+                    {
+                        "ok": False,
+                        "mode": "preflight",
+                        "motorsTouched": False,
+                        "sha256Check": sha_check,
+                        "blockers": ["sha256_mismatch"],
+                        "action": "Re-upload bundle zip and verify SHA256SUMS.txt",
+                    }
+                )
             )
-        )
-        sys.exit(4)
+            sys.exit(4)
+        if a.confirm == "YES":
+            print(
+                "REFUSED PREFLIGHT SHA256SUMS.txt mismatch: "
+                + json.dumps(sha_check["mismatches"], ensure_ascii=False)
+            )
+            sys.exit(4)
     try:
         manifest, policy_bytes, joint_pos, _joint_vel, fps, jm = load_verified_bundle(bundle_dir)
     except Exception as exc:
@@ -1294,8 +1461,20 @@ def main():
             sys.exit(4)
         raise
 
-    read_only_mode = bool(a.selftest or a.preflight or a.dry or a.calibrate_scale_check)
     if a.calibrate_scale_check:
+        if probe_originman_service_active() is True:
+            print(
+                "CALIBRATION_FAIL "
+                + json.dumps(
+                    {
+                        "ok": False,
+                        "motorsTouched": False,
+                        "error": "originman_service_active",
+                        "detail": "originman.service is active and occupies /dev/ttyS1 (stop it before passive calibration)",
+                    }
+                )
+            )
+            sys.exit(3)
         try:
             board = open_hardware_board(a.serial)
         except Exception as exc:
@@ -1312,10 +1491,37 @@ def main():
             )
             sys.exit(3)
         neutral_pwm = {}
+        expected_servos = 0
+        responded_servos = 0
         for jname, cfg in (jm.get("joints") or {}).items():
             if isinstance(cfg, dict) and "servo" in cfg:
-                neutral_pwm[jname] = read_pos(board, int(cfg["servo"]))
+                expected_servos += 1
+                val = read_pos(board, int(cfg["servo"]))
+                neutral_pwm[jname] = val
+                if val is not None:
+                    responded_servos += 1
+        min_required = max(1, expected_servos - 2) if expected_servos > 0 else 0
+        if expected_servos > 0 and responded_servos < min_required:
+            print(
+                "CALIBRATION_FAIL "
+                + json.dumps(
+                    {
+                        "ok": False,
+                        "motorsTouched": False,
+                        "error": "servos_insufficient",
+                        "servosResponded": responded_servos,
+                        "servosExpected": expected_servos,
+                        "detail": (
+                            f"Only {responded_servos}/{expected_servos} bus servos responded "
+                            "(check robot power and ensure originman.service is stopped)."
+                        ),
+                    }
+                )
+            )
+            sys.exit(3)
         report = compute_servo_scale_calibration(neutral_pwm, {}, {}, jm)
+        report["servosResponded"] = responded_servos
+        report["servosExpected"] = expected_servos
         print("CALIBRATION_REPORT " + json.dumps(report, ensure_ascii=False))
         return
     if not a.dry_synthetic and not read_only_mode and a.confirm != "YES":
@@ -1437,11 +1643,9 @@ def main():
     bpm = float(manifest.get("bpm", 100.0))
     rad_per_pwm = float(jm.get("rad_per_pwm_default", 0.00418))
     servo = {int(ch): name for ch, name in jm["servo_index"].items() if str(ch).isdigit()}
-    pwm_zero = {name: float(info["pwm_zero"]) for name, info in jm["joints"].items()}
-    sign = {
-        name: (1.0 if info.get("sign") is None else float(info["sign"]))
-        for name, info in jm["joints"].items()
-    }
+    pwm_zero, sign, actuated_joints, skipped_unmeasured = resolve_joint_calibration(jm)
+    if skipped_unmeasured and not a.preflight and not a.selftest:
+        print("UNMEASURED_JOINTS_SKIPPED " + json.dumps(skipped_unmeasured), flush=True)
 
     try:
         board = open_hardware_board(a.serial)
@@ -1596,22 +1800,32 @@ def main():
 
         accs = []
         last_imu = None
-        t_ref = time.time()
-        while time.time() - t_ref < 0.8:
+        start_battery_mv = None
+        t_ref = time.monotonic()
+        while time.monotonic() - t_ref < 0.8:
             d = board.get_imu()
             if d:
-                last_imu = d
                 v = np.array(d[:3], dtype=np.float32)
-                n = float(np.linalg.norm(v))
-                if 0.8 < n < 1.25:
-                    accs.append(v / n)
+                if np.isfinite(np.array(d[:6], dtype=np.float32)).all():
+                    last_imu = d
+                    n = float(np.linalg.norm(v))
+                    if 0.8 < n < 1.25:
+                        accs.append(v / n)
+            if hasattr(board, "get_battery"):
+                try:
+                    b_sample = board.get_battery()
+                    if b_sample is not None and int(round(float(b_sample))) > 0:
+                        start_battery_mv = int(round(float(b_sample)))
+                except Exception:
+                    pass
             time.sleep(0.02)
         imu_check = evaluate_imu_upright(accs)
         if imu_check["validSamples"] == 0:
             print("REFUSED IMU returned no valid accelerometer samples")
             sys.exit(5)
         ref_grav = imu_check["_vec"]
-        vin = board.get_battery()
+        vin = start_battery_mv if start_battery_mv is not None else sample_battery_mv(board, attempts=4, delay_sec=0.04)
+        start_battery_mv = vin
         print(
             f"BATTERY {vin} mV REF_GRAV {np.round(ref_grav, 3).tolist()} TILT {imu_check['uprightTiltDeg']}deg DURATION {effective_seconds}s",
             flush=True,
@@ -1626,6 +1840,7 @@ def main():
 
         def measure_q20(prev_q20: np.ndarray):
             q = prev_q20.copy()
+            stamps20 = np.zeros(len(joint_names), dtype=np.float64)
             now_m = time.monotonic()
             with lock:
                 cur_snap = dict(snap)
@@ -1636,18 +1851,31 @@ def main():
                 if p is None:
                     continue
                 idx = idx_of[name]
-                q[idx] = stance20[idx] + sign[name] * rad_per_pwm * (p - pwm_zero[name])
+                stamps20[idx] = cur_stamp[ch]
+                if name in actuated_joints and sign.get(name, 0.0) != 0.0:
+                    q[idx] = stance20[idx] + sign[name] * rad_per_pwm * (p - pwm_zero[name])
+                else:
+                    q[idx] = stance20[idx]
                 ages.append(now_m - cur_stamp[ch])
-            return q, (max(ages) if ages else 9.9)
+            return q, (max(ages) if ages else 9.9), stamps20
 
         def write_q20(q_rad20: np.ndarray, dt_sec: float):
+            if not np.isfinite(q_rad20).all():
+                raise ValueError("non-finite joint command refused before servo write")
             targets = []
             for ch, name in servo.items():
+                if name not in actuated_joints or sign.get(name, 0.0) == 0.0:
+                    continue
                 idx = idx_of[name]
-                v = float(np.clip(q_rad20[idx], -2.09, 2.09))
+                lo, hi = -2.09, 2.09
+                if idx >= 2 and (idx - 2) < len(limits18):
+                    lo = max(-2.09, float(limits18[idx - 2, 0]))
+                    hi = min(2.09, float(limits18[idx - 2, 1]))
+                v = float(np.clip(q_rad20[idx], lo, hi))
                 pwm = int(round(pwm_zero[name] + sign[name] * ((v - stance20[idx]) / rad_per_pwm)))
                 targets.append([ch, max(0, min(1000, pwm))])
-            write_servos_locked(board, dt_sec, targets)
+            if targets:
+                write_servos_locked(board, dt_sec, targets)
 
         runtime_cfg = resolve_runtime_params(a, n_channels=max(1, len(servo)))
         effective_obs_age_stop_ms = runtime_cfg["obsAgeStopMs"]
@@ -1662,6 +1890,8 @@ def main():
             "rateHz": round(float(a.rate), 2),
             "tiltStopDeg": round(float(a.tilt_stop), 2),
             "seconds": effective_seconds,
+            "batteryMv": start_battery_mv,
+            "skippedUnmeasuredJoints": skipped_unmeasured,
         }
         print("RUN_CONFIG " + json.dumps(run_config_payload), flush=True)
         if runtime_cfg["reducedAuthority"]:
@@ -1672,8 +1902,10 @@ def main():
                 flush=True,
             )
 
-        q_meas20, _ = measure_q20(stance20)
+        q_meas20, _, stamps20 = measure_q20(stance20)
+        q_start20 = q_meas20.copy()
         prev_q18 = q_meas20[2:].copy()
+        prev_stamps18 = stamps20[2:].copy()
         dq18_lp = np.zeros(18, dtype=np.float32)
         prev_tgt20 = q_meas20.copy()
         prev_act18 = np.zeros(18, dtype=np.float32)
@@ -1688,8 +1920,10 @@ def main():
         tilt_lp_peak = 0.0
         writes_sent = 0
         last_write_t = -1e9
+        last_batt_check_t = 0.0
+        low_batt_streak = 0
         stale_s = 0.0
-        t0 = time.time()
+        t0 = time.monotonic()
         t_prev = 0.0
         last_imu_t = 0.0
         step_idx = 0
@@ -1705,7 +1939,7 @@ def main():
             )
             try:
                 while True:
-                    now = time.time() - t0
+                    now = max(0.0, time.monotonic() - t0)
                     if now > effective_seconds:
                         stop_reason = "time_limit"
                         break
@@ -1723,7 +1957,14 @@ def main():
                             else "imu_read_failed"
                         )
                         break
-                    up_body, gyro_rad, acc_unit = compute_body_imu_vectors(imu, imu_sign)
+                    imu_arr = np.asarray(imu[:6], dtype=np.float32)
+                    if imu_arr.shape != (6,) or not np.isfinite(imu_arr).all():
+                        stop_reason = "nonfinite_imu_sample"
+                        break
+                    up_body, gyro_rad, acc_unit = compute_body_imu_vectors(imu_arr, imu_sign)
+                    if not (np.isfinite(up_body).all() and np.isfinite(gyro_rad).all() and np.isfinite(acc_unit).all()):
+                        stop_reason = "nonfinite_imu_vector"
+                        break
                     cos_t = float(np.clip(np.dot(acc_unit, ref_grav), -1.0, 1.0))
                     tilt_deg = float(math.degrees(math.acos(cos_t)))
                     tilt_lp = 0.85 * tilt_lp + 0.15 * tilt_deg
@@ -1735,7 +1976,25 @@ def main():
                         stop_reason = f"tilt {tilt_lp:.1f}>{a.tilt_stop}"
                         break
 
-                    q_meas20, obs_age = measure_q20(q_meas20)
+                    if (now - last_batt_check_t) >= 1.0 and hasattr(board, "get_battery"):
+                        last_batt_check_t = now
+                        try:
+                            cur_batt = board.get_battery()
+                            if cur_batt is not None:
+                                cur_batt_mv = int(round(float(cur_batt)))
+                                if 0 < cur_batt_mv < MIN_RUNTIME_BATTERY_MV:
+                                    low_batt_streak += 1
+                                    if low_batt_streak >= 3:
+                                        stop_reason = (
+                                            f"battery_low_runtime {cur_batt_mv}mV<{MIN_RUNTIME_BATTERY_MV}mV"
+                                        )
+                                        break
+                                elif cur_batt_mv >= MIN_RUNTIME_BATTERY_MV:
+                                    low_batt_streak = 0
+                        except Exception:
+                            pass
+
+                    q_meas20, obs_age, stamps20 = measure_q20(q_meas20)
                     dt_real = max(1e-3, now - t_prev) if step_idx > 0 else dt
                     if obs_age > effective_obs_age_stop_ms / 1000.0:
                         stale_s += dt_real
@@ -1747,10 +2006,11 @@ def main():
                     t_prev = now
 
                     q18 = q_meas20[2:]
-                    dq18_lp = 0.6 * dq18_lp + 0.4 * ((q18 - prev_q18) / dt_real)
-                    prev_q18 = q18.copy()
+                    dq18_lp, prev_q18, prev_stamps18 = update_joint_velocity_estimate(
+                        q18, prev_q18, dq18_lp, stamps20[2:], prev_stamps18, dt_real
+                    )
 
-                    frame = int(now * fps * eff_speed)
+                    frame = max(0, int(now * fps * eff_speed))
                     if frame >= n_frames:
                         frame = n_frames - 1
                         stop_reason = "dance_end"
@@ -1759,10 +2019,19 @@ def main():
                     obs = build_observation_78(
                         up_body, gyro_rad, q18, dq18_lp, neutral18, ref18[frame], frame, n_frames, now * eff_speed, bpm
                     )
+                    if not np.isfinite(obs).all():
+                        stop_reason = "nonfinite_observation"
+                        break
                     (raw_act,) = session.run(["action"], {"observation": obs})
+                    if raw_act.shape != (1, 18) or not np.isfinite(raw_act).all():
+                        stop_reason = "nonfinite_policy_action"
+                        break
                     prev_act18, raw_tgt18 = step_residual_target(
                         raw_act[0], prev_act18, neutral18, ref18[cmd_frame], residual_scale18, limits18, a.act_scale
                     )
+                    if not np.isfinite(raw_tgt18).all():
+                        stop_reason = "nonfinite_policy_target"
+                        break
                     raw_tgt20 = stance20.copy()
                     raw_tgt20[2:] = raw_tgt18
 
@@ -1771,9 +2040,12 @@ def main():
                     if now < 1.0 and tilt_lp > a.settle_deg:
                         stop_reason = f"not_ready tilt {tilt_lp:.1f}>{a.settle_deg} in first 1s"
                         break
-                    tgt20 = stance20 + a_eff * (raw_tgt20 - stance20)
+                    tgt20 = compute_ramped_target(q_start20, stance20, raw_tgt20, eff_alpha, frac)
                     tgt20 = np.clip(tgt20, prev_tgt20 - a.slew, prev_tgt20 + a.slew)
                     tgt20 = np.clip(tgt20, q_meas20 - a.slew_meas, q_meas20 + a.slew_meas)
+                    if not np.isfinite(tgt20).all():
+                        stop_reason = "nonfinite_command"
+                        break
                     if not a.dry and (
                         write_interval <= 0.0
                         or (now - last_write_t) >= (write_interval - 1e-4)
@@ -1798,25 +2070,44 @@ def main():
                             break
                     if stop_reason == "dance_end":
                         break
-                    slack = dt - (time.time() - t0 - now)
+                    slack = dt - (time.monotonic() - t0 - now)
                     if slack > 0:
                         time.sleep(slack)
+            except KeyboardInterrupt:
+                stop_reason = "operator_stop"
+            except Exception as exc:
+                stop_reason = f"exception:{type(exc).__name__}"
             finally:
+                # Stop background servo polling before teardown writes so UART never contends.
+                stop_reader.set()
+                # Shield teardown & receipt flush from duplicate SIGINT/SIGTERM during E-STOP.
+                for sig in (signal.SIGINT, signal.SIGTERM):
+                    try:
+                        signal.signal(sig, signal.SIG_IGN)
+                    except Exception:
+                        pass
+                final_status, shutdown_action = decide_shutdown_action(stop_reason)
                 if not a.dry:
                     try:
-                        write_q20(stance20, 0.6)
-                        time.sleep(0.6)
-                        write_q20(stance20, 0.6)
-                        board.set_buzzer(1000, 0.1, 0.1)
+                        if shutdown_action == "return_to_stance":
+                            write_q20(stance20, 0.8)
+                            time.sleep(0.6)
+                            write_q20(stance20, 0.6)
+                            board.set_buzzer(1000, 0.1, 0.1)
+                        else:
+                            if np.isfinite(q_meas20).all() and not stop_reason.startswith(("obs_stale", "exception:")):
+                                write_q20(q_meas20, 0.08)
+                            board.set_buzzer(1800, 0.08, 0.05)
                     except Exception as exc:
-                        print("return-to-stance warning:", exc)
-                elapsed = round(time.time() - t0, 2)
+                        print("shutdown-safe-stop warning:", exc)
+                elapsed = round(max(0.0, time.monotonic() - t0), 2)
                 stop_summary = {
                     "runId": manifest.get("runId"),
                     "policySha256": manifest.get("policySha256"),
                     "mode": "dry" if a.dry else "live",
-                    "status": "completed" if stop_reason in ("completed", "dance_end", "time_limit") else "failed",
+                    "status": final_status,
                     "reason": stop_reason,
+                    "shutdownAction": shutdown_action,
                     "frames": step_idx,
                     "seconds": elapsed,
                     "tilt_lp": round(tilt_lp, 2),
@@ -1829,9 +2120,14 @@ def main():
                     "read_period": eff_read_period,
                     "obs_age_stop_ms": effective_obs_age_stop_ms,
                     "writes_sent": writes_sent,
+                    "battery_mv": start_battery_mv,
                     "csvPath": str(Path(a.csv)),
                 }
-                stop_summary["boardRunPayload"] = build_board_run_payload(stop_summary, device_id=str(a.device_id or "").strip())
+                stop_summary["boardRunPayload"] = build_board_run_payload(
+                    stop_summary,
+                    device_id=str(a.device_id or "").strip(),
+                    notes=str(a.notes or "").strip(),
+                )
                 try:
                     stop_summary["summaryPath"] = write_summary_sidecar(a.csv, stop_summary)
                 except Exception as exc:

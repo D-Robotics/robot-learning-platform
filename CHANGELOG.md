@@ -4,6 +4,22 @@
 （`npm run verify`）的提交；门禁含 API 契约、UI IA、escape 审计、训练溯源与
 本地 E2E 冒烟。
 
+## 0.7.46（2026-12）
+
+### OriginMan RDK X5 上电真机全链路硬件安全审计与零容忍加固
+
+- **`originman-act-onnx.py` 50 Hz 真机闭环安全加固**：补齐 `KeyboardInterrupt` / `Exception` 捕获与分级停机策略（仅 `dance_end`/`time_limit` 正常结束平缓回站姿，急停/倾角/传感器故障/异常立即停轮询、就地保持当前位姿并屏蔽重入信号快速退出）；全环路改用 `time.monotonic()` 消除 X5 无电池 NTP 时钟跳变引发负帧索引的风险；补齐实机 `NaN`/`Inf` 护栏、逐舵机真实轮询周期速度估计（消除 9× 速度尖峰）、从起播实测位姿平滑 `ramp-in`、未标定舵机（`l_hand`/`r_hand` `sign: null`）免盲驱、非阻塞电池重试与运行期欠压守卫、被动标定 `originman.service` 与舵机响应数校验，以及 `--confirm YES` 实机 `SHA256SUMS.txt` 复核。
+- **`board-agent-x5.py` 串口并发锁、遥操互斥与标定硬边界**：以原子 `_originman_hw_busy` + `_originman_stop_epoch` 封堵并发 `/run`/`stage-preflight`/`calibrate` 双开 `/dev/ttyS1` 及孤儿进程逃逸急停的 TOCTOU 竞态；打通 Mode A 遥操与 ONNX 策略的双向互斥与双急停联动，并在启停 `originman.service` 时重置遥操后端、热装 `cv2` 后即时刷新 `CV2_AVAILABLE`；对 `calibrate(action="apply", useLatestCheck=True)` 与 `build_calibrated_joint_map` 补齐 `0..1000` / `±180 PWM` 与 `rad_per_pwm` 安全边界；非零退出强制 `status="failed"` 并解析 `BATTERY_LOW`/`REF_NOT_UPRIGHT` 前置拒跑原因。
+- **服务端、Run 详情页与 Studio MCP 急停可靠性闭环**：修复 `sim2real-board-station-routes.ts` 旧版急停 404 回退不可达时误返 HTTP 200 `{ok:true}` 的缺陷，补齐 `/calibrate` & `/run` 显式 `deviceId`、有限数值校验与 409 `detail→message` 透传；修正 `studio-desktop-relay.ts` 与 `authenticated-core.mjs` 的 120 s 硬超时截断、指定 `deviceId` 急停直发、部分急停失败人工断电告警及离线包 `$HOME` 目录；加固 `run-detail-page.mjs` 嵌套 `selftest.batteryMv` 显示、轮询代数/瞬时断连重试、停机后令牌失效与换档取消扶机勾选。
+
+## 0.7.45（2026-12）
+
+### 6 跳全链路体检医生、Studio ↔ Web 实时 SSE 联动与 X5/开发机韧性升级
+
+- 新增 `GET /api/v1/duck/preflight-doctor`、`rdk_preflight_doctor` 与工作台体检弹窗，并行诊断本机代理、账号与插件契约、平台台账、默认开发机/GPU Worker、RDK X5 通道与可上机产物。
+- 扩展 Owner 级 SSE（`compute.updated`/`board.updated`/`motion.updated`）与 `live-sync-client.mjs`，接入 `X-RDK-Plugin-Version` 契约协商、单在线 GPU 自动收敛与多 X5 广播急停。
+- 加固 `board-agent-x5.py` 进程组急停/僵死锁回收/串口权限与磁盘检查、`worker-bootstrap/install.py` 国内镜像自动回退及 `npm run verify:linkage` 联调金丝雀。
+
 ## 0.7.44（2026-12）
 
 ### RDK Studio → OriginMan X5 实机闭环加固、默认开发机自由切换与一键 GPU 环境部署、开放平台分层与生产 0 CVE

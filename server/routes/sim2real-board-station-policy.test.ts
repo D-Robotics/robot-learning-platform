@@ -1435,6 +1435,79 @@ describe('OriginMan X5 managed env, calibration, run, status auto-ledger, and em
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     expect(fetchSpy.mock.calls[1]?.[0]).toBe('http://127.0.0.1:19101/v1/station/policy/stop');
   });
+
+  it('legacy E-STOP 404 fallback returns 502 (never fake 200) when BoardAgent is unreachable, and /run requires deviceId + finite params', async () => {
+    const router = buildRouter({ resolveDeviceAgentUrl: linked, getRun: async () => passingRun });
+    // 1. /run without deviceId must fail closed (400).
+    const noDev = await call(
+      routeHandler(router, 'post', '/api/sim2real/board-station/originman-cpu-bundle/run'),
+      {
+        method: 'POST',
+        query: {},
+        body: { runId: passingRun.id, preflightToken: 'tok-1', confirm: 'YES', mode: 'safe' },
+      },
+    );
+    expect(noDev.statusCode).toBe(400);
+    expect(noDev.body).toMatchObject({ error: 'ORIGINMAN_RUN_DEVICE_REQUIRED' });
+
+    // 2. /run rejects non-finite numeric overrides (400).
+    const badNum = await call(
+      routeHandler(router, 'post', '/api/sim2real/board-station/originman-cpu-bundle/run'),
+      {
+        method: 'POST',
+        query: { deviceId: 'x5-real-001' },
+        body: {
+          runId: passingRun.id,
+          preflightToken: 'tok-1',
+          confirm: 'YES',
+          mode: 'safe',
+          seconds: Number.NaN,
+        },
+      },
+    );
+    expect(badNum.statusCode).toBe(400);
+    expect(badNum.body).toMatchObject({ error: 'ORIGINMAN_RUN_INVALID_PARAMETER' });
+
+    // 3. /run propagates BoardAgent 409 detail into message so MCP clients never swallow it.
+    mockAgent(409, {
+      ok: false,
+      error: 'ORIGINMAN_SERVICE_ACTIVE',
+      detail: '串口被 originman.service 占用',
+    });
+    const busy = await call(
+      routeHandler(router, 'post', '/api/sim2real/board-station/originman-cpu-bundle/run'),
+      {
+        method: 'POST',
+        query: { deviceId: 'x5-real-001' },
+        body: { runId: passingRun.id, preflightToken: 'tok-1', confirm: 'YES', mode: 'safe' },
+      },
+    );
+    expect(busy.statusCode).toBe(409);
+    expect(busy.body).toMatchObject({
+      error: 'ORIGINMAN_SERVICE_ACTIVE',
+      message: '串口被 originman.service 占用',
+    });
+
+    // 4. Legacy 404 E-STOP fallback returns 502 ORIGINMAN_BUNDLE_BOARD_UNREACHABLE when fallback fetch fails.
+    vi.restoreAllMocks();
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: false, error: 'not-found' }), {
+          status: 404,
+          headers: { 'content-type': 'application/json' },
+        }),
+      )
+      .mockRejectedValueOnce(new Error('ECONNREFUSED'));
+    const failedFallback = await call(
+      routeHandler(router, 'post', '/api/sim2real/board-station/originman-cpu-bundle/stop'),
+      { method: 'POST', query: { deviceId: 'x5-real-001' } },
+    );
+    expect(failedFallback.statusCode).toBe(502);
+    expect(failedFallback.body).toMatchObject({
+      ok: false,
+      error: 'ORIGINMAN_BUNDLE_BOARD_UNREACHABLE',
+    });
+  });
 });
 
 describe('Route B: RDK Studio relay OriginMan flow and saved SSH device visibility', () => {
