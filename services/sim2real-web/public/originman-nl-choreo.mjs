@@ -279,26 +279,43 @@ function resolveMotionForConcept(concept, motions, { safeForRealRobot, usedIds =
 
 function findDirectMotionMatch(text, motions, { safeForRealRobot } = {}) {
   const q = norm(text);
+  if (!q) return null;
   const pool = safeForRealRobot
     ? motions.filter((m) => classifyOriginmanSafetyTier(m).rank <= 2)
     : motions;
   const effectivePool = pool.length ? pool : motions;
 
-  // Try matching concept expressions first.
+  // 1) Prefer explicit catalog displayName / base name (without parenthetical notes) or id matches.
+  const exactHit = effectivePool.find((m) => {
+    const dn = norm(m.displayName);
+    const dnBase = dn.replace(/\([^)]*\)/g, '').trim();
+    const id = norm(m.id);
+    return (
+      (dn.length >= 2 && (q.includes(dn) || (q.length >= 3 && dn === q))) ||
+      (dnBase.length >= 2 && (q.includes(dnBase) || (q.length >= 3 && dnBase === q))) ||
+      (id.length >= 3 && q.includes(id))
+    );
+  });
+  if (exactHit) return exactHit;
+
+  // 2) Match semantic action concepts (e.g. "挥手", "功夫", "鞠躬致谢").
   for (const concept of ACTION_CONCEPTS) {
     if (concept.re.test(q)) {
       const m = resolveMotionForConcept(concept, effectivePool, { safeForRealRobot });
       if (m) return m;
     }
   }
-  // Fall back to direct substring against displayName or id.
-  return (
-    effectivePool.find((m) => {
-      const dn = norm(m.displayName);
-      const id = norm(m.id);
-      return (dn.length >= 2 && q.includes(dn)) || (id.length >= 3 && q.includes(id));
-    }) ?? null
-  );
+
+  // 3) Fall back to partial displayName match for concise Chinese/English phrases (e.g. "举起挥动").
+  if (q.length >= 2) {
+    return (
+      effectivePool.find((m) => {
+        const dn = norm(m.displayName);
+        return dn.includes(q);
+      }) ?? null
+    );
+  }
+  return null;
 }
 
 function parseChineseOrArabicIndex(text) {

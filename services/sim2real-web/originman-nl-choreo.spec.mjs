@@ -319,4 +319,15 @@ test('parseExplicitTransition never misreads clause-separated segment index as t
   assert.equal(orderedFresh.ok, true);
   assert.equal(orderedFresh.transitionSeconds, 0.6);
   assert.ok(orderedFresh.estimatedSeconds >= 10);
+
+  // Base displayName without parenthetical note (e.g. "双拳向前冲" -> "双拳向前冲（寸拳）")
+  const byBaseName = compileNaturalLanguageDance(
+    '把第 3 段换成双拳向前冲，再慢一点',
+    SAMPLE_CATALOG,
+    initialDraft,
+    { safeForRealRobot: true },
+  );
+  assert.equal(byBaseName.ok, true);
+  assert.equal(byBaseName.blocks[2].id, 'wing_chun');
+  assert.ok(byBaseName.bpm < 96);
 });

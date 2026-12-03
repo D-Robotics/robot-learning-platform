@@ -2,7 +2,7 @@ import { mountMotionPlayback } from './originman-motion-playback.mjs?v=2';
 import {
   classifyOriginmanSafetyTier,
   maxSafetyTierOfBlocks,
-} from './originman-nl-choreo.mjs?v=2';
+} from './originman-nl-choreo.mjs?v=3';
 
 const FPS = 50;
 const RAD_TO_DEG = 180 / Math.PI;

@@ -7,7 +7,7 @@ import {
 import {
   compileNaturalLanguageDance,
   consumeOptimizeHandoff,
-} from './originman-nl-choreo.mjs?v=2';
+} from './originman-nl-choreo.mjs?v=3';
 import { readOriginmanNpz } from './originman-reference-npz.mjs';
 import {
   anotherWorkshopWorker, freshWorkshopWorkerLoad, workshopWorkerReady,
