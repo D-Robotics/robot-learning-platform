@@ -634,6 +634,10 @@ export interface LivePreviewClip {
   capturedAt: string;
   meanReward?: number;
   trackingRmseRad?: number;
+  capturedDurationSec?: number;
+  referenceDurationSec?: number;
+  terminatedEarly?: boolean;
+  fullEpisode?: boolean;
   sceneSha256?: string;
   bodyCount?: number;
   frameCount?: number;
@@ -776,6 +780,10 @@ export function validateLivePreviewPayload(raw: unknown): LivePreviewClip | null
   const meanReward = Number(r.meanReward);
   const trackingRmseRad = Number(r.trackingRmseRad);
   const maxTiltDeg = Number(r.maxTiltDeg);
+  const capturedDurationSec = Number(r.capturedDurationSec);
+  const referenceDurationSec = Number(r.referenceDurationSec);
+  const terminatedEarly = typeof r.terminatedEarly === 'boolean' ? r.terminatedEarly : undefined;
+  const fullEpisode = typeof r.fullEpisode === 'boolean' ? r.fullEpisode : undefined;
   const base = {
     schemaVersion: 1 as const,
     engine,
@@ -790,6 +798,14 @@ export function validateLivePreviewPayload(raw: unknown): LivePreviewClip | null
         : new Date().toISOString(),
     ...(Number.isFinite(meanReward) ? { meanReward } : {}),
     ...(Number.isFinite(trackingRmseRad) ? { trackingRmseRad } : {}),
+    ...(Number.isFinite(capturedDurationSec) && capturedDurationSec >= 0
+      ? { capturedDurationSec }
+      : {}),
+    ...(Number.isFinite(referenceDurationSec) && referenceDurationSec > 0
+      ? { referenceDurationSec }
+      : {}),
+    ...(terminatedEarly !== undefined ? { terminatedEarly } : {}),
+    ...(fullEpisode !== undefined ? { fullEpisode } : {}),
   };
 
   // Primary format: real MuJoCo STL world body pose stream (float32 base64)

@@ -26,7 +26,7 @@ import {
 import { computeOriginmanFK, fkToMujocoBodies } from './originman-kinematics.mjs';
 
 const ACTIVE_STATUSES = new Set(['queued', 'ready', 'running', 'cancelling']);
-const PLAYBACK_SPEEDS = [0.25, 0.5, 1, 1.5];
+const PLAYBACK_SPEEDS = [0.25, 0.5, 1, 1.5, 2];
 const MAX_LOCAL_HISTORY = 12;
 
 const ORIGINMAN_BODY_LABELS = [
@@ -200,6 +200,7 @@ export function mountOriginmanLiveTraining3D({
   let followLatest = true;
   let pinnedIteration = null;
   let latestIteration = 0;
+  let pendingLatestClip = null;
   let completedHydratedRunId = '';
   let replaySlot = null;
   let dockedInReplay = false;
@@ -209,6 +210,7 @@ export function mountOriginmanLiveTraining3D({
   let rafId = 0;
   let lastTickMs = 0;
   let lastDiagMs = 0;
+  let freshPillTimer = null;
 
   const clipHistory = new Map(); // iteration -> full clip
   const historyMeta = new Map(); // iteration -> summary
@@ -397,6 +399,29 @@ export function mountOriginmanLiveTraining3D({
   );
   container.replaceChildren(shell);
 
+  function clearFreshPillTimer() {
+    if (freshPillTimer) {
+      win.clearTimeout(freshPillTimer);
+      freshPillTimer = null;
+    }
+  }
+
+  function showFreshPill(text, { autoHideMs = 0 } = {}) {
+    clearFreshPillTimer();
+    if (!text) {
+      freshPill.hidden = true;
+      return;
+    }
+    freshPill.hidden = false;
+    freshPill.textContent = text;
+    if (autoHideMs > 0) {
+      freshPillTimer = win.setTimeout(() => {
+        freshPillTimer = null;
+        if (!disposed && !pendingLatestClip) freshPill.hidden = true;
+      }, autoHideMs);
+    }
+  }
+
   function setWorkerUnavailableUI(unavailable, noteText = '') {
     workerUnavailable = unavailable;
     viewport.hidden = unavailable;
@@ -422,10 +447,29 @@ export function mountOriginmanLiveTraining3D({
     return !container.hidden;
   }
 
-  function clipFrameCount() {
-    if (!clip) return 0;
-    if (decodedBodies && clip.bodyCount > 0) return clip.frameCount || 0;
-    return Array.isArray(clip.frames) ? clip.frames.length : 0;
+  function clipFrameCount(targetClip = clip) {
+    if (!targetClip) return 0;
+    if (targetClip === clip && decodedBodies && targetClip.bodyCount > 0) return targetClip.frameCount || 0;
+    if (Number.isInteger(targetClip.frameCount) && targetClip.frameCount > 0) return targetClip.frameCount;
+    return Array.isArray(targetClip.frames) ? targetClip.frames.length : 0;
+  }
+
+  function clipDurationSec(targetClip = clip) {
+    if (!targetClip) return 0;
+    const times = targetClip.frameTimes;
+    if (Array.isArray(times) && times.length > 0 && Number.isFinite(times[times.length - 1])) {
+      return Math.max(0, Number(times[times.length - 1]));
+    }
+    if (Number.isFinite(targetClip.capturedDurationSec) && targetClip.capturedDurationSec >= 0) {
+      return targetClip.capturedDurationSec;
+    }
+    const frames = targetClip.frames;
+    if (Array.isArray(frames) && frames.length > 0 && Number.isFinite(frames[frames.length - 1]?.t)) {
+      return Math.max(0, Number(frames[frames.length - 1].t));
+    }
+    const count = clipFrameCount(targetClip);
+    const fps = Number(targetClip.fps) || 25;
+    return count > 1 ? (count - 1) / fps : 0;
   }
 
   function ensureReplaySlot() {
@@ -512,9 +556,10 @@ export function mountOriginmanLiveTraining3D({
     if (!Number.isFinite(targetIter) || targetIter <= 0) return false;
     followLatest = false;
     pinnedIteration = targetIter;
+    pendingLatestClip = null;
     const cached = clipHistory.get(targetIter);
     if (cached) {
-      await applyClip(cached, { fromHistorySelect: true });
+      await applyClip(cached, { fromHistorySelect: true, immediate: true });
       return true;
     }
     try {
@@ -531,7 +576,7 @@ export function mountOriginmanLiveTraining3D({
       const data = await res.json().catch(() => null);
       if (disposed || !res.ok || !data?.ok || !data.available || !data.preview) return false;
       mergeHistoryList(data.history);
-      await applyClip(data.preview, { fromHistorySelect: true });
+      await applyClip(data.preview, { fromHistorySelect: true, immediate: true });
       return true;
     } catch {
       return false;
@@ -561,19 +606,23 @@ export function mountOriginmanLiveTraining3D({
 
     const buttons = [];
     if (ACTIVE_STATUSES.has(currentStatus)) {
+      const followLabel = pendingLatestClip
+        ? `⚡ 立即切到最新 (第 ${pendingLatestClip.iteration} 轮)`
+        : followLatest
+          ? `⚡ 自动追踪最新 (第 ${latestIteration} 轮)`
+          : `⚡ 回到最新 (第 ${latestIteration} 轮)`;
       buttons.push(
         el(doc, 'button', {
           type: 'button',
           className: 'run-live-3d-round-btn is-follow',
-          'aria-pressed': String(followLatest),
-          text: followLatest
-            ? `⚡ 自动追踪最新 (第 ${latestIteration} 轮)`
-            : `⚡ 回到最新 (第 ${latestIteration} 轮)`,
+          'aria-pressed': String(followLatest && !pendingLatestClip),
+          text: followLabel,
           onClick: () => {
             followLatest = true;
             pinnedIteration = null;
-            const latestClip = clipHistory.get(latestIteration);
-            if (latestClip) void applyClip(latestClip, { fromHistorySelect: true });
+            const queued = pendingLatestClip || clipHistory.get(latestIteration);
+            pendingLatestClip = null;
+            if (queued) void applyClip(queued, { fromHistorySelect: true, immediate: true });
             else void pollOnce();
           },
         }),
@@ -751,8 +800,7 @@ export function mountOriginmanLiveTraining3D({
     const idx0 = Math.floor(cursor) % total;
     const idx1 = (idx0 + 1) % total;
     const alpha = idx1 === 0 ? 0 : cursor - Math.floor(cursor);
-    const fps = Number(clip.fps) || 25;
-    const totalDur = total > 1 ? (total - 1) / fps : 0;
+    const totalDur = clipDurationSec(clip);
 
     if (rendererKind === 'mujoco-stl' && decodedBodies) {
       const a = mujocoFrameAt(idx0);
@@ -852,7 +900,7 @@ export function mountOriginmanLiveTraining3D({
     }
   }
 
-  async function applyClip(nextClip, { fromHistorySelect = false } = {}) {
+  async function applyClip(nextClip, { fromHistorySelect = false, immediate = false } = {}) {
     if (!nextClip) return;
     const isMujocoStream =
       typeof nextClip.bodiesSamples === 'string' &&
@@ -876,6 +924,29 @@ export function mountOriginmanLiveTraining3D({
 
     const key = `${nextClip.iteration}:${nextClip.timesteps}:${nextClip.capturedAt}`;
     const isNew = key !== lastClipKey;
+    const currentTotal = clipFrameCount();
+    // Finish playing the full choreography of the current round before switching
+    // to a newer live snapshot so every round plays cleanly from start to finish.
+    const shouldDeferSwap =
+      !fromHistorySelect &&
+      !immediate &&
+      Boolean(clip) &&
+      isNew &&
+      followLatest &&
+      ACTIVE_STATUSES.has(currentStatus) &&
+      playing &&
+      currentTotal > 1 &&
+      playCursor < currentTotal - 1.25;
+    if (shouldDeferSwap) {
+      pendingLatestClip = nextClip;
+      showFreshPill(`● 第 ${nextClip.iteration} 轮就绪 · 播完当前第 ${clip.iteration} 轮切换`);
+      renderEvolutionStrip();
+      return;
+    }
+    if (pendingLatestClip && pendingLatestClip.iteration === nextClip.iteration) {
+      pendingLatestClip = null;
+    }
+
     clip = nextClip;
     lastClipKey = key;
 
@@ -909,13 +980,9 @@ export function mountOriginmanLiveTraining3D({
     if (isNew) {
       playCursor = 0;
       if (!fromHistorySelect && ACTIVE_STATUSES.has(currentStatus)) {
-        freshPill.hidden = false;
-        freshPill.textContent = `● 已同步第 ${clip.iteration} 轮`;
-        setTimeout(() => {
-          if (!disposed) freshPill.hidden = true;
-        }, 2200);
+        showFreshPill(`● 已同步第 ${clip.iteration} 轮`, { autoHideMs: 2200 });
       } else {
-        freshPill.hidden = true;
+        showFreshPill('');
       }
     }
     const parts = [`第 ${clip.iteration}/${clip.totalIterations} 轮`];
@@ -933,12 +1000,19 @@ export function mountOriginmanLiveTraining3D({
     renderer?.setHeatmap?.(hasGhost && showHeatmap);
     const modelTag =
       rendererKind === 'mujoco-stl' ? '原版 MuJoCo STL 模型' : '轻量 20-DOF 预览';
-    headMeta.textContent = `${modelTag} · ${total} 帧 @ ${clip.fps} Hz${hasGhost ? ' · 蓝全息为目标参考' : ''}`;
+    const durSec = clipDurationSec(clip);
+    const coverageTag =
+      clip.terminatedEarly === true && Number.isFinite(clip.referenceDurationSec)
+        ? ` · 提前倾倒 ${durSec.toFixed(1)}s/${clip.referenceDurationSec.toFixed(1)}s`
+        : durSec > 0
+          ? ` · 全程 ${durSec.toFixed(1)}s`
+          : '';
+    headMeta.textContent = `${modelTag}${coverageTag} · ${total} 帧 @ ${clip.fps} Hz${hasGhost ? ' · 蓝全息为目标参考' : ''}`;
     statusNote.textContent =
       rendererKind === 'mujoco-stl'
         ? hasGhost
-          ? '直接使用原版 OriginMan 21-STL 机器人与真实 MuJoCo 位姿；蓝全息叠影为目标动作，橙红热力标示高误差关节，可切换轮次对比收敛。'
-          : '直接使用原版 OriginMan 21-STL 机器人与真实 MuJoCo 位姿，可鼠标拖拽 360° 观察。'
+          ? '直接使用原版 OriginMan 21-STL 机器人与真实 MuJoCo 位姿；每轮完整播完后再无缝切换最新轮次，蓝全息叠影为目标动作，橙红热力标示高误差关节，也可点击轮次条随时切换对比。'
+          : '直接使用原版 OriginMan 21-STL 机器人与真实 MuJoCo 位姿；每轮完整播完后再无缝切换最新轮次，可鼠标拖拽 360° 观察。'
         : '当前环境未挂载 MuJoCo STL 场景资产，已自动降级为 20-DOF 关节预览。';
     renderEvolutionStrip();
     if (readyRenderer) renderFrame(playCursor);
@@ -966,7 +1040,7 @@ export function mountOriginmanLiveTraining3D({
       mergeHistoryList(data.history);
       if (data.available && data.preview) {
         if (currentStatus === 'completed') dockToReplay();
-        await applyClip(data.preview);
+        await applyClip(data.preview, { immediate: currentStatus === 'completed' });
         return true;
       }
       if (!clip && currentStatus === 'running') {
@@ -1028,6 +1102,9 @@ export function mountOriginmanLiveTraining3D({
     followLatest = true;
     pinnedIteration = null;
     latestIteration = 0;
+    pendingLatestClip = null;
+    clearFreshPillTimer();
+    freshPill.hidden = true;
     completedHydratedRunId = '';
     clipHistory.clear();
     historyMeta.clear();
@@ -1083,7 +1160,12 @@ export function mountOriginmanLiveTraining3D({
     // inside `#replay-section` so users can still orbit, compare Iter 1 vs final,
     // and inspect the error heatmap even when no MP4 is rendered yet.
     if (run.status === 'completed' && doc.getElementById('replay-section')) {
-      if (clip) {
+      if (pendingLatestClip && followLatest && pinnedIteration === null) {
+        const queued = pendingLatestClip;
+        pendingLatestClip = null;
+        dockToReplay();
+        void applyClip(queued, { immediate: true });
+      } else if (clip) {
         dockToReplay();
         renderFrame(playCursor);
       } else if (completedHydratedRunId !== currentRunId) {
@@ -1116,7 +1198,21 @@ export function mountOriginmanLiveTraining3D({
     if (isViewerVisible() && playing && total > 1) {
       const fps = Number(clip.fps) || 25;
       const speed = PLAYBACK_SPEEDS[speedIndex] || 1;
-      playCursor = (playCursor + dt * fps * speed) % total;
+      const nextCursor = playCursor + dt * fps * speed;
+      if (nextCursor >= total - 1) {
+        if (pendingLatestClip && followLatest && pinnedIteration === null) {
+          const queued = pendingLatestClip;
+          pendingLatestClip = null;
+          playCursor = total - 1;
+          renderFrame(playCursor);
+          void applyClip(queued, { immediate: true });
+          rafId = win.requestAnimationFrame(loop);
+          return;
+        }
+        playCursor = nextCursor % total;
+      } else {
+        playCursor = nextCursor;
+      }
       renderFrame(playCursor);
     }
     rafId = win.requestAnimationFrame(loop);
@@ -1132,10 +1228,18 @@ export function mountOriginmanLiveTraining3D({
     pollOnce,
     selectIteration,
     getHistory: () => [...historyMeta.values()].sort((a, b) => a.iteration - b.iteration),
+    getPlaybackState: () => ({
+      iteration: clip?.iteration ?? 0,
+      playCursor,
+      pendingIteration: pendingLatestClip?.iteration ?? null,
+      totalFrames: clipFrameCount(),
+      durationSec: clipDurationSec(clip),
+    }),
     isReplayDocked: () => dockedInReplay,
     getRendererKind: () => rendererKind,
     dispose() {
       disposed = true;
+      clearFreshPillTimer();
       if (pollTimer) win.clearInterval(pollTimer);
       stopLoop();
       win.removeEventListener?.('rdk:run-detail-updated', onDetailEvent);

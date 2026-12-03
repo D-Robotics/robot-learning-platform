@@ -49,6 +49,9 @@ ORIGINMAN_JOINT_ORDER = (
 
 LIVE_PREVIEW_FILENAME = "live-preview.json"
 LIVE_PREVIEW_SCENE_FILENAME = "live-preview-scene.json"
+MAX_PREVIEW_STEPS = 2000
+DEFAULT_NO_TARGET_STEPS = 600
+DEFAULT_MAX_PREVIEW_FRAMES = 250
 
 _BROWSER_SCENE_MOD = None
 
@@ -194,17 +197,20 @@ def capture_live_preview_clip(
     mean_reward: float | None = None,
     scene_sha256: str | None = None,
     reset_options: dict | None = None,
-    max_steps: int = 200,
-    stride: int = 2,
+    max_steps: int | None = None,
+    stride: int | None = None,
+    max_frames: int = DEFAULT_MAX_PREVIEW_FRAMES,
     control_hz: int = 50,
 ) -> dict:
-    """Roll out a bounded deterministic preview clip on `env` and pack real MuJoCo body poses."""
+    """Roll out a deterministic full-episode preview clip on `env` and pack real MuJoCo body poses."""
     obs, _ = env.reset(options=reset_options) if reset_options else env.reset()
     model = env.model
     data = env.data
     has_bodies = _has_real_body_poses(model, data)
+    target = getattr(env, "target", None)
+    ref_len = len(target) if target is not None and len(target) > 0 else None
     scratch_data = None
-    if has_bodies and getattr(env, "target", None) is not None:
+    if has_bodies and ref_len is not None:
         try:
             import mujoco
 
@@ -223,8 +229,10 @@ def capture_live_preview_clip(
     max_tilt = 0.0
     sq_err_sum = 0.0
     sq_err_count = 0
-    step_stride = max(1, int(stride))
-    limit = max(10, min(300, int(max_steps)))
+    raw_limit = (ref_len if ref_len is not None else DEFAULT_NO_TARGET_STEPS) if max_steps is None else int(max_steps)
+    limit = max(10, min(MAX_PREVIEW_STEPS, raw_limit))
+    frame_budget = max(20, min(300, int(max_frames)))
+    step_stride = max(2, math.ceil(limit / frame_budget)) if stride is None else max(1, int(stride))
     dt = 1.0 / max(1, int(control_hz))
 
     def record_frame(step_idx: int, tilt_deg: float):
@@ -255,9 +263,13 @@ def capture_live_preview_clip(
             fallback_frames.append(entry)
 
     record_frame(0, 0.0)
+    last_step = 0
+    terminated_early = False
+    completed_full = False
     for step_idx in range(1, limit + 1):
         action = predict_fn(obs)
         obs, _reward, terminated, truncated, info = env.step(action)
+        last_step = step_idx
         tilt_deg = float(
             info.get("tiltDeg", info.get("tiltDegrees", info.get("tilt", 0.0))) or 0.0
         )
@@ -278,10 +290,18 @@ def capture_live_preview_clip(
             diff = actual_rel - env.target[idx]
             sq_err_sum += float(np.mean(diff * diff))
             sq_err_count += 1
-        if step_idx % step_stride == 0 or terminated or truncated:
+        is_last = step_idx == limit
+        if step_idx % step_stride == 0 or terminated or truncated or is_last:
             record_frame(step_idx, tilt_deg)
-        if terminated or truncated:
+        if terminated:
+            terminated_early = True
             break
+        if truncated:
+            completed_full = True
+            break
+
+    if not terminated_early and (completed_full or (ref_len is not None and last_step >= ref_len)):
+        completed_full = True
 
     rmse = math.sqrt(sq_err_sum / sq_err_count) if sq_err_count > 0 else None
     payload: dict = {
@@ -292,8 +312,13 @@ def capture_live_preview_clip(
         "timesteps": int(timesteps),
         "fps": round(control_hz / step_stride, 2),
         "maxTiltDeg": round(max_tilt, 2),
+        "capturedDurationSec": round(last_step * dt, 2),
+        "terminatedEarly": terminated_early,
+        "fullEpisode": completed_full,
         "capturedAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
     }
+    if ref_len is not None:
+        payload["referenceDurationSec"] = round(ref_len * dt, 2)
     if has_bodies and body_frames:
         payload["renderKind"] = "mujoco-scene"
         payload["bodyCount"] = int(model.nbody)

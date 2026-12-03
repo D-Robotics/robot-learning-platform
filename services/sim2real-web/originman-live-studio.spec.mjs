@@ -690,3 +690,225 @@ test('OriginmanLiveTraining3D computes per-body error heatmap, switches round hi
     dom.window.close();
   }
 });
+
+test('Python live_preview.py captures full multi-block choreography under 512 KB and flags early termination', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rdk-live-preview-full-'));
+  try {
+    const pyScript = `
+import json, sys
+from pathlib import Path
+import numpy as np
+sys.path.insert(0, "engines/originman-dance-ppo")
+from live_preview import ORIGINMAN_JOINT_ORDER, capture_live_preview_clip, write_live_preview
+
+class FakeJoint:
+    def __init__(self, idx): self.id = idx
+
+class FakeModel:
+    def __init__(self, nbody=22):
+        self.nbody = nbody
+        self.jnt_qposadr = list(range(7, 27))
+    def joint(self, name):
+        return FakeJoint(ORIGINMAN_JOINT_ORDER.index(name))
+
+class FakeData:
+    def __init__(self, nbody=22):
+        self.qpos = np.zeros(27, dtype=np.float64)
+        self.qpos[2] = 0.223
+        self.qpos[3] = 1.0
+        self.xpos = np.zeros((nbody, 3), dtype=np.float64)
+        self.xpos[:, 2] = 0.223
+        self.xquat = np.zeros((nbody, 4), dtype=np.float64)
+        self.xquat[:, 0] = 1.0
+        self.subtree_com = np.zeros((nbody, 3), dtype=np.float64)
+        self.subtree_com[1] = [0.0, 0.0, 0.24]
+
+class LongChoreoEnv:
+    def __init__(self, total_steps=706, fall_at=None):
+        self.model = FakeModel(22)
+        self.data = FakeData(22)
+        self.stance = self.data.qpos.copy()
+        self.qpos = np.arange(9, 27)
+        self.neutral = self.stance[self.qpos]
+        self.target = np.zeros((total_steps, 18), dtype=np.float64)
+        self.tick = 0
+        self.fall_at = fall_at
+    def reset(self, options=None):
+        self.tick = 0
+        return np.zeros(4, dtype=np.float32), {}
+    def step(self, action):
+        self.tick += 1
+        failed = self.fall_at is not None and self.tick >= self.fall_at
+        complete = (self.tick >= len(self.target)) and not failed
+        return np.zeros(4, dtype=np.float32), 1.0, failed, complete, {"tilt": 24.5 if self.tick > 600 else 4.0}
+
+# 1. Full 14.12s (706-step) choreography must not truncate at 200 steps and must stay under 512 KB
+full_clip = capture_live_preview_clip(
+    LongChoreoEnv(706), lambda obs: np.zeros(18),
+    engine="originman-reference-ppo",
+    iteration=12, total_iterations=123, timesteps=49152, mean_reward=0.28,
+)
+out = write_live_preview(Path(sys.argv[1]), full_clip)
+raw_bytes = out.read_bytes()
+assert len(raw_bytes) < 524_288, f"expected < 512KB, got {len(raw_bytes)}"
+loaded = json.loads(raw_bytes.decode("utf-8"))
+assert loaded["capturedDurationSec"] == 14.12
+assert loaded["referenceDurationSec"] == 14.12
+assert loaded["fullEpisode"] is True
+assert loaded["terminatedEarly"] is False
+assert loaded["frameTimes"][-1] == 14.12
+assert loaded["frameCount"] <= 260
+assert loaded["maxTiltDeg"] == 24.5
+
+# 2. Early fall must be flagged explicitly with captured vs reference duration
+fall_clip = capture_live_preview_clip(
+    LongChoreoEnv(706, fall_at=115), lambda obs: np.zeros(18),
+    engine="originman-reference-ppo",
+    iteration=1, total_iterations=123, timesteps=4096, mean_reward=-0.01,
+)
+assert fall_clip["terminatedEarly"] is True
+assert fall_clip["fullEpisode"] is False
+assert fall_clip["capturedDurationSec"] == 2.3
+assert fall_clip["referenceDurationSec"] == 14.12
+`;
+    execFileSync('python3', ['-c', pyScript, tmpDir], { encoding: 'utf8' });
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('OriginmanLiveTraining3D finishes current round before seamlessly swapping to queued newer rounds', async () => {
+  const dom = new JSDOM('<div id="run-live-3d-panel" hidden></div>', {
+    url: 'https://platform.test/learning/originman-reference-run.html?runId=run_queue_3d',
+    pretendToBeVisual: true,
+  });
+  const { window } = dom;
+  const { document } = window;
+  let rafQueue = [];
+  window.requestAnimationFrame = (cb) => {
+    rafQueue.push(cb);
+    return rafQueue.length;
+  };
+  window.cancelAnimationFrame = () => {
+    rafQueue = [];
+  };
+  window.OriginmanWebGL = {
+    supported: () => true,
+    create: () => ({
+      showFrame: () => {},
+      setGhostFrame: () => {},
+      setCamera: () => {},
+      setPreset: () => {},
+      setXRay: () => {},
+      setHeatmap: () => {},
+      attachOrbitControls: () => () => {},
+      dispose: () => {},
+    }),
+  };
+
+  const bodyCount = 4;
+  const frameCount = 10;
+  const makeBodies = () =>
+    Buffer.from(new Float32Array(frameCount * bodyCount * 7).buffer).toString('base64');
+  const frameTimes = Array.from({ length: frameCount }, (_, i) => Number((i * 1.569).toFixed(3)));
+  frameTimes[frameCount - 1] = 14.12;
+  const makeClip = (iteration) => ({
+    schemaVersion: 1,
+    renderKind: 'mujoco-scene',
+    engine: 'originman-reference-ppo',
+    iteration,
+    totalIterations: 123,
+    timesteps: iteration * 4096,
+    meanReward: 0.05 * iteration,
+    trackingRmseRad: Math.max(0.02, 0.2 - 0.01 * iteration),
+    maxTiltDeg: 18.2,
+    fps: 10,
+    capturedDurationSec: 14.12,
+    referenceDurationSec: 14.12,
+    fullEpisode: true,
+    terminatedEarly: false,
+    bodyCount,
+    frameCount,
+    frameTimes,
+    bodiesSamples: makeBodies(),
+    refBodiesSamples: makeBodies(),
+    capturedAt: `2026-12-03T00:00:${String(iteration).padStart(2, '0')}Z`,
+  });
+  const fakeScene = {
+    sceneSha256: 'c'.repeat(64),
+    scene: { version: 1, bodyCount, geoms: [], meshes: { 0: { vertices: '', faces: '' } } },
+  };
+  let serverClip = makeClip(1);
+  const host = document.getElementById('run-live-3d-panel');
+  const viewer = mountOriginmanLiveTraining3D({
+    container: host,
+    document,
+    window,
+    pollIntervalMs: 60_000,
+    fetchImpl: async (url) => {
+      if (String(url).includes('/live-preview-scene')) {
+        return Response.json({ ok: true, available: true, ...fakeScene });
+      }
+      return Response.json({ ok: true, available: true, preview: serverClip });
+    },
+  });
+  const tickRaf = (tsMs) => {
+    const callbacks = rafQueue.splice(0, rafQueue.length);
+    for (const cb of callbacks) cb(tsMs);
+  };
+
+  try {
+    viewer.updateRun({
+      run: { id: 'run_queue_3d', taskId: 'originman-reference-track', status: 'running' },
+      runId: 'run_queue_3d',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(viewer.getPlaybackState().iteration, 1);
+    assert.equal(viewer.getPlaybackState().durationSec, 14.12);
+    assert.match(host.textContent, /全程 14\.1s/);
+
+    // Advance Round 1 partway (not finished yet)
+    tickRaf(100);
+    tickRaf(180); // dt=0.08s @ 10fps -> cursor=0.8
+    tickRaf(260); // cursor=1.6
+    assert.ok(viewer.getPlaybackState().playCursor > 1.0);
+
+    // Poll Round 5 and Round 9 while Round 1 is mid-playback: must NOT interrupt Round 1!
+    serverClip = makeClip(5);
+    await viewer.pollOnce();
+    serverClip = makeClip(9);
+    await viewer.pollOnce();
+    const midState = viewer.getPlaybackState();
+    assert.equal(midState.iteration, 1);
+    assert.ok(midState.playCursor > 1.0, 'playCursor must not reset mid-round');
+    assert.equal(midState.pendingIteration, 9);
+    assert.match(host.textContent, /第 9 轮就绪 · 播完当前第 1 轮切换/);
+    assert.match(host.textContent, /立即切到最新 \(第 9 轮\)/);
+
+    // Finish playing Round 1 through its final frame: must seamlessly swap to Round 9!
+    for (let step = 1; step <= 14; step++) {
+      tickRaf(260 + step * 80);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const swappedState = viewer.getPlaybackState();
+    assert.equal(swappedState.iteration, 9);
+    assert.equal(swappedState.pendingIteration, null);
+
+    // Queue Round 12 mid-play, then click the follow button to jump immediately
+    tickRaf(2000);
+    tickRaf(2080);
+    serverClip = makeClip(12);
+    await viewer.pollOnce();
+    assert.equal(viewer.getPlaybackState().iteration, 9);
+    assert.equal(viewer.getPlaybackState().pendingIteration, 12);
+    const jumpBtn = host.querySelector('.run-live-3d-round-btn.is-follow');
+    assert.ok(jumpBtn);
+    jumpBtn.click();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(viewer.getPlaybackState().iteration, 12);
+    assert.equal(viewer.getPlaybackState().pendingIteration, null);
+  } finally {
+    viewer.dispose();
+    dom.window.close();
+  }
+});
