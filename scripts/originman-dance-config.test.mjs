@@ -300,7 +300,12 @@ test('Studio previews and submits a pinned preset or composition in the same con
       );
       assert.equal(draft.studioNavigation.arguments.url, draft.links.simulationPreview);
     } else {
-      assert.equal(draft.links, undefined);
+      assert.equal(
+        draft.links.simulationPreview,
+        'https://platform.test/robotics-learning/originman-reference.html?mode=blocks&blocks=wave%3A1%2Cbow%3A1&trajectorySha256=' +
+          originalDigest,
+      );
+      assert.equal(draft.studioNavigation.arguments.url, draft.links.simulationPreview);
     }
     assert.equal(Object.hasOwn(draft, 'workspaceAccountId'), false);
     assert.equal(draft.nextTool, trainName);
@@ -491,4 +496,354 @@ test('compactMotionPreview and prepareReferenceDance surface beginner-friendly C
     /参考舞蹈已校验通过（18\.4 秒；全部 5 关节参与训练，.*右肘 140°.*）。请选择一个支持跟跳的 Worker。/,
   );
   assert.match(prepared.response.delivery, /preview\.jointSummary.*度数 °.*全部关节/);
+});
+
+test('Batch 3 UX fixes: schemas, multi-token catalog, idle GPU pick, resumeFromRunId, Studio auth, screening details, and replay recovery', async () => {
+  const {
+    ORIGINMAN_MOTION_TOOLS,
+    filterOriginmanMotionCatalog,
+    validateReferenceDance,
+    prepareReferenceDance,
+  } = await import('../plugins/rdk-robot-learning-platform/scripts/originman-motion.mjs');
+  const { DANCE_TRAINING_TOOLS } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/dance-training.mjs');
+  const { developmentTargets } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/development-targets.mjs');
+  const { iterateReferenceDance } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/dance-iteration.mjs');
+  const { PluginRequestError, publicFailure } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/plugin-errors.mjs');
+
+  // #5: preview schema omits retainedTrajectorySha256 & forbids displayName on presetId; train forbids legacy keys on blocks
+  const previewSchema = ORIGINMAN_MOTION_TOOLS.find(
+    (t) => t.name === 'rdk_originman_motion_preview',
+  ).inputSchema;
+  assert.equal(Object.hasOwn(previewSchema.properties, 'retainedTrajectorySha256'), false);
+  assert.ok(
+    previewSchema.oneOf[0].not.anyOf.some((rule) => rule.required?.includes('displayName')),
+  );
+  const trainDanceSchema = DANCE_TRAINING_TOOLS[0].inputSchema.properties.dance;
+  assert.ok(
+    trainDanceSchema.oneOf
+      .find((b) => b.required?.includes('blocks'))
+      .not.anyOf.some((rule) => rule.required?.includes('title')),
+  );
+  assert.doesNotThrow(() =>
+    validateReferenceDance({ blocks: [{ id: 'wave', repeats: 2 }], displayName: '功夫迎宾舞' }),
+  );
+  assert.throws(
+    () => validateReferenceDance({ blocks: [{ id: 'wave', repeats: 99 }] }),
+    /第 1 段.*wave.*repeats/,
+  );
+  await assert.rejects(
+    prepareReferenceDance({ presetId: 'g1_show', referenceTrainingSteps: 10000 }, 'ctx-step-hint', {
+      previewOriginmanMotion: async () => ({ preview: { trajectorySha256: 'a'.repeat(64) } }),
+    }),
+    /建议改为 8192/,
+  );
+
+  // #19: multi-token NFKC OR search, categories list, category hides unrelated presets, query includes unavailable
+  const sampleCatalog = {
+    presets: [{ id: 'g1_show', displayName: '开场秀', seconds: 20 }],
+    motions: [
+      { id: 'wave', displayName: '挥手', category: '手势' },
+      { id: 'bow', displayName: '鞠躬', category: '礼仪' },
+      { id: 'wing_chun', displayName: '咏春拳', category: '功夫' },
+    ],
+    unavailableMotions: [{ id: 'backflip', displayName: '后空翻', category: '特技' }],
+  };
+  const multiSearch = filterOriginmanMotionCatalog(sampleCatalog, { query: '挥手，鞠躬 后空翻' });
+  assert.deepEqual(
+    multiSearch.motions.map((m) => m.id),
+    ['wave', 'bow'],
+  );
+  assert.deepEqual(
+    multiSearch.unavailableMotions.map((m) => m.id),
+    ['backflip'],
+  );
+  assert.deepEqual(multiSearch.categories, ['手势', '礼仪', '功夫']);
+  const catOnly = filterOriginmanMotionCatalog(sampleCatalog, { category: '功夫' });
+  assert.equal(catOnly.presets.length, 0);
+  assert.deepEqual(
+    catOnly.motions.map((m) => m.id),
+    ['wing_chun'],
+  );
+
+  // #6: developmentTargets sorts idle GPU first & surfaces load; iterateReferenceDance picks idle GPU & reconstructs blocks
+  const targets = await developmentTargets(
+    { action: 'list-compute', engine: 'originman-reference-ppo' },
+    {
+      baseUrl: 'https://platform.test/robotics-learning',
+      authentication: { status: async () => ({ authenticated: true, accountId: 'lx131' }) },
+      request: async () => ({
+        computeResources: [
+          {
+            id: 'gpu-busy',
+            name: 'GPU 0',
+            status: 'online',
+            mock: false,
+            engines: ['originman-reference-ppo'],
+            gpuName: 'RTX 5090',
+            activeJobs: 1,
+            queuedJobs: 2,
+            maxConcurrentJobs: 1,
+          },
+          {
+            id: 'gpu-idle',
+            name: 'GPU 1',
+            status: 'online',
+            mock: false,
+            engines: ['originman-reference-ppo'],
+            gpuName: 'RTX 5090',
+            activeJobs: 0,
+            queuedJobs: 0,
+            maxConcurrentJobs: 1,
+          },
+        ],
+      }),
+    },
+  );
+  assert.equal(targets.compute[0].id, 'gpu-idle');
+  assert.equal(targets.compute[0].idle, true);
+  assert.equal(targets.compute[1].idle, false);
+  assert.match(targets.studentReply, /GPU 1.*空闲/);
+
+  // #7: iterateReferenceDance reconstructs blocks composition & picks idle GPU
+  const digest = 'c'.repeat(64);
+  let submittedArgs = null;
+  const iterResult = await iterateReferenceDance(
+    { goal: 'reference-board-ready', runId: 'run-parent-1', additionalSteps: 262144 },
+    {
+      baseUrl: 'https://platform.test/robotics-learning',
+      contextId: 'iter-b3',
+      upstream: {
+        async readTrainingRun() {
+          return {
+            id: 'run-parent-1',
+            taskId: 'originman-reference-track',
+            status: 'completed',
+            metrics: {
+              trainingSteps: 8192,
+              originmanReference: { qualityGatePassed: false, ppoStabilityPassed: true },
+            },
+            training: {
+              originmanReferenceComposition: {
+                source: 'blocks',
+                blocks: [
+                  { id: 'wave', repeats: 1 },
+                  { id: 'bow', repeats: 2 },
+                ],
+                bpm: 110,
+                transitionSeconds: 0.5,
+                displayName: '迎宾礼',
+                trajectorySha256: digest,
+              },
+            },
+          };
+        },
+        async readOnlineComputeSummary() {
+          return {
+            onlineCount: 2,
+            idleCount: 1,
+            resources: [
+              { id: 'gpu-busy', name: 'GPU 0', idle: false, activeJobs: 1, queuedJobs: 0 },
+              { id: 'gpu-idle', name: 'GPU 1', idle: true, activeJobs: 0, queuedJobs: 0 },
+            ],
+          };
+        },
+        async previewOriginmanMotion(comp) {
+          return {
+            preview: {
+              trajectorySha256: digest,
+              stanceProfile: 'source-neutral-v1',
+              displayName: comp.displayName,
+            },
+          };
+        },
+        async submitOriginmanMotion(args) {
+          submittedArgs = args;
+          return { run: { id: 'run-child-2', status: 'queued' } };
+        },
+      },
+    },
+  );
+  assert.equal(iterResult.runId, 'run-child-2');
+  assert.equal(submittedArgs.computeResourceId, 'gpu-idle');
+  assert.equal(submittedArgs.retainedTrajectorySha256, undefined);
+  assert.deepEqual(submittedArgs.composition, {
+    blocks: [
+      { id: 'wave', repeats: 1 },
+      { id: 'bow', repeats: 2 },
+    ],
+    bpm: 110,
+    transitionSeconds: 0.5,
+    displayName: '迎宾礼',
+  });
+
+  // #18: PluginRequestError forwards details through publicFailure
+  const screenErr = new PluginRequestError('SCREENING_FAILED', '姿态不稳', {
+    httpStatus: 422,
+    details: { screening: { firstFailedFrame: 42, maxTiltDeg: 38.4 } },
+  });
+  assert.deepEqual(publicFailure(screenErr).details, {
+    screening: { firstFailedFrame: 42, maxTiltDeg: 38.4 },
+  });
+
+  // #7 + #8 + #22 via experienceProxy: Studio openBrowser:false, resumeFromRunId/seed + default repeats, accountId on 404, replay recovery
+  let authLoginArgs = null;
+  let trainSubmittedPayload = null;
+  let recoveredCalls = 0;
+  let videoRecovered = false;
+  const proxy = experienceProxy(
+    {
+      async request() {
+        return { capabilities: {} };
+      },
+      async previewOriginmanMotion(composition) {
+        return {
+          ok: true,
+          workspaceAccountId: 'lx131',
+          preview: {
+            trajectorySha256: digest,
+            stanceProfile: 'source-neutral-v1',
+            composition,
+            seconds: 12.5,
+            frames: 625,
+          },
+        };
+      },
+      async submitOriginmanMotion(args) {
+        trainSubmittedPayload = args;
+        return {
+          ok: true,
+          taskId: 'originman-reference-track',
+          accountId: 'lx131',
+          run: { id: 'run-resumed-1', status: 'queued', taskId: 'originman-reference-track' },
+        };
+      },
+      async readTrainingRun(runId) {
+        if (runId === 'missing-run-1234') {
+          throw new PluginRequestError('SIM2REAL_RUN_NOT_FOUND', 'not found', { httpStatus: 404 });
+        }
+        return {
+          id: 'run-recover-1',
+          taskId: 'originman-reference-track',
+          status: 'completed',
+          mock: false,
+          artifact: { sha256: 'b'.repeat(64), format: 'onnx', deployable: true },
+          metrics: {
+            originmanReference: {
+              qualityGatePassed: true,
+              replay: { sha256: 'a'.repeat(64), frames: 300 },
+              ...(videoRecovered
+                ? {
+                    video: {
+                      file: 'dance-replay.mp4',
+                      sha256: 'e'.repeat(64),
+                      sizeBytes: 12345,
+                      policySha256: 'b'.repeat(64),
+                      sourceReplaySha256: 'a'.repeat(64),
+                    },
+                  }
+                : {}),
+            },
+          },
+          ...(videoRecovered
+            ? { links: { danceVideo: './api/v1/duck/runs/run-recover-1/dance-video' } }
+            : {}),
+        };
+      },
+      async recoverReferenceReplay() {
+        recoveredCalls += 1;
+        videoRecovered = true;
+        return { ok: true, state: 'completed' };
+      },
+    },
+    {
+      env: { RDK_SIM2REAL_MCP_BASE_URL: 'https://platform.test/robotics-learning' },
+      authentication: {
+        audience: 'https://platform.test/robotics-learning',
+        async status() {
+          return { authenticated: true, accountId: 'lx131', expiresAt: Date.now() + 86400_000 * 5 };
+        },
+        async call(name, args) {
+          authLoginArgs = { name, args };
+          if (name === 'rdk_auth_status') {
+            return {
+              authenticated: true,
+              accountId: 'lx131',
+              expiresAt: Date.now() + 86400_000 * 5,
+            };
+          }
+          return {
+            authenticated: false,
+            verificationUrl:
+              'https://platform.test/robotics-learning/api/sso/plugin/authorize?id=1',
+            userCode: '12345678',
+          };
+        },
+      },
+    },
+  );
+  await proxy('initialize', { clientInfo: { name: 'RDK Studio', version: '1.0.0' } });
+  await proxy('tools/call', { name: 'rdk_auth_login', arguments: {} });
+  assert.equal(authLoginArgs.args.openBrowser, false);
+  const authStatus = (await proxy('tools/call', { name: 'rdk_auth_status', arguments: {} }))
+    .structuredContent;
+  assert.match(authStatus.studentReply, /当前账号：lx131/);
+
+  const previewed = (
+    await proxy('tools/call', {
+      name: 'rdk_originman_motion_preview',
+      arguments: { blocks: [{ id: 'wave' }, { id: 'bow' }], displayName: '迎宾舞' },
+    })
+  ).structuredContent;
+  const trained = await proxy('tools/call', {
+    name: 'rdk_originman_dance_train',
+    arguments: {
+      ...previewed.nextArguments,
+      dance: {
+        blocks: [
+          { id: 'wave', repeats: 1 },
+          { id: 'bow', repeats: 1 },
+        ],
+        bpm: 100,
+        transitionSeconds: 0.4,
+        displayName: '迎宾舞',
+      },
+      computeResourceId: 'gpu-idle',
+      resumeFromRunId: 'run-parent-1',
+      seed: 42,
+    },
+  });
+  assert.notEqual(trained.isError, true, JSON.stringify(trained));
+  assert.equal(trained.structuredContent.accountId, 'lx131');
+  assert.equal(trainSubmittedPayload.resumeFromRunId, 'run-parent-1');
+  assert.equal(trainSubmittedPayload.seed, 42);
+
+  const notFound = await proxy('tools/call', {
+    name: 'rdk_originman_dance_replay_read',
+    arguments: { runId: 'missing-run-1234' },
+  });
+  assert.equal(notFound.isError, true);
+  assert.match(notFound.structuredContent.studentReply, /lx131.*rdk_auth_switch_account/);
+
+  const beforeRecover = (
+    await proxy('tools/call', {
+      name: 'rdk_originman_dance_replay_read',
+      arguments: { runId: 'run-recover-1' },
+    })
+  ).structuredContent;
+  assert.equal(beforeRecover.replayRecoverable, true);
+  assert.equal(beforeRecover.runDelivery.replay, 'recoverable');
+  const afterRecover = (
+    await proxy('tools/call', {
+      name: 'rdk_originman_dance_replay_read',
+      arguments: { runId: 'run-recover-1', recover: true },
+    })
+  ).structuredContent;
+  assert.equal(recoveredCalls, 1);
+  assert.equal(afterRecover.replayRecoveryState, 'completed');
+  assert.equal(afterRecover.runDelivery.replay, 'simulation');
+  assert.ok(afterRecover.links?.danceVideo);
 });

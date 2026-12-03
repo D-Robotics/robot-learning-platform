@@ -100,7 +100,10 @@ export async function iterateReferenceDance(
     if (typeof preferred === 'string' && preferred.trim()) return preferred.trim();
     if (typeof upstream.readOnlineComputeSummary === 'function') {
       const summary = await upstream.readOnlineComputeSummary({ signal }).catch(() => null);
-      const first = summary?.resources?.[0]?.id;
+      const resources = Array.isArray(summary?.resources) ? summary.resources : [];
+      const idle = resources.find((item) => item?.idle === true && typeof item.id === 'string');
+      if (idle?.id) return idle.id;
+      const first = resources[0]?.id;
       if (first) return first;
     }
     throw Error('未找到可用的在线跟跳算力机，请先指定 computeResourceId。');
@@ -204,14 +207,55 @@ export async function iterateReferenceDance(
     const prevSeed = Number(parentRun.training?.originmanReferenceSummary?.seed ?? 7);
     nextSeed = refMetrics.ppoStabilityPassed === false ? prevSeed + 1 : prevSeed;
     const comp = parentRun.training?.originmanReferenceComposition;
-    const trajSha =
-      comp?.trajectorySha256 ?? parentRun.training?.originmanReferenceSummary?.trajectorySha256;
-    if (typeof trajSha === 'string' && /^[a-f0-9]{64}$/.test(trajSha)) {
-      retainedTrajectorySha256 = trajSha;
-      displayName = comp?.displayName ?? parentRun.label ?? 'OriginMan 参考跟跳';
-      bpm = typeof comp?.bpm === 'number' ? comp.bpm : 100;
-    } else {
-      throw Error('原 Run 缺少可追溯的参考轨迹摘要，无法自动发起下一轮跟跳迭代。');
+    let reconstructed = null;
+    if (typeof comp?.source === 'string' && comp.source.startsWith('preset:')) {
+      const presetId = comp.source.slice('preset:'.length).trim();
+      if (/^[a-z0-9][a-z0-9_-]{0,63}$/.test(presetId)) reconstructed = { presetId };
+    } else if (comp?.source === 'blocks' && Array.isArray(comp.blocks) && comp.blocks.length) {
+      const blocks = comp.blocks
+        .filter((b) => typeof b?.id === 'string' && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(b.id))
+        .map((b) => ({
+          id: b.id,
+          ...(Number.isInteger(b.repeats) && b.repeats >= 1 && b.repeats <= 8
+            ? { repeats: b.repeats }
+            : {}),
+        }));
+      if (blocks.length === comp.blocks.length) {
+        reconstructed = {
+          blocks,
+          ...(typeof comp.bpm === 'number' && Number.isFinite(comp.bpm) ? { bpm: comp.bpm } : {}),
+          ...(typeof comp.transitionSeconds === 'number' && Number.isFinite(comp.transitionSeconds)
+            ? { transitionSeconds: comp.transitionSeconds }
+            : {}),
+          ...(typeof comp.displayName === 'string' && comp.displayName.trim()
+            ? { displayName: comp.displayName.trim().slice(0, 80) }
+            : {}),
+        };
+      }
+    }
+    if (reconstructed && typeof upstream.previewOriginmanMotion === 'function') {
+      const { preview } = await upstream.previewOriginmanMotion(reconstructed, { signal });
+      if (
+        typeof preview?.trajectorySha256 === 'string' &&
+        /^[a-f0-9]{64}$/.test(preview.trajectorySha256)
+      ) {
+        composition = reconstructed;
+        expectedTrajectorySha256 = preview.trajectorySha256;
+        expectedStanceProfile = preview.stanceProfile ?? null;
+        displayName =
+          preview.displayName ?? comp?.displayName ?? parentRun.label ?? 'OriginMan 参考跟跳';
+      }
+    }
+    if (!composition) {
+      const trajSha =
+        comp?.trajectorySha256 ?? parentRun.training?.originmanReferenceSummary?.trajectorySha256;
+      if (typeof trajSha === 'string' && /^[a-f0-9]{64}$/.test(trajSha)) {
+        retainedTrajectorySha256 = trajSha;
+        displayName = comp?.displayName ?? parentRun.label ?? 'OriginMan 参考跟跳';
+        bpm = typeof comp?.bpm === 'number' ? comp.bpm : 100;
+      } else {
+        throw Error('原 Run 缺少可追溯的参考轨迹摘要，无法自动发起下一轮跟跳迭代。');
+      }
     }
   } else {
     if (totalBudget < 8192) {

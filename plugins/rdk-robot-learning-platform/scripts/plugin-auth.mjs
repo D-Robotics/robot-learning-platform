@@ -375,9 +375,9 @@ export function createPluginAuth({
       nextAction: native
         ? recovery
         : pending?.rejectedAccount
-          ? '刚才确认的是原账号。先在浏览器切到目标账号，再说“切换学习平台账号”。'
+          ? '刚才确认的是原账号。请点击授权页的「切换其他账号」按钮切到目标账号，再说“切换学习平台账号”。'
           : pending?.previousAccountId
-            ? '在浏览器用目标账号完成授权。如果页面仍显示原账号，请先在浏览器切换账号。'
+            ? '在浏览器用目标账号完成授权。如果页面仍显示原账号，请直接点击页面上的「切换其他账号」。'
             : pending
               ? '在浏览器确认当前连接码，再调用rdk_auth_status；不需要重新申请验证码。'
               : expiredSession

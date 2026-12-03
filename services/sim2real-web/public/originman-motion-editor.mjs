@@ -441,6 +441,24 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
         void visual?.open({ presetId: preset.value,
           ...(selection.trajectorySha256 &&
             { expectedTrajectorySha256: selection.trajectorySha256 }) });
+      } else if (mode.value === 'blocks' && Array.isArray(selection.blocks) && selection.blocks.length) {
+        const mapped = selection.blocks
+          .map((item) => {
+            const found = catalog.motions.find(({ id }) => id === item.id);
+            return found ? { id: found.id, motion: found, repeats: item.repeats ?? 1 } : null;
+          })
+          .filter(Boolean);
+        if (mapped.length === selection.blocks.length) {
+          blocks.length = 0;
+          blocks.push(...mapped);
+          if (Number.isFinite(selection.bpm)) bpm.value = String(selection.bpm);
+          if (Number.isFinite(selection.transitionSeconds)) {
+            transition.value = String(selection.transitionSeconds);
+          }
+          renderSequence();
+          setPrepareState();
+          void prepareCurrent();
+        }
       } else if (mode.value === 'blocks' && catalog.motions.some(({ id }) => id === selection.motionId)) {
         action.value = selection.motionId;
         void visual?.open({ motionId: action.value });

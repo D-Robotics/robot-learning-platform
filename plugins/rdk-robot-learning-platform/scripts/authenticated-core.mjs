@@ -506,19 +506,42 @@ export async function connectAuthenticatedCore({
     }
     if (!response.ok || value?.ok !== true) {
       const code = value?.error ?? value?.code;
+      const screening =
+        value?.screening && typeof value.screening === 'object' ? value.screening : null;
+      let message =
+        request.method && typeof value?.message === 'string'
+          ? value.message.slice(0, 500)
+          : '平台未能完成这项工作区查询。';
+      if (screening) {
+        const loc = screening.failureLocation;
+        const locParts = [];
+        if (loc?.blockNumber) {
+          locParts.push(`第 ${loc.blockNumber} 段${loc.motionId ? `（${loc.motionId}）` : ''}`);
+        } else if (Array.isArray(loc?.betweenBlocks) && loc.betweenBlocks.length === 2) {
+          locParts.push(`第 ${loc.betweenBlocks[0]}→${loc.betweenBlocks[1]} 段过渡`);
+        }
+        if (Number.isInteger(screening.firstFailedFrame)) {
+          locParts.push(`第 ${screening.firstFailedFrame} 帧`);
+        }
+        if (typeof screening.maxTiltDeg === 'number' && Number.isFinite(screening.maxTiltDeg)) {
+          locParts.push(`最大倾角 ${screening.maxTiltDeg.toFixed(1)}°`);
+        }
+        if (locParts.length && !message.includes(locParts[0])) {
+          message = `${message}（定位：${locParts.join('，')}）`.slice(0, 500);
+        }
+      }
       throw new PluginRequestError(
         typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,100}$/.test(code)
           ? code
           : 'WORKSPACE_READ_FAILED',
-        request.method && typeof value?.message === 'string'
-          ? value.message.slice(0, 500)
-          : '平台未能完成这项工作区查询。',
+        message,
         {
           httpStatus: response.ok ? 502 : response.status,
           retryable: value?.retryable === true,
           ...(typeof value?.nextAction === 'string' && {
             nextAction: value.nextAction.slice(0, 500),
           }),
+          ...(screening ? { details: { screening } } : {}),
         },
       );
     }
@@ -881,6 +904,7 @@ export async function connectAuthenticatedCore({
         httpStatus: 502,
       });
     if (!testing) return { computeResource: resource, nextTool: 'rdk_compute_resource_test' };
+    const load = computeLoadFields(resource);
     return {
       id,
       ok: true,
@@ -895,10 +919,46 @@ export async function connectAuthenticatedCore({
       vramMb: resource.vramMb,
       mock: resource.mock,
       engines: resource.engines ?? value.engines,
+      ...load,
       ...(value.diagnostic && {
         diagnostic: value.diagnostic,
         recovery: value.diagnostic.recovery,
       }),
+    };
+  }
+  function computeLoadFields(item) {
+    const activeJobs =
+      Number.isInteger(item?.activeJobs) && item.activeJobs >= 0 ? item.activeJobs : 0;
+    const queuedJobs =
+      Number.isInteger(item?.queuedJobs) && item.queuedJobs >= 0 ? item.queuedJobs : 0;
+    const maxConcurrentJobs =
+      Number.isInteger(item?.maxConcurrentJobs) && item.maxConcurrentJobs > 0
+        ? item.maxConcurrentJobs
+        : 1;
+    const idle = item?.status === 'online' && queuedJobs === 0 && activeJobs < maxConcurrentJobs;
+    return { activeJobs, queuedJobs, maxConcurrentJobs, idle };
+  }
+  async function listComputeResources(signal) {
+    const { accountId, cookie } = await verifiedWorkspaceSession();
+    const value = await readWorkspaceJson('/compute-resources', signal, accountId, {}, cookie);
+    if (!Array.isArray(value?.computeResources))
+      throw new PluginRequestError('WORKSPACE_INVALID_RESPONSE', '平台未返回算力资源列表。', {
+        httpStatus: 502,
+      });
+    const computeResources = value.computeResources.map((item) => ({
+      ...item,
+      ...computeLoadFields(item),
+    }));
+    const onlineReal = computeResources.filter(
+      (item) => item?.status === 'online' && item?.mock !== true,
+    );
+    const idleCount = onlineReal.filter((item) => item.idle).length;
+    return {
+      ok: true,
+      computeResources,
+      total: computeResources.length,
+      onlineCount: onlineReal.length,
+      idleCount,
     };
   }
   async function listArtifacts(args, signal) {
@@ -1103,16 +1163,30 @@ export async function connectAuthenticatedCore({
             item.engines.includes('originman-reference-ppo') ||
             item.engines.includes('originman-dance-ppo'),
         );
+        const candidates = (referenceReady.length ? referenceReady : onlineReal).map((item) => ({
+          item,
+          load: computeLoadFields(item),
+          tie: Math.random(),
+        }));
+        candidates.sort((a, b) => {
+          if (a.load.idle !== b.load.idle) return a.load.idle ? -1 : 1;
+          const loadDiff =
+            a.load.activeJobs + a.load.queuedJobs - (b.load.activeJobs + b.load.queuedJobs);
+          return loadDiff !== 0 ? loadDiff : a.tie - b.tie;
+        });
+        const idleCount = candidates.filter((entry) => entry.load.idle).length;
         return {
           onlineCount: onlineReal.length,
           readyForReferenceCount: referenceReady.length,
-          resources: onlineReal.slice(0, 8).map((item) => ({
+          idleCount,
+          resources: candidates.slice(0, 8).map(({ item, load }) => ({
             id: item.id,
             name: item.name,
             ...(item.gpuName ? { gpuName: item.gpuName } : {}),
-            ...(Number.isSafeInteger(item.maxConcurrentJobs)
-              ? { maxConcurrentJobs: item.maxConcurrentJobs }
-              : {}),
+            ...(typeof item.cuda === 'boolean' ? { cuda: item.cuda } : {}),
+            ...(item.lastCheckedAt ? { lastCheckedAt: item.lastCheckedAt } : {}),
+            ...(Array.isArray(item.engines) ? { engines: item.engines } : {}),
+            ...load,
           })),
         };
       } catch {
@@ -1321,6 +1395,10 @@ export async function connectAuthenticatedCore({
             trainingSteps,
             seed,
           };
+      const resolvedDisplayName =
+        (typeof displayName === 'string' && displayName.trim()) ||
+        (typeof composition?.displayName === 'string' && composition.displayName.trim()) ||
+        '';
       const result = await post(
         '/runs',
         {
@@ -1329,7 +1407,9 @@ export async function connectAuthenticatedCore({
           requestedVia: 'agent',
           taskId,
           backend: 'local',
-          label: displayName ? `OriginMan · ${displayName}` : 'OriginMan · 参考舞蹈',
+          label: resolvedDisplayName
+            ? `OriginMan · ${resolvedDisplayName}`
+            : 'OriginMan · 参考舞蹈',
           ...(resolvedResumeFrom ? { resumeFrom: resolvedResumeFrom } : {}),
           training: {
             profile: trainingSteps === 8192 ? 'smoke' : 'standard',
@@ -1351,7 +1431,21 @@ export async function connectAuthenticatedCore({
             httpStatus: 502,
           },
         );
-      return { ...result, taskId };
+      return { ...result, taskId, accountId };
+    },
+    async recoverReferenceReplay(runId, { start = true, signal } = {}) {
+      const { accountId, cookie } = await verifiedWorkspaceSession();
+      const requestSignal = AbortSignal.any([
+        AbortSignal.timeout(45_000),
+        ...(signal ? [signal] : []),
+      ]);
+      return readWorkspaceJson(
+        '/runs/' + encodeURIComponent(runId) + '/reference-replay',
+        requestSignal,
+        accountId,
+        { method: start ? 'POST' : 'GET' },
+        cookie,
+      );
     },
     async exportOriginmanCpuBundle({ runId } = {}, { signal } = {}) {
       const { accountId, cookie: sessionCookie } = await verifiedWorkspaceSession();
@@ -3348,6 +3442,7 @@ export async function connectAuthenticatedCore({
       if (
         method === 'tools/call' &&
         ([
+          'rdk_compute_resources_list',
           'rdk_compute_resource_register',
           'rdk_compute_resource_update',
           'rdk_compute_resource_test',
@@ -3359,7 +3454,9 @@ export async function connectAuthenticatedCore({
           const value =
             params.name === 'rdk_artifacts_list'
               ? await listArtifacts(args, options?.signal)
-              : await computeTool(params.name, args, options?.signal);
+              : params.name === 'rdk_compute_resources_list'
+                ? await listComputeResources(options?.signal)
+                : await computeTool(params.name, args, options?.signal);
           return apiResult(value);
         } catch (error) {
           options?.signal?.throwIfAborted();

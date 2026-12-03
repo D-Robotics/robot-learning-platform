@@ -111,45 +111,73 @@ export async function developmentTargets(args, { authentication, request, baseUr
     if (!Array.isArray(records)) throw Error('平台未返回有效的设备清单。');
     return records
       .filter((record) => typeof record?.id === 'string' && record.id)
-      .map((record) => ({
-        id: record.id,
-        name: (kind === 'compute' ? record.name : record.label) || record.id,
-        ...(kind === 'compute'
-          ? {
-              status: record.status,
-              lastCheckedAt: record.lastCheckedAt ?? null,
-              engines: Array.isArray(record.engines) ? record.engines : [],
-              mock: record.mock === true,
-              ...(action === 'list-compute'
-                ? {
-                    realWorker: record.mock === false,
-                    source: record.source ?? 'server-runner',
-                    gpuName: record.gpuName ?? null,
-                    cuda: typeof record.cuda === 'boolean' ? record.cuda : null,
-                  }
-                : {}),
-            }
-          : {
-              tunnelActive: typeof record.tunnelActive === 'boolean' ? record.tunnelActive : null,
-            }),
-      }));
+      .map((record) => {
+        const activeJobs =
+          Number.isInteger(record.activeJobs) && record.activeJobs >= 0 ? record.activeJobs : 0;
+        const queuedJobs =
+          Number.isInteger(record.queuedJobs) && record.queuedJobs >= 0 ? record.queuedJobs : 0;
+        const maxConcurrentJobs =
+          Number.isInteger(record.maxConcurrentJobs) && record.maxConcurrentJobs > 0
+            ? record.maxConcurrentJobs
+            : 1;
+        const idle =
+          record.status === 'online' && queuedJobs === 0 && activeJobs < maxConcurrentJobs;
+        return {
+          id: record.id,
+          name: (kind === 'compute' ? record.name : record.label) || record.id,
+          ...(kind === 'compute'
+            ? {
+                status: record.status,
+                lastCheckedAt: record.lastCheckedAt ?? null,
+                engines: Array.isArray(record.engines) ? record.engines : [],
+                mock: record.mock === true,
+                activeJobs,
+                queuedJobs,
+                maxConcurrentJobs,
+                idle,
+                ...(action === 'list-compute'
+                  ? {
+                      realWorker: record.mock === false,
+                      source: record.source ?? 'server-runner',
+                      gpuName: record.gpuName ?? null,
+                      cuda: typeof record.cuda === 'boolean' ? record.cuda : null,
+                    }
+                  : {}),
+              }
+            : {
+                tunnelActive: typeof record.tunnelActive === 'boolean' ? record.tunnelActive : null,
+              }),
+        };
+      });
+  };
+  const computeLoadTag = (item) => {
+    if (item.status !== 'online') return '';
+    if (item.idle) return '空闲';
+    const busy = `运行中 ${item.activeJobs}/${item.maxConcurrentJobs}`;
+    return item.queuedJobs > 0 ? `${busy}、排队 ${item.queuedJobs}` : busy;
   };
   if (action === 'list-compute') {
     const records = await list('compute');
     await verifyAccount();
     const scoped = records.filter((item) => !local || item.source === 'local-agent');
-    const eligible = scoped.filter(
-      (item) =>
-        item.realWorker &&
-        item.status === 'online' &&
-        (!engine || item.engines.includes(engine)) &&
-        (engine !== 'originman-dance-ppo' || item.source !== 'local-agent'),
-    );
+    const eligible = scoped
+      .filter(
+        (item) =>
+          item.realWorker &&
+          item.status === 'online' &&
+          (!engine || item.engines.includes(engine)) &&
+          (engine !== 'originman-dance-ppo' || item.source !== 'local-agent'),
+      )
+      .sort((a, b) => {
+        if (a.idle !== b.idle) return a.idle ? -1 : 1;
+        return a.activeJobs + a.queuedJobs - (b.activeJobs + b.queuedJobs);
+      });
     const needsCheck = scoped.filter((item) => !eligible.includes(item));
-    const lines = eligible.map(
-      ({ name, source, gpuName, cuda }) =>
-        `${name}（${source === 'local-agent' ? '本机 Agent' : '平台可访问的 Runner'}${gpuName ? ' · ' + gpuName : cuda === true ? ' · 支持 CUDA' : ' · 设备待确认'}）`,
-    );
+    const lines = eligible.map((item) => {
+      const { name, source, gpuName, cuda } = item;
+      const load = computeLoadTag(item);
+      return `${name}（${source === 'local-agent' ? '本机 Agent' : '平台可访问的 Runner'}${gpuName ? ' · ' + gpuName : cuda === true ? ' · 支持 CUDA' : ' · 设备待确认'}${load ? ' · ' + load : ''}）`;
+    });
     return {
       compute: eligible,
       needsCheck,
@@ -185,7 +213,7 @@ export async function developmentTargets(args, { authentication, request, baseUr
         : result.value
             .map((target) =>
               label === '训练算力机'
-                ? `${target.name}（${computeStatus(target.status)}，${target.engines.length ? '引擎 ' + target.engines.join('、') : '引擎待检查'}${target.mock ? '，模拟 Worker' : ''}）`
+                ? `${target.name}（${computeStatus(target.status)}${target.status === 'online' ? '·' + computeLoadTag(target) : ''}，${target.engines.length ? '引擎 ' + target.engines.join('、') : '引擎待检查'}${target.mock ? '，模拟 Worker' : ''}）`
                 : `${target.name}（${target.tunnelActive === true ? 'SSH 隧道已建立，板端服务待检查' : target.tunnelActive === false ? 'SSH 隧道未建立' : '连接状态未知'}）`,
             )
             .join('、') || '当前账号还没有登记');

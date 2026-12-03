@@ -17,6 +17,22 @@ const VALID_SLUG = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const VALID_SHA256 = /^[a-f0-9]{64}$/;
 const VALID_RESOURCE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$/;
 
+function parseBlocksParam(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  const parts = raw.split(',').map((item) => item.trim()).filter(Boolean);
+  if (!parts.length || parts.length > 128) return null;
+  const blocks = [];
+  for (const part of parts) {
+    const [idRaw, repRaw] = part.split(':');
+    const id = (idRaw ?? '').trim();
+    if (!VALID_SLUG.test(id)) return null;
+    const repeats = repRaw === undefined || repRaw === '' ? 1 : Number(repRaw);
+    if (!Number.isInteger(repeats) || repeats < 1 || repeats > 8) return null;
+    blocks.push({ id, repeats });
+  }
+  return blocks;
+}
+
 export function originmanReferenceRedirect(url) {
   const source = new URL(url);
   const destination = new URL('./', source);
@@ -27,6 +43,26 @@ export function originmanReferenceRedirect(url) {
   if (VALID_SLUG.test(presetId ?? '')) destination.searchParams.set('presetId', presetId);
   const motionId = source.searchParams.get('motionId');
   if (VALID_SLUG.test(motionId ?? '')) destination.searchParams.set('motionId', motionId);
+  const blocksRaw = source.searchParams.get('blocks');
+  if (parseBlocksParam(blocksRaw)) destination.searchParams.set('blocks', blocksRaw);
+  const bpmParam = source.searchParams.get('bpm');
+  if (bpmParam !== null && bpmParam !== '') {
+    const bpmRaw = Number(bpmParam);
+    if (Number.isFinite(bpmRaw) && bpmRaw >= 80 && bpmRaw <= 140) {
+      destination.searchParams.set('bpm', String(bpmRaw));
+    }
+  }
+  const transitionParam = source.searchParams.get('transitionSeconds');
+  if (transitionParam !== null && transitionParam !== '') {
+    const transitionRaw = Number(transitionParam);
+    if (Number.isFinite(transitionRaw) && transitionRaw >= 0 && transitionRaw <= 2) {
+      destination.searchParams.set('transitionSeconds', String(transitionRaw));
+    }
+  }
+  const displayName = source.searchParams.get('displayName')?.trim();
+  if (displayName && displayName.length <= 80) {
+    destination.searchParams.set('displayName', displayName);
+  }
   const trajectorySha256 = source.searchParams.get('trajectorySha256');
   if (VALID_SHA256.test(trajectorySha256 ?? '')) {
     destination.searchParams.set('trajectorySha256', trajectorySha256);
@@ -213,11 +249,24 @@ export function mountOriginmanReference({
   const query = new URLSearchParams(location.search);
   const requestedMode = query.get('mode');
   const initialMode = VALID_MODES.has(requestedMode) ? requestedMode : defaultMode;
+  const queryBlocks = parseBlocksParam(query.get('blocks'));
+  const queryBpmParam = query.get('bpm');
+  const queryBpm = queryBpmParam !== null && queryBpmParam !== '' ? Number(queryBpmParam) : NaN;
+  const queryTransitionParam = query.get('transitionSeconds');
+  const queryTransition =
+    queryTransitionParam !== null && queryTransitionParam !== '' ? Number(queryTransitionParam) : NaN;
+  const queryDisplayName = query.get('displayName')?.trim();
   const motion = mountOriginmanMotion({
     api, changed: refresh, onQuickTrain: () => void quickTrainCurrentDance(), initialMode,
     initialSelection: {
       presetId: query.get('presetId'),
       motionId: query.get('motionId'),
+      ...(queryBlocks ? { blocks: queryBlocks } : {}),
+      ...(Number.isFinite(queryBpm) && queryBpm >= 80 && queryBpm <= 140 ? { bpm: queryBpm } : {}),
+      ...(Number.isFinite(queryTransition) && queryTransition >= 0 && queryTransition <= 2
+        ? { transitionSeconds: queryTransition }
+        : {}),
+      ...(queryDisplayName && queryDisplayName.length <= 80 ? { displayName: queryDisplayName } : {}),
       trajectorySha256: query.get('trajectorySha256'),
     },
     document,
@@ -239,6 +288,10 @@ export function mountOriginmanReference({
       const url = new URL(location.href);
       url.searchParams.delete('presetId');
       url.searchParams.delete('motionId');
+      url.searchParams.delete('blocks');
+      url.searchParams.delete('bpm');
+      url.searchParams.delete('transitionSeconds');
+      url.searchParams.delete('displayName');
       url.searchParams.delete('trajectorySha256');
       if (!embedded && motion.isUpload()) url.searchParams.delete('mode');
       else url.searchParams.set('mode', modeValue);

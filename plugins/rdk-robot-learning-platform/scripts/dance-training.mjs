@@ -81,6 +81,15 @@ const schema = {
 export const DANCE_CONFIG_SCHEMA = schema.properties.dance;
 
 const { required: legacyFields, properties: legacyProperties } = DANCE_CONFIG_SCHEMA;
+const legacyOnlyKeys = [
+  'schemaVersion',
+  'compositionMode',
+  'title',
+  'sections',
+  'seed',
+  'trainingSteps',
+  'rewardTuning',
+];
 const referenceRecipe = {
   ...DANCE_CONFIG_SCHEMA,
   properties: { ...legacyProperties, ...motionProperties },
@@ -89,25 +98,34 @@ const referenceRecipe = {
     {
       required: legacyFields,
       not: {
-        anyOf: ['presetId', 'blocks', 'retainedTrajectorySha256', 'transitionSeconds'].map(
-          (key) => ({ required: [key] }),
-        ),
+        anyOf: [
+          'presetId',
+          'blocks',
+          'retainedTrajectorySha256',
+          'transitionSeconds',
+          'displayName',
+        ].map((key) => ({ required: [key] })),
       },
     },
     {
       required: ['presetId'],
       not: {
-        anyOf: ['blocks', 'retainedTrajectorySha256', 'sections', 'bpm', 'transitionSeconds'].map(
-          (key) => ({
-            required: [key],
-          }),
-        ),
+        anyOf: [
+          'blocks',
+          'retainedTrajectorySha256',
+          'bpm',
+          'transitionSeconds',
+          'displayName',
+          ...legacyOnlyKeys,
+        ].map((key) => ({
+          required: [key],
+        })),
       },
     },
     {
       required: ['blocks'],
       not: {
-        anyOf: ['presetId', 'retainedTrajectorySha256', 'sections'].map((key) => ({
+        anyOf: ['presetId', 'retainedTrajectorySha256', ...legacyOnlyKeys].map((key) => ({
           required: [key],
         })),
       },
@@ -115,7 +133,7 @@ const referenceRecipe = {
     {
       required: ['retainedTrajectorySha256'],
       not: {
-        anyOf: ['presetId', 'blocks', 'sections', 'transitionSeconds'].map((key) => ({
+        anyOf: ['presetId', 'blocks', 'transitionSeconds', ...legacyOnlyKeys].map((key) => ({
           required: [key],
         })),
       },

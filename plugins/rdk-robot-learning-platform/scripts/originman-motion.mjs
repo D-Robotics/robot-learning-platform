@@ -20,6 +20,8 @@ export const motionProperties = {
   transitionSeconds: { type: 'number', minimum: 0, maximum: 2 },
 };
 
+const { retainedTrajectorySha256: _retained, ...previewMotionProperties } = motionProperties;
+
 const referenceEnvs = [1, 2, 4, 8, 16, 32, 64];
 export const referenceBudget = {
   type: 'integer',
@@ -58,11 +60,13 @@ export const ORIGINMAN_MOTION_TOOLS = [
         query: {
           type: 'string',
           maxLength: 64,
-          description: '可选：按 ID 或中文名称关键字模糊筛选预置与原子动作。',
+          description:
+            '可选：按 ID、中文名称或分类模糊筛选预置与原子动作；支持空格或逗号分隔多个关键词（满足任意一个即命中）。',
         },
         includeUnavailable: {
           type: 'boolean',
-          description: '可选：是否包含暂不可训练素材，未过滤时默认 true，过滤查询时默认 false。',
+          description:
+            '可选：是否包含暂不可训练素材；未过滤或传 query 搜索时默认 true，仅按 kind/category 过滤时默认 false。',
         },
       },
     },
@@ -75,12 +79,14 @@ export const ORIGINMAN_MOTION_TOOLS = [
     inputSchema: {
       type: 'object',
       additionalProperties: false,
-      properties: { ...motionProperties, ...referenceSettings },
+      properties: { ...previewMotionProperties, ...referenceSettings },
       oneOf: [
         {
           required: ['presetId'],
           not: {
-            anyOf: ['blocks', 'bpm', 'transitionSeconds'].map((key) => ({ required: [key] })),
+            anyOf: ['blocks', 'bpm', 'transitionSeconds', 'displayName'].map((key) => ({
+              required: [key],
+            })),
           },
         },
         { required: ['blocks'], not: { required: ['presetId'] } },
@@ -117,31 +123,44 @@ export function filterOriginmanMotionCatalog(catalog, input = {}) {
   if (input.includeUnavailable !== undefined && typeof input.includeUnavailable !== 'boolean') {
     throw Error('includeUnavailable 必须为布尔值。');
   }
-  const query = typeof input.query === 'string' ? input.query.trim().toLowerCase() : '';
-  const category = typeof input.category === 'string' ? input.category.trim().toLowerCase() : '';
-  const hasFilter = kind !== 'all' || Boolean(query) || Boolean(category);
-  const includeUnavailable = input.includeUnavailable ?? !hasFilter;
-  const matchesQuery = (item) =>
-    !query ||
-    [item?.id, item?.displayName, item?.category]
+  const normalizeText = (text) =>
+    typeof text === 'string' ? text.normalize('NFKC').trim().toLowerCase() : '';
+  const query = normalizeText(input.query);
+  const queryTokens = query
+    ? [...new Set(query.split(/[,\uFF0C\u3001;\uFF1B\s]+/).filter(Boolean))]
+    : [];
+  const category = normalizeText(input.category);
+  const hasFilter = kind !== 'all' || queryTokens.length > 0 || Boolean(category);
+  const includeUnavailable = input.includeUnavailable ?? (!hasFilter || queryTokens.length > 0);
+  const matchesQuery = (item) => {
+    if (!queryTokens.length) return true;
+    const fields = [item?.id, item?.displayName, item?.category]
       .filter((v) => typeof v === 'string')
-      .some((v) => v.toLowerCase().includes(query));
+      .map((v) => v.normalize('NFKC').toLowerCase());
+    return queryTokens.some((token) => fields.some((field) => field.includes(token)));
+  };
   const rawPresets = Array.isArray(catalog?.presets) ? catalog.presets : [];
   const rawMotions = Array.isArray(catalog?.motions) ? catalog.motions : [];
   const rawUnavailable = Array.isArray(catalog?.unavailableMotions)
     ? catalog.unavailableMotions
     : [];
-  const presets = kind === 'motions' ? [] : rawPresets.filter(matchesQuery);
+  const categories = [
+    ...new Set(
+      rawMotions
+        .map((item) => (typeof item?.category === 'string' ? item.category.trim() : ''))
+        .filter(Boolean),
+    ),
+  ];
+  const presets =
+    kind === 'motions' || (Boolean(category) && kind !== 'presets')
+      ? []
+      : rawPresets.filter(matchesQuery);
   const motions =
     kind === 'presets'
       ? []
       : rawMotions.filter(
           (item) =>
-            matchesQuery(item) &&
-            (!category ||
-              String(item?.category ?? '')
-                .toLowerCase()
-                .includes(category)),
+            matchesQuery(item) && (!category || normalizeText(item?.category).includes(category)),
         );
   const unavailableMotions = includeUnavailable ? rawUnavailable.filter(matchesQuery) : [];
   return {
@@ -149,6 +168,7 @@ export function filterOriginmanMotionCatalog(catalog, input = {}) {
     presets,
     motions,
     unavailableMotions,
+    categories,
     filtered: true,
     totalPresets: Number.isSafeInteger(catalog?.totalPresets)
       ? catalog.totalPresets
@@ -359,6 +379,19 @@ export function validateReferenceDance(input) {
         { httpStatus: 400 },
       );
     if (
+      input.displayName !== undefined &&
+      (typeof input.displayName !== 'string' ||
+        !input.displayName.trim() ||
+        input.displayName.trim().length > 80)
+    )
+      throw new PluginRequestError(
+        'ORIGINMAN_MOTION_INVALID',
+        '编排名称须为 1–80 字符的非空文本。',
+        {
+          httpStatus: 400,
+        },
+      );
+    if (
       input.bpm !== undefined &&
       (!Number.isFinite(input.bpm) || input.bpm < 80 || input.bpm > 140)
     )
@@ -375,31 +408,65 @@ export function validateReferenceDance(input) {
     )
       throw new PluginRequestError(
         'ORIGINMAN_MOTION_INVALID',
-        '请选择有效的预置 ID，使用预置自带的节奏和过渡。',
+        '请选择有效的预置 ID，预置舞蹈使用自带名称、节奏和过渡，不接受 blocks / bpm / transitionSeconds / displayName。',
         { httpStatus: 400 },
       );
     return input;
   }
+  if (!Array.isArray(input.blocks) || input.blocks.length < 1 || input.blocks.length > 128)
+    throw new PluginRequestError(
+      'ORIGINMAN_MOTION_INVALID',
+      '请提供 1–128 个有效动作 ID（blocks 数组不能为空且不超过 128 段）。',
+      { httpStatus: 400 },
+    );
+  for (let index = 0; index < input.blocks.length; index++) {
+    const block = input.blocks[index];
+    const nth = `第 ${index + 1} 段`;
+    if (!block || typeof block !== 'object' || Array.isArray(block)) {
+      throw new PluginRequestError(
+        'ORIGINMAN_MOTION_INVALID',
+        `${nth}动作项必须是包含 id（可选 repeats）的对象。`,
+        { httpStatus: 400 },
+      );
+    }
+    const unknownKey = Object.keys(block).find((key) => !['id', 'repeats'].includes(key));
+    if (unknownKey) {
+      throw new PluginRequestError(
+        'ORIGINMAN_MOTION_INVALID',
+        `${nth}动作包含不支持的字段「${unknownKey}」，仅支持 id 和 repeats（1–8）。`,
+        { httpStatus: 400 },
+      );
+    }
+    if (typeof block.id !== 'string' || !id.test(block.id)) {
+      throw new PluginRequestError(
+        'ORIGINMAN_MOTION_INVALID',
+        `${nth}动作 ID「${String(block.id ?? '')}」格式无效，请先调用 rdk_originman_motion_library 核对可用动作 ID。`,
+        { httpStatus: 400 },
+      );
+    }
+    if (
+      block.repeats !== undefined &&
+      (!Number.isInteger(block.repeats) || block.repeats < 1 || block.repeats > 8)
+    ) {
+      throw new PluginRequestError(
+        'ORIGINMAN_MOTION_INVALID',
+        `${nth}动作「${block.id}」的重复次数 repeats 须为 1–8 的整数（当前为 ${block.repeats}）。`,
+        { httpStatus: 400 },
+      );
+    }
+  }
   if (
-    !Array.isArray(input.blocks) ||
-    input.blocks.length < 1 ||
-    input.blocks.length > 128 ||
-    input.blocks.some(
-      (block) =>
-        !block ||
-        typeof block !== 'object' ||
-        Array.isArray(block) ||
-        Object.keys(block).some((key) => !['id', 'repeats'].includes(key)) ||
-        typeof block.id !== 'string' ||
-        !id.test(block.id) ||
-        (block.repeats !== undefined &&
-          (!Number.isInteger(block.repeats) || block.repeats < 1 || block.repeats > 8)),
-    )
+    input.displayName !== undefined &&
+    (typeof input.displayName !== 'string' ||
+      !input.displayName.trim() ||
+      input.displayName.trim().length > 80)
   )
     throw new PluginRequestError(
       'ORIGINMAN_MOTION_INVALID',
-      '请提供 1–128 个有效动作 ID，每项重复次数为 1–8。',
-      { httpStatus: 400 },
+      '编排名称 displayName 须为 1–80 字符的非空文本。',
+      {
+        httpStatus: 400,
+      },
     );
   for (const [key, minimum, maximum] of [
     ['bpm', 80, 140],
@@ -411,7 +478,9 @@ export function validateReferenceDance(input) {
     )
       throw new PluginRequestError(
         'ORIGINMAN_MOTION_INVALID',
-        '请检查节奏（80–140 BPM）和过渡时间（0–2 秒）。',
+        key === 'bpm'
+          ? `节奏 bpm 须在 80–140 之间（当前为 ${input[key]}）。`
+          : `过渡时长 transitionSeconds 须在 0–2 秒之间（当前为 ${input[key]}）。`,
         { httpStatus: 400 },
       );
   }
@@ -420,19 +489,42 @@ export function validateReferenceDance(input) {
 
 function validateReferenceSettings({ computeResourceId, numEnvs, referenceTrainingSteps }) {
   if (
-    (computeResourceId !== undefined &&
-      (typeof computeResourceId !== 'string' || !workerId.test(computeResourceId))) ||
-    !referenceEnvs.includes(numEnvs) ||
+    computeResourceId !== undefined &&
+    (typeof computeResourceId !== 'string' || !workerId.test(computeResourceId))
+  )
+    throw new PluginRequestError(
+      'ORIGINMAN_MOTION_INVALID',
+      'computeResourceId 格式无效，请从算力列表选择有效的 Worker ID。',
+      { httpStatus: 400 },
+    );
+  if (!referenceEnvs.includes(numEnvs))
+    throw new PluginRequestError(
+      'ORIGINMAN_MOTION_INVALID',
+      `并行环境数 numEnvs 仅支持 ${referenceEnvs.join('、')}（当前为 ${numEnvs}）。`,
+      { httpStatus: 400 },
+    );
+  if (
     !Number.isInteger(referenceTrainingSteps) ||
     referenceTrainingSteps < referenceBudget.minimum ||
     referenceTrainingSteps > referenceBudget.maximum ||
     referenceTrainingSteps % referenceBudget.multipleOf !== 0
-  )
+  ) {
+    const suggested = Number.isFinite(referenceTrainingSteps)
+      ? Math.max(
+          referenceBudget.minimum,
+          Math.min(
+            referenceBudget.maximum,
+            Math.round(referenceTrainingSteps / referenceBudget.multipleOf) *
+              referenceBudget.multipleOf,
+          ),
+        )
+      : 503808;
     throw new PluginRequestError(
       'ORIGINMAN_MOTION_INVALID',
-      '请提供有效的 Worker、并行环境数和 4,096 的倍数预算。',
+      `训练步数 referenceTrainingSteps 须为 ${referenceBudget.minimum.toLocaleString('en-US')}–${referenceBudget.maximum.toLocaleString('en-US')} 且为 4,096 的整数倍（当前为 ${referenceTrainingSteps}，建议改为 ${suggested}）。`,
       { httpStatus: 400 },
     );
+  }
 }
 
 export async function prepareReferenceDance(input, contextId, upstream, signal) {

@@ -463,9 +463,11 @@ export function pluginRuntimeIdentity() {
 const RUN_LOOKUP_INSTRUCTIONS =
   '收到完整 Run ID 或至少 8 位的 Run ID 前缀（包括只发一个 ID），或追问同一会话里刚刚确认的 Run 时，用 rdk_training_status({runId}) 实时查询原记录。Studio 尚未加载时，先用 mcp__studio__discover_configured_tools 或 load_tools.names 按目录返回的完整名登记，默认 mcp__rdk-robot-learning-platform__rdk_training_status；登记后在当前轮调用。唯一匹配时只用回执的完整 Run ID 和 studioNavigation 在右侧打开原结果。回执 stopWorkflow=true 时展示 studentReply 后结束，不查最新 Run、不列近期记录、不改查其他任务。';
 
-function runLookupFailure(identifier, code, httpStatus) {
+function runLookupFailure(identifier, code, httpStatus, accountId) {
+  const accountHint =
+    typeof accountId === 'string' && accountId.trim() ? `（${accountId.trim()}）` : '';
   const messages = {
-    SIM2REAL_RUN_NOT_FOUND: '当前账号下没有匹配的 Run。请核对 ID 或提供完整 Run ID。',
+    SIM2REAL_RUN_NOT_FOUND: `当前账号${accountHint}下没有匹配的 Run。请核对 ID、提供完整 Run ID；如该 Run 属于其他账号，可调用 rdk_auth_switch_account 切换账号。`,
     SIM2REAL_RUN_ID_AMBIGUOUS: '这个短 ID 匹配多条 Run。请提供更长的前缀或完整 Run ID。',
     WORKSPACE_RUN_MISMATCH: '平台回执未确认原 Run。请核对完整 Run ID 后再查。',
   };
@@ -475,6 +477,7 @@ function runLookupFailure(identifier, code, httpStatus) {
     ok: false,
     found: false,
     requestedRunId: identifier,
+    ...(accountHint ? { accountId: accountId.trim() } : {}),
     stopWorkflow: true,
     retryAllowed: false,
     studentReply,
@@ -491,7 +494,7 @@ function runLookupFailure(identifier, code, httpStatus) {
 const DANCE_REPLAY_READ_TOOL = {
   name: 'rdk_originman_dance_replay_read',
   description:
-    '只读核对指定 OriginMan 舞蹈或跟跳 Run 及已有回放，接受完整 ID 或至少 8 位前缀。仅在用户明确要看最新舞蹈时才省略 runId。传 download:true 可将已核验的 dance-replay.mp4 下载到本机临时目录（免浏览器 Cookie）。指定 ID 无匹配或有歧义时停止。',
+    '只读核对指定 OriginMan 舞蹈或跟跳 Run 及已有回放，接受完整 ID 或至少 8 位前缀。仅在用户明确要看最新舞蹈时才省略 runId。传 download:true 可将已核验的 dance-replay.mp4 下载到本机临时目录（免浏览器 Cookie）；若参考跟跳 Run 已有回放摘要但尚未生成视频（replayRecoverable:true），可传 recover:true 触发平台从原 Worker 补拉/渲染回放视频。指定 ID 无匹配或有歧义时停止。',
   inputSchema: {
     type: 'object',
     properties: {
@@ -500,6 +503,11 @@ const DANCE_REPLAY_READ_TOOL = {
         type: 'boolean',
         description:
           '可选。设为 true 时将已核验的 dance-replay.mp4 下载到本机临时目录并返回本地路径（Windows/macOS 通用，免浏览器 Cookie）。',
+      },
+      recover: {
+        type: 'boolean',
+        description:
+          '可选。当参考跟跳 Run 已有仿真回放摘要但缺少 MP4 视频时，设为 true 触发平台从原 Worker 恢复/渲染视频。',
       },
     },
     additionalProperties: false,
@@ -1561,6 +1569,17 @@ export function experienceProxy(
       // Ignore cleanup errors on restricted filesystems.
     }
   };
+  const currentAccountId = async () => {
+    if (!authentication?.status) return null;
+    try {
+      const session = await authentication.status();
+      return session?.authenticated === true && typeof session.accountId === 'string'
+        ? session.accountId.trim() || null
+        : null;
+    } catch {
+      return null;
+    }
+  };
   const verifiedPreview = async (payload, runId, signal) => {
     const value = withDancePreview(payload, baseUrl);
     if (value.links?.danceVideo || !upstream.verifyLegacyDanceVideo) return value;
@@ -1647,7 +1666,13 @@ export function experienceProxy(
     const links = { ...value.links };
     delete links.replay;
     delete links.policyDownload;
-    let replay = 'unavailable';
+    const replayRecoverable =
+      !links.danceVideo &&
+      run.taskId === REFERENCE_TRACKING_TASK &&
+      run.status === 'completed' &&
+      run.mock === false &&
+      /^[a-f0-9]{64}$/.test(run.metrics?.originmanReference?.replay?.sha256 ?? '');
+    let replay = replayRecoverable ? 'recoverable' : 'unavailable';
     if (links.danceVideo) {
       const playback = new URL(runVisualizationLink(baseUrl, runId, links.danceVideo, run.taskId));
       playback.hash = 'replay-heading';
@@ -1671,6 +1696,13 @@ export function experienceProxy(
     if (policyVerified === true) links.policyDownload = policyUrl;
     return finalizeRunPayload({
       ...value,
+      ...(replayRecoverable
+        ? {
+            replayRecoverable: true,
+            replayRecoveryHint:
+              '本轮已完成仿真轨迹回放但 MP4 视频尚未落盘，可调用 rdk_originman_dance_replay_read({ runId, recover: true }) 触发平台补渲染。',
+          }
+        : {}),
       links,
       runDelivery: {
         deployment:
@@ -1737,15 +1769,16 @@ export function experienceProxy(
   };
   const readDanceReplay = async (args, signal) => {
     if (
-      Object.keys(args).some((key) => key !== 'runId' && key !== 'download') ||
+      Object.keys(args).some((key) => !['runId', 'download', 'recover'].includes(key)) ||
       (args.runId !== undefined &&
         (typeof args.runId !== 'string' ||
           !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(args.runId))) ||
-      (args.download !== undefined && typeof args.download !== 'boolean')
+      (args.download !== undefined && typeof args.download !== 'boolean') ||
+      (args.recover !== undefined && typeof args.recover !== 'boolean')
     )
       throw new PluginRequestError(
         'ORIGINMAN_REPLAY_INVALID_ARGS',
-        '请提供有效的原 Run ID（可选 download:true 下载到本地），或留空以查询最新舞蹈/跟跳训练。',
+        '请提供有效的原 Run ID（可选 download:true 下载到本地、recover:true 补拉缺失视频），或留空以查询最新舞蹈/跟跳训练。',
         { httpStatus: 400 },
       );
 
@@ -1807,9 +1840,45 @@ export function experienceProxy(
       return upstream.downloadDanceVideo(runId, receipt, { signal });
     };
     if (run.taskId === REFERENCE_TRACKING_TASK) {
-      const result = await runResults({ run }, runId, signal);
+      let effectiveRun = run;
+      let result = await runResults({ run: effectiveRun }, runId, signal);
+      let recoveryState = null;
+      if (
+        args.recover === true &&
+        result.replayRecoverable &&
+        typeof upstream.recoverReferenceReplay === 'function'
+      ) {
+        const rec = await upstream.recoverReferenceReplay(runId, { start: true, signal });
+        recoveryState = rec?.state ?? null;
+        if (recoveryState === 'completed') {
+          const refreshed = await upstream
+            .readTrainingRun(runId, { signal, allowPrefix: false })
+            .catch(() => null);
+          if (refreshed?.id === runId) {
+            effectiveRun = refreshed;
+            result = await runResults({ run: effectiveRun }, runId, signal);
+          }
+        }
+      }
       const downloaded = await maybeDownloadVideo(result);
-      const attached = attachRunVisualization({ ...result, ok: true, found: true }, runId, baseUrl);
+      const attached = attachRunVisualization(
+        {
+          ...result,
+          ok: true,
+          found: true,
+          ...(recoveryState ? { replayRecoveryState: recoveryState } : {}),
+        },
+        runId,
+        baseUrl,
+      );
+      if (recoveryState === 'rendering' && !attached.links?.danceVideo) {
+        return {
+          ...attached,
+          studentReply:
+            (attached.studentReply ? attached.studentReply + '\n' : '') +
+            '已触发平台从原 Worker 后台补渲染该 Run 的仿真回放视频，请稍候 10–20 秒后再次查询。',
+        };
+      }
       if (!downloaded) return attached;
       return {
         ...attached,
@@ -2629,17 +2698,39 @@ export function experienceProxy(
                   item.engines.includes('originman-reference-ppo') ||
                   item.engines.includes('originman-dance-ppo'),
               );
+              const candidates = (referenceReady.length ? referenceReady : onlineReal).map(
+                (item) => {
+                  const activeJobs =
+                    Number.isInteger(item.activeJobs) && item.activeJobs >= 0 ? item.activeJobs : 0;
+                  const queuedJobs =
+                    Number.isInteger(item.queuedJobs) && item.queuedJobs >= 0 ? item.queuedJobs : 0;
+                  const maxConcurrentJobs =
+                    Number.isInteger(item.maxConcurrentJobs) && item.maxConcurrentJobs > 0
+                      ? item.maxConcurrentJobs
+                      : 1;
+                  const idle = queuedJobs === 0 && activeJobs < maxConcurrentJobs;
+                  return { item, activeJobs, queuedJobs, maxConcurrentJobs, idle };
+                },
+              );
+              candidates.sort((a, b) => {
+                if (a.idle !== b.idle) return a.idle ? -1 : 1;
+                return a.activeJobs + a.queuedJobs - (b.activeJobs + b.queuedJobs);
+              });
               return {
                 onlineCount: onlineReal.length,
                 readyForReferenceCount: referenceReady.length,
-                resources: onlineReal.slice(0, 8).map((item) => ({
-                  id: item.id,
-                  name: item.name,
-                  ...(item.gpuName ? { gpuName: item.gpuName } : {}),
-                  ...(Number.isSafeInteger(item.maxConcurrentJobs)
-                    ? { maxConcurrentJobs: item.maxConcurrentJobs }
-                    : {}),
-                })),
+                idleCount: candidates.filter((c) => c.idle).length,
+                resources: candidates
+                  .slice(0, 8)
+                  .map(({ item, activeJobs, queuedJobs, maxConcurrentJobs, idle }) => ({
+                    id: item.id,
+                    name: item.name,
+                    ...(item.gpuName ? { gpuName: item.gpuName } : {}),
+                    activeJobs,
+                    queuedJobs,
+                    maxConcurrentJobs,
+                    idle,
+                  })),
               };
             } catch {
               signal?.throwIfAborted();
@@ -2654,7 +2745,7 @@ export function experienceProxy(
             probeOnlineCompute(),
           ]);
           const catalog = filterOriginmanMotionCatalog(rawCatalog, input);
-          const mode = input.kind === 'motions' ? 'blocks' : 'preset';
+          const mode = input.kind === 'motions' || input.category ? 'blocks' : 'preset';
           const nav = workbenchViewNavigation(
             baseUrl,
             `/originman-reference.html?mode=${mode}`,
@@ -2662,16 +2753,52 @@ export function experienceProxy(
           );
           const presetCount = Array.isArray(catalog?.presets) ? catalog.presets.length : 0;
           const motionCount = Array.isArray(catalog?.motions) ? catalog.motions.length : 0;
+          const unavailableCount = Array.isArray(catalog?.unavailableMotions)
+            ? catalog.unavailableMotions.length
+            : 0;
           const presetGroups = summarizeOriginmanPresetTiers(catalog?.presets);
           const groupLines = presetGroups.map(
             (group) => `- ${group.label}（${group.count} 支，${group.hint}）：${group.summary}`,
           );
+          const isMotionFocused =
+            input.kind === 'motions' ||
+            Boolean(input.category) ||
+            (Boolean(input.query) && presetCount === 0);
+          const motionSummaryLine =
+            isMotionFocused && motionCount > 0
+              ? '命中原子动作：' +
+                catalog.motions
+                  .slice(0, 12)
+                  .map((m) => `${m.displayName ?? m.id}（\`${m.id}\`）`)
+                  .join('、') +
+                (motionCount > 12 ? ` 等共 ${motionCount} 个` : '') +
+                '。'
+              : '';
+          const unavailableLine =
+            Boolean(input.query) && unavailableCount > 0
+              ? `另有 ${unavailableCount} 个暂不可训练动作匹配关键字：` +
+                catalog.unavailableMotions
+                  .slice(0, 6)
+                  .map((m) => `${m.displayName ?? m.id}（\`${m.id}\`）`)
+                  .join('、') +
+                '（当前不在可训练动作库中，编排时需避开或换其他动作）。'
+              : '';
+          const formatGpu = (item) => {
+            const loadTag =
+              typeof item.idle === 'boolean'
+                ? item.idle
+                  ? '空闲'
+                  : `忙碌 ${item.activeJobs ?? 1}/${item.maxConcurrentJobs ?? 1}`
+                : '';
+            return `${item.name}${item.gpuName ? `（${item.gpuName}）` : ''}${loadTag ? ` · ${loadTag}` : ''}`;
+          };
+          const idleBadge =
+            typeof onlineComputeSummary?.idleCount === 'number'
+              ? `（其中 ${onlineComputeSummary.idleCount} 台空闲）`
+              : '';
           const computeLine = onlineComputeSummary
-            ? `平台当前已有 ${onlineComputeSummary.onlineCount} 台在线真实算力机可直接训练：` +
-              onlineComputeSummary.resources
-                .slice(0, 4)
-                .map((item) => `${item.name}${item.gpuName ? `（${item.gpuName}）` : ''}`)
-                .join('、') +
+            ? `平台当前已有 ${onlineComputeSummary.onlineCount} 台在线真实算力机${idleBadge}可直接训练：` +
+              onlineComputeSummary.resources.slice(0, 4).map(formatGpu).join('、') +
               (onlineComputeSummary.onlineCount > 4
                 ? ` 等共 ${onlineComputeSummary.onlineCount} 台`
                 : '') +
@@ -2695,6 +2822,8 @@ export function experienceProxy(
             studentReply: [
               catalogHeadline,
               ...groupLines,
+              motionSummaryLine,
+              unavailableLine,
               computeLine,
               '本轮为只读查询，尚未执行训练，等待你确认预置舞蹈与算力后再开始。',
               nav.links?.workbench ? `[在工作台浏览并 3D 预览动作库](${nav.links.workbench})` : '',
@@ -2702,8 +2831,9 @@ export function experienceProxy(
               .filter(Boolean)
               .join('\n'),
             ...(nav.studioNavigation && {
-              delivery:
-                '立即按 studioNavigation（studio_open_url）在 Studio 右侧打开预置舞蹈/动作库页面；按 presetGroups 的三档（入门快检 / 标准编排套路 / 完整长曲目）向用户简洁展示全部可用预置的名称与时长（若回执已含 onlineComputeSummary 直接一并说明在线 GPU，无需再追查 rdk_compute_resources_list），末尾如实写明“本轮为只读查询，尚未执行训练，页面渲染未验证，等待你确认后再开始”（避免触发宿主重复验收），严禁提及内部 A/B 资产割裂、服务器 /root/... 本地路径或无口径百分比指标，最后给 2–3 个清晰编号选项（如选一支预置预览并 8,192 步快检、或动作组自由编排）。',
+              delivery: isMotionFocused
+                ? '立即按 studioNavigation（studio_open_url）在 Studio 右侧打开动作组自由编排页面；按查询结果向用户展示命中的原子动作名称、ID 与分类（如有 unavailableMotions 命中也如实告知暂不可训练；若回执已含 onlineComputeSummary 直接一并说明空闲在线 GPU），末尾如实写明“本轮为只读查询，尚未执行训练，页面渲染未验证，等待你确认后再开始”，最后给出下一步动作编排建议。'
+                : '立即按 studioNavigation（studio_open_url）在 Studio 右侧打开预置舞蹈/动作库页面；按 presetGroups 的三档（入门快检 / 标准编排套路 / 完整长曲目）向用户简洁展示全部可用预置的名称与时长（若回执已含 onlineComputeSummary 直接一并说明在线 GPU，无需再追查 rdk_compute_resources_list），末尾如实写明“本轮为只读查询，尚未执行训练，页面渲染未验证，等待你确认后再开始”（避免触发宿主重复验收），严禁提及内部 A/B 资产割裂、服务器 /root/... 本地路径或无口径百分比指标，最后给 2–3 个清晰编号选项（如选一支预置预览并 8,192 步快检、或动作组自由编排）。',
             }),
           };
         } else if (params.name === 'rdk_originman_motion_preview') {
@@ -2727,7 +2857,20 @@ export function experienceProxy(
               }
             : dance.blocks?.length === 1 && (dance.blocks[0].repeats ?? 1) === 1
               ? { mode: 'blocks', motionId: dance.blocks[0].id }
-              : null;
+              : Array.isArray(dance.blocks) && dance.blocks.length > 0
+                ? {
+                    mode: 'blocks',
+                    blocks: dance.blocks.map((b) => `${b.id}:${b.repeats ?? 1}`).join(','),
+                    ...(typeof dance.bpm === 'number' ? { bpm: String(dance.bpm) } : {}),
+                    ...(typeof dance.transitionSeconds === 'number'
+                      ? { transitionSeconds: String(dance.transitionSeconds) }
+                      : {}),
+                    ...(typeof dance.displayName === 'string' && dance.displayName.trim()
+                      ? { displayName: dance.displayName.trim() }
+                      : {}),
+                    trajectorySha256: prepared.plan.arguments.expectedTrajectorySha256,
+                  }
+                : null;
           if (exactPreview && workspaceLink(baseUrl, '')) {
             const link = new URL(baseUrl);
             link.pathname = link.pathname.replace(/\/+$/, '') + '/originman-reference.html';
@@ -3856,10 +3999,38 @@ export function experienceProxy(
                   { httpStatus: 400 },
                 );
               }
-              const { computeResourceId: _planWorker, ...expectedRecipe } = plan.arguments;
-              const { computeResourceId: _inputWorker, ...rawInputRecipe } = input;
+              const canonicalizeDance = (dance) => {
+                if (!dance || typeof dance !== 'object' || !Array.isArray(dance.blocks)) {
+                  return dance;
+                }
+                const { bpm, transitionSeconds, displayName, ...rest } = dance;
+                return {
+                  ...rest,
+                  blocks: dance.blocks.map((block) => ({
+                    id: block.id,
+                    repeats: block.repeats ?? 1,
+                  })),
+                  bpm: bpm ?? 100,
+                  transitionSeconds: transitionSeconds ?? 0.4,
+                  ...(typeof displayName === 'string' && displayName.trim()
+                    ? { displayName: displayName.trim() }
+                    : {}),
+                };
+              };
+              const { computeResourceId: _planWorker, ...rawExpectedRecipe } = plan.arguments;
+              const {
+                computeResourceId: _inputWorker,
+                resumeFromRunId: inputResumeFromRunId,
+                seed: inputSeed,
+                ...rawInputRecipe
+              } = input;
+              const expectedRecipe = {
+                ...rawExpectedRecipe,
+                dance: canonicalizeDance(rawExpectedRecipe.dance),
+              };
               const normalizedInputRecipe = {
                 ...rawInputRecipe,
+                dance: canonicalizeDance(rawInputRecipe.dance),
                 ...(rawInputRecipe.numEnvs === undefined && expectedRecipe.numEnvs !== undefined
                   ? { numEnvs: expectedRecipe.numEnvs }
                   : {}),
@@ -3882,8 +4053,19 @@ export function experienceProxy(
                 );
               }
               submitInput = {
-                ...normalizedInputRecipe,
+                ...rawInputRecipe,
+                ...(rawInputRecipe.numEnvs === undefined && rawExpectedRecipe.numEnvs !== undefined
+                  ? { numEnvs: rawExpectedRecipe.numEnvs }
+                  : {}),
+                ...(rawInputRecipe.referenceTrainingSteps === undefined &&
+                rawExpectedRecipe.referenceTrainingSteps !== undefined
+                  ? { referenceTrainingSteps: rawExpectedRecipe.referenceTrainingSteps }
+                  : {}),
                 computeResourceId: resolvedResourceId,
+                ...(inputResumeFromRunId !== undefined
+                  ? { resumeFromRunId: inputResumeFromRunId }
+                  : {}),
+                ...(inputSeed !== undefined ? { seed: inputSeed } : {}),
               };
             } else if (!normalizedInputWorker) {
               throw new PluginRequestError(
@@ -3911,7 +4093,13 @@ export function experienceProxy(
           payload = assessOnboarding(params.arguments);
         else if (AUTH_TOOLS.some((t) => t.name === params.name)) {
           if (!authentication) throw Error('当前入口未启用统一登录，请使用本版完整插件入口。');
-          payload = await authentication.call(params.name, params.arguments);
+          const authArgs =
+            host.family === 'studio' &&
+            ['rdk_auth_login', 'rdk_auth_switch_account'].includes(params.name) &&
+            params.arguments?.openBrowser === undefined
+              ? { ...(params.arguments ?? {}), openBrowser: false }
+              : params.arguments;
+          payload = await authentication.call(params.name, authArgs);
           if (params.name === 'rdk_auth_switch_account' || params.name === 'rdk_auth_logout') {
             workflow = null;
             danceFlow = null;
@@ -3945,8 +4133,12 @@ export function experienceProxy(
                 : remainingMs < 24 * 60 * 60 * 1000
                   ? `本机剩余约 ${Math.max(1, Math.ceil(remainingMs / (60 * 60 * 1000)))} 小时免重复登录`
                   : `本机约 ${Math.max(1, Math.round(remainingMs / (24 * 60 * 60 * 1000)))} 天内免重复登录`;
+            const accountSegment =
+              typeof payload.accountId === 'string' && payload.accountId.trim()
+                ? `当前账号：${payload.accountId.trim()}，`
+                : '';
             payload.studentReply =
-              `学习平台已连接（${retention}，无需重复输入密码）。` +
+              `学习平台已连接（${accountSegment}${retention}，无需重复输入密码）。` +
               (payload.renewSoon ? '授权快到期了，到期后说“连接学习平台”重新确认一次即可。' : '') +
               '接下来想做哪一项？\n' +
               '1. 查看当前账号的算力资源（含共享 GPU）与设备\n' +
@@ -4146,6 +4338,11 @@ export function experienceProxy(
           params.name === 'rdk_originman_dance_train' &&
           payload.taskId === REFERENCE_TRACKING_TASK
         ) {
+          const authAccountId =
+            typeof payload.accountId === 'string' && payload.accountId.trim()
+              ? payload.accountId.trim()
+              : await currentAccountId();
+          if (authAccountId && !payload.accountId) payload.accountId = authAccountId;
           if (payload.run?.id) {
             payload = attachRunVisualization(payload, payload.run.id, baseUrl);
             payload.nextTool = 'rdk_training_wait';
@@ -4278,7 +4475,8 @@ export function experienceProxy(
           input.runId &&
           [ORIGINMAN_REFERENCE_TOOL.name, DANCE_REPLAY_READ_TOOL.name].includes(params.name)
         ) {
-          const failure = runLookupFailure(input.runId, code, error.httpStatus);
+          const activeAccountId = await currentAccountId();
+          const failure = runLookupFailure(input.runId, code, error.httpStatus, activeAccountId);
           if (failure) return failure;
         }
         const stop =
@@ -4871,12 +5069,23 @@ export function experienceProxy(
             const onlineReal = list.filter(
               (item) => item?.status === 'online' && item?.mock !== true,
             );
+            const idleCount = onlineReal.filter((item) => item.idle === true).length;
+            const hasLoadInfo = onlineReal.some((item) => typeof item.idle === 'boolean');
+            const idleSuffix = hasLoadInfo ? `（其中 ${idleCount} 台空闲）` : '';
             studentReply =
               (onlineReal.length
-                ? `平台当前已有 ${onlineReal.length} 台在线真实算力机可直接用于训练（无需重新 SSH 登记）：` +
+                ? `平台当前已有 ${onlineReal.length} 台在线真实算力机${idleSuffix}可直接用于训练（无需重新 SSH 登记）：` +
                   onlineReal
                     .slice(0, 6)
-                    .map((item) => `${item.name}${item.gpuName ? `（${item.gpuName}）` : ''}`)
+                    .map((item) => {
+                      const loadTag =
+                        typeof item.idle === 'boolean'
+                          ? item.idle
+                            ? '空闲'
+                            : `忙碌 ${item.activeJobs ?? 1}/${item.maxConcurrentJobs ?? 1}`
+                          : '';
+                      return `${item.name}${item.gpuName ? `（${item.gpuName}）` : ''}${loadTag ? ` · ${loadTag}` : ''}`;
+                    })
                     .join('、') +
                   (onlineReal.length > 6 ? ` 等共 ${onlineReal.length} 台` : '') +
                   '。本轮为只读查询，尚未执行训练，等待你确认算力后再开始。'
@@ -5161,7 +5370,8 @@ export function experienceProxy(
     if (method === 'tools/call' && params.name === 'rdk_training_status' && response.isError) {
       const enriched = enrichToolError(response, params.name);
       const { platformCode, httpStatus } = enriched.structuredContent.error;
-      return runLookupFailure(input.runId, platformCode, httpStatus) ?? enriched;
+      const activeAccountId = await currentAccountId();
+      return runLookupFailure(input.runId, platformCode, httpStatus, activeAccountId) ?? enriched;
     }
     if (method === 'tools/call' && params.name === 'rdk_training_status' && !response.isError) {
       const original = readToolResult(response);

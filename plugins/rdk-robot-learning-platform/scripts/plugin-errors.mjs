@@ -3,10 +3,17 @@ export class PluginRequestError extends Error {
   constructor(
     code,
     message,
-    { httpStatus = 500, needsLogin = false, retryable = false, nextAction } = {},
+    { httpStatus = 500, needsLogin = false, retryable = false, nextAction, details } = {},
   ) {
     super(message);
-    Object.assign(this, { code, httpStatus, needsLogin, retryable, nextAction });
+    Object.assign(this, {
+      code,
+      httpStatus,
+      needsLogin,
+      retryable,
+      nextAction,
+      ...(details !== undefined ? { details } : {}),
+    });
   }
 }
 export function classifyPluginFailure(error) {
@@ -76,6 +83,7 @@ export function publicFailure(error) {
     needsLogin: e.needsLogin,
     retryable: e.retryable,
     ...(e.nextAction ? { nextAction: e.nextAction } : {}),
+    ...(e.details !== undefined ? { details: e.details } : {}),
   };
 }
 
