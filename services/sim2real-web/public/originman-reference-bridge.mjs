@@ -1,7 +1,7 @@
 import {
   mountOriginmanReference,
   originmanReferenceRedirect,
-} from './originman-reference-workbench.mjs?v=6';
+} from './originman-reference-workbench.mjs?v=7';
 
 window.OriginmanReferenceWorkbench = {
   mount: mountOriginmanReference,

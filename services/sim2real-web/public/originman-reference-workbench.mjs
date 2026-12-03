@@ -3,7 +3,7 @@ import {
   describeOriginmanLink,
   formatOriginmanAngle,
   mountOriginmanMotion,
-} from './originman-motion-editor.mjs?v=visual-preview-7';
+} from './originman-motion-editor.mjs?v=visual-preview-8';
 import {
   compileNaturalLanguageDance,
   consumeOptimizeHandoff,

@@ -569,6 +569,39 @@ test('Batch 3 UX fixes: schemas, multi-token catalog, idle GPU pick, resumeFromR
     ['wing_chun'],
   );
 
+  // Colloquial Chinese synonym search against real production catalog displayNames
+  const prodLikeCatalog = {
+    presets: [{ id: 'verified-greeting', displayName: '挥手与鞠躬', seconds: 7.48 }],
+    motions: [
+      { id: 'wave', displayName: '右手举起挥动（打招呼）', category: '手臂与上身' },
+      { id: 'huibi', displayName: '单臂横扫（挥臂）', category: '手臂与上身' },
+      { id: 'wing_chun', displayName: '双拳向前冲（寸拳）', category: '其他动作' },
+      { id: 'toulan_0', displayName: '双臂高举（托举起势）', category: '手臂与上身' },
+      { id: 'bow', displayName: '鞠躬收势（屈膝+双手前举+上身前屈）', category: '手臂与上身' },
+    ],
+    unavailableMotions: [],
+  };
+  assert.ok(
+    filterOriginmanMotionCatalog(prodLikeCatalog, { kind: 'motions', query: '挥手' }).motions.some(
+      (m) => m.id === 'wave',
+    ),
+  );
+  assert.ok(
+    filterOriginmanMotionCatalog(prodLikeCatalog, { kind: 'motions', query: '功夫' }).motions.some(
+      (m) => m.id === 'wing_chun',
+    ),
+  );
+  assert.ok(
+    filterOriginmanMotionCatalog(prodLikeCatalog, { kind: 'motions', query: '拜年' }).motions.some(
+      (m) => m.id === 'bow',
+    ),
+  );
+  assert.equal(
+    filterOriginmanMotionCatalog(prodLikeCatalog, { kind: 'motions', query: '火星不存在舞' })
+      .motions.length,
+    0,
+  );
+
   // #6: developmentTargets sorts idle GPU first & surfaces load; iterateReferenceDance picks idle GPU & reconstructs blocks
   const targets = await developmentTargets(
     { action: 'list-compute', engine: 'originman-reference-ppo' },

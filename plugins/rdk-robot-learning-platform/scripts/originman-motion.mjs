@@ -98,6 +98,60 @@ export const ORIGINMAN_MOTION_TOOLS = [
 
 const id = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const libraryKeys = new Set(['kind', 'category', 'query', 'includeUnavailable']);
+const MOTION_QUERY_SYNONYMS = [
+  [
+    ['挥手', '招手', '问好', '迎宾', '你好', 'greet', 'hello'],
+    ['wave', '打招呼', '挥动', '挥臂'],
+  ],
+  [
+    ['鞠躬', '致谢', '谢幕', '拜年', '拱手', '行礼', '敬礼', 'salute'],
+    ['bow', '鞠躬', '收势'],
+  ],
+  [
+    ['欢呼', '举手', '高举', '托举', '庆祝', '加油', 'cheer', 'raise'],
+    ['toulan_0', '高举', '托举', '抬手'],
+  ],
+  [
+    ['功夫', '武术', '出拳', '冲拳', '咏春', '拳法', 'kungfu', 'punch', 'fist'],
+    ['wing_chun', 'uppercut', '寸拳', '双拳'],
+  ],
+  [
+    ['扭腰', '扭髋', '摇摆', '律动', 'sway', 'groove'],
+    ['twist', '扭转'],
+  ],
+  [
+    ['深蹲', '蹲下', '下蹲', '屈膝', 'crouch'],
+    ['squat', '下蹲', '屈膝'],
+  ],
+  [
+    ['踢腿', '射门', '踢球', '单腿', 'kick'],
+    ['kick', 'shot', '前踢'],
+  ],
+  [
+    ['踏步', '走步', '迈步', 'march', 'walk'],
+    ['stepping', '踏步', '小步'],
+  ],
+  [
+    ['推掌', '前推', '伸手', '抓', 'push', 'reach'],
+    ['toulan_b', 'grab', '前推', '前伸'],
+  ],
+  [
+    ['定格', '立正', '静止', '站姿', 'hold', 'pose'],
+    ['stand', '定格', '站立'],
+  ],
+];
+
+function expandMotionQueryTokens(tokens) {
+  const expanded = new Set(tokens);
+  for (const token of tokens) {
+    for (const [triggers, targets] of MOTION_QUERY_SYNONYMS) {
+      if (triggers.some((t) => token === t || (t.length >= 2 && token.includes(t)))) {
+        for (const target of targets) expanded.add(target);
+      }
+    }
+  }
+  return [...expanded];
+}
 
 export function filterOriginmanMotionCatalog(catalog, input = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
@@ -127,7 +181,9 @@ export function filterOriginmanMotionCatalog(catalog, input = {}) {
     typeof text === 'string' ? text.normalize('NFKC').trim().toLowerCase() : '';
   const query = normalizeText(input.query);
   const queryTokens = query
-    ? [...new Set(query.split(/[,\uFF0C\u3001;\uFF1B\s]+/).filter(Boolean))]
+    ? expandMotionQueryTokens([
+        ...new Set(query.split(/[,\uFF0C\u3001;\uFF1B\s]+/).filter(Boolean)),
+      ])
     : [];
   const category = normalizeText(input.category);
   const hasFilter = kind !== 'all' || queryTokens.length > 0 || Boolean(category);

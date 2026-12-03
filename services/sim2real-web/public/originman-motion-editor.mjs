@@ -333,6 +333,30 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
   }
 
   const searchable = (value) => value.normalize('NFKC').trim().toLowerCase();
+  const SEARCH_SYNONYMS = [
+    [['挥手', '招手', '问好', '迎宾', '你好', 'greet', 'hello'], ['wave', '打招呼', '挥动', '挥臂']],
+    [['鞠躬', '致谢', '谢幕', '拜年', '拱手', '行礼', '敬礼', 'salute'], ['bow', '鞠躬', '收势']],
+    [['欢呼', '举手', '高举', '托举', '庆祝', '加油', 'cheer', 'raise'], ['toulan_0', '高举', '托举', '抬手']],
+    [['功夫', '武术', '出拳', '冲拳', '咏春', '拳法', 'kungfu', 'punch', 'fist'], ['wing_chun', 'uppercut', '寸拳', '双拳']],
+    [['扭腰', '扭髋', '摇摆', '律动', 'sway', 'groove'], ['twist', '扭转']],
+    [['深蹲', '蹲下', '下蹲', '屈膝', 'crouch'], ['squat', '下蹲', '屈膝']],
+    [['踢腿', '射门', '踢球', '单腿', 'kick'], ['kick', 'shot', '前踢']],
+    [['踏步', '走步', '迈步', 'march', 'walk'], ['stepping', '踏步', '小步']],
+    [['推掌', '前推', '伸手', '抓', 'push', 'reach'], ['toulan_b', 'grab', '前推', '前伸']],
+    [['定格', '立正', '静止', '站姿', 'hold', 'pose'], ['stand', '定格', '站立']],
+  ];
+  const expandQueryTokens = (rawQuery) => {
+    const tokens = rawQuery.split(/[,\uFF0C\u3001;\uFF1B\s]+/).filter(Boolean);
+    const out = new Set(tokens);
+    for (const token of tokens) {
+      for (const [triggers, targets] of SEARCH_SYNONYMS) {
+        if (triggers.some((t) => token === t || (t.length >= 2 && token.includes(t)))) {
+          for (const target of targets) out.add(target);
+        }
+      }
+    }
+    return [...out];
+  };
 
   function setCatalogControls() {
     for (const input of [preset, search, category]) input.disabled = locked || !catalog;
@@ -346,9 +370,13 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
   function populateActions() {
     if (!catalog) return;
     const query = searchable(search.value);
+    const queryTokens = query ? expandQueryTokens(query) : [];
     const filtered = Boolean(query || category.value);
     const matchesQuery = ({ id, displayName, category: group = '' }) =>
-      [id, displayName, group].some((value) => searchable(value).includes(query));
+      !queryTokens.length ||
+      queryTokens.some((token) =>
+        [id, displayName, group].some((value) => searchable(value).includes(token)),
+      );
     const selection = action.value;
     const motions = catalog.motions.filter((motion) =>
       (!category.value || motion.category === category.value) && matchesQuery(motion));
