@@ -314,14 +314,104 @@ test('OriginmanLiveStudio zero-CLI setup supports one-click device connect and d
         studio.teleop.client.getState().platformEnabled === true &&
         studio.teleop.client.getState().boardEnabled === true,
     );
-    assert.ok(calls.includes('POST /api/sim2real/device-connections/conn_x5/connect'));
-    assert.ok(calls.includes('PUT /api/sim2real/board-station/switches'));
-    assert.ok(calls.includes('POST /api/sim2real/board-station/config'));
+    assert.ok(calls.includes('POST /learning/api/sim2real/device-connections/conn_x5/connect'));
+    assert.ok(calls.includes('PUT /learning/api/sim2real/board-station/switches'));
+    assert.ok(calls.includes('POST /learning/api/sim2real/board-station/config'));
 
     const linkBtn = [...document.querySelectorAll('button')].find((b) =>
       b.textContent.includes('开启真机联动'),
     );
     assert.equal(linkBtn.disabled, false);
+  } finally {
+    studio.dispose();
+    dom.window.close();
+  }
+});
+
+test('OriginmanLiveTeleop preserves mounted basePath (/robotics-learning) from meta tag on all API & camera URLs', async () => {
+  const seenUrls = [];
+  const fetchImpl = async (url) => {
+    const raw = String(url);
+    seenUrls.push(raw);
+    const u = new URL(raw);
+    if (u.pathname === '/robotics-learning/api/sim2real/workshops/originman/simulator-status') {
+      return Response.json({ ok: true, mujocoAvailable: false, controlHz: 50 });
+    }
+    if (u.pathname === '/robotics-learning/api/sim2real/board-station/devices') {
+      return Response.json({
+        ok: true,
+        devices: [{ id: 'dev_x5', name: 'OriginMan-X5', status: 'connected' }],
+      });
+    }
+    if (u.pathname === '/robotics-learning/api/sim2real/device-connections') {
+      return Response.json({ ok: true, connections: [] });
+    }
+    if (u.pathname === '/robotics-learning/api/sim2real/board-station/originman-teleop') {
+      return Response.json({
+        ok: true,
+        mock: false,
+        device: { id: 'dev_x5', name: 'OriginMan-X5', status: 'connected' },
+        platformEnabled: false,
+        teleop: {
+          ok: true,
+          enabled: false,
+          dryRun: true,
+          backend: 'ros2_cmdvel_action',
+          leaseActive: false,
+        },
+        camera: { devices: ['/dev/video0'], cv2: true },
+        cameraUrl: '/api/sim2real/board-station/camera.mjpeg?deviceId=dev_x5',
+      });
+    }
+    return Response.json({ ok: false }, { status: 404 });
+  };
+
+  const dom = new JSDOM(
+    '<!doctype html><html><head><meta name="rdk-sim2real-base-path" content="/robotics-learning"></head><body><div id="originman-sim-studio"></div></body></html>',
+    {
+      url: 'https://rdkstudio.d-robotics.cc/robotics-learning/?robot=originman#simulate',
+      pretendToBeVisual: true,
+    },
+  );
+  const { window } = dom;
+  const { document } = window;
+  window.OriginmanWebGL = { supported: () => false };
+
+  const studio = mountOriginmanLiveStudio({
+    container: document.getElementById('originman-sim-studio'),
+    document,
+    window,
+    fetchImpl,
+  });
+
+  try {
+    await waitFor(() => studio.teleop.client.getState().reachable === true);
+    assert.ok(seenUrls.length >= 3);
+    for (const raw of seenUrls) {
+      assert.ok(
+        raw.startsWith('https://rdkstudio.d-robotics.cc/robotics-learning/'),
+        `expected mounted subpath URL, got ${raw}`,
+      );
+    }
+    assert.ok(
+      seenUrls.includes(
+        'https://rdkstudio.d-robotics.cc/robotics-learning/api/sim2real/board-station/originman-teleop',
+      ),
+    );
+    assert.ok(
+      seenUrls.includes(
+        'https://rdkstudio.d-robotics.cc/robotics-learning/api/sim2real/board-station/devices',
+      ),
+    );
+    assert.ok(
+      seenUrls.includes(
+        'https://rdkstudio.d-robotics.cc/robotics-learning/api/sim2real/device-connections',
+      ),
+    );
+    assert.equal(
+      studio.teleop.client.getState().cameraUrl,
+      'https://rdkstudio.d-robotics.cc/robotics-learning/api/sim2real/board-station/camera.mjpeg?deviceId=dev_x5',
+    );
   } finally {
     studio.dispose();
     dom.window.close();

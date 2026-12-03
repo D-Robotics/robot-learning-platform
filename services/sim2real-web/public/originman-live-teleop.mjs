@@ -10,6 +10,8 @@
  * - Floating first-person camera PiP powered by `/api/sim2real/board-station/camera.mjpeg`
  */
 
+import { resolveAppUrl } from './originman-creative-decks.mjs';
+
 const HEARTBEAT_INTERVAL_MS = 90;
 const STATUS_POLL_INTERVAL_MS = 600;
 const GESTURE_LEASE_WINDOW_MS = 1800;
@@ -52,14 +54,10 @@ const STOP_REASON_LABELS = Object.freeze({
 function resolveStationUrl(path, win) {
   const clean = String(path || '').replace(/^\/+/, '');
   const loc = win?.location;
-  if (loc?.origin && loc.origin !== 'null') {
-    const basePath = loc.pathname?.startsWith('/learning/') ? '/learning/' : '/';
-    if (clean.startsWith('api/')) {
-      return `${loc.origin}/${clean}`;
-    }
-    return new URL(clean, `${loc.origin}${basePath}`).toString();
+  if (!loc?.origin || loc.origin === 'null') {
+    return `/${clean}`;
   }
-  return `/${clean}`;
+  return resolveAppUrl(clean, win, import.meta.url);
 }
 
 function el(doc, tag, props = {}, ...children) {
