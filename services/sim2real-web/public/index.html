@@ -2177,7 +2177,16 @@
                     placeholder="搜索任务、运行编号、模型或状态"
                     aria-label="搜索记录"
                   />
+                  <button
+                    class="button button-ghost button-small"
+                    id="records-compare-toggle"
+                    type="button"
+                    aria-expanded="false"
+                  >
+                    多轮对比与排行
+                  </button>
                 </div>
+                <div class="records-compare-panel" id="records-compare-panel" hidden></div>
                 <div class="records-recent" id="records-recent" hidden>
                   <div class="records-recent-copy">
                     <span class="small-note">最近完成的运行</span>
@@ -3001,6 +3010,11 @@
     <script type="module" src="./originman-live-studio.mjs?v=1"></script>
     <script type="module" src="./originman-creative-lab.mjs?v=1"></script>
     <script defer src="./workbench-catalog.js?v=1"></script>
+    <script defer src="./workbench-core.js?v=1"></script>
+    <script defer src="./workbench-promotion-view.js?v=1"></script>
+    <script defer src="./workbench-telemetry-view.js?v=1"></script>
+    <script defer src="./workbench-station-view.js?v=1"></script>
+    <script defer src="./workbench-records-view.js?v=1"></script>
     <script defer src="./app.js?v=ux-overhaul-18"></script>
     <script defer src="./visualization-enhancements.js?v=viz-1"></script>
     <script defer src="./capability-workbench.js?v=1"></script>

@@ -68,6 +68,7 @@ type Session = {
 const DEVICE_ID = /^studio-[a-f0-9]{24}$/;
 const MAX_JSON = 1024 * 1024;
 const MAX_UPLOAD = 2 * MAX_JSON;
+const MAX_ORIGINMAN_BUNDLE_UPLOAD = 12 * MAX_JSON;
 const MAX_JPEG = 180 * 1024;
 // Same protocol surface as Studio's parseBoardAgentEnvelope, never an arbitrary URL/command.
 const GET_PATHS = new Set([
@@ -80,6 +81,9 @@ const GET_PATHS = new Set([
   '/v1/station/arm/status',
   '/v1/config',
   '/v1/station/camera.snapshot',
+  '/v1/station/originman-env',
+  '/v1/station/originman-cpu-bundle/status',
+  '/v1/station/originman/teleop',
 ]);
 const POST_PATHS = new Set([
   '/v1/station/commands',
@@ -94,6 +98,17 @@ const POST_PATHS = new Set([
   '/v1/station/arm/move',
   '/v1/station/arm/gripper',
   '/v1/station/arm/stop',
+  '/v1/station/originman-env/prepare',
+  '/v1/station/originman-cpu-bundle/stage-preflight',
+  '/v1/station/originman-cpu-bundle/calibrate',
+  '/v1/station/originman-cpu-bundle/run',
+  '/v1/station/originman-cpu-bundle/stop',
+  '/v1/station/originman-dance-cpu-rehearsal',
+  '/v1/station/originman-dance-cpu-rehearsal/session/start',
+  '/v1/station/originman-dance-cpu-rehearsal/session/step',
+  '/v1/station/originman-dance-cpu-rehearsal/session/close',
+  '/v1/station/originman/teleop',
+  '/v1/station/originman/teleop/stop',
 ]);
 function fail(status: number, code: string): never {
   throw new StudioDesktopRelayError(status, code);
@@ -179,11 +194,13 @@ function parseInput(value: unknown): CommandInput {
   if (value.body !== undefined) {
     if (value.method !== 'POST' || typeof value.body !== 'string')
       fail(400, 'DESKTOP_RELAY_INVALID_BODY');
-    if (
-      Buffer.byteLength(value.body) >
-      (value.path === '/v1/station/policy/upload' ? MAX_UPLOAD : MAX_JSON)
-    )
-      fail(413, 'DESKTOP_RELAY_TOO_LARGE');
+    const bodyLimit =
+      value.path === '/v1/station/originman-cpu-bundle/stage-preflight'
+        ? MAX_ORIGINMAN_BUNDLE_UPLOAD
+        : value.path === '/v1/station/policy/upload'
+          ? MAX_UPLOAD
+          : MAX_JSON;
+    if (Buffer.byteLength(value.body) > bodyLimit) fail(413, 'DESKTOP_RELAY_TOO_LARGE');
     try {
       JSON.parse(value.body);
     } catch {

@@ -1670,8 +1670,9 @@ test('Batch 2 regressions: failed checkpoint excluded from best RMSE, 403/404 sh
   assert.ok(document.querySelector('#checkpoint-rmse-chart .telemetry-point-failed'));
   assert.equal(document.querySelector('#checkpoint-rmse-chart .reward-dot'), null);
 
-  // Failed gate MUST hide X5 deploy panel & show Chinese block name in config
+  // Failed gate MUST hide X5 deploy panel, keep one-click preflight disabled, & show Chinese block name in config
   assert.equal(document.getElementById('run-x5-cpu-panel').hidden, true);
+  assert.equal(document.getElementById('run-x5-oneclick-preflight').disabled, true);
   assert.match(document.getElementById('run-config-body').textContent, /挥手打招呼 × 1/);
 
   // 404 account mismatch MUST unhide switch-account link & report current browser accountId
@@ -1699,4 +1700,109 @@ test('Batch 2 regressions: failed checkpoint excluded from best RMSE, 403/404 sh
     /退出当前账号并切换登录/,
   );
   assert.match(dom404.window.document.getElementById('run-error').textContent, /lx131/);
+});
+
+test('reference Run one-click X5 preflight renders battery/temp pills and stages when healthy', async (t) => {
+  const runId = '01234567-89ab-cdef-0123-456789abcde9';
+  const refHtml = fs.readFileSync(
+    new URL('./public/originman-reference-run.html', import.meta.url),
+    'utf8',
+  );
+  const dom = new JSDOM(refHtml, {
+    url: `https://platform.test/robotics-learning/originman-reference-run.html?runId=${runId}`,
+  });
+  dom.window.HTMLMediaElement.prototype.pause = () => {};
+  dom.window.HTMLMediaElement.prototype.load = () => {};
+  t.after(() => dom.window.close());
+  const { document, location } = dom.window;
+  const calls = [];
+  const passingRun = {
+    id: runId,
+    modelId: 'm1',
+    taskId: 'originman-reference-track',
+    contractId: 'custom-policy-originman-reference-v2',
+    backend: 'local',
+    externalRunId: 'ext-pass',
+    status: 'completed',
+    createdAt: '2026-12-03T08:00:00Z',
+    finishedAt: '2026-12-03T08:05:00Z',
+    training: {
+      engine: 'originman-reference-ppo',
+      algorithm: 'ppo',
+      originmanReferenceSummary: {
+        frames: 200,
+        trainingSteps: 65536,
+        trajectorySha256: digest('a'),
+      },
+    },
+    artifact: { format: 'onnx', sha256: digest('c'), sizeBytes: 120000 },
+    metrics: {
+      originmanReference: {
+        qualityGatePassed: true,
+        zeroResidualRmseRad: 0.06,
+        trackingRmseRad: 0.03,
+        framesExpected: 200,
+        framesEvaluated: 200,
+        trajectorySha256: digest('a'),
+      },
+    },
+  };
+  const page = await startRunDetail({
+    document,
+    location,
+    fetchImpl: async (url, init = {}) => {
+      const href = String(url);
+      calls.push(`${init.method || 'GET'} ${new URL(href).pathname}`);
+      if (href.includes('/replay')) return Response.json({ ok: true, frames: [] });
+      if (href.includes('/board-station/devices')) {
+        return Response.json({
+          ok: true,
+          devices: [
+            {
+              id: 'board-x5-1',
+              name: 'OriginMan X5',
+              boardPlatform: 'rdk-x5',
+              status: 'connected',
+            },
+          ],
+        });
+      }
+      if (href.includes('/board-station/health')) {
+        return Response.json({ ok: true, online: true, available: true });
+      }
+      if (href.includes('/board-station/originman-env')) {
+        return Response.json({
+          ok: true,
+          inferenceMode: 'numpy-mlp-fallback',
+          zeroExtraDepsReady: true,
+          originmanServiceActive: false,
+          serialDevicePresent: true,
+          batteryMv: 13200,
+          maxServoTempC: 44.5,
+          blockers: [],
+        });
+      }
+      if (href.includes('/originman-cpu-bundle/stage-preflight')) {
+        return Response.json({
+          ok: true,
+          stagedDir: '/root/rdk-board-agent/originman-bundles/test',
+          preflightPassed: true,
+          preflight: { blockers: [], batteryMv: 13200 },
+          nextSafeCommand: 'python3 act_onnx.py --safe --confirm YES',
+        });
+      }
+      return Response.json({ ok: true, run: passingRun });
+    },
+  });
+  t.after(() => page.dispose());
+  await new Promise((r) => setTimeout(r, 25));
+  const btn = document.getElementById('run-x5-oneclick-preflight');
+  assert.equal(btn.disabled, false);
+  btn.click();
+  await new Promise((r) => setTimeout(r, 40));
+  const envText = document.getElementById('run-x5-env-bar').textContent;
+  assert.match(envText, /电池 13\.20V/);
+  assert.match(envText, /最高温度 44\.5°C/);
+  assert.ok(calls.some((c) => c.includes('/originman-cpu-bundle/stage-preflight')));
+  assert.match(document.getElementById('run-x5-status').textContent, /全部只读自检通过/);
 });

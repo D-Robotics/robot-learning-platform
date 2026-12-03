@@ -163,8 +163,10 @@ test -s "$stage/rdk-board-telemetry-uploader.service"
 install -d -o root -g root -m 0755 /opt/rdk-board-agent /opt/rdk-board-agent/profiles
 install -d -o root -g root -m 0700 \
   /root/rdk-board-agent /root/rdk-board-agent/policies \
+  /root/rdk-board-agent/originman-bundles \
   /var/lib/rdk-board-agent /var/lib/rdk-board-agent/telemetry \
   /var/lib/rdk-board-agent/roslogs /var/lib/rdk-board-agent/runtime \
+  /var/lib/rdk-board-agent/originman-bundles /var/lib/rdk-board-agent/py-packages \
   /etc/rdk-board-agent
 
 write_env_if_missing() {

@@ -151,8 +151,97 @@ ORIGINMAN_BUNDLE_DIR = (
     ).strip()
     or "/root/rdk-board-agent/originman-bundles"
 )
+ORIGINMAN_FALLBACK_BUNDLE_DIR = "/var/lib/rdk-board-agent/originman-bundles"
+ORIGINMAN_PY_PACKAGES_DIR = (
+    os.environ.get(
+        "RDK_SIM2REAL_BOARD_AGENT_PY_PACKAGES_DIR",
+        "/var/lib/rdk-board-agent/py-packages",
+    ).strip()
+    or "/var/lib/rdk-board-agent/py-packages"
+)
+if os.path.isdir(ORIGINMAN_PY_PACKAGES_DIR) and ORIGINMAN_PY_PACKAGES_DIR not in sys.path:
+    sys.path.append(ORIGINMAN_PY_PACKAGES_DIR)
+_ROS2_SETUP_CANDIDATES = (
+    "/opt/tros/humble/setup.bash",
+    "/opt/tros/setup.bash",
+    "/opt/ros/humble/setup.bash",
+    "/opt/ros/foxy/setup.bash",
+)
 _SAFE_RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$")
 _SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
+
+
+def _find_ros2_setup_script():
+    tros_setup = globals().get("TROS_SETUP", "/opt/tros/humble/setup.bash")
+    seen = set()
+    for candidate in (tros_setup, *_ROS2_SETUP_CANDIDATES):
+        if not candidate or candidate in seen:
+            continue
+        seen.add(candidate)
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+def _originman_extra_python_paths(py_packages_dir=None):
+    pkg_dir = os.path.abspath(py_packages_dir) if py_packages_dir else ORIGINMAN_PY_PACKAGES_DIR
+    candidates = [
+        pkg_dir,
+        f"/usr/local/lib/python{sys.version_info.major}.{sys.version_info.minor}/dist-packages",
+        "/usr/local/lib/python3.10/dist-packages",
+        "/usr/local/lib/python3.12/dist-packages",
+        "/usr/lib/python3/dist-packages",
+        "/opt/hiwonder",
+    ]
+    out = []
+    for path in candidates:
+        if path and path not in out and os.path.isdir(path):
+            out.append(path)
+    return out
+
+
+def _originman_subprocess_env(base_env=None, py_packages_dir=None):
+    env = dict(os.environ if base_env is None else base_env)
+    pkg_dir = os.path.abspath(py_packages_dir) if py_packages_dir else ORIGINMAN_PY_PACKAGES_DIR
+    if pkg_dir and os.path.isdir(pkg_dir):
+        existing = [p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p]
+        if pkg_dir not in existing:
+            existing.append(pkg_dir)
+            env["PYTHONPATH"] = os.pathsep.join(existing)
+    return env
+
+
+def _resolve_originman_bundle_root(bundle_root=None):
+    if bundle_root:
+        return os.path.abspath(bundle_root)
+    primary = os.path.abspath(ORIGINMAN_BUNDLE_DIR)
+    try:
+        os.makedirs(primary, mode=0o700, exist_ok=True)
+        if os.access(primary, os.W_OK):
+            return primary
+    except OSError:
+        pass
+    fallback = os.path.abspath(ORIGINMAN_FALLBACK_BUNDLE_DIR)
+    fallback_parent = os.path.dirname(fallback)
+    if (
+        fallback != primary
+        and os.path.isdir(fallback_parent)
+        and os.access(fallback_parent, os.W_OK)
+    ):
+        try:
+            os.makedirs(fallback, mode=0o700, exist_ok=True)
+            if os.access(fallback, os.W_OK):
+                return fallback
+        except OSError:
+            pass
+    return primary
+
+
+def _originman_run_csv_path(session_id):
+    runtime_dir = os.environ.get("RDK_BOARD_RUNTIME_DIR", "/var/lib/rdk-board-agent/runtime").strip()
+    if runtime_dir and os.path.isdir(runtime_dir) and os.access(runtime_dir, os.W_OK):
+        return os.path.join(runtime_dir, f"originman-run-{session_id}.csv")
+    return os.path.join(tempfile.gettempdir(), f"originman-run-{session_id}.csv")
 
 
 ORIGINMAN_PREFLIGHT_TOKEN_TTL_SEC = 600
@@ -207,7 +296,7 @@ def _originman_bundle_dir_for_run(run_id, bundle_root=None):
     clean = str(run_id or "").strip()
     if not _SAFE_RUN_ID_RE.match(clean):
         return None, None
-    base_dir = os.path.abspath(bundle_root or ORIGINMAN_BUNDLE_DIR)
+    base_dir = _resolve_originman_bundle_root(bundle_root)
     safe_dir_name = "originman-cpu-" + re.sub(r"[^A-Za-z0-9_.-]+", "-", clean)[:48]
     target_dir = os.path.join(base_dir, safe_dir_name)
     if os.path.dirname(os.path.abspath(target_dir)) != base_dir:
@@ -426,11 +515,14 @@ def stage_and_preflight_originman_cpu_bundle(
     ):
         return {"ok": False, "error": "ORIGINMAN_BUNDLE_MANIFEST_MISMATCH"}
 
-    base_dir = os.path.abspath(bundle_root or ORIGINMAN_BUNDLE_DIR)
-    os.makedirs(base_dir, mode=0o700, exist_ok=True)
+    base_dir = _resolve_originman_bundle_root(bundle_root)
     safe_dir_name = "originman-cpu-" + re.sub(r"[^A-Za-z0-9_.-]+", "-", run_id)[:48]
     target_dir = os.path.join(base_dir, safe_dir_name)
-    staging_dir = tempfile.mkdtemp(prefix=".stage-originman-", dir=base_dir)
+    try:
+        os.makedirs(base_dir, mode=0o700, exist_ok=True)
+        staging_dir = tempfile.mkdtemp(prefix=".stage-originman-", dir=base_dir)
+    except OSError as exc:
+        return {"ok": False, "error": "ORIGINMAN_BUNDLE_STAGE_FAILED", "detail": str(exc)}
     try:
         for member, data, unix_mode in extracted_files:
             dest = os.path.join(staging_dir, *member.split("/"))
@@ -467,6 +559,7 @@ def stage_and_preflight_originman_cpu_bundle(
             text=True,
             timeout=timeout_sec,
             check=False,
+            env=_originman_subprocess_env(),
         )
     except subprocess.TimeoutExpired:
         return {
@@ -581,6 +674,7 @@ def calibrate_originman_cpu_bundle(
                 text=True,
                 timeout=timeout_sec,
                 check=False,
+                env=_originman_subprocess_env(),
             )
         except subprocess.TimeoutExpired:
             return {"ok": False, "error": "ORIGINMAN_CALIBRATE_TIMEOUT", "motorsTouched": False}
@@ -695,6 +789,7 @@ def calibrate_originman_cpu_bundle(
             text=True,
             timeout=timeout_sec,
             check=False,
+            env=_originman_subprocess_env(),
         )
         ok_flag, cal_out = _parse_tagged_json(
             proc.stdout,
@@ -739,6 +834,7 @@ def calibrate_originman_cpu_bundle(
             text=True,
             timeout=timeout_sec,
             check=False,
+            env=_originman_subprocess_env(),
         )
         pf_passed, pf_report = _parse_preflight_output(pf_proc.stdout)
         passed_ok = bool(pf_passed and pf_proc.returncode == 0)
@@ -937,7 +1033,7 @@ def start_originman_cpu_bundle_run(
     runner_path = os.path.join(target_dir, "act_onnx.py")
     py = python_bin or sys.executable or "python3"
     session_id = "om-" + secrets.token_hex(8)
-    csv_path = os.path.join(tempfile.gettempdir(), f"originman-run-{session_id}.csv")
+    csv_path = _originman_run_csv_path(session_id)
     device_id = str(payload.get("deviceId") or "").strip()[:160]
     notes = str(payload.get("notes") or "").strip()[:500]
 
@@ -977,6 +1073,7 @@ def start_originman_cpu_bundle_run(
             text=True,
             bufsize=1,
             cwd=target_dir,
+            env=_originman_subprocess_env(),
         )
     except Exception as exc:
         return {"ok": False, "error": "ORIGINMAN_RUN_SPAWN_FAILED", "detail": str(exc)}
@@ -1100,7 +1197,7 @@ def start_originman_cpu_bundle_run(
 
 def originman_cpu_bundle_status(bundle_root=None):
     """Read-only snapshot of OriginMan live execution state and staged bundles."""
-    base_dir = os.path.abspath(bundle_root or ORIGINMAN_BUNDLE_DIR)
+    base_dir = _resolve_originman_bundle_root(bundle_root)
     staged_runs = []
     if os.path.isdir(base_dir):
         try:
@@ -1182,13 +1279,16 @@ def stop_originman_cpu_bundle_run(reason="operator-stop"):
     }
 
 
-def originman_env_check(bundle_root=None, python_bin=None, service_probe=None):
+def originman_env_check(bundle_root=None, python_bin=None, service_probe=None, py_packages_dir=None):
     """Read-only diagnostics for OriginMan X5 runtime readiness."""
     model = read_file("/proc/device-tree/model").replace("\x00", "").strip()
     is_x5 = bool(re.search(r"\bRDK\s*X5\b", model, re.IGNORECASE))
     py = python_bin or sys.executable or "python3"
+    extra_paths = _originman_extra_python_paths(py_packages_dir=py_packages_dir)
     probe_code = (
         "import importlib.util, json, sys\n"
+        f"for p in {json.dumps(extra_paths)}:\n"
+        "  if p not in sys.path: sys.path.append(p)\n"
         "def mod_ver(name):\n"
         "  if importlib.util.find_spec(name) is None: return None\n"
         "  try:\n"
@@ -1212,7 +1312,14 @@ def originman_env_check(bundle_root=None, python_bin=None, service_probe=None):
         "hiwonderSdk": False,
     }
     try:
-        proc = subprocess.run([py, "-c", probe_code], capture_output=True, text=True, timeout=8, check=False)
+        proc = subprocess.run(
+            [py, "-c", probe_code],
+            capture_output=True,
+            text=True,
+            timeout=8,
+            check=False,
+            env=_originman_subprocess_env(py_packages_dir=py_packages_dir),
+        )
         if proc.returncode == 0 and proc.stdout.strip():
             parsed = json.loads(proc.stdout.strip().splitlines()[-1])
             if isinstance(parsed, dict):
@@ -1222,7 +1329,7 @@ def originman_env_check(bundle_root=None, python_bin=None, service_probe=None):
     serial_exists = os.path.exists("/dev/ttyS1")
     probe_fn = service_probe or _probe_originman_systemd_active
     service_active = probe_fn()
-    base_dir = os.path.abspath(bundle_root or ORIGINMAN_BUNDLE_DIR)
+    base_dir = _resolve_originman_bundle_root(bundle_root)
     bundle_dir_writable = False
     try:
         os.makedirs(base_dir, mode=0o700, exist_ok=True)
@@ -1235,7 +1342,8 @@ def originman_env_check(bundle_root=None, python_bin=None, service_probe=None):
         CV2_AVAILABLE or (py_info.get("cv2") and not str(py_info.get("cv2")).startswith("error:"))
     )
     camera_devices = find_camera_device()
-    ros2_available = bool(shutil.which("ros2"))
+    ros2_setup = _find_ros2_setup_script()
+    ros2_available = bool(shutil.which("ros2") or ros2_setup)
     inference_mode = "onnxruntime" if has_ort else ("numpy-mlp-fallback" if has_numpy else "unavailable")
     zero_extra_deps_ready = bool(has_numpy)
 
@@ -1278,6 +1386,7 @@ def originman_env_check(bundle_root=None, python_bin=None, service_probe=None):
         "cv2Available": has_cv2,
         "cameraDevices": camera_devices,
         "ros2Available": ros2_available,
+        "ros2Setup": ros2_setup,
         "hiwonderSdk": bool(py_info.get("hiwonderSdk")),
         "serialDevice": "/dev/ttyS1",
         "serialDevicePresent": serial_exists,
@@ -1301,6 +1410,7 @@ def originman_env_prepare(
     service_starter=None,
     service_probe=None,
     pip_runner=None,
+    py_packages_dir=None,
 ):
     """Execute explicitly requested, bounded OriginMan X5 environment fixes."""
     if not isinstance(payload, dict):
@@ -1325,19 +1435,40 @@ def originman_env_prepare(
         if not started:
             errors.append("start_originman_service_failed")
 
+    def _resolve_pip_target_dir():
+        candidate = os.path.abspath(py_packages_dir) if py_packages_dir else ORIGINMAN_PY_PACKAGES_DIR
+        # Under systemd ProtectSystem=strict, /usr/local is read-only and Debian/Ubuntu
+        # Python enforces PEP 668; install into our writable root-only py-packages tree.
+        if py_packages_dir is None and pip_runner is not None:
+            return None
+        parent = os.path.dirname(candidate)
+        if os.path.isdir(candidate) and os.access(candidate, os.W_OK):
+            return candidate
+        if os.path.isdir(parent) and os.access(parent, os.W_OK):
+            try:
+                os.makedirs(candidate, mode=0o755, exist_ok=True)
+                return candidate
+            except OSError:
+                return None
+        return None
+
     def _run_pip(action_name, package_spec, offline_pkg, error_code):
         wheel_dir = str(payload.get("wheelDir") or "").strip()
+        target_dir = _resolve_pip_target_dir()
+        target_args = ["--target", target_dir, "--upgrade"] if target_dir else []
         if wheel_dir:
             abs_w = os.path.abspath(wheel_dir)
-            if not (abs_w.startswith("/tmp/") or abs_w.startswith("/root/")) or not os.path.isdir(abs_w):
+            allowed_roots = ("/tmp/", "/root/", "/var/lib/rdk-board-agent/")
+            if not any(abs_w.startswith(prefix) for prefix in allowed_roots) or not os.path.isdir(abs_w):
                 return {"ok": False, "error": "ORIGINMAN_ENV_INVALID_WHEEL_DIR"}
-            cmd = [py, "-m", "pip", "install", "--no-index", "--find-links", abs_w, offline_pkg]
+            cmd = [py, "-m", "pip", "install", *target_args, "--no-index", "--find-links", abs_w, offline_pkg]
         else:
             cmd = [
                 py,
                 "-m",
                 "pip",
                 "install",
+                *target_args,
                 "-i",
                 "https://pypi.tuna.tsinghua.edu.cn/simple",
                 package_spec,
@@ -1352,6 +1483,8 @@ def originman_env_prepare(
             except Exception as exc:
                 ok_pip = False
                 detail = str(exc)
+        if ok_pip and target_dir and os.path.isdir(target_dir) and target_dir not in sys.path:
+            sys.path.append(target_dir)
         actions.append({"action": action_name, "ok": bool(ok_pip), "detail": detail})
         if not ok_pip:
             errors.append(error_code)
@@ -1370,7 +1503,12 @@ def originman_env_prepare(
         )
         if err is not None:
             return err
-    env_snap = originman_env_check(bundle_root=bundle_root, python_bin=py, service_probe=service_probe)
+    env_snap = originman_env_check(
+        bundle_root=bundle_root,
+        python_bin=py,
+        service_probe=service_probe,
+        py_packages_dir=py_packages_dir,
+    )
     return {
         "ok": len(errors) == 0,
         "actionsExecuted": actions,
@@ -2956,6 +3094,9 @@ def _config_apply(desired):
         if _drive_state["active"]:
             return {"ok": False, "error": "motion-active",
                     "message": "运动窗口进行中，拒绝重启；等待窗口结束或先急停。"}
+    if _originman_run_active():
+        return {"ok": False, "error": "motion-active",
+                "message": "OriginMan 策略正在运行，拒绝重启；请先急停或等待运行结束。"}
     expected_uid = 0 if os.geteuid() == 0 else os.geteuid()
     try:
         env_info = os.lstat(AGENT_ENV_FILE)
@@ -4177,6 +4318,14 @@ def main():
         # wait on children here — the policy runtime zeroes its own outputs on
         # SIGTERM, and any synchronous wait (policy_stop's ack, DDS teardown)
         # burns the unit's stop budget before os._exit can run.
+        if _originman_run_proc is not None and _originman_run_proc.poll() is None:
+            try:
+                _originman_run_proc.send_signal(signal.SIGINT)
+            except OSError:
+                try:
+                    _originman_run_proc.terminate()
+                except OSError:
+                    pass
         for child in (_policy_proc, _telemetry_proc, _drive_proc):
             if child is not None and child.poll() is None:
                 try:
@@ -4213,6 +4362,7 @@ def main():
     finally:
         server.server_close()
         policy_stop("agent-shutdown")
+        stop_originman_cpu_bundle_run("agent-shutdown")
         if _telemetry_proc is not None and _telemetry_proc.poll() is None:
             try:
                 _telemetry_proc.terminate()

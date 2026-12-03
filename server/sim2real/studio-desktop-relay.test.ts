@@ -425,3 +425,50 @@ describe('read-only relay lease observation', () => {
     );
   });
 });
+
+describe('OriginMan managed endpoints and bundle upload ceiling', () => {
+  it('allows OriginMan GET/POST endpoints and up to 12 MiB stage-preflight bundles', async () => {
+    const s = session();
+    for (const [method, path] of [
+      ['GET', '/v1/station/originman-env'],
+      ['POST', '/v1/station/originman-env/prepare'],
+      ['POST', '/v1/station/originman-cpu-bundle/calibrate'],
+      ['POST', '/v1/station/originman-cpu-bundle/run'],
+      ['GET', '/v1/station/originman-cpu-bundle/status'],
+      ['POST', '/v1/station/originman-cpu-bundle/stop'],
+      ['GET', '/v1/station/originman/teleop'],
+      ['POST', '/v1/station/originman/teleop'],
+      ['POST', '/v1/station/originman/teleop/stop'],
+    ] as const) {
+      const pending = broker.request('alice', id, {
+        method,
+        path,
+        ...(method === 'POST' ? { body: '{}' } : {}),
+      });
+      const cmd = (await broker.poll('alice', s.sessionId, s.sessionToken))!;
+      expect(cmd).toMatchObject({ method, path });
+      broker.complete('alice', s.sessionId, s.sessionToken, cmd.requestId, jsonReply);
+      expect(await pending).toEqual(jsonReply);
+    }
+
+    // stage-preflight accepts a 3 MiB JSON bundle (> 2 MiB policy upload cap) and rejects > 12 MiB.
+    const threeMiB = JSON.stringify({ zipBase64: 'A'.repeat(3 * 1024 * 1024) });
+    const stagePending = broker.request('alice', id, {
+      method: 'POST',
+      path: '/v1/station/originman-cpu-bundle/stage-preflight',
+      body: threeMiB,
+    });
+    const stageCmd = (await broker.poll('alice', s.sessionId, s.sessionToken))!;
+    expect(stageCmd.path).toBe('/v1/station/originman-cpu-bundle/stage-preflight');
+    broker.complete('alice', s.sessionId, s.sessionToken, stageCmd.requestId, jsonReply);
+    expect(await stagePending).toEqual(jsonReply);
+
+    await expect(
+      broker.request('alice', id, {
+        method: 'POST',
+        path: '/v1/station/originman-cpu-bundle/stage-preflight',
+        body: 'x'.repeat(12 * 1024 * 1024 + 1),
+      }),
+    ).rejects.toMatchObject({ status: 413 });
+  });
+});

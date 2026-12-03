@@ -83,6 +83,8 @@ for (const name of [
   'qoder-install.mjs',
   'experience.mjs',
   'experience-formatters.mjs',
+  'experience-tool-catalog.mjs',
+  'experience-originman-handlers.mjs',
   'experience-mcp.mjs',
   'workflow-inspection.mjs',
   'workspace-evidence.mjs',
@@ -167,7 +169,7 @@ const { name, version, description } = JSON.parse(
   fs.readFileSync(path.join(repoPlugin, 'plugin.json'), 'utf8'),
 );
 const identity = { name, version, description };
-fs.writeFileSync(path.join(out, 'plugin.json'), JSON.stringify(identity, null, 2));
+fs.writeFileSync(path.join(out, 'plugin.json'), JSON.stringify(identity, null, 2) + '\n');
 for (const directory of ['.rdstudio-plugin', '.codex-plugin', '.qoder-plugin']) {
   fs.mkdirSync(path.join(out, directory), { recursive: true });
   fs.writeFileSync(
@@ -182,12 +184,12 @@ for (const directory of ['.rdstudio-plugin', '.codex-plugin', '.qoder-plugin']) 
       },
       null,
       2,
-    ),
+    ) + '\n',
   );
 }
 fs.writeFileSync(
   path.join(out, 'upstream-provenance.json'),
-  JSON.stringify(coreProvenance, null, 2),
+  JSON.stringify(coreProvenance, null, 2) + '\n',
 );
 fs.writeFileSync(
   path.join(out, 'provenance.json'),
@@ -205,7 +207,7 @@ fs.writeFileSync(
     },
     null,
     2,
-  ),
+  ) + '\n',
 );
 fs.copyFileSync(
   path.join(root, 'plugins/rdk-robot-learning-platform/README.md'),

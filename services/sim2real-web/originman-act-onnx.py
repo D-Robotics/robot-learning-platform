@@ -15,6 +15,7 @@ import math
 import os
 from pathlib import Path
 import queue
+import signal
 import statistics
 import struct
 import subprocess
@@ -34,11 +35,21 @@ if hasattr(sys.stderr, "reconfigure"):
     except Exception:
         pass
 
+_PY_PACKAGES_DIR = (
+    os.environ.get(
+        "RDK_SIM2REAL_BOARD_AGENT_PY_PACKAGES_DIR",
+        "/var/lib/rdk-board-agent/py-packages",
+    ).strip()
+    or "/var/lib/rdk-board-agent/py-packages"
+)
+if os.path.isdir(_PY_PACKAGES_DIR) and _PY_PACKAGES_DIR not in sys.path:
+    sys.path.append(_PY_PACKAGES_DIR)
+
 import numpy as np
 
 # Raw X5 IMU reads (+1, 0, 0) reaction when upright; Ry(-90 deg) maps IMU to body frame
 # where upright world +Z is (0, 0, +1), matching ReferenceTracking.observe() rotation[2].
-R_IMU = np.array([[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]], dtype=np.float32)
+R_IMU = np.array([[0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]], dtype=np.float32)
 READ_CMD_POS = 0x05
 READ_FMT_POS = "<BBbh"
 RECORDING_SLOT = np.array([1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float32)
@@ -51,6 +62,7 @@ SAFE_ALPHA = 0.25
 SAFE_SPEED = 0.5
 DEFAULT_WRITE_HZ = 25.0
 DEFAULT_READ_PERIOD = 0.06
+DEFAULT_IMU_STALE_STOP_MS = 200.0
 RECOMMENDED_FLAGS = {
     "safe": "--safe --confirm YES",
     "staged": "--alpha 0.6 --speed 1.0 --confirm YES",
@@ -87,6 +99,10 @@ def resolve_runtime_params(args, n_channels: int = 18) -> dict:
     effective_obs_age_ms = compute_effective_obs_age_stop_ms(
         requested_obs_age_ms, read_period, read_ch, n_channels
     )
+    imu_stale_stop_ms = round(
+        max(40.0, float(getattr(args, "imu_stale_stop_ms", DEFAULT_IMU_STALE_STOP_MS))),
+        1,
+    )
     reduced_authority = alpha < 0.999 or speed < 0.999
     return {
         "safePreset": safe_preset,
@@ -97,6 +113,7 @@ def resolve_runtime_params(args, n_channels: int = 18) -> dict:
         "readCh": read_ch,
         "requestedObsAgeStopMs": round(requested_obs_age_ms, 1),
         "obsAgeStopMs": effective_obs_age_ms,
+        "imuStaleStopMs": imu_stale_stop_ms,
         "reducedAuthority": reduced_authority,
     }
 
@@ -918,6 +935,41 @@ def evaluate_imu_upright(accs):
     }
 
 
+def compute_body_imu_vectors(imu, imu_sign: float = 1.0):
+    """Map raw Hiwonder IMU [ax, ay, az, gx_deg, gy_deg, gz_deg] to body-frame vectors.
+
+    Returns ``(up_body3, gyro_rad3, acc_unit3)`` where upright ``up_body3`` is
+    ``(0, 0, +1)`` regardless of whether raw upright X reads ``+1`` or ``-1``.
+    """
+    acc = np.array(imu[:3], dtype=np.float32)
+    nrm = float(np.linalg.norm(acc)) or 1.0
+    acc_unit = (acc / nrm).astype(np.float32)
+    up_body = (float(imu_sign) * np.dot(R_IMU, acc_unit)).astype(np.float32)
+    gyro_rad = np.dot(R_IMU, np.radians(np.array(imu[3:6], dtype=np.float32))).astype(np.float32)
+    return up_body, gyro_rad, acc_unit
+
+
+def resolve_imu_sample(
+    imu,
+    now_sec: float,
+    last_imu,
+    last_imu_t: float,
+    max_stale_sec: float,
+):
+    """Tolerate transient empty-queue ``None`` polls from Hiwonder SDK within a strict age budget.
+
+    Returns ``(effective_imu, updated_last_imu, updated_last_imu_t, imu_age_sec, stale_aborted)``.
+    """
+    if imu is not None:
+        return imu, imu, float(now_sec), 0.0, False
+    if last_imu is None:
+        return None, None, float(last_imu_t), float("inf"), True
+    age = max(0.0, float(now_sec) - float(last_imu_t))
+    if age > max(0.04, float(max_stale_sec)):
+        return None, last_imu, float(last_imu_t), age, True
+    return last_imu, last_imu, float(last_imu_t), age, False
+
+
 def run_hardware_selftest(
     board,
     channels,
@@ -930,14 +982,21 @@ def run_hardware_selftest(
 ):
     rec = {ch: [] for ch in channels}
     accs = []
-    imu_ok, imu_bad = 0, 0
+    imu_ok, imu_bad, polls = 0, 0, 0
     t_start = time.monotonic()
+    last_imu_t = t_start
+    max_imu_gap_s = 0.0
     while time.monotonic() - t_start < duration_seconds:
+        polls += 1
+        now_poll = time.monotonic()
         imu = board.get_imu()
         if imu is None:
             imu_bad += 1
+            max_imu_gap_s = max(max_imu_gap_s, now_poll - last_imu_t)
         else:
             imu_ok += 1
+            max_imu_gap_s = max(max_imu_gap_s, now_poll - last_imu_t)
+            last_imu_t = now_poll
             v = np.array(imu[:3], dtype=np.float32)
             n = float(np.linalg.norm(v))
             if 0.8 < n < 1.25:
@@ -948,6 +1007,7 @@ def run_hardware_selftest(
             if val is not None:
                 rec[ch].append(val)
         time.sleep(sample_period)
+    max_imu_gap_s = max(max_imu_gap_s, time.monotonic() - last_imu_t)
 
     stds = [(statistics.pstdev(vals), ch) for ch, vals in rec.items() if len(vals) >= 5]
     worst_std = round(max((s for s, _ in stds), default=999.0), 3)
@@ -964,7 +1024,15 @@ def run_hardware_selftest(
         blockers.append("servos_incomplete")
     if worst_std > 1.5:
         blockers.append("servo_jitter_high")
-    if imu_bad > 0 or imu_check["validSamples"] == 0:
+    # Hiwonder's Board.get_imu() is non-blocking and returns None between UART packets
+    # (e.g. 20-30 Hz IMU polled at 50 Hz). Require steady valid packets without prolonged dropout.
+    min_valid_imu = max(3, int(polls * 0.15))
+    max_allowed_gap_s = max(0.35, sample_period * 15.0)
+    if (
+        imu_check["validSamples"] == 0
+        or imu_ok < min_valid_imu
+        or max_imu_gap_s > max_allowed_gap_s
+    ):
         blockers.append("imu_read_failed")
     elif not imu_check["upright"]:
         blockers.append("imu_not_upright")
@@ -983,6 +1051,7 @@ def run_hardware_selftest(
         "worstStdPwm": worst_std,
         "imuOk": imu_ok,
         "imuBad": imu_bad,
+        "maxImuGapMs": round(max_imu_gap_s * 1000.0, 1),
         "upright": imu_check["upright"],
         "uprightTiltDeg": imu_check["uprightTiltDeg"],
         "refGrav": imu_check["refGrav"],
@@ -996,9 +1065,38 @@ def run_hardware_selftest(
     return ok, summary
 
 
+def _import_hiwonder_board():
+    """Locate and import Hiwonder's Board + PacketFunction across common RDK Python paths."""
+    py_mm = f"{sys.version_info.major}.{sys.version_info.minor}"
+    candidates = [
+        f"/usr/local/lib/python{py_mm}/dist-packages",
+        "/usr/local/lib/python3.10/dist-packages",
+        "/usr/local/lib/python3.12/dist-packages",
+        "/opt/hiwonder",
+        f"/home/sunrise/.local/lib/python{py_mm}/site-packages",
+        f"/root/.local/lib/python{py_mm}/site-packages",
+    ]
+    for path_entry in candidates:
+        if os.path.isdir(path_entry) and path_entry not in sys.path:
+            sys.path.insert(0, path_entry)
+    for mod_name in ("hiwonder.ros_robot_controller_sdk", "ros_robot_controller_sdk"):
+        try:
+            mod = __import__(mod_name, fromlist=["Board", "PacketFunction"])
+            board_cls = getattr(mod, "Board", None)
+            pkt_enum = getattr(mod, "PacketFunction", None)
+            if board_cls is not None and pkt_enum is not None:
+                return board_cls, pkt_enum
+        except ImportError:
+            continue
+    raise ModuleNotFoundError(
+        "Unable to import Board/PacketFunction from hiwonder.ros_robot_controller_sdk "
+        "or ros_robot_controller_sdk (checked sys.path and standard RDK dist-packages).",
+        name="hiwonder",
+    )
+
+
 def open_hardware_board(serial_dev: str):
-    sys.path.insert(0, "/usr/local/lib/python3.10/dist-packages")
-    from hiwonder.ros_robot_controller_sdk import Board, PacketFunction  # type: ignore
+    Board, PacketFunction = _import_hiwonder_board()
 
     board = Board(device=serial_dev, baudrate=1000000, timeout=0.2)
     board._packet_func_bus_servo = PacketFunction.PACKET_FUNC_BUS_SERVO
@@ -1008,6 +1106,13 @@ def open_hardware_board(serial_dev: str):
 
 
 def main():
+    def _handle_sigterm(_signum, _frame):
+        raise KeyboardInterrupt()
+
+    try:
+        signal.signal(signal.SIGTERM, _handle_sigterm)
+    except Exception:
+        pass
     ap = argparse.ArgumentParser(description="OriginMan X5 CPU ONNX policy runner")
     ap.add_argument("--bundle", default=str(Path(__file__).resolve().parent), help="Bundle directory")
     ap.add_argument("--serial", default="/dev/ttyS1", help="Bus servo serial device on X5")
@@ -1058,6 +1163,12 @@ def main():
         type=float,
         default=300.0,
         help="Minimum stale-obs abort limit in ms (auto-scaled upward when --read-period increases)",
+    )
+    ap.add_argument(
+        "--imu-stale-stop-ms",
+        type=float,
+        default=DEFAULT_IMU_STALE_STOP_MS,
+        help="Max tolerated IMU empty-queue staleness in ms before aborting (default 200ms)",
     )
     ap.add_argument("--read-ch", type=int, default=6, help="Servos polled per readback cycle")
     ap.add_argument(
@@ -1484,10 +1595,12 @@ def main():
             sys.exit(0 if ok else 4)
 
         accs = []
+        last_imu = None
         t_ref = time.time()
         while time.time() - t_ref < 0.8:
             d = board.get_imu()
             if d:
+                last_imu = d
                 v = np.array(d[:3], dtype=np.float32)
                 n = float(np.linalg.norm(v))
                 if 0.8 < n < 1.25:
@@ -1538,6 +1651,7 @@ def main():
 
         runtime_cfg = resolve_runtime_params(a, n_channels=max(1, len(servo)))
         effective_obs_age_stop_ms = runtime_cfg["obsAgeStopMs"]
+        effective_imu_stale_stop_ms = runtime_cfg["imuStaleStopMs"]
         run_config_payload = {
             "runId": manifest.get("runId"),
             "policySha256": manifest.get("policySha256"),
@@ -1577,6 +1691,7 @@ def main():
         stale_s = 0.0
         t0 = time.time()
         t_prev = 0.0
+        last_imu_t = 0.0
         step_idx = 0
         stop_reason = "completed"
 
@@ -1594,13 +1709,22 @@ def main():
                     if now > effective_seconds:
                         stop_reason = "time_limit"
                         break
-                    imu = board.get_imu()
-                    if imu is None:
-                        stop_reason = "imu_read_failed"
+                    imu, last_imu, last_imu_t, imu_age, imu_stale = resolve_imu_sample(
+                        board.get_imu(),
+                        now,
+                        last_imu,
+                        last_imu_t,
+                        effective_imu_stale_stop_ms / 1000.0,
+                    )
+                    if imu_stale or imu is None:
+                        stop_reason = (
+                            f"imu_read_failed stale={imu_age * 1000:.0f}ms>{effective_imu_stale_stop_ms:.0f}ms"
+                            if math.isfinite(imu_age)
+                            else "imu_read_failed"
+                        )
                         break
-                    acc = np.array(imu[:3], dtype=np.float32)
-                    nrm = float(np.linalg.norm(acc)) or 1.0
-                    cos_t = float(np.clip(np.dot(acc / nrm, ref_grav), -1.0, 1.0))
+                    up_body, gyro_rad, acc_unit = compute_body_imu_vectors(imu, imu_sign)
+                    cos_t = float(np.clip(np.dot(acc_unit, ref_grav), -1.0, 1.0))
                     tilt_deg = float(math.degrees(math.acos(cos_t)))
                     tilt_lp = 0.85 * tilt_lp + 0.15 * tilt_deg
                     if tilt_deg > tilt_peak:
@@ -1625,11 +1749,6 @@ def main():
                     q18 = q_meas20[2:]
                     dq18_lp = 0.6 * dq18_lp + 0.4 * ((q18 - prev_q18) / dt_real)
                     prev_q18 = q18.copy()
-
-                    up_body = (imu_sign * np.dot(R_IMU, acc) / nrm).astype(np.float32)
-                    gyro_rad = np.dot(
-                        R_IMU, np.radians(np.array(imu[3:6], dtype=np.float32))
-                    ).astype(np.float32)
 
                     frame = int(now * fps * eff_speed)
                     if frame >= n_frames:

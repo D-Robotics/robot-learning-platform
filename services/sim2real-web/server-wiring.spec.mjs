@@ -144,7 +144,13 @@ assert.match(
   /stationSwitchEnabled/,
   'drive/policy gates must read the runtime override surface',
 );
-const stationApp = fs.readFileSync(path.join(root, 'services/sim2real-web/public/app.js'), 'utf8');
+const stationApp =
+  fs.readFileSync(
+    path.join(root, 'services/sim2real-web/public/workbench-station-view.js'),
+    'utf8',
+  ) +
+  '\n' +
+  fs.readFileSync(path.join(root, 'services/sim2real-web/public/app.js'), 'utf8');
 assert.match(
   stationApp,
   /device-connections/,

@@ -46,6 +46,11 @@ import {
 import { normalizeComputeRunnerUrl } from './robogo-runner.js';
 import { acquireStorageLease } from './storage-lease.js';
 import {
+  configuredSim2RealStorageBackend,
+  getActiveExternalStoragePort,
+  resolveActiveExternalStoragePort,
+} from './storage-port-registry.js';
+import {
   ARTIFACT_CAP,
   ARTIFACT_LEDGER_CAP,
   DATASET_CAP,
@@ -262,6 +267,7 @@ interface Sim2RealLedger {
 
 export interface Sim2RealStorageInfo {
   mode: 'local-server' | 'external-required';
+  backend?: 'file-ledger' | 'postgres';
   writable: boolean;
   readable?: boolean;
   readOnly?: boolean;
@@ -280,6 +286,19 @@ function configuredStorageRoot(): string {
 }
 
 export function sim2RealStorageInfo(): Sim2RealStorageInfo {
+  const external = getActiveExternalStoragePort();
+  if (external) return external.info();
+  if (configuredSim2RealStorageBackend() === 'postgres') {
+    return {
+      mode: 'external-required',
+      backend: 'postgres',
+      writable: false,
+      readable: false,
+      readOnly: isSim2RealStorageReadOnly(),
+      message:
+        '已配置 RDK_SIM2REAL_STORAGE_BACKEND=postgres，但 PostgreSQL StoragePort 尚未初始化。',
+    };
+  }
   const root = configuredStorageRoot();
   const readOnly = isSim2RealStorageReadOnly();
   if (isWebCloudDeployment() && !root) {
@@ -514,6 +533,11 @@ function ledgerReadIndex(ledger: Sim2RealLedger): LedgerReadIndex {
  * not advertised as ready.
  */
 export async function sim2RealStorageReadiness(): Promise<Sim2RealStorageInfo> {
+  const external = getActiveExternalStoragePort();
+  if (external) return external.readiness();
+  if (configuredSim2RealStorageBackend() === 'postgres') {
+    return sim2RealStorageInfo();
+  }
   const info = sim2RealStorageInfo();
   const canRead = info.writable || (info.readOnly === true && info.readable === true);
   if (!canRead) return info;
@@ -1483,6 +1507,8 @@ function assertTelemetryTimeline(
 }
 
 export async function listSim2RealModels(owner?: string): Promise<Sim2RealModelRecord[]> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.listModels(owner);
   const ledger = await readLedger();
   const custom = (ledgerReadIndex(ledger).modelsByOwner.get(owner ?? '') ?? [])
     .slice(0, MODEL_CAP)
@@ -1491,6 +1517,8 @@ export async function listSim2RealModels(owner?: string): Promise<Sim2RealModelR
 }
 
 export async function listSim2RealProjects(owner?: string): Promise<Sim2RealProjectRecord[]> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.listProjects(owner);
   const ledger = await readLedger();
   return (ledgerReadIndex(ledger).projectsByOwner.get(owner ?? '') ?? [])
     .slice(0, PROJECT_CAP)
@@ -1501,6 +1529,8 @@ export async function getSim2RealProject(
   id: string,
   owner?: string,
 ): Promise<Sim2RealProjectRecord | null> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.getProject(id, owner);
   const wanted = String(id ?? '').trim();
   if (!wanted) return null;
   const ledger = await readLedger();
@@ -1512,6 +1542,8 @@ export async function createSim2RealProject(
   input: Omit<Sim2RealProjectRecord, 'id' | 'createdAt' | 'updatedAt'>,
   owner?: string,
 ): Promise<Sim2RealProjectRecord> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.createProject(input, owner);
   ensureWritable();
   return mutateLedger((ledger) => {
     if (quotaReached(ledger.projects, owner, PROJECT_CAP, PROJECT_LEDGER_CAP))
@@ -1545,6 +1577,8 @@ export async function updateSim2RealProject(
   >,
   owner?: string,
 ): Promise<Sim2RealProjectRecord | null> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.updateProject(id, patch, owner);
   ensureWritable();
   return mutateLedger((ledger) => {
     const index = ledger.projects.findIndex((item) => item.id === id && ownerMatches(item, owner));
@@ -1580,6 +1614,8 @@ export async function updateSim2RealProject(
 }
 
 export async function listSim2RealDatasets(owner?: string): Promise<Sim2RealDatasetRecord[]> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.listDatasets(owner);
   const ledger = await readLedger();
   return (ledgerReadIndex(ledger).datasetsByOwner.get(owner ?? '') ?? [])
     .slice(0, DATASET_CAP)
@@ -1590,6 +1626,8 @@ export async function createSim2RealDataset(
   input: Omit<Sim2RealDatasetRecord, 'id' | 'createdAt' | 'updatedAt'>,
   owner?: string,
 ): Promise<Sim2RealDatasetRecord> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.createDataset(input, owner);
   ensureWritable();
   return mutateLedger((ledger) => {
     // Registration is deliberately a separate step from readiness. A client
@@ -1661,6 +1699,8 @@ export async function getSim2RealDataset(
   id: string,
   owner?: string,
 ): Promise<Sim2RealDatasetRecord | null> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.getDataset(id, owner);
   const wanted = String(id ?? '').trim();
   if (!wanted) return null;
   const ledger = await readLedger();
@@ -1678,6 +1718,8 @@ export async function updateSim2RealDatasetStatus(
   status: Sim2RealDatasetStatus,
   owner?: string,
 ): Promise<Sim2RealDatasetRecord | null> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.updateDatasetStatus(id, status, owner);
   ensureWritable();
   return mutateLedger((ledger) => {
     const index = ledger.datasets.findIndex((item) => item.id === id && ownerMatches(item, owner));
@@ -1795,6 +1837,8 @@ export async function createSim2RealArtifactWithResult(
   owner: string | undefined,
   options: Sim2RealArtifactCreateOptions = {},
 ): Promise<Sim2RealArtifactCreateResult> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.createArtifact(input, owner, options);
   ensureWritable();
   return mutateLedger<Sim2RealArtifactCreateResult>((ledger) => {
     const artifactId = String(input.artifactId ?? '').trim();
@@ -1969,6 +2013,8 @@ export async function createSim2RealArtifact(
 }
 
 export async function listSim2RealArtifacts(owner?: string): Promise<Sim2RealArtifactRecord[]> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.listArtifacts(owner);
   const ledger = await readLedger();
   return (ledgerReadIndex(ledger).artifactsByOwner.get(owner ?? '') ?? [])
     .slice(0, ARTIFACT_CAP)
@@ -1979,6 +2025,8 @@ export async function getSim2RealArtifact(
   id: string,
   owner?: string,
 ): Promise<Sim2RealArtifactRecord | null> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.getArtifact(id, owner);
   const wanted = String(id ?? '').trim();
   if (!wanted) return null;
   const ledger = await readLedger();
@@ -1993,6 +2041,8 @@ export async function updateSim2RealArtifactStatus(
   owner?: string,
   reason = '',
 ): Promise<Sim2RealArtifactRecord | null> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.updateArtifactStatus(id, status, owner, reason);
   ensureWritable();
   return mutateLedger((ledger) => {
     const index = ledger.artifacts.findIndex((item) => item.id === id && ownerMatches(item, owner));
@@ -2082,6 +2132,8 @@ export async function revokeSim2RealArtifact(
 }
 
 export async function listSim2RealEvaluations(owner?: string): Promise<Sim2RealEvaluationRecord[]> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.listEvaluations(owner);
   const ledger = await readLedger();
   return (ledgerReadIndex(ledger).evaluationsByOwner.get(owner ?? '') ?? [])
     .slice(0, EVALUATION_CAP)
@@ -2092,6 +2144,8 @@ export async function getSim2RealEvaluation(
   id: string,
   owner?: string,
 ): Promise<Sim2RealEvaluationRecord | null> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.getEvaluation(id, owner);
   const wanted = String(id ?? '').trim();
   if (!wanted) return null;
   const ledger = await readLedger();
@@ -2116,6 +2170,8 @@ export async function createSim2RealEvaluationWithResult(
   owner: string | undefined,
   options: Sim2RealEvaluationCreateOptions = {},
 ): Promise<Sim2RealEvaluationCreateResult> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.createEvaluation(input, owner, options);
   ensureWritable();
   return mutateLedger<Sim2RealEvaluationCreateResult>((ledger) => {
     if (!EVALUATION_STATUS_TRANSITIONS[input.status]) {
@@ -2308,6 +2364,8 @@ export async function updateSim2RealEvaluation(
   owner?: string,
   options: { trusted?: boolean } = {},
 ): Promise<Sim2RealEvaluationRecord | null> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.updateEvaluation(id, patch, owner, options);
   ensureWritable();
   return serialized(async () => {
     const ledger = await readLedger();
@@ -2856,6 +2914,8 @@ export async function getSim2RealModel(
   id: string,
   owner?: string,
 ): Promise<Sim2RealModelRecord | null> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.getModel(id, owner);
   const wanted = String(id ?? '').trim();
   if (!wanted) return null;
   if (wanted === BUILTIN_MICRODUCK_MODEL.id) return copy(BUILTIN_MICRODUCK_MODEL);
@@ -2928,6 +2988,8 @@ export async function createSim2RealModel(
   manifest: Sim2RealModelManifest,
   owner?: string,
 ): Promise<Sim2RealModelRecord> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.createModel(manifest, owner);
   ensureWritable();
   return mutateLedger((ledger) => {
     const duplicate = ledger.models.some(
@@ -2971,6 +3033,8 @@ export async function createSim2RealModel(
 }
 
 export async function listSim2RealRuns(owner?: string): Promise<Sim2RealRunRecord[]> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.listRuns(owner);
   const ledger = await readLedger();
   return (ledgerReadIndex(ledger).runsByOwner.get(owner ?? '') ?? [])
     .slice(0, PUBLIC_RUN_LIST_CAP)
@@ -3055,7 +3119,29 @@ export async function listRecentCompletedPolicyRuns(sinceMs: number, taskIds: re
     .map((run) => ({ run: copy(withoutRunPrivate(run)), owner: run.owner }));
 }
 
-export async function summarizeSim2RealWorkspaceRuns(owner?: string) {
+export interface Sim2RealWorkspaceRunSummary {
+  runs: number;
+  activeRuns: number;
+  statuses: {
+    cancelled: number;
+    cancelling: number;
+    ready: number;
+    queued: number;
+    running: number;
+    completed: number;
+    blocked: number;
+    failed: number;
+  };
+  latest: Sim2RealRunRecord | undefined;
+  registeredArtifacts: number;
+  evaluations: number;
+}
+
+export async function summarizeSim2RealWorkspaceRuns(
+  owner?: string,
+): Promise<Sim2RealWorkspaceRunSummary> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.summarizeWorkspaceRuns(owner);
   const ledger = await readLedger();
   const index = ledgerReadIndex(ledger);
   const ownerKey = owner ?? '';
@@ -3089,6 +3175,8 @@ export async function getSim2RealRun(
   id: string,
   owner?: string,
 ): Promise<Sim2RealRunRecord | null> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.getRun(id, owner);
   const wanted = String(id ?? '').trim();
   if (!wanted) return null;
   const ledger = await readLedger();
@@ -3100,6 +3188,8 @@ export async function lookupSim2RealRun(
   identifier: string,
   owner?: string,
 ): Promise<{ run: Sim2RealRunRecord | null; ambiguous: boolean }> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.lookupRun(identifier, owner);
   const wanted = identifier.trim();
   const ledger = await readLedger();
   const index = ledgerReadIndex(ledger);
@@ -3226,6 +3316,8 @@ export async function findSim2RealRunByIdempotency(
   idempotencyKey: string,
   owner?: string,
 ): Promise<Sim2RealRunIdempotencyMatch | null> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.findRunByIdempotency(idempotencyKey, owner);
   const key = String(idempotencyKey ?? '').trim();
   if (!key) return null;
   const ledger = await readLedger();
@@ -3294,6 +3386,8 @@ export async function reserveSim2RealRun(
     maxActiveRuns?: number;
   },
 ): Promise<Sim2RealRunReservation> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.reserveRun(input, owner, options);
   ensureWritable();
   const idempotencyKey = String(options.idempotencyKey ?? '').trim();
   if (!idempotencyKey) throw new Sim2RealError('sim2real_run_idempotency_required');
@@ -3387,6 +3481,8 @@ export async function createSim2RealRun(
   owner?: string,
   options: { idempotencyKey?: string; requestFingerprint?: string } = {},
 ): Promise<Sim2RealRunRecord> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.createRun(input, owner, options);
   ensureWritable();
   const requestFingerprint = normalizeRunRequestFingerprint(options.requestFingerprint);
   return mutateLedger((ledger) => {
@@ -3467,6 +3563,8 @@ export async function updateSim2RealRun(
   patch: RunPatch,
   owner?: string,
 ): Promise<Sim2RealRunRecord | null> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.updateRun(id, patch, owner);
   ensureWritable();
   return mutateLedger((ledger) => {
     const index = ledger.runs.findIndex((item) => item.id === id && ownerMatches(item, owner));
@@ -4127,6 +4225,8 @@ export async function appendSim2RealTelemetry(
 }
 
 export async function listSim2RealDeployments(owner?: string): Promise<Sim2RealDeploymentRecord[]> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.listDeployments(owner);
   const ledger = await readLedger();
   return (ledgerReadIndex(ledger).deploymentsByOwner.get(owner ?? '') ?? [])
     .slice(0, DEPLOYMENT_CAP)
@@ -4137,6 +4237,8 @@ export async function getSim2RealDeployment(
   id: string,
   owner?: string,
 ): Promise<Sim2RealDeploymentRecord | null> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.getDeployment(id, owner);
   const ledger = await readLedger();
   const found = ledgerReadIndex(ledger).deploymentsById.get(id);
   return found && ownerMatches(found, owner) ? copy(withoutDeploymentPrivate(found)) : null;
@@ -4153,6 +4255,8 @@ export async function createSim2RealDeploymentWithResult(
   owner: string | undefined,
   options: { idempotencyKey?: string; requestFingerprint?: string } = {},
 ): Promise<Sim2RealDeploymentCreateResult> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.createDeployment(input, owner, options);
   ensureWritable();
   return serialized(async () => {
     const ledger = await readLedger();
@@ -4458,6 +4562,8 @@ export async function decideSim2RealDeploymentApproval(
   actor?: string,
   note?: string,
 ): Promise<Sim2RealDeploymentRecord | null> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.decideDeploymentApproval(id, decision, owner, actor, note);
   ensureWritable();
   return serialized(async () => {
     const ledger = await readLedger();
@@ -4610,6 +4716,8 @@ export async function updateSim2RealDeployment(
   owner?: string,
   options: { expectedStatus?: Sim2RealDeploymentRecord['status'] } = {},
 ): Promise<Sim2RealDeploymentRecord | null> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.updateDeployment(id, patch, owner, options);
   ensureWritable();
   return serialized(async () => {
     const ledger = await readLedger();

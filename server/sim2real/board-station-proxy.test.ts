@@ -514,4 +514,24 @@ describe('board-station proxy bounded body handling', () => {
       expect.objectContaining({ redirect: 'error' }),
     );
   });
+
+  it('allows OriginMan endpoints and extended timeouts in stationAgentFetchWithStatus', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ ok: true, readyForPreflight: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    const res = await stationAgentFetchWithStatus('/v1/station/originman-env/prepare', {
+      baseUrl: 'http://127.0.0.1:19202',
+      method: 'POST',
+      body: JSON.stringify({ stopOriginmanService: true }),
+      timeoutMs: 185_000,
+    });
+    expect(res).toEqual({ status: 200, payload: { ok: true, readyForPreflight: true } });
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:19202/v1/station/originman-env/prepare',
+      expect.objectContaining({ method: 'POST' }),
+    );
+  });
 });

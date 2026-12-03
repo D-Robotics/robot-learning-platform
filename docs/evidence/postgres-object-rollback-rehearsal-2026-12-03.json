@@ -1,0 +1,46 @@
+{
+  "capturedAt": "2026-12-03T06:24:19.902Z",
+  "registry": "local-postgres16-object-rehearsal",
+  "production": false,
+  "postgresVersion": "postgres (PostgreSQL) 16.14 (Homebrew)",
+  "migrationsApplied": [
+    "db/postgres/001_initial.sql",
+    "db/postgres/002_mlops_platform_foundation.sql",
+    "db/postgres/003_control_plane_ledger.sql"
+  ],
+  "multiWriterHttpVerified": true,
+  "rlsForceTenantIsolationVerified": true,
+  "unscopedQueryRowCount": 0,
+  "idempotencyConflictVerified": true,
+  "fileLedgerUntouched": true,
+  "immutableOverwriteRejected": true,
+  "artifacts": [
+    {
+      "id": "e80211e0-8ee3-4924-9565-931572842a5d",
+      "artifactId": "originman-dance-policy",
+      "version": "2026-12-03.1",
+      "sha256": "ca611627163d26322e7d3fb2fe9da4d65ad872c4a8f85af7fbbecec5d4fe75b2",
+      "signatureAlgorithm": "HMAC-SHA256",
+      "signature": "1305f0816fe0a19e61e5c6b5da003c8a714a4ea17e98ace70c0fb9984b60a2d0",
+      "immutable": true
+    },
+    {
+      "id": "e74018a8-9510-49d2-933d-bc89535386ff",
+      "artifactId": "originman-dance-policy",
+      "version": "2026-12-03.2",
+      "sha256": "a2ac98dcebb38597b983962091db088e5483d4360a025e534479acde9682e244",
+      "signatureAlgorithm": "HMAC-SHA256",
+      "signature": "a5a4daff0801fca45471e284a6967cf5339b5a856b208988eee0a6eb88212841",
+      "immutable": true
+    }
+  ],
+  "rollback": {
+    "deploymentId": "7884a06f-9d44-4e7a-91c5-b16224b3e807",
+    "from": "2026-12-03.2",
+    "to": "2026-12-03.1",
+    "activePointerAfterRollback": "2026-12-03.1",
+    "historyEventType": "version_switched",
+    "digestAndSignatureVerified": true
+  },
+  "note": "本地真实 PostgreSQL 16 + 非超级用户 FORCE RLS + 双 Express 并发多写者 + 不可变签名对象存储跨版本回滚演练（production: false；生产环境仍需独立对象存储与现场演练）。"
+}

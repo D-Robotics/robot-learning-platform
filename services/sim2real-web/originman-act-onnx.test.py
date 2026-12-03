@@ -573,6 +573,91 @@ class OriginmanActOnnxTests(unittest.TestCase):
             self.assertEqual(payload["inferenceBackend"], "numpy-mlp-onnx")
             self.assertLess(payload["inferenceMs"]["p95"], 10.0)
 
+    def test_imu_rotation_maps_upright_to_positive_z_for_both_mount_signs(self):
+        # Right-handed Ry(-90 deg) must have det == +1 and map upright raw X (+1 or -1) to body (0, 0, +1).
+        self.assertAlmostEqual(float(np.linalg.det(runner.R_IMU)), 1.0, places=5)
+        for raw_acc in ([1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]):
+            chk = runner.evaluate_imu_upright([np.array(raw_acc, dtype=np.float32)])
+            self.assertTrue(chk["upright"], raw_acc)
+            up_body, gyro_rad, _ = runner.compute_body_imu_vectors(
+                raw_acc + [90.0, 0.0, 0.0], chk["imuSign"]
+            )
+            np.testing.assert_allclose(up_body, [0.0, 0.0, 1.0], atol=1e-6)
+            # +90 deg/s around IMU +X corresponds to +pi/2 rad/s around body +Z.
+            np.testing.assert_allclose(gyro_rad, [0.0, 0.0, math.pi / 2.0], atol=1e-5)
+
+    def test_imu_transient_none_polls_tolerated_but_prolonged_dropout_fails_closed(self):
+        import threading
+
+        # 1. Live loop helper tolerates short empty-queue None within 200ms and aborts past budget.
+        sample = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        eff, last_imu, last_t, age, aborted = runner.resolve_imu_sample(
+            sample, 1.0, None, 0.0, 0.20
+        )
+        self.assertFalse(aborted)
+        self.assertEqual(eff, sample)
+        self.assertEqual(age, 0.0)
+
+        eff2, last_imu, last_t, age2, aborted2 = runner.resolve_imu_sample(
+            None, 1.04, last_imu, last_t, 0.20
+        )
+        self.assertFalse(aborted2)
+        self.assertEqual(eff2, sample)
+        self.assertAlmostEqual(age2, 0.04, places=4)
+
+        eff3, _, _, age3, aborted3 = runner.resolve_imu_sample(
+            None, 1.25, last_imu, last_t, 0.20
+        )
+        self.assertTrue(aborted3)
+        self.assertIsNone(eff3)
+        self.assertGreater(age3, 0.20)
+
+        # 2. Selftest tolerates intermittent None (e.g. 25Hz IMU polled at 50Hz) but blocks silent IMU.
+        class IntermittentImuBoard:
+            def __init__(self, pattern):
+                self.pattern = list(pattern)
+                self.idx = 0
+
+            def get_imu(self):
+                val = self.pattern[self.idx % len(self.pattern)]
+                self.idx += 1
+                return val
+
+            def get_battery(self):
+                return 13100
+
+        channels = list(range(1, 19))
+        snap = {ch: 500 for ch in channels}
+        lock = threading.Lock()
+
+        ok_25hz, sum_25hz = runner.run_hardware_selftest(
+            board=IntermittentImuBoard([[1.0, 0.0, 0.0, 0.0, 0.0, 0.0], None]),
+            channels=channels,
+            snap=snap,
+            lock=lock,
+            duration_seconds=0.14,
+            service_active=False,
+            recommended_run_seconds=20.0,
+            sample_period=0.01,
+        )
+        self.assertTrue(ok_25hz, sum_25hz)
+        self.assertGreater(sum_25hz["imuOk"], 0)
+        self.assertGreater(sum_25hz["imuBad"], 0)
+        self.assertNotIn("imu_read_failed", sum_25hz["blockers"])
+
+        ok_dead, sum_dead = runner.run_hardware_selftest(
+            board=IntermittentImuBoard([None]),
+            channels=channels,
+            snap=snap,
+            lock=lock,
+            duration_seconds=0.10,
+            service_active=False,
+            recommended_run_seconds=20.0,
+            sample_period=0.01,
+        )
+        self.assertFalse(ok_dead)
+        self.assertIn("imu_read_failed", sum_dead["blockers"])
+
 
 if __name__ == "__main__":
     unittest.main()

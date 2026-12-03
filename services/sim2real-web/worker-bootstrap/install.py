@@ -5,6 +5,7 @@ import json
 import hashlib
 import io
 import platform
+import re
 import tarfile
 import shlex
 import os
@@ -32,7 +33,9 @@ def read_health(port, token):
     request = urllib.request.Request(
         f"http://127.0.0.1:{port}/healthz", headers={"Authorization": "Bearer " + token}
     )
-    with urllib.request.urlopen(request, timeout=3) as response:
+    # Bypass HTTP(S)_PROXY for loopback health checks so proxied cloud GPUs never hijack 127.0.0.1.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(request, timeout=3) as response:
         body = response.read(32769)
         if len(body) > 32768:
             raise ValueError("health-too-large")
@@ -73,20 +76,156 @@ def provision_node(root):
     return str(destination / "bin/node")
 
 
-def install_dependencies(root):
+PIP_MIRRORS = {
+    "tuna": "https://pypi.tuna.tsinghua.edu.cn/simple",
+    "aliyun": "https://mirrors.aliyun.com/pypi/simple",
+}
+
+
+def detect_torch_index_url(cuda_mode):
+    mode = str(cuda_mode or "cpu").strip().lower()
+    if mode == "cpu":
+        return "https://download.pytorch.org/whl/cpu"
+    if mode in ("cu126", "cu128", "cu130"):
+        return f"https://download.pytorch.org/whl/{mode}"
+    nvidia_smi = shutil.which("nvidia-smi")
+    if not nvidia_smi:
+        return "https://download.pytorch.org/whl/cpu"
+    try:
+        out = subprocess.check_output([nvidia_smi], text=True, timeout=8, stderr=subprocess.DEVNULL)
+        match = re.search(r"CUDA Version:\s*(\d+)\.(\d+)", out)
+        if match:
+            major, minor = int(match.group(1)), int(match.group(2))
+            if (major, minor) >= (12, 8):
+                return "https://download.pytorch.org/whl/cu128"
+            return "https://download.pytorch.org/whl/cu126"
+        return "https://download.pytorch.org/whl/cu128"
+    except Exception:
+        return "https://download.pytorch.org/whl/cu128"
+
+
+def detect_mujoco_gl(python, has_cuda):
+    """Probe actual offscreen MuJoCo rendering backend (many cloud GPU containers lack libegl1)."""
+    probe = (
+        "import mujoco; "
+        "m = mujoco.MjModel.from_xml_string('<mujoco><worldbody><geom type=\"box\" size=\"0.1 0.1 0.1\"/></worldbody></mujoco>'); "
+        "r = mujoco.Renderer(m, 32, 32); r.close(); print('GL_OK')"
+    )
+    order = ("egl", "osmesa") if has_cuda else ("osmesa", "egl")
+    for backend in order:
+        env = {**os.environ, "MUJOCO_GL": backend}
+        try:
+            proc = subprocess.run(
+                [str(python), "-c", probe],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            if proc.returncode == 0 and "GL_OK" in (proc.stdout or ""):
+                return backend
+        except Exception:
+            pass
+    return "osmesa"
+
+
+def resolve_originman_bundle_dir(configured):
+    candidates = []
+    if isinstance(configured, str) and configured.strip():
+        candidates.append(configured.strip())
+    env_bundle = os.environ.get("RDK_ORIGINMAN_DANCE_BUNDLE_DIR", "").strip()
+    if env_bundle:
+        candidates.append(env_bundle)
+    candidates.extend([
+        str(Path.home() / "originman-dance-bundle"),
+        str(Path.home() / "rdk-sim2real" / "originman-bundle"),
+        "/opt/originman-dance-bundle",
+        "/root/originman-dance-bundle",
+    ])
+    for item in candidates:
+        candidate = Path(item)
+        if (
+            candidate.is_absolute()
+            and not candidate.is_symlink()
+            and (candidate / "model" / "scene.xml").is_file()
+            and (candidate / "model" / "model-manifest.json").is_file()
+        ):
+            return str(candidate)
+    return None
+
+
+def probe_cuda(python):
+    try:
+        raw = subprocess.check_output(
+            [
+                str(python),
+                "-c",
+                "import json, torch; ok = bool(torch.cuda.is_available()); "
+                "print(json.dumps({'cuda': ok, 'gpuName': torch.cuda.get_device_name(0) if ok else None}))",
+            ],
+            text=True,
+            timeout=20,
+        ).strip()
+        parsed = json.loads(raw.splitlines()[-1])
+        return bool(parsed.get("cuda")), parsed.get("gpuName")
+    except Exception:
+        return False, None
+
+
+def install_dependencies(root, profile="starter-cpu", cuda_mode="cpu", mirror="default"):
     python = root / "venv/bin/python"
     if not python.exists():
-        subprocess.run([sys.executable, "-m", "venv", str(root / "venv")], check=True, timeout=90)
-    subprocess.run(
-        [str(python), "-m", "pip", "install", "--disable-pip-version-check",
-         "--only-binary=:all:", "--index-url", "https://download.pytorch.org/whl/cpu",
-         "torch==2.9.0"], check=True, timeout=1800
-    )
-    subprocess.run(
-        [str(python), "-m", "pip", "install", "--disable-pip-version-check",
-         "--only-binary=:all:", "numpy==2.0.2", "onnx==1.19.1", "onnxscript==0.7.2"],
-        check=True, timeout=900
-    )
+        try:
+            subprocess.run([sys.executable, "-m", "venv", str(root / "venv")], check=True, timeout=90)
+        except subprocess.CalledProcessError as exc:
+            raise ValueError("VENV_CREATE_FAILED") from exc
+    torch_index = detect_torch_index_url(cuda_mode)
+    mirror_url = PIP_MIRRORS.get(str(mirror or "default").strip().lower())
+    mirror_args = ["-i", mirror_url] if mirror_url else []
+    if profile == "originman-gpu":
+        try:
+            subprocess.run(
+                [str(python), "-m", "pip", "install", "--disable-pip-version-check",
+                 "--only-binary=:all:", "--index-url", torch_index, "torch==2.9.1"],
+                check=True, timeout=2400,
+            )
+        except subprocess.CalledProcessError as exc:
+            raise ValueError("PIP_TORCH_FAILED") from exc
+        try:
+            subprocess.run(
+                [str(python), "-m", "pip", "install", "--disable-pip-version-check",
+                 *mirror_args, "--only-binary=:all:",
+                 "numpy==2.0.2", "scipy==1.13.1", "mujoco==3.3.7",
+                 "gymnasium==0.29.1", "stable-baselines3==2.7.1",
+                 "onnx==1.19.1", "onnxscript==0.7.2"],
+                check=True, timeout=1800,
+            )
+        except subprocess.CalledProcessError as exc:
+            raise ValueError("PIP_DEPS_FAILED") from exc
+        # Optional replay / ONNX runtime helpers (best-effort; never fail installation).
+        subprocess.run(
+            [str(python), "-m", "pip", "install", "--disable-pip-version-check",
+             *mirror_args, "onnxruntime", "imageio", "imageio-ffmpeg"],
+            check=False, timeout=900,
+        )
+        return python
+    try:
+        subprocess.run(
+            [str(python), "-m", "pip", "install", "--disable-pip-version-check",
+             "--only-binary=:all:", "--index-url", torch_index,
+             "torch==2.9.0"], check=True, timeout=1800
+        )
+    except subprocess.CalledProcessError as exc:
+        raise ValueError("PIP_TORCH_FAILED") from exc
+    try:
+        subprocess.run(
+            [str(python), "-m", "pip", "install", "--disable-pip-version-check",
+             *mirror_args, "--only-binary=:all:", "numpy==2.0.2", "onnx==1.19.1", "onnxscript==0.7.2"],
+            check=True, timeout=900
+        )
+    except subprocess.CalledProcessError as exc:
+        raise ValueError("PIP_DEPS_FAILED") from exc
     return python
 
 
@@ -102,15 +241,49 @@ def install(root, config):
         previous = json.loads(state.read_text())
         if previous.get("state") in ("ready", "failed"):
             return
-    atomic_json(state, {"state": "installing"})
+    profile = str(config.get("profile") or "starter-cpu").strip().lower()
+    if profile not in ("starter-cpu", "originman-gpu"):
+        profile = "starter-cpu"
+    cuda_mode = str(config.get("cuda") or ("auto" if profile == "originman-gpu" else "cpu")).strip().lower()
+    mirror = str(config.get("mirror") or "default").strip().lower()
+    atomic_json(state, {"state": "installing", "profile": profile})
     try:
         if not shutil.which("openssl"):
             raise ValueError("OPENSSL_REQUIRED")
         node = provision_node(root)
-        with socket.socket() as probe:
-            probe.bind((config.get("host", "127.0.0.1"), config["port"]))
-        python = install_dependencies(root)
-        subprocess.run([str(python), "-c", "import torch,numpy,onnx,onnxscript"], check=True, timeout=30)
+        try:
+            with socket.socket() as probe:
+                probe.bind((config.get("host", "127.0.0.1"), config["port"]))
+        except OSError as exc:
+            raise ValueError("PORT_IN_USE") from exc
+        python = install_dependencies(root, profile=profile, cuda_mode=cuda_mode, mirror=mirror)
+        try:
+            if profile == "originman-gpu":
+                subprocess.run(
+                    [str(python), "-c", "import torch,numpy,scipy,mujoco,gymnasium,stable_baselines3,onnx,onnxscript"],
+                    check=True, timeout=45,
+                )
+            else:
+                subprocess.run([str(python), "-c", "import torch,numpy,onnx,onnxscript"], check=True, timeout=30)
+        except subprocess.CalledProcessError as exc:
+            raise ValueError("IMPORT_VERIFY_FAILED") from exc
+        has_cuda, gpu_name = probe_cuda(python)
+        detected_device = "cuda" if has_cuda else "cpu"
+        mujoco_gl = detect_mujoco_gl(python, has_cuda) if profile == "originman-gpu" else None
+        engines_map = {
+            "starter-ppo": {"executable": str(python), "args": [str(root / "engines/starter-ppo/runner.py")]}
+        }
+        bundle_dir = None
+        if profile == "originman-gpu":
+            engines_map["originman-dance-ppo"] = {
+                "executable": str(python),
+                "args": [str(root / "engines/originman-dance-ppo/adapter.py")],
+            }
+            engines_map["originman-reference-ppo"] = {
+                "executable": str(python),
+                "args": [str(root / "engines/originman-reference-ppo/adapter.py")],
+            }
+            bundle_dir = resolve_originman_bundle_dir(config.get("bundleDir"))
         token = secrets.token_urlsafe(48)
         atomic_json(root / "worker-secret.json", {"token": token})
         env = {**{key: value for key, value in os.environ.items() if key in ("PATH", "HOME", "LANG", "TMPDIR", "LD_LIBRARY_PATH")},
@@ -120,10 +293,13 @@ def install(root, config):
                "RDK_SIM2REAL_LOCAL_RUNNER_TOKEN": token,
                "RDK_SIM2REAL_TRAIN_EXECUTABLE": str(python),
                "RDK_SIM2REAL_TRAIN_ARGS_JSON": json.dumps([str(root / "engines/starter-ppo/runner.py")]),
-               "RDK_SIM2REAL_TRAIN_ENGINES_JSON": json.dumps({
-                   "starter-ppo": {"executable": str(python), "args": [str(root / "engines/starter-ppo/runner.py")]}
-               }),
-               "RDK_STARTER_ENGINE_DEVICE": "cpu"}
+               "RDK_SIM2REAL_TRAIN_ENGINES_JSON": json.dumps(engines_map),
+               "RDK_STARTER_ENGINE_DEVICE": "auto" if profile == "originman-gpu" else "cpu"}
+        if profile == "originman-gpu":
+            env["RDK_ORIGINMAN_DANCE_DEVICE"] = "auto"
+            env["MUJOCO_GL"] = mujoco_gl or "osmesa"
+            if bundle_dir:
+                env["RDK_ORIGINMAN_DANCE_BUNDLE_DIR"] = bundle_dir
         unit = "rdk-learning-worker-" + config["id"][:24] + ".service"
         manager = shutil.which("systemctl")
         supervised = bool(manager and subprocess.run(
@@ -133,7 +309,7 @@ def install(root, config):
         if supervised:
             environment = root / "worker.env"
             environment.write_text("\n".join(key + "=" + json.dumps(value)
-                for key, value in env.items() if key.startswith("RDK_")) + "\n")
+                for key, value in env.items() if key.startswith("RDK_") or key == "MUJOCO_GL") + "\n")
             unit_directory = Path.home() / ".config/systemd/user"
             unit_directory.mkdir(parents=True, exist_ok=True)
             definition = ("[Unit]\nDescription=RDK learning training Worker\n"
@@ -156,8 +332,23 @@ def install(root, config):
             try:
                 health = read_health(config["port"], token)
                 if health.get("ok") is True and health.get("configured") is True:
-                    atomic_json(state, {"state": "ready", "engine": "starter-ppo", "device": "cpu",
-                                        "supervision": "user-service" if supervised else "process"})
+                    ready_state = {
+                        "state": "ready",
+                        "profile": profile,
+                        "engine": "originman-reference-ppo" if profile == "originman-gpu" else "starter-ppo",
+                        "engines": list(engines_map.keys()),
+                        "device": detected_device,
+                        "supervision": "user-service" if supervised else "process",
+                    }
+                    if gpu_name:
+                        ready_state["gpuName"] = gpu_name
+                    if profile == "originman-gpu":
+                        ready_state["bundleReady"] = bool(bundle_dir)
+                        if mujoco_gl:
+                            ready_state["mujocoGl"] = mujoco_gl
+                        if bundle_dir:
+                            ready_state["bundleDir"] = bundle_dir
+                    atomic_json(state, ready_state)
                     return
             except (OSError, ValueError):
                 pass

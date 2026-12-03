@@ -639,7 +639,7 @@ paths:
   /api/v1/duck/projects/{id}/runs/compare:
     get:
       tags: [runs]
-      summary: Compare experiment runs in a project
+      summary: Compare and rank experiment runs in a project
       operationId: compareProjectRuns
       parameters:
         - $ref: "#/components/parameters/ProjectId"
@@ -647,9 +647,61 @@ paths:
           name: runIds
           schema: { type: string, maxLength: 1024 }
           description: Comma-separated run ids; omitted returns the latest 20.
+        - in: query
+          name: metric
+          schema: { type: string, enum: [successRate, trackingRmseRad, validationMse, meanReward, createdAt] }
+          description: Optional primary metric override for ranking.
       responses:
-        "200": { description: Comparison rows, content: { application/json: { schema: { $ref: "#/components/schemas/RunComparisonResponse" } } } }
+        "200": { description: Comparison rows with honest ranking and delta summary, content: { application/json: { schema: { $ref: "#/components/schemas/RunComparisonResponse" } } } }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/duck/runs/compare:
+    get:
+      tags: [runs]
+      summary: Compare and rank account-scoped runs across tasks or projects
+      operationId: compareRuns
+      parameters:
+        - in: query
+          name: runIds
+          schema: { type: string, maxLength: 1024 }
+          description: Comma-separated run ids (max 20); omitted compares latest matching runs.
+        - in: query
+          name: taskId
+          schema: { type: string, maxLength: 80 }
+        - in: query
+          name: modelId
+          schema: { type: string, maxLength: 120 }
+        - in: query
+          name: projectId
+          schema: { type: string, maxLength: 120 }
+        - in: query
+          name: metric
+          schema: { type: string, enum: [successRate, trackingRmseRad, validationMse, meanReward, createdAt] }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 20 }
+      responses:
+        "200": { description: Ranked run comparison report with honest delta summary. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /api/v1/duck/catalog/packs:
+    get:
+      tags: [workspace]
+      summary: Discover declarative robot adapters, task packs, product profiles, and product layers
+      operationId: listCatalogPacks
+      parameters:
+        - in: query
+          name: platform
+          schema: { type: string, maxLength: 80 }
+        - in: query
+          name: engine
+          schema: { type: string, maxLength: 80 }
+        - in: query
+          name: adapterId
+          schema: { type: string, maxLength: 80 }
+        - in: query
+          name: kind
+          schema: { type: string, maxLength: 80 }
+      responses:
+        "200": { description: Open declarative pack catalog returned. }
   /api/v1/duck/datasets:
     get:
       tags: [workspace]
@@ -3628,6 +3680,26 @@ paths:
       responses:
         "201": { description: Compute resource created. }
         "400": { $ref: "#/components/responses/BadRequest" }
+  /api/v1/duck/compute-resources/recommend:
+    post:
+      tags: [workspace]
+      summary: Read-only compute pool recommendation and queue ETA estimation
+      operationId: recommendComputeResource
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                engine: { type: string }
+                taskId: { type: string }
+                profile: { type: string }
+                requireNonMock: { type: boolean }
+                preferGpu: { type: boolean }
+                excludeIds: { type: array, items: { type: string } }
+      responses:
+        "200": { description: Ranked eligible compute resources, rejected reasons, and honest queue ETA. }
   /api/v1/duck/compute-resources/{id}:
     parameters:
       - name: id

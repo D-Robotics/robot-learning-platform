@@ -7,7 +7,10 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createDeviceConnection } from '../sim2real/board-tunnel-manager.js';
+import { studioDesktopRelay } from '../sim2real/studio-desktop-relay.js';
 import { registerSim2RealBoardStationRoutes } from './sim2real-board-station-routes.js';
+import { createSim2RealRouter } from './sim2real-routes.js';
 
 const originalAgentUrl = process.env.RDK_SIM2REAL_BOARD_AGENT_URL;
 const originalAgentToken = process.env.RDK_SIM2REAL_BOARD_AGENT_TOKEN;
@@ -1431,5 +1434,242 @@ describe('OriginMan X5 managed env, calibration, run, status auto-ledger, and em
     expect(legacyStop.body).toMatchObject({ ok: true, legacyStopFallback: true });
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     expect(fetchSpy.mock.calls[1]?.[0]).toBe('http://127.0.0.1:19101/v1/station/policy/stop');
+  });
+});
+
+describe('Route B: RDK Studio relay OriginMan flow and saved SSH device visibility', () => {
+  it('routes OriginMan env, stage-preflight, run, status, and stop over studioDesktopRelay without an SSH tunnel', async () => {
+    const studioId = `studio-${'b'.repeat(24)}`;
+    const studioDevice = {
+      id: studioId,
+      name: 'Studio OriginMan X5',
+      status: 'connected',
+      boardPlatform: 'rdk-x5',
+      boardModel: 'D-Robotics RDK X5 V1.0',
+      connectionMode: 'bridge',
+      bridgeId: 'studio-desktop-relay',
+    } as never;
+    const bundleBytes = Buffer.from('PK\x03\x04studio-relay-bundle');
+    const bundleSha256 = createHash('sha256').update(bundleBytes).digest('hex');
+    const policySha256 = 'e'.repeat(64);
+    const run = {
+      id: 'ref-studio-relay-001',
+      status: 'completed',
+      mock: false,
+      taskId: 'originman-reference-track',
+      contractId: 'custom-policy-originman-reference-v2',
+      training: { engine: 'originman-reference-ppo' },
+      artifact: { format: 'onnx', sha256: policySha256, deployable: false },
+      metrics: { originmanReference: { qualityGatePassed: true, recommendedForBoard: true } },
+    };
+    const buildBundle = vi.fn().mockResolvedValue({
+      ok: true,
+      filename: 'originman-cpu-bundle-ref-studio-relay-001.zip',
+      bytes: bundleBytes,
+      sha256: bundleSha256,
+      policySha256,
+      manifest: { runId: run.id, policySha256 },
+    });
+
+    const router = {} as Router;
+    router.stack = [];
+    router.get = (path: string, ...handlers: Handler[]) => {
+      router.stack.push({
+        route: { path, methods: { get: true }, stack: handlers.map((h) => ({ handle: h })) },
+      } as never);
+      return router;
+    };
+    router.post = (path: string, ...handlers: Handler[]) => {
+      router.stack.push({
+        route: { path, methods: { post: true }, stack: handlers.map((h) => ({ handle: h })) },
+      } as never);
+      return router;
+    };
+    router.put = (path: string, ...handlers: Handler[]) => {
+      router.stack.push({
+        route: { path, methods: { put: true }, stack: handlers.map((h) => ({ handle: h })) },
+      } as never);
+      return router;
+    };
+    delete process.env.RDK_SIM2REAL_BOARD_AGENT_URL;
+    registerSim2RealBoardStationRoutes(router, {
+      auth: {
+        isMultiUserDeployment: () => true,
+        resolvePrincipal: () => ({ accountId: 'alice', roles: ['owner'] }),
+      } as never,
+      requestOwner: () => 'alice',
+      visibleDevices: async () => [studioDevice],
+      hasDesktopRelay: (owner) => Boolean(owner && studioDesktopRelay.devices(owner).length > 0),
+      getRun: (async () => run) as never,
+      buildOriginmanCpuBundle: buildBundle as never,
+    });
+
+    // Fail closed when Studio desktop relay has no active session — never fall back to global URL.
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const noRelay = await call(
+      routeHandler(router, 'get', '/api/sim2real/board-station/originman-env'),
+      { query: { deviceId: studioId } },
+    );
+    expect(noRelay.statusCode).toBe(503);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+
+    const session = studioDesktopRelay.register('alice', [
+      { id: studioId, name: 'Studio OriginMan X5', status: 'connected' },
+    ]);
+    const receivedPaths: string[] = [];
+    let stopRelayLoop = false;
+    const pump = (async () => {
+      while (!stopRelayLoop) {
+        const cmd = await studioDesktopRelay.poll('alice', session.sessionId, session.sessionToken);
+        if (!cmd) continue;
+        receivedPaths.push(`${cmd.method} ${cmd.path}`);
+        const replyByPath: Record<string, unknown> = {
+          '/v1/station/originman-env': {
+            ok: true,
+            inferenceMode: 'numpy-mlp-fallback',
+            zeroExtraDepsReady: true,
+            readyForPreflight: true,
+            blockers: [],
+          },
+          '/v1/station/originman-cpu-bundle/stage-preflight': {
+            ok: true,
+            staged: true,
+            preflightPassed: true,
+            runId: run.id,
+            bundleSha256,
+            policySha256,
+            stagedDir: '/root/rdk-board-agent/originman-bundles/originman-cpu-ref-studio-relay-001',
+            motorsTouched: false,
+            motionAuthorized: false,
+            authorizesDeployment: false,
+            preflightToken: 'tok-studio-relay-123456',
+          },
+          '/v1/station/originman-cpu-bundle/run': {
+            ok: true,
+            started: true,
+            sessionId: 'om-studio-1',
+            runId: run.id,
+            mode: 'safe',
+            motionAuthorized: true,
+          },
+          '/v1/station/originman-cpu-bundle/status': {
+            ok: true,
+            active: true,
+            state: 'running',
+            sessionId: 'om-studio-1',
+            runId: run.id,
+          },
+          '/v1/station/originman-cpu-bundle/stop': {
+            ok: true,
+            wasRunning: true,
+            status: { active: false, state: 'stopped', sessionId: 'om-studio-1' },
+          },
+        };
+        studioDesktopRelay.complete(
+          'alice',
+          session.sessionId,
+          session.sessionToken,
+          cmd.requestId,
+          {
+            ok: true,
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify(replyByPath[cmd.path] ?? { ok: true }),
+          },
+        );
+      }
+    })();
+
+    try {
+      const envRes = await call(
+        routeHandler(router, 'get', '/api/sim2real/board-station/originman-env'),
+        { query: { deviceId: studioId } },
+      );
+      expect(envRes.statusCode).toBe(200);
+      expect(envRes.body).toMatchObject({ ok: true, readyForPreflight: true, deviceId: studioId });
+
+      const stageRes = await call(
+        routeHandler(
+          router,
+          'post',
+          '/api/sim2real/board-station/originman-cpu-bundle/stage-preflight',
+        ),
+        { method: 'POST', query: { deviceId: studioId }, body: { runId: run.id } },
+      );
+      expect(stageRes.statusCode).toBe(200);
+      expect(stageRes.body).toMatchObject({
+        ok: true,
+        staged: true,
+        preflightPassed: true,
+        deviceId: studioId,
+      });
+
+      const runRes = await call(
+        routeHandler(router, 'post', '/api/sim2real/board-station/originman-cpu-bundle/run'),
+        {
+          method: 'POST',
+          query: { deviceId: studioId },
+          body: {
+            runId: run.id,
+            preflightToken: 'tok-studio-relay-123456',
+            confirm: 'YES',
+            mode: 'safe',
+          },
+        },
+      );
+      expect(runRes.statusCode).toBe(200);
+      expect(runRes.body).toMatchObject({ ok: true, sessionId: 'om-studio-1', deviceId: studioId });
+
+      const statusRes = await call(
+        routeHandler(router, 'get', '/api/sim2real/board-station/originman-cpu-bundle/status'),
+        { query: { deviceId: studioId } },
+      );
+      expect(statusRes.statusCode).toBe(200);
+      expect(statusRes.body).toMatchObject({ ok: true, active: true, sessionId: 'om-studio-1' });
+
+      const stopRes = await call(
+        routeHandler(router, 'post', '/api/sim2real/board-station/originman-cpu-bundle/stop'),
+        { method: 'POST', query: { deviceId: studioId } },
+      );
+      expect(stopRes.statusCode).toBe(200);
+      expect(stopRes.body).toMatchObject({ ok: true, wasRunning: true });
+
+      expect(receivedPaths).toEqual([
+        'GET /v1/station/originman-env',
+        'POST /v1/station/originman-cpu-bundle/stage-preflight',
+        'POST /v1/station/originman-cpu-bundle/run',
+        'GET /v1/station/originman-cpu-bundle/status',
+        'POST /v1/station/originman-cpu-bundle/stop',
+      ]);
+    } finally {
+      stopRelayLoop = true;
+      studioDesktopRelay.closeAll();
+      await pump.catch(() => {});
+    }
+  });
+
+  it('merges saved SSH device connections (board-*) into /api/sim2real/board-station/devices', async () => {
+    const created = await createDeviceConnection({
+      label: 'Lab OriginMan X5',
+      host: '192.168.127.10',
+      port: 22,
+      username: 'root',
+      profile: 'rdk-x5-originbot-real.json',
+    });
+    expect('error' in created).toBe(false);
+    if ('error' in created) return;
+    const router = createSim2RealRouter({});
+    const res = await call(routeHandler(router, 'get', '/api/sim2real/board-station/devices'));
+    expect(res.statusCode).toBe(200);
+    const devices = (res.body as { devices?: Array<Record<string, unknown>> }).devices ?? [];
+    expect(devices).toContainEqual(
+      expect.objectContaining({
+        id: created.id,
+        name: 'Lab OriginMan X5',
+        boardPlatform: 'rdk-x5',
+        connectionMode: 'direct',
+      }),
+    );
   });
 });

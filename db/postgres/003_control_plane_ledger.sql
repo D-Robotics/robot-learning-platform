@@ -36,6 +36,7 @@ CREATE INDEX IF NOT EXISTS sim2real_ledger_records_owner_created_idx
   ON sim2real_ledger_records (entity_kind, account_id, created_at DESC);
 
 ALTER TABLE sim2real_ledger_records ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sim2real_ledger_records FORCE ROW LEVEL SECURITY;
 
 DO $$
 BEGIN

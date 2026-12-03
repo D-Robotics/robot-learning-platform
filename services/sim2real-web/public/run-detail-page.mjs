@@ -2249,6 +2249,7 @@ export async function startRunDetail({
   };
   telemetryLoadButton?.addEventListener('click', () => void loadTelemetryCurves({ quiet: false }));
   const x5DeviceSelect = document.getElementById('run-x5-device');
+  const x5OneClickPreflightButton = document.getElementById('run-x5-oneclick-preflight');
   const x5RefreshButton = document.getElementById('run-x5-refresh');
   const x5EnvCheckButton = document.getElementById('run-x5-env-check');
   const x5EnvBar = document.getElementById('run-x5-env-bar');
@@ -2431,6 +2432,13 @@ export async function startRunDetail({
         lastRun?.metrics?.originmanReference?.qualityGatePassed !== false;
       x5StagePreflightButton.disabled = !hasDevice || !canBundle;
     }
+    if (x5OneClickPreflightButton) {
+      const canBundle =
+        lastRun?.contractId === 'custom-policy-originman-reference-v2' &&
+        lastRun?.status === 'completed' &&
+        lastRun?.metrics?.originmanReference?.qualityGatePassed !== false;
+      x5OneClickPreflightButton.disabled = !canBundle;
+    }
     if (x5BoardRunDevice && !x5BoardRunDevice.value && x5DeviceSelect?.value) {
       x5BoardRunDevice.value = x5DeviceSelect.value;
     }
@@ -2488,6 +2496,30 @@ export async function startRunDetail({
         addPill('/dev/ttyS1 就绪', 'ok');
       } else if (env.serialDevicePresent === false) {
         addPill('未检测到 /dev/ttyS1', 'warn');
+      }
+      const batteryV =
+        typeof env.batteryVoltage === 'number' && Number.isFinite(env.batteryVoltage)
+          ? env.batteryVoltage
+          : typeof env.batteryMv === 'number' && Number.isFinite(env.batteryMv)
+            ? env.batteryMv / 1000
+            : null;
+      if (batteryV !== null) {
+        addPill(
+          `电池 ${batteryV.toFixed(2)}V${batteryV < 12.75 ? '（电量偏低）' : ''}`,
+          batteryV < 12.75 ? 'warn' : 'ok',
+        );
+      }
+      const maxTempC =
+        typeof env.maxServoTempC === 'number' && Number.isFinite(env.maxServoTempC)
+          ? env.maxServoTempC
+          : typeof env.temperatureC === 'number' && Number.isFinite(env.temperatureC)
+            ? env.temperatureC
+            : null;
+      if (maxTempC !== null) {
+        addPill(
+          `最高温度 ${maxTempC.toFixed(1)}°C${maxTempC >= 52 ? '（建议散热）' : ''}`,
+          maxTempC >= 52 ? 'warn' : 'ok',
+        );
       }
       const cams = Array.isArray(env.cameraDevices) ? env.cameraDevices : [];
       if (cams.length > 0 && env.cv2Available === false) {
@@ -2761,6 +2793,32 @@ export async function startRunDetail({
     boardRunsLoadedOnce = true;
     void loadBoardRunLedger(false);
   };
+  const runX5OneClickPreflight = async () => {
+    if (!x5OneClickPreflightButton) return;
+    if (
+      lastRun?.contractId !== 'custom-policy-originman-reference-v2' ||
+      lastRun?.status !== 'completed' ||
+      lastRun?.metrics?.originmanReference?.qualityGatePassed === false
+    ) {
+      syncX5RehearseState();
+      return;
+    }
+    x5OneClickPreflightButton.disabled = true;
+    try {
+      if (!x5DeviceSelect?.value) {
+        await loadX5Devices();
+      }
+      const deviceId = x5DeviceSelect?.value;
+      if (!deviceId) return;
+      const env = await probeSelectedX5Env(deviceId, { quiet: false });
+      const blockers = Array.isArray(env?.blockers) ? env.blockers : [];
+      if (!env || env.agentUpgradeRequired === true || blockers.length > 0) return;
+      await runX5StagePreflight();
+    } finally {
+      syncX5RehearseState();
+    }
+  };
+  x5OneClickPreflightButton?.addEventListener('click', () => void runX5OneClickPreflight());
   x5DeviceSelect?.addEventListener('change', onX5DeviceChange);
   x5RefreshButton?.addEventListener('click', loadX5Devices);
   x5EnvCheckButton?.addEventListener('click', onX5EnvCheckClick);
@@ -2892,6 +2950,7 @@ export async function startRunDetail({
       active = ['queued', 'running', 'cancelling', 'ready'].includes(run.status);
       if (error) error.hidden = true;
       renderRun(document, location, run, runId, payload.workshopEvidenceIssue, payload.artifactRegistry, payload.queue, now(), payload.artifactRetention);
+      syncX5RehearseState();
       if (active && !configAutoOpened) {
         const configDetails = document.getElementById('run-config-details');
         const configTable = document.getElementById('run-config-table');

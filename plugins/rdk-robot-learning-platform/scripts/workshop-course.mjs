@@ -737,7 +737,14 @@ export function courseToolHint(name) {
   if (name === 'rdk_training_submit')
     return 'OriginMan 舞蹈优先使用 rdk_originman_dance_iterate（按目标自动迭代）或 rdk_originman_dance_train（单轮提交）；不要手拼 OriginMan 内部参数。\n';
   if (name === 'rdk_artifact_promote')
-    return '这是制品发布生命周期晋升，不是保存或下载文件。OriginMan保存评测记录使用links.experiment页面的保存按钮；不要因用户说保存、导出或回放而调用晋升。\n';
+    return '这是制品发布生命周期晋升，不是保存或下载文件。OriginMan保存评测记录使用links.experiment页面的保存按钮；OriginMan参考跟跳上RDK X5真机直接用 rdk_originman_cpu_bundle_export，不要因用户说保存、导出或部署而调用晋升。\n';
+  if (
+    name === 'rdk_deployment_preflight' ||
+    name === 'rdk_board_policy_stage' ||
+    name === 'rdk_board_policy_load' ||
+    name === 'rdk_board_policy_start'
+  )
+    return '仅适用于通用/MicroDuck/OriginBot 策略；OriginMan 参考跟跳上 RDK X5 请使用 rdk_originman_cpu_bundle_export（RDK Studio 首选，免桥接/BoardAgent 限制），不要走此通用策略入口。\n';
   if (name === 'rdk_runs_replay')
     return '查询通用遥测帧。查看原 Run 的已有仿真视频、ONNX 留存或策略下载链接时，优先选择 rdk_training_status。通用遥测为零时仍可能有仿真视频。\n';
   if (name === 'rdk_lineage_get' || name === 'rdk_artifacts_list')

@@ -291,13 +291,27 @@ export class StudioDesktopBridge {
       (options.agentToken && !tokenValue(options.agentToken))
     )
       return null;
-    if (
-      options.body &&
-      Buffer.byteLength(options.body) >
-        (pathname === '/v1/station/policy/upload' ? 2 * MAX_BYTES : MAX_BYTES)
-    )
-      return pathname === '/v1/station/policy/upload' ? hostFailure(413) : null;
+    const uploadLimit =
+      pathname === '/v1/station/originman-cpu-bundle/stage-preflight'
+        ? 12 * MAX_BYTES
+        : pathname === '/v1/station/policy/upload'
+          ? 2 * MAX_BYTES
+          : MAX_BYTES;
+    if (options.body && Buffer.byteLength(options.body) > uploadLimit)
+      return pathname === '/v1/station/policy/upload' ||
+        pathname === '/v1/station/originman-cpu-bundle/stage-preflight'
+        ? hostFailure(413)
+        : null;
     const { origin, token } = context;
+    const maxTimeout =
+      pathname === '/v1/station/originman-env/prepare'
+        ? 190_000
+        : pathname === '/v1/station/policy/upload'
+          ? 120_000
+          : pathname === '/v1/station/originman-cpu-bundle/stage-preflight' ||
+              pathname === '/v1/station/originman-cpu-bundle/calibrate'
+            ? 65_000
+            : 30_000;
     try {
       const response = await (this.options.fetchImpl ?? fetch)(
         origin + HOST_PATH + '/board-agent',
@@ -318,12 +332,7 @@ export class StudioDesktopBridge {
           }),
           redirect: 'error',
           signal: AbortSignal.any([
-            AbortSignal.timeout(
-              Math.min(
-                pathname === '/v1/station/policy/upload' ? 120_000 : 30_000,
-                Math.max(500, options.timeoutMs ?? 5000),
-              ),
-            ),
+            AbortSignal.timeout(Math.min(maxTimeout, Math.max(500, options.timeoutMs ?? 5000))),
             ...(options.signal ? [options.signal] : []),
           ]),
         },
@@ -421,6 +430,9 @@ export class StudioDesktopBridge {
       '/v1/station/drive',
       '/v1/station/arm/status',
       '/v1/config',
+      '/v1/station/originman-env',
+      '/v1/station/originman-cpu-bundle/status',
+      '/v1/station/originman/teleop',
     ];
     const post = [
       '/v1/station/commands',
@@ -435,6 +447,17 @@ export class StudioDesktopBridge {
       '/v1/station/arm/move',
       '/v1/station/arm/gripper',
       '/v1/station/arm/stop',
+      '/v1/station/originman-env/prepare',
+      '/v1/station/originman-cpu-bundle/stage-preflight',
+      '/v1/station/originman-cpu-bundle/calibrate',
+      '/v1/station/originman-cpu-bundle/run',
+      '/v1/station/originman-cpu-bundle/stop',
+      '/v1/station/originman-dance-cpu-rehearsal',
+      '/v1/station/originman-dance-cpu-rehearsal/session/start',
+      '/v1/station/originman-dance-cpu-rehearsal/session/step',
+      '/v1/station/originman-dance-cpu-rehearsal/session/close',
+      '/v1/station/originman/teleop',
+      '/v1/station/originman/teleop/stop',
     ];
     return method === 'GET'
       ? get.includes(pathname)

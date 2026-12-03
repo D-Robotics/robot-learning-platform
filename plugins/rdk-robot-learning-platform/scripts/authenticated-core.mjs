@@ -474,12 +474,13 @@ export async function connectAuthenticatedCore({
     return { accountId, cookie: null };
   }
   async function readWorkspaceJson(route, signal, accountId, request = {}, verifiedCookie = null) {
+    const { returnErrorPayload = false, ...fetchRequest } = request;
     const response = await fetchPlatform(
       '/api/v1/duck' + route,
       {
         method: 'GET',
-        ...request,
-        headers: { accept: 'application/json', ...request.headers },
+        ...fetchRequest,
+        headers: { accept: 'application/json', ...fetchRequest.headers },
         signal,
       },
       accountId,
@@ -504,12 +505,22 @@ export async function connectAuthenticatedCore({
           httpStatus: 502,
         });
     }
+    if (
+      returnErrorPayload &&
+      !response.ok &&
+      response.status !== 401 &&
+      response.status !== 403 &&
+      value &&
+      typeof value === 'object'
+    ) {
+      return value;
+    }
     if (!response.ok || value?.ok !== true) {
       const code = value?.error ?? value?.code;
       const screening =
         value?.screening && typeof value.screening === 'object' ? value.screening : null;
       let message =
-        request.method && typeof value?.message === 'string'
+        fetchRequest.method && typeof value?.message === 'string'
           ? value.message.slice(0, 500)
           : '平台未能完成这项工作区查询。';
       if (screening) {
@@ -1990,19 +2001,20 @@ export async function connectAuthenticatedCore({
     async rehearseOriginmanDanceCpu({ runId, deviceId, mode = 'rehearse' }, { signal } = {}) {
       const { accountId, cookie: sessionCookie } = await verifiedWorkspaceSession();
       const requestSignal = AbortSignal.any([
-        AbortSignal.timeout(30_000),
+        AbortSignal.timeout(mode === 'stage-preflight' ? 65_000 : 30_000),
         ...(signal ? [signal] : []),
       ]);
       const read = (route, options) =>
         readWorkspaceJson(route, requestSignal, accountId, options, sessionCookie);
       const { run } = await read('/runs/' + encodeURIComponent(runId));
-      if (run?.id !== runId)
+      if (!matchesRunIdentifier(runId, run?.id))
         throw new PluginRequestError('WORKSPACE_EVIDENCE_MISMATCH', '平台未确认指定的原 Run。', {
           httpStatus: 502,
         });
+      const resolvedRunId = run.id;
       const steps = run.metrics?.trainingSteps;
       const status = {
-        runId,
+        runId: resolvedRunId,
         run: {
           id: run.id,
           status: run.status,
@@ -2051,17 +2063,29 @@ export async function connectAuthenticatedCore({
         });
       const eligible = (device) =>
         device?.boardPlatform === 'rdk-x5' && device.status === 'connected';
-      const device = deviceId && devices.find((item) => item?.id === deviceId);
-      if (!deviceId && !devices.some(eligible))
-        return blocked(
-          'x5-not-connected',
-          '当前没有已接通的 RDK X5。请在设备管理接通实体 X5，确认设备隧道与新版 BoardAgent 可用，再用真实设备 ID 复测同一 Run。',
-        );
-      if (!deviceId)
-        return blocked(
-          'x5-device-id-required',
-          '请指定一台已接通的 RDK X5 设备 ID，再复测同一 Run。',
-        );
+      const eligibleDevices = devices.filter(eligible);
+      let effectiveDeviceId = deviceId;
+      if (!effectiveDeviceId) {
+        if (eligibleDevices.length === 0)
+          return blocked(
+            'x5-not-connected',
+            '当前没有已接通的 RDK X5。请在设备管理接通实体 X5，确认设备隧道与新版 BoardAgent 可用，再用真实设备 ID 复测同一 Run。',
+          );
+        if (mode === 'stage-preflight' && eligibleDevices.length === 1) {
+          effectiveDeviceId = eligibleDevices[0].id;
+        } else {
+          return {
+            ...blocked(
+              'x5-device-id-required',
+              mode === 'stage-preflight'
+                ? '检测到多台在线 RDK X5，请指定一台已接通的 RDK X5 设备 ID 再执行推包自检。'
+                : '请指定一台已接通的 RDK X5 设备 ID，再复测同一 Run。',
+            ),
+            devices: eligibleDevices.map((d) => ({ id: d.id, name: d.name || d.id })),
+          };
+        }
+      }
+      const device = devices.find((item) => item?.id === effectiveDeviceId);
       if (!eligible(device))
         return blocked(
           'x5-device-unavailable',
@@ -2077,16 +2101,16 @@ export async function connectAuthenticatedCore({
         }
         const receipt = await read(
           '/board-station/originman-cpu-bundle/stage-preflight?' +
-            new URLSearchParams({ deviceId }),
+            new URLSearchParams({ deviceId: effectiveDeviceId }),
           {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ runId }),
+            body: JSON.stringify({ runId: resolvedRunId }),
           },
         );
         if (
-          receipt.runId !== runId ||
-          receipt.deviceId !== deviceId ||
+          receipt.runId !== resolvedRunId ||
+          receipt.deviceId !== effectiveDeviceId ||
           receipt.policySha256 !== run.artifact.sha256 ||
           receipt.staged !== true ||
           receipt.motorsTouched !== false ||
@@ -2102,16 +2126,17 @@ export async function connectAuthenticatedCore({
       }
 
       const receipt = await read(
-        '/board-station/originman-dance-cpu-rehearsal?' + new URLSearchParams({ deviceId }),
+        '/board-station/originman-dance-cpu-rehearsal?' +
+          new URLSearchParams({ deviceId: effectiveDeviceId }),
         {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ runId }),
+          body: JSON.stringify({ runId: resolvedRunId }),
         },
       );
       if (
-        receipt.runId !== runId ||
-        receipt.deviceId !== deviceId ||
+        receipt.runId !== resolvedRunId ||
+        receipt.deviceId !== effectiveDeviceId ||
         receipt.sha256 !== run.artifact.sha256 ||
         receipt.staged !== true ||
         receipt.loaded !== true
@@ -2195,6 +2220,7 @@ export async function connectAuthenticatedCore({
         return read(`/device-connections/${encodeURIComponent(targetConnId)}/deploy-agent`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
+          returnErrorPayload: true,
           body: JSON.stringify({
             confirm: true,
             ...(profile ? { profile } : {}),
@@ -2255,7 +2281,7 @@ export async function connectAuthenticatedCore({
     async originmanBoardCalibrate(input = {}, { signal } = {}) {
       const { accountId, cookie: sessionCookie } = await verifiedWorkspaceSession();
       const requestSignal = AbortSignal.any([
-        AbortSignal.timeout(35_000),
+        AbortSignal.timeout(65_000),
         ...(signal ? [signal] : []),
       ]);
       const read = (route, options) =>

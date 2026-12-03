@@ -24,6 +24,40 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { isDeepStrictEqual } from 'node:util';
+import {
+  COMPACT_CORE_TOOLS,
+  DANCE_CPU_REHEARSAL_TOOL,
+  DANCE_REPLAY_READ_TOOL,
+  DEPLOYMENT_RECORD_BOARD_RUN_TOOL,
+  DOCS_FORUM_ALIASES,
+  EXPERIENCE_TOOLS,
+  MCP_TOOLSETS,
+  ORIGINMAN_BOARD_CALIBRATE_TOOL,
+  ORIGINMAN_BOARD_CLOSED_LOOP_TOOL,
+  ORIGINMAN_BOARD_ENV_TOOL,
+  ORIGINMAN_BOARD_RUN_TOOL,
+  ORIGINMAN_BOARD_STATUS_TOOL,
+  ORIGINMAN_BOARD_STOP_TOOL,
+  ORIGINMAN_CPU_BUNDLE_EXPORT_TOOL,
+  ORIGINMAN_MOTION_IMPORT_TOOL,
+  ORIGINMAN_REFERENCE_TOOL,
+  ORIGINMAN_SIMULATOR_TOOL,
+  ORIGINMAN_TELEOP_ACTION_TOOL,
+  ORIGINMAN_TELEOP_CONFIGURE_TOOL,
+  ORIGINMAN_TELEOP_STATUS_TOOL,
+  PHYSICAL_EVAL_UNAVAILABLE,
+  PRODUCT_LAYER_CORE,
+  PRODUCT_LAYER_ORIGINMAN,
+  TOOL_TO_TOOLSET,
+  WORKBENCH_VIEWS,
+  classifyMcpToolLayer,
+  hiddenToolsetsDirectory,
+  isToolExposed,
+  resolveToolsets,
+  resolveWorkbenchEntry,
+  withDancePreview,
+} from './experience-tool-catalog.mjs';
+import { handleOriginmanExperienceTool } from './experience-originman-handlers.mjs';
 import { DANCE_SECTION_TYPES } from './originman-dance-config.mjs';
 import { danceCoaching } from './dance-coaching.mjs';
 import {
@@ -76,6 +110,7 @@ import {
   workshopPreview,
 } from './workshop-entry.mjs';
 import { DEVELOPMENT_TARGET_TOOL, developmentTargets } from './development-targets.mjs';
+import { readActiveComputeBinding } from './compute-onboarding.mjs';
 import {
   DANCE_ACCEPTANCE_TOOL,
   DANCE_EVALUATION_TOOLS,
@@ -401,6 +436,8 @@ const loadedSources = Object.fromEntries(
     'robot-onboarding.mjs',
     'experience-mcp.mjs',
     'experience-formatters.mjs',
+    'experience-tool-catalog.mjs',
+    'experience-originman-handlers.mjs',
     'experience.mjs',
     'workflow-inspection.mjs',
     'workspace-evidence.mjs',
@@ -491,966 +528,18 @@ function runLookupFailure(identifier, code, httpStatus, accountId) {
   };
 }
 
-const DANCE_REPLAY_READ_TOOL = {
-  name: 'rdk_originman_dance_replay_read',
-  description:
-    '只读核对指定 OriginMan 舞蹈或跟跳 Run 及已有回放，接受完整 ID 或至少 8 位前缀。仅在用户明确要看最新舞蹈时才省略 runId。传 download:true 可将已核验的 dance-replay.mp4 下载到本机临时目录（免浏览器 Cookie）；若参考跟跳 Run 已有回放摘要但尚未生成视频（replayRecoverable:true），可传 recover:true 触发平台从原 Worker 补拉/渲染回放视频。指定 ID 无匹配或有歧义时停止。',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      runId: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$' },
-      download: {
-        type: 'boolean',
-        description:
-          '可选。设为 true 时将已核验的 dance-replay.mp4 下载到本机临时目录并返回本地路径（Windows/macOS 通用，免浏览器 Cookie）。',
-      },
-      recover: {
-        type: 'boolean',
-        description:
-          '可选。当参考跟跳 Run 已有仿真回放摘要但缺少 MP4 视频时，设为 true 触发平台从原 Worker 恢复/渲染视频。',
-      },
-    },
-    additionalProperties: false,
-  },
-  annotations: { readOnlyHint: true, destructiveHint: false },
+export {
+  COMPACT_CORE_TOOLS,
+  EXPERIENCE_TOOLS,
+  MCP_TOOLSETS,
+  PRODUCT_LAYER_CORE,
+  PRODUCT_LAYER_ORIGINMAN,
+  classifyMcpToolLayer,
+  isToolExposed,
+  resolveToolsets,
+  resolveWorkbenchEntry,
+  withDancePreview,
 };
-
-const DANCE_CPU_REHEARSAL_TOOL = {
-  name: 'rdk_originman_dance_cpu_rehearse',
-  description:
-    'OriginMan 舞蹈或参考跟跳 X5 CPU 零致动验收与一键推包自检。先按完整 Run ID 读取原始训练记录、实际采样步数和 ONNX，再核对目标设备。没有 X5 或未传 deviceId 时只查询并给出缺项，不暂存、不推理。回执 stopWorkflow=true 时直接把 studentReply 告诉用户并结束本轮，无需再查询设备、日志或其他记录。明确选择已连接 X5 后：mode="rehearse"（默认）执行 100 周期 50 Hz 合成推理；mode="stage-preflight" 将完整 X5 CPU 部署包推到板端并执行只读 act_onnx.py --preflight（不写舵机指令，不传 --confirm YES）。',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      runId: { type: 'string', description: '本次 OriginMan 舞蹈或跟跳训练 Run 的完整 ID' },
-      deviceId: {
-        type: 'string',
-        description: '可选。省略时只核对原 Run 与设备，不选用默认设备。',
-      },
-      mode: {
-        type: 'string',
-        enum: ['rehearse', 'stage-preflight'],
-        description:
-          '可选。rehearse（默认）做 100 周期 50 Hz 合成推理验收；stage-preflight 一键推送完整部署包到板端并执行只读 --preflight 自检。',
-      },
-    },
-    required: ['runId'],
-    additionalProperties: false,
-  },
-  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
-};
-
-const ORIGINMAN_CPU_BUNDLE_EXPORT_TOOL = {
-  name: 'rdk_originman_cpu_bundle_export',
-  title: 'OriginMan · 导出 RDK X5 CPU 部署包',
-  description:
-    '直接从平台拉取并逐文件校验 OriginMan 参考跟跳 v2（50 Hz CPUExecutionProvider，免 BPU 量化）的 RDK X5 CPU 完整部署包到本机临时目录。传完整 Run ID 或 ≥8 位前缀；省略 runId 返回已完成候选清单（含帧数/步数/摘要），遇到 stopWorkflow=true 直接展示请用户确认即可，勿再追查 rdk_runs_list/rdk_artifacts_list/rdk_lineage_get。',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      runId: {
-        type: 'string',
-        pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$',
-        description:
-          '可选。OriginMan 参考跟跳 Run 的完整 ID 或至少 8 位前缀；省略时列出当前账号已完成候选。',
-      },
-    },
-    additionalProperties: false,
-  },
-  annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
-};
-
-const ORIGINMAN_TELEOP_STATUS_TOOL = {
-  name: 'rdk_originman_teleop_status',
-  title: 'OriginMan · 查看真机游戏联动状态与 3D 操控入口',
-  description:
-    '只读查询 OriginMan Mode A 高层游戏式遥操状态：检查已连接设备、平台与板端双开关、自动识别的底层后端（ROS2 /cmd_vel、Hiwonder .d6a 动作组或本地模拟板端）、机载相机第一人称流可用性，并返回直达 3D 实时仿真操控台的链接。不触发任何运动。',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      deviceId: { type: 'string', description: '可选：指定目标 OriginMan 设备 ID。' },
-    },
-    additionalProperties: false,
-  },
-  annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
-};
-
-const ORIGINMAN_TELEOP_CONFIGURE_TOOL = {
-  name: 'rdk_originman_teleop_configure',
-  title: 'OriginMan · 一键配置平台与板端遥操开关',
-  description:
-    '全网页/插件闭环配置 OriginMan Mode A 遥操双开关：可一键开启或关闭平台开关（RDK_SIM2REAL_STATION_ORIGINMAN_TELEOP_ENABLED）和板端开关（自动写板端 env 并重启 agent，无需手工 SSH）。开启任一开关前必须先征得用户现场确认并传 confirm=true；关闭开关随时免确认。',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      deviceId: { type: 'string', description: '可选：目标 OriginMan 设备 ID。' },
-      platformEnabled: { type: 'boolean', description: '可选：开启或关闭平台侧遥操开关。' },
-      boardEnabled: {
-        type: 'boolean',
-        description: '可选：开启或关闭板端遥操开关（写板端配置并自动重启 agent）。',
-      },
-      confirm: {
-        type: 'boolean',
-        description: '开启开关时必传 true（确认机器人在视野内、场地清空且可随时断电）。',
-      },
-    },
-    additionalProperties: false,
-  },
-  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
-};
-
-const ORIGINMAN_TELEOP_ACTION_TOOL = {
-  name: 'rdk_originman_teleop_action',
-  title: 'OriginMan · 发送受控高层游戏指令或急停',
-  description:
-    '通过服务端安全代理与 350ms 心跳看门狗，向已连 OriginMan 发送单次受控 Mode A 高层指令：action="stop" 随时急停（绕过所有开关）；action="gesture" 触发挥手/点头/欢呼/深蹲/鞠躬/回站姿；action="drive" 执行短时限（200-1500ms 自动释放回站姿）前进/后退/左右转。连续 WASD 手柄式操控请打开返回的 3D 操控台链接。',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      deviceId: { type: 'string', description: '可选：目标 OriginMan 设备 ID。' },
-      action: {
-        type: 'string',
-        enum: ['drive', 'gesture', 'stop'],
-        description: 'drive=短时限移动转向，gesture=离散动作，stop=急停回站姿（绕过开关）。',
-      },
-      direction: {
-        type: 'string',
-        enum: ['walk-forward', 'walk-backward', 'turn-left', 'turn-right'],
-        description: 'action="drive" 时必填。',
-      },
-      gesture: {
-        type: 'string',
-        enum: [
-          'wave-left',
-          'wave-right',
-          'look-left',
-          'look-right',
-          'nod',
-          'cheer',
-          'squat',
-          'bow',
-          'stand',
-        ],
-        description: 'action="gesture" 时必填。',
-      },
-      durationMs: {
-        type: 'integer',
-        minimum: 200,
-        maximum: 1500,
-        description: 'action="drive" 时的移动时长（毫秒，默认 600，上限 1500，到期自动释放停止）。',
-      },
-    },
-    required: ['action'],
-    additionalProperties: false,
-  },
-  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
-};
-
-const DEPLOYMENT_RECORD_BOARD_RUN_TOOL = {
-  name: 'rdk_deployment_record_board_run',
-  title: '登记真机板端执行结果到部署台账',
-  description:
-    '将离线 CPU 包或真机板端实际执行结果登记到平台部署台账（mode=board-run，attested=false）。支持直接传结构化字段，或直接将板端终端 ACT_STOP 行 / <csv>.summary.json 原文传入 summaryJson 自动解析并映射。服务端会强制核验 policySha256 与指定训练 Run 的 ONNX 摘要一致；此工具不触发板端动作。',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      summaryJson: { type: 'string', minLength: 2, maxLength: 16384 },
-      runId: { type: 'string', minLength: 1, maxLength: 120 },
-      deviceId: { type: 'string', minLength: 1, maxLength: 120 },
-      policySha256: { type: 'string', pattern: '^[a-fA-F0-9]{64}$' },
-      status: { type: 'string', enum: ['completed', 'failed'] },
-      stopReason: { type: 'string', minLength: 1, maxLength: 120 },
-      targetPlatform: { type: 'string', maxLength: 64 },
-      source: {
-        type: 'string',
-        enum: ['cpu-bundle-cli', 'studio-ssh', 'board-agent-cli', 'manual-import'],
-      },
-      bundleSha256: { type: 'string', pattern: '^[a-fA-F0-9]{64}$' },
-      artifactId: { type: 'string', maxLength: 120 },
-      executedAt: { type: 'string', maxLength: 64 },
-      idempotencyKey: { type: 'string', maxLength: 128 },
-      deviceLabel: { type: 'string', maxLength: 120 },
-      runner: { type: 'string', maxLength: 120 },
-      csvPath: { type: 'string', maxLength: 240 },
-      notes: { type: 'string', maxLength: 500 },
-      frames: { type: 'number', minimum: 0 },
-      seconds: { type: 'number', minimum: 0 },
-      hz: { type: 'number', minimum: 0 },
-      tiltPeakDeg: { type: 'number' },
-      tiltLpDeg: { type: 'number' },
-      alpha: { type: 'number', minimum: 0, maximum: 2 },
-      speed: { type: 'number', minimum: 0, maximum: 4 },
-      writeHz: { type: 'number', minimum: 0 },
-      writesSent: { type: 'number', minimum: 0 },
-      readPeriodSec: { type: 'number', minimum: 0 },
-      obsAgeStopMs: { type: 'number', minimum: 0 },
-      batteryMv: { type: 'number', minimum: 0 },
-    },
-    required: ['deviceId'],
-    additionalProperties: false,
-  },
-  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
-};
-
-function parseBoardRunSummaryInput(input = {}) {
-  let extracted = {};
-  if (typeof input.summaryJson === 'string' && input.summaryJson.trim()) {
-    const trimmed = input.summaryJson.trim();
-    const jsonSlice = trimmed.startsWith('ACT_STOP')
-      ? trimmed.slice(trimmed.indexOf('{'))
-      : trimmed;
-    let parsed;
-    try {
-      parsed = JSON.parse(jsonSlice);
-    } catch {
-      throw Error(
-        'summaryJson 解析失败，请完整粘贴板端 ACT_STOP {...} 行或 <csv>.summary.json 全文。',
-      );
-    }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw Error('summaryJson 必须是 JSON 对象。');
-    }
-    const base =
-      parsed.boardRunPayload &&
-      typeof parsed.boardRunPayload === 'object' &&
-      !Array.isArray(parsed.boardRunPayload)
-        ? { ...parsed, ...parsed.boardRunPayload }
-        : parsed;
-    const stopReason = String(base.stopReason ?? base.reason ?? '').trim();
-    const rawStatus = String(base.status ?? '')
-      .trim()
-      .toLowerCase();
-    const status =
-      rawStatus === 'completed' || rawStatus === 'failed'
-        ? rawStatus
-        : stopReason
-          ? ['completed', 'dance_end', 'time_limit'].includes(stopReason)
-            ? 'completed'
-            : 'failed'
-          : undefined;
-    const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
-    extracted = {
-      ...(typeof base.runId === 'string' && base.runId.trim() ? { runId: base.runId.trim() } : {}),
-      ...(typeof base.deviceId === 'string' && base.deviceId.trim()
-        ? { deviceId: base.deviceId.trim() }
-        : {}),
-      ...(typeof base.policySha256 === 'string' && base.policySha256.trim()
-        ? { policySha256: base.policySha256.trim().toLowerCase() }
-        : {}),
-      ...(status ? { status } : {}),
-      ...(stopReason ? { stopReason } : {}),
-      ...(typeof base.targetPlatform === 'string' && base.targetPlatform.trim()
-        ? { targetPlatform: base.targetPlatform.trim() }
-        : { targetPlatform: 'rdk-x5' }),
-      ...(typeof base.source === 'string' && base.source.trim()
-        ? { source: base.source.trim() }
-        : { source: 'cpu-bundle-cli' }),
-      ...(typeof base.runner === 'string' && base.runner.trim()
-        ? { runner: base.runner.trim() }
-        : { runner: 'act_onnx.py' }),
-      ...(num(base.frames) !== undefined ? { frames: num(base.frames) } : {}),
-      ...(num(base.seconds) !== undefined ? { seconds: num(base.seconds) } : {}),
-      ...(num(base.hz) !== undefined ? { hz: num(base.hz) } : {}),
-      ...(num(base.tiltPeakDeg ?? base.tilt_peak) !== undefined
-        ? { tiltPeakDeg: num(base.tiltPeakDeg ?? base.tilt_peak) }
-        : {}),
-      ...(num(base.tiltLpDeg ?? base.tilt_lp_peak ?? base.tilt_lp) !== undefined
-        ? { tiltLpDeg: num(base.tiltLpDeg ?? base.tilt_lp_peak ?? base.tilt_lp) }
-        : {}),
-      ...(num(base.alpha) !== undefined ? { alpha: num(base.alpha) } : {}),
-      ...(num(base.speed) !== undefined ? { speed: num(base.speed) } : {}),
-      ...(num(base.writeHz ?? base.write_hz) !== undefined
-        ? { writeHz: num(base.writeHz ?? base.write_hz) }
-        : {}),
-      ...(num(base.writesSent ?? base.writes_sent) !== undefined
-        ? { writesSent: num(base.writesSent ?? base.writes_sent) }
-        : {}),
-      ...(num(base.readPeriodSec ?? base.read_period) !== undefined
-        ? { readPeriodSec: num(base.readPeriodSec ?? base.read_period) }
-        : {}),
-      ...(num(base.obsAgeStopMs ?? base.obs_age_stop_ms) !== undefined
-        ? { obsAgeStopMs: num(base.obsAgeStopMs ?? base.obs_age_stop_ms) }
-        : {}),
-      ...(num(base.batteryMv ?? base.battery_mv) !== undefined
-        ? { batteryMv: num(base.batteryMv ?? base.battery_mv) }
-        : {}),
-      ...(typeof base.csvPath === 'string' && base.csvPath.trim()
-        ? { csvPath: base.csvPath.trim() }
-        : {}),
-    };
-  }
-  const { summaryJson: _ignored, ...explicit } = input;
-  const merged = { ...extracted, ...explicit };
-  if (
-    typeof merged.runId !== 'string' ||
-    !merged.runId.trim() ||
-    typeof merged.deviceId !== 'string' ||
-    !merged.deviceId.trim() ||
-    typeof merged.policySha256 !== 'string' ||
-    !/^[a-fA-F0-9]{64}$/.test(merged.policySha256.trim()) ||
-    !['completed', 'failed'].includes(String(merged.status ?? '')) ||
-    typeof merged.stopReason !== 'string' ||
-    !merged.stopReason.trim()
-  ) {
-    throw Error(
-      '请提供 deviceId 以及有效的 runId、64 位 policySha256、status(completed|failed) 与 stopReason（也可将 ACT_STOP / <csv>.summary.json 原文传入 summaryJson 自动解析）。',
-    );
-  }
-  return { ...merged, policySha256: merged.policySha256.trim().toLowerCase() };
-}
-
-const ORIGINMAN_REFERENCE_TOOL = {
-  name: 'rdk_originman_reference_track',
-  title: 'OriginMan · 参考轨迹跟跳',
-  description:
-    '在 Studio 右侧打开跟跳任务。mode 可直达预置舞蹈（preset，默认）、动作组自由编排（blocks）或导入 50 Hz NPZ/JSON（upload）。查看已有评测与回放时仅传完整 Run ID 或至少 8 位前缀。',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      runId: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$' },
-      mode: { type: 'string', enum: ['preset', 'blocks', 'upload'] },
-    },
-    not: { required: ['runId', 'mode'] },
-    additionalProperties: false,
-  },
-  annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
-};
-
-const ORIGINMAN_MOTION_IMPORT_TOOL = {
-  name: 'rdk_originman_motion_import',
-  title: 'OriginMan · 导入自定义动作轨迹（.d6a / .npz / .json）',
-  description:
-    '直接从本机导入 OriginMan 自定义动作文件（支持 .d6a 动作组、.npz 或 .json 轨迹）到平台留存并校验预览，返回可直接交给 rdk_originman_dance_train 的提交参数；传 action:"list" 查看当前账号已导入的自定义动作列表。',
-  inputSchema: {
-    type: 'object',
-    additionalProperties: false,
-    properties: {
-      action: {
-        type: 'string',
-        enum: ['import', 'list'],
-        description: '默认 import；传 list 查看已导入动作。',
-      },
-      filePath: {
-        type: 'string',
-        minLength: 1,
-        maxLength: 512,
-        description: '本机 .d6a / .npz / .json 文件绝对路径。',
-      },
-      format: { type: 'string', enum: ['json', 'd6a', 'npz'] },
-      filename: { type: 'string', maxLength: 120 },
-      displayName: { type: 'string', minLength: 1, maxLength: 80 },
-      bpm: { type: 'number', minimum: 80, maximum: 140 },
-      balanceSoften: {
-        type: 'boolean',
-        description: '可选：对 .d6a 等开环动作下肢幅值柔化以提升平衡训练通过率。',
-      },
-      trajectory: {
-        type: 'object',
-        description: '可选：直接传入 JSON 轨迹对象（不传 filePath 时使用）。',
-      },
-      bytesBase64: { type: 'string', description: '可选：直接传入 Base64 编码的文件字节。' },
-      computeResourceId: { type: 'string', pattern: '^[A-Za-z0-9_.-]{1,160}$' },
-      referenceTrainingSteps: {
-        type: 'integer',
-        minimum: 8192,
-        maximum: 2000000,
-        multipleOf: 4096,
-      },
-      numEnvs: { type: 'integer', enum: [1, 2, 4, 8, 16, 32, 64] },
-    },
-  },
-  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
-};
-
-const ORIGINMAN_BOARD_ENV_TOOL = {
-  name: 'rdk_originman_board_env',
-  title: 'OriginMan · RDK X5 板端环境体检与一键准备',
-  description:
-    '检查或一键准备已连接 RDK X5 的 OriginMan 运行环境（内置纯 NumPy 50Hz ONNX 引擎，出厂板免装 onnxruntime 即可跑策略；支持双向启停 originman.service、按需安装画中画 opencv 或 onnxruntime、以及通过 SSH 一键安装/升级 rdk-board-agent）。action="check" 只读体检；action="prepare" 执行确认的环境修复；action="deploy-agent" 通过 SSH 安装或原子升级板端 Agent（需 confirm:true）。',
-  inputSchema: {
-    type: 'object',
-    additionalProperties: false,
-    properties: {
-      action: { type: 'string', enum: ['check', 'prepare', 'deploy-agent'] },
-      deviceId: { type: 'string', minLength: 1, maxLength: 200 },
-      connectionId: {
-        type: 'string',
-        minLength: 1,
-        maxLength: 200,
-        description: 'action="deploy-agent" 时可选：目标已登记 SSH 连接 ID（单连接时可省略）。',
-      },
-      stopOriginmanService: {
-        type: 'boolean',
-        description:
-          'action="prepare" 时可选：停止占用 /dev/ttyS1 的 originman.service（跑 ONNX 策略前）。',
-      },
-      startOriginmanService: {
-        type: 'boolean',
-        description: 'action="prepare" 时可选：启动 originman.service（恢复 Mode A ROS2 遥操时）。',
-      },
-      installOnnxruntime: {
-        type: 'boolean',
-        description:
-          'action="prepare" 时可选：安装 onnxruntime（MLP/参考跟跳策略已内置纯 NumPy 引擎，通常无需安装）。',
-      },
-      installOpencv: {
-        type: 'boolean',
-        description:
-          'action="prepare" 时可选：安装 opencv-python-headless（仅开启第一人称画中画相机流需要）。',
-      },
-      wheelDir: {
-        type: 'string',
-        maxLength: 260,
-        description: '可选：离线安装 wheel 目录（仅限 /tmp/ 或 /root/ 下）。',
-      },
-      profile: {
-        type: 'string',
-        enum: [
-          'rdk-x5-originbot-real.json',
-          'rdk-x5-microduck-leg.json',
-          'rdk-s100-generic-drive.json',
-        ],
-        description: 'action="deploy-agent" 时可选：目标板端 Profile。',
-      },
-      confirm: {
-        type: 'boolean',
-        description: 'action="deploy-agent" 时必选：经用户明确确认后传 true。',
-      },
-    },
-  },
-  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
-};
-
-const ORIGINMAN_BOARD_CALIBRATE_TOOL = {
-  name: 'rdk_originman_board_calibrate',
-  title: 'OriginMan · 18 路舵机零致动被动标定',
-  description:
-    '对已暂存在 RDK X5 上的 OriginMan 部署包执行零致动被动标定（不动电机）：action="check" 读取 18 路舵机当前零位偏差；action="apply" 经用户确认后安全写回 joint_map.json 并自动复跑只读 --preflight 刷新自检令牌。',
-  inputSchema: {
-    type: 'object',
-    additionalProperties: false,
-    required: ['runId'],
-    properties: {
-      runId: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$' },
-      deviceId: { type: 'string', minLength: 1, maxLength: 200 },
-      action: { type: 'string', enum: ['check', 'apply'] },
-      useLatestCheck: {
-        type: 'boolean',
-        description: 'action="apply" 时应用最近一次被动读取的 18 路零位。',
-      },
-      pwmZeroOverrides: { type: 'object', additionalProperties: { type: 'number' } },
-      serial: { type: 'string', maxLength: 64 },
-    },
-  },
-  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
-};
-
-const ORIGINMAN_BOARD_RUN_TOOL = {
-  name: 'rdk_originman_board_run',
-  title: 'OriginMan · 平台托管 X5 真机启动',
-  description:
-    '在完成 stage-preflight 自检且用户明确回复确认扶稳机器人后，通过平台与 BoardAgent 托管在 RDK X5 上运行 OriginMan 参考跟跳策略（免 SSH 拼命令）。强制要求有效 preflightToken 与 confirm="YES"；默认 mode="safe" 减权首跑，稳后可阶梯放权至 staged / full。',
-  inputSchema: {
-    type: 'object',
-    additionalProperties: false,
-    required: ['runId', 'preflightToken', 'confirm'],
-    properties: {
-      runId: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$' },
-      deviceId: { type: 'string', minLength: 1, maxLength: 200 },
-      preflightToken: { type: 'string', minLength: 8, maxLength: 200 },
-      confirm: {
-        type: 'string',
-        enum: ['YES'],
-        description: '仅在用户明确回复确认扶稳机器人后传 "YES"。',
-      },
-      mode: {
-        type: 'string',
-        enum: ['safe', 'staged', 'full'],
-        description: 'safe(0.25/0.5 首跑默认)、staged(0.6/1.0)、full(1.0/1.0)。',
-      },
-      stopOriginmanService: { type: 'boolean' },
-      seconds: { type: 'number', minimum: 1, maximum: 300 },
-      writeHz: { type: 'number', minimum: 10, maximum: 50 },
-      readPeriod: { type: 'number', minimum: 0.02, maximum: 0.2 },
-      tiltStop: { type: 'number', minimum: 10, maximum: 45 },
-      notes: { type: 'string', maxLength: 500 },
-    },
-  },
-  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
-};
-
-const ORIGINMAN_BOARD_STATUS_TOOL = {
-  name: 'rdk_originman_board_status',
-  title: 'OriginMan · 查询 X5 真机运行状态与自动回执',
-  description:
-    '只读查询 RDK X5 上托管 OriginMan 策略的实时运行状态、已用时长、最近日志与最终 ACT_STOP 摘要；运行结束后平台自动将核验过的真机回执写入部署台账（attested=true）并返回 autoRecordedDeployment。可选 waitSeconds(0–20) 等待运行推进。',
-  inputSchema: {
-    type: 'object',
-    additionalProperties: false,
-    properties: {
-      deviceId: { type: 'string', minLength: 1, maxLength: 200 },
-      waitSeconds: { type: 'number', minimum: 0, maximum: 20 },
-    },
-  },
-  annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
-};
-
-const ORIGINMAN_BOARD_STOP_TOOL = {
-  name: 'rdk_originman_board_stop',
-  title: 'OriginMan · X5 真机急停',
-  description:
-    '随时可用的 OriginMan 真机急停开关：立即向板端运行中的 act_onnx.py 发送停机信号并回读最终停机状态，同时自动将停机回执写入平台台账。',
-  inputSchema: {
-    type: 'object',
-    additionalProperties: false,
-    properties: {
-      deviceId: { type: 'string', minLength: 1, maxLength: 200 },
-    },
-  },
-  annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
-};
-
-const ORIGINMAN_BOARD_CLOSED_LOOP_TOOL = {
-  name: 'rdk_originman_board_closed_loop',
-  title: 'OriginMan · X5 板端推理闭环 MuJoCo 回放',
-  description:
-    '将 OriginMan dance-v2 策略发往已连接 RDK X5 做真板推理，实时驱动服务端 MuJoCo 物理仿真并渲染带 SHA-256 回执的闭环舞蹈视频（不驱动真机电机）。',
-  inputSchema: {
-    type: 'object',
-    additionalProperties: false,
-    required: ['runId'],
-    properties: {
-      runId: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$' },
-      deviceId: { type: 'string', minLength: 1, maxLength: 200 },
-    },
-  },
-  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
-};
-
-const ORIGINMAN_SIMULATOR_TOOL = {
-  name: 'rdk_originman_simulator',
-  title: 'OriginMan · 3D 互动仿真联动',
-  description:
-    '在 RDK Studio 中联动 OriginMan 3D 互动仿真：支持打开工作台 3D 仿真页并加载指定 Run（action="open"）、查询仿真器状态（"status"）、启动/控制/关闭服务端物理仿真会话（"start"|"command"|"stop"）。',
-  inputSchema: {
-    type: 'object',
-    additionalProperties: false,
-    properties: {
-      action: { type: 'string', enum: ['open', 'status', 'start', 'command', 'stop'] },
-      sourceRunId: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$' },
-      sessionId: { type: 'string', minLength: 1, maxLength: 120 },
-      renderMode: { type: 'string', enum: ['webgl', 'jpeg'] },
-      command: { type: 'object' },
-    },
-  },
-  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
-};
-
-export const EXPERIENCE_TOOLS = [
-  {
-    name: 'rdk_plugin_status',
-    description: '离线核对当前实际运行插件版本和加载源码是否匹配；无需平台登录，不查询设备。',
-    inputSchema: {
-      type: 'object',
-      properties: {},
-      additionalProperties: false,
-    },
-    annotations: {
-      readOnlyHint: true,
-      destructiveHint: false,
-      openWorldHint: false,
-    },
-  },
-  COURSE_BRIEF_TOOL,
-  TRAINING_CHOICE_TOOL,
-  LEARNING_GUIDE_TOOL,
-  ORIGINMAN_DANCE_DRAFT_TOOL,
-  ORIGINMAN_REFERENCE_TOOL,
-  ...ORIGINMAN_MOTION_TOOLS,
-  ORIGINMAN_MOTION_IMPORT_TOOL,
-  DANCE_ITERATION_TOOL,
-  ...DANCE_TRAINING_TOOLS,
-  ...DANCE_EVALUATION_TOOLS,
-  DANCE_ACCEPTANCE_TOOL,
-  DANCE_CPU_REHEARSAL_TOOL,
-  ORIGINMAN_CPU_BUNDLE_EXPORT_TOOL,
-  ORIGINMAN_BOARD_ENV_TOOL,
-  ORIGINMAN_BOARD_CALIBRATE_TOOL,
-  ORIGINMAN_BOARD_RUN_TOOL,
-  ORIGINMAN_BOARD_STATUS_TOOL,
-  ORIGINMAN_BOARD_STOP_TOOL,
-  ORIGINMAN_BOARD_CLOSED_LOOP_TOOL,
-  ORIGINMAN_SIMULATOR_TOOL,
-  ORIGINMAN_TELEOP_STATUS_TOOL,
-  ORIGINMAN_TELEOP_CONFIGURE_TOOL,
-  ORIGINMAN_TELEOP_ACTION_TOOL,
-  DEPLOYMENT_RECORD_BOARD_RUN_TOOL,
-  DANCE_REPLAY_READ_TOOL,
-  ...WORKSHOP_TOOLS,
-  DEVELOPMENT_TARGET_TOOL,
-  ...CLASSROOM_TOOLS,
-  ...ROBOT_ONBOARDING_TOOLS,
-  ...AUTH_TOOLS,
-  {
-    name: 'rdk_training_wait',
-    title: '查看已有训练 Run 的留存、下载和回放',
-    description:
-      '查询指定训练 Run 的状态、ONNX 策略留存/保留/归档、模型制品下载链接、已有仿真回放。这是查看或下载已有结果的首选只读工具。必传原 runId。仍在运行时最多等 20 秒，沿 nextPollArguments 续查。此工具不启动训练或评测。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        runId: { type: 'string', minLength: 1 },
-        pollCursor: {
-          type: 'string',
-          pattern: '^[a-f0-9-]{36}$',
-          description: '只传上一条等待回执的nextPollArguments中的游标，接续同一Run。',
-        },
-        progressLimit: {
-          type: 'integer',
-          minimum: 1,
-          maximum: 50,
-          description: '可选：最多返回多少条训练轮次进度（保留首轮 + 最近 N-1 轮，默认 3）。',
-        },
-      },
-      required: ['runId'],
-      additionalProperties: false,
-    },
-    annotations: { readOnlyHint: true, destructiveHint: false },
-  },
-  ...EXPERIMENT_TOOLS,
-  ...WORKFLOW_TOOLS,
-  WORKSPACE_EVIDENCE_TOOL,
-  {
-    name: 'rdk_experience_guide',
-    description:
-      '高级手动编排或维护者查询完整课程配方时读取本指南；默认学员开始/继续/看效果直接rdk_workshop，不先读本指南：返回仅仿真课程范围、学员步骤、短训目的与下一步规则，另含宿主计算接口配置状态；不返回凭据，不依赖宿主 load_skill。',
-    inputSchema: {
-      type: 'object',
-      properties: {},
-      additionalProperties: false,
-    },
-    annotations: { readOnlyHint: true, destructiveHint: false },
-  },
-  {
-    name: 'rdk_experience_prepare',
-    description:
-      '用当前同一账号检查场景、指定策略并准备入口。不会打开页面、驱动设备或提交训练；恢复仅返回指引。默认 OriginMan 受扰恢复，MicroDuck 可通过配置继续选择。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        action: { type: 'string', enum: ['check', 'prepare', 'recover'] },
-        profile: { type: 'object' },
-      },
-      additionalProperties: false,
-    },
-    annotations: { readOnlyHint: true, destructiveHint: false },
-  },
-];
-
-export const MCP_TOOLSETS = Object.freeze({
-  arm: Object.freeze([
-    'rdk_board_arm_status',
-    'rdk_board_arm_move',
-    'rdk_board_arm_gripper',
-    'rdk_board_arm_stop',
-  ]),
-  'board-extra': Object.freeze([
-    'rdk_device_register',
-    'rdk_device_remove',
-    'rdk_board_onboarding_preflight',
-    'rdk_board_station_command',
-    'rdk_board_sessions',
-    'rdk_replay_video',
-  ]),
-  advanced: Object.freeze([
-    'rdk_project_create',
-    'rdk_dataset_register',
-    'rdk_model_validate',
-    'rdk_model_register',
-    'rdk_compute_resource_update',
-    'rdk_compute_resource_remove',
-    'rdk_evaluation_summarize',
-    'rdk_originman_dance_draft',
-    'rdk_workspace_overview',
-    'rdk_workspace_summary',
-    'rdk_golden_path',
-    'rdk_workshop_catalog',
-    'rdk_training_prepare',
-    'rdk_training_preflight',
-    'rdk_runs_replay',
-    'rdk_telemetry_list',
-    'rdk_retraining_advice',
-    'rdk_feedback_summary',
-  ]),
-  legacy: Object.freeze([
-    'rdk_originman_training_choice',
-    'rdk_originman_course_brief',
-    'rdk_originman_evaluation_read',
-    'rdk_experience_guide',
-    'rdk_experience_prepare',
-    'rdk_experiment_remember',
-    'rdk_experiment_resume',
-    'rdk_workflow_inspect',
-    'rdk_classroom_guide',
-    'rdk_robot_onboarding_guide',
-    'rdk_robot_acceptance_assess',
-  ]),
-  studio: Object.freeze([
-    'rdk_studio_compute_connect',
-    'rdk_studio_compute_status',
-    'rdk_studio_compute_disconnect',
-  ]),
-  unavailable: Object.freeze([
-    'rdk_physical_evaluation_submit',
-    'rdk_physical_evaluation_status',
-    'rdk_physical_evaluation_logs',
-    'rdk_physical_evaluation_cancel',
-    'rdk_recordings_list',
-    'rdk_recording_read',
-    'rdk_recording_create',
-    'rdk_recording_append',
-    'rdk_web_search',
-  ]),
-});
-
-const TOOL_TO_TOOLSET = new Map(
-  Object.entries(MCP_TOOLSETS).flatMap(([setName, names]) =>
-    names.map((toolName) => [toolName, setName]),
-  ),
-);
-
-function hiddenToolsetsDirectory(enabledToolsets) {
-  const hidden = {};
-  for (const bucket of ['arm', 'board-extra', 'advanced', 'legacy']) {
-    if (enabledToolsets.has(bucket)) continue;
-    hidden[bucket] = {
-      enableWith: `RDK_MCP_TOOLSETS=${bucket}`,
-      tools: [...MCP_TOOLSETS[bucket]],
-    };
-  }
-  return hidden;
-}
-
-const TOOLSET_ALIASES = Object.freeze({
-  hardware: ['arm', 'board-extra'],
-  board: ['board-extra'],
-  devices: ['board-extra'],
-});
-
-export const COMPACT_CORE_TOOLS = Object.freeze(
-  new Set([
-    'rdk_auth_login',
-    'rdk_auth_status',
-    'rdk_platform_status',
-    'rdk_workbench_open',
-    'rdk_workshop',
-    'rdk_learning_guide',
-    'rdk_originman_motion_library',
-    'rdk_originman_motion_preview',
-    'rdk_originman_dance_train',
-    'rdk_originman_dance_iterate',
-    'rdk_originman_dance_acceptance',
-    'rdk_originman_cpu_bundle_export',
-    'rdk_originman_dance_cpu_rehearse',
-    'rdk_training_submit',
-    'rdk_training_status',
-    'rdk_training_wait',
-    'rdk_run_logs',
-    'rdk_runs_list',
-    'rdk_workspace_inspect',
-    'rdk_compute_resources_list',
-    'rdk_compute_resource_register',
-    'rdk_artifacts_list',
-    'rdk_lineage_get',
-    'rdk_device_discover',
-    'rdk_board_health',
-    'rdk_board_stop',
-    'rdk_deployment_record_board_run',
-  ]),
-);
-
-export function resolveToolsets(env = process.env) {
-  const hasStudioRelay = Boolean(
-    env?.RDK_LEARNING_STUDIO_HOST_ORIGIN && env?.RDK_LEARNING_STUDIO_HOST_TOKEN,
-  );
-  const enabled = new Set(['core', ...(hasStudioRelay ? ['studio'] : [])]);
-  const raw = typeof env?.RDK_MCP_TOOLSETS === 'string' ? env.RDK_MCP_TOOLSETS.trim() : '';
-  if (!raw) return enabled;
-  for (const token of raw.split(',')) {
-    const normalized = token.trim().toLowerCase();
-    if (!normalized || normalized === 'core' || normalized === 'default' || normalized === 'deploy')
-      continue;
-    if (normalized === 'compact' || normalized === 'slim') {
-      enabled.add('compact');
-      continue;
-    }
-    if (normalized === 'all') {
-      enabled.add('arm');
-      enabled.add('board-extra');
-      enabled.add('advanced');
-      enabled.add('legacy');
-      if (hasStudioRelay) enabled.add('studio');
-      continue;
-    }
-    const expanded = TOOLSET_ALIASES[normalized] ?? [normalized];
-    for (const mapped of expanded) {
-      if (Object.hasOwn(MCP_TOOLSETS, mapped)) enabled.add(mapped);
-    }
-  }
-  return enabled;
-}
-
-const STUDIO_NATIVE_DUPLICATE_TOOLS = new Set([
-  'rdk_docs_search',
-  'rdk_docs_manuals',
-  'rdk_docs_toc',
-  'rdk_docs_page',
-]);
-
-function explicitDocsToolsetRequested(env = process.env) {
-  const raw = typeof env?.RDK_MCP_TOOLSETS === 'string' ? env.RDK_MCP_TOOLSETS.trim() : '';
-  if (!raw) return false;
-  return raw
-    .split(',')
-    .map((token) => token.trim().toLowerCase())
-    .some((token) => token === 'all' || token === 'docs');
-}
-
-export function isToolExposed(name, enabledToolsets, { hostFamily, env } = {}) {
-  if (
-    hostFamily === 'studio' &&
-    STUDIO_NATIVE_DUPLICATE_TOOLS.has(name) &&
-    !explicitDocsToolsetRequested(env)
-  ) {
-    return false;
-  }
-  if (enabledToolsets.has('compact') && !TOOL_TO_TOOLSET.has(name)) {
-    return COMPACT_CORE_TOOLS.has(name);
-  }
-  const bucket = TOOL_TO_TOOLSET.get(name);
-  if (!bucket) return true;
-  return enabledToolsets.has(bucket);
-}
-
-export function withDancePreview(payload, audience) {
-  const run = payload?.run ?? payload;
-  const runId = run?.id ?? run?.runId ?? payload?.runId;
-  const evidence = simulationReplayEvidence(run);
-  const video = evidence?.video;
-  const {
-    danceVideo: _unverifiedDanceVideo,
-    danceVideoSigned: _unverifiedDanceVideoSigned,
-    ...otherLinks
-  } = payload?.links ?? {};
-  const withoutUnverifiedDanceVideo = payload?.links
-    ? { ...payload, links: otherLinks }
-    : { ...payload };
-  if (
-    run?.status !== 'completed' ||
-    run.mock !== false ||
-    typeof runId !== 'string' ||
-    !video ||
-    video.file !== 'dance-replay.mp4' ||
-    !/^[a-f0-9]{64}$/.test(video.sha256 || '') ||
-    !/^[a-f0-9]{64}$/.test(video.policySha256 || '') ||
-    !/^[a-f0-9]{64}$/.test(video.sourceReplaySha256 || '') ||
-    video.policySha256 !== run.artifact?.sha256 ||
-    video.sourceReplaySha256 !== evidence.replay?.sha256
-  )
-    return withoutUnverifiedDanceVideo;
-  const candidate = payload.links?.danceVideo ?? run.links?.danceVideo ?? video.url;
-  const verifiedUrl = sameOriginDanceVideoUrl(audience, candidate, runId);
-  if (!verifiedUrl) return withoutUnverifiedDanceVideo;
-  const signedCandidate = payload.links?.danceVideoSigned ?? run.links?.danceVideoSigned;
-  const verifiedSignedUrl = sameOriginSignedDanceVideoUrl(audience, signedCandidate, runId);
-  return {
-    ...withoutUnverifiedDanceVideo,
-    links: {
-      ...otherLinks,
-      danceVideo: verifiedUrl.href,
-      ...(verifiedSignedUrl ? { danceVideoSigned: verifiedSignedUrl.href } : {}),
-    },
-    replayKind: 'simulation',
-  };
-}
-
-const WORKBENCH_VIEWS = Object.freeze({
-  overview: { label: '工作台', fragment: '#overview' },
-  simulate: { label: '数据与仿真', fragment: '#simulate' },
-  train: { label: '训练与策略', fragment: '#train' },
-  evaluate: { label: '评测与证据', fragment: '#evaluate' },
-  deploy: { label: '设备与发布', fragment: '#deploy' },
-  resources: { label: '执行资源', fragment: '#resources' },
-  records: { label: '证据与记录', fragment: '#records' },
-  station: { label: '设备与发布', fragment: '#station' },
-  classroom: {
-    label: 'OriginMan 舞蹈 Workshop',
-    fragment: '#classroom',
-    pathname: '/workshop.html',
-    search: '?course=dance',
-  },
-});
-const DOCS_FORUM_ALIASES = new Set(['forum', '社区', '论坛', 'discourse']);
-const PHYSICAL_EVAL_UNAVAILABLE = Object.freeze({
-  rdk_physical_evaluation_logs: {
-    message: '当前平台未提供独立物理评测日志接口。',
-    nextAction:
-      '请用 rdk_physical_evaluation_status 查看评测报告，或用 rdk_run_logs 查看原训练 Run 日志。',
-  },
-  rdk_physical_evaluation_status: {
-    message: '当前平台未提供物理评测自动对比接口。',
-    nextAction:
-      '请不带 compareWithEvaluationId 分别调用 rdk_physical_evaluation_status 读取两份评测报告，或在工作台「结果对比」页查看。',
-  },
-  rdk_physical_evaluation_submit: {
-    message: '当前平台未提供独立物理评测提交接口。',
-    nextAction:
-      'OriginMan 舞蹈请用 rdk_originman_dance_evaluate / rdk_originman_dance_acceptance，其他任务请在工作台评测页发起。',
-  },
-  rdk_physical_evaluation_cancel: {
-    message: '当前平台未提供独立物理评测取消接口。',
-    nextAction: '请先调用 rdk_physical_evaluation_status 核对当前评测状态。',
-  },
-});
-
-export function resolveWorkbenchEntry(baseUrl, args = {}) {
-  const input = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
-  const unknown = Object.keys(input).filter((k) => k !== 'view');
-  if (unknown.length > 0 || (input.view !== undefined && typeof input.view !== 'string'))
-    throw new PluginRequestError(
-      'INVALID_WORKBENCH_VIEW',
-      'rdk_workbench_open 仅接受字符串参数 view（可省略，默认 overview）。',
-      { httpStatus: 400 },
-    );
-  const raw = (input.view ?? '').trim().toLowerCase().replace(/^#/, '');
-  const view = raw || 'overview';
-  const target = WORKBENCH_VIEWS[view];
-  if (!target)
-    throw new PluginRequestError(
-      'INVALID_WORKBENCH_VIEW',
-      `不支持的工作台视图「${input.view}」，可选：${Object.keys(WORKBENCH_VIEWS).join(' / ')}。`,
-      { httpStatus: 400 },
-    );
-  const root = baseUrl.replace(/\/+$/, '');
-  const url = target.pathname
-    ? new URL(root + target.pathname + (target.search ?? ''))
-    : new URL(root + '/');
-  if (!target.pathname) url.hash = target.fragment;
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
-    throw new PluginRequestError('INVALID_WORKBENCH_URL', '平台地址无效，无法构造工作台链接。', {
-      httpStatus: 400,
-    });
-  return {
-    ok: true,
-    view,
-    label: target.label,
-    fragment: target.fragment,
-    url: url.href,
-    hostAction: { tool: 'studio_open_url', arguments: { url: url.href } },
-    ...workshopPageNavigation(url.href),
-    studentReply: `[打开学习工作台 · ${target.label}](${url.href})`,
-  };
-}
 
 export function experienceProxy(
   upstream,
@@ -1469,6 +558,22 @@ export function experienceProxy(
   const referenceDancePlans = new Map();
   const enabledToolsets = resolveToolsets(env);
   const baseUrl = authentication?.audience ?? env.RDK_SIM2REAL_MCP_BASE_URL;
+  const computeBindingDir =
+    typeof env?.RDK_COMPUTE_BINDING_DIR === 'string' && env.RDK_COMPUTE_BINDING_DIR.trim()
+      ? env.RDK_COMPUTE_BINDING_DIR.trim()
+      : typeof contextDirectory === 'string' && contextDirectory.trim()
+        ? path.join(contextDirectory, 'active-compute')
+        : undefined;
+  const readActiveCompute = async () => {
+    if (!authentication?.status) return null;
+    const state = await authentication.status().catch(() => null);
+    if (!state?.authenticated || !state.accountId) return null;
+    return readActiveComputeBinding({
+      baseUrl,
+      accountId: state.accountId,
+      bindingDir: computeBindingDir,
+    });
+  };
   const REFERENCE_PLAN_TTL_MS = 24 * 60 * 60 * 1000;
   const REFERENCE_PLAN_MAX_BYTES = 128 * 1024;
   const referencePlanDir =
@@ -1569,17 +674,6 @@ export function experienceProxy(
       // Ignore cleanup errors on restricted filesystems.
     }
   };
-  const currentAccountId = async () => {
-    if (!authentication?.status) return null;
-    try {
-      const session = await authentication.status();
-      return session?.authenticated === true && typeof session.accountId === 'string'
-        ? session.accountId.trim() || null
-        : null;
-    } catch {
-      return null;
-    }
-  };
   const verifiedPreview = async (payload, runId, signal) => {
     const value = withDancePreview(payload, baseUrl);
     if (value.links?.danceVideo || !upstream.verifyLegacyDanceVideo) return value;
@@ -1594,6 +688,17 @@ export function experienceProxy(
       signal,
     });
     return verified === candidate ? expected : value;
+  };
+  const currentAccountId = async () => {
+    if (!authentication?.status) return null;
+    try {
+      const session = await authentication.status();
+      return session?.authenticated === true && typeof session.accountId === 'string'
+        ? session.accountId.trim() || null
+        : null;
+    } catch {
+      return null;
+    }
   };
   const runResults = async (payload, runId, signal, { progressLimit } = {}) => {
     const finalizeRunPayload = (result) => {
@@ -1766,176 +871,6 @@ export function experienceProxy(
       signal?.throwIfAborted();
       return summary;
     }
-  };
-  const readDanceReplay = async (args, signal) => {
-    if (
-      Object.keys(args).some((key) => !['runId', 'download', 'recover'].includes(key)) ||
-      (args.runId !== undefined &&
-        (typeof args.runId !== 'string' ||
-          !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(args.runId))) ||
-      (args.download !== undefined && typeof args.download !== 'boolean') ||
-      (args.recover !== undefined && typeof args.recover !== 'boolean')
-    )
-      throw new PluginRequestError(
-        'ORIGINMAN_REPLAY_INVALID_ARGS',
-        '请提供有效的原 Run ID（可选 download:true 下载到本地、recover:true 补拉缺失视频），或留空以查询最新舞蹈/跟跳训练。',
-        { httpStatus: 400 },
-      );
-
-    let runId = args.runId;
-    if (!runId) {
-      const candidates = await upstream.readLearningRuns({ danceOnly: true, signal });
-      const latest = candidates
-        .filter(
-          (run) =>
-            ['originman-dance', REFERENCE_TRACKING_TASK].includes(run.taskId) &&
-            Number.isFinite(Date.parse(run.createdAt)),
-        )
-        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
-      if (!latest)
-        return {
-          ok: true,
-          found: false,
-          studentReply: '当前账号暂无可定位的 OriginMan 舞蹈或跟跳训练。',
-        };
-      runId = latest.id;
-    }
-    const run = await upstream.readTrainingRun(runId, { signal, allowPrefix: true });
-    if (!matchesRunIdentifier(runId, run.id))
-      throw Object.assign(Error('平台未确认原 Run。'), {
-        platformCode: 'WORKSPACE_RUN_MISMATCH',
-        httpStatus: 502,
-      });
-    runId = run.id;
-    const maybeDownloadVideo = async (verifiedResult) => {
-      if (args.download !== true) return null;
-      if (!upstream.downloadDanceVideo) {
-        throw new PluginRequestError(
-          'DANCE_VIDEO_DOWNLOAD_UNAVAILABLE',
-          '当前连接不支持直接下载回放视频，请使用本版完整插件连接。',
-          { httpStatus: 501 },
-        );
-      }
-      const evidence = simulationReplayEvidence(run);
-      const receipt = evidence?.video;
-      const verifiedLink = verifiedResult?.links?.danceVideo;
-      if (
-        !verifiedLink ||
-        run.status !== 'completed' ||
-        run.mock !== false ||
-        !receipt ||
-        receipt.file !== 'dance-replay.mp4' ||
-        !/^[a-f0-9]{64}$/.test(receipt.sha256 || '') ||
-        !/^[a-f0-9]{64}$/.test(receipt.policySha256 || '') ||
-        !/^[a-f0-9]{64}$/.test(receipt.sourceReplaySha256 || '') ||
-        receipt.policySha256 !== run.artifact?.sha256 ||
-        receipt.sourceReplaySha256 !== evidence?.replay?.sha256
-      ) {
-        throw new PluginRequestError(
-          'DANCE_VIDEO_UNVERIFIED',
-          '当前 Run 缺少与原策略和回放摘要一致的仿真回放视频，拒绝下载未校验文件。',
-          { httpStatus: 409 },
-        );
-      }
-      return upstream.downloadDanceVideo(runId, receipt, { signal });
-    };
-    if (run.taskId === REFERENCE_TRACKING_TASK) {
-      let effectiveRun = run;
-      let result = await runResults({ run: effectiveRun }, runId, signal);
-      let recoveryState = null;
-      if (
-        args.recover === true &&
-        result.replayRecoverable &&
-        typeof upstream.recoverReferenceReplay === 'function'
-      ) {
-        const rec = await upstream.recoverReferenceReplay(runId, { start: true, signal });
-        recoveryState = rec?.state ?? null;
-        if (recoveryState === 'completed') {
-          const refreshed = await upstream
-            .readTrainingRun(runId, { signal, allowPrefix: false })
-            .catch(() => null);
-          if (refreshed?.id === runId) {
-            effectiveRun = refreshed;
-            result = await runResults({ run: effectiveRun }, runId, signal);
-          }
-        }
-      }
-      const downloaded = await maybeDownloadVideo(result);
-      const attached = attachRunVisualization(
-        {
-          ...result,
-          ok: true,
-          found: true,
-          ...(recoveryState ? { replayRecoveryState: recoveryState } : {}),
-        },
-        runId,
-        baseUrl,
-      );
-      if (recoveryState === 'rendering' && !attached.links?.danceVideo) {
-        return {
-          ...attached,
-          studentReply:
-            (attached.studentReply ? attached.studentReply + '\n' : '') +
-            '已触发平台从原 Worker 后台补渲染该 Run 的仿真回放视频，请稍候 10–20 秒后再次查询。',
-        };
-      }
-      if (!downloaded) return attached;
-      return {
-        ...attached,
-        localVideoPath: downloaded.videoPath,
-        videoDownload: downloaded,
-        studentReply:
-          (attached.studentReply ? attached.studentReply + '\n' : '') +
-          `已校验并下载回放视频到本机：\`${downloaded.videoPath}\`（${downloaded.sizeBytes} 字节）。`,
-      };
-    }
-    if (run.taskId !== 'originman-dance')
-      throw Error('平台未确认这是一条当前账号可见的 OriginMan 舞蹈 Run。');
-
-    const preview = await verifiedPreview({ run }, runId, signal);
-    const downloaded = await maybeDownloadVideo(preview);
-    const videoUrl = preview.links?.danceVideo ?? null;
-    const videoSignedUrl = preview.links?.danceVideoSigned ?? null;
-    const replay = run.metrics?.originmanDance?.replay;
-    const trajectorySha256 = /^[a-f0-9]{64}$/.test(replay?.sha256 ?? '') ? replay.sha256 : null;
-    let trajectoryVerification = null;
-    if (trajectorySha256 && upstream.readDanceTrajectoryVerification) {
-      try {
-        trajectoryVerification = await upstream.readDanceTrajectoryVerification(
-          runId,
-          trajectorySha256,
-          { signal },
-        );
-      } catch (error) {
-        signal?.throwIfAborted();
-        if (error.needsLogin) throw error;
-      }
-    }
-    const url = runVisualizationLink(baseUrl, runId);
-    return {
-      ok: true,
-      found: true,
-      run: {
-        id: runId,
-        taskId: run.taskId,
-        createdAt: run.createdAt,
-        status: run.status,
-        label: run.label,
-      },
-      replay: {
-        videoUrl,
-        ...(videoSignedUrl ? { videoSignedUrl } : {}),
-        ...(downloaded ? { localVideoPath: downloaded.videoPath, videoDownload: downloaded } : {}),
-        trajectorySha256,
-        frameContinuity: trajectoryVerification ? 'verified' : 'unverified',
-        ...(trajectoryVerification ? { trajectoryVerification } : {}),
-      },
-      ...(downloaded ? { localVideoPath: downloaded.videoPath, videoDownload: downloaded } : {}),
-      ...(url && {
-        links: { runDetail: url, ...(videoSignedUrl ? { danceVideoSigned: videoSignedUrl } : {}) },
-        studioNavigation: { tool: 'studio_open_url', arguments: { url } },
-      }),
-    };
   };
   let uiEnabled = false,
     upstreamResources = false;
@@ -2169,12 +1104,15 @@ export function experienceProxy(
     throw new Error('Upstream tool catalog exceeds paging budget.');
   };
   const submitDance = async (args, signal, acceptWorker) => {
-    const catalog = await readCatalog(signal);
+    const [catalog, activeBound] = await Promise.all([
+      readCatalog(signal),
+      args?.computeResourceId ? null : readActiveCompute(),
+    ]);
     const call = async (name, args) =>
       readToolResult(await upstream.request('tools/call', { name, arguments: args }, { signal }));
     return trainOriginmanDance(args, call, {
       directory: contextDirectory,
-      defaultResourceId: env.RDK_WORKSHOP_COMPUTE_RESOURCE_ID,
+      defaultResourceId: activeBound?.computeResourceId ?? env.RDK_WORKSHOP_COMPUTE_RESOURCE_ID,
       readModels: upstream.readModels && (() => upstream.readModels({ signal })),
       toolNames: catalog.tools.map((tool) => tool.name),
       acceptWorker,
@@ -2204,7 +1142,11 @@ export function experienceProxy(
     if (!input.dance || !Number.isSafeInteger(input.totalSteps)) return input;
     const dance = { schemaVersion: 1, title: 'OriginMan 舞蹈目标', ...input.dance };
     if (dance.trainingSteps === input.totalSteps) delete dance.trainingSteps;
-    let computeResourceId = input.computeResourceId ?? env.RDK_WORKSHOP_COMPUTE_RESOURCE_ID;
+    const activeBound = input.computeResourceId ? null : await readActiveCompute();
+    let computeResourceId =
+      input.computeResourceId ??
+      activeBound?.computeResourceId ??
+      env.RDK_WORKSHOP_COMPUTE_RESOURCE_ID;
     if (!computeResourceId) {
       const reply = await upstream.request(
         'tools/call',
@@ -2340,11 +1282,11 @@ export function experienceProxy(
           (result.instructions ?? '').replace(/[（(]Duck Lab[）)]/gi, '') +
           '\n面向用户统一称 RDK Robot Learning Platform（RDK 机器人学习平台）。Studio 下本插件工具按需加载：若当前工具表缺本插件工具，先调 mcp__studio__discover_configured_tools 或 load_tools 按 mcp__rdk-robot-learning-platform__<工具名> 加载；严禁把 rdk_* MCP 名传给 capability_invoke、用 rdk-docs 盲翻平台业务数据，也严禁自己写本机脚本或直连 JSON-RPC 旁路插件进程。连接诊断用 rdk_platform_status，版本用 rdk_plugin_status（云端连接下本机 18102 无监听无关）。' +
           '\n入口路由：通用任务用 rdk_learning_guide；“带我开始 OriginMan Workshop”直接调 rdk_workshop({intent:"new"}) 打开舞蹈工作台。凡目标包含“上 OriginMan 真机运行”，优先路由到可上真机的参考跟跳 v2：查预置/原子动作与在线卡用 rdk_originman_motion_library（仅问预置传 kind:"presets"；已登录时并行附带 onlineComputeSummary 在线 GPU 摘要，同问“预设+空闲卡”1 次答全，无需再调 rdk_compute_resources_list；严禁扫本机 /root/）；导入本地 .d6a/.npz/.json 自定义动作或查看已导入列表用 rdk_originman_motion_import；预览用 rdk_originman_motion_preview，确认后原样传 nextArguments 给 rdk_originman_dance_train（支持 resumeFromRunId 断点续训，提交后先按 studioNavigation 打开训练可视化页再等待）。自动多轮调优（支持参考跟跳 v2 扩预算/续训达上机标准与节拍舞 v2 调奖）直接用 rdk_originman_dance_iterate；一键仿真验收用 rdk_originman_dance_acceptance；对比用 rdk_originman_dance_compare；3D 互动仿真试用策略用 rdk_originman_simulator。' +
-          '\n算力与 Run：查在线共享 GPU 用 rdk_compute_resources_list 或 rdk_workspace_inspect({scope:"compute"})，新增开发机用 rdk_development_targets；严禁把训练算力机当成普通板卡用 device_connect_ssh / switch_device，也严禁绕过平台 SSH 裸跑离线脚本（如 train_motion.py）或 sleep 轮询。查已知 Run 留存/ONNX/回放用 rdk_training_status，展示 artifactRetention、links.policyDownload 与已核验 links.replay（追问刚跑的 Run 时在当前轮按需登记后重新查询）；只有用户明确要求等待正在运行的任务时才用 rdk_training_wait。' +
+          '\n算力与 Run：查在线共享 GPU 用 rdk_compute_resources_list 或 rdk_workspace_inspect({scope:"compute"})，切换默认开发机或一键部署 GPU/OriginMan 训练环境用 rdk_development_targets（switch-compute / deploy-compute）；严禁把训练算力机当成普通板卡用 device_connect_ssh / switch_device，也严禁绕过平台 SSH 裸跑离线脚本（如 train_motion.py）或 sleep 轮询。查已知 Run 留存/ONNX/回放用 rdk_training_status，展示 artifactRetention、links.policyDownload 与已核验 links.replay（追问刚跑的 Run 时在当前轮按需登记后重新查询）；只有用户明确要求等待正在运行的任务时才用 rdk_training_wait。' +
           '\n' +
           RUN_LOOKUP_INSTRUCTIONS +
           WORKSPACE_EVIDENCE_INSTRUCTIONS +
-          '\n硬件与部署边界：硬件工具仅按明确请求调用，不绕过阻断。OriginMan X5 全流程优先走平台托管接口：1）环境体检/修复（onnxruntime、originman.service、串口、BoardAgent 版本）用 rdk_originman_board_env；2）一键推包并零致动自检用 rdk_originman_dance_cpu_rehearse(mode="stage-preflight")（未加载时先调 load_tools({"query":"rdk_originman_dance_cpu_rehearse"})，使用目录中的完整名称调用，只有唯一匹配时才继续；节拍舞 dance-v2 零致动验收走默认 mode="rehearse"，板端闭环仿真视频走 rdk_originman_board_closed_loop）；3）如需 18 路零位标定用 rdk_originman_board_calibrate（check 读取偏差 → 确认后 apply 写回 joint_map.json 并自动复验）；4）自检通过后必须停下向用户汇报电压/IMU/舵机状态并等下一轮明确回复“扶稳了/确认启动”，再调 rdk_originman_board_run(confirm:"YES", preflightToken, mode:"safe"|"staged"|"full") 平台托管启动，运行中用 rdk_originman_board_status 查进度（结束自动写入台账，无需手工复制 ACT_STOP），喊停随时调 rdk_originman_board_stop 急停。无新版 BoardAgent 时可回退 rdk_originman_cpu_bundle_export（单文件上传 zipPath + 执行 boardWorkflow.oneShotPreflightCommand 完成解压与只读自检）。' +
+          '\n硬件与部署边界：硬件工具仅按明确请求调用，不绕过阻断。OriginMan 参考跟跳（reference-v2）严禁误走通用的 rdk_artifact_promote / rdk_deployment_preflight / rdk_board_policy_stage/load/start。在 RDK Studio 桌面/桥接连板或无服务端直连 SSH 隧道时，首选只读工具 rdk_originman_cpu_bundle_export（内置纯 NumPy 50 Hz 引擎，免装 onnxruntime，单文件上传 zipPath + 执行 boardWorkflow.oneShotPreflightCommand 零致动自检，停下汇报电压/IMU/舵机状态并等下一轮明确扶机确认后再执行 --safe --confirm YES，跑完用 rdk_deployment_record_board_run 回写台账）；若已建立服务端直连 SSH 隧道且装有新版 BoardAgent，可走托管接口（rdk_originman_board_env → rdk_originman_dance_cpu_rehearse(mode="stage-preflight")，未加载先调 load_tools({"query":"rdk_originman_dance_cpu_rehearse"})，使用目录中的完整名称调用，只有唯一匹配时才继续 → 可选 rdk_originman_board_calibrate → 扶机确认后 rdk_originman_board_run / status / stop），托管遇隧道 503 或旧版 Agent 时立即改走 rdk_originman_cpu_bundle_export。节拍舞 dance-v2 仅支持仿真、零致动验收与闭环视频（rdk_originman_board_closed_loop），不能上真机。' +
           '\n' +
           STUDIO_WORKSHOP_NAVIGATION +
           ' 认证：需登录时提示「连接学习平台」，确认后调 rdk_auth_login（Studio 优先 openBrowser:false + studio_open_url），一次授权 14 天免登，不索取密码/Cookie。' +
@@ -2608,933 +1550,27 @@ export function experienceProxy(
       try {
         let payload;
         const operationId = 'om-' + randomUUID().replaceAll('-', '').slice(0, 20);
-        if (params.name === 'rdk_workbench_open') {
+        const originmanResult = await handleOriginmanExperienceTool({
+          params,
+          input,
+          operationId,
+          upstream,
+          baseUrl,
+          signal,
+          authentication,
+          readRun,
+          readActiveCompute,
+          completeDanceAcceptance,
+          runResults,
+          verifiedPreview,
+          attachRunVisualization,
+          runVisualizationLink,
+          persistReferenceDancePlan,
+        });
+        if (originmanResult.handled) {
+          payload = originmanResult.payload;
+        } else if (params.name === 'rdk_workbench_open') {
           payload = resolveWorkbenchEntry(baseUrl, params.arguments ?? {});
-        } else if (params.name === ORIGINMAN_REFERENCE_TOOL.name) {
-          if (
-            Object.keys(input).some((name) => !['runId', 'mode'].includes(name)) ||
-            (input.mode !== undefined &&
-              (input.runId !== undefined ||
-                !['preset', 'blocks', 'upload'].includes(input.mode))) ||
-            (input.runId !== undefined &&
-              (typeof input.runId !== 'string' ||
-                !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(input.runId)))
-          )
-            throw Error(
-              '请单独提供跟跳 Run 的完整 ID 或至少 8 位前缀，打开新任务可选择预置、自由编排或导入。',
-            );
-          const launch = new URL(baseUrl);
-          if (
-            !['http:', 'https:'].includes(launch.protocol) ||
-            launch.username ||
-            launch.password ||
-            launch.search ||
-            launch.hash
-          )
-            throw Error('平台网页入口无效。请重新连接学习平台。');
-          const root = launch.pathname.replace(/\/+$/, '');
-          launch.pathname = root + '/originman-reference.html';
-          if (!input.runId) launch.searchParams.set('mode', input.mode ?? 'preset');
-          if (input.runId) {
-            const run = upstream.readTrainingRun
-              ? await upstream.readTrainingRun(input.runId, { signal, allowPrefix: true })
-              : (await readRun(input.runId, signal)).run;
-            if (
-              !matchesRunIdentifier(input.runId, run?.id) ||
-              run.taskId !== REFERENCE_TRACKING_TASK
-            )
-              throw Object.assign(Error('当前账号下没有匹配的 OriginMan 参考轨迹跟跳 Run。'), {
-                platformCode: 'WORKSPACE_RUN_MISMATCH',
-                httpStatus: 502,
-              });
-            launch.pathname = root + '/originman-reference-run.html';
-            launch.searchParams.set('runId', run.id);
-          }
-          const url = launch.href;
-          payload = {
-            taskId: REFERENCE_TRACKING_TASK,
-            links: { workbench: url },
-            studioNavigation: { tool: 'studio_open_url', arguments: { url } },
-            studentReply: input.runId
-              ? '打开右侧查看这条跟跳 Run 的评测、回放和 ONNX 下载。'
-              : {
-                  preset: '在右侧选择预置舞蹈，预览并选好算力后，可开始仿真训练。平台会自动筛查。',
-                  blocks:
-                    '在右侧搜索动作并加入编排，预览并选好算力后，可开始仿真训练。平台会自动筛查。',
-                  upload:
-                    '在右侧导入自己的 NPZ 或 JSON 轨迹，也可先加载示例体验。校验后可选择 Worker 开始仿真训练。',
-                }[input.mode ?? 'preset'],
-          };
-        } else if (params.name === 'rdk_originman_motion_library') {
-          if (!upstream.listOriginmanMotion) throw Error('请先连接机器人学习平台。');
-          const probeOnlineCompute = async () => {
-            if (typeof upstream.readOnlineComputeSummary === 'function') {
-              return upstream.readOnlineComputeSummary({ signal });
-            }
-            if (!upstream.request) return null;
-            if (authentication?.status) {
-              const authState = await authentication.status().catch(() => null);
-              if (authState?.authenticated === false) return null;
-            }
-            const probeSignal = signal
-              ? AbortSignal.any([signal, AbortSignal.timeout(2000)])
-              : AbortSignal.timeout(2000);
-            try {
-              const reply = await upstream.request(
-                'tools/call',
-                { name: 'rdk_compute_resources_list', arguments: {} },
-                { signal: probeSignal },
-              );
-              if (!reply || reply.isError) return null;
-              const value = readToolResult(reply);
-              const list = Array.isArray(value?.computeResources) ? value.computeResources : [];
-              const onlineReal = list.filter(
-                (item) => item?.status === 'online' && item?.mock !== true,
-              );
-              if (!onlineReal.length) return null;
-              const referenceReady = onlineReal.filter(
-                (item) =>
-                  !Array.isArray(item.engines) ||
-                  item.engines.includes('originman-reference-ppo') ||
-                  item.engines.includes('originman-dance-ppo'),
-              );
-              const candidates = (referenceReady.length ? referenceReady : onlineReal).map(
-                (item) => {
-                  const activeJobs =
-                    Number.isInteger(item.activeJobs) && item.activeJobs >= 0 ? item.activeJobs : 0;
-                  const queuedJobs =
-                    Number.isInteger(item.queuedJobs) && item.queuedJobs >= 0 ? item.queuedJobs : 0;
-                  const maxConcurrentJobs =
-                    Number.isInteger(item.maxConcurrentJobs) && item.maxConcurrentJobs > 0
-                      ? item.maxConcurrentJobs
-                      : 1;
-                  const idle = queuedJobs === 0 && activeJobs < maxConcurrentJobs;
-                  return { item, activeJobs, queuedJobs, maxConcurrentJobs, idle };
-                },
-              );
-              candidates.sort((a, b) => {
-                if (a.idle !== b.idle) return a.idle ? -1 : 1;
-                return a.activeJobs + a.queuedJobs - (b.activeJobs + b.queuedJobs);
-              });
-              return {
-                onlineCount: onlineReal.length,
-                readyForReferenceCount: referenceReady.length,
-                idleCount: candidates.filter((c) => c.idle).length,
-                resources: candidates
-                  .slice(0, 8)
-                  .map(({ item, activeJobs, queuedJobs, maxConcurrentJobs, idle }) => ({
-                    id: item.id,
-                    name: item.name,
-                    ...(item.gpuName ? { gpuName: item.gpuName } : {}),
-                    activeJobs,
-                    queuedJobs,
-                    maxConcurrentJobs,
-                    idle,
-                  })),
-              };
-            } catch {
-              signal?.throwIfAborted();
-              return null;
-            }
-          };
-          const [rawCatalog, onlineComputeSummary] = await Promise.all([
-            upstream.listOriginmanMotion({
-              ...(input.kind === 'presets' || input.kind === 'motions' ? { kind: input.kind } : {}),
-              signal,
-            }),
-            probeOnlineCompute(),
-          ]);
-          const catalog = filterOriginmanMotionCatalog(rawCatalog, input);
-          const mode = input.kind === 'motions' || input.category ? 'blocks' : 'preset';
-          const nav = workbenchViewNavigation(
-            baseUrl,
-            `/originman-reference.html?mode=${mode}`,
-            'workbench',
-          );
-          const presetCount = Array.isArray(catalog?.presets) ? catalog.presets.length : 0;
-          const motionCount = Array.isArray(catalog?.motions) ? catalog.motions.length : 0;
-          const unavailableCount = Array.isArray(catalog?.unavailableMotions)
-            ? catalog.unavailableMotions.length
-            : 0;
-          const presetGroups = summarizeOriginmanPresetTiers(catalog?.presets);
-          const groupLines = presetGroups.map(
-            (group) => `- ${group.label}（${group.count} 支，${group.hint}）：${group.summary}`,
-          );
-          const isMotionFocused =
-            input.kind === 'motions' ||
-            Boolean(input.category) ||
-            (Boolean(input.query) && presetCount === 0);
-          const motionSummaryLine =
-            isMotionFocused && motionCount > 0
-              ? '命中原子动作：' +
-                catalog.motions
-                  .slice(0, 12)
-                  .map((m) => `${m.displayName ?? m.id}（\`${m.id}\`）`)
-                  .join('、') +
-                (motionCount > 12 ? ` 等共 ${motionCount} 个` : '') +
-                '。'
-              : '';
-          const unavailableLine =
-            Boolean(input.query) && unavailableCount > 0
-              ? `另有 ${unavailableCount} 个暂不可训练动作匹配关键字：` +
-                catalog.unavailableMotions
-                  .slice(0, 6)
-                  .map((m) => `${m.displayName ?? m.id}（\`${m.id}\`）`)
-                  .join('、') +
-                '（当前不在可训练动作库中，编排时需避开或换其他动作）。'
-              : '';
-          const formatGpu = (item) => {
-            const loadTag =
-              typeof item.idle === 'boolean'
-                ? item.idle
-                  ? '空闲'
-                  : `忙碌 ${item.activeJobs ?? 1}/${item.maxConcurrentJobs ?? 1}`
-                : '';
-            return `${item.name}${item.gpuName ? `（${item.gpuName}）` : ''}${loadTag ? ` · ${loadTag}` : ''}`;
-          };
-          const idleBadge =
-            typeof onlineComputeSummary?.idleCount === 'number'
-              ? `（其中 ${onlineComputeSummary.idleCount} 台空闲）`
-              : '';
-          const computeLine = onlineComputeSummary
-            ? `平台当前已有 ${onlineComputeSummary.onlineCount} 台在线真实算力机${idleBadge}可直接训练：` +
-              onlineComputeSummary.resources.slice(0, 4).map(formatGpu).join('、') +
-              (onlineComputeSummary.onlineCount > 4
-                ? ` 等共 ${onlineComputeSummary.onlineCount} 台`
-                : '') +
-              '（无需再调 rdk_compute_resources_list 或 SSH 查卡）。'
-            : '';
-          const catalogHeadline =
-            input.kind === 'presets'
-              ? `平台预置舞蹈当前可用：${presetCount} 支（均为平台托管参考轨迹，可直接 3D 预览与提交跟跳训练）。`
-              : input.kind === 'motions'
-                ? `平台原子动作当前可用：${motionCount} 个（支持自由编排并 3D 预览与训练）。`
-                : `平台参考动作库当前可用：${presetCount} 支预置舞蹈、${motionCount} 个原子动作（均为平台托管参考轨迹，可直接 3D 预览与提交跟跳训练）。`;
-          payload = {
-            ...catalog,
-            ...(presetGroups.length
-              ? {
-                  presetGroups: presetGroups.map(({ summary: _summary, ...rest }) => rest),
-                }
-              : {}),
-            ...(onlineComputeSummary ? { onlineComputeSummary } : {}),
-            ...nav,
-            studentReply: [
-              catalogHeadline,
-              ...groupLines,
-              motionSummaryLine,
-              unavailableLine,
-              computeLine,
-              '本轮为只读查询，尚未执行训练，等待你确认预置舞蹈与算力后再开始。',
-              nav.links?.workbench ? `[在工作台浏览并 3D 预览动作库](${nav.links.workbench})` : '',
-            ]
-              .filter(Boolean)
-              .join('\n'),
-            ...(nav.studioNavigation && {
-              delivery: isMotionFocused
-                ? '立即按 studioNavigation（studio_open_url）在 Studio 右侧打开动作组自由编排页面；按查询结果向用户展示命中的原子动作名称、ID 与分类（如有 unavailableMotions 命中也如实告知暂不可训练；若回执已含 onlineComputeSummary 直接一并说明空闲在线 GPU），末尾如实写明“本轮为只读查询，尚未执行训练，页面渲染未验证，等待你确认后再开始”，最后给出下一步动作编排建议。'
-                : '立即按 studioNavigation（studio_open_url）在 Studio 右侧打开预置舞蹈/动作库页面；按 presetGroups 的三档（入门快检 / 标准编排套路 / 完整长曲目）向用户简洁展示全部可用预置的名称与时长（若回执已含 onlineComputeSummary 直接一并说明在线 GPU，无需再追查 rdk_compute_resources_list），末尾如实写明“本轮为只读查询，尚未执行训练，页面渲染未验证，等待你确认后再开始”（避免触发宿主重复验收），严禁提及内部 A/B 资产割裂、服务器 /root/... 本地路径或无口径百分比指标，最后给 2–3 个清晰编号选项（如选一支预置预览并 8,192 步快检、或动作组自由编排）。',
-            }),
-          };
-        } else if (params.name === 'rdk_originman_motion_preview') {
-          const [prepared, onlineComputeSummary] = await Promise.all([
-            prepareReferenceDance(input, operationId, upstream, signal),
-            input.computeResourceId === undefined &&
-            typeof upstream.readOnlineComputeSummary === 'function'
-              ? upstream.readOnlineComputeSummary({ signal }).catch(() => null)
-              : null,
-          ]);
-          persistReferenceDancePlan(operationId, prepared.plan);
-          const responseWithCompute = onlineComputeSummary
-            ? { ...prepared.response, onlineComputeSummary }
-            : prepared.response;
-          const dance = prepared.plan.arguments.dance;
-          const exactPreview = dance.presetId
-            ? {
-                mode: 'preset',
-                presetId: dance.presetId,
-                trajectorySha256: prepared.plan.arguments.expectedTrajectorySha256,
-              }
-            : dance.blocks?.length === 1 && (dance.blocks[0].repeats ?? 1) === 1
-              ? { mode: 'blocks', motionId: dance.blocks[0].id }
-              : Array.isArray(dance.blocks) && dance.blocks.length > 0
-                ? {
-                    mode: 'blocks',
-                    blocks: dance.blocks.map((b) => `${b.id}:${b.repeats ?? 1}`).join(','),
-                    ...(typeof dance.bpm === 'number' ? { bpm: String(dance.bpm) } : {}),
-                    ...(typeof dance.transitionSeconds === 'number'
-                      ? { transitionSeconds: String(dance.transitionSeconds) }
-                      : {}),
-                    ...(typeof dance.displayName === 'string' && dance.displayName.trim()
-                      ? { displayName: dance.displayName.trim() }
-                      : {}),
-                    trajectorySha256: prepared.plan.arguments.expectedTrajectorySha256,
-                  }
-                : null;
-          if (exactPreview && workspaceLink(baseUrl, '')) {
-            const link = new URL(baseUrl);
-            link.pathname = link.pathname.replace(/\/+$/, '') + '/originman-reference.html';
-            for (const [key, value] of Object.entries(exactPreview))
-              link.searchParams.set(key, value);
-            const url = link.href;
-            payload = {
-              ...responseWithCompute,
-              links: { simulationPreview: url },
-              studioNavigation: { tool: 'studio_open_url', arguments: { url } },
-              qoderNavigation: qoderOpenSteps(url),
-              delivery:
-                '立即按 studioNavigation（studio_open_url）在 Studio 右侧打开参考轨迹 3D 预览页。' +
-                prepared.response.delivery,
-            };
-          } else payload = responseWithCompute;
-        } else if (params.name === DANCE_ACCEPTANCE_TOOL.name) {
-          payload = await completeDanceAcceptance(params.arguments ?? {}, signal);
-        } else if (params.name === DANCE_CPU_REHEARSAL_TOOL.name) {
-          if (
-            typeof input.runId !== 'string' ||
-            !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(input.runId) ||
-            (input.deviceId !== undefined &&
-              (typeof input.deviceId !== 'string' ||
-                !input.deviceId.trim() ||
-                input.deviceId.length > 200)) ||
-            (input.mode !== undefined && !['rehearse', 'stage-preflight'].includes(input.mode)) ||
-            Object.keys(input).some((key) => !['deviceId', 'runId', 'mode'].includes(key))
-          )
-            throw Error(
-              '请提供 OriginMan 舞蹈的完整 Run ID。已经选定 X5 时可带设备 ID 与 mode（rehearse 或 stage-preflight）。',
-            );
-          if (!upstream.rehearseOriginmanDanceCpu)
-            throw Error('请先连接机器人学习平台，再执行 X5 CPU 验收。');
-          payload = await upstream.rehearseOriginmanDanceCpu(
-            {
-              runId: input.runId,
-              ...(input.deviceId && { deviceId: input.deviceId.trim() }),
-              ...(input.mode && { mode: input.mode }),
-            },
-            { signal },
-          );
-          const steps = payload.run.trainingSteps;
-          const runSummary = `原 Run ${payload.runId}，${steps === null ? '实际采样步数待核对' : `实际采样 ${steps.toLocaleString('en-US')} 步`}。`;
-          if (payload.phase === 'preflight') {
-            payload.studentReply = `${runSummary}${payload.nextAction} 本次停在前置检查。`;
-            if (payload.stopWorkflow === true)
-              payload.instructions = '直接用 studentReply 回复用户并结束本轮。';
-          } else if (payload.phase === 'stage-preflight') {
-            const blockers = Array.isArray(payload.preflight?.blockers)
-              ? payload.preflight.blockers
-              : [];
-            const batt = payload.preflight?.batteryMv
-              ? `，电池 ${(payload.preflight.batteryMv / 1000).toFixed(2)}V`
-              : '';
-            const hasToken =
-              typeof payload.preflightToken === 'string' && payload.preflightToken.length > 0;
-            payload.studentReply =
-              runSummary +
-              `完整 X5 CPU 部署包已暂存至板端 \`${payload.stagedDir}\` 并完成只读 --preflight 自检（发送舵机指令 0 条${batt}）。` +
-              (payload.preflightPassed
-                ? hasToken
-                  ? `全部只读自检通过！如需调整个体零位可先说“做一下 18 路零位标定”；若已扶稳机器人，请在下一轮明确回复“确认启动”，我将通过平台托管以安全减权模式（safe）直接启动，跑完自动把真机记录写入台账。`
-                  : `全部只读自检通过；请现场扶稳机器人并明确回复确认后，再在板端执行谨慎首跑：\`${payload.nextSafeCommand}\`。`
-                : `自检发现阻断项：${blockers.join(', ') || '详见 preflight 字段'}，可调用 rdk_originman_board_env(action:"prepare") 处理后重跑只读自检。`);
-            if (payload.preflightPassed && hasToken) {
-              payload.nextManagedRun = {
-                tool: ORIGINMAN_BOARD_RUN_TOOL.name,
-                requiresOperatorConfirmation: true,
-                arguments: {
-                  runId: payload.runId,
-                  deviceId: payload.deviceId,
-                  preflightToken: payload.preflightToken,
-                  confirm: 'YES',
-                  mode: 'safe',
-                },
-              };
-            }
-          } else {
-            const cadence =
-              payload.timing?.syntheticCyclePassed === true
-                ? '本次合成观测循环按 50 Hz 完成。'
-                : '本次合成观测循环未守住 50 Hz，请看时序明细。';
-            payload.studentReply =
-              runSummary +
-              '原始 ONNX 已在 X5 CPU 暂存、校验并加载，完成 78 维输入到 18 路动作输出的零致动推理。' +
-              cadence +
-              '真实 IMU、舵机映射和整机控制周期仍待验证。';
-          }
-        } else if (params.name === ORIGINMAN_CPU_BUNDLE_EXPORT_TOOL.name) {
-          if (
-            Object.keys(input).some((key) => key !== 'runId') ||
-            (input.runId !== undefined &&
-              (typeof input.runId !== 'string' ||
-                !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(input.runId)))
-          ) {
-            throw Error(
-              '请提供有效的跟跳 Run ID（完整 ID 或至少 8 位前缀），或省略 runId 先查看已完成候选。',
-            );
-          }
-          if (!upstream.exportOriginmanCpuBundle) {
-            throw Error('请先连接机器人学习平台，再导出 RDK X5 CPU 部署包。');
-          }
-          payload = await upstream.exportOriginmanCpuBundle(
-            input.runId ? { runId: input.runId } : {},
-            { signal },
-          );
-          if (payload.status === 'select-run') {
-            const nav = workbenchViewNavigation(baseUrl, '#records', 'records');
-            const rows = payload.candidates
-              .map((item, index) => {
-                const details = [
-                  item.frames
-                    ? `${item.frames} 帧${item.durationSeconds ? ` / ${item.durationSeconds}s` : ''}`
-                    : null,
-                  item.referenceSource ? `来源 ${item.referenceSource}` : null,
-                  item.trainingSteps ? `${item.trainingSteps} 步` : null,
-                  item.improvementPct != null ? `提升 ${item.improvementPct}%` : null,
-                  item.policySha256 ? `ONNX ${String(item.policySha256).slice(0, 12)}` : null,
-                  item.baselineFallback
-                    ? '⚠ 零残差保底·不推荐上机'
-                    : item.silentFailure
-                      ? '⚠ 静默退化（无有效增益）·不推荐上机'
-                      : item.quickCheck
-                        ? '⚠ 快检·仅验链路'
-                        : null,
-                ].filter(Boolean);
-                return `${index + 1}. ${item.label}（Run \`${item.id}\`${details.length ? `，${details.join('，')}` : ''}）`;
-              })
-              .join('\n');
-            payload = {
-              ok: payload.ok ?? true,
-              ...payload,
-              ...nav,
-              links: { ...payload.links, ...nav.links },
-              studentReply:
-                `找到以下已核验可导出 RDK X5 CPU 部署包的 OriginMan 跟跳记录（契约 custom-policy-originman-reference-v2，50 Hz CPUExecutionProvider），尚未执行导出或上板，需要你确认要部署哪一条：\n${rows}` +
-                (nav.links?.records ? `\n[在工作台查看运行记录](${nav.links.records})` : ''),
-              instructions:
-                '候选清单已由平台完成契约与 ONNX 核验，包含完整 Run ID、帧数、训练配置与 policy.onnx 摘要。请直接向用户展示 studentReply（Studio 可按 studioNavigation 打开运行记录页）并立即结束本轮，等待用户确认具体 Run ID；禁止继续调用 rdk_runs_list、rdk_artifacts_list、rdk_lineage_get 或其他查询工具，也不要自动猜测或上传。',
-            };
-          } else if (payload.status === 'blocked') {
-            payload = {
-              ok: payload.ok ?? false,
-              ...payload,
-              studentReply: payload.nextAction,
-              instructions: '直接把 studentReply 告知用户并结束本轮。',
-            };
-          } else {
-            const nav = payload.runId
-              ? workbenchViewNavigation(
-                  baseUrl,
-                  `/originman-reference-run.html?runId=${encodeURIComponent(payload.runId)}`,
-                  'runDetail',
-                )
-              : {};
-            const warningBlock =
-              Array.isArray(payload.warnings) && payload.warnings.length
-                ? `⚠ 注意：${payload.warnings.join('；')}\n`
-                : '';
-            payload = {
-              ok: payload.ok ?? true,
-              ...payload,
-              ...nav,
-              ...(nav.links ? { links: { ...payload.links, ...nav.links } } : {}),
-              studentReply:
-                warningBlock +
-                `已拉取并逐文件核验 Run \`${payload.runId}\` 的 RDK X5 CPU 部署包（50 Hz CPUExecutionProvider，免 BPU 量化，共 ${payload.frames ?? '—'} 帧；尚未上电运行，需要你确认扶稳后再启动）。\n` +
-                (payload.zipPath ? `单文件压缩包：\`${payload.zipPath}\`\n` : '') +
-                `本机解压目录：\`${payload.bundleDir}\`\n` +
-                `目标板端目录：\`${payload.targetBoardDir}\`` +
-                (nav.links?.runDetail
-                  ? `\n[查看该 Run 评测与回放详情](${nav.links.runDetail})`
-                  : ''),
-              instructions:
-                `若当前宿主（如 RDK Studio）已连接 RDK X5 开发板并具备板端文件上传与命令执行能力，请按最简 2 步完成第一阶段零致动核验（不要逐个上传散文件，也不要手敲目录名防拼写错）：` +
-                `【步骤 1】单文件上传 zipPath（${payload.zipPath ?? payload.bundleDir}）到板端 ${payload.remoteZipPath ?? payload.targetBoardDir}；` +
-                `【步骤 2】在板端执行 1 条聚合命令 boardWorkflow.oneShotPreflightCommand（自动解压并完成 SHA256SUMS.txt + --dry-synthetic 50 Hz 推理核验 + 只读 --selftest 串口占用/电池 ≥12.75V/IMU 直立角/18 路舵机检测，不动电机无需 --confirm YES${payload.supportsPreflight === false ? '；当前服务端为兼容模式，已自动串联 sha256sum && --dry-synthetic && --selftest' : '，单进程 --preflight 模式'}）。` +
-                `异常处理：① 若回报 onnxruntime_missing，板端联网时先执行 python3 -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple "onnxruntime<1.22"；仅插 Type-C 离线时按 boardWorkflow.step2bOfflineOnnxruntimeFallback 离线安装后重跑原自检命令；② 若回报 originman_service_active，先执行 sudo systemctl stop originman.service 再复跑自检。` +
-                `完成自检后必须立即停下，向用户报告电池电压、IMU 倾角、舵机读取结果、50 Hz CPU 推理耗时和推荐全舞运行时长，并提醒讲师扶稳机器人、确认周围无遮挡；未收到用户下一轮明确回复确认前，严禁执行带 --confirm YES 的上电运动命令（收到确认后先执行 --safe --confirm YES 首跑减权保护［alpha=0.25、speed=0.5，默认写总线 25 Hz / 读 0.06s］，默认按总帧数自动跑满整支舞无需 --seconds；首跑稳定后可阶梯放权到 --alpha 0.6 --speed 1.0 --confirm YES，最后全权限 --alpha 1.0 --speed 1.0 --confirm YES）。实机跑测结束后，请调用 rdk_deployment_record_board_run 将板端 ACT_STOP / <csv>.summary.json 证据回写到平台部署台账。若当前宿主未连接开发板 SSH，请告知本地 zipPath / bundleDir 路径及上述步骤。` +
-                (nav.studioNavigation
-                  ? '（Studio 可按 studioNavigation 在右侧打开该 Run 详情页供用户核对回放与摘要。）'
-                  : ''),
-            };
-          }
-        } else if (params.name === ORIGINMAN_TELEOP_STATUS_TOOL.name) {
-          if (
-            Object.keys(input).some((key) => key !== 'deviceId') ||
-            (input.deviceId !== undefined &&
-              (typeof input.deviceId !== 'string' ||
-                !input.deviceId.trim() ||
-                input.deviceId.length > 200))
-          ) {
-            throw Error('deviceId 需为非空字符串。');
-          }
-          if (!upstream.readOriginmanTeleopStatus)
-            throw Error('请先连接机器人学习平台，再查询 OriginMan 遥操状态。');
-          const status = await upstream.readOriginmanTeleopStatus(
-            { ...(input.deviceId ? { deviceId: input.deviceId.trim() } : {}) },
-            { signal },
-          );
-          const nav = workbenchViewNavigation(baseUrl, '?robot=originman#simulate', 'liveStudio');
-          const gateSummary = !status.reachable
-            ? '当前未检测到在线板卡；可先调 rdk_device_discover / rdk_device_connect 一键接通设备。'
-            : status.readyToDrive
-              ? `双端开关已就绪（后端：${status.backend}，相机画中画：${status.cameraAvailable ? '可用' : '未就绪'}），可直接打开 3D 实时操控台用 WASD 操控或调用 rdk_originman_teleop_action。`
-              : `设备在线（后端：${status.backend}），当前平台开关=${status.platformEnabled ? '开' : '关'}、板端开关=${status.boardEnabled ? '开' : '关'}；确认现场安全后可调用 rdk_originman_teleop_configure({platformEnabled:true,boardEnabled:true,confirm:true}) 一键开启，或直接在 3D 操控台勾选确认开启。`;
-          payload = {
-            ...status,
-            ...nav,
-            studentReply:
-              `OriginMan Mode A 游戏联动状态：${gateSummary}` +
-              (nav.links?.liveStudio
-                ? `\n[打开 OriginMan 3D 实时操控台（含第一人称画中画）](${nav.links.liveStudio})`
-                : ''),
-          };
-        } else if (params.name === ORIGINMAN_TELEOP_CONFIGURE_TOOL.name) {
-          const allowedKeys = new Set(['deviceId', 'platformEnabled', 'boardEnabled', 'confirm']);
-          if (
-            Object.keys(input).some((key) => !allowedKeys.has(key)) ||
-            (input.platformEnabled === undefined && input.boardEnabled === undefined) ||
-            (input.platformEnabled !== undefined && typeof input.platformEnabled !== 'boolean') ||
-            (input.boardEnabled !== undefined && typeof input.boardEnabled !== 'boolean') ||
-            (input.confirm !== undefined && typeof input.confirm !== 'boolean') ||
-            (input.deviceId !== undefined &&
-              (typeof input.deviceId !== 'string' ||
-                !input.deviceId.trim() ||
-                input.deviceId.length > 200))
-          ) {
-            throw Error(
-              '请至少提供 platformEnabled 或 boardEnabled（布尔值），开启开关需同时传 confirm=true。',
-            );
-          }
-          if (
-            (input.platformEnabled === true || input.boardEnabled === true) &&
-            input.confirm !== true
-          ) {
-            throw Error(
-              '开启 OriginMan 遥操开关前必须由操作者确认机器人在视野内、场地清空且可随时断电，并传入 confirm=true。',
-            );
-          }
-          if (!upstream.configureOriginmanTeleop)
-            throw Error('请先连接机器人学习平台，再配置 OriginMan 遥操开关。');
-          const configured = await upstream.configureOriginmanTeleop(
-            {
-              ...(input.deviceId ? { deviceId: input.deviceId.trim() } : {}),
-              ...(input.platformEnabled !== undefined
-                ? { platformEnabled: input.platformEnabled }
-                : {}),
-              ...(input.boardEnabled !== undefined ? { boardEnabled: input.boardEnabled } : {}),
-              confirm: input.confirm === true,
-            },
-            { signal },
-          );
-          const nav = workbenchViewNavigation(baseUrl, '?robot=originman#simulate', 'liveStudio');
-          payload = {
-            ...configured,
-            ...nav,
-            studentReply:
-              `已更新 OriginMan 遥操开关：平台开关=${configured.platformEnabled ? '开' : '关'}，板端开关=${configured.boardEnabled ? '开' : '关'}${configured.boardRestarted ? '（板端 agent 已自动重启生效）' : ''}。` +
-              (configured.readyToDrive
-                ? '现在可直接打开 3D 实时操控台用 WASD + 第一人称画中画操控真机！'
-                : '请核对设备在线与双开关状态。') +
-              (nav.links?.liveStudio
-                ? `\n[打开 OriginMan 3D 实时操控台](${nav.links.liveStudio})`
-                : ''),
-          };
-        } else if (params.name === ORIGINMAN_TELEOP_ACTION_TOOL.name) {
-          const allowedKeys = new Set(['deviceId', 'action', 'direction', 'gesture', 'durationMs']);
-          const dirs = new Set(['walk-forward', 'walk-backward', 'turn-left', 'turn-right']);
-          const gestures = new Set([
-            'wave-left',
-            'wave-right',
-            'look-left',
-            'look-right',
-            'nod',
-            'cheer',
-            'squat',
-            'bow',
-            'stand',
-          ]);
-          if (
-            Object.keys(input).some((key) => !allowedKeys.has(key)) ||
-            !['drive', 'gesture', 'stop'].includes(input.action) ||
-            (input.action === 'drive' && !dirs.has(input.direction)) ||
-            (input.action === 'gesture' && !gestures.has(input.gesture)) ||
-            (input.durationMs !== undefined &&
-              (!Number.isInteger(input.durationMs) ||
-                input.durationMs < 200 ||
-                input.durationMs > 1500)) ||
-            (input.deviceId !== undefined &&
-              (typeof input.deviceId !== 'string' ||
-                !input.deviceId.trim() ||
-                input.deviceId.length > 200))
-          ) {
-            throw Error(
-              '遥操动作参数不合法：action 需为 drive/gesture/stop；drive 需提供白名单 direction（可选 durationMs 200-1500）；gesture 需提供白名单 gesture。',
-            );
-          }
-          if (!upstream.runOriginmanTeleopAction)
-            throw Error('请先连接机器人学习平台，再执行 OriginMan 遥操指令。');
-          const result = await upstream.runOriginmanTeleopAction(
-            {
-              ...(input.deviceId ? { deviceId: input.deviceId.trim() } : {}),
-              action: input.action,
-              ...(input.direction ? { direction: input.direction } : {}),
-              ...(input.gesture ? { gesture: input.gesture } : {}),
-              ...(input.durationMs !== undefined ? { durationMs: input.durationMs } : {}),
-            },
-            { signal },
-          );
-          const nav = workbenchViewNavigation(baseUrl, '?robot=originman#simulate', 'liveStudio');
-          payload = {
-            ...result,
-            ...nav,
-            studentReply:
-              (input.action === 'stop'
-                ? '🛑 已发送 OriginMan 紧急停止指令，真机归零回站姿。'
-                : input.action === 'gesture'
-                  ? `已向 OriginMan 发送动作指令：\`${input.gesture}\`。`
-                  : `已向 OriginMan 发送短时限移动指令：\`${input.direction}\`（${result.durationMs}ms，已完成并自动释放回站姿）。`) +
-              (nav.links?.liveStudio
-                ? `\n如需连续 WASD 游戏式操控与第一人称画中画，请打开：[OriginMan 3D 实时操控台](${nav.links.liveStudio})`
-                : ''),
-          };
-        } else if (params.name === DEPLOYMENT_RECORD_BOARD_RUN_TOOL.name) {
-          const input = parseBoardRunSummaryInput(params.arguments ?? {});
-          if (upstream.recordBoardDeploymentRun) {
-            const recorded = await upstream.recordBoardDeploymentRun(input, { signal });
-            const deployment = recorded?.deployment ?? {};
-            const evidence = deployment.boardRunEvidence ?? {};
-            const nav = workbenchViewNavigation(baseUrl, '#deploy', 'deploy');
-            payload = {
-              ok: recorded?.ok !== false,
-              deploymentId: deployment.id ?? null,
-              runId: deployment.runId ?? input.runId,
-              modelId: deployment.modelId ?? null,
-              deviceId: deployment.deviceId ?? input.deviceId,
-              mode: deployment.mode ?? 'board-run',
-              status: deployment.status ?? input.status,
-              duplicate: recorded?.duplicate === true,
-              telemetryRecorded:
-                typeof recorded?.telemetryRecorded === 'number' ? recorded.telemetryRecorded : 0,
-              boardRunEvidence: evidence,
-              attested: false,
-              motionAuthorized: false,
-              ...nav,
-              ...(nav.links ? { links: { ...nav.links } } : {}),
-              studentReply:
-                `已将板端真机执行结果登记到平台部署台账（部署 ID \`${deployment.id ?? '—'}\`，Run \`${deployment.runId ?? input.runId}\`，设备 \`${deployment.deviceId ?? input.deviceId}\`，状态 ${deployment.status ?? input.status}，停止原因 \`${evidence.stopReason ?? input.stopReason}\`，attested=false；仅记录实测证据，未下发任何新动作）。` +
-                (nav.links?.deploy ? `\n[在工作台查看部署台账](${nav.links.deploy})` : ''),
-            };
-          } else {
-            return upstream.request('tools/call', params, { signal });
-          }
-        } else if (params.name === ORIGINMAN_MOTION_IMPORT_TOOL.name) {
-          const action = input.action ?? 'import';
-          if (action === 'list') {
-            if (!upstream.listImportedOriginmanMotions)
-              throw Error('请先连接机器人学习平台，再查询已导入的自定义动作。');
-            const listed = await upstream.listImportedOriginmanMotions({ signal });
-            const items = Array.isArray(listed?.imported) ? listed.imported : [];
-            const rows = items.map(
-              (item, idx) =>
-                `${idx + 1}. ${item.displayName}（${item.format?.toUpperCase() ?? 'JSON'}，${item.frames} 帧 / ${item.durationSeconds}s，BPM ${item.bpm}，摘要 \`${String(item.trajectorySha256).slice(0, 12)}\`）`,
-            );
-            payload = {
-              ok: true,
-              imported: items,
-              studentReply: items.length
-                ? `当前账号已导入 ${items.length} 条 OriginMan 自定义参考动作：\n${rows.join('\n')}\n告诉我选哪一条即可直接发起可上真机的参考跟跳训练。`
-                : '当前账号还没有导入过自定义动作；可以直接给我本机 `.d6a`、`.npz` 或 `.json` 文件路径，我帮你导入并校验预览。',
-            };
-          } else {
-            if (!upstream.importOriginmanMotion)
-              throw Error('请先连接机器人学习平台，再导入自定义动作。');
-            let bytesBase64 = input.bytesBase64;
-            let filename = input.filename;
-            let format = input.format;
-            if (typeof input.filePath === 'string' && input.filePath.trim()) {
-              const resolved = path.resolve(input.filePath.trim());
-              const info = statSync(resolved);
-              if (!info.isFile() || info.size <= 0 || info.size > 16 * 1024 * 1024) {
-                throw Error('本地动作文件不存在、为空或超过 16 MiB 上限。');
-              }
-              bytesBase64 = readFileSync(resolved).toString('base64');
-              filename = filename || path.basename(resolved);
-              if (!format) {
-                const lower = filename.toLowerCase();
-                if (lower.endsWith('.d6a')) format = 'd6a';
-                else if (lower.endsWith('.npz')) format = 'npz';
-                else if (lower.endsWith('.json')) format = 'json';
-              }
-            }
-            const imported = await upstream.importOriginmanMotion(
-              {
-                ...(format ? { format } : {}),
-                ...(filename ? { filename } : {}),
-                ...(input.displayName ? { displayName: input.displayName } : {}),
-                ...(typeof input.bpm === 'number' ? { bpm: input.bpm } : {}),
-                ...(input.balanceSoften === true ? { balanceSoften: true } : {}),
-                ...(input.trajectory ? { trajectory: input.trajectory } : {}),
-                ...(bytesBase64 ? { bytesBase64 } : {}),
-              },
-              { signal },
-            );
-            const nextArguments = {
-              contextId: operationId,
-              dance: {
-                retainedTrajectorySha256: imported.trajectorySha256,
-                displayName: imported.displayName,
-                bpm: imported.bpm,
-              },
-              ...(input.computeResourceId ? { computeResourceId: input.computeResourceId } : {}),
-              numEnvs: input.numEnvs ?? 64,
-              referenceTrainingSteps: input.referenceTrainingSteps ?? 503808,
-            };
-            persistReferenceDancePlan(operationId, {
-              arguments: nextArguments,
-              workspaceAccountId: imported.workspaceAccountId,
-            });
-            const onlineComputeSummary =
-              input.computeResourceId === undefined &&
-              typeof upstream.readOnlineComputeSummary === 'function'
-                ? await upstream.readOnlineComputeSummary({ signal }).catch(() => null)
-                : null;
-            const nav = workbenchViewNavigation(
-              baseUrl,
-              '/originman-reference.html?mode=upload',
-              'workbench',
-            );
-            payload = {
-              ...imported,
-              ...(onlineComputeSummary ? { onlineComputeSummary } : {}),
-              ...nav,
-              trainingSubmitted: false,
-              nextTool: 'rdk_originman_dance_train',
-              nextArguments,
-              studentReply:
-                `已导入并校验自定义动作「${imported.displayName}」（${String(imported.format ?? '').toUpperCase()}，${imported.frames} 帧 / ${imported.durationSeconds}s，BPM ${imported.bpm}）。` +
-                (Array.isArray(imported.warnings) && imported.warnings.length
-                  ? `\n提示：${imported.warnings.join('；')}`
-                  : '') +
-                '\n本轮仅完成导入与轨迹校验，尚未发起训练；确认算力机和步数后告诉我“开始训练”即可直接启动参考跟跳训练。',
-            };
-          }
-        } else if (params.name === ORIGINMAN_BOARD_ENV_TOOL.name) {
-          if (!upstream.originmanBoardEnv)
-            throw Error('请先连接机器人学习平台，再体检或准备 RDK X5 板端环境。');
-          const res = await upstream.originmanBoardEnv(input, { signal });
-          if (res.stopWorkflow) {
-            payload = { ...res, studentReply: res.nextAction };
-          } else if ((input.action ?? 'check') === 'deploy-agent') {
-            payload = {
-              ...res,
-              studentReply: res.ok
-                ? `已完成板端 rdk-board-agent 一键安装/升级并重启（Profile: ${res.profile ?? 'default'}，已内置免 onnxruntime 纯 NumPy 50Hz 推理引擎）${res.probe?.ok ? '，SSH 隧道已重新验证在线！' : '。'}`
-                : `板端 Agent 部署未完成：${res.message ?? res.error ?? '请检查 SSH 连通性'}。` +
-                  (res.oneLineCommand
-                    ? `\n在同局域网开发机运行以下一键命令即可完成安装/升级：\n\`${res.oneLineCommand}\``
-                    : ''),
-            };
-          } else if (res.agentUpgradeRequired) {
-            payload = {
-              ...res,
-              studentReply: `设备「${res.deviceName ?? res.deviceId}」上的 BoardAgent 版本较旧，暂不支持在线环境体检与真机托管；${res.upgradeGuidance ?? '请先升级板端 agent'}（可由我调用 rdk_originman_board_env(action:"deploy-agent", confirm:true) 一键升级，或先使用 rdk_originman_cpu_bundle_export 走离线压缩包自检）。`,
-            };
-          } else if ((input.action ?? 'check') === 'prepare') {
-            const blockers = Array.isArray(res.env?.blockers) ? res.env.blockers : [];
-            payload = {
-              ...res,
-              studentReply: res.ok
-                ? `已完成板端环境准备（设备 ${res.deviceName ?? res.deviceId}）。` +
-                  (blockers.length
-                    ? `当前剩余阻断项：${blockers.join('、')}。`
-                    : '全部运行环境检查通过，可以直接推包自检（stage-preflight）或开启遥操！')
-                : `环境准备部分失败（${(res.errors ?? []).join('、')}），请查看 actionsExecuted 明细。`,
-            };
-          } else {
-            const blockers = Array.isArray(res.blockers) ? res.blockers : [];
-            const optionalHints = Array.isArray(res.optionalHints) ? res.optionalHints : [];
-            const engineSummary = res.onnxruntime
-              ? `onnxruntime ${res.onnxruntime}`
-              : res.inferenceMode === 'numpy-mlp-fallback' || res.zeroExtraDepsReady
-                ? '内置纯 NumPy 50Hz 推理就绪（免装 onnxruntime）'
-                : 'onnxruntime 缺失且未检测到 numpy';
-            const hintLine = optionalHints.includes('cv2_missing_for_camera_pip')
-              ? '\n可选提示：检测到机载相机但未装 cv2（不影响策略与遥操，如需画中画可说“帮我装画中画依赖 cv2”）。'
-              : '';
-            payload = {
-              ...res,
-              studentReply:
-                `RDK X5（${res.deviceName ?? res.deviceId}）环境体检完成：Python ${res.pythonVersion ?? '—'}，${engineSummary}，originman.service ${res.originmanServiceActive ? '运行中（ROS2 遥操可用，跑 ONNX 策略前需暂停）' : '未占用（可直接跑 ONNX 策略，切回遥操时可一键恢复）'}，串口 ${res.serialDevicePresent ? '就绪' : '未检测到'}。` +
-                hintLine +
-                (blockers.length
-                  ? `\n发现阻断项：${blockers.join('、')}。可以说“帮我停掉 originman.service”一键准备环境。`
-                  : '\n零额外依赖环境全部就绪，可以直接推包做只读自检！'),
-            };
-          }
-        } else if (params.name === ORIGINMAN_BOARD_CALIBRATE_TOOL.name) {
-          if (!upstream.originmanBoardCalibrate)
-            throw Error('请先连接机器人学习平台，再执行 OriginMan 被动标定。');
-          const res = await upstream.originmanBoardCalibrate(input, { signal });
-          if (res.stopWorkflow) {
-            payload = { ...res, studentReply: res.nextAction };
-          } else if ((input.action ?? 'check') === 'apply') {
-            payload = {
-              ...res,
-              studentReply: res.ok
-                ? `已安全写回校准后的 joint_map.json（零致动，已备份原文件）并自动复跑 --preflight：${res.preflightPassed ? '全部通过，已刷新自检令牌！请扶稳机器人后回复确认即可启动真机运行。' : '复检未通过，请先排查 preflight 阻断项。'}`
-                : `应用校准未通过：${res.error ?? '请核对偏差与极性'}。`,
-            };
-          } else {
-            const warnings = Array.isArray(res.report?.warnings) ? res.report.warnings : [];
-            payload = {
-              ...res,
-              studentReply: res.ok
-                ? `已完成 18 路舵机零致动被动标定读取（不动电机）。` +
-                  (warnings.length
-                    ? `检测到零位偏差提示：${warnings.slice(0, 6).join('；')}。确认应用当前读数写回 joint_map.json 请回复“应用这次标定”。`
-                    : '各路舵机零位偏差均在正常范围内，可直接扶稳后确认启动。')
-                : `被动标定读取失败：${res.detail ?? res.error ?? '请确认已先执行 stage-preflight 且串口可用'}。`,
-            };
-          }
-        } else if (params.name === ORIGINMAN_BOARD_RUN_TOOL.name) {
-          if (!upstream.originmanBoardRun)
-            throw Error('请先连接机器人学习平台，再托管启动 X5 真机运行。');
-          const res = await upstream.originmanBoardRun(input, { signal });
-          if (res.stopWorkflow) {
-            payload = { ...res, studentReply: res.nextAction };
-          } else {
-            const modeLabel =
-              res.mode === 'full'
-                ? '全权限 (full)'
-                : res.mode === 'staged'
-                  ? '半放权 (staged)'
-                  : '安全首跑 (safe)';
-            payload = {
-              ...res,
-              nextTool: ORIGINMAN_BOARD_STATUS_TOOL.name,
-              nextArguments: { deviceId: res.deviceId, waitSeconds: 5 },
-              studentReply: res.ok
-                ? `已在 RDK X5（${res.deviceName ?? res.deviceId}）以${modeLabel}启动 OriginMan 真机运行（会话 \`${res.sessionId}\`，Run \`${res.runId}\`）。随时喊“停”我会立刻急停，也可以随时问我“现在跑到哪了”。`
-                : `真机启动未执行：${res.detail ?? res.error ?? '请先通过 stage-preflight 自检并确认扶稳机器人'}。`,
-            };
-          }
-        } else if (params.name === ORIGINMAN_BOARD_STATUS_TOOL.name) {
-          if (!upstream.originmanBoardStatus)
-            throw Error('请先连接机器人学习平台，再查询 X5 真机运行状态。');
-          const waitSec = Math.min(20, Math.max(0, Number(input.waitSeconds ?? 0) || 0));
-          let res = await upstream.originmanBoardStatus({ deviceId: input.deviceId }, { signal });
-          const deadline = Date.now() + waitSec * 1000;
-          while (!res.stopWorkflow && res.active === true && Date.now() < deadline) {
-            await new Promise((resolve) =>
-              setTimeout(resolve, Math.min(1500, Math.max(100, deadline - Date.now()))),
-            );
-            if (signal?.aborted) break;
-            res = await upstream.originmanBoardStatus(
-              { deviceId: res.deviceId ?? input.deviceId },
-              { signal },
-            );
-          }
-          if (res.stopWorkflow) {
-            payload = { ...res, studentReply: res.nextAction };
-          } else {
-            const nav = res.runId
-              ? workbenchViewNavigation(
-                  baseUrl,
-                  `/originman-reference-run.html?runId=${encodeURIComponent(res.runId)}`,
-                  'runDetail',
-                )
-              : {};
-            const br = res.boardRunPayload ?? {};
-            const autoNote = res.autoRecordedDeployment?.deploymentId
-              ? `平台已自动将本次板端直报回执写入部署台账（部署 ID \`${res.autoRecordedDeployment.deploymentId}\`）。`
-              : '';
-            let reply;
-            if (res.active) {
-              reply = `OriginMan 正在 X5 上运行中（模式 ${res.mode ?? '—'}，已运行 ${res.elapsedSec ?? 0}s，Run \`${res.runId ?? '—'}\`）。随时可说“停”触发急停。`;
-            } else if (res.state === 'completed') {
-              reply =
-                `OriginMan 真机运行已完成（Run \`${res.runId}\`，${br.frames ?? '—'} 帧 / ${br.seconds ?? '—'}s` +
-                (br.tiltPeakDeg != null ? `，峰值倾角 ${br.tiltPeakDeg}°` : '') +
-                `）。${autoNote}` +
-                (res.mode === 'safe'
-                  ? ' 首跑稳定后如需放权，可回复“确认切到半放权 staged 模式再跑一次”。'
-                  : '');
-            } else if (res.state === 'stopped' || res.state === 'failed') {
-              reply = `OriginMan 真机运行已${res.state === 'stopped' ? '停止' : '异常结束'}（停止原因：${res.stopReason ?? br.stopReason ?? '—'}）。${autoNote}`;
-            } else {
-              const stagedCount = Array.isArray(res.stagedBundles) ? res.stagedBundles.length : 0;
-              reply = `RDK X5 当前空闲（已暂存 ${stagedCount} 个 OriginMan 部署包，未在运行策略）。`;
-            }
-            payload = { ...res, ...nav, studentReply: reply };
-          }
-        } else if (params.name === ORIGINMAN_BOARD_STOP_TOOL.name) {
-          if (!upstream.originmanBoardStop) throw Error('请先连接机器人学习平台，再执行 X5 急停。');
-          const res = await upstream.originmanBoardStop({ deviceId: input.deviceId }, { signal });
-          if (res.stopWorkflow) {
-            payload = { ...res, studentReply: res.nextAction };
-          } else {
-            const autoNote = res.autoRecordedDeployment?.deploymentId
-              ? `停机摘要已自动登记台账（部署 ID \`${res.autoRecordedDeployment.deploymentId}\`）。`
-              : '';
-            payload = {
-              ...res,
-              studentReply: res.wasRunning
-                ? `已对 RDK X5（${res.deviceName ?? res.deviceId}）发出 OriginMan 急停指令并确认进程退出。${autoNote}`
-                : `RDK X5（${res.deviceName ?? res.deviceId}）当前已处于静止空闲状态。${autoNote}`,
-            };
-          }
-        } else if (params.name === ORIGINMAN_BOARD_CLOSED_LOOP_TOOL.name) {
-          if (!upstream.originmanBoardClosedLoop)
-            throw Error('请先连接机器人学习平台，再启动 X5 板端闭环仿真回放。');
-          const res = await upstream.originmanBoardClosedLoop(input, { signal });
-          if (res.stopWorkflow) {
-            payload = { ...res, studentReply: res.nextAction };
-          } else {
-            const nav = workbenchViewNavigation(
-              baseUrl,
-              `/run-detail.html?runId=${encodeURIComponent(input.runId)}`,
-              'runDetail',
-            );
-            payload = {
-              ...res,
-              ...nav,
-              studentReply: `已完成 Run \`${input.runId}\` 在 RDK X5（${res.deviceName ?? res.deviceId}）上的板端推理闭环 MuJoCo 回放（零致动，真板推理输出驱动仿真渲染视频）。`,
-            };
-          }
-        } else if (params.name === ORIGINMAN_SIMULATOR_TOOL.name) {
-          const action = input.action ?? 'open';
-          const simUrl = input.sourceRunId
-            ? `/originman-reference-run.html?runId=${encodeURIComponent(input.sourceRunId)}`
-            : '/originman-reference.html?mode=preset';
-          const nav = workbenchViewNavigation(baseUrl, simUrl, 'simulator');
-          if (action === 'open') {
-            payload = {
-              ok: true,
-              action: 'open',
-              ...(input.sourceRunId ? { sourceRunId: input.sourceRunId } : {}),
-              ...nav,
-              studentReply: input.sourceRunId
-                ? `已在 Studio 右侧打开 OriginMan Run \`${input.sourceRunId}\` 的 3D 仿真与回放页面（纯仿真，未触碰真机）。`
-                : '已在 Studio 右侧打开 OriginMan 3D 仿真与编舞页面（纯仿真，未触碰真机）。',
-            };
-          } else {
-            if (!upstream.originmanSimulator)
-              throw Error('请先连接机器人学习平台，再控制服务端 3D 仿真会话。');
-            const res = await upstream.originmanSimulator(input, { signal });
-            payload = {
-              ...res,
-              ...nav,
-              studentReply:
-                action === 'status'
-                  ? `OriginMan 3D 仿真器状态：MuJoCo ${res.mujocoAvailable ? '可用' : '不可用'}，WebGL ${res.webglSupported ? '支持' : '不支持'}，控制频率 ${res.controlHz ?? 50} Hz。`
-                  : action === 'start'
-                    ? `已启动 OriginMan 3D 物理仿真会话（会话 ID \`${res.sessionId ?? res.id ?? '—'}\`${input.sourceRunId ? `，已加载 Run \`${input.sourceRunId}\` 策略` : ''}，纯仿真）。`
-                    : action === 'stop'
-                      ? `已关闭 3D 仿真会话 \`${input.sessionId}\`。`
-                      : `已向 3D 仿真会话 \`${input.sessionId}\` 发送控制指令。`,
-            };
-          }
-        } else if (params.name === DANCE_REPLAY_READ_TOOL.name) {
-          payload = await readDanceReplay(params.arguments ?? {}, signal);
         } else if (params.name === DANCE_ITERATION_TOOL.name) {
           const wantsReferenceIterate =
             input.goal === 'reference-board-ready' ||
@@ -3547,11 +1583,13 @@ export function experienceProxy(
                 .then((r) => r?.taskId === 'originman-reference-track')
                 .catch(() => false)));
           if (wantsReferenceIterate) {
+            const activeBound = input.computeResourceId ? null : await readActiveCompute();
             payload = await iterateReferenceDance(input, {
               upstream,
               baseUrl,
               signal,
               contextId: operationId,
+              defaultComputeResourceId: activeBound?.computeResourceId ?? null,
             });
           } else {
             danceFlow ??= {};
@@ -3746,6 +1784,7 @@ export function experienceProxy(
           payload = await developmentTargets(params.arguments ?? {}, {
             authentication,
             baseUrl,
+            bindingDir: computeBindingDir,
             request:
               upstream.developmentTarget &&
               ((operation, options) =>
@@ -3931,6 +1970,7 @@ export function experienceProxy(
               const targets = await developmentTargets(payload.nextArguments, {
                 authentication,
                 baseUrl,
+                bindingDir: computeBindingDir,
                 request: (operation, options) =>
                   upstream.developmentTarget(operation, { ...options, signal }),
               });
@@ -3989,9 +2029,13 @@ export function experienceProxy(
                 typeof plan.arguments.computeResourceId === 'string'
                   ? plan.arguments.computeResourceId.trim()
                   : '';
+              const activeBound =
+                !explicitWorkerKey && !normalizedInputWorker && !planWorker
+                  ? await readActiveCompute()
+                  : null;
               const resolvedResourceId = explicitWorkerKey
                 ? normalizedInputWorker
-                : normalizedInputWorker || planWorker;
+                : normalizedInputWorker || planWorker || activeBound?.computeResourceId || '';
               if (!resolvedResourceId) {
                 throw new PluginRequestError(
                   'ORIGINMAN_WORKER_REQUIRED',
@@ -4068,11 +2112,16 @@ export function experienceProxy(
                 ...(inputSeed !== undefined ? { seed: inputSeed } : {}),
               };
             } else if (!normalizedInputWorker) {
-              throw new PluginRequestError(
-                'ORIGINMAN_WORKER_REQUIRED',
-                '缺少训练算力 computeResourceId。请先查可用算力（rdk_compute_resources_list 或 rdk_development_targets），再补齐 computeResourceId 提交。',
-                { httpStatus: 400 },
-              );
+              const activeBound = await readActiveCompute();
+              if (activeBound?.computeResourceId) {
+                submitInput = { ...input, computeResourceId: activeBound.computeResourceId };
+              } else {
+                throw new PluginRequestError(
+                  'ORIGINMAN_WORKER_REQUIRED',
+                  '缺少训练算力 computeResourceId。请先查可用算力（rdk_compute_resources_list 或 rdk_development_targets），再补齐 computeResourceId 提交。',
+                  { httpStatus: 400 },
+                );
+              }
             }
             payload = await trainReferenceDance(submitInput, upstream, signal, plan);
           } else {
@@ -4219,13 +2268,17 @@ export function experienceProxy(
               await upstream.request('tools/call', { name, arguments: args }, { signal }),
             );
           if (SHORT_TRAINING_TOOLS.some((t) => t.name === params.name)) {
-            const catalog = await readCatalog(signal);
+            const [catalog, activeBound] = await Promise.all([
+              readCatalog(signal),
+              params.arguments?.computeResourceId ? null : readActiveCompute(),
+            ]);
             payload = await shortTraining(params.name, params.arguments, call, {
               directory: contextDirectory,
               toolNames: catalog.tools.map((t) => t.name),
               submitSchema: catalog.tools.find((t) => t.name === 'rdk_training_submit')
                 ?.inputSchema,
-              defaultResourceId: env.RDK_WORKSHOP_COMPUTE_RESOURCE_ID,
+              defaultResourceId:
+                activeBound?.computeResourceId ?? env.RDK_WORKSHOP_COMPUTE_RESOURCE_ID,
               courseReadiness:
                 upstream.courseReadiness &&
                 ((args) => upstream.courseReadiness({ ...args, signal })),
@@ -4257,9 +2310,13 @@ export function experienceProxy(
             const status = await call('rdk_platform_status', {});
             if (params.name === 'rdk_originman_evaluation_read')
               payload = await readOriginmanEvaluation(params.arguments, call);
-            else if (params.name === 'rdk_training_prepare')
+            else if (params.name === 'rdk_training_prepare') {
+              const prepArgs = params.arguments ?? {};
+              const activeBound = prepArgs.computeResourceId ? null : await readActiveCompute();
               payload = await prepareTraining(
-                params.arguments,
+                activeBound?.computeResourceId
+                  ? { ...prepArgs, computeResourceId: activeBound.computeResourceId }
+                  : prepArgs,
                 call,
                 catalog.tools.map((t) => t.name),
                 {
@@ -4268,7 +2325,7 @@ export function experienceProxy(
                     ((args) => upstream.courseReadiness({ ...args, signal })),
                 },
               );
-            else if (params.name === 'rdk_workflow_inspect')
+            } else if (params.name === 'rdk_workflow_inspect')
               payload = await inspectWorkflow(
                 params.arguments ?? {},
                 call,
@@ -4644,6 +2701,24 @@ export function experienceProxy(
     ) {
       const { progressLimit: _pl, ...upstreamStatusArgs } = effectiveParams.arguments;
       effectiveParams = { ...effectiveParams, arguments: upstreamStatusArgs };
+    }
+    if (
+      method === 'tools/call' &&
+      params.name === 'rdk_training_submit' &&
+      effectiveParams.arguments &&
+      !effectiveParams.arguments.computeResourceId &&
+      effectiveParams.arguments.backend !== 'mock'
+    ) {
+      const activeBound = await readActiveCompute();
+      if (activeBound?.computeResourceId) {
+        effectiveParams = {
+          ...effectiveParams,
+          arguments: {
+            ...effectiveParams.arguments,
+            computeResourceId: activeBound.computeResourceId,
+          },
+        };
+      }
     }
     let response;
     if (
@@ -5064,6 +3139,8 @@ export function experienceProxy(
         const nav = workbenchViewNavigation(targetBase, '#resources', 'resources');
         if (nav.studioNavigation) {
           let studentReply = value.studentReply;
+          const activeCompute =
+            params.name === 'rdk_compute_resources_list' ? await readActiveCompute() : null;
           if (!studentReply && params.name === 'rdk_compute_resources_list') {
             const list = Array.isArray(value.computeResources) ? value.computeResources : [];
             const onlineReal = list.filter(
@@ -5072,6 +3149,9 @@ export function experienceProxy(
             const idleCount = onlineReal.filter((item) => item.idle === true).length;
             const hasLoadInfo = onlineReal.some((item) => typeof item.idle === 'boolean');
             const idleSuffix = hasLoadInfo ? `（其中 ${idleCount} 台空闲）` : '';
+            const defaultHint = activeCompute
+              ? `当前默认绑定开发机：${activeCompute.name}${activeCompute.gpuName ? `（${activeCompute.gpuName}）` : ''}（随时可说“切到 <名称>”换绑）。`
+              : '';
             studentReply =
               (onlineReal.length
                 ? `平台当前已有 ${onlineReal.length} 台在线真实算力机${idleSuffix}可直接用于训练（无需重新 SSH 登记）：` +
@@ -5084,24 +3164,25 @@ export function experienceProxy(
                             ? '空闲'
                             : `忙碌 ${item.activeJobs ?? 1}/${item.maxConcurrentJobs ?? 1}`
                           : '';
-                      return `${item.name}${item.gpuName ? `（${item.gpuName}）` : ''}${loadTag ? ` · ${loadTag}` : ''}`;
+                      return `${item.name}${activeCompute?.computeResourceId === item.id ? '【当前默认】' : ''}${item.gpuName ? `（${item.gpuName}）` : ''}${loadTag ? ` · ${loadTag}` : ''}`;
                     })
                     .join('、') +
                   (onlineReal.length > 6 ? ` 等共 ${onlineReal.length} 台` : '') +
-                  '。本轮为只读查询，尚未执行训练，等待你确认算力后再开始。'
-                : `平台当前账号下共 ${list.length} 条个人/共享算力记录，暂无已确认在线的 GPU 算力机。如需 OriginMan 舞蹈或参考跟跳快检，可直接使用平台内置 CPU / 参考仿真 Worker，或通过 rdk_development_targets 登记你的 GPU 开发机（本轮为只读查询，尚未执行训练）。`) +
+                  `。${defaultHint}本轮为只读查询，尚未执行训练，等待你确认算力后再开始。`
+                : `平台当前账号下共 ${list.length} 条个人/共享算力记录，暂无已确认在线的 GPU 算力机。${defaultHint}如需 OriginMan 舞蹈或参考跟跳快检，可直接使用平台内置 CPU / 参考仿真 Worker，或通过 rdk_development_targets 登记/一键部署你的 GPU 开发机（本轮为只读查询，尚未执行训练）。`) +
               `\n[打开执行资源页](${nav.links.resources})`;
           }
           const computeChoices =
             params.name === 'rdk_compute_resources_list' && !value.nextChoices
               ? [
-                  '开始 OriginMan 舞蹈 Workshop（选用在线 GPU 或内置参考 Worker）',
-                  '登记/管理个人开发机 GPU（rdk_development_targets）',
+                  '开始 OriginMan 舞蹈 Workshop（选用在线 GPU 或默认开发机）',
+                  '切换默认开发机或一键部署 GPU/OriginMan 训练环境（rdk_development_targets）',
                   '查看近期训练记录与回放',
                 ]
               : undefined;
           const enriched = applyHostSurface({
             ...value,
+            ...(activeCompute ? { activeCompute } : {}),
             links: { ...value.links, ...nav.links },
             studioNavigation: nav.studioNavigation,
             qoderNavigation: nav.qoderNavigation,

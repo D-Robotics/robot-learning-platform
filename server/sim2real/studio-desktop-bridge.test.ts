@@ -321,3 +321,36 @@ it('keeps configured origin distinct from a verified in-memory host lease', asyn
   state.origin = 'http://127.0.0.1:9798';
   expect(bridge.hasVerifiedLease()).toBe(false);
 });
+
+it('forwards OriginMan managed routes with a 12 MiB stage-preflight cap while keeping POST /v1/config blocked', async () => {
+  const { bridge, fetchImpl } = fixture();
+  const catalog = await bridge.runWithToken('native-token', () => bridge.catalog());
+  const id = catalog.devices[0]!.id;
+  fetchImpl.mockImplementation(async (url) =>
+    String(url).endsWith('/devices')
+      ? Response.json({ ok: true, devices: [device] })
+      : Response.json({
+          ok: true,
+          status: 200,
+          contentType: 'application/json',
+          body: '{"ok":true}',
+        }),
+  );
+  expect((await bridge.agent(id, '/v1/station/originman-env'))?.ok).toBe(true);
+  const threeMiB = JSON.stringify({ zipBase64: 'A'.repeat(3 * 1024 * 1024) });
+  expect(
+    (
+      await bridge.agent(id, '/v1/station/originman-cpu-bundle/stage-preflight', {
+        method: 'POST',
+        body: threeMiB,
+      })
+    )?.ok,
+  ).toBe(true);
+  expect(
+    await bridge.agent(id, '/v1/station/originman-cpu-bundle/stage-preflight', {
+      method: 'POST',
+      body: 'x'.repeat(12 * 1024 * 1024 + 1),
+    }),
+  ).toMatchObject({ ok: false, status: 413 });
+  expect(await bridge.agent(id, '/v1/config', { method: 'POST', body: '{}' })).toBeNull();
+});

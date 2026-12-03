@@ -372,7 +372,7 @@ const boardDrivePublisher = read('services/sim2real-web/board-drive-publisher.py
 const boardIpc = read('services/sim2real-web/board_ipc.py');
 const boardTelemetryUploader = read('services/sim2real-web/board-telemetry-uploader.py');
 const telemetryCore = read('services/sim2real-web/public/telemetry-core.js');
-const stationApp = read('services/sim2real-web/public/app.js');
+const stationApp = `${read('services/sim2real-web/public/app.js')}\n${read('services/sim2real-web/public/workbench-station-view.js')}`;
 const mujocoApp = read('services/mujoco-web/app.py');
 const mujocoStaticApp = read('services/mujoco-web/static/app.js');
 const mujocoModels = read('services/mujoco-web/models.py');
@@ -502,6 +502,24 @@ assert.equal(
   2,
   'gpu deployment must reject shell metacharacters in remote paths',
 );
+const unsafeGpuProfile = spawnSync(
+  process.execPath,
+  [
+    path.join(root, 'scripts/gpu-deploy.mjs'),
+    '--host',
+    'gpu.example',
+    '--user',
+    'robot',
+    '--profile',
+    'invalid;id',
+  ],
+  { encoding: 'utf8' },
+);
+assert.equal(
+  unsafeGpuProfile.status,
+  2,
+  'gpu deployment must reject unsupported profiles before SSH',
+);
 const deployX5 = path.join(root, 'scripts/deploy-x5-board-agent.sh');
 const shellSyntax = spawnSync('bash', ['-n', deployX5], { encoding: 'utf8' });
 assert.equal(shellSyntax.status, 0, 'X5 deployment script must pass bash -n');
@@ -619,6 +637,11 @@ assert.match(
 );
 assert.match(
   deployX5Source,
+  /files="[^"]*board_camera_frame\.py/,
+  'X5 rollback must include board_camera_frame.py imported by board-telemetry-node.py',
+);
+assert.match(
+  deployX5Source,
   /systemctl stop rdk-board-agent\.service[\s\S]*mv -f "\$backup\/\$file"/,
   'X5 deployment rollback must stop the live agent before restoring files',
 );
@@ -666,6 +689,8 @@ assert.match(
 );
 const boardAgentUnit = read('services/sim2real-web/rdk-board-agent.service');
 assert.match(boardAgentUnit, /ReadWritePaths=.*\/var\/lib\/rdk-board-agent\/runtime/);
+assert.match(boardAgentUnit, /ReadWritePaths=.*\/root\/rdk-board-agent\/originman-bundles/);
+assert.match(boardAgentUnit, /ReadWritePaths=.*\/etc\/rdk-board-agent/);
 assert.match(boardAgentUnit, /PrivateTmp=true/);
 assert.match(boardAgentUnit, /UMask=0077/);
 assert.doesNotMatch(boardAgentUnit, /ReadWritePaths=.*(?:^|\s)\/tmp(?:\s|$)/);
@@ -752,7 +777,10 @@ const pythonFiles = [
   'services/mujoco-web/install-nginx-route.py',
   'services/sim2real-web/install-nginx-route.py',
   'services/sim2real-web/board_ipc.py',
+  'services/sim2real-web/board_camera_frame.py',
   'services/sim2real-web/board_onnx_numpy.py',
+  'services/sim2real-web/board_originman_dance_cpu.py',
+  'services/sim2real-web/originman-act-onnx.py',
   'services/sim2real-web/board-agent-x5.py',
   'services/sim2real-web/board_originman_teleop.py',
   'services/sim2real-web/board-drive-publisher.py',
@@ -760,6 +788,7 @@ const pythonFiles = [
   'services/sim2real-web/board-policy-runtime.py',
   'services/sim2real-web/board-joint-policy-runtime.py',
   'services/sim2real-web/board-telemetry-uploader.py',
+  'services/sim2real-web/worker-bootstrap/install.py',
 ];
 const pythonProbe = spawnSync(
   'python3',

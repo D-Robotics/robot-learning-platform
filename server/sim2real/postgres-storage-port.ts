@@ -20,6 +20,8 @@ import {
   type Sim2RealArtifactRecord,
   type Sim2RealDatasetRecord,
   type Sim2RealDatasetStatus,
+  type Sim2RealDeploymentApprovalStatus,
+  type Sim2RealDeploymentEventType,
   type Sim2RealDeploymentRecord,
   type Sim2RealEvaluationRecord,
   type Sim2RealModelManifest,
@@ -31,11 +33,14 @@ import {
 import { Sim2RealError } from './sim2real-errors.js';
 import {
   isSim2RealStorageReadOnly,
+  normalizeRunRequestFingerprint,
   type Sim2RealArtifactCreateOptions,
   type Sim2RealArtifactCreateResult,
   type Sim2RealDeploymentCreateResult,
   type Sim2RealEvaluationCreateOptions,
   type Sim2RealEvaluationCreateResult,
+  type Sim2RealRunIdempotencyMatch,
+  type Sim2RealRunReservation,
   type Sim2RealStorageInfo,
 } from './sim2real-store.js';
 import type { Sim2RealStoragePort } from './storage-port.js';
@@ -144,6 +149,7 @@ export function createSim2RealPostgresStorageAdapter(
     const readOnly = checkReadOnly();
     return {
       mode: 'local-server',
+      backend: 'postgres',
       writable: healthy && !readOnly,
       readable: healthy,
       readOnly,
@@ -299,9 +305,21 @@ export function createSim2RealPostgresStorageAdapter(
       }
     },
 
+    async dispose(): Promise<void> {
+      await pool.end?.();
+    },
+
     async listModels(owner?: string): Promise<Sim2RealModelRecord[]> {
       const custom = await listEntities<Sim2RealModelRecord>('model', owner);
       return [copy(BUILTIN_MICRODUCK_MODEL), copy(BUILTIN_ORIGINBOT_MODEL), ...custom];
+    },
+
+    async getModel(id: string, owner?: string): Promise<Sim2RealModelRecord | null> {
+      const wanted = String(id ?? '').trim();
+      if (!wanted) return null;
+      if (wanted === BUILTIN_MICRODUCK_MODEL.id) return copy(BUILTIN_MICRODUCK_MODEL);
+      if (wanted === BUILTIN_ORIGINBOT_MODEL.id) return copy(BUILTIN_ORIGINBOT_MODEL);
+      return getEntity<Sim2RealModelRecord>('model', wanted, owner);
     },
 
     async createModel(
@@ -505,6 +523,81 @@ export function createSim2RealPostgresStorageAdapter(
       };
     },
 
+    async findRunByIdempotency(
+      idempotencyKey: string,
+      owner?: string,
+    ): Promise<Sim2RealRunIdempotencyMatch | null> {
+      const key = String(idempotencyKey ?? '').trim();
+      if (!key) return null;
+      return withTenantTx(owner, 'read', async (client, scope) => {
+        const existing = await findByIdempotencyKey<Sim2RealRunRecord>(client, 'run', scope, key);
+        if (!existing) return null;
+        const fp = normalizeRunRequestFingerprint(existing.request_fingerprint ?? undefined);
+        return {
+          run: parsePayload<Sim2RealRunRecord>(existing.payload),
+          ...(fp ? { requestFingerprint: fp } : {}),
+        };
+      });
+    },
+
+    async reserveRun(
+      input: Omit<Sim2RealRunRecord, 'id' | 'createdAt'>,
+      owner: string | undefined,
+      options: {
+        idempotencyKey: string;
+        requestFingerprint?: string;
+        maxActiveRuns?: number;
+      },
+    ): Promise<Sim2RealRunReservation> {
+      const key = String(options.idempotencyKey ?? '').trim();
+      if (!key) throw new Sim2RealError('sim2real_run_idempotency_required');
+      const requestFingerprint = normalizeRunRequestFingerprint(options.requestFingerprint);
+      const now = new Date().toISOString();
+      return withTenantTx(owner, 'write', async (client, scope) => {
+        const existing = await findByIdempotencyKey<Sim2RealRunRecord>(client, 'run', scope, key);
+        if (existing) {
+          const existingFp = normalizeRunRequestFingerprint(
+            existing.request_fingerprint ?? undefined,
+          );
+          if (requestFingerprint && existingFp && requestFingerprint !== existingFp) {
+            throw new Sim2RealError('sim2real_run_idempotency_conflict');
+          }
+          return { run: parsePayload<Sim2RealRunRecord>(existing.payload), created: false };
+        }
+        if (options.maxActiveRuns !== undefined) {
+          const active = await client.query<StoredRow<Sim2RealRunRecord>>(
+            `SELECT id, payload FROM sim2real_ledger_records
+             WHERE entity_kind = 'run' AND account_id = $1`,
+            [scope],
+          );
+          const activeCount = active.rows
+            .map((row) => parsePayload<Sim2RealRunRecord>(row.payload))
+            .filter(
+              (run) =>
+                (run.backend === 'local' || run.backend === 'robogo') &&
+                (run.status === 'queued' ||
+                  run.status === 'running' ||
+                  run.status === 'cancelling'),
+            ).length;
+          if (activeCount >= options.maxActiveRuns) {
+            throw new Sim2RealError('sim2real_active_run_quota_exceeded', {
+              detail: `当前活跃任务 ${activeCount}/${options.maxActiveRuns}`,
+            });
+          }
+        }
+        const record: Sim2RealRunRecord = {
+          ...copy(input),
+          id: randomUUID(),
+          createdAt: now,
+        };
+        await insertEntity(client, 'run', scope, record.id, record, now, now, {
+          idempotencyKey: key,
+          requestFingerprint,
+        });
+        return { run: copy(record), created: true };
+      });
+    },
+
     async createRun(
       input: Omit<Sim2RealRunRecord, 'id' | 'createdAt'>,
       owner?: string,
@@ -682,6 +775,45 @@ export function createSim2RealPostgresStorageAdapter(
       });
     },
 
+    async updateEvaluation(
+      id: string,
+      patch: Partial<
+        Pick<
+          Sim2RealEvaluationRecord,
+          'status' | 'summary' | 'report' | 'taskEvaluation' | 'deviceId' | 'completedAt'
+        >
+      >,
+      owner?: string,
+      options: { trusted?: boolean } = {},
+    ): Promise<Sim2RealEvaluationRecord | null> {
+      return withTenantTx(owner, 'write', async (client, scope) => {
+        const res = await client.query<StoredRow<Sim2RealEvaluationRecord>>(
+          `SELECT id, payload FROM sim2real_ledger_records
+           WHERE entity_kind = 'evaluation' AND account_id = $1 AND id = $2
+           LIMIT 1`,
+          [scope, id],
+        );
+        if (!res.rows[0]) return null;
+        const current = parsePayload<Sim2RealEvaluationRecord>(res.rows[0].payload);
+        const nextStatus = patch.status ?? current.status;
+        if (nextStatus === 'passed' && options.trusted !== true) {
+          throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
+        }
+        const now = new Date().toISOString();
+        const updated: Sim2RealEvaluationRecord = {
+          ...current,
+          ...copy(patch),
+          status: nextStatus,
+          updatedAt: now,
+          ...(nextStatus === 'passed' || nextStatus === 'failed' || nextStatus === 'invalid'
+            ? { completedAt: patch.completedAt ?? current.completedAt ?? now }
+            : {}),
+        };
+        await replaceEntity(client, 'evaluation', scope, id, updated, now);
+        return copy(updated);
+      });
+    },
+
     listDeployments(owner?: string): Promise<Sim2RealDeploymentRecord[]> {
       return listEntities<Sim2RealDeploymentRecord>('deployment', owner);
     },
@@ -726,6 +858,139 @@ export function createSim2RealPostgresStorageAdapter(
         };
         await insertEntity(client, 'deployment', scope, record.id, record, now, now, options);
         return { deployment: copy(record), duplicate: false };
+      });
+    },
+
+    async updateDeployment(
+      id: string,
+      patch: Partial<
+        Pick<
+          Sim2RealDeploymentRecord,
+          'status' | 'summary' | 'steps' | 'executedAt' | 'verification' | 'versionSwitchFrom'
+        >
+      >,
+      owner?: string,
+      options: { expectedStatus?: Sim2RealDeploymentRecord['status'] } = {},
+    ): Promise<Sim2RealDeploymentRecord | null> {
+      return withTenantTx(owner, 'write', async (client, scope) => {
+        const res = await client.query<StoredRow<Sim2RealDeploymentRecord>>(
+          `SELECT id, payload FROM sim2real_ledger_records
+           WHERE entity_kind = 'deployment' AND account_id = $1 AND id = $2
+           LIMIT 1`,
+          [scope, id],
+        );
+        if (!res.rows[0]) return null;
+        const current = parsePayload<Sim2RealDeploymentRecord>(res.rows[0].payload);
+        if (options.expectedStatus && current.status !== options.expectedStatus) return null;
+        if (current.status === 'cancelled' && patch.status !== 'cancelled') return copy(current);
+        if (
+          patch.status === 'ready' &&
+          current.mode !== 'preflight' &&
+          current.approval?.status !== 'approved'
+        ) {
+          throw new Sim2RealError('sim2real_deployment_transition_invalid');
+        }
+        const now = new Date().toISOString();
+        const nextStatus = patch.status ?? current.status;
+        const eventType: Sim2RealDeploymentEventType = patch.versionSwitchFrom
+          ? 'version_switched'
+          : nextStatus === 'cancelled'
+            ? 'cancelled'
+            : 'status_changed';
+        const history = [
+          ...(current.history ?? []),
+          {
+            id: randomUUID(),
+            type: eventType,
+            status: nextStatus,
+            summary: patch.summary ?? current.summary,
+            createdAt: now,
+          },
+        ].slice(-100);
+        const updated: Sim2RealDeploymentRecord = {
+          ...current,
+          ...copy(patch),
+          status: nextStatus,
+          history,
+          updatedAt: now,
+        };
+        await replaceEntity(client, 'deployment', scope, id, updated, now);
+        return copy(updated);
+      });
+    },
+
+    async decideDeploymentApproval(
+      id: string,
+      decision: Extract<Sim2RealDeploymentApprovalStatus, 'approved' | 'rejected'>,
+      owner?: string,
+      actor?: string,
+      note?: string,
+    ): Promise<Sim2RealDeploymentRecord | null> {
+      return withTenantTx(owner, 'write', async (client, scope) => {
+        const res = await client.query<StoredRow<Sim2RealDeploymentRecord>>(
+          `SELECT id, payload FROM sim2real_ledger_records
+           WHERE entity_kind = 'deployment' AND account_id = $1 AND id = $2
+           LIMIT 1`,
+          [scope, id],
+        );
+        if (!res.rows[0]) return null;
+        const current = parsePayload<Sim2RealDeploymentRecord>(res.rows[0].payload);
+        if (
+          current.mode === 'preflight' ||
+          !['planned', 'blocked', 'ready'].includes(current.status)
+        ) {
+          throw new Sim2RealError('sim2real_deployment_transition_invalid');
+        }
+        if (current.approval?.status === decision) return copy(current);
+        if (decision === 'approved') {
+          if (
+            current.approval?.status === 'rejected' ||
+            current.releaseGate?.passed !== true ||
+            current.compatibility.deployable !== true ||
+            !current.runId ||
+            !current.artifactId ||
+            !current.evaluationId
+          ) {
+            throw new Sim2RealError('sim2real_deployment_transition_invalid');
+          }
+        }
+        const now = new Date().toISOString();
+        const nextStatus: Sim2RealDeploymentRecord['status'] =
+          decision === 'approved' ? 'ready' : 'blocked';
+        const updated: Sim2RealDeploymentRecord = {
+          ...current,
+          status: nextStatus,
+          approval: {
+            ...(current.approval ?? { status: 'pending' as const, requestedAt: current.createdAt }),
+            status: decision,
+            decidedAt: now,
+            ...(actor ? { decidedBy: actor } : {}),
+            ...(note ? { note } : {}),
+          },
+          summary:
+            decision === 'approved'
+              ? '人工审批已通过；等待受控 board agent 执行。'
+              : note || '人工审批已拒绝；未执行模型下发或电机动作。',
+          history: [
+            ...(current.history ?? []),
+            {
+              id: randomUUID(),
+              type:
+                decision === 'approved'
+                  ? ('approval_approved' as const)
+                  : ('approval_rejected' as const),
+              status: nextStatus,
+              summary:
+                decision === 'approved'
+                  ? '人工审批已通过；计划已进入 ready，等待受控 board agent 执行。'
+                  : note || '人工审批已拒绝；未执行模型下发或电机动作。',
+              createdAt: now,
+            },
+          ].slice(-100),
+          updatedAt: now,
+        };
+        await replaceEntity(client, 'deployment', scope, id, updated, now);
+        return copy(updated);
       });
     },
   };

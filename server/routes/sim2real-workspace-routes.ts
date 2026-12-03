@@ -43,6 +43,7 @@ import {
 } from '../sim2real/sim2real-store.js';
 import { registerHostedDatasetRoutes } from './sim2real-hosted-dataset-routes.js';
 import { HOSTED_DATASET_SCHEME } from '../sim2real/hosted-dataset.js';
+import { compareRuns } from '../sim2real/run-comparison.js';
 import { sendApiError, wrapAsync } from '../sim2real/http-helpers.js';
 import { deriveRdkGoldenPath } from '../../shared/rdk-golden-path.js';
 
@@ -725,6 +726,8 @@ export function registerSim2RealWorkspaceRoutes(
         return;
       }
       const runs = ids.length ? all.filter((item) => ids.includes(item.id)) : all.slice(0, 20);
+      const metric = cleanText(request.query.metric, 40) || undefined;
+      const report = compareRuns(runs, { metric });
       response.json({
         ok: true,
         projectId: project.id,
@@ -737,6 +740,62 @@ export function registerSim2RealWorkspaceRoutes(
           createdAt: run.createdAt,
           metrics: run.metrics ?? null,
         })),
+        rankingMetric: report.rankingMetric,
+        rankingMetricLabel: report.rankingMetricLabel,
+        rankingDirection: report.rankingDirection,
+        ranking: report.rows,
+        bestRunId: report.bestRunId,
+        summary: report.summary,
+      });
+    }),
+  );
+
+  // Account-scoped cross-project run comparison & leaderboard (works for any robot/task/engine).
+  router.get(
+    api('/runs/compare'),
+    wrapAsync(async (request, response) => {
+      const owner = deps.requestOwner(request, response);
+      if (owner === null) return;
+      response.setHeader('Cache-Control', 'no-store');
+      const all = await listSim2RealRuns(owner);
+      const ids = cleanText(request.query.runIds, 1_024)
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean);
+      if (ids.length > 20) {
+        sendApiError(response, 400, 'SIM2REAL_TOO_MANY_RUNS', '一次最多比较 20 个运行。', {
+          retryable: false,
+        });
+        return;
+      }
+      const taskId = cleanText(request.query.taskId, 80).toLowerCase();
+      const modelId = cleanText(request.query.modelId, 120).toLowerCase();
+      const projectId = cleanText(request.query.projectId, 120);
+      const rawLimit = Number(request.query.limit ?? 20);
+      const limit = Number.isFinite(rawLimit)
+        ? Math.max(1, Math.min(20, Math.trunc(rawLimit)))
+        : 20;
+      const filtered = ids.length
+        ? all.filter((item) => ids.includes(item.id))
+        : all
+            .filter(
+              (item) =>
+                (!taskId || (item.taskId ?? '').toLowerCase() === taskId) &&
+                (!modelId || item.modelId.toLowerCase() === modelId) &&
+                (!projectId || item.projectId === projectId),
+            )
+            .slice(0, limit);
+      const metric = cleanText(request.query.metric, 40) || undefined;
+      const report = compareRuns(filtered, { metric });
+      response.json({
+        ok: true,
+        total: filtered.length,
+        rankingMetric: report.rankingMetric,
+        rankingMetricLabel: report.rankingMetricLabel,
+        rankingDirection: report.rankingDirection,
+        ranking: report.rows,
+        bestRunId: report.bestRunId,
+        summary: report.summary,
       });
     }),
   );

@@ -15,6 +15,9 @@ import {
   workerBootstrapBundle,
   workerDeployCommand,
   workerStatusCommand,
+  type WorkerBootstrapProfile,
+  type WorkerCudaMode,
+  type WorkerPipMirror,
 } from '../sim2real/worker-bootstrap.js';
 
 type OwnedDevice = Device & { bridgeOwnerKey?: string };
@@ -27,6 +30,10 @@ type Record = {
   port: number;
   listenHost: string;
   sha256: string;
+  profile?: WorkerBootstrapProfile;
+  cuda?: WorkerCudaMode;
+  bundleDir?: string;
+  mirror?: WorkerPipMirror;
   privateKey: string;
   publicKey: string;
 };
@@ -63,15 +70,21 @@ async function serialized<T>(key: string, action: () => Promise<T>): Promise<T> 
 }
 
 export function registerComputeSshRoutes(router: Router, deps: Deps, prefix: string) {
-  const bundle = workerBootstrapBundle();
-  const bundlePath = '/compute-ssh/bundles/' + bundle.sha256;
+  const bundlesByProfile = {
+    'starter-cpu': workerBootstrapBundle('starter-cpu'),
+    'originman-gpu': workerBootstrapBundle('originman-gpu'),
+  };
+  const bundlesBySha = new Map(
+    Object.values(bundlesByProfile).map((entry) => [entry.sha256, entry]),
+  );
   router.get(prefix + '/compute-ssh/bundles/:sha', (request, response) => {
-    if (request.params.sha !== bundle.sha256) {
+    const matched = bundlesBySha.get(String(request.params.sha ?? ''));
+    if (!matched) {
       response.sendStatus(404);
       return;
     }
     response.setHeader('cache-control', 'public, max-age=31536000, immutable');
-    response.type('application/gzip').send(bundle.bytes);
+    response.type('application/gzip').send(matched.bytes);
   });
   const directory = () => path.join(resolveDataDir(), 'compute-ssh');
   const filename = (id: string) => path.join(directory(), id + '.json');
@@ -91,16 +104,21 @@ export function registerComputeSshRoutes(router: Router, deps: Deps, prefix: str
       throw error;
     }
   }
-  const publicResult = (record: Record, state: string, details = {}) => ({
-    ok: true,
-    deploymentId: record.id,
-    deviceId: record.deviceId,
-    name: record.name,
-    engine: 'starter-ppo',
-    trainingDevice: 'cpu',
-    state,
-    ...details,
-  });
+  const publicResult = (record: Record, state: string, details = {}) => {
+    const profile = record.profile ?? 'starter-cpu';
+    const isOriginman = profile === 'originman-gpu';
+    return {
+      ok: true,
+      deploymentId: record.id,
+      deviceId: record.deviceId,
+      name: record.name,
+      profile,
+      engine: isOriginman ? 'originman-reference-ppo' : 'starter-ppo',
+      trainingDevice: isOriginman ? (record.cuda ?? 'auto') : 'cpu',
+      state,
+      ...details,
+    };
+  };
 
   router.post(
     prefix + '/compute-ssh/deployments',
@@ -113,7 +131,20 @@ export function registerComputeSshRoutes(router: Router, deps: Deps, prefix: str
         !body ||
         typeof body !== 'object' ||
         Array.isArray(body) ||
-        Object.keys(body).some((key) => !['deviceId', 'name', 'runnerUrl', 'port'].includes(key)) ||
+        Object.keys(body).some(
+          (key) =>
+            ![
+              'deviceId',
+              'name',
+              'runnerUrl',
+              'port',
+              'profile',
+              'cuda',
+              'bundleDir',
+              'mirror',
+              'listenHost',
+            ].includes(key),
+        ) ||
         typeof body.deviceId !== 'string' ||
         !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(body.deviceId) ||
         typeof body.name !== 'string' ||
@@ -126,7 +157,16 @@ export function registerComputeSshRoutes(router: Router, deps: Deps, prefix: str
         typeof body.runnerUrl !== 'string' ||
         body.runnerUrl.length > 2048 ||
         (body.port !== undefined &&
-          (!Number.isInteger(body.port) || body.port < 1024 || body.port > 65535))
+          (!Number.isInteger(body.port) || body.port < 1024 || body.port > 65535)) ||
+        (body.profile !== undefined && !['starter-cpu', 'originman-gpu'].includes(body.profile)) ||
+        (body.cuda !== undefined &&
+          !['auto', 'cu128', 'cu126', 'cu130', 'cpu'].includes(body.cuda)) ||
+        (body.mirror !== undefined && !['default', 'tuna', 'aliyun'].includes(body.mirror)) ||
+        (body.listenHost !== undefined && !['127.0.0.1', '0.0.0.0'].includes(body.listenHost)) ||
+        (body.bundleDir !== undefined &&
+          (typeof body.bundleDir !== 'string' ||
+            !/^\/[A-Za-z0-9._/@+-]{1,240}$/.test(body.bundleDir) ||
+            body.bundleDir.includes('..')))
       ) {
         sendApiError(
           response,
@@ -163,14 +203,28 @@ export function registerComputeSshRoutes(router: Router, deps: Deps, prefix: str
         );
         return;
       }
+      const profile: WorkerBootstrapProfile = body.profile ?? 'starter-cpu';
+      const selectedBundle = bundlesByProfile[profile];
+      const bundlePath = '/compute-ssh/bundles/' + selectedBundle.sha256;
       const shape = {
         owner: owner ?? 'local-dev',
         deviceId: device.id,
         name: body.name.trim(),
         runnerUrl,
         port: body.port ?? 19091,
-        listenHost: new URL(runnerUrl).hostname === device.host ? '0.0.0.0' : '127.0.0.1',
-        sha256: bundle.sha256,
+        listenHost:
+          typeof body.listenHost === 'string'
+            ? body.listenHost
+            : new URL(runnerUrl).hostname === device.host
+              ? '0.0.0.0'
+              : '127.0.0.1',
+        sha256: selectedBundle.sha256,
+        ...(profile !== 'starter-cpu' ? { profile } : {}),
+        ...(body.cuda !== undefined ? { cuda: body.cuda as WorkerCudaMode } : {}),
+        ...(body.bundleDir !== undefined ? { bundleDir: body.bundleDir as string } : {}),
+        ...(body.mirror !== undefined && body.mirror !== 'default'
+          ? { mirror: body.mirror as WorkerPipMirror }
+          : {}),
       };
       const id = createHash('sha256').update(JSON.stringify(shape)).digest('hex');
       await serialized(filename(id), async () => {
@@ -325,7 +379,28 @@ export function registerComputeSshRoutes(router: Router, deps: Deps, prefix: str
             owner,
           );
         }
-        response.json(publicResult(record, 'registered', { computeResourceId: resource.id }));
+        response.json(
+          publicResult(record, 'registered', {
+            computeResourceId: resource.id,
+            ...(typeof result.device === 'string' && ['cuda', 'cpu'].includes(result.device)
+              ? { trainingDevice: result.device }
+              : {}),
+            ...(typeof result.gpuName === 'string' && result.gpuName.length <= 120
+              ? { gpuName: result.gpuName }
+              : {}),
+            ...(Array.isArray(result.engines)
+              ? {
+                  engines: result.engines.filter(
+                    (e: unknown): e is string => typeof e === 'string' && /^[a-z0-9-]+$/.test(e),
+                  ),
+                }
+              : {}),
+            ...(typeof result.bundleReady === 'boolean' ? { bundleReady: result.bundleReady } : {}),
+            ...(typeof result.mujocoGl === 'string' && ['egl', 'osmesa'].includes(result.mujocoGl)
+              ? { mujocoGl: result.mujocoGl }
+              : {}),
+          }),
+        );
       });
     }),
   );

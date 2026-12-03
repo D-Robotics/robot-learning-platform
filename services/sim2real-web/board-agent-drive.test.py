@@ -1485,6 +1485,84 @@ class OriginManCpuBundleStagePreflightContract(unittest.TestCase):
         self.assertTrue(any("opencv-python-headless" in arg for arg in pip_cmds[0]))
         self.assertTrue(prep["env"]["originmanServiceActive"])
 
+    def test_route_b_erofs_staging_config_guard_ros2_setup_and_py_packages_target(self):
+        import errno
+
+        policy_sha = "d" * 64
+        zbytes = self._make_zip({
+            "manifest.json": json.dumps({"runId": "run-erofs-1", "policySha256": policy_sha}),
+            "act_onnx.py": "print('noop')\n",
+        })
+        bsha = hashlib.sha256(zbytes).hexdigest()
+        with mock.patch.object(
+            self.agent.os,
+            "makedirs",
+            side_effect=OSError(errno.EROFS, "Read-only file system"),
+        ):
+            erofs_res = self.agent.stage_and_preflight_originman_cpu_bundle(
+                {
+                    "runId": "run-erofs-1",
+                    "bundleSha256": bsha,
+                    "policySha256": policy_sha,
+                    "bytesBase64": base64.b64encode(zbytes).decode("ascii"),
+                },
+                bundle_root=self.root,
+                python_bin=sys.executable,
+            )
+        self.assertFalse(erofs_res["ok"])
+        self.assertEqual(erofs_res["error"], "ORIGINMAN_BUNDLE_STAGE_FAILED")
+        self.assertIn("Read-only", erofs_res["detail"])
+
+        # _config_apply must refuse restart while an OriginMan live run is active.
+        with mock.patch.object(self.agent, "_originman_run_active", return_value=True):
+            refused = self.agent._config_apply({"RDK_SIM2REAL_BOARD_AGENT_ENABLE_DRIVE": True})
+        self.assertFalse(refused["ok"])
+        self.assertEqual(refused["error"], "motion-active")
+
+        # originman_env_check detects ROS2 via setup script even without ros2 in PATH
+        # and discovers packages installed in py_packages_dir.
+        fake_setup = os.path.join(self.root, "setup.bash")
+        with open(fake_setup, "w", encoding="utf-8") as fh:
+            fh.write("# fake ros2 setup\n")
+        py_pkg_dir = os.path.join(self.root, "py-packages")
+        os.makedirs(py_pkg_dir, exist_ok=True)
+        with open(os.path.join(py_pkg_dir, "ros_robot_controller_sdk.py"), "w", encoding="utf-8") as fh:
+            fh.write("SDK = True\n")
+        with mock.patch.object(self.agent.shutil, "which", return_value=None), mock.patch.object(
+            self.agent, "TROS_SETUP", fake_setup
+        ):
+            env_snap = self.agent.originman_env_check(
+                bundle_root=self.root,
+                python_bin=sys.executable,
+                service_probe=lambda: True,
+                py_packages_dir=py_pkg_dir,
+            )
+        self.assertTrue(env_snap["ros2Available"])
+        self.assertEqual(env_snap["ros2Setup"], fake_setup)
+        self.assertTrue(env_snap["hiwonderSdk"])
+        self.assertNotIn("ros2_unavailable", env_snap["teleopBlockers"])
+
+        # originman_env_prepare uses --target py_packages_dir when writable and allows /var/lib/rdk-board-agent wheels.
+        pip_cmds = []
+        real_isdir = os.path.isdir
+        with mock.patch.object(
+            self.agent.os.path,
+            "isdir",
+            side_effect=lambda p: p == "/var/lib/rdk-board-agent/wheels" or real_isdir(p),
+        ):
+            prep = self.agent.originman_env_prepare(
+                {"installOnnxruntime": True, "wheelDir": "/var/lib/rdk-board-agent/wheels"},
+                bundle_root=self.root,
+                python_bin=sys.executable,
+                service_probe=lambda: False,
+                pip_runner=lambda cmd: (pip_cmds.append(cmd) or True, "installed"),
+                py_packages_dir=py_pkg_dir,
+            )
+        self.assertTrue(prep["ok"], prep)
+        self.assertIn("--target", pip_cmds[0])
+        self.assertIn(py_pkg_dir, pip_cmds[0])
+        self.assertIn("/var/lib/rdk-board-agent/wheels", pip_cmds[0])
+
 
 if __name__ == "__main__":
 

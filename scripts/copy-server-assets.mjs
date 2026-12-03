@@ -197,6 +197,7 @@ try {
   for (const file of [
     'board-agent-x5.py',
     'board_ipc.py',
+    'board_camera_frame.py',
     'board_onnx_numpy.py',
     'board_originman_dance_cpu.py',
     'board_originman_teleop.py',

@@ -4,6 +4,15 @@
 （`npm run verify`）的提交；门禁含 API 契约、UI IA、escape 审计、训练溯源与
 本地 E2E 冒烟。
 
+## 0.7.44（2026-12）
+
+### RDK Studio → OriginMan X5 实机闭环加固、默认开发机自由切换与一键 GPU 环境部署、开放平台分层与生产 0 CVE
+
+- **RDK Studio → OriginMan RDK X5 真机部署与遥操端到端加固**：修复 `originman-act-onnx.py` 的 `R_IMU` 坐标映射、IMU 断帧保护、Hiwonder SDK 探测、`SIGTERM` 优雅急停与 `py-packages` 兼容；打通 `studio-desktop-relay.ts` / `studio-desktop-bridge.ts` / `board-station-proxy.ts` 对 OriginMan 全部板端路由的白名单、大包体与长超时透传；`visibleDevices` 自动合并已登记的 `board-*` SSH 隧道设备；Run 详情页新增「一键连机体检并预检」（受质量门禁保护）及电池电压/舵机最高温胶囊；补齐 `rdk-board-agent.service`、`board-agent-x5.py`、`board_originman_teleop.py` 与 `install/deploy-x5-board-agent.sh` 部署资产校验。
+- **持久化默认训练开发机自由切换 + 一键快速部署开发机训练环境**：新增按 `(platform, account)` 零密钥私有绑定的 `compute-onboarding.mjs`，在 `rdk_development_targets` 增加 `switch-compute` / `current-compute` / `clear-compute` 与 `setDefault`，所有预览/训练/自动迭代/动作导入工具自动继承默认绑定并结合实时空闲负载排序展示；升级 `worker-bootstrap.ts`、`services/sim2real-web/worker-bootstrap/install.py`、`sim2real-compute-ssh-routes.ts` 与独立 `scripts/gpu-deploy.mjs`，支持 `originman-gpu` 档位、PyTorch `2.9.1` 官方 CUDA 轮子匹配（`cu126`/`cu128`/`cu130`/`cpu`）、无头 `MUJOCO_GL`（`egl`/`osmesa`）实测探测、裸机 SHA-256 校验版 Node 24 自动安装、环回 `/healthz` 代理豁免与 `--write-connection-file`。
+- **开放平台 Core 分层、算力自动调度、存储路由接入与依赖 0 CVE**：落地 ADR D-007 `core` / `extension:originman` 双层边界与自动棘轮门禁（`npm run verify:layers`）；新增通用算力自动调度（`compute-scheduler.ts`、`POST /compute-resources/recommend` 与 `computeResourceId: "auto"`）、通用任务包目录（`pack-catalog.ts`）、多轮 Run 对比排行（`run-comparison.ts` + `#records` 对比面板）；将 `Sim2RealStoragePort` 与 PostgreSQL RLS 适配器接入路由组合根并留存真实 PG 回滚演练收据；裁剪 68 个未直接引用的 `@deepseek-ai/*` 顶层声明使生产依赖 `npm audit --omit=dev` 归零；完成三大巨石模块拆解（`sim2real-routes.ts`、`app.js`、`experience-mcp.mjs`）。
+- **整合 `origin/main` 线上体验修复（`c9fdfb6..db7f228`）**：保留 3 区段 21-STL 视觉与可落地工坊聚焦、实时 3D 演进里程碑保序与 `finalSynced`、详情页检查点 RMSE 与 403/404 切账号修复，以及 MCP 编舞规范化、`rdk_originman_dance_replay_read({ recover: true })` 补渲染与 Studio 免弹窗授权。
+
 ## 0.7.43（2026-12）
 
 ### OriginMan RDK X5 零额外依赖 50 Hz 推理与全端一键板端环境体检/修复/部署

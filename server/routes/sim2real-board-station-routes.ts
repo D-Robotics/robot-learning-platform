@@ -16,6 +16,7 @@ import {
 import { sendApiError, wrapAsync } from '../sim2real/http-helpers.js';
 import { buildOriginmanX5CpuBundle } from '../sim2real/originman-cpu-bundle.js';
 import { isBoardAgentConfigured, safeStudioOrigin } from '../sim2real/standalone-adapters.js';
+import { isStudioDesktopDeviceId } from '../sim2real/studio-desktop-bridge.js';
 import { studioDeviceSessionId } from '../sim2real/studio-device-session.js';
 import { platformSetting } from '../sim2real/platform-config.js';
 import {
@@ -583,7 +584,11 @@ export function registerSim2RealBoardStationRoutes(
   const resolveStation = async (request: Request, response: Response) => {
     const owner = requestOwner(request, response);
     if (owner === null) return null;
-    if (!isBoardAgentConfigured() && !deps.hasDesktopRelay?.(owner)) {
+    const deviceId = String(request.query.deviceId ?? '').trim();
+    const hasDeviceTunnel = Boolean(
+      deviceId && resolveDeviceAgentUrl?.(deviceId, multiUser ? (owner ?? undefined) : undefined),
+    );
+    if (!isBoardAgentConfigured() && !deps.hasDesktopRelay?.(owner) && !hasDeviceTunnel) {
       noStore(response);
       sendApiError(
         response,
@@ -594,7 +599,6 @@ export function registerSim2RealBoardStationRoutes(
       );
       return null;
     }
-    const deviceId = String(request.query.deviceId ?? '').trim();
     const devices = (await visibleDevicesForAuth(owner)) as readonly OwnedDevice[];
     // When the browser omits deviceId, prefer a currently connected device.
     // The registry may retain older disconnected rows, and choosing the first
@@ -646,6 +650,23 @@ export function registerSim2RealBoardStationRoutes(
     (request as Request & { __stationAgentBaseUrl?: string }).__stationAgentBaseUrl =
       resolveDeviceAgentUrl?.(device.id, multiUser ? (owner ?? undefined) : undefined) ?? undefined;
     return { device, owner };
+  };
+
+  /**
+   * Resolve strictly device-bound transport options for OriginMan routes.
+   * Accepts either a Studio Desktop / Cloud Desktop Relay device (`studio-*`,
+   * which board-station-proxy.ts binds exclusively to that device ID with zero
+   * global fallback) or a per-device SSH loopback tunnel (`options.baseUrl`).
+   */
+  const resolveOriginmanStationOptions = (
+    request: Request,
+    station: { device: OwnedDevice; owner: string | undefined },
+  ) => {
+    if (isStudioDesktopDeviceId(station.device.id)) {
+      return stationOptions(request);
+    }
+    const options = stationOptions(request, { deviceTunnelOnly: true });
+    return options.baseUrl ? options : null;
   };
 
   /** GET /board-station/health — capability probe for the workbench. */
@@ -1917,8 +1938,8 @@ export function registerSim2RealBoardStationRoutes(
         reject(409, 'ORIGINMAN_DANCE_REHEARSAL_X5_REQUIRED', '请选择已识别为 RDK X5 的设备。');
         return;
       }
-      const options = stationOptions(request, { deviceTunnelOnly: true });
-      if (!options.baseUrl) {
+      const options = resolveOriginmanStationOptions(request, station);
+      if (!options) {
         reject(
           503,
           'ORIGINMAN_DANCE_REHEARSAL_TUNNEL_REQUIRED',
@@ -2105,8 +2126,8 @@ export function registerSim2RealBoardStationRoutes(
         reject(409, 'ORIGINMAN_BUNDLE_X5_REQUIRED', '请选择已识别为 RDK X5 的设备。');
         return;
       }
-      const options = stationOptions(request, { deviceTunnelOnly: true });
-      if (!options.baseUrl) {
+      const options = resolveOriginmanStationOptions(request, station);
+      if (!options) {
         reject(
           503,
           'ORIGINMAN_BUNDLE_TUNNEL_REQUIRED',
@@ -2140,7 +2161,7 @@ export function registerSim2RealBoardStationRoutes(
         {
           ...options,
           method: 'POST',
-          timeoutMs: 30_000,
+          timeoutMs: 60_000,
           body: JSON.stringify({
             runId: run.id,
             bundleSha256: bundle.sha256,
@@ -2210,8 +2231,8 @@ export function registerSim2RealBoardStationRoutes(
       noStore(response);
       const station = await resolveStation(request, response);
       if (!station) return;
-      const options = stationOptions(request, { deviceTunnelOnly: true });
-      if (!options.baseUrl) {
+      const options = resolveOriginmanStationOptions(request, station);
+      if (!options) {
         sendApiError(
           response,
           503,
@@ -2277,8 +2298,8 @@ export function registerSim2RealBoardStationRoutes(
         );
         return;
       }
-      const options = stationOptions(request, { deviceTunnelOnly: true });
-      if (!options.baseUrl) {
+      const options = resolveOriginmanStationOptions(request, station);
+      if (!options) {
         sendApiError(
           response,
           503,
@@ -2405,8 +2426,8 @@ export function registerSim2RealBoardStationRoutes(
           return;
         }
       }
-      const options = stationOptions(request, { deviceTunnelOnly: true });
-      if (!options.baseUrl) {
+      const options = resolveOriginmanStationOptions(request, station);
+      if (!options) {
         sendApiError(
           response,
           503,
@@ -2421,7 +2442,7 @@ export function registerSim2RealBoardStationRoutes(
         {
           ...options,
           method: 'POST',
-          timeoutMs: 30_000,
+          timeoutMs: 60_000,
           body: JSON.stringify({
             runId,
             action,
@@ -2530,8 +2551,8 @@ export function registerSim2RealBoardStationRoutes(
         );
         return;
       }
-      const options = stationOptions(request, { deviceTunnelOnly: true });
-      if (!options.baseUrl) {
+      const options = resolveOriginmanStationOptions(request, station);
+      if (!options) {
         sendApiError(
           response,
           503,
@@ -2671,8 +2692,8 @@ export function registerSim2RealBoardStationRoutes(
       noStore(response);
       const station = await resolveStation(request, response);
       if (!station) return;
-      const options = stationOptions(request, { deviceTunnelOnly: true });
-      if (!options.baseUrl) {
+      const options = resolveOriginmanStationOptions(request, station);
+      if (!options) {
         sendApiError(
           response,
           503,
@@ -2726,8 +2747,8 @@ export function registerSim2RealBoardStationRoutes(
       noStore(response);
       const station = await resolveStation(request, response);
       if (!station) return;
-      const options = stationOptions(request, { deviceTunnelOnly: true });
-      if (!options.baseUrl) {
+      const options = resolveOriginmanStationOptions(request, station);
+      if (!options) {
         sendApiError(
           response,
           503,

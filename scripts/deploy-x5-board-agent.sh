@@ -82,6 +82,7 @@ esac
 for file in \
   "$repo_root/services/sim2real-web/board-agent-x5.py" \
   "$repo_root/services/sim2real-web/board_ipc.py" \
+  "$repo_root/services/sim2real-web/board_camera_frame.py" \
   "$repo_root/services/sim2real-web/board_onnx_numpy.py" \
   "$repo_root/services/sim2real-web/board_originman_dance_cpu.py" \
   "$repo_root/services/sim2real-web/board_originman_teleop.py" \
@@ -102,7 +103,7 @@ done
 # uploader checkpoint under /var/lib.  Provision those directories here as
 # part of the deploy transaction; otherwise a fresh board can start the HTTP
 # process but silently lose the telemetry sampler on its first boot.
-remote_stage=$(ssh "${ssh_opts[@]}" "$target" "umask 077; mkdir -p '$remote_dir' '$remote_dir/profiles' '$remote_dir/telemetry' '/root/rdk-board-agent/policies' '/var/lib/rdk-board-agent/telemetry' '/var/lib/rdk-board-agent/roslogs' '/var/lib/rdk-board-agent/runtime'; chmod 0700 '/root/rdk-board-agent' '/root/rdk-board-agent/policies' '/var/lib/rdk-board-agent' '/var/lib/rdk-board-agent/telemetry' '/var/lib/rdk-board-agent/roslogs' '/var/lib/rdk-board-agent/runtime'; mktemp -d '$remote_dir/.staging.XXXXXX'")
+remote_stage=$(ssh "${ssh_opts[@]}" "$target" "umask 077; mkdir -p '$remote_dir' '$remote_dir/profiles' '$remote_dir/telemetry' '/root/rdk-board-agent/policies' '/root/rdk-board-agent/originman-bundles' '/var/lib/rdk-board-agent/telemetry' '/var/lib/rdk-board-agent/roslogs' '/var/lib/rdk-board-agent/runtime' '/var/lib/rdk-board-agent/originman-bundles' '/var/lib/rdk-board-agent/py-packages'; chmod 0700 '/root/rdk-board-agent' '/root/rdk-board-agent/policies' '/root/rdk-board-agent/originman-bundles' '/var/lib/rdk-board-agent' '/var/lib/rdk-board-agent/telemetry' '/var/lib/rdk-board-agent/roslogs' '/var/lib/rdk-board-agent/runtime' '/var/lib/rdk-board-agent/originman-bundles' '/var/lib/rdk-board-agent/py-packages'; mktemp -d '$remote_dir/.staging.XXXXXX'")
 case "$remote_stage" in
   "$remote_dir"/.staging.*) ;;
   *) echo 'remote staging directory was unexpected; refusing to continue' >&2; exit 1 ;;
@@ -115,6 +116,7 @@ trap cleanup_stage EXIT
 scp "${scp_opts[@]}" \
   "$repo_root/services/sim2real-web/board-agent-x5.py" \
   "$repo_root/services/sim2real-web/board_ipc.py" \
+  "$repo_root/services/sim2real-web/board_camera_frame.py" \
   "$repo_root/services/sim2real-web/board_onnx_numpy.py" \
   "$repo_root/services/sim2real-web/board_originman_dance_cpu.py" \
   "$repo_root/services/sim2real-web/board_originman_teleop.py" \
@@ -140,7 +142,7 @@ case "$profile_name" in
 esac
 root=/opt/rdk-board-agent
 backup=$(mktemp -d "$root/.backup.XXXXXX")
-files="board-agent-x5.py board_ipc.py board_originman_dance_cpu.py board-drive-publisher.py board_originman_teleop.py board_onnx_numpy.py board-telemetry-node.py board-policy-runtime.py board-joint-policy-runtime.py board-telemetry-uploader.py"
+files="board-agent-x5.py board_ipc.py board_originman_dance_cpu.py board-drive-publisher.py board_originman_teleop.py board_onnx_numpy.py board_camera_frame.py board-telemetry-node.py board-policy-runtime.py board-joint-policy-runtime.py board-telemetry-uploader.py"
 agent_was_active=0
 uploader_was_active=0
 # This command is update-only for the reviewed systemd installation. Refuse

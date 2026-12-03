@@ -3,14 +3,16 @@ import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import type { ToolRunContext } from '@deepseek-ai/dsh-tools';
-
 import {
   createDshAuthChannel,
   createDshCapabilityHandlers,
 } from '../../server/agent-runtime/dsh-capability-handlers.js';
 import type { DshCapabilityHandlers } from '../../server/agent-runtime/dsh-capability-tools.js';
 import { listDshCapabilityCatalog } from '../../server/agent-runtime/dsh-capability-tools.js';
+
+type CapabilityRunContext = Parameters<
+  NonNullable<DshCapabilityHandlers[keyof DshCapabilityHandlers]>
+>[1];
 import {
   createPlatformFetch,
   describeAuthMode,
@@ -617,14 +619,14 @@ export function createMcpService(
     const handler =
       name === PLATFORM_STATUS_TOOL
         ? platformStatusHandler
-        : (handlers[name] as (args: unknown, exec: ToolRunContext) => Promise<unknown>);
+        : (handlers[name] as (args: unknown, exec: CapabilityRunContext) => Promise<unknown>);
 
     try {
       const result = (await authChannel.withAuth({ 'x-sim2real-turn-id': turnId }, () =>
         // Capability handlers only consume exec.signal (cancellation from the
-        // client's notifications/cancelled); the remaining ToolRunContext
-        // members belong to the in-process DSH agent loop.
-        Promise.resolve(handler(rawArgs, { signal: context.signal } as ToolRunContext)),
+        // client's notifications/cancelled); the remaining context members
+        // belong to the in-process DSH agent loop.
+        Promise.resolve(handler(rawArgs, { signal: context.signal } as CapabilityRunContext)),
       )) as Record<string, unknown> | unknown;
       const payload = (result ?? {}) as Record<string, unknown>;
       return {

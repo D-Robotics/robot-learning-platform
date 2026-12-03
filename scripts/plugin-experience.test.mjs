@@ -827,6 +827,8 @@ test('runtime version requires matching loaded source hashes and rejects a stale
   for (const name of [
     'experience-mcp.mjs',
     'experience-formatters.mjs',
+    'experience-tool-catalog.mjs',
+    'experience-originman-handlers.mjs',
     'experience.mjs',
     'workflow-inspection.mjs',
     'workspace-evidence.mjs',
@@ -870,6 +872,8 @@ test('runtime version requires matching loaded source hashes and rejects a stale
           [
             'experience-mcp.mjs',
             'experience-formatters.mjs',
+            'experience-tool-catalog.mjs',
+            'experience-originman-handlers.mjs',
             'experience.mjs',
             'workflow-inspection.mjs',
             'workspace-evidence.mjs',
@@ -5178,5 +5182,265 @@ test('0.7.40 covers full OriginMan natural-language Studio-to-X5 lifecycle (impo
     assert.ok(seenUrls.includes('GET /api/v1/duck/workshops/originman/simulator-status'));
   } finally {
     await core.close();
+  }
+});
+
+test('Route A hardening: TOOL_TO_TOOLSET upstream error handling, OriginMan routing hints, and selftest batteryMv', async () => {
+  const { experienceProxy } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
+  const upstreamTools = [
+    {
+      name: 'rdk_deployment_preflight',
+      description: '只读部署预检。',
+      inputSchema: { type: 'object', properties: {} },
+    },
+    {
+      name: 'rdk_board_policy_stage',
+      description: '暂存板端策略。',
+      inputSchema: { type: 'object', properties: {} },
+    },
+  ];
+  const proxy = experienceProxy(
+    {
+      request: async (method, params) => {
+        if (method === 'initialize') {
+          return { instructions: 'base', serverInfo: { name: 'duck-lab-mcp' } };
+        }
+        if (method === 'tools/list') {
+          return { tools: upstreamTools };
+        }
+        if (method === 'tools/call' && params?.name === 'rdk_board_arm_status') {
+          throw new Error('unknown tool: rdk_board_arm_status');
+        }
+        return {};
+      },
+      rehearseOriginmanDanceCpu: async () => ({
+        phase: 'stage-preflight',
+        runId: 'run-ref-batt',
+        deviceId: 'x5-1',
+        stagedDir: '/root/rdk-board-agent/originman-bundles/originman-cpu-run-ref-batt',
+        preflightPassed: true,
+        preflightToken: 'tok-12345678',
+        preflight: { ok: true, blockers: [], selftest: { batteryMv: 13200 } },
+        run: { trainingSteps: 503808 },
+      }),
+    },
+    { env: {} },
+  );
+
+  // 1. Calling a disabled toolset tool must return structured TOOLSET_DISABLED, not ReferenceError.
+  const disabledReply = await proxy('tools/call', {
+    name: 'rdk_board_arm_status',
+    arguments: {},
+  });
+  assert.equal(disabledReply.isError, true);
+  assert.equal(disabledReply.structuredContent?.error?.platformCode, 'TOOLSET_DISABLED');
+  assert.equal(disabledReply.structuredContent?.error?.toolset, 'arm');
+
+  // 2. Generic deploy/policy tools steer OriginMan deployments to rdk_originman_cpu_bundle_export.
+  const { tools } = await proxy('tools/list');
+  const preflight = tools.find((t) => t.name === 'rdk_deployment_preflight');
+  const stage = tools.find((t) => t.name === 'rdk_board_policy_stage');
+  assert.match(preflight.description, /rdk_originman_cpu_bundle_export/);
+  assert.match(stage.description, /rdk_originman_cpu_bundle_export/);
+
+  // 3. stage-preflight studentReply reads battery voltage from nested preflight.selftest.batteryMv.
+  const stageReply = await proxy('tools/call', {
+    name: 'rdk_originman_dance_cpu_rehearse',
+    arguments: { runId: 'run-ref-batt', deviceId: 'x5-1', mode: 'stage-preflight' },
+  });
+  assert.match(stageReply.structuredContent?.studentReply ?? '', /13\.20V/);
+
+  // 4. Route B: rdk_originman_board_calibrate schema exposes posedPwm/posedRad,
+  //    and rdk_originman_board_env(action:'deploy-agent') surfaces oneLineCommand on failure.
+  const calibrateTool = tools.find((t) => t.name === 'rdk_originman_board_calibrate');
+  assert.ok(calibrateTool?.inputSchema?.properties?.posedPwm);
+  assert.ok(calibrateTool?.inputSchema?.properties?.posedRad);
+
+  const envProxy = experienceProxy(
+    {
+      request: async (method) =>
+        method === 'initialize'
+          ? { instructions: 'base', serverInfo: { name: 'duck-lab-mcp' } }
+          : { tools: [] },
+      originmanBoardEnv: async () => ({
+        ok: false,
+        error: 'SSH_UNAVAILABLE',
+        message: '服务端无法直连内网板卡',
+        oneLineCommand: 'RDK_X5_SSH_TARGET=root@192.168.127.10 ./scripts/install-x5-board-agent.sh',
+      }),
+    },
+    { env: {} },
+  );
+  const deployReply = await envProxy('tools/call', {
+    name: 'rdk_originman_board_env',
+    arguments: { action: 'deploy-agent', confirm: true },
+  });
+  assert.match(deployReply.structuredContent?.studentReply ?? '', /install-x5-board-agent\.sh/);
+});
+
+test('bound default dev machine is freely switchable and automatically inherited by OriginMan preview & train', async () => {
+  const { experienceProxy } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'exp-default-compute-'));
+  try {
+    const workers = [
+      {
+        id: 'gpu-a',
+        name: 'Cloud 5090 A',
+        status: 'online',
+        mock: false,
+        gpuName: 'NVIDIA RTX 5090',
+        cuda: true,
+        engines: ['starter-ppo', 'originman-dance-ppo', 'originman-reference-ppo'],
+      },
+      {
+        id: 'gpu-b',
+        name: 'Cloud 4090 B',
+        status: 'online',
+        mock: false,
+        gpuName: 'NVIDIA RTX 4090',
+        cuda: true,
+        engines: ['starter-ppo', 'originman-dance-ppo', 'originman-reference-ppo'],
+      },
+    ];
+    const submitted = [];
+    const proxy = experienceProxy(
+      {
+        request: async (method) =>
+          method === 'initialize'
+            ? { instructions: 'base', serverInfo: { name: 'duck-lab-mcp' } }
+            : { tools: [] },
+        developmentTarget: async (op, args) => {
+          if (op === 'compute') return { computeResources: workers };
+          if (op === 'boards') return { connections: [] };
+          if (op === 'test-compute') {
+            const w = workers.find((x) => x.id === args.targetId);
+            return { connected: true, computeResource: w };
+          }
+          throw Error(op);
+        },
+        readOnlineComputeSummary: async () => ({
+          onlineCount: 2,
+          readyForReferenceCount: 2,
+          resources: workers.map((w) => ({ id: w.id, name: w.name, gpuName: w.gpuName })),
+        }),
+        previewOriginmanMotion: async () => ({
+          preview: {
+            displayName: '预置挥手',
+            frames: 200,
+            fps: 50,
+            durationSeconds: 4,
+            bpm: 100,
+            trajectorySha256: 'a'.repeat(64),
+            stanceProfile: 'default',
+          },
+        }),
+        submitOriginmanMotion: async (body) => {
+          submitted.push(body);
+          return {
+            run: {
+              id: 'run-bound-1',
+              status: 'queued',
+              computeResourceId: body.computeResourceId,
+            },
+          };
+        },
+      },
+      {
+        env: {},
+        contextDirectory: tmpDir,
+        authentication: {
+          audience: 'https://rdkstudio.example.test/learning',
+          status: async () => ({ authenticated: true, accountId: 'alice' }),
+        },
+      },
+    );
+
+    // Bind Cloud 5090 A as default dev machine.
+    const swA = await proxy('tools/call', {
+      name: 'rdk_development_targets',
+      arguments: { action: 'switch-compute', name: '5090' },
+    });
+    assert.equal(swA.structuredContent.activeCompute.computeResourceId, 'gpu-a');
+
+    // Preview without computeResourceId inherits gpu-a into nextArguments.
+    const prevA = await proxy('tools/call', {
+      name: 'rdk_originman_motion_preview',
+      arguments: { presetId: 'preset-wave' },
+    });
+    assert.equal(prevA.structuredContent.nextArguments.computeResourceId, 'gpu-a');
+    assert.match(prevA.structuredContent.studentReply, /Cloud 5090 A/);
+
+    // Switch default dev machine to Cloud 4090 B; next preview & train inherit gpu-b.
+    const swB = await proxy('tools/call', {
+      name: 'rdk_development_targets',
+      arguments: { action: 'switch-compute', name: '4090' },
+    });
+    assert.equal(swB.structuredContent.activeCompute.computeResourceId, 'gpu-b');
+
+    const prevB = await proxy('tools/call', {
+      name: 'rdk_originman_motion_preview',
+      arguments: { presetId: 'preset-wave' },
+    });
+    assert.equal(prevB.structuredContent.nextArguments.computeResourceId, 'gpu-b');
+    assert.match(prevB.structuredContent.studentReply, /Cloud 4090 B/);
+
+    // Even if computeResourceId is omitted on train call, the bound default gpu-b is inherited.
+    const { computeResourceId: _omitted, ...trainWithoutWorker } =
+      prevB.structuredContent.nextArguments;
+    const trainRes = await proxy('tools/call', {
+      name: 'rdk_originman_dance_train',
+      arguments: trainWithoutWorker,
+    });
+    assert.equal(trainRes.isError, undefined);
+    assert.equal(submitted.length, 1);
+    assert.equal(submitted[0].computeResourceId, 'gpu-b');
+
+    // Generic upstream rdk_training_submit also auto-inherits bound default dev machine gpu-b.
+    const genericCalls = [];
+    const genericProxy = experienceProxy(
+      {
+        request: async (method, params) => {
+          if (method === 'initialize')
+            return { instructions: 'base', serverInfo: { name: 'duck-lab-mcp' } };
+          if (method === 'tools/list') {
+            return {
+              tools: [
+                {
+                  name: 'rdk_training_submit',
+                  description: 'submit',
+                  inputSchema: { type: 'object', properties: {} },
+                },
+              ],
+            };
+          }
+          if (method === 'tools/call' && params.name === 'rdk_training_submit') {
+            genericCalls.push(params.arguments);
+            return {
+              structuredContent: { ok: true, run: { id: 'run-generic-1', status: 'queued' } },
+              content: [{ type: 'text', text: '{"ok":true}' }],
+            };
+          }
+          return { content: [{ type: 'text', text: '{}' }] };
+        },
+      },
+      {
+        env: {},
+        contextDirectory: tmpDir,
+        authentication: {
+          audience: 'https://rdkstudio.example.test/learning',
+          status: async () => ({ authenticated: true, accountId: 'alice' }),
+        },
+      },
+    );
+    await genericProxy('tools/call', {
+      name: 'rdk_training_submit',
+      arguments: { modelId: 'm1', taskId: 'microduck-walk', backend: 'local' },
+    });
+    assert.equal(genericCalls.length, 1);
+    assert.equal(genericCalls[0].computeResourceId, 'gpu-b');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

@@ -7,7 +7,7 @@ description: 在 RDK 学习平台追踪与晋级训练制品、生成部署预�
 
 交付可复核的制品状态和部署计划，而不是仅报告命令成功。先读 [训练/评测/部署契约](../../references/workflow-contracts.md)，参数查 [工具目录](../../references/tool-catalog.md)。
 
-**先分清机型与部署路线**：本技能（制品晋级、部署预检、BoardAgent、Canary/Live）适用于走平台台账发布门禁的通用/MicroDuck 任务；**OriginMan 参考跟跳（`reference-v2`）上 RDK X5 真机直接走 [设备技能](../devices-board/SKILL.md) 的 X5 CPU 离线部署包流程（`rdk_originman_cpu_bundle_export`），无需先走本技能的制品晋级、平台设备登记或 BoardAgent 预检**。面向普通用户回复时用通俗中文说明当前阶段和卡点，不堆砌 `idempotencyKey`、`evaluationId=null` 或内部 API 术语。
+**先分清机型与部署路线**：本技能（制品晋级、部署预检、BoardAgent 通用策略、Canary/Live）仅适用于走平台台账发布门禁的通用/MicroDuck/OriginBot 任务；**OriginMan 参考跟跳（`reference-v2`）上 RDK X5 真机请直接走 [设备技能](../devices-board/SKILL.md) 的 X5 CPU 部署包流程（RDK Studio 首选 `rdk_originman_cpu_bundle_export`，内置纯 NumPy 50 Hz 推理免装 `onnxruntime`，无需走本技能的 `rdk_artifact_promote`、`rdk_deployment_preflight` 或 `rdk_board_policy_stage/load/start`）**。面向普通用户回复时用通俗中文说明当前阶段和卡点，不堆砌 `idempotencyKey`、`evaluationId=null` 或内部 API 术语。
 
 一句话训练到部署的链路及负例见 [用户工作流](../../references/user-journeys.md)。结果必须区分离线训练产物、平台合格 Run、制品发布、预检计划、审批 ready、板端加载与真实执行。CLI 学习结果未绑定合格 Run 时先报告该断点，不用 contract/Mock/手填 completed 补成上线证据。
 

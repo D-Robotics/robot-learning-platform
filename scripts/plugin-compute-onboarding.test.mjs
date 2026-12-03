@@ -222,3 +222,151 @@ test('authenticated Studio adapter reconnects the original device and forwards i
   assert.equal(connects, 2);
   assert.ok(!seen.some(([route]) => route.endsWith('/deployments')));
 });
+
+test('switch-compute, current-compute, clear-compute, and originman-gpu deploy setDefault persist per account without credentials', async () => {
+  const bindingDir = fs.mkdtempSync(path.join(os.tmpdir(), 'active-compute-test-'));
+  try {
+    const workers = [
+      {
+        id: 'gpu-5090',
+        name: 'Cloud RTX 5090',
+        status: 'online',
+        mock: false,
+        gpuName: 'NVIDIA RTX 5090',
+        cuda: true,
+        engines: ['starter-ppo', 'originman-dance-ppo', 'originman-reference-ppo'],
+      },
+      {
+        id: 'gpu-4090',
+        name: 'Lab RTX 4090',
+        status: 'online',
+        mock: false,
+        gpuName: 'NVIDIA RTX 4090',
+        cuda: true,
+        engines: ['starter-ppo', 'originman-dance-ppo', 'originman-reference-ppo'],
+      },
+      {
+        id: 'gpu-offline',
+        name: 'Offline Box',
+        status: 'offline',
+        mock: false,
+        engines: ['starter-ppo'],
+      },
+      {
+        id: 'mock-1',
+        name: 'Mock Worker',
+        status: 'online',
+        mock: true,
+        engines: ['starter-ppo'],
+      },
+    ];
+    let deployCalledWith = null;
+    const depId = 'e'.repeat(64);
+    const deps = {
+      authentication: { status: async () => ({ authenticated: true, accountId: 'alice' }) },
+      baseUrl: 'https://rdkstudio.example.test/learning',
+      bindingDir,
+      request: async (operation, args) => {
+        if (operation === 'compute') return { computeResources: workers };
+        if (operation === 'boards') return { connections: [] };
+        if (operation === 'test-compute') {
+          const found = workers.find((w) => w.id === args.targetId);
+          return {
+            connected: found?.status === 'online',
+            computeResource: found,
+          };
+        }
+        if (operation === 'deploy-compute') {
+          deployCalledWith = args.input;
+          return { deploymentId: depId, state: 'starting', profile: args.input.profile };
+        }
+        if (operation === 'deployment-status') {
+          return {
+            deploymentId: depId,
+            state: 'registered',
+            profile: 'originman-gpu',
+            trainingDevice: 'cuda',
+            gpuName: 'NVIDIA RTX 4090',
+            bundleReady: true,
+            computeResourceId: 'gpu-4090',
+          };
+        }
+        throw Error('unexpected ' + operation);
+      },
+    };
+
+    // 1. Switch by friendly name -> refreshes via test-compute and persists.
+    const sw1 = await developmentTargets({ action: 'switch-compute', name: '5090' }, deps);
+    assert.equal(sw1.ok, true);
+    assert.equal(sw1.switched, true);
+    assert.equal(sw1.activeCompute.computeResourceId, 'gpu-5090');
+    assert.match(sw1.studentReply, /Cloud RTX 5090/);
+
+    // 2. current-compute, list & list-compute annotate the active bound dev machine + live load tags.
+    const cur = await developmentTargets({ action: 'current-compute' }, deps);
+    assert.equal(cur.activeCompute.computeResourceId, 'gpu-5090');
+    assert.match(cur.studentReply, /Cloud RTX 5090/);
+    const listed = await developmentTargets({ action: 'list' }, deps);
+    assert.equal(listed.compute.find((c) => c.id === 'gpu-5090')?.isDefault, true);
+    assert.match(listed.studentReply, /Cloud RTX 5090【当前默认】/);
+    assert.match(listed.studentReply, /在线·空闲/);
+    const listCompute = await developmentTargets({ action: 'list-compute' }, deps);
+    assert.equal(listCompute.compute.find((c) => c.id === 'gpu-5090')?.idle, true);
+    assert.match(listCompute.studentReply, /Cloud RTX 5090【当前默认】.*空闲/);
+
+    // 3. Switching to offline or mock worker fails cleanly and keeps previous binding intact.
+    const failOffline = await developmentTargets(
+      { action: 'switch-compute', targetId: 'gpu-offline' },
+      deps,
+    );
+    assert.equal(failOffline.ok, false);
+    assert.equal(failOffline.switched, false);
+    const failMock = await developmentTargets(
+      { action: 'switch-compute', targetId: 'mock-1' },
+      deps,
+    );
+    assert.equal(failMock.ok, false);
+    assert.equal(
+      (await developmentTargets({ action: 'current-compute' }, deps)).activeCompute
+        .computeResourceId,
+      'gpu-5090',
+    );
+
+    // 4. deploy-compute with profile:"originman-gpu" + setDefault:true carries setDefault and binds on completion.
+    const depStart = await developmentTargets(
+      {
+        action: 'deploy-compute',
+        targetId: 'studio-gpu-2',
+        name: 'Lab RTX 4090',
+        runnerUrl: 'https://gpu4090.example.test/train',
+        profile: 'originman-gpu',
+        cuda: 'auto',
+        mirror: 'tuna',
+        setDefault: true,
+      },
+      deps,
+    );
+    assert.equal(deployCalledWith.profile, 'originman-gpu');
+    assert.equal(deployCalledWith.mirror, 'tuna');
+    assert.deepEqual(depStart.nextArguments, {
+      action: 'deployment-status',
+      deploymentId: depId,
+      setDefault: true,
+    });
+    const depDone = await developmentTargets(depStart.nextArguments, deps);
+    assert.equal(depDone.connected, true);
+    assert.equal(depDone.setAsDefault, true);
+    assert.equal(depDone.activeCompute.computeResourceId, 'gpu-4090');
+    assert.match(depDone.studentReply, /NVIDIA RTX 4090.*已设为当前默认训练开发机/);
+
+    // 5. clear-compute removes the active binding.
+    const cleared = await developmentTargets({ action: 'clear-compute' }, deps);
+    assert.equal(cleared.cleared, true);
+    assert.equal(
+      (await developmentTargets({ action: 'current-compute' }, deps)).activeCompute,
+      null,
+    );
+  } finally {
+    fs.rmSync(bindingDir, { recursive: true, force: true });
+  }
+});

@@ -18,7 +18,14 @@ const [html, telemetrySource, catalogSource, appSource] = await Promise.all([
   readFile(path.join(root, 'index.html'), 'utf8'),
   readFile(path.join(root, 'telemetry-core.js'), 'utf8'),
   readFile(path.join(root, 'workbench-catalog.js'), 'utf8'),
-  readFile(path.join(root, 'app.js'), 'utf8'),
+  Promise.all([
+    readFile(path.join(root, 'workbench-core.js'), 'utf8'),
+    readFile(path.join(root, 'workbench-promotion-view.js'), 'utf8'),
+    readFile(path.join(root, 'workbench-telemetry-view.js'), 'utf8'),
+    readFile(path.join(root, 'workbench-station-view.js'), 'utf8'),
+    readFile(path.join(root, 'workbench-records-view.js'), 'utf8'),
+    readFile(path.join(root, 'app.js'), 'utf8'),
+  ]).then((parts) => parts.join('\n')),
 ]);
 
 const RUN_ID = 'run-real-1';

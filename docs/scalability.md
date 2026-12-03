@@ -24,7 +24,7 @@
 | 单实例读写 | ✅ | 默认形态 |
 | **1 写 + N 只读副本 / 热备** | ✅ | 写实例正常；只读副本/备槽设 `RDK_SIM2REAL_STORAGE_READ_ONLY=1`（备槽另设 `RDK_SIM2REAL_STANDBY_MODE=1`），共享同一 `RDK_SIM2REAL_STORAGE_DIR`。读是原子的（台账 tmp+rename），副本永不写、也不碰租约文件 |
 | 零停机滚动发布（只读兜底） | ✅ | `scripts/deploy-sim2real-production.sh` 先用新 release 预热备槽并校验 `18112/readyz=200`，再切主槽，失败自动回滚双槽 |
-| 多写者（PostgreSQL 适配器） | 🟡 适配器已就绪 | `db/postgres/003_control_plane_ledger.sql` + `server/sim2real/postgres-storage-port.ts` 已实现完整 `Sim2RealStoragePort`（RLS fail-closed + 租户幂等）；需在目标环境部署 PostgreSQL 并安装可选驱动 `pg` 后经 `RDK_SIM2REAL_STORAGE_BACKEND=postgres` 启用 |
+| 多写者（PostgreSQL 适配器） | ✅ 路由已接线（生产部署需外置 PG） | `db/postgres/003_control_plane_ledger.sql`（含 `FORCE ROW LEVEL SECURITY` + 租户幂等约束）+ `server/sim2real/postgres-storage-port.ts` + `storage-port-registry.ts` 已接入 `services/sim2real-web/server.ts` 启动/关闭链与 `sim2real-store.ts` 全量控制面操作；未初始化时严格 fail-closed 拒回退文件台账。本地真实 PostgreSQL 16 + 双 Express 并发多写者 + 不可变签名对象存储回滚演练可经 `npm run verify:postgres-drill` 复验；生产环境部署 PostgreSQL 并安装可选驱动 `pg` 后设 `RDK_SIM2REAL_STORAGE_BACKEND=postgres` 与 `RDK_SIM2REAL_DATABASE_URL` 启用 |
 
 ## 已经做的缓解
 

@@ -209,9 +209,19 @@ function legacyDesktopAllowed(options: { deviceId?: string; desktopRelayOwner?: 
   );
 }
 function stationTimeout(pathname: string, value?: number): number {
-  return pathname === '/v1/station/policy/upload'
-    ? Math.min(Math.max(Number(value) || 120_000, 500), 180_000)
-    : Math.min(Math.max(Number(value) || 5000, 500), 30_000);
+  if (
+    pathname === '/v1/station/policy/upload' ||
+    pathname === '/v1/station/originman-env/prepare'
+  ) {
+    return Math.min(Math.max(Number(value) || 120_000, 500), 190_000);
+  }
+  if (
+    pathname === '/v1/station/originman-cpu-bundle/stage-preflight' ||
+    pathname === '/v1/station/originman-cpu-bundle/calibrate'
+  ) {
+    return Math.min(Math.max(Number(value) || 45_000, 500), 65_000);
+  }
+  return Math.min(Math.max(Number(value) || 5000, 500), 30_000);
 }
 async function desktopAgentReply(pathname: string, options: StationAgentFetchOptions) {
   const owner = options.desktopRelayOwner;
@@ -298,12 +308,9 @@ async function stationAgentJson(
   if (baseUrl && boardAgentTokenRequired(Boolean(baseUrl)) && !boardAgentTokenConfigured()) {
     return null;
   }
-  // 15s default for state reads; policy staging moves a whole base64'd ONNX
-  // through one request and legitimately needs the higher ceiling.
-  const isPolicyUpload = pathname === '/v1/station/policy/upload';
-  const timeoutMs = isPolicyUpload
-    ? Math.min(Math.max(Number(options.timeoutMs) || 120_000, 500), 180_000)
-    : Math.min(Math.max(Number(options.timeoutMs) || 5000, 500), 30_000);
+  // Policy staging, OriginMan bundle stage-preflight/calibrate, and env prepare
+  // legitimately exceed the 30s default ceiling used for fast status reads.
+  const timeoutMs = stationTimeout(pathname, options.timeoutMs);
   const token = String(platformSetting('RDK_SIM2REAL_BOARD_AGENT_TOKEN') ?? '').trim();
   const direct = baseUrl
     ? stationAgentDirectUrl(baseUrl, pathname, options, token, timeoutMs)
@@ -471,6 +478,19 @@ function studioBridgeCommand(
     '/v1/station/policy/start',
     '/v1/station/policy/reset',
     '/v1/station/policy/stop',
+    '/v1/station/originman-env',
+    '/v1/station/originman-env/prepare',
+    '/v1/station/originman-cpu-bundle/stage-preflight',
+    '/v1/station/originman-cpu-bundle/calibrate',
+    '/v1/station/originman-cpu-bundle/run',
+    '/v1/station/originman-cpu-bundle/status',
+    '/v1/station/originman-cpu-bundle/stop',
+    '/v1/station/originman-dance-cpu-rehearsal',
+    '/v1/station/originman-dance-cpu-rehearsal/session/start',
+    '/v1/station/originman-dance-cpu-rehearsal/session/step',
+    '/v1/station/originman-dance-cpu-rehearsal/session/close',
+    '/v1/station/originman/teleop',
+    '/v1/station/originman/teleop/stop',
   ]);
   if (!allowed.has(pathname)) return null;
   const method = options.method ?? 'GET';

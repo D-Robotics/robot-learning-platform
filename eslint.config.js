@@ -238,6 +238,32 @@ export default tseslint.config(
     },
   },
   {
+    // Modularized classic-script view chunks extracted from `app.js`. They
+    // share the top-level classic-script scope with `app.js` (so cross-file
+    // globals are intentionally shared), while retaining all correctness rules
+    // (stricter than the ignored monolith).
+    files: [
+      'services/sim2real-web/public/workbench-promotion-view.js',
+      'services/sim2real-web/public/workbench-telemetry-view.js',
+      'services/sim2real-web/public/workbench-station-view.js',
+      'services/sim2real-web/public/workbench-records-view.js',
+    ],
+    languageOptions: {
+      globals: {
+        // Defined by workbench-records-view.js and consumed as a classic-script
+        // global by agent-chat.js.
+        wireFeedbackControl: 'off',
+      },
+    },
+    rules: {
+      'no-undef': 'off',
+      'no-unused-vars': 'off',
+      'no-empty': 'off',
+      'prefer-const': 'off',
+      'no-useless-escape': 'off',
+    },
+  },
+  {
     files: ['services/sim2real-web/public/*.mjs', 'plugins/rdk-robot-learning-platform/ui/*.mjs'],
     languageOptions: { sourceType: 'module' },
   },

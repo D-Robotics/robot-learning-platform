@@ -139,7 +139,9 @@ Mock 的 `completed` 只表示协议演练完成，不代表真实 PPO 权重或
 | 板端延迟 rehearsal（上板时序证据）         | 🧩 代码门禁已具备            | `services/sim2real-web/board-latency-rehearsal.py` 复用真实 runtime 加载路径在板上采样，产出 `board-onnx` 收据；`validateArtifactForDeployment` 对**声称可部署**的制品强制要求新鲜、同字节、达标且自洽的收据，训练主机的 `host-torch` 数字不再能替代它。探针与门禁一致性见 `npm run verify:board-latency`；**收据自动入库与真实 X5 测量待现场验收**，见 [docs/host-station.md](docs/host-station.md) |
 | 生产加固（CSP / 限流 / 结构化日志 / 指标） | ✅                           | 自家页面严格 `script-src 'self'`、进程内限流 429、JSON 行日志、Prometheus `/metrics`；MicroDuck 上游 bundle 所在的 `/mujoco` 刻意放宽，见 [docs/operations.md](docs/operations.md)                                                                                                                                                                                                                   |
 | 遥测有界读 + 保留策略                      | ✅                           | 小 `limit` 的遥测列表不再解析整个分片；可按天淘汰过期遥测（默认关闭），见 [docs/scalability.md](docs/scalability.md)                                                                                                                                                                                                                                                                                 |
-| 多实例部署                                 | 🟡 部分                      | **1 写 + N 只读副本**：写者持文件租约，第二个写者 fail-fast；只读副本用 `RDK_SIM2REAL_STORAGE_READ_ONLY=1` 安全扩读。多写者仍需 PostgreSQL + 对象存储，见 [docs/scalability.md](docs/scalability.md)                                                                                                                                                                                                 |
+| 多实例部署                                 | 🟡 路由已接线 / 生产待演练   | **1 写 + N 只读副本 / 热备滚动发布**已落地（`services/sim2real-web/ha/`）；**`Sim2RealStoragePort` + PostgreSQL 适配器**已接入 `server.ts` 启动链与全量台账路由（本地 PostgreSQL 16.14 + 非超级用户 `FORCE RLS` + 双 Express 并发多写者 + 不可变签名对象存储回滚已由 `npm run verify:postgres-drill` 实证）；正式多人云端仍需独立 PostgreSQL 与生产对象存储，见 [docs/scalability.md](docs/scalability.md) |
+| **OriginMan 3D 工作台 / Mode A 遥操 / X5 零依赖 50 Hz 推理** | ✅ 软件与板端契约 / 🧩 现场归档待补 | `0.7.42–0.7.43` 补齐 3D 实时演进回放、Mode A 双开关+350ms 看门狗真机遥操、纯 NumPy 50 Hz ONNX 推理（出厂 X5 免装 `onnxruntime`）与一键板端体检/SSH 装 Agent；与 Core 控制面的双层边界由 `npm run verify:layers`（ADR `D-007`）与 `RDK_MCP_TOOLSETS=core-only` 锁定 |
+| **教室 30–50 并发加固**                    | ✅                           | Group Commit 写合并、`WeakMap` 惰性索引、`AsyncSemaphore` + `SingleFlight`、单出口 NAT 静态资源免扣限流，由 `npm run verify:concurrency` 复验 |
 
 <div align="center">
 
@@ -293,9 +295,9 @@ PostgreSQL、对象存储和租户配额服务。
 
 ## 上游与许可证
 
-本项目以 **Apache-2.0** 发布，完整原文见根目录 [`LICENSE`](LICENSE)。第三方集成方向及其许可证边界记录在 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+本项目以 **Apache-2.0** 发布，完整原文见根目录 [`LICENSE`](LICENSE)，版权声明见根目录 [`NOTICE`](NOTICE)（版本号与内置插件统一为 `0.7.44`）。第三方集成方向及其许可证边界记录在 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)；内置 Agent 预发布依赖评估与隔离守卫见 [`docs/dsh-dependency-assessment.md`](docs/dsh-dependency-assessment.md)。
 
-MicroDuck 浏览器资源的上游 commit、仓库和许可证边界记录在 [`services/mujoco-web/MICRODUCK-UPSTREAM.md`](services/mujoco-web/MICRODUCK-UPSTREAM.md)；仓库不重新分发上游静态 bundle。`LICENSE` 的 APPENDIX 保留上游占位符，版权主体写法由发布方确认，公开发布前请走一遍 [`docs/release-checklist.md`](docs/release-checklist.md)。
+MicroDuck 浏览器资源的上游 commit、仓库和许可证边界记录在 [`services/mujoco-web/MICRODUCK-UPSTREAM.md`](services/mujoco-web/MICRODUCK-UPSTREAM.md)；仓库不重新分发上游静态 bundle。公开发布前请确认 `NOTICE` 的最终法务主体写法并走一遍 [`docs/release-checklist.md`](docs/release-checklist.md)。
 
 更多说明：
 

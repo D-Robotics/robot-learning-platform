@@ -304,6 +304,41 @@ class BoardAgentHttpOriginmanTeleopTests(unittest.TestCase):
             if agent._originman_teleop_controller is not None:
                 agent._originman_teleop_controller.shutdown()
 
+    def test_ros2_backend_sources_setup_script_under_systemd_without_ros2_in_path(self):
+        from unittest import mock
+
+        tmpdir = tempfile.mkdtemp(prefix="om-teleop-ros2-")
+        try:
+            fake_setup = os.path.join(tmpdir, "setup.bash")
+            with open(fake_setup, "w", encoding="utf-8") as fh:
+                fh.write("# fake tros setup\n")
+            spawned = []
+            with mock.patch.object(teleop_mod.shutil, "which", return_value=None), mock.patch.object(
+                teleop_mod.subprocess, "Popen", side_effect=lambda cmd, **kw: spawned.append(cmd)
+            ):
+                backend = teleop_mod.Ros2CmdVelTeleopBackend(ros2_setup=fake_setup)
+                with mock.patch.object(backend, "_ensure_rclpy_publishers", return_value=False):
+                    res = backend.start_drive("walk-forward")
+                    act = backend.run_gesture("stand")
+            self.assertTrue(res["ok"])
+            self.assertTrue(act["ok"])
+            self.assertEqual(len(spawned), 3)
+            self.assertEqual(spawned[0][0], "bash")
+            self.assertIn(fake_setup, spawned[0])
+            self.assertIn("/cmd_vel", spawned[0])
+            self.assertIn("/originman/action_group", spawned[2])
+
+            with mock.patch.object(teleop_mod.shutil, "which", return_value=None), mock.patch.object(
+                teleop_mod.Ros2CmdVelTeleopBackend, "find_ros2_setup_script", return_value=fake_setup
+            ), mock.patch.object(teleop_mod.importlib, "import_module", side_effect=ImportError("no rclpy")):
+                detected, available, _ = teleop_mod.detect_teleop_backend(
+                    service_probe=lambda: True, has_hiwonder_agc=False
+                )
+            self.assertEqual(detected.name, "ros2_cmdvel_action")
+            self.assertIn("ros2_cmdvel_action", available)
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()

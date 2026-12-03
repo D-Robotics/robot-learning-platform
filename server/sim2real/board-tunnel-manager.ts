@@ -110,6 +110,23 @@ interface TunnelState {
   localPort: number;
   startedAt: number;
   lastExit?: { code: number | null; signal: NodeJS.Signals | null };
+  boardModel?: string;
+  boardPlatform?: string;
+}
+
+function inferBoardPlatform(boardModel?: string, profile?: string): string | undefined {
+  const model = String(boardModel ?? '').trim();
+  if (/\bRDK\s*X5\b/i.test(model)) return 'rdk-x5';
+  if (/\bRDK\s*S100\b/i.test(model)) return 'rdk-s100';
+  if (/\bRDK\s*S600\b/i.test(model)) return 'rdk-s600';
+  if (/\bRDK\s*X3\b/i.test(model)) return 'rdk-x3';
+  const prof = String(profile ?? '')
+    .trim()
+    .toLowerCase();
+  if (prof.startsWith('rdk-x5-')) return 'rdk-x5';
+  if (prof.startsWith('rdk-s100-')) return 'rdk-s100';
+  if (prof.startsWith('rdk-s600-')) return 'rdk-s600';
+  return undefined;
 }
 
 type DeviceConnectionTunnelResult = { url: string; probe: TunnelProbeResult } | { error: string };
@@ -449,6 +466,26 @@ export function listDeviceConnections(owner?: string): DeviceConnectionRecord[] 
     .map(({ ownerKey: _ownerKey, ...publicRecord }) => publicRecord);
 }
 
+/** Live tunnel status and probed board identity for a saved SSH connection. */
+export function deviceConnectionMetadata(
+  id: string,
+  owner?: string,
+  profile?: string,
+): { tunnelActive: boolean; boardPlatform?: string; boardModel?: string } {
+  const state = tunnels.get(tunnelKey(id, owner));
+  const tunnelActive = Boolean(
+    state && state.process.exitCode === null && state.process.signalCode === null,
+  );
+  const boardModel = tunnelActive ? state?.boardModel : undefined;
+  const boardPlatform =
+    (tunnelActive ? state?.boardPlatform : undefined) ?? inferBoardPlatform(boardModel, profile);
+  return {
+    tunnelActive,
+    ...(boardPlatform ? { boardPlatform } : {}),
+    ...(boardModel ? { boardModel } : {}),
+  };
+}
+
 /** The loopback agent URL of a connection, if its tunnel is up. */
 export function deviceConnectionAgentUrl(id: string, owner?: string): string | null {
   const { matches } = ownerScope(owner);
@@ -658,6 +695,13 @@ async function openDeviceConnectionTunnelInternal(
   if (!probe.ok) {
     await closeDeviceConnectionTunnel(id, owner);
     return { error: probe.message };
+  }
+  const liveState = tunnels.get(key);
+  if (liveState) {
+    const probedModel = probe.agentInfo?.boardModel;
+    if (probedModel) liveState.boardModel = probedModel;
+    const probedPlatform = inferBoardPlatform(probedModel, record.profile);
+    if (probedPlatform) liveState.boardPlatform = probedPlatform;
   }
 
   // Persist the healthy state so the UI can show it after refresh.  Read the

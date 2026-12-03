@@ -14,12 +14,17 @@ export default defineConfig({
     fileParallelism: false,
     coverage: {
       provider: 'v8',
-      // Coverage is reported over the TypeScript sources the vitest suites
-      // exercise. Build output, the legacy browser monolith and the Node
-      // verify scripts are out of scope; including them would drown the
-      // signal (services/sim2real-web/public/app.js alone is 5k+ lines that
-      // no unit test loads).
-      include: ['server/**/*.ts', 'shared/**/*.ts', 'services/**/*.ts'],
+      // Coverage includes TypeScript sources plus pure core frontend logic
+      // modules (`workbench-core.js`, `telemetry-core.js`, `run-inspector-core.js`).
+      // DOM-coupled view scripts remain validated by JSDOM behavior suites.
+      include: [
+        'server/**/*.ts',
+        'shared/**/*.ts',
+        'services/**/*.ts',
+        'services/sim2real-web/public/workbench-core.js',
+        'services/sim2real-web/public/telemetry-core.js',
+        'services/sim2real-web/public/run-inspector-core.js',
+      ],
       exclude: [...coverageConfigDefaults.exclude, '**/*.test.ts', '**/*.spec.ts'],
       // Vitest 5's V8 remapper counts function boundaries more precisely than
       // the Vitest 4 configuration this file was calibrated under. Re-measured

@@ -7,15 +7,16 @@ description: 导出 OriginMan 跟跳 X5 CPU 部署包并引导上板自检与扶
 
 交付真实设备状态或受控动作证据。参考：[工具目录](../../references/tool-catalog.md)、[连接契约](../../references/connection-contract.md)、[设备契约](../../references/device-contracts.md)、[用户工作流](../../references/user-journeys.md)、[新机接入与有限验证](../../references/originman-onboarding.md)；首次接入/换机复测先读 [robot-acceptance](../robot-acceptance/SKILL.md)。区分 `connectionId` 与 `deviceId`，不拿历史首条充数。
 
-## OriginMan 参考跟跳 X5 真机全流程（平台托管首选 + 离线包回退）
+## OriginMan 参考跟跳 X5 真机全流程（RDK Studio 离线包首选 + 服务端直连隧道托管）
 
-节拍舞（`dance-v2`）仅支持仿真、X5 零致动验收（`rdk_originman_dance_cpu_rehearse`）与 X5 板端推理闭环 MuJoCo 视频回放（`rdk_originman_board_closed_loop`）；参考跟跳（`custom-policy-originman-reference-v2`，含预置/编排/自定义 `.d6a`/`.npz`/`.json` 导入）按以下自然语言闭环上 RDK X5 真机：
+节拍舞（`dance-v2`）、站立恢复（`14→2`）与模仿学习（ACT/DP）当前不可直接上 OriginMan 真机（其中 `dance-v2` 仅支持仿真、X5 零致动验收 `rdk_originman_dance_cpu_rehearse` 与板端推理闭环 MuJoCo 回放 `rdk_originman_board_closed_loop`）；**参考跟跳（`custom-policy-originman-reference-v2`，含预置/编排/自定义 `.d6a`/`.npz`/`.json` 导入）**按以下自然语言闭环上 RDK X5 真机（严禁误走通用的 `rdk_artifact_promote` / `rdk_deployment_preflight` / `rdk_board_policy_stage/load/start`）：
 
-1. **板端环境体检与准备（免装 onnxruntime、免手工 SSH）**：内置纯 NumPy 50Hz ONNX 引擎，出厂 RDK X5 只要有系统 Python + NumPy 即可直接推理 MLP/参考跟跳策略（误差 < 5e-6）。调 `rdk_originman_board_env({ action: "check" })` 核对推理后端、`originman.service` 占用状态、`/dev/ttyS1`、相机 `cv2` 与 BoardAgent 版本；用户确认后可调 `rdk_originman_board_env({ action: "prepare", stopOriginmanService | startOriginmanService, installOpencv, installOnnxruntime })` 一键启停服务或按需装包，旧版/新机可直接调 `rdk_originman_board_env({ action: "deploy-agent", confirm: true })` 通过 SSH 一键安装/升级 BoardAgent。
-2. **第一阶段：一键推包 + 零致动自检**：调 `rdk_originman_dance_cpu_rehearse({ runId, deviceId, mode: "stage-preflight" })` 将完整 X5 CPU 部署包推到板端并跑只读 `--preflight`（0 舵机写入），通过后取得短期 `preflightToken`。如需修正个体零位，调 `rdk_originman_board_calibrate({ runId, action: "check" })` 零致动读取 18 路偏差，确认后 `action: "apply"` 安全写回 `joint_map.json` 并自动复验刷新 `preflightToken`。
-3. **强制人工扶机门禁**：自检后**必须停下**，汇报电池电压、IMU 倾角、舵机状态和全舞时长，等用户下一轮明确回复“确认启动/扶稳了”。
-4. **第二阶段：平台托管真机启动、状态监控、急停与自动回执**：收到明确扶机确认后调 `rdk_originman_board_run({ runId, deviceId, preflightToken, confirm: "YES", mode: "safe" })` 启动谨慎首跑（稳后可确认阶梯放权到 `staged` / `full`）；运行中随时用 `rdk_originman_board_status` 查进度，喊停随时调 `rdk_originman_board_stop` 急停。跑完或停机后平台**自动把带板端核验的回执写入部署台账（`attested=true`）**，无需手工复制 `ACT_STOP`。
-5. **离线/旧版 BoardAgent 回退路径**：若设备未登记或运行旧版 BoardAgent，走 `rdk_originman_cpu_bundle_export`（未加载先 `mcp__studio__discover_configured_tools` 或 `load_tools({"query":"rdk_originman_cpu_bundle_export"})`）：① 单文件上传 `zipPath` 到 `remoteZipPath`；② 执行 1 条 `boardWorkflow.oneShotPreflightCommand` 完成解压、SHA-256、50 Hz 合成推理与只读 `--selftest`（离线缺 `onnxruntime` 按 `step2bOfflineOnnxruntimeFallback` 安装）；③ 人工扶机确认后执行 `python3 act_onnx.py --bundle . --safe --confirm YES --csv /tmp/run-safe.csv`，结束后用 `rdk_deployment_record_board_run` 回写台账。
+1. **RDK Studio 桌面/桥接连板首选路径（零 BoardAgent 桥接阻断、只读免审批、免装 `onnxruntime`）**：直接调 `rdk_originman_cpu_bundle_export({ runId })`（省略 `runId` 先列出已核验候选；未加载先 `mcp__studio__discover_configured_tools` 或 `load_tools({"query":"rdk_originman_cpu_bundle_export"})`）：
+   - **步骤 1（推包）**：通过宿主能力单文件上传 `zipPath` 到板端 `remoteZipPath`（勿逐个传散文件）。
+   - **步骤 2（只读零致动自检）**：在板端执行 1 条 `boardWorkflow.oneShotPreflightCommand`（自动解压并完成 `SHA256SUMS.txt`、50 Hz 合成推理与只读 `--selftest`，不动电机无需 `--confirm YES`；`act_onnx.py` 已内置纯 NumPy 50 Hz ONNX 引擎，出厂 X5 只要有系统 Python + NumPy 即可直接推理）。若回报 `originman_service_active`，先 `sudo systemctl stop originman.service` 后复跑自检；仅极少数不兼容算子报 `onnxruntime_missing` 时再按 `step2bOfflineOnnxruntimeFallback` 安装。
+   - **步骤 3（强制人工扶机门禁）**：自检后**必须停下**，向用户汇报电池电压（`≥12.75V`）、IMU 直立倾角、18 路舵机读数与推荐全舞时长（如需单机零位标定可先跑 `python3 act_onnx.py --bundle . --calibrate-scale-check`），等用户下一轮明确回复“确认启动/扶稳了”。
+   - **步骤 4（减权首跑与台账回写）**：收到扶机确认后先执行谨慎首跑 `python3 act_onnx.py --bundle . --safe --confirm YES --csv /tmp/run-safe.csv`（`alpha=0.25, speed=0.5`，自动跑满整支舞），稳定后再按用户确认阶梯放权至 `--alpha 0.6 --speed 1.0` / `--alpha 1.0 --speed 1.0`。结束后调用 `rdk_deployment_record_board_run` 将板端 `ACT_STOP` / `.summary.json` 回写到平台部署台账，需要恢复遥控时再执行 `sudo systemctl start originman.service`。
+2. **服务端直连 SSH 隧道 + 新版 BoardAgent 托管路径（可选）**：仅当平台服务端已建立直连 X5 的 SSH 隧道且板端已装新版 `board-agent-x5.py` 时，可依次调用 `rdk_originman_board_env({ action: "check" | "prepare" })` → `rdk_originman_dance_cpu_rehearse({ runId, deviceId, mode: "stage-preflight" })` → 可选 `rdk_originman_board_calibrate` → 停下等扶机确认 → `rdk_originman_board_run({ runId, deviceId, preflightToken, confirm: "YES", mode: "safe" })` / `rdk_originman_board_status` / `rdk_originman_board_stop`（跑完自动写台账 `attested=true`）。若托管接口报隧道不可用（503 `ORIGINMAN_*_TUNNEL_REQUIRED`）或旧版 Agent（409），立即无缝改走上方步骤 1 的 `rdk_originman_cpu_bundle_export`。
 
 ## 通用设备、BoardAgent、策略与机械臂
 

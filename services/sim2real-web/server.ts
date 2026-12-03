@@ -21,6 +21,7 @@ import type { Server as HttpServer } from 'node:http';
 import express, { type Express } from 'express';
 
 import { MICRODUCK_SIM2REAL_CONTRACT, SIM2REAL_SCHEMA_VERSION } from '../../shared/sim2real.js';
+import { getProductLayerManifest } from '../../shared/product-layers.js';
 import type { DshImageUpload } from '../../shared/dsh-chat.js';
 import {
   createDeviceBoardDetectRouter,
@@ -104,6 +105,12 @@ import {
   isSim2RealStorageReadOnly,
   sim2RealStorageReadiness,
 } from '../../server/sim2real/sim2real-store.js';
+import {
+  initializeSim2RealStoragePort,
+  setActiveExternalStoragePort,
+  shutdownSim2RealStoragePort,
+  type Sim2RealStoragePort,
+} from '../../server/sim2real/storage-port.js';
 import {
   studioSsoAdapterConfigured,
   studioSsoAdapterMode,
@@ -884,8 +891,19 @@ async function proxyMicroduck(request: express.Request, response: express.Respon
   }
 }
 
-export function createSim2RealWebApp(): Express {
+export interface Sim2RealWebAppOptions {
+  /** Optional storage port (e.g. PostgreSQL multi-writer adapter) injected at startup or in tests. */
+  storagePort?: Sim2RealStoragePort;
+}
+
+export function createSim2RealWebApp(options: Sim2RealWebAppOptions = {}): Express {
+  if (options.storagePort) {
+    setActiveExternalStoragePort(options.storagePort);
+  }
   const app = express();
+  if (options.storagePort) {
+    app.locals.storagePort = options.storagePort;
+  }
   const runQuery = createRunQuery();
   app.disable('x-powered-by');
   if (parseTrustProxyFlag(process.env.EXPRESS_TRUST_PROXY)) app.set('trust proxy', 1);
@@ -1138,6 +1156,7 @@ export function createSim2RealWebApp(): Express {
     response.json({
       ok: true,
       runtime: dsh ? 'dsh' : dshRuntimeEnabled() ? 'dsh-configured' : 'legacy',
+      productLayers: getProductLayerManifest(),
       capabilities: listCapabilities(),
       dsh: {
         configured: dshRuntimeEnabled(),
@@ -1788,6 +1807,7 @@ export function createSim2RealWebApp(): Express {
     createSim2RealRouter(
       { runOnDevice, auth: studioSsoAuth },
       {
+        ...(options.storagePort ? { storagePort: options.storagePort } : {}),
         ...(dobsReporter.enabled
           ? {
               onTelemetryIngestFailure: (failure: {
@@ -1819,6 +1839,7 @@ export function createSim2RealWebApp(): Express {
       { runOnDevice, auth: studioSsoAuth },
       {
         prefix: SIM2REAL_VERSIONED_API_PREFIX,
+        ...(options.storagePort ? { storagePort: options.storagePort } : {}),
         registerRunMaintenance: (reconcile) => {
           app.locals.reconcileLocalWorkerRuns = reconcile;
         },
@@ -2395,7 +2416,9 @@ export function closeSim2RealWebServer(options: Sim2RealShutdownOptions): Promis
       server.closeIdleConnections?.();
     });
 
-    void Promise.all([serverClosed, dshDispose, dobsFlush]).then(([closeCode]) => {
+    const storageDispose = shutdownSim2RealStoragePort().catch(() => {});
+
+    void Promise.all([serverClosed, dshDispose, dobsFlush, storageDispose]).then(([closeCode]) => {
       finish(closeCode);
     });
   });
@@ -2409,7 +2432,8 @@ export async function startSim2RealWebServer(): Promise<void> {
     console.warn('[sim2real-web] SSO session restore skipped:', redactInternalError(error));
   });
 
-  const app = createSim2RealWebApp();
+  const storagePort = await initializeSim2RealStoragePort();
+  const app = createSim2RealWebApp({ storagePort });
   // Product atoms are discoverable by DSH without exposing arbitrary routes.
   const atoms: Array<[string, string, boolean]> = [
     ['workspace.overview', '读取模型、设备和训练资源状态', true],
@@ -2485,6 +2509,8 @@ export async function startSim2RealWebServer(): Promise<void> {
         envConfig.port +
         ' (role=' +
         (isSim2RealStandbyMode() ? 'standby' : 'primary') +
+        ', storage=' +
+        storagePort.backend +
         ', contract=' +
         MICRODUCK_SIM2REAL_CONTRACT.id +
         ')',

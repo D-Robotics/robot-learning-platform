@@ -6,7 +6,16 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const html = fs.readFileSync(path.join(here, 'public', 'index.html'), 'utf8');
-const app = fs.readFileSync(path.join(here, 'public', 'app.js'), 'utf8');
+const app = [
+  'workbench-core.js',
+  'workbench-promotion-view.js',
+  'workbench-telemetry-view.js',
+  'workbench-station-view.js',
+  'workbench-records-view.js',
+  'app.js',
+]
+  .map((name) => fs.readFileSync(path.join(here, 'public', name), 'utf8'))
+  .join('\n');
 const catalog = fs.readFileSync(path.join(here, 'public', 'workbench-catalog.js'), 'utf8');
 const onboarding = fs.readFileSync(path.join(here, 'public', 'onboarding.js'), 'utf8');
 const agentChat = fs.readFileSync(path.join(here, 'public', 'agent-chat.js'), 'utf8');
@@ -560,6 +569,15 @@ assert.ok(
   catalogTag !== -1 && appTag !== -1 && catalogTag < appTag,
   'workbench-catalog.js must load BEFORE app.js: app.js reads RDK_WORKBENCH_CATALOG synchronously',
 );
+for (const mod of [
+  './workbench-core.js',
+  './workbench-promotion-view.js',
+  './workbench-telemetry-view.js',
+  './workbench-station-view.js',
+]) {
+  const modTag = html.indexOf(mod);
+  assert.ok(modTag !== -1 && modTag < appTag, `${mod} must load BEFORE app.js`);
+}
 assert.match(
   catalog,
   /kick-left.*keys: \['Q'\]/,

@@ -824,3 +824,91 @@ test('exportOriginmanCpuBundle resolves prefix runId, extracts verified ZIP entr
     (err) => err.code === 'CPU_BUNDLE_DIGEST_MISMATCH',
   );
 });
+
+test('Route B handoffs: deploy-agent preserves oneLineCommand on error and stage-preflight resolves prefix + unique X5', async (t) => {
+  const fullRunId = '9a8b7c6d-4455-6677-8899-aabbccddeeff';
+  const sha256 = 'f'.repeat(64);
+  let devices = [
+    { id: 'studio-x5-only', name: 'Studio X5', status: 'connected', boardPlatform: 'rdk-x5' },
+  ];
+  const f = await fixture(t, async (url, options) => {
+    const u = new URL(url);
+    if (u.pathname.endsWith('/device-connections/conn-1/deploy-agent')) {
+      return Response.json(
+        {
+          ok: false,
+          error: 'SSH_UNAVAILABLE',
+          message: '云端服务端未检测到 ssh 客户端',
+          oneLineCommand:
+            'RDK_X5_SSH_TARGET=root@192.168.127.10 ./scripts/install-x5-board-agent.sh',
+        },
+        { status: 502 },
+      );
+    }
+    if (u.pathname.endsWith('/runs/9a8b7c6d')) {
+      return Response.json({
+        ok: true,
+        run: {
+          id: fullRunId,
+          status: 'completed',
+          mock: false,
+          contractId: 'custom-policy-originman-reference-v2',
+          metrics: { trainingSteps: 503808 },
+          artifact: { format: 'onnx', sha256, deployable: false },
+        },
+      });
+    }
+    if (u.pathname.endsWith('/board-station/devices')) {
+      return Response.json({ ok: true, devices });
+    }
+    if (u.pathname.endsWith('/board-station/originman-cpu-bundle/stage-preflight')) {
+      assert.equal(u.searchParams.get('deviceId'), 'studio-x5-only');
+      assert.deepEqual(JSON.parse(options.body), { runId: fullRunId });
+      return Response.json({
+        ok: true,
+        runId: fullRunId,
+        deviceId: 'studio-x5-only',
+        policySha256: sha256,
+        staged: true,
+        preflightPassed: true,
+        motorsTouched: false,
+        motionAuthorized: false,
+      });
+    }
+    throw new Error('Unexpected URL: ' + url);
+  });
+
+  // 1. deploy-agent 502 preserves oneLineCommand instead of throwing a bare PluginRequestError.
+  const deployFail = await f.core.originmanBoardEnv({
+    action: 'deploy-agent',
+    confirm: true,
+    connectionId: 'conn-1',
+  });
+  assert.equal(deployFail.ok, false);
+  assert.equal(deployFail.error, 'SSH_UNAVAILABLE');
+  assert.match(deployFail.oneLineCommand, /install-x5-board-agent\.sh/);
+
+  // 2. stage-preflight accepts >=8-char hex runId prefix and auto-selects the single connected X5.
+  const staged = await f.core.rehearseOriginmanDanceCpu({
+    runId: '9a8b7c6d',
+    mode: 'stage-preflight',
+  });
+  assert.equal(staged.phase, 'stage-preflight');
+  assert.equal(staged.runId, fullRunId);
+  assert.equal(staged.deviceId, 'studio-x5-only');
+
+  // 3. stage-preflight with multiple connected X5s blocks and includes devices list.
+  devices = [
+    { id: 'studio-x5-a', name: 'X5 A', status: 'connected', boardPlatform: 'rdk-x5' },
+    { id: 'studio-x5-b', name: 'X5 B', status: 'connected', boardPlatform: 'rdk-x5' },
+  ];
+  const multi = await f.core.rehearseOriginmanDanceCpu({
+    runId: '9a8b7c6d',
+    mode: 'stage-preflight',
+  });
+  assert.equal(multi.blocker, 'x5-device-id-required');
+  assert.deepEqual(multi.devices, [
+    { id: 'studio-x5-a', name: 'X5 A' },
+    { id: 'studio-x5-b', name: 'X5 B' },
+  ]);
+});

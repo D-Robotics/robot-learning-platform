@@ -85,7 +85,7 @@ function alignReferenceSteps(steps) {
  */
 export async function iterateReferenceDance(
   input,
-  { upstream, baseUrl, signal, contextId: fallbackContextId },
+  { upstream, baseUrl, signal, contextId: fallbackContextId, defaultComputeResourceId = null },
 ) {
   if (!upstream?.submitOriginmanMotion) {
     throw Error('请先连接机器人学习平台，再启动参考跟跳自动迭代。');
@@ -280,7 +280,7 @@ export async function iterateReferenceDance(
   }
 
   const computeResourceId = await resolveComputeId(
-    input.computeResourceId ?? parentRun?.computeResourceId,
+    input.computeResourceId ?? defaultComputeResourceId ?? parentRun?.computeResourceId,
   );
   const desiredSteps = hasRunId
     ? Math.min(totalBudget, Math.max(262_144, previousSteps > 0 ? previousSteps * 2 : 262_144))

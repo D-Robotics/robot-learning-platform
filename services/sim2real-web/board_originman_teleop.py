@@ -188,12 +188,29 @@ class Ros2CmdVelTeleopBackend:
     name = "ros2_cmdvel_action"
     dry_run = False
 
+    _ROS2_SETUP_CANDIDATES = (
+        "/opt/tros/humble/setup.bash",
+        "/opt/tros/setup.bash",
+        "/opt/ros/humble/setup.bash",
+        "/opt/ros/foxy/setup.bash",
+    )
+
+    @classmethod
+    def find_ros2_setup_script(cls):
+        env_setup = str(os.environ.get("RDK_TROS_SETUP") or "").strip()
+        candidates = (env_setup, *cls._ROS2_SETUP_CANDIDATES) if env_setup else cls._ROS2_SETUP_CANDIDATES
+        for candidate in candidates:
+            if candidate and os.path.isfile(candidate):
+                return candidate
+        return None
+
     def __init__(
         self,
         cmd_vel_topic=None,
         action_topic=None,
         publish_twist_fn=None,
         publish_action_fn=None,
+        ros2_setup=None,
     ):
         self.cmd_vel_topic = self._sanitize_topic(
             cmd_vel_topic
@@ -212,7 +229,29 @@ class Ros2CmdVelTeleopBackend:
         self._twist_pub = None
         self._action_pub = None
         self._ros2_bin = shutil.which("ros2")
+        self._ros2_setup = (
+            ros2_setup if ros2_setup is not None else self.find_ros2_setup_script()
+        )
         self._motors_touched = False
+
+    def _spawn_ros2_pub(self, topic, msg_type, payload):
+        if self._ros2_bin:
+            cmd = [self._ros2_bin, "topic", "pub", "--once", topic, msg_type, payload]
+        elif self._ros2_setup:
+            cmd = [
+                "bash",
+                "-c",
+                'source "$1" >/dev/null 2>&1 && exec ros2 topic pub --once "$2" "$3" "$4"',
+                "rdk-originman-teleop",
+                self._ros2_setup,
+                topic,
+                msg_type,
+                payload,
+            ]
+        else:
+            return False
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True
 
     @staticmethod
     def _sanitize_topic(value, default):
@@ -255,26 +294,14 @@ class Ros2CmdVelTeleopBackend:
                 self._twist_pub.publish(msg)
                 self._motors_touched = True
                 return True
-        if self._ros2_bin:
+        if self._ros2_bin or self._ros2_setup:
             payload = (
                 f"{{linear: {{x: {linear_x:.3f}, y: 0.0, z: 0.0}}, "
                 f"angular: {{x: 0.0, y: 0.0, z: {angular_z:.3f}}}}}"
             )
-            subprocess.Popen(
-                [
-                    self._ros2_bin,
-                    "topic",
-                    "pub",
-                    "--once",
-                    self.cmd_vel_topic,
-                    "geometry_msgs/msg/Twist",
-                    payload,
-                ],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            self._motors_touched = True
-            return True
+            if self._spawn_ros2_pub(self.cmd_vel_topic, "geometry_msgs/msg/Twist", payload):
+                self._motors_touched = True
+                return True
         return False
 
     def _emit_action(self, action_name):
@@ -291,22 +318,14 @@ class Ros2CmdVelTeleopBackend:
                 self._action_pub.publish(msg)
                 self._motors_touched = True
                 return True
-        if self._ros2_bin:
-            subprocess.Popen(
-                [
-                    self._ros2_bin,
-                    "topic",
-                    "pub",
-                    "--once",
-                    self.action_topic,
-                    "std_msgs/msg/String",
-                    f"{{data: '{action_name}'}}",
-                ],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            self._motors_touched = True
-            return True
+        if self._ros2_bin or self._ros2_setup:
+            if self._spawn_ros2_pub(
+                self.action_topic,
+                "std_msgs/msg/String",
+                f"{{data: '{action_name}'}}",
+            ):
+                self._motors_touched = True
+                return True
         return False
 
     def info(self):
@@ -474,7 +493,9 @@ def detect_teleop_backend(
             importlib.import_module("rclpy")
             ros2_ready = True
         except Exception:
-            ros2_ready = bool(shutil.which("ros2"))
+            ros2_ready = bool(
+                shutil.which("ros2") or Ros2CmdVelTeleopBackend.find_ros2_setup_script()
+            )
     else:
         ros2_ready = bool(has_ros2)
 
