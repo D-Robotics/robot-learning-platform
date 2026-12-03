@@ -509,13 +509,14 @@ export function mountOriginmanReference({
 
   checkWorker.addEventListener('click', () => void updateWorkers(true));
   refreshWorkers.addEventListener('click', () => void updateWorkers(false));
-  workerSuggestion.addEventListener('click', () => {
+  workerSuggestion.addEventListener('click', async () => {
     if (worker.disabled) return;
-    const alternative = workerAlternative();
+    let alternative = workerAlternative();
     if (!alternative) {
-      void updateWorkers(false);
-      return;
+      await updateWorkers(false);
+      alternative = workerAlternative();
     }
+    if (!alternative || worker.disabled) return;
     worker.value = alternative.id;
     worker.dispatchEvent(new EventCtor('change'));
     worker.focus();
