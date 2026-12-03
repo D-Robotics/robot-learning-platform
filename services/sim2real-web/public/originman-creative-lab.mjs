@@ -1,47 +1,68 @@
 /**
- * OriginMan Creative Lab — unified interactive 3D workbench integrating all 8
- * OriginMan features inside the main Studio workbench:
- * 1) Video/Webcam retargeting  2) BGM beat choreo + MV  3) 2-DOF Expressive Head
- * 4) .d6a SQLite rejuvenation  5) Chaos Gauntlet arcade  6) 1v1 PK & Class Squad
- * 7) Mechanics X-Ray + Ghost Reference overlay           8) Draggable Keypose + CoM Balance
+ * OriginMan Action Creation Studio ("OriginMan 动作创作工坊")
+ *
+ * Strictly focused on the 4 end-to-end deployable 50 Hz trajectory creation workflows
+ * that feed directly into RTX 5090 PPO reference-tracking training and RDK X5 CPU bundles:
+ *   1) Video / Webcam pose retargeting -> 50 Hz reference trajectory
+ *   2) BGM beat-synced choreography -> 50 Hz reference trajectory
+ *   3) Legacy .d6a SQLite ActionGroup physics rejuvenation -> 50 Hz reference trajectory
+ *   4) Interactive Keypose timeline + CoM balance leveling -> 50 Hz reference trajectory
+ *
+ * Visual model: loads the real 21-STL OriginMan MuJoCo scene (`originman-scene-stl.json.gz`
+ * / `/api/sim2real/originman-motion/visual-scene`) via `OriginmanWebGL.create` with hardware-zoned
+ * materials so the robot matches the Live Sim Studio, Training Evolution, and Replay views.
  */
 
 import {
   computeOriginmanFK,
+  fkToMujocoBodies,
   ORIGINMAN_FPS,
   ORIGINMAN_JOINT_ORDER,
 } from './originman-kinematics.mjs';
-import { createHeadExpressiveController, HEAD_MODES } from './originman-head-expressive.mjs';
+import { createHeadExpressiveController } from './originman-head-expressive.mjs';
 import { synthesizeViralRetargetPreset } from './originman-pose-capture.mjs';
-import { createChaosPhysicsEngine } from './originman-chaos-gauntlet.mjs';
-import { createDuelEngine, createSquadShowcaseEngine } from './originman-stage-arena.mjs';
 import {
   buildBgmChoreoDeck,
-  buildChaosGauntletDeck,
   buildD6aLabDeck,
   buildKeyposeDeck,
   buildPoseCaptureDeck,
-  buildStageArenaDeck,
 } from './originman-creative-panels.mjs';
 import {
   el,
   ensureOriginmanWebGL,
+  loadBundledOriginmanStlScene,
+  resolveAppUrl,
   triggerDownloadJson,
 } from './originman-creative-decks.mjs';
 
-const DECK_LIST = [
+export const CREATIVE_DEPLOYABLE_DECKS = Object.freeze([
   { id: 'pose-capture', label: '📹 视频/摄像头扒舞' },
-  { id: 'bgm-choreo', label: '🎵 BGM 卡点 & MV' },
+  { id: 'bgm-choreo', label: '🎵 BGM 卡点编舞' },
   { id: 'd6a-lab', label: '💾 .d6a 物理焕新' },
-  { id: 'keypose', label: '🕺 拖拽摆 Pose' },
-  { id: 'gauntlet', label: '💥 全向踢馆赛' },
-  { id: 'arena', label: '⚔️ 同台 PK & 齐舞' },
-];
+  { id: 'keypose', label: '🕺 关键帧摆 Pose' },
+]);
+
+const CREATIVE_HEAD_PREVIEW_MODES = Object.freeze([
+  { id: 'off', label: '锁定归中（对齐 18 维训练契约）' },
+  { id: 'beat-nod', label: '节拍点头（仅预览 / 选配伴随轨）' },
+  { id: 'follow-arm', label: '跟随摆臂（仅预览 / 选配伴随轨）' },
+  { id: 'pointer-track', label: '盯紧鼠标（仅预览）' },
+]);
+
+function packBodyStress(jointStress) {
+  const out = new Float32Array(ORIGINMAN_JOINT_ORDER.length + 2);
+  if (!jointStress) return out;
+  for (let i = 0; i < ORIGINMAN_JOINT_ORDER.length; i++) {
+    out[i + 2] = Number(jointStress[i]) || 0;
+  }
+  return out;
+}
 
 export function mountOriginmanCreativeLab({
   container,
   document: doc = globalThis.document,
   window: win = globalThis.window,
+  fetchImpl = globalThis.fetch,
   onSendToTraining = null,
 } = {}) {
   if (!container) return null;
@@ -58,24 +79,19 @@ export function mountOriginmanCreativeLab({
   let activeReport = defaultDemo.raw.report;
   let currentFrame = 0;
   let playing = true;
-  let xrayEnabled = true;
+  let xrayEnabled = false;
   let ghostEnabled = false;
-  let keyposeStatic = null; // { pose, fk, rawPose }
+  let keyposeStatic = null; // { pose, fk, rawPose, label }
   let keyposeDirty = true;
-  let lastGauntletState = null;
-  let arenaSubMode = 'duel';
 
-  const headCtrl = createHeadExpressiveController({ mode: 'beat-nod', bpm: 112 });
-  const gauntlet = createChaosPhysicsEngine({ profile: 'rl-shield' });
-  const duelEngine = createDuelEngine('pd-vs-rl-push');
-  const squadEngine = createSquadShowcaseEngine({ count: 6, formation: 'chevron', bpm: 112 });
+  const headCtrl = createHeadExpressiveController({ mode: 'off', bpm: 112 });
 
-  // WebGL renderer instance (single canvas switching between articulated & arena modes)
+  // WebGL renderer instance (prefers real 21-STL MuJoCo model; falls back to articulated only if STL fails)
   let webglApi = null;
-  let rendererKind = null; // 'single' | 'arena'
+  let realVisualScene = null;
+  let rendererKind = null; // 'stl' | 'articulated'
   let renderer = null;
   let rendererGen = 0;
-  let pendingRendererKind = null;
   let pendingRendererPromise = null;
   let detachOrbit = null;
   let rafId = 0;
@@ -86,16 +102,16 @@ export function mountOriginmanCreativeLab({
   // --- Build Stage UI ---
   const stageCanvas = el(doc, 'canvas', {
     className: 'originman-creative-canvas',
-    'aria-label': 'OriginMan 3D 互动舞台画布',
+    'aria-label': 'OriginMan 3D 动作创作预览画布（原版 21-STL）',
   });
   const stageFallback = el(doc, 'p', {
     className: 'originman-creative-fallback',
     hidden: true,
-    text: '正在初始化 OriginMan 3D 舞台…（若当前浏览器未开启 WebGL2，仍可生成、柔化并导出 50Hz 轨迹送训）',
+    text: '正在初始化 OriginMan 原版 21-STL 3D 预览…（若当前浏览器未开启 WebGL2，仍可生成、柔化并导出 50Hz 轨迹送训）',
   });
   const stageBadge = el(doc, 'div', {
     className: 'originman-creative-stage-badge',
-    text: `${trajectoryLabel} · 50 Hz`,
+    text: `${trajectoryLabel} · 50 Hz · 原版 21-STL`,
   });
   const ghostDeltaBadge = el(doc, 'div', {
     className: 'originman-creative-ghost-badge',
@@ -113,29 +129,21 @@ export function mountOriginmanCreativeLab({
     ghostDeltaBadge,
   );
 
-  // Pointer gaze tracking on the 3D stage (Feature #3: "盯紧鼠标")
+  // Pointer gaze tracking on the 3D stage (when user enables pointer-track head preview)
   stageCanvas.addEventListener('pointermove', (event) => {
     const rect = stageCanvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     const nx = ((event.clientX - rect.left) / rect.width) * 2 - 1;
     const ny = ((event.clientY - rect.top) / rect.height) * 2 - 1;
     headCtrl.setPointer(nx, ny);
-    gauntlet.getHeadController().setPointer(nx, ny);
     if (keyposeStatic && headCtrl.getMode() === 'pointer-track') keyposeDirty = true;
   });
 
-  // Clicking on the stage in Chaos Gauntlet launches a dodgeball at chest!
-  stageCanvas.addEventListener('dblclick', () => {
-    if (activeDeck === 'gauntlet') {
-      fireGauntletImpact({ forceN: 6.4, angleDeg: 180, projectile: true });
-    }
-  });
-
-  // Stage toolbar: X-Ray, Ghost, Head Mode, Camera, Transport
+  // Stage toolbar: Transport, X-Ray, Ghost, Head Preview Mode, Camera
   const xrayBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    'aria-pressed': 'true',
+    'aria-pressed': 'false',
     text: '🔬 力学 X 光',
     onClick: () => setXRay(!xrayEnabled),
   });
@@ -151,15 +159,15 @@ export function mountOriginmanCreativeLab({
   const headSelect = el(
     doc,
     'select',
-    { 'aria-label': '选择 2 自由度头部戏精模式' },
-    HEAD_MODES.map((m) =>
-      el(doc, 'option', { value: m.id, text: `头部：${m.label}`, selected: m.id === 'beat-nod' }),
+    { 'aria-label': '选择 2 自由度头部预览模式' },
+    CREATIVE_HEAD_PREVIEW_MODES.map((m) =>
+      el(doc, 'option', { value: m.id, text: `头部预览：${m.label}`, selected: m.id === 'off' }),
     ),
   );
   headSelect.addEventListener('change', () => {
     headCtrl.setMode(headSelect.value);
-    gauntlet.getHeadController().setMode(headSelect.value);
     keyposeDirty = true;
+    renderSingleFrame();
   });
 
   const playBtn = el(doc, 'button', {
@@ -182,6 +190,7 @@ export function mountOriginmanCreativeLab({
     onInput: () => {
       currentFrame = Number(scrubber.value) || 0;
       keyposeStatic = null;
+      stageBadge.textContent = `${trajectoryLabel} · ${trajectory.joint_pos.length} 帧 @50Hz`;
       renderSingleFrame();
     },
   });
@@ -204,10 +213,14 @@ export function mountOriginmanCreativeLab({
   const telemetryStrip = el(doc, 'div', {
     className: 'originman-creative-telemetry',
     role: 'status',
-    text: 'CoM 余量：-- · 头部：节拍点头 · 帧 0/250',
+    text: 'CoM 余量：-- · 头部：锁定归中（对齐 18 维训练） · 帧 0/250',
   });
 
-  const sendStatus = el(doc, 'p', { className: 'small-note', role: 'status', text: '' });
+  const sendStatus = el(doc, 'p', {
+    className: 'small-note',
+    role: 'status',
+    text: '训练契约覆盖 18 维全身关节（头部自动归零）；经 GPU 训练通过质量门后可导出 RDK X5 CPU 真机部署包。',
+  });
 
   const sendToTrainBtn = el(doc, 'button', {
     type: 'button',
@@ -217,10 +230,10 @@ export function mountOriginmanCreativeLab({
       if (!trajectory?.joint_pos?.length) return;
       const handler = onSendToTraining || win.__rdkImportOriginmanTrajectory;
       if (typeof handler === 'function') {
-        sendStatus.textContent = `正在把「${trajectoryLabel}」（${trajectory.joint_pos.length} 帧 @50Hz）导入训练配置与物理预筛…`;
+        sendStatus.textContent = `正在把「${trajectoryLabel}」（${trajectory.joint_pos.length} 帧 @50Hz）导入训练配置与物理筛查…`;
         try {
           await handler(trajectory, trajectoryLabel, { headTrack, report: activeReport });
-          sendStatus.textContent = `已导入「${trajectoryLabel}」到参考轨迹跟跳工作台！`;
+          sendStatus.textContent = `已导入「${trajectoryLabel}」到参考轨迹跟跳工作台，可直接做物理筛查并启动 RTX 5090 训练。`;
         } catch (err) {
           sendStatus.textContent = `导入提示：${err.message}`;
         }
@@ -234,39 +247,46 @@ export function mountOriginmanCreativeLab({
   const exportTrajBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    text: '导出 50Hz JSON',
+    text: '导出 50Hz 参考轨迹 JSON',
     onClick: () => {
       if (!trajectory) return;
       triggerDownloadJson(doc, trajectory, `originman-${activeDeck}-50hz.json`);
-      sendStatus.textContent = `已导出 ${trajectory.joint_pos.length} 帧 50Hz 标准参考轨迹（头部通道已按训练契约归零）。`;
+      sendStatus.textContent = `已导出 ${trajectory.joint_pos.length} 帧 50Hz 标准参考轨迹（头部通道已按 18 维训练契约归零）。`;
     },
   });
 
   const exportHeadBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    text: '导出头部伴随轨',
+    text: '导出 2-DOF 头部伴随轨（选配）',
     onClick: () => {
       const sidecar = headTrack || headCtrl.synthesizeTrack(trajectory);
       triggerDownloadJson(doc, sidecar, `originman-${activeDeck}-head-track.json`);
-      sendStatus.textContent = `已导出 2-DOF 头部表现力伴随轨（${sidecar.head_pan.length} 帧）。`;
+      sendStatus.textContent = `已导出 2-DOF 头部伴随轨（${sidecar.head_pan.length} 帧，板端需通过 PWM1/PWM2 单独叠加）。`;
     },
   });
 
-  // --- Shared context exposed to all 6 decks ---
+  // --- Shared context exposed to all 4 deployable decks ---
+  function clearGhost() {
+    renderer?.setGhostFrame?.(null);
+    renderer?.setGhostPose?.(null);
+  }
+
   function setXRay(next) {
     xrayEnabled = Boolean(next);
     xrayBtn.setAttribute('aria-pressed', String(xrayEnabled));
     renderer?.setXRay?.(xrayEnabled);
     keyposeDirty = true;
+    renderSingleFrame();
   }
 
   function setGhost(next) {
     ghostEnabled = Boolean(next);
     ghostBtn.setAttribute('aria-pressed', String(ghostEnabled));
     ghostDeltaBadge.hidden = !ghostEnabled;
-    if (!ghostEnabled) renderer?.setGhostPose?.(null);
+    if (!ghostEnabled) clearGhost();
     keyposeDirty = true;
+    renderSingleFrame();
   }
 
   function loadTrajectory(nextTraj, opts = {}) {
@@ -285,38 +305,7 @@ export function mountOriginmanCreativeLab({
     if (opts.bpm) headCtrl.setBpm(opts.bpm);
     if (opts.enableGhost) setGhost(true);
     if (opts.enableXRay) setXRay(true);
-    void ensureRenderer('single').then(() => renderSingleFrame());
-  }
-
-  function fireGauntletImpact({ forceN = 6.4, angleDeg = 180, durationSec = 0.2, projectile = true, color = 0xf97316 } = {}) {
-    gauntlet.applyImpact({ forceN, angleDeg, durationSec });
-    if (projectile && renderer?.launchProjectile) {
-      const rad = (angleDeg * Math.PI) / 180;
-      renderer.launchProjectile({
-        from: [Math.cos(rad) * 0.68, Math.sin(rad) * 0.68, 0.34],
-        to: [0, 0, 0.25],
-        durationMs: 240,
-        color,
-      });
-    }
-  }
-
-  function setArenaMode(mode, opts = {}) {
-    arenaSubMode = mode;
-    if (mode === 'duel') {
-      duelEngine.loadPreset(opts.presetId || duelEngine.getPreset().id, trajectory);
-      if (activeDeck === 'arena') stageBadge.textContent = '1v1 同台 PK 竞技场';
-      void ensureRenderer('arena', { count: 2, formation: 'duel' });
-    } else {
-      squadEngine.configure({
-        count: opts.count ?? squadEngine.getState().count,
-        formation: opts.formation ?? squadEngine.getState().formation,
-        customTrajectory: trajectory,
-      });
-      const st = squadEngine.getState();
-      if (activeDeck === 'arena') stageBadge.textContent = `全班 ${st.count} 机齐舞大秀`;
-      void ensureRenderer('arena', { count: st.count, formation: st.formation });
-    }
+    void ensureRenderer().then(() => renderSingleFrame());
   }
 
   const deckCtx = {
@@ -335,55 +324,38 @@ export function mountOriginmanCreativeLab({
       playBtn.textContent = '暂停';
     },
     setHeadMode: (mode, bpm) => {
-      headCtrl.setMode(mode);
+      const valid = CREATIVE_HEAD_PREVIEW_MODES.some((m) => m.id === mode) ? mode : 'off';
+      headCtrl.setMode(valid);
       if (bpm) headCtrl.setBpm(bpm);
-      headSelect.value = mode;
+      headSelect.value = valid;
     },
     pushLivePose: (joints, face) => {
       if (face) headCtrl.setFaceTarget(face.faceX, face.faceY, face.confidence);
       const fk = computeOriginmanFK(joints);
-      keyposeStatic = { pose: joints, fk, rawPose: null };
+      keyposeStatic = { pose: joints, fk, rawPose: null, label: '摄像头实时采集' };
+      stageBadge.textContent = '摄像头实时采集 · 21-STL';
       keyposeDirty = true;
       renderSingleFrame();
       keyposeDirty = false;
     },
-    showKeypose: (pose, fk, rawPose = null) => {
-      keyposeStatic = { pose, fk, rawPose };
+    showKeypose: (pose, fk, rawPose = null, label = '当前编辑姿态') => {
+      keyposeStatic = { pose, fk, rawPose, label };
+      stageBadge.textContent = `关键帧摆 Pose · ${label}`;
       keyposeDirty = true;
       if (rawPose) setGhost(true);
-      setXRay(true);
-      void ensureRenderer('single').then(() => {
+      void ensureRenderer().then(() => {
         renderSingleFrame();
         keyposeDirty = false;
       });
     },
-    gauntlet,
-    fireGauntletImpact,
-    getLastGauntletState: () => lastGauntletState,
-    setArenaMode,
-    fireDuelPush: (forceN, angleDeg) => {
-      duelEngine.triggerSyncedPush({ forceN, angleDeg });
-      renderer?.launchProjectileAt?.(0, { angleDeg, color: 0xf97316 });
-      renderer?.launchProjectileAt?.(1, { angleDeg, color: 0x38bdf8 });
-    },
-    resetArena: () => {
-      duelEngine.reset();
-      squadEngine.reset();
-    },
-    syncCurrentTrajectoryToArena: () => {
-      duelEngine.loadPreset(duelEngine.getPreset().id, trajectory);
-      squadEngine.configure({ customTrajectory: trajectory });
-    },
   };
 
-  // Instantiate all 6 decks
+  // Instantiate ONLY the 4 genuinely deployable action creation decks
   const decks = {
     'pose-capture': buildPoseCaptureDeck(doc, deckCtx),
     'bgm-choreo': buildBgmChoreoDeck(doc, deckCtx),
     'd6a-lab': buildD6aLabDeck(doc, deckCtx),
     keypose: buildKeyposeDeck(doc, deckCtx),
-    gauntlet: buildChaosGauntletDeck(doc, deckCtx),
-    arena: buildStageArenaDeck(doc, deckCtx),
   };
 
   const deckContainer = el(doc, 'div', { className: 'originman-creative-deck-slot' });
@@ -400,41 +372,29 @@ export function mountOriginmanCreativeLab({
     }
     activeDeck = deckId;
     keyposeStatic = null;
-    stageCanvas.dataset.disableOrbitDblclick = deckId === 'gauntlet' ? '1' : '0';
+    if (ghostEnabled) setGhost(false);
     for (const [id, btn] of navButtons) {
       btn.setAttribute('aria-pressed', String(id === deckId));
       btn.classList.toggle('is-active', id === deckId);
     }
     deckContainer.replaceChildren(decks[deckId].panel);
-    if (deckId === 'arena') {
-      const targetCount = arenaSubMode === 'duel' ? 2 : squadEngine.getState().count;
-      const targetForm = arenaSubMode === 'duel' ? 'duel' : squadEngine.getState().formation;
-      stageBadge.textContent = arenaSubMode === 'duel' ? '1v1 同台 PK 竞技场' : `全班 ${targetCount} 机齐舞大秀`;
-      if (isContainerVisible()) {
-        void ensureRenderer('arena', { count: targetCount, formation: targetForm });
-      }
-    } else if (deckId === 'gauntlet') {
-      headCtrl.setMode('push-react');
-      headSelect.value = 'push-react';
-      stageBadge.textContent = '全向踢馆挑战赛 · 双击舞台直接扔球砸胸';
-      if (isContainerVisible()) void ensureRenderer('single');
-    } else {
-      stageBadge.textContent = `${trajectoryLabel} · ${trajectory.joint_pos.length} 帧 @50Hz`;
-      if (isContainerVisible()) {
-        void ensureRenderer('single').then(() => {
-          renderer?.setStageEnvironment?.({ ice: false, floorTiltRollDeg: 0, floorTiltPitchDeg: 0 });
-          decks[deckId].onEnter?.();
-          renderSingleFrame();
-        });
-      }
+    stageBadge.textContent =
+      deckId === 'keypose'
+        ? '关键帧摆 Pose · 当前编辑姿态'
+        : `${trajectoryLabel} · ${trajectory.joint_pos.length} 帧 @50Hz`;
+    if (isContainerVisible()) {
+      void ensureRenderer().then(() => {
+        decks[deckId].onEnter?.();
+        renderSingleFrame();
+      });
     }
   }
 
   const navBar = el(
     doc,
     'div',
-    { className: 'originman-creative-nav', role: 'group', 'aria-label': 'OriginMan 创意实验室功能切换' },
-    DECK_LIST.map((item) => {
+    { className: 'originman-creative-nav', role: 'group', 'aria-label': 'OriginMan 动作创作方式切换' },
+    CREATIVE_DEPLOYABLE_DECKS.map((item) => {
       const btn = el(doc, 'button', {
         type: 'button',
         className: `originman-creative-nav-btn${item.id === activeDeck ? ' is-active' : ''}`,
@@ -461,10 +421,10 @@ export function mountOriginmanCreativeLab({
         doc,
         'div',
         {},
-        el(doc, 'h3', { id: 'originman-creative-lab-title', text: 'OriginMan 创意工坊与竞技场' }),
+        el(doc, 'h3', { id: 'originman-creative-lab-title', text: 'OriginMan 动作创作工坊' }),
         el(doc, 'p', {
           className: 'small-note',
-          text: '一站式解锁：视频/摄像头扒舞、BGM 卡点 MV、2-DOF 头部戏精、.d6a 物理焕新、拖拽摆 Pose 找平、全向踢馆、1v1 PK 与全班齐舞、力学 X 光与幽灵叠影。',
+          text: '4 种可真机落地的 50 Hz 动作创作方式：产出的标准关节轨迹均可一键送入 RTX 5090 强化学习训练并导出 RDK X5 部署包。',
         }),
       ),
       navBar,
@@ -507,96 +467,144 @@ export function mountOriginmanCreativeLab({
   container.replaceChildren(shell);
   selectDeck('pose-capture');
 
-  // --- WebGL2 lifecycle ---
-  async function ensureRenderer(kind, arenaOpts = {}) {
-    if (disposed) return null;
-    if (kind === 'arena' && rendererKind === 'arena' && renderer) {
-      renderer.configureActors(arenaOpts.count || 2, arenaOpts.formation || 'duel');
-      renderer.setXRay(xrayEnabled, 0);
-      return renderer;
+  // --- Load real 21-STL OriginMan scene once ---
+  async function loadVisualSceneOnce() {
+    if (realVisualScene) return realVisualScene;
+    try {
+      const url = resolveAppUrl('api/sim2real/originman-motion/visual-scene', win, import.meta.url);
+      const res = await fetchImpl(url, {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { accept: 'application/json' },
+      });
+      if (res?.ok) {
+        const data = await res.json().catch(() => null);
+        if (
+          data?.scene &&
+          data.scene.bodyCount === 22 &&
+          Object.keys(data.scene.meshes || {}).length > 0
+        ) {
+          realVisualScene = data.scene;
+          return realVisualScene;
+        }
+      }
+    } catch {
+      // Visual library endpoint unavailable; fall back to bundled gzipped STL
     }
-    if (kind === rendererKind && renderer) {
+    const bundled = await loadBundledOriginmanStlScene(win, fetchImpl);
+    if (bundled?.scene && bundled.scene.bodyCount === 22) {
+      realVisualScene = bundled.scene;
+      return realVisualScene;
+    }
+    return null;
+  }
+
+  // --- WebGL2 lifecycle (real 21-STL first, articulated fallback only if STL asset fails) ---
+  async function ensureRenderer() {
+    if (disposed) return null;
+    if (renderer) {
       renderer.setXRay?.(xrayEnabled);
       return renderer;
     }
-    if (pendingRendererPromise && pendingRendererKind === kind && kind === 'single') {
-      return pendingRendererPromise;
-    }
+    if (pendingRendererPromise) return pendingRendererPromise;
+
     const gen = ++rendererGen;
-    pendingRendererKind = kind;
     const task = (async () => {
       try {
-        if (!webglApi) webglApi = await ensureOriginmanWebGL(win, doc);
+        const [api, sceneAsset] = await Promise.all([
+          webglApi ? Promise.resolve(webglApi) : ensureOriginmanWebGL(win, doc),
+          loadVisualSceneOnce(),
+        ]);
+        webglApi = api;
+        if (disposed || gen !== rendererGen) return null;
+        if (!webglApi?.supported?.()) {
+          stageFallback.hidden = false;
+          return null;
+        }
+        stageFallback.hidden = true;
+
+        detachOrbit?.();
+        detachOrbit = null;
+        renderer?.dispose?.();
+        renderer = null;
+
+        if (sceneAsset && typeof webglApi.create === 'function') {
+          renderer = webglApi.create(stageCanvas, sceneAsset, () => {}, (msg) => {
+            sendStatus.textContent = msg;
+          });
+          rendererKind = 'stl';
+          renderer.setCamera?.({ azimuth: 35, elevation: -14, distance: 0.92 });
+          renderer.setFollow?.(false);
+        } else if (typeof webglApi.createArticulated === 'function') {
+          renderer = webglApi.createArticulated(stageCanvas, { preset: 'quarter', follow: false });
+          rendererKind = 'articulated';
+        }
+        detachOrbit = renderer?.attachOrbitControls?.(stageCanvas) || null;
+        renderer?.setXRay?.(xrayEnabled);
+        return renderer;
       } catch {
         if (gen === rendererGen) stageFallback.hidden = false;
         return null;
       }
-      if (disposed || gen !== rendererGen) return null;
-      if (!webglApi?.supported?.()) {
-        stageFallback.hidden = false;
-        return null;
-      }
-      stageFallback.hidden = true;
-
-      if (kind === 'arena' && rendererKind === 'arena' && renderer) {
-        renderer.configureActors(arenaOpts.count || 2, arenaOpts.formation || 'duel');
-        renderer.setXRay(xrayEnabled, 0);
-        return renderer;
-      }
-      if (kind === rendererKind && renderer) {
-        renderer.setXRay?.(xrayEnabled);
-        return renderer;
-      }
-
-      detachOrbit?.();
-      detachOrbit = null;
-      renderer?.dispose?.();
-      renderer = null;
-      rendererKind = kind;
-
-      if (kind === 'arena') {
-        renderer = webglApi.createStageArena(stageCanvas, {
-          count: arenaOpts.count || 2,
-          formation: arenaOpts.formation || 'duel',
-        });
-      } else {
-        renderer = webglApi.createArticulated(stageCanvas, { preset: 'quarter', follow: false });
-      }
-      detachOrbit = renderer.attachOrbitControls?.(stageCanvas) || null;
-      renderer.setXRay?.(xrayEnabled);
-      return renderer;
     })().finally(() => {
-      if (pendingRendererPromise === task) {
-        pendingRendererPromise = null;
-        pendingRendererKind = null;
-      }
+      if (pendingRendererPromise === task) pendingRendererPromise = null;
     });
     pendingRendererPromise = task;
     return task;
   }
 
-  function renderSingleFrame() {
-    if (rendererKind !== 'single' || !renderer) return;
-    if (keyposeStatic) {
-      const { pose, fk, rawPose } = keyposeStatic;
-      const head = headCtrl.step({ dt: 0.02, time: performance.now() / 1000, joints: pose });
-      renderer.setPose({
+  function applyPoseToRenderer({ fk, joints, rawFk, rawJoints, head, tSec }) {
+    if (!renderer) return;
+    if (rendererKind === 'stl') {
+      const sample = {
+        time: tSec,
+        bodies: fkToMujocoBodies(fk),
+        com: fk.com,
+        feet: fk.feet,
+        stress: packBodyStress(fk.stress),
+      };
+      renderer.setHeadOverlay?.({ pan: head.pan, tilt: head.tilt });
+      renderer.showFrame?.(sample, sample, 0);
+      if (ghostEnabled && rawFk) {
+        renderer.setGhostFrame?.(fkToMujocoBodies(rawFk));
+      } else {
+        renderer.setGhostFrame?.(null);
+      }
+    } else {
+      renderer.setPose?.({
         rootPos: fk.rootPos,
-        joints: pose,
+        joints,
         com: fk.com,
         feet: fk.feet,
         stress: fk.stress,
         headOverlay: { pan: head.pan, tilt: head.tilt },
         eyeColor: head.eyeColor,
       });
-      if (ghostEnabled && rawPose) {
-        const rawFk = computeOriginmanFK(rawPose);
-        renderer.setGhostPose({ rootPos: rawFk.rootPos, joints: rawPose });
-        ghostDeltaBadge.textContent = '幽灵叠影：蓝透明 = 找平前原 Pose · 实体 = 平衡修正后';
+      if (ghostEnabled && rawFk && rawJoints) {
+        renderer.setGhostPose?.({ rootPos: rawFk.rootPos, joints: rawJoints });
       } else {
-        renderer.setGhostPose(null);
+        renderer.setGhostPose?.(null);
       }
-      telemetryStrip.textContent = `CoM 余量：${(fk.comMarginM * 100).toFixed(1)} cm（${fk.stability === 'safe' ? '稳态' : fk.stability === 'warn' ? '临界' : '偏出预警'}）· 头部：${head.label}`;
+    }
+  }
+
+  function renderSingleFrame() {
+    if (!renderer) return;
+    if (keyposeStatic) {
+      const { pose, fk, rawPose } = keyposeStatic;
+      const tSec = performance.now() / 1000;
+      const head =
+        headCtrl.getMode() === 'off'
+          ? { pan: 0, tilt: 0, eyeColor: 0x38bdf8, label: '锁定归中（18 维契约）' }
+          : headCtrl.step({ dt: 0.02, time: tSec, joints: pose });
+      const rawFk = ghostEnabled && rawPose ? computeOriginmanFK(rawPose) : null;
+      applyPoseToRenderer({ fk, joints: pose, rawFk, rawJoints: rawPose, head, tSec });
+      if (ghostEnabled && rawPose) {
+        ghostDeltaBadge.textContent = '幽灵叠影：蓝透明 = 找平前原 Pose · 实体 = 平衡修正后';
+      }
+      telemetryStrip.textContent =
+        `CoM 余量：${(fk.comMarginM * 100).toFixed(1)} cm` +
+        `（${fk.stability === 'safe' ? '稳态' : fk.stability === 'warn' ? '临界' : '偏出预警'}）· 头部：${head.label}`;
       return;
     }
 
@@ -608,7 +616,7 @@ export function mountOriginmanCreativeLab({
     const tSec = idx / ORIGINMAN_FPS;
     const head =
       headCtrl.getMode() === 'off'
-        ? { pan: 0, tilt: 0, eyeColor: 0x38bdf8, label: '头部锁定' }
+        ? { pan: 0, tilt: 0, eyeColor: 0x38bdf8, label: '锁定归中（18 维契约）' }
         : headTrack && headCtrl.getMode() === 'beat-nod' && idx < headTrack.head_pan.length
           ? {
               pan: headTrack.head_pan[idx],
@@ -618,21 +626,12 @@ export function mountOriginmanCreativeLab({
             }
           : headCtrl.step({ dt: 0.02, time: tSec, joints });
 
-    renderer.setPose({
-      rootPos: fk.rootPos,
-      joints,
-      com: fk.com,
-      feet: fk.feet,
-      stress: fk.stress,
-      headOverlay: { pan: head.pan, tilt: head.tilt },
-      eyeColor: head.eyeColor,
-    });
-
+    let rawFk = null;
+    let rawJoints = null;
     if (ghostEnabled && rawTrajectory?.joint_pos?.length) {
       const rIdx = Math.min(rawTrajectory.joint_pos.length - 1, idx);
-      const rawJoints = rawTrajectory.joint_pos[rIdx];
-      const rawFk = computeOriginmanFK(rawJoints);
-      renderer.setGhostPose({ rootPos: rawFk.rootPos, joints: rawJoints });
+      rawJoints = rawTrajectory.joint_pos[rIdx];
+      rawFk = computeOriginmanFK(rawJoints);
       let maxDiff = 0;
       let maxJoint = ORIGINMAN_JOINT_ORDER[2];
       for (let j = 2; j < ORIGINMAN_JOINT_ORDER.length; j++) {
@@ -647,9 +646,9 @@ export function mountOriginmanCreativeLab({
         maxDiff > 0.005
           ? `幽灵对比：当前帧最大平衡修正 ${maxJoint} ${diffDeg}°（蓝透明=原始轨迹）`
           : '幽灵参考叠影已开启（柔化或找平后可看蓝实差异）';
-    } else {
-      renderer.setGhostPose(null);
     }
+
+    applyPoseToRenderer({ fk, joints, rawFk, rawJoints, head, tSec });
 
     scrubber.value = String(idx);
     telemetryStrip.textContent =
@@ -663,46 +662,14 @@ export function mountOriginmanCreativeLab({
     const dt = Math.min(0.06, Math.max(0.004, (now - lastTickMs) / 1000));
     lastTickMs = now;
 
-    // Only tick physics/animation when container is visible in DOM
     if (isContainerVisible()) {
       if (!renderer && !pendingRendererPromise) {
-        const wanted = activeDeck === 'arena' ? 'arena' : 'single';
-        const arenaOpts =
-          wanted === 'arena'
-            ? {
-                count: arenaSubMode === 'duel' ? 2 : squadEngine.getState().count,
-                formation: arenaSubMode === 'duel' ? 'duel' : squadEngine.getState().formation,
-              }
-            : {};
-        void ensureRenderer(wanted, arenaOpts).then(() => {
-          if (wanted === 'single') renderSingleFrame();
-        });
+        void ensureRenderer().then(() => renderSingleFrame());
       }
       simAccSec += dt;
       while (simAccSec >= 0.02) {
         simAccSec -= 0.02;
-        if (activeDeck === 'gauntlet') {
-          const st = gauntlet.step(0.02);
-          lastGauntletState = st;
-          decks.gauntlet.updateHud(st);
-          if (rendererKind === 'single' && renderer) {
-            renderer.setStageEnvironment?.({
-              ice: st.chaos.frictionScale < 0.5,
-              floorTiltRollDeg: st.floorRollDeg,
-              floorTiltPitchDeg: st.floorPitchDeg,
-            });
-            renderer.setPose(st);
-          }
-          telemetryStrip.textContent =
-            `耐造分 ${st.toughnessScore} · 倾角 ${st.tiltDeg}° · CoM 余量 ${st.comMarginCm} cm · 头部：${st.headLabel}`;
-        } else if (activeDeck === 'arena') {
-          const st = arenaSubMode === 'duel' ? duelEngine.step(0.02) : squadEngine.step(0.02);
-          decks.arena.updateArenaHud(st);
-          if (rendererKind === 'arena' && renderer) {
-            renderer.updateActors(st.actors);
-          }
-          telemetryStrip.textContent = st.verdict || st.summary;
-        } else if (playing && !keyposeStatic) {
+        if (playing && !keyposeStatic) {
           currentFrame = (currentFrame + 1) % Math.max(1, trajectory.joint_pos.length);
           renderSingleFrame();
         } else if (keyposeStatic) {
@@ -718,13 +685,14 @@ export function mountOriginmanCreativeLab({
   }
 
   if (isContainerVisible()) {
-    void ensureRenderer('single').then(() => renderSingleFrame());
+    void ensureRenderer().then(() => renderSingleFrame());
   }
   rafId = win.requestAnimationFrame(loop);
 
   return {
     selectDeck,
     loadTrajectory,
+    getRendererKind: () => rendererKind,
     dispose() {
       disposed = true;
       win.cancelAnimationFrame(rafId);

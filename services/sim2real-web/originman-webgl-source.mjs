@@ -65,6 +65,7 @@ function createStudioRig(canvas, options = {}) {
     canvas,
     antialias: true,
     powerPreference: 'high-performance',
+    preserveDrawingBuffer: true,
   });
   renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, 2));
   renderer.shadowMap.enabled = true;
@@ -410,10 +411,18 @@ export function create(canvas, description, onStats, onError, onDisplay = () => 
     roughness: 0.28,
     metalness: 0.14,
     transparent: true,
-    opacity: 0.3,
+    opacity: 0.28,
     depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
   });
-  const bracketBodyIndices = new Set([4, 8, 9, 13, 14, 18]);
+  // Hardware-accurate OriginMan 21-STL part zoning (matches LINK_TREE bodies 1..21):
+  // - Pearl-white matte armor shells: torso (1), head (3), thighs/shins (5,6,10,11), upper arms (15,19)
+  // - Anodized metallic slate-titanium servo brackets: neck (2), hips/ankles (4,7,9,12), shoulders/elbows (14,16,18,20)
+  // - Matte dark-slate feet & hands: feet (8,13), hands (17,21)
+  const bracketBodyIndices = new Set([2, 4, 7, 9, 12, 14, 16, 18, 20]);
+  const gripBodyIndices = new Set([8, 13, 17, 21]);
   for (const geom of description.geoms || []) {
     // Skip raw MuJoCo ground plane — our studio cyclorama floor renders it cleaner.
     if (geom.type === 0) continue;
@@ -431,16 +440,19 @@ export function create(canvas, description, onStats, onError, onDisplay = () => 
       (Math.abs(geom.rgba[0] - 0.72) < 0.08 &&
         Math.abs(geom.rgba[1] - 0.75) < 0.08 &&
         Math.abs(geom.rgba[2] - 0.86) < 0.08);
+    const isGrip = isDefaultSteel && gripBodyIndices.has(geom.body);
     const isAnodizedBracket = isDefaultSteel && bracketBodyIndices.has(geom.body);
-    const baseColor = isAnodizedBracket
-      ? new THREE.Color(0x8ea3bd)
-      : isDefaultSteel
-        ? new THREE.Color(0xd9e3ef)
-        : new THREE.Color(...geom.rgba.slice(0, 3));
+    const baseColor = isGrip
+      ? new THREE.Color(0x3d4f69)
+      : isAnodizedBracket
+        ? new THREE.Color(0x5b6e8a)
+        : isDefaultSteel
+          ? new THREE.Color(0xeef3f9)
+          : new THREE.Color(...geom.rgba.slice(0, 3));
     const material = new THREE.MeshStandardMaterial({
       color: baseColor.clone(),
-      roughness: isAnodizedBracket ? 0.36 : isDefaultSteel ? 0.28 : 0.62,
-      metalness: isAnodizedBracket ? 0.44 : isDefaultSteel ? 0.3 : 0.14,
+      roughness: isGrip ? 0.48 : isAnodizedBracket ? 0.34 : isDefaultSteel ? 0.3 : 0.62,
+      metalness: isGrip ? 0.28 : isAnodizedBracket ? 0.48 : isDefaultSteel ? 0.14 : 0.14,
     });
     material.userData.baseColor = baseColor;
     materials.push(material);
@@ -455,6 +467,7 @@ export function create(canvas, description, onStats, onError, onDisplay = () => 
     const gMesh = new THREE.Mesh(geometry, ghostMat);
     gMesh.position.fromArray(geom.position);
     quaternion(gMesh.quaternion, geom.quaternion);
+    gMesh.scale.setScalar(1.008);
     ghostBodies[geom.body]?.add(gMesh);
   }
 

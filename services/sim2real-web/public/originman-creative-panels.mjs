@@ -38,7 +38,7 @@ import { drawWaveformBars, el, triggerDownloadBlob, triggerDownloadDataUrl } fro
 
 /** Deck 1: Video / Webcam One-Click Dance Retargeting -> Reference Tracking */
 export function buildPoseCaptureDeck(doc, ctx) {
-  const status = el(doc, 'p', { className: 'small-note', role: 'status', text: '选择内置爆款动作秒体验，或上传 5–15 秒短视频 / 开启摄像头实时扒舞。' });
+  const status = el(doc, 'p', { className: 'small-note', role: 'status', text: '选择内置示范动作快速体验，或上传 5–15 秒短视频 / 开启摄像头实时采集并重定向。' });
   const presetSelect = el(
     doc,
     'select',
@@ -170,7 +170,7 @@ export function buildPoseCaptureDeck(doc, ctx) {
   const runPresetBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-primary button-small',
-    text: '加载爆款示范并 3D 预演',
+    text: '加载示范动作并 3D 预演',
     onClick: () => {
       const res = synthesizeViralRetargetPreset(presetSelect.value);
       ctx.loadTrajectory(res.raw.trajectory, {
@@ -201,9 +201,8 @@ export function buildPoseCaptureDeck(doc, ctx) {
         headTrack: ctx.getCurrentHeadTrack(),
         report: softened.report,
         enableGhost: true,
-        enableXRay: true,
       });
-      status.textContent = `已完成柔化修重心：最小 CoM 余量提升至 ${softened.report.minMarginCm} cm，已自动打开幽灵参考叠影 + 力学 X 光。`;
+      status.textContent = `已完成柔化修重心：最小 CoM 余量提升至 ${softened.report.minMarginCm} cm，已开启蓝幽灵参考对比（可按需打开力学 X 光）。`;
     },
   });
 
@@ -211,8 +210,8 @@ export function buildPoseCaptureDeck(doc, ctx) {
     doc,
     'div',
     { className: 'originman-deck-body' },
-    el(doc, 'h4', { text: '视频 / 摄像头一键扒舞 → 参考轨迹跟跳' }),
-    el(doc, 'p', { className: 'small-note', text: '本地纯前端轮廓重定向（零外部 CDN），直接产出 50Hz 20 关节轨迹并对接平台物理预筛与残差 PPO。' }),
+    el(doc, 'h4', { text: '视频 / 摄像头扒舞 → 50 Hz 参考轨迹' }),
+    el(doc, 'p', { className: 'small-note', text: '本地纯前端轮廓重定向（零外部 CDN），直接产出 50 Hz 标准关节轨迹并送入 RTX 5090 物理筛查与 PPO 闭环训练。' }),
     el(doc, 'div', { className: 'originman-deck-row' }, presetSelect, runPresetBtn),
     el(doc, 'div', { className: 'originman-deck-row' }, fileInput, camBtn),
     el(doc, 'div', { className: 'originman-deck-row' }, softenBtn),
@@ -229,7 +228,7 @@ export function buildPoseCaptureDeck(doc, ctx) {
 
 /** Deck 2: BGM Beat-Synced Auto-Choreographer + Synchronized Audio-Video MV */
 export function buildBgmChoreoDeck(doc, ctx) {
-  const status = el(doc, 'p', { className: 'small-note', role: 'status', text: '选择内置节拍或拖入本地 MP3/WAV，自动识别 BPM 与副歌重拍，一键编舞并录制带声 MV。' });
+  const status = el(doc, 'p', { className: 'small-note', role: 'status', text: '选择内置节拍或上传本地 MP3/WAV，自动识别 BPM 与副歌重拍生成 50 Hz 舞蹈轨迹并送训。' });
   const waveCanvas = el(doc, 'canvas', { width: 360, height: 68, className: 'originman-wave-canvas', 'aria-label': 'BGM 音频能量与副歌区间波形' });
   const sectionList = el(doc, 'ol', { className: 'originman-section-pills', 'aria-label': '自动卡点舞段结构' });
   const presetSelect = el(
@@ -283,7 +282,7 @@ export function buildBgmChoreoDeck(doc, ctx) {
       report: choreo.report,
       bpm: choreo.bpm,
     });
-    status.textContent = `识别到 ${analysis.bpm} BPM（副歌 ${analysis.chorusStartSec}–${analysis.chorusEndSec}s），已自动拼装 ${choreo.sections.length} 段卡点编舞并同步头部点头！`;
+    status.textContent = `识别到 ${analysis.bpm} BPM（副歌 ${analysis.chorusStartSec}–${analysis.chorusEndSec}s），已自动拼装 ${choreo.sections.length} 段卡点编舞（可一键送入 GPU 训练）。`;
   }
 
   const synthBtn = el(doc, 'button', {
@@ -346,8 +345,8 @@ export function buildBgmChoreoDeck(doc, ctx) {
 
   const exportMvBtn = el(doc, 'button', {
     type: 'button',
-    className: 'button button-primary button-small',
-    text: '录制并导出带声 MV',
+    className: 'button button-ghost button-small',
+    text: '导出带声预览视频',
     onClick: async () => {
       if (activeRecorder) {
         activeRecorder.stop();
@@ -373,12 +372,12 @@ export function buildBgmChoreoDeck(doc, ctx) {
         });
         const { blob, ext } = await activeRecorder.finished;
         triggerDownloadBlob(doc, blob, `originman-bgm-mv-${activeAnalysis.bpm}bpm.${ext}`);
-        status.textContent = `音画合成 MV 已导出（${(blob.size / 1024).toFixed(0)} KB，.${ext}），可直接发朋友圈/B站！`;
+        status.textContent = `带声预览视频已导出（${(blob.size / 1024).toFixed(0)} KB，.${ext}）。`;
       } catch (err) {
-        status.textContent = `MV 录制未完成：${err.message}`;
+        status.textContent = `视频录制未完成：${err.message}`;
       } finally {
         activeRecorder = null;
-        exportMvBtn.textContent = '录制并导出带声 MV';
+        exportMvBtn.textContent = '导出带声预览视频';
       }
     },
   });
@@ -387,8 +386,8 @@ export function buildBgmChoreoDeck(doc, ctx) {
     doc,
     'div',
     { className: 'originman-deck-body' },
-    el(doc, 'h4', { text: 'BGM 自动卡点编舞 + 音画合成 MV' }),
-    el(doc, 'p', { className: 'small-note', text: 'Web Audio 实时检测 BPM 与副歌高能段，自动生成节拍舞段并同步头部点头，支持直接混流导出带声 MV。' }),
+    el(doc, 'h4', { text: 'BGM 自动卡点编舞 → 50 Hz 参考轨迹' }),
+    el(doc, 'p', { className: 'small-note', text: 'Web Audio 实时检测 BPM 与副歌高能段，自动生成 50 Hz 节拍舞段，一键送入跟跳训练并导出 X5 部署包。' }),
     el(doc, 'div', { className: 'originman-deck-row' }, presetSelect, synthBtn),
     el(doc, 'div', { className: 'originman-deck-row' }, audioInput),
     waveCanvas,
@@ -447,7 +446,6 @@ export function buildD6aLabDeck(doc, ctx) {
         headTrack: res.headTrack,
         report: res.active.report,
         enableGhost: soften,
-        enableXRay: true,
       });
       const beforeCm = res.raw.report.minMarginCm;
       const afterCm = res.active.report.minMarginCm;
@@ -512,7 +510,7 @@ export function buildD6aLabDeck(doc, ctx) {
     'div',
     { className: 'originman-deck-body' },
     el(doc, 'h4', { text: '老 .d6a 动作「物理焕新实验室」' }),
-    el(doc, 'p', { className: 'small-note', text: '把传统开环 SQLite .d6a 舵机 PWM 表按标定映射转成 50Hz 闭环参考轨迹，自动补偿易歪帧并送入 RL 残差护盾训练。' }),
+    el(doc, 'p', { className: 'small-note', text: '把传统开环 SQLite .d6a 舵机 PWM 表按标定映射转成 50 Hz 闭环参考轨迹，自动补偿易偏心帧后送入 PPO 闭环训练。' }),
     el(doc, 'div', { className: 'originman-deck-row' }, sampleSelect, speedSelect),
     el(doc, 'div', { className: 'originman-deck-row' }, loadSampleBtn, rawOnlyBtn, downloadSampleBtn),
     el(doc, 'div', { className: 'originman-deck-row' }, fileInput),
@@ -541,7 +539,7 @@ export function buildKeyposeDeck(doc, ctx) {
 
   const pad = mountKeyposeCanvas(mannequinCanvas, {
     onPoseChange: (pose, fk) => {
-      ctx.showKeypose(pose, fk);
+      ctx.showKeypose(pose, fk, null, '自定义拖拽姿态');
     },
   });
 
@@ -571,22 +569,32 @@ export function buildKeyposeDeck(doc, ctx) {
   }
   renderTimeline();
 
+  const presetButtons = new Map();
+  function markActivePreset(id) {
+    for (const [pid, btn] of presetButtons) {
+      btn.setAttribute('aria-pressed', String(pid === id));
+    }
+  }
   const presetBar = el(
     doc,
     'div',
     { className: 'originman-preset-chips' },
-    ORIGINMAN_KEYPOSE_PRESETS.map((p) =>
-      el(doc, 'button', {
+    ORIGINMAN_KEYPOSE_PRESETS.map((p) => {
+      const btn = el(doc, 'button', {
         type: 'button',
         className: 'button button-ghost button-small',
+        'aria-pressed': String(p.id === 'stand'),
         text: p.label,
         onClick: () => {
+          markActivePreset(p.id);
           const fk = pad.setPose(p.pose);
-          ctx.showKeypose(pad.getPose(), fk);
+          ctx.showKeypose(pad.getPose(), fk, null, p.label);
           status.textContent = `已切至「${p.label}」· CoM 余量 ${(fk.comMarginM * 100).toFixed(1)} cm（可继续拖拽四肢）。`;
         },
-      }),
-    ),
+      });
+      presetButtons.set(p.id, btn);
+      return btn;
+    }),
   );
 
   const autoBalanceBtn = el(doc, 'button', {
@@ -597,7 +605,7 @@ export function buildKeyposeDeck(doc, ctx) {
       const rawPose = pad.getPose();
       const { pose: balanced, before, after } = autoBalancePose(rawPose);
       pad.setPose(balanced);
-      ctx.showKeypose(balanced, after, rawPose);
+      ctx.showKeypose(balanced, after, rawPose, '物理找平对比');
       status.textContent =
         `物理找平完成：CoM 余量 ${(before.comMarginM * 100).toFixed(1)} cm → ${(after.comMarginM * 100).toFixed(1)} cm，` +
         '已用蓝色幽灵叠加找平前姿态！';
@@ -624,11 +632,10 @@ export function buildKeyposeDeck(doc, ctx) {
       try {
         const res = compileKeyposeTimeline(keyframes);
         ctx.loadTrajectory(res.trajectory, {
-          label: `漫画关键帧编排（${keyframes.length} Pose）`,
+          label: `关键帧编排（${keyframes.length} Pose）`,
           rawTrajectory: res.trajectory,
           headTrack: res.headTrack,
           report: res.report,
-          enableXRay: true,
         });
         status.textContent = `已编译 ${keyframes.length} 个关键帧 → ${res.report.frames} 帧（${res.report.durationSeconds} 秒 @50Hz），最小 CoM 余量 ${res.report.minMarginCm} cm。`;
       } catch (err) {
@@ -654,7 +661,7 @@ export function buildKeyposeDeck(doc, ctx) {
     panel,
     onEnter() {
       const fk = computeOriginmanFK(pad.getPose());
-      ctx.showKeypose(pad.getPose(), fk);
+      ctx.showKeypose(pad.getPose(), fk, null, '当前编辑姿态');
     },
     dispose: () => pad.dispose(),
   };

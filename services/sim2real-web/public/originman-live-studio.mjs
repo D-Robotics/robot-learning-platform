@@ -402,12 +402,6 @@ export function mountOriginmanLiveStudio({
       text: '↓ 后推',
       onClick: () => triggerPush(180),
     }),
-    el(doc, 'button', {
-      type: 'button',
-      className: 'button button-ghost button-small',
-      text: '● 投掷扰动球',
-      onClick: () => triggerPush(180, true),
-    }),
   );
 
   // --- Helpers ---
@@ -1088,7 +1082,7 @@ export function mountOriginmanLiveStudio({
           doc,
           'div',
           { className: 'originman-sim-control-card' },
-          el(doc, 'h4', { text: '抗扰侧推演练' }),
+          el(doc, 'h4', { text: '外力扰动测试（连 MuJoCo 引擎获真实物理）' }),
           el(
             doc,
             'label',

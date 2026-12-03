@@ -391,10 +391,10 @@ export const ORIGINMAN_SAMPLE_D6A_PACKS = Object.freeze([
       {
         timeMs: 520,
         servos: poseToServos({
-          l_sho_pitch: -0.92,
+          l_sho_pitch: 0.92,
           l_sho_roll: -0.32,
           l_el: 1.25,
-          r_sho_pitch: -0.92,
+          r_sho_pitch: 0.92,
           r_sho_roll: 0.32,
           r_el: -1.25,
           l_hip_pitch: -0.32,
@@ -407,10 +407,10 @@ export const ORIGINMAN_SAMPLE_D6A_PACKS = Object.freeze([
       {
         timeMs: 420,
         servos: poseToServos({
-          l_sho_pitch: -1.08,
+          l_sho_pitch: 1.08,
           l_sho_roll: -0.26,
           l_el: 1.32,
-          r_sho_pitch: -1.08,
+          r_sho_pitch: 1.08,
           r_sho_roll: 0.26,
           r_el: -1.32,
           l_hip_pitch: -0.46,
@@ -423,10 +423,10 @@ export const ORIGINMAN_SAMPLE_D6A_PACKS = Object.freeze([
       {
         timeMs: 500,
         servos: poseToServos({
-          l_sho_pitch: -0.82,
+          l_sho_pitch: 0.82,
           l_sho_roll: -0.36,
           l_el: 1.18,
-          r_sho_pitch: -0.82,
+          r_sho_pitch: 0.82,
           r_sho_roll: 0.36,
           r_el: -1.18,
           l_hip_pitch: -0.18,
@@ -449,10 +449,10 @@ export const ORIGINMAN_SAMPLE_D6A_PACKS = Object.freeze([
       {
         timeMs: 460,
         servos: poseToServos({
-          l_sho_pitch: -1.35,
+          l_sho_pitch: 1.35,
           l_sho_roll: -0.2,
           l_el: 0.15,
-          r_sho_pitch: 0.4,
+          r_sho_pitch: -0.4,
           r_sho_roll: 0.45,
           r_el: -1.2,
           l_hip_roll: -0.24,
@@ -467,10 +467,10 @@ export const ORIGINMAN_SAMPLE_D6A_PACKS = Object.freeze([
       {
         timeMs: 460,
         servos: poseToServos({
-          l_sho_pitch: 0.4,
+          l_sho_pitch: -0.4,
           l_sho_roll: -0.45,
           l_el: 1.2,
-          r_sho_pitch: -1.35,
+          r_sho_pitch: 1.35,
           r_sho_roll: 0.2,
           r_el: -0.15,
           l_hip_roll: 0.24,

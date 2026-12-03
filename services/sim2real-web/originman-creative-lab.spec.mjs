@@ -40,6 +40,7 @@ import {
 import { createChaosPhysicsEngine } from './public/originman-chaos-gauntlet.mjs';
 import { createDuelEngine, createSquadShowcaseEngine } from './public/originman-stage-arena.mjs';
 import { composeOriginmanReference } from './public/originman-reference-compose.mjs';
+import { CREATIVE_DEPLOYABLE_DECKS } from './public/originman-creative-lab.mjs';
 
 /** Mirror server shared/originman-reference-training.ts contract invariants. */
 function assertValidReferenceTrajectory(traj) {
@@ -260,5 +261,18 @@ test('Stage Arena supports 1v1 synced duel and 4-10 robot class dance squad', ()
   assert.ok(
     sq.standingCount < 8 && sq.standingCount >= 4,
     'some comedy bots stumble while aces stay upright',
+  );
+});
+
+test('Creative Lab UI exposes only deployable 50 Hz trajectory decks (excludes non-deployable arcade demos)', () => {
+  const ids = CREATIVE_DEPLOYABLE_DECKS.map((d) => d.id);
+  assert.deepEqual(ids, ['pose-capture', 'bgm-choreo', 'd6a-lab', 'keypose']);
+  assert.ok(
+    !ids.includes('gauntlet'),
+    'non-deployable Chaos Gauntlet must not appear in formal deck list',
+  );
+  assert.ok(
+    !ids.includes('arena'),
+    'non-deployable Stage Arena must not appear in formal deck list',
   );
 });

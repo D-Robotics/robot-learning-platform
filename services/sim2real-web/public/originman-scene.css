@@ -531,7 +531,8 @@
   align-items: center;
   gap: 8px;
 }
-.originman-creative-toolbar [aria-pressed='true'] {
+.originman-creative-toolbar [aria-pressed='true'],
+.originman-creative-toolbar .button.button-ghost[aria-pressed='true'] {
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--accent-text);
@@ -622,6 +623,12 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+.originman-preset-chips [aria-pressed='true'],
+.originman-preset-chips .button.button-ghost[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 .originman-section-pills,
 .originman-arena-roster {
