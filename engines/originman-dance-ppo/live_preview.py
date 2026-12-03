@@ -19,6 +19,7 @@ import json
 import math
 import os
 from pathlib import Path
+import sys
 import time
 
 import numpy as np
@@ -366,6 +367,7 @@ class LivePreviewRolloutEmitter:
         self._last_emit = 0.0
         self._scene_sha256: str | None = None
         self._scene_attempted = False
+        self._error_logged = False
 
     def maybe_emit(
         self,
@@ -407,6 +409,21 @@ class LivePreviewRolloutEmitter:
             write_live_preview(self.output_dir, payload)
             self._last_emit = time.monotonic()
             return True
-        except Exception:
-            # Preview capture is strictly best-effort and must never fail training.
+        except Exception as exc:
+            # Preview capture is strictly best-effort and must never fail training,
+            # but emit one structured diagnostic line so operators can spot issues.
+            if not self._error_logged:
+                self._error_logged = True
+                print(
+                    json.dumps(
+                        {
+                            "event": "live-preview-error",
+                            "iteration": int(iteration),
+                            "error": f"{type(exc).__name__}: {exc}",
+                        },
+                        allow_nan=False,
+                    ),
+                    file=sys.stderr,
+                    flush=True,
+                )
             return False

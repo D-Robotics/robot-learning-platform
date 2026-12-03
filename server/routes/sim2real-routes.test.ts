@@ -6932,4 +6932,46 @@ describe('admin platform-config routes', () => {
       await fs.rm(tempDir, { recursive: true, force: true });
     }
   });
+
+  it('maps older worker 404 run_not_found on live-preview of a running job to worker-upgrade-required', async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'rdk-live-preview-upgrade-'));
+    const prevStorageDir = process.env.RDK_SIM2REAL_STORAGE_DIR;
+    const prevRunnerUrl = process.env.RDK_SIM2REAL_LOCAL_RUNNER_URL;
+    const prevFetch = globalThis.fetch;
+    try {
+      process.env.RDK_SIM2REAL_STORAGE_DIR = tempDir;
+      process.env.RDK_SIM2REAL_LOCAL_RUNNER_URL = 'http://127.0.0.1:19999/train';
+      globalThis.fetch = (async () =>
+        Response.json({ ok: false, error: 'run_not_found' }, { status: 404 })) as typeof fetch;
+
+      const run = await createSim2RealRun({
+        modelId: BUILTIN_MICRODUCK_MODEL.id,
+        label: 'Older Worker Live 3D',
+        taskId: 'originman-reference-track',
+        backend: 'local',
+        externalRunId: 'ext-older-worker-run',
+        status: 'running',
+        mock: false,
+      });
+      const simRouter = createSim2RealRouter({}, { prefix: '/api/sim2real' });
+      const res = await invoke(simRouter, 'get', '/api/sim2real/runs/:id/live-preview', {
+        params: { id: run.id },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.body).toMatchObject({
+        ok: true,
+        runId: run.id,
+        status: 'running',
+        available: false,
+        reason: 'worker-upgrade-required',
+      });
+    } finally {
+      globalThis.fetch = prevFetch;
+      if (prevRunnerUrl === undefined) delete process.env.RDK_SIM2REAL_LOCAL_RUNNER_URL;
+      else process.env.RDK_SIM2REAL_LOCAL_RUNNER_URL = prevRunnerUrl;
+      if (prevStorageDir === undefined) delete process.env.RDK_SIM2REAL_STORAGE_DIR;
+      else process.env.RDK_SIM2REAL_STORAGE_DIR = prevStorageDir;
+      await fs.rm(tempDir, { recursive: true, force: true });
+    }
+  });
 });

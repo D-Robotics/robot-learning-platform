@@ -23,6 +23,7 @@ import {
   type OriginmanDanceTraining,
 } from './originman-dance-training.js';
 import type {
+  Sim2RealCheckpointEvaluationPoint,
   Sim2RealEvaluationSummary,
   Sim2RealRunArtifactMetadata,
   Sim2RealRunMetrics,
@@ -31,6 +32,7 @@ import type {
 } from './sim2real-telemetry.js';
 
 export type {
+  Sim2RealCheckpointEvaluationPoint,
   Sim2RealEvaluationSummary,
   Sim2RealReplaySummary,
   Sim2RealRunArtifactMetadata,
@@ -518,6 +520,8 @@ export interface Sim2RealRunRecord {
   metrics?: Sim2RealRunMetrics;
   /** Live curve points reported while the run was executing (worker-parsed). */
   progress?: Sim2RealRunProgressPoint[];
+  /** Live checkpoint evaluation RMSE points reported while the run was executing. */
+  checkpointHistory?: Sim2RealCheckpointEvaluationPoint[];
   /** Sanitized Task-Pack eval report used by the server-side release gate. */
   taskEvaluation?: Sim2RealTaskEvaluationEvidence;
   /** Latest platform-side telemetry evaluation; raw samples stay in the ledger. */

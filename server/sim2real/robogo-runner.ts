@@ -15,6 +15,7 @@ import {
   type OriginmanReferenceTrajectory,
 } from '../../shared/originman-reference-training.js';
 import type {
+  Sim2RealCheckpointEvaluationPoint,
   Sim2RealCheckpointRef,
   Sim2RealModelManifest,
   Sim2RealRunArtifactMetadata,
@@ -72,6 +73,8 @@ export interface Sim2RealRobogoRunResult {
   taskEvaluation?: Sim2RealTaskEvaluationEvidence;
   /** Live training curve points reported by the worker while the engine runs. */
   progress?: Sim2RealRunProgressPoint[];
+  /** Live checkpoint evaluation points reported by the worker during reference training. */
+  checkpointHistory?: Sim2RealCheckpointEvaluationPoint[];
   /** Bounded engine-failure diagnostics reported by local workers. */
   failureDetail?: {
     errorCode?: string;
@@ -685,6 +688,7 @@ function safeReferenceMetrics(
     stanceProfile,
     calibrationSha256,
     checkpointEvaluations,
+    checkpointHistory: rawCheckpointHistory,
     selectedCheckpointSteps,
     trainingFramesObserved,
   } = value as Record<string, unknown>;
@@ -851,6 +855,10 @@ function safeReferenceMetrics(
     checkpointEvaluations <= 64
       ? { checkpointEvaluations }
       : {}),
+    ...(() => {
+      const history = safeCheckpointHistory(rawCheckpointHistory);
+      return history ? { checkpointHistory: history } : {};
+    })(),
     ...(policySelection === 'reference-baseline' && selectedCheckpointSteps === 0
       ? { selectedCheckpointSteps }
       : typeof selectedCheckpointSteps === 'number' &&
@@ -984,6 +992,36 @@ function safeMetrics(value: unknown): Sim2RealRunMetrics | undefined {
   };
 }
 
+function safeCheckpointHistory(value: unknown): Sim2RealCheckpointEvaluationPoint[] | undefined {
+  if (!Array.isArray(value) || value.length === 0) return undefined;
+  const points: Sim2RealCheckpointEvaluationPoint[] = [];
+  for (const raw of value.slice(-64)) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const item = raw as Record<string, unknown>;
+    const steps = Number(item.steps);
+    const trackingRmseRad = Number(item.trackingRmseRad);
+    const maxTiltDeg = Number(item.maxTiltDeg);
+    if (
+      !Number.isSafeInteger(steps) ||
+      steps <= 0 ||
+      !Number.isFinite(trackingRmseRad) ||
+      trackingRmseRad < 0 ||
+      trackingRmseRad > 10
+    ) {
+      continue;
+    }
+    points.push({
+      steps,
+      trackingRmseRad,
+      ...(Number.isFinite(maxTiltDeg) && maxTiltDeg >= 0 && maxTiltDeg <= 180
+        ? { maxTiltDeg }
+        : {}),
+      qualityGatePassed: item.qualityGatePassed === true,
+    });
+  }
+  return points.length ? points : undefined;
+}
+
 function safeProgressPoints(value: unknown): Sim2RealRunProgressPoint[] | undefined {
   if (!Array.isArray(value) || !value.length) return undefined;
   const points: Sim2RealRunProgressPoint[] = [];
@@ -1096,6 +1134,7 @@ export function parseRunResult(payload: unknown): Sim2RealRobogoRunResult {
   // pass; anything else is dropped so a hostile runner cannot bloat the run
   // record or the status response.
   const progress = safeProgressPoints(source.progress);
+  const checkpointHistory = safeCheckpointHistory(source.checkpointHistory);
   const failureDetail = safeFailureDetail(source);
   const queue: NonNullable<Sim2RealRobogoRunResult['queue']> = {};
   if (status === 'queued') {
@@ -1138,6 +1177,7 @@ export function parseRunResult(payload: unknown): Sim2RealRobogoRunResult {
     ...(metricsWithCuda ? { metrics: metricsWithCuda } : {}),
     ...(taskEvaluation ? { taskEvaluation } : {}),
     ...(progress ? { progress } : {}),
+    ...(checkpointHistory ? { checkpointHistory } : {}),
     ...(failureDetail ? { failureDetail } : {}),
   };
 }

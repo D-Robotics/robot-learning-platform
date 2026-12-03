@@ -949,8 +949,16 @@ function renderVideo(document, location, run, runId) {
     if (!policyNote.hidden) policyNote.textContent = `本段回放使用${label}。`;
   }
   if (valid && href) {
-    if (video.getAttribute('src') !== href.href) video.src = href.href;
-    else if (video.error) video.load();
+    if (video.getAttribute('src') !== href.href) {
+      video.src = href.href;
+      try {
+        video.currentTime = 0;
+      } catch {
+        /* ignore unready media seek */
+      }
+    } else if (video.error) {
+      video.load();
+    }
     video.hidden = false;
     empty.hidden = true;
     showPlaybackStatus(document, video);
@@ -1479,6 +1487,7 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
   renderQuality(document, run);
   renderDanceReferenceLinks(document, run, SECTION_LABELS);
   if (tracking) text(document, 'run-kind', 'OriginMan · 参考轨迹仿真');
+  drawCheckpointRmseCurve(document, run);
   drawCurve(document, run);
   const completionSection = document.getElementById('completion-section');
   if (completionSection) {
@@ -1515,7 +1524,20 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
   }
 }
 
-function drawSimpleSeriesSvg(document, svg, points, { lineClass, unit, limitValue = null, maxFloor = 0.01 } = {}) {
+function drawSimpleSeriesSvg(
+  document,
+  svg,
+  points,
+  {
+    lineClass,
+    unit,
+    limitValue = null,
+    limitClass = 'telemetry-limit-line',
+    limitLabel = null,
+    maxFloor = 0.01,
+    xFormatter = (x) => `${x.toFixed(1)}s`,
+  } = {},
+) {
   if (!svg) return;
   const ns = 'http://www.w3.org/2000/svg';
   const el = (tag, attrs = {}, textContent = '') => {
@@ -1526,20 +1548,68 @@ function drawSimpleSeriesSvg(document, svg, points, { lineClass, unit, limitValu
   };
   svg.replaceChildren();
   if (!points.length) return;
-  const w = 720, h = 180, padL = 52, padR = 16, padT = 16, padB = 28;
+  const w = 720, h = 180, padL = 58, padR = 16, padT = 16, padB = 28;
   const plotW = w - padL - padR, plotH = h - padT - padB;
   const xMin = points[0].x, xMax = Math.max(xMin + 1e-6, points[points.length - 1].x);
   const rawMax = Math.max(maxFloor, ...points.map((p) => p.y), limitValue ?? 0);
   const yMax = rawMax * 1.12;
-  const sx = (x) => padL + ((x - xMin) / (xMax - xMin)) * plotW;
+  const sx = (x) => (points.length === 1 ? padL + plotW / 2 : padL + ((x - xMin) / (xMax - xMin)) * plotW);
   const sy = (y) => padT + plotH - (Math.max(0, y) / yMax) * plotH;
   svg.append(
     el('line', { x1: padL, y1: padT, x2: padL, y2: padT + plotH, class: 'reward-axis' }),
     el('line', { x1: padL, y1: padT + plotH, x2: padL + plotW, y2: padT + plotH, class: 'reward-axis' }),
     el('text', { x: padL - 6, y: padT + 4, 'text-anchor': 'end', class: 'reward-label' }, yMax.toFixed(yMax < 1 ? 3 : 1) + unit),
     el('text', { x: padL - 6, y: padT + plotH + 4, 'text-anchor': 'end', class: 'reward-label' }, '0' + unit),
-    el('text', { x: padL, y: h - 6, class: 'reward-label' }, `${xMin.toFixed(1)}s`),
-    el('text', { x: padL + plotW, y: h - 6, 'text-anchor': 'end', class: 'reward-label' }, `${xMax.toFixed(1)}s`),
+    el('text', { x: padL, y: h - 6, class: 'reward-label' }, xFormatter(xMin)),
+    ...(points.length > 1
+      ? [el('text', { x: padL + plotW, y: h - 6, 'text-anchor': 'end', class: 'reward-label' }, xFormatter(xMax))]
+      : []),
+  );
+  if (limitValue !== null && limitValue <= yMax) {
+    const ly = sy(limitValue);
+    svg.append(
+      el('line', { x1: padL, y1: ly.toFixed(1), x2: padL + plotW, y2: ly.toFixed(1), class: limitClass }),
+      el(
+        'text',
+        { x: padL + plotW - 4, y: Math.max(padT + 12, ly - 4).toFixed(1), 'text-anchor': 'end', class: 'reward-label' },
+        limitLabel ?? `上限 ${limitValue}${unit}`,
+      ),
+    );
+  }
+  const stride = Math.max(1, Math.ceil(points.length / 360));
+  const sampled = points.filter((_, idx) => idx % stride === 0 || idx === points.length - 1);
+  if (sampled.length > 1) {
+    const d = sampled.map((p, i) => `${i === 0 ? 'M' : 'L'}${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`).join(' ');
+    svg.append(el('path', { d, class: lineClass }));
+  }
+  if (sampled.length <= 24) {
+    for (const p of sampled) {
+      svg.append(el('circle', { cx: sx(p.x).toFixed(1), cy: sy(p.y).toFixed(1), r: '3.2', class: 'reward-dot' }));
+    }
+  }
+}
+
+function drawSectionBarChartSvg(document, svg, items, { barClass, unit, limitValue = null, maxFloor = 0.01 } = {}) {
+  if (!svg) return;
+  const ns = 'http://www.w3.org/2000/svg';
+  const el = (tag, attrs = {}, textContent = '') => {
+    const node = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+    if (textContent) node.textContent = textContent;
+    return node;
+  };
+  svg.replaceChildren();
+  if (!items.length) return;
+  const w = 720, h = 180, padL = 58, padR = 16, padT = 22, padB = 30;
+  const plotW = w - padL - padR, plotH = h - padT - padB;
+  const rawMax = Math.max(maxFloor, ...items.map((p) => p.y), limitValue ?? 0);
+  const yMax = rawMax * 1.15;
+  const sy = (y) => padT + plotH - (Math.max(0, y) / yMax) * plotH;
+  svg.append(
+    el('line', { x1: padL, y1: padT, x2: padL, y2: padT + plotH, class: 'reward-axis' }),
+    el('line', { x1: padL, y1: padT + plotH, x2: padL + plotW, y2: padT + plotH, class: 'reward-axis' }),
+    el('text', { x: padL - 6, y: padT + 4, 'text-anchor': 'end', class: 'reward-label' }, yMax.toFixed(yMax < 1 ? 3 : 1) + unit),
+    el('text', { x: padL - 6, y: padT + plotH + 4, 'text-anchor': 'end', class: 'reward-label' }, '0' + unit),
   );
   if (limitValue !== null && limitValue <= yMax) {
     const ly = sy(limitValue);
@@ -1548,31 +1618,85 @@ function drawSimpleSeriesSvg(document, svg, points, { lineClass, unit, limitValu
       el('text', { x: padL + plotW - 4, y: Math.max(padT + 12, ly - 4).toFixed(1), 'text-anchor': 'end', class: 'reward-label' }, `上限 ${limitValue}${unit}`),
     );
   }
-  const stride = Math.max(1, Math.ceil(points.length / 360));
-  const sampled = points.filter((_, idx) => idx % stride === 0 || idx === points.length - 1);
-  const d = sampled.map((p, i) => `${i === 0 ? 'M' : 'L'}${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`).join(' ');
-  svg.append(el('path', { d, class: lineClass }));
+  const slotW = plotW / items.length;
+  const barW = Math.min(72, Math.max(16, slotW * 0.48));
+  items.forEach((item, idx) => {
+    const cx = padL + slotW * (idx + 0.5);
+    const yTop = sy(item.y);
+    const barH = Math.max(2, padT + plotH - yTop);
+    const valLabel = item.y < 1 ? item.y.toFixed(4) : item.y.toFixed(1);
+    svg.append(
+      el('rect', { x: (cx - barW / 2).toFixed(1), y: yTop.toFixed(1), width: barW.toFixed(1), height: barH.toFixed(1), rx: '4', class: barClass }),
+      el('text', { x: cx.toFixed(1), y: Math.max(padT + 10, yTop - 5).toFixed(1), 'text-anchor': 'middle', class: 'reward-label' }, `${valLabel}${unit}`),
+      el('text', { x: cx.toFixed(1), y: h - 8, 'text-anchor': 'middle', class: 'reward-label' }, item.label),
+    );
+  });
+}
+
+function drawCheckpointRmseCurve(document, run) {
+  const wrap = document.getElementById('checkpoint-rmse-wrap');
+  const svg = document.getElementById('checkpoint-rmse-chart');
+  if (!wrap || !svg) return;
+  const raw =
+    run.metrics?.originmanReference?.checkpointHistory ??
+    run.checkpointHistory;
+  const points = Array.isArray(raw)
+    ? raw
+        .filter((item) => Number.isFinite(item?.steps) && item.steps > 0 && Number.isFinite(item?.trackingRmseRad))
+        .map((item) => ({ x: Number(item.steps), y: Number(item.trackingRmseRad) }))
+    : [];
+  if (!points.length) {
+    wrap.hidden = true;
+    svg.replaceChildren();
+    return;
+  }
+  wrap.hidden = false;
+  const baselineRmse = Number(run.metrics?.originmanReference?.zeroResidualRmseRad);
+  const hasBaseline = Number.isFinite(baselineRmse) && baselineRmse > 0;
+  drawSimpleSeriesSvg(document, svg, points, {
+    lineClass: 'telemetry-line-rmse',
+    unit: ' rad',
+    limitValue: hasBaseline ? baselineRmse : null,
+    limitClass: 'telemetry-baseline-line',
+    limitLabel: hasBaseline ? `参考基线 ${baselineRmse.toFixed(4)} rad` : null,
+    maxFloor: 0.05,
+    xFormatter: (steps) => `${Math.round(steps / 1000)}k 步`,
+  });
+  const bestRmse = Math.min(...points.map((p) => p.y));
+  const deltaText = hasBaseline
+    ? bestRmse < baselineRmse
+      ? ` · 较基线降 ${(((baselineRmse - bestRmse) / baselineRmse) * 100).toFixed(1)}%`
+      : ` · 参考基线 ${baselineRmse.toFixed(4)} rad`
+    : '';
+  text(
+    document,
+    'checkpoint-rmse-caption',
+    `${points.length} 次检查点评测 · 最低 ${bestRmse.toFixed(4)} rad${deltaText}`,
+  );
 }
 
 function renderTelemetrySectionPreview(document, sections) {
-  const rmsePts = [];
-  const tiltPts = [];
+  const rmseItems = [];
+  const tiltItems = [];
   sections.forEach((sec, idx) => {
-    if (Number.isFinite(sec?.trackingRmseRad)) rmsePts.push({ x: idx + 1, y: sec.trackingRmseRad });
-    if (Number.isFinite(sec?.maxTiltDeg)) tiltPts.push({ x: idx + 1, y: sec.maxTiltDeg });
+    const label = sec?.id ? `第 ${idx + 1} 段 · ${sec.id}` : `第 ${idx + 1} 段`;
+    if (Number.isFinite(sec?.trackingRmseRad)) rmseItems.push({ label, y: sec.trackingRmseRad });
+    if (Number.isFinite(sec?.maxTiltDeg)) tiltItems.push({ label, y: sec.maxTiltDeg });
   });
-  if (!rmsePts.length && !tiltPts.length) return;
+  if (!rmseItems.length && !tiltItems.length) return;
   const grid = document.getElementById('telemetry-charts-grid');
   if (grid) grid.hidden = false;
-  if (rmsePts.length) {
-    drawSimpleSeriesSvg(document, document.getElementById('telemetry-rmse-chart'), rmsePts, {
-      lineClass: 'telemetry-line-rmse', unit: ' rad', maxFloor: 0.05,
+  if (rmseItems.length) {
+    drawSectionBarChartSvg(document, document.getElementById('telemetry-rmse-chart'), rmseItems, {
+      barClass: 'telemetry-bar-rmse', unit: ' rad', maxFloor: 0.05,
     });
+    text(document, 'telemetry-rmse-caption', `分段关节跟踪误差 RMSE（rad · ${rmseItems.length} 段汇总，非逐帧）`);
   }
-  if (tiltPts.length) {
-    drawSimpleSeriesSvg(document, document.getElementById('telemetry-tilt-chart'), tiltPts, {
-      lineClass: 'telemetry-line-tilt', unit: '°', limitValue: 32, maxFloor: 35,
+  if (tiltItems.length) {
+    drawSectionBarChartSvg(document, document.getElementById('telemetry-tilt-chart'), tiltItems, {
+      barClass: 'telemetry-bar-tilt', unit: '°', limitValue: 32, maxFloor: 35,
     });
+    text(document, 'telemetry-tilt-caption', '分段机身倾角峰值（° · 红虚线为 32° 稳定上限）');
   }
   text(document, 'telemetry-curve-caption', `分段概览（${sections.length} 段）`);
 }

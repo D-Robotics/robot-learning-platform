@@ -96,7 +96,11 @@
 }
 .telemetry-line-rmse { stroke: var(--blue); stroke-width: 2; fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .telemetry-line-tilt { stroke: var(--amber); stroke-width: 2; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.telemetry-bar-rmse { fill: var(--blue); opacity: 0.85; }
+.telemetry-bar-tilt { fill: var(--amber); opacity: 0.85; }
+.telemetry-baseline-line { stroke: var(--green); stroke-width: 1.5; stroke-dasharray: 5 4; }
 .telemetry-limit-line { stroke: var(--red); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.checkpoint-rmse-wrap { margin-bottom: 16px; }
 
 .experiment-content-stack[data-run-phase="active"] .run-section-summary { order: 1; }
 .experiment-content-stack[data-run-phase="active"] .run-section-queue { order: 2; }

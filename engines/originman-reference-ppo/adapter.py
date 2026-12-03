@@ -534,7 +534,7 @@ def train_and_export(bundle, output, trajectory, budget, num_envs, seed, evaluat
     use_feedback = bool(
         contract_id == CONTRACT and reference_lead_frames > 0
         and baseline and baseline["qualityGatePassed"]
-        and len(trajectory[0]) > TRAINING_WINDOW_FRAMES
+        and trajectory is not None and len(trajectory[0]) >= HZ
     )
     windows = sample_reference_windows(evaluation_env) if use_feedback else None
 
@@ -545,6 +545,7 @@ def train_and_export(bundle, output, trajectory, budget, num_envs, seed, evaluat
         )
         return ReferenceTrainingWindows(env, windows) if windows is not None else env
 
+    print(json.dumps({"event": "reference-env-starting", "numEnvs": num_envs}), flush=True)
     sim = (SubprocVecEnv([factory] * num_envs, start_method="spawn") if num_envs > 1 else factory())
     try:
         # Hold exploration through the actuator's low-pass response instead of resampling every tick.
@@ -742,6 +743,7 @@ def main():
     bpm = provenance.get("bpm", 100.0)
     if type(bpm) not in (int, float) or not 80 <= bpm <= 140:
         raise ValueError("reference tempo must be between 80 and 140 BPM")
+    print(json.dumps({"event": "reference-gate-start", "frames": len(trajectory[0])}), flush=True)
     env, report = reference_gate(bundle, trajectory, stance_profile, contract_id=contract_id, bpm=bpm)
     (output / "reference-gate.json").write_text(json.dumps(report, allow_nan=False))
     print(json.dumps({"event": "reference-gate", **report}), flush=True)
@@ -763,6 +765,20 @@ def main():
     if resume_ckpt:
         results["resumedFromCheckpoint"] = True
     results["checkpointEvaluations"] = len(checkpoints)
+    if checkpoints:
+        results["checkpointHistory"] = [
+            {
+                "steps": int(item["steps"]),
+                "trackingRmseRad": round(float(item["trackingRmseRad"]), 6),
+                "maxTiltDeg": round(float(item["maxTiltDeg"]), 3),
+                "qualityGatePassed": bool(item["qualityGatePassed"]),
+            }
+            for item in checkpoints[-64:]
+            if isinstance(item.get("steps"), int)
+            and item["steps"] > 0
+            and isinstance(item.get("trackingRmseRad"), (int, float))
+            and math.isfinite(item["trackingRmseRad"])
+        ]
     replay_path = output / "reference-replay.npz"
     # One video frame per control tick. The reset state precedes the first tick.
     exact_replay = contract_id == CONTRACT or provenance.get("referenceAssetSha256")

@@ -64,8 +64,20 @@ class WorkerProgress(BaseCallback):
         self.started = time.monotonic()
         self.episode_outcomes = deque(maxlen=50)
         self.preview_emitter = preview_emitter
+        self._step_reward_sum = 0.0
+        self._step_reward_count = 0
 
     def _on_step(self):
+        # Capture raw per-step environment rewards BEFORE Stable-Baselines3 adds
+        # `gamma * V(terminal_obs)` into `rollout_buffer.rewards` on truncated
+        # episode boundaries, which otherwise creates periodic sawtooth spikes.
+        raw_rewards = self.locals.get("rewards")
+        if raw_rewards is not None:
+            arr = np.asarray(raw_rewards, dtype=np.float64)
+            finite = arr[np.isfinite(arr)]
+            if finite.size:
+                self._step_reward_sum += float(np.sum(finite))
+                self._step_reward_count += int(finite.size)
         for info in self.locals.get("infos", []):
             if info.get("episodeDone"):
                 reason = info.get("episodeEndReason")
@@ -76,8 +88,14 @@ class WorkerProgress(BaseCallback):
         return True
 
     def _on_rollout_end(self):
-        rewards = self.locals.get("rollout_buffer").rewards
-        mean_reward = float(np.mean(rewards)) if rewards is not None else 0.0
+        if self._step_reward_count > 0:
+            mean_reward = self._step_reward_sum / self._step_reward_count
+            self._step_reward_sum = 0.0
+            self._step_reward_count = 0
+        else:
+            buffer = self.locals.get("rollout_buffer")
+            rewards = buffer.rewards if buffer is not None else None
+            mean_reward = float(np.mean(rewards)) if rewards is not None else 0.0
         episode_counts = Counter(self.episode_outcomes)
         episode_samples = len(self.episode_outcomes)
         completed_episodes = episode_counts["completed"]

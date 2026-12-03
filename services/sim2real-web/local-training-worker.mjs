@@ -140,12 +140,24 @@ function parseEngineStageEvent(lineText, job) {
     return;
   }
   const event = typeof parsed?.event === 'string' ? parsed.event : '';
+  if (event === 'reference-gate-start') {
+    const frames = Number(parsed.frames);
+    const frameNote = Number.isSafeInteger(frames) && frames > 0 ? `（${frames} 帧）` : '';
+    job.message = `正在执行参考轨迹零残差物理门禁筛查${frameNote}…`;
+    return;
+  }
   if (event === 'reference-gate') {
     const tilt = Number(parsed?.gate?.maxTiltDeg);
     const gateFailed = parsed?.gate?.completed === false || (Number.isFinite(tilt) && tilt >= 32);
     job.message = gateFailed
       ? '参考轨迹零残差物理门禁未通过，正在整理失败诊断…'
       : '参考轨迹物理门禁已通过，正在拉起并行仿真环境准备训练…';
+    return;
+  }
+  if (event === 'reference-env-starting') {
+    const envs = Number(parsed.numEnvs);
+    const envNote = Number.isSafeInteger(envs) && envs > 0 ? ` ${envs} 路` : '';
+    job.message = `物理门禁已通过，正在初始化${envNote}并行 MuJoCo 仿真环境（约需 15–60 秒）…`;
     return;
   }
   if (event === 'reference-train-start') {
@@ -163,6 +175,19 @@ function parseEngineStageEvent(lineText, job) {
     const steps = Number(parsed.steps);
     const rmse = Number(parsed.trackingRmseRad);
     const tilt = Number(parsed.maxTiltDeg);
+    const gatePassed = parsed.qualityGatePassed === true;
+    if (Number.isSafeInteger(steps) && steps > 0 && Number.isFinite(rmse) && rmse >= 0) {
+      const entry = {
+        steps,
+        trackingRmseRad: Number(rmse.toFixed(6)),
+        ...(Number.isFinite(tilt) ? { maxTiltDeg: Number(tilt.toFixed(3)) } : {}),
+        qualityGatePassed: gatePassed,
+      };
+      (job.checkpointHistory ??= []).push(entry);
+      if (job.checkpointHistory.length > 64) {
+        job.checkpointHistory.splice(0, job.checkpointHistory.length - 64);
+      }
+    }
     const parts = [];
     if (Number.isSafeInteger(steps) && steps > 0) parts.push(`${steps.toLocaleString('en-US')} 步`);
     if (Number.isFinite(rmse)) parts.push(`RMSE ${rmse.toFixed(4)} rad`);
@@ -804,6 +829,25 @@ function activeAccountJobs(owner) {
   return count;
 }
 
+function safeCheckpointHistory(job) {
+  if (!Array.isArray(job.checkpointHistory)) return undefined;
+  const items = [];
+  for (const raw of job.checkpointHistory) {
+    if (!raw || typeof raw !== 'object') continue;
+    const steps = Number(raw.steps);
+    const rmse = Number(raw.trackingRmseRad);
+    const tilt = Number(raw.maxTiltDeg);
+    if (!Number.isSafeInteger(steps) || steps <= 0 || !Number.isFinite(rmse) || rmse < 0) continue;
+    items.push({
+      steps,
+      trackingRmseRad: rmse,
+      ...(Number.isFinite(tilt) ? { maxTiltDeg: tilt } : {}),
+      qualityGatePassed: raw.qualityGatePassed === true,
+    });
+  }
+  return items.length ? items.slice(-64) : undefined;
+}
+
 function publicJob(job) {
   const prior = finalizingJobViews.get(job);
   if (prior) return prior;
@@ -816,6 +860,7 @@ function publicJob(job) {
     timeout: _timeout,
     pid: _pid,
     progress: _progress,
+    checkpointHistory: _checkpointHistory,
     logRing: _logRing,
     logSeq: _logSeq,
     logBytes: _logBytes,
@@ -824,6 +869,8 @@ function publicJob(job) {
   } = job;
   const progress = safeProgress(job);
   if (progress) visible.progress = progress;
+  const checkpointHistory = safeCheckpointHistory(job);
+  if (checkpointHistory) visible.checkpointHistory = checkpointHistory;
   // Log lines travel on their own cursor endpoint, not on every status poll:
   // the status payload stays lean and the logs route serves only the delta.
   visible.logLines = Array.isArray(job.logRing) ? job.logRing.length : 0;
@@ -1754,6 +1801,10 @@ async function handleReferenceScreen(request, response) {
 }
 
 async function handleStatus(request, response, runId) {
+  if (!runId || runId.includes('/') || !SAFE_RUN_ID.test(runId)) {
+    json(response, 404, { ok: false, error: 'not_found' });
+    return;
+  }
   await ensureJobsLoaded();
   let owner;
   try {
@@ -3064,6 +3115,7 @@ export function createLocalTrainingWorkerServer({ probeGpu } = {}) {
           mode: 'external-engine',
           configured,
           engines: engineIds,
+          capabilities: ['live-preview', 'telemetry'],
           mock: false,
           authConfigured: tokenConfigured,
           authTokenUsable: tokenUsable,

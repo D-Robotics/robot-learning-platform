@@ -1090,6 +1090,22 @@ await writeFile(
     '[local-training-worker] PASS — same-account resumeFrom resolves final.zip and cross-account fails closed',
   );
 
+  const healthyCheck = await fetch(`${workerBase}/healthz`);
+  assert.equal(healthyCheck.status, 200);
+  const healthyBody = await healthyCheck.json();
+  assert.ok(Array.isArray(healthyBody.capabilities));
+  assert.ok(healthyBody.capabilities.includes('live-preview'));
+  assert.ok(healthyBody.capabilities.includes('telemetry'));
+
+  const unknownSubroute = await fetch(`${workerBase}/runs/some-run/future-subroute`, {
+    headers: {
+      authorization: `Bearer ${process.env.RDK_SIM2REAL_LOCAL_RUNNER_TOKEN}`,
+      'x-sim2real-account': 'alice',
+    },
+  });
+  assert.equal(unknownSubroute.status, 404);
+  assert.equal((await unknownSubroute.json()).error, 'not_found');
+
   process.env.RDK_SIM2REAL_MAX_CONCURRENT_JOBS_PER_ACCOUNT = '3';
   assert.equal((await fetch(`${workerBase}/healthz`)).status, 503);
   for (const suffix of ['live-preview', 'live-preview-scene', 'logs']) {

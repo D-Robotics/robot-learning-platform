@@ -310,7 +310,9 @@ export function mountOriginmanReference({
   function showWorkerSuggestion() {
     const alternative = workerAlternative();
     byId('reference-worker-suggestion-panel').hidden = worker.disabled || !alternative;
-    workerSuggestion.textContent = alternative ? '选择 ' + alternative.name + '（最近有空位）' : '';
+    workerSuggestion.textContent = alternative
+      ? `一键选用空闲 GPU：${alternative.name}（最近有空位，自动匹配并行环境）`
+      : '';
   }
 
   function showWorkerHint() {

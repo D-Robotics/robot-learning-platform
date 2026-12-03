@@ -205,6 +205,7 @@ export function mountOriginmanLiveTraining3D({
   let dockedInReplay = false;
   let pollTimer = null;
   let polling = false;
+  let workerUnavailable = false;
   let rafId = 0;
   let lastTickMs = 0;
   let lastDiagMs = 0;
@@ -371,6 +372,17 @@ export function mountOriginmanLiveTraining3D({
 
   const headTitle = el(doc, 'strong', { text: '训练中实时 3D 策略动作' });
   const headMeta = el(doc, 'span', { className: 'run-live-3d-meta', text: '准备中' });
+  const controlsRow = el(
+    doc,
+    'div',
+    { className: 'run-live-3d-controls' },
+    playBtn,
+    speedBtn,
+    ghostBtn,
+    heatmapBtn,
+    xrayBtn,
+    ...camBtns,
+  );
   const shell = el(
     doc,
     'div',
@@ -380,20 +392,30 @@ export function mountOriginmanLiveTraining3D({
     scrubber,
     diagBar,
     evolutionBox,
-    el(
-      doc,
-      'div',
-      { className: 'run-live-3d-controls' },
-      playBtn,
-      speedBtn,
-      ghostBtn,
-      heatmapBtn,
-      xrayBtn,
-      ...camBtns,
-    ),
+    controlsRow,
     statusNote,
   );
   container.replaceChildren(shell);
+
+  function setWorkerUnavailableUI(unavailable, noteText = '') {
+    workerUnavailable = unavailable;
+    viewport.hidden = unavailable;
+    scrubber.hidden = unavailable;
+    controlsRow.hidden = unavailable;
+    if (unavailable) {
+      diagBar.hidden = true;
+      evolutionBox.hidden = true;
+      headMeta.textContent = '未开启';
+      statusNote.textContent =
+        noteText ||
+        '当前远端 GPU Worker 暂未开启实时 3D 动作流（需升级 Worker 至 0.7.38+）；训练进度、曲线与日志正常同步。';
+      if (pollTimer) {
+        win.clearInterval(pollTimer);
+        pollTimer = null;
+      }
+      stopLoop();
+    }
+  }
 
   function isViewerVisible() {
     if (dockedInReplay) return Boolean(replaySlot && !replaySlot.hidden);
@@ -878,6 +900,9 @@ export function mountOriginmanLiveTraining3D({
       return;
     }
 
+    if (workerUnavailable) {
+      setWorkerUnavailableUI(false);
+    }
     emptyOverlay.hidden = true;
     scrubber.disabled = false;
     scrubber.max = String(Math.max(0, total - 1));
@@ -945,15 +970,20 @@ export function mountOriginmanLiveTraining3D({
         return true;
       }
       if (!clip && currentStatus === 'running') {
+        if (data.reason === 'worker-upgrade-required' || data.reason === 'job-missing') {
+          setWorkerUnavailableUI(
+            true,
+            '当前远端 Worker 暂未开启实时 3D 动作流（需升级 Worker 至 0.7.38+；训练进度、曲线与日志正常同步）。',
+          );
+          return false;
+        }
         const msg =
-          data.reason === 'worker-upgrade-required'
-            ? '当前远端 Worker 暂未开启实时 3D 动作流（训练进度、曲线与日志正常同步）。'
-            : data.reason === 'waiting-relay-push'
-              ? '等待中继训练端上报最新 MuJoCo 3D 策略动作快照…'
-              : '正在执行首轮 PPO 采样，完成后自动加载原版 MuJoCo 仿真模型展示实时动作…';
+          data.reason === 'waiting-relay-push'
+            ? '等待中继训练端上报最新 MuJoCo 3D 策略动作快照…'
+            : '正在执行首轮 PPO 采样，完成后自动加载原版 MuJoCo 仿真模型展示实时动作…';
         emptyOverlay.hidden = false;
         emptyOverlay.textContent = msg;
-        headMeta.textContent = data.reason === 'worker-upgrade-required' ? '未开启' : '等待采样';
+        headMeta.textContent = '等待采样';
       }
       return false;
     } catch {
@@ -968,7 +998,7 @@ export function mountOriginmanLiveTraining3D({
       win.clearInterval(pollTimer);
       pollTimer = null;
     }
-    if (!disposed && currentRunId && currentStatus === 'running') {
+    if (!disposed && currentRunId && currentStatus === 'running' && !workerUnavailable) {
       void pollOnce();
       pollTimer = win.setInterval(() => {
         void pollOnce();
@@ -1006,6 +1036,9 @@ export function mountOriginmanLiveTraining3D({
     sceneFetchRunId = '';
     evolutionBox.hidden = true;
     diagBar.hidden = true;
+    setWorkerUnavailableUI(false);
+    statusNote.textContent =
+      '直接复用原版 OriginMan MuJoCo 仿真模型与世界刚体位姿流（25 Hz），支持鼠标拖拽视角观察策略收敛。';
   }
 
   function updateRun({ run, runId } = {}) {

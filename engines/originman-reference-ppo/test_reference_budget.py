@@ -171,6 +171,93 @@ class TestReferenceBudget(unittest.TestCase):
     def test_uploaded_reference_can_stop_at_its_first_passing_checkpoint(self):
         self.assertEqual(self.run_checkpoints(True), (32_768, 32_768, [32_768]))
 
+    def test_worker_progress_uses_raw_step_rewards_ignoring_sb3_truncation_bootstrap(self):
+        import io
+        from contextlib import redirect_stdout
+
+        cb = worker.WorkerProgress(total_timesteps=8192, rollout_size=4096, engine="originman-reference-ppo")
+        cb.model = SimpleNamespace(num_timesteps=4096)
+        # Simulate 4 rollout steps with raw per-step reward = 1.50 (real range <= 2.2)
+        for _ in range(4):
+            cb.locals = {"rewards": np.full(64, 1.5, dtype=np.float32), "infos": []}
+            cb._on_step()
+        # Simulate SB3 injecting gamma * V(terminal_obs) = +160 into rollout_buffer.rewards
+        polluted = np.full((64, 64), 1.5, dtype=np.float32)
+        polluted[-1, :] += 160.0
+        cb.locals = {"rollout_buffer": SimpleNamespace(rewards=polluted)}
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            cb._on_rollout_end()
+        line = buf.getvalue()
+        self.assertIn("meanReward=1.50000", line)
+        self.assertNotIn("meanReward=4.", line)
+
+    def test_short_dance_under_384_frames_enables_feedback_and_returns_checkpoints(self):
+        class DummyLearner:
+            def __init__(self, *_args, **kwargs):
+                self.kwargs = kwargs
+                self.num_timesteps = 0
+                self.device = SimpleNamespace(type="cpu", __str__=lambda: "cpu")
+                self.policy = SimpleNamespace(
+                    action_net=SimpleNamespace(weight=worker.torch.zeros(18, 160), bias=worker.torch.zeros(18)),
+                )
+
+            def learn(self, total_timesteps, **_kwargs):
+                self.num_timesteps += total_timesteps
+
+            def save(self, weights):
+                weights.write_text("fixture")
+
+        short_traj = (np.zeros((200, 18), dtype=np.float64), np.zeros((200, 18), dtype=np.float64))
+        baseline = {"qualityGatePassed": True, "framesEvaluated": 200, "trackingRmseRad": 0.04, "maxTiltDeg": 12.0}
+        better = {"qualityGatePassed": True, "framesEvaluated": 200, "trackingRmseRad": 0.025, "maxTiltDeg": 11.0}
+        feedback_called = []
+        windows_called = []
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(worker, "sample_reference_windows", side_effect=lambda _env: (windows_called.append(True) or ([(0, np.zeros(1))], np.full(200, 0.01)))),
+            patch.object(worker, "initialize_reference_feedback", side_effect=lambda _p: feedback_called.append(True)),
+            patch.object(worker, "ReferenceTracking", return_value=SimpleNamespace(close=lambda: None)),
+            patch.object(worker, "ReferenceTrainingWindows", side_effect=lambda env, _w: env),
+            patch.object(worker, "PPO", DummyLearner),
+            patch.object(worker, "write_onnx", side_effect=lambda _w, p, _o, *, metadata: (p.write_text("ok"), "b" * 64)[1]),
+            patch.object(worker.onnx, "load"),
+            patch.object(worker, "ReferenceEvaluator"),
+            patch.object(worker, "ReferenceCoverageProgress", return_value=SimpleNamespace(observed_frames=200)),
+            patch.object(worker, "resolve_training_device", return_value="cpu"),
+            patch.object(worker.torch, "set_num_threads"),
+            patch.object(worker, "evaluate", return_value=(better, [])),
+        ):
+            _, _, _, _, result, _, checkpoints = worker.train_and_export(
+                None, Path(directory), short_traj, 32_768, 1, 7,
+                SimpleNamespace(stance_profile=None, contract_id=worker.CONTRACT, bpm=100.0, reference_lead_frames=6),
+                [], stop_when_passing=False, baseline=baseline,
+            )
+        self.assertEqual(len(windows_called), 1)
+        self.assertEqual(len(feedback_called), 1)
+        self.assertEqual(result["policySelection"], "ppo")
+        self.assertEqual(len(checkpoints), 1)
+        self.assertAlmostEqual(checkpoints[0]["trackingRmseRad"], 0.025)
+
+    def test_live_preview_emitter_logs_first_error_once_without_failing(self):
+        import io
+        from contextlib import redirect_stderr
+
+        with tempfile.TemporaryDirectory() as directory:
+            emitter = worker.LivePreviewRolloutEmitter(Path(directory), SimpleNamespace(model=None), engine="originman-reference-ppo", min_interval_sec=1.0)
+            err_buf = io.StringIO()
+            with (
+                patch("live_preview.write_live_preview_scene", return_value=None),
+                patch("live_preview.capture_live_preview_clip", side_effect=RuntimeError("boom")),
+                redirect_stderr(err_buf),
+            ):
+                self.assertFalse(emitter.maybe_emit(None, iteration=1, total_iterations=10, timesteps=4096, force=True))
+                self.assertFalse(emitter.maybe_emit(None, iteration=2, total_iterations=10, timesteps=8192, force=True))
+            lines = [line for line in err_buf.getvalue().splitlines() if line.strip()]
+            self.assertEqual(len(lines), 1)
+            self.assertIn('"event": "live-preview-error"', lines[0])
+            self.assertIn("RuntimeError: boom", lines[0])
+
 
 if __name__ == "__main__":
     unittest.main()

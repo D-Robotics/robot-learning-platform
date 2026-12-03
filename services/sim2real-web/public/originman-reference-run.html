@@ -236,6 +236,13 @@
             <h2 id="curve-heading">训练过程曲线</h2>
             <span id="curve-caption">等待本次 Run 的采样点</span>
           </div>
+          <div id="checkpoint-rmse-wrap" class="telemetry-chart-card checkpoint-rmse-wrap" hidden>
+            <div class="section-heading">
+              <strong id="checkpoint-rmse-heading">阶段检查点跟踪误差演进（RMSE，越低越好）</strong>
+              <span id="checkpoint-rmse-caption"></span>
+            </div>
+            <svg id="checkpoint-rmse-chart" viewBox="0 0 720 180" role="img" aria-label="阶段检查点评测跟踪误差 RMSE 演进曲线"></svg>
+          </div>
           <svg id="reward-chart" viewBox="0 0 720 240" role="img" aria-label="本次训练真实上报的奖励曲线" hidden></svg>
           <p id="curve-empty" class="empty-state">暂无可展示的训练曲线；不会用其他 Run 或示例曲线代替。</p>
         </section>

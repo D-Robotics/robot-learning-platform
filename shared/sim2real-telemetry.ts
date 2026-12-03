@@ -107,6 +107,7 @@ export interface Sim2RealRunMetrics {
   };
   originmanReference?: SimulationReplayEvidence & {
     checkpointEvaluations?: number;
+    checkpointHistory?: Sim2RealCheckpointEvaluationPoint[];
     selectedCheckpointSteps?: number;
     trainingFramesObserved?: number;
     framesExpected: number;
@@ -186,6 +187,13 @@ export interface Sim2RealRunMetrics {
  * still executing. The worker bounds the array (≤512 strictly-advancing
  * points), so persisting it on the run record is cheap and replay-safe.
  */
+export interface Sim2RealCheckpointEvaluationPoint {
+  steps: number;
+  trackingRmseRad: number;
+  maxTiltDeg?: number;
+  qualityGatePassed: boolean;
+}
+
 export interface Sim2RealRunProgressPoint {
   iteration: number;
   totalIterations: number;

@@ -201,11 +201,15 @@ test('OriginmanLiveTraining3D polls live-preview, renders policy + ghost poses, 
     assert.equal(host.hidden, false);
     await new Promise((resolve) => setTimeout(resolve, 15));
     assert.match(host.textContent, /暂未开启实时 3D 动作流/);
+    assert.equal(host.querySelector('.run-live-3d-viewport').hidden, true);
+    assert.equal(host.querySelector('.run-live-3d-controls').hidden, true);
 
-    // Once clip arrives, both main robot pose and translucent ghost reference pose are rendered
+    // Once clip arrives, collapsed viewport restores and both main robot + ghost reference pose render
     mode = 'ready';
     await viewer.pollOnce();
     await new Promise((resolve) => setTimeout(resolve, 15));
+    assert.equal(host.querySelector('.run-live-3d-viewport').hidden, false);
+    assert.equal(host.querySelector('.run-live-3d-controls').hidden, false);
     assert.ok(poseCalls.length >= 1);
     assert.ok(ghostCalls.some((g) => g && Array.isArray(g.joints) && g.joints.length === 20));
     assert.match(host.textContent, /第 3\/16 轮/);

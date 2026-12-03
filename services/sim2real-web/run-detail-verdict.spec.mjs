@@ -347,3 +347,81 @@ test('reference Run detail flags collapsed 0%-gain PPO as silent failure and plo
   assert.ok(byId('telemetry-rmse-chart').querySelector('path.telemetry-line-rmse'));
   assert.ok(byId('telemetry-tilt-chart').querySelector('path.telemetry-line-tilt'));
 });
+
+test('checkpointHistory renders Checkpoint RMSE curve and section fallback uses labeled bars', async (t) => {
+  const html = fs.readFileSync(
+    new URL('./public/originman-reference-run.html', import.meta.url),
+    'utf8',
+  );
+  const dom = new JSDOM(html, {
+    url: 'https://platform.test/robotics-learning/originman-reference-run.html?runId=run_ckpt_01',
+    pretendToBeVisual: true,
+  });
+  t.after(() => dom.window.close());
+  const run = {
+    id: 'run_ckpt_01',
+    taskId: 'originman-reference-track',
+    status: 'completed',
+    backend: 'local',
+    mock: false,
+    training: { engine: 'originman-reference-ppo', originmanReference: { trainingSteps: 503808 } },
+    metrics: {
+      trainingSteps: 503808,
+      originmanReference: {
+        framesExpected: 374,
+        framesEvaluated: 374,
+        completed: true,
+        qualityGatePassed: true,
+        policySelection: 'ppo',
+        trackingRmseRad: 0.026,
+        zeroResidualRmseRad: 0.0337,
+        ppoTrackingRmseRad: 0.026,
+        maxTiltDeg: 21.5,
+        finalYawDeg: -0.2,
+        sections: [
+          {
+            id: 'wave',
+            framesExpected: 155,
+            framesEvaluated: 155,
+            completed: true,
+            trackingRmseRad: 0.031,
+            maxTiltDeg: 1.2,
+          },
+          {
+            id: 'bow',
+            framesExpected: 200,
+            framesEvaluated: 200,
+            completed: true,
+            trackingRmseRad: 0.022,
+            maxTiltDeg: 21.5,
+          },
+        ],
+        checkpointHistory: [
+          { steps: 32768, trackingRmseRad: 0.038, maxTiltDeg: 24.0, qualityGatePassed: true },
+          { steps: 262144, trackingRmseRad: 0.031, maxTiltDeg: 22.4, qualityGatePassed: true },
+          { steps: 503808, trackingRmseRad: 0.026, maxTiltDeg: 21.5, qualityGatePassed: true },
+        ],
+      },
+    },
+  };
+  const detail = await startRunDetail({
+    document: dom.window.document,
+    location: dom.window.location,
+    fetchImpl: async () => Response.json({ ok: true, run }),
+  });
+  t.after(() => detail.dispose());
+  const byId = (id) => dom.window.document.getElementById(id);
+  assert.equal(byId('checkpoint-rmse-wrap').hidden, false);
+  assert.ok(byId('checkpoint-rmse-chart').querySelector('path.telemetry-line-rmse'));
+  assert.ok(byId('checkpoint-rmse-chart').querySelector('line.telemetry-baseline-line'));
+  assert.match(byId('checkpoint-rmse-caption').textContent, /3 次检查点评测/);
+  assert.match(byId('checkpoint-rmse-caption').textContent, /0\.0260 rad/);
+  // Section summary fallback must render labeled bars, never fake 1.0s/2.0s timestamps
+  assert.equal(byId('telemetry-charts-grid').hidden, false);
+  assert.equal(byId('telemetry-rmse-chart').querySelectorAll('rect.telemetry-bar-rmse').length, 2);
+  assert.equal(byId('telemetry-tilt-chart').querySelectorAll('rect.telemetry-bar-tilt').length, 2);
+  assert.match(byId('telemetry-rmse-chart').textContent, /第 1 段 · wave/);
+  assert.match(byId('telemetry-rmse-chart').textContent, /第 2 段 · bow/);
+  assert.doesNotMatch(byId('telemetry-rmse-chart').textContent, /1\.0s|2\.0s/);
+  assert.match(byId('telemetry-rmse-caption').textContent, /非逐帧/);
+});

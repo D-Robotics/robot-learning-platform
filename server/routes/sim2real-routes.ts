@@ -2582,6 +2582,7 @@ export function createSim2RealRouter(
         ...(latest.metrics ? { metrics: latest.metrics } : {}),
         ...(latest.taskEvaluation ? { taskEvaluation: latest.taskEvaluation } : {}),
         ...(latest.progress ? { progress: latest.progress } : {}),
+        ...(latest.checkpointHistory ? { checkpointHistory: latest.checkpointHistory } : {}),
         ...(['completed', 'failed', 'cancelled'].includes(latest.status) && !run.finishedAt
           ? { finishedAt: new Date().toISOString() }
           : {}),
@@ -2802,6 +2803,9 @@ export function createSim2RealRouter(
                   ...(latest.metrics ? { metrics: latest.metrics } : {}),
                   ...(latest.taskEvaluation ? { taskEvaluation: latest.taskEvaluation } : {}),
                   ...(latest.progress ? { progress: latest.progress } : {}),
+                  ...(latest.checkpointHistory
+                    ? { checkpointHistory: latest.checkpointHistory }
+                    : {}),
                   ...(latest.status === 'completed' ||
                   latest.status === 'failed' ||
                   latest.status === 'cancelled'
@@ -5011,6 +5015,9 @@ export function createSim2RealRouter(
                     ? { taskEvaluation: foundResult.taskEvaluation }
                     : {}),
                   ...(foundResult.progress ? { progress: foundResult.progress } : {}),
+                  ...(foundResult.checkpointHistory
+                    ? { checkpointHistory: foundResult.checkpointHistory }
+                    : {}),
                   finishedAt: new Date().toISOString(),
                 },
                 owner,
@@ -5076,6 +5083,7 @@ export function createSim2RealRouter(
             ...(latest.metrics ? { metrics: latest.metrics } : {}),
             ...(latest.taskEvaluation ? { taskEvaluation: latest.taskEvaluation } : {}),
             ...(latest.progress ? { progress: latest.progress } : {}),
+            ...(latest.checkpointHistory ? { checkpointHistory: latest.checkpointHistory } : {}),
             ...(terminal ? { finishedAt: new Date().toISOString() } : {}),
           },
           owner,
@@ -5627,7 +5635,11 @@ export function createSim2RealRouter(
           runId: run.id,
           status: run.status,
           available: false,
-          reason: fetched === 'route-unavailable' ? 'worker-upgrade-required' : fetched,
+          reason:
+            fetched === 'route-unavailable' ||
+            (fetched === 'job-missing' && run.status === 'running')
+              ? 'worker-upgrade-required'
+              : fetched,
         });
         return;
       }
