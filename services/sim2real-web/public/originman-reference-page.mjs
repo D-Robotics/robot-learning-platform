@@ -1,7 +1,7 @@
 import {
   mountOriginmanReference,
   originmanReferenceRedirect,
-} from './originman-reference-workbench.mjs?v=3';
+} from './originman-reference-workbench.mjs?v=5';
 
 if (document.getElementById('reference-redirect-only')) {
   const destination = originmanReferenceRedirect(location.href);

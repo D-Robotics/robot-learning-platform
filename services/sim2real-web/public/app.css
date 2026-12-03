@@ -8016,16 +8016,15 @@ html.theme-dark .onboard-item.is-current .onboard-cta {
 
 @media (min-width: 1081px) and (max-width: 1280px) {
   .app-shell {
-    width: min(1480px, calc(100% - 32px));
+    width: 100%;
   }
 }
 
 @media (max-width: 1080px) {
   .app-shell {
     /* The sidebar is a fixed drawer in this range, so the workbench owns the
-       whole available rail.  A 740px cap left a third of laptop viewports
-       empty and squeezed the overview cards for no interaction benefit. */
-    width: calc(100% - 24px);
+       whole available rail edge-to-edge (margin is 0 on .app-shell). */
+    width: 100%;
     max-width: none;
   }
   /* ④ 的桌面双列规则在源顺序上晚于 ③ 段的窄屏回退，会把它压掉——
@@ -8246,7 +8245,7 @@ body.is-guest #service-pill {
    full-width work rail on laptop viewports. */
 @media (max-width: 1080px) {
   html.theme-dark .app-shell {
-    width: calc(100% - 24px);
+    width: 100%;
     max-width: none;
   }
 }

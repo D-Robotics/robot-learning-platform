@@ -269,3 +269,54 @@ test('saveOptimizeHandoff and consumeOptimizeHandoff round-trip cleanly and resp
   saveOptimizeHandoff({ sourceRunId: 'run-expired' }, mockStorage);
   assert.equal(consumeOptimizeHandoff(mockStorage, Date.now() + 60 * 60 * 1000), null);
 });
+
+test('parseExplicitTransition never misreads clause-separated segment index as transition seconds', () => {
+  const initialDraft = {
+    blocks: [
+      { id: 'wave', repeats: 1 },
+      { id: 'toulan_0', repeats: 1 },
+      { id: 'huibi', repeats: 1 },
+      { id: 'bow', repeats: 1 },
+    ],
+    bpm: 96,
+    transitionSeconds: 0.54,
+  };
+  const refined = compileNaturalLanguageDance(
+    '再放慢更稳一点，拉长过渡，把第 2 段换成双臂向前推',
+    SAMPLE_CATALOG,
+    initialDraft,
+    { safeForRealRobot: true },
+  );
+  assert.equal(refined.ok, true);
+  assert.equal(refined.intent, 'refine');
+  assert.equal(refined.blocks[1].id, 'toulan_b');
+  assert.ok(
+    refined.transitionSeconds >= 0.68 && refined.transitionSeconds <= 0.74,
+    `expected ~0.70s transition, got ${refined.transitionSeconds}`,
+  );
+  assert.equal(
+    refined.changes.filter((line) => line.includes('过渡')).length,
+    1,
+    `should only log one transition update, got: ${refined.changes.join(' | ')}`,
+  );
+
+  const explicit = compileNaturalLanguageDance(
+    '放慢一点，把过渡时间设为 0.85 秒',
+    SAMPLE_CATALOG,
+    initialDraft,
+    { safeForRealRobot: true },
+  );
+  assert.equal(explicit.ok, true);
+  assert.equal(explicit.transitionSeconds, 0.86);
+  assert.equal(explicit.changes.filter((line) => line.includes('过渡')).length, 1);
+
+  const orderedFresh = compileNaturalLanguageDance(
+    '编一支过渡 0.6 秒的 15 秒喜庆迎宾舞',
+    SAMPLE_CATALOG,
+    null,
+    { safeForRealRobot: true },
+  );
+  assert.equal(orderedFresh.ok, true);
+  assert.equal(orderedFresh.transitionSeconds, 0.6);
+  assert.ok(orderedFresh.estimatedSeconds >= 10);
+});

@@ -3,11 +3,11 @@ import {
   describeOriginmanLink,
   formatOriginmanAngle,
   mountOriginmanMotion,
-} from './originman-motion-editor.mjs?v=visual-preview-6';
+} from './originman-motion-editor.mjs?v=visual-preview-7';
 import {
   compileNaturalLanguageDance,
   consumeOptimizeHandoff,
-} from './originman-nl-choreo.mjs?v=1';
+} from './originman-nl-choreo.mjs?v=2';
 import { readOriginmanNpz } from './originman-reference-npz.mjs';
 import {
   anotherWorkshopWorker, freshWorkshopWorkerLoad, workshopWorkerReady,
@@ -64,8 +64,18 @@ export function originmanReferenceRedirect(url) {
     }
   }
   const displayName = source.searchParams.get('displayName')?.trim();
-  if (displayName && displayName.length <= 80) {
+  if (
+    displayName &&
+    displayName.length <= 80 &&
+    ![...displayName].some((ch) => {
+      const code = ch.codePointAt(0) ?? 0;
+      return code < 0x20 || code === 0x7f;
+    })
+  ) {
     destination.searchParams.set('displayName', displayName);
+  }
+  if (source.searchParams.get('focus') === 'nl') {
+    destination.searchParams.set('focus', 'nl');
   }
   const trajectorySha256 = source.searchParams.get('trajectorySha256');
   if (VALID_SHA256.test(trajectorySha256 ?? '')) {

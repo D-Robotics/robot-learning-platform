@@ -1,6 +1,6 @@
 import { renderDanceReferenceLinks } from './dance-reference-links.mjs';
 import { anotherWorkshopWorker } from './originman-worker-capacity.mjs';
-import { buildStabilizedRefinement, saveOptimizeHandoff } from './originman-nl-choreo.mjs?v=1';
+import { buildStabilizedRefinement, saveOptimizeHandoff } from './originman-nl-choreo.mjs?v=2';
 
 const RUN_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/;
 const REFERENCE_TASK = 'originman-reference-track';

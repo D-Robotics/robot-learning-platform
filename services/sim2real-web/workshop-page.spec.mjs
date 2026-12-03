@@ -1070,6 +1070,12 @@ test('legacy originman-reference.html redirects into the unified workbench train
   );
   assert.equal(
     originmanReferenceRedirect(
+      'https://platform.test/course/originman-reference.html?mode=blocks&blocks=wave%3A1%2Cbow%3A2&bpm=96&transitionSeconds=0.54&focus=nl&evil=1',
+    ),
+    'https://platform.test/course/?robot=originman&mode=blocks&blocks=wave%3A1%2Cbow%3A2&bpm=96&transitionSeconds=0.54&focus=nl#train/configure',
+  );
+  assert.equal(
+    originmanReferenceRedirect(
       'https://platform.test/course/originman-reference.html?mode=invalid',
     ),
     'https://platform.test/course/?robot=originman&mode=preset#train/configure',

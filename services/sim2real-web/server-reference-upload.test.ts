@@ -357,6 +357,25 @@ it('redirects legacy /originman-reference.html into the unified workbench traini
       '/robotics-learning/?robot=originman&mode=blocks&presetId=g1_show&computeResourceId=gpu-1&budget=formal#train/configure',
     );
 
+    const sha = 'a'.repeat(64);
+    const studioHandoff = await fetch(
+      `${origin}/originman-reference.html?mode=blocks&blocks=wave%3A1%2Cbow%3A2&bpm=96&transitionSeconds=0.54&displayName=Greeting&trajectorySha256=${sha}&focus=nl&evil=1`,
+      { redirect: 'manual' },
+    );
+    expect(studioHandoff.status).toBe(302);
+    expect(studioHandoff.headers.get('location')).toBe(
+      `/robotics-learning/?robot=originman&mode=blocks&trajectorySha256=${sha}&blocks=wave%3A1%2Cbow%3A2&bpm=96&transitionSeconds=0.54&displayName=Greeting&focus=nl#train/configure`,
+    );
+
+    const invalidBlocks = await fetch(
+      `${origin}/originman-reference.html?mode=blocks&blocks=wave%3A99&bpm=999&transitionSeconds=9&focus=other`,
+      { redirect: 'manual' },
+    );
+    expect(invalidBlocks.status).toBe(302);
+    expect(invalidBlocks.headers.get('location')).toBe(
+      '/robotics-learning/?robot=originman&mode=blocks#train/configure',
+    );
+
     const fallback = await fetch(`${origin}/originman-reference.html?mode=invalid`, {
       redirect: 'manual',
     });

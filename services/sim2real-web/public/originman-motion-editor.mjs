@@ -2,7 +2,7 @@ import { mountMotionPlayback } from './originman-motion-playback.mjs?v=2';
 import {
   classifyOriginmanSafetyTier,
   maxSafetyTierOfBlocks,
-} from './originman-nl-choreo.mjs?v=1';
+} from './originman-nl-choreo.mjs?v=2';
 
 const FPS = 50;
 const RAD_TO_DEG = 180 / Math.PI;
@@ -472,6 +472,7 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
             transition.value = String(selection.transitionSeconds);
           }
           renderSequence();
+          saveDraft();
           setPrepareState();
           void prepareCurrent();
         }
@@ -526,6 +527,7 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
       populateActions();
       applySelection(initialSelection);
       initialSelection = undefined;
+      syncPresetTier();
       setPrepareState();
       if (restoreFocus && !isUpload()) (mode.value === 'preset' ? preset : search).focus();
     } catch (error) {

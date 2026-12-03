@@ -313,10 +313,13 @@ function parseChineseOrArabicIndex(text) {
 }
 
 function parseTargetSeconds(text) {
-  const m = text.match(/(\d+(?:\.\d+)?)\s*(?:秒|s\b|sec)/i);
-  if (!m) return null;
-  const sec = Number(m[1]);
-  return Number.isFinite(sec) && sec >= 3 && sec <= 90 ? sec : null;
+  for (const m of text.matchAll(/(\d+(?:\.\d+)?)\s*(?:秒|s\b|sec)/gi)) {
+    const before = text.slice(Math.max(0, (m.index ?? 0) - 10), m.index ?? 0);
+    if (/过渡[^，,。；;！!]*$/.test(before)) continue;
+    const sec = Number(m[1]);
+    if (Number.isFinite(sec) && sec >= 3 && sec <= 90) return sec;
+  }
+  return null;
 }
 
 function parseExplicitBpm(text) {
@@ -327,7 +330,9 @@ function parseExplicitBpm(text) {
 }
 
 function parseExplicitTransition(text) {
-  const m = text.match(/过渡[^\d]{0,6}(\d+(?:\.\d+)?)\s*(?:秒|s\b)?/i);
+  const m = text.match(
+    /过渡(?:时间|时长)?(?:设为|改成|改为|调成|调到|为)?\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(?:秒|s\b|(?!\s*[段个步块拍次遍]))/i,
+  );
   if (!m) return null;
   const sec = Number(m[1]);
   return Number.isFinite(sec) ? clamp(roundStep(sec), MIN_TRANSITION, MAX_TRANSITION) : null;
@@ -401,10 +406,12 @@ export function compileNaturalLanguageDance(
         changes.push(`节奏放慢：BPM ${bpm} → ${nextBpm}`);
         bpm = nextBpm;
       }
-      const nextTrans = clamp(roundStep(Math.max(transitionSeconds + 0.16, 0.56)), MIN_TRANSITION, 1.2);
-      if (nextTrans > transitionSeconds) {
-        changes.push(`过渡加长：${transitionSeconds.toFixed(2)}s → ${nextTrans.toFixed(2)}s（减少舵机阶跃冲击）`);
-        transitionSeconds = nextTrans;
+      if (explicitTrans === null) {
+        const nextTrans = clamp(roundStep(Math.max(transitionSeconds + 0.16, 0.56)), MIN_TRANSITION, 1.2);
+        if (nextTrans > transitionSeconds) {
+          changes.push(`过渡加长：${transitionSeconds.toFixed(2)}s → ${nextTrans.toFixed(2)}s（减少舵机阶跃冲击）`);
+          transitionSeconds = nextTrans;
+        }
       }
     } else if (/加快|快一点|快些|提速|紧凑|更有活力|更燃/.test(raw)) {
       const nextBpm = clamp(Math.round(bpm * 1.1), MIN_BPM, MAX_BPM);

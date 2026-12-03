@@ -2121,6 +2121,56 @@ export function createSim2RealWebApp(options: Sim2RealWebAppOptions = {}): Expre
       const value = typeof request.query[key] === 'string' ? request.query[key] : '';
       if (pattern.test(value)) query.set(key, value);
     }
+    const blocksRaw = typeof request.query.blocks === 'string' ? request.query.blocks.trim() : '';
+    if (blocksRaw) {
+      const parts = blocksRaw
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean);
+      const validBlocks =
+        parts.length > 0 &&
+        parts.length <= 128 &&
+        parts.every((part) => {
+          const split = part.split(':');
+          if (split.length > 2) return false;
+          const [idRaw, repRaw] = split;
+          if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(idRaw ?? '')) return false;
+          if (repRaw === undefined || repRaw === '') return true;
+          const repeats = Number(repRaw);
+          return Number.isInteger(repeats) && repeats >= 1 && repeats <= 8;
+        });
+      if (validBlocks) query.set('blocks', blocksRaw);
+    }
+    const bpmParam = typeof request.query.bpm === 'string' ? request.query.bpm.trim() : '';
+    if (bpmParam !== '') {
+      const bpmRaw = Number(bpmParam);
+      if (Number.isFinite(bpmRaw) && bpmRaw >= 80 && bpmRaw <= 140) {
+        query.set('bpm', String(bpmRaw));
+      }
+    }
+    const transitionParam =
+      typeof request.query.transitionSeconds === 'string'
+        ? request.query.transitionSeconds.trim()
+        : '';
+    if (transitionParam !== '') {
+      const transitionRaw = Number(transitionParam);
+      if (Number.isFinite(transitionRaw) && transitionRaw >= 0 && transitionRaw <= 2) {
+        query.set('transitionSeconds', String(transitionRaw));
+      }
+    }
+    const displayName =
+      typeof request.query.displayName === 'string' ? request.query.displayName.trim() : '';
+    if (
+      displayName &&
+      displayName.length <= 80 &&
+      ![...displayName].some((ch) => {
+        const code = ch.codePointAt(0) ?? 0;
+        return code < 0x20 || code === 0x7f;
+      })
+    ) {
+      query.set('displayName', displayName);
+    }
+    if (request.query.focus === 'nl') query.set('focus', 'nl');
     const budget =
       typeof request.query.budget === 'string'
         ? request.query.budget
