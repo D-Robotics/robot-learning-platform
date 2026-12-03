@@ -110,14 +110,29 @@ function label(value: unknown): value is string {
   return typeof value === 'string' && Boolean(value.trim()) && value.length <= 80;
 }
 
-function blocks(value: unknown, motions: Motion[]): Block[] {
+function blocks(
+  value: unknown,
+  motions: Motion[],
+  unavailableMotions: UnavailableMotion[] = [],
+): Block[] {
   if (!Array.isArray(value) || value.length < 1 || value.length > MAX_BLOCKS)
     throw new OriginmanMotionError(`请选择 1–${MAX_BLOCKS} 个动作块。`);
   const ids = new Set(motions.map((motion) => motion.id));
-  return value.map((entry) => {
+  const unavailableById = new Map(unavailableMotions.map((item) => [item.id, item]));
+  return value.map((entry, idx) => {
     const { id, repeats = 1, ...extra } = record(entry);
-    if (typeof id !== 'string' || !ids.has(id))
-      throw new OriginmanMotionError('有动作 ID 不在当前动作库，请刷新动作列表。');
+    if (typeof id !== 'string' || !ids.has(id)) {
+      const unavail = typeof id === 'string' ? unavailableById.get(id) : undefined;
+      if (unavail) {
+        const reasonLabel = unavail.reason === 'joint-limit' ? '超过关节限位' : '物理稳定性未通过';
+        throw new OriginmanMotionError(
+          `第 ${idx + 1} 段动作「${unavail.displayName}」（${id}）暂不可训练（原因：${reasonLabel}），请改选其他动作。`,
+        );
+      }
+      throw new OriginmanMotionError(
+        `第 ${idx + 1} 段动作 ID${typeof id === 'string' && id ? `「${id}」` : ''}不在当前动作库中，请刷新动作列表。`,
+      );
+    }
     if (
       typeof repeats !== 'number' ||
       !Number.isInteger(repeats) ||
@@ -125,7 +140,9 @@ function blocks(value: unknown, motions: Motion[]): Block[] {
       repeats > MAX_REPEATS ||
       Object.keys(extra).length
     )
-      throw new OriginmanMotionError(`每个动作的重复次数须为 1–${MAX_REPEATS}。`);
+      throw new OriginmanMotionError(
+        `第 ${idx + 1} 段动作（${id}）的重复次数须为 1–${MAX_REPEATS}（如需更多次可拆成相邻两段）。`,
+      );
     return { id, repeats };
   });
 }
@@ -421,14 +438,37 @@ async function readMotion(catalog: Catalog, motion: Motion) {
 export async function prepareOriginmanMotion(input: unknown) {
   const catalog = await loadCatalog();
   const args = record(input);
-  const { presetId, blocks: custom, transitionSeconds = 0.4, bpm = 100, ...extra } = args;
+  const {
+    presetId,
+    blocks: custom,
+    transitionSeconds = 0.4,
+    bpm = 100,
+    displayName: rawDisplayName,
+    ...extra
+  } = args;
   if (Object.keys(extra).length || (presetId === undefined) === (custom === undefined))
     throw new OriginmanMotionError('请选择一个预置舞蹈，或提供一组自定义动作。');
   const preset = presetId === undefined ? null : catalog.presets.find(({ id }) => id === presetId);
   if (presetId !== undefined && !preset)
-    throw new OriginmanMotionError('预置舞蹈 ID 不在当前动作库，请刷新预置列表。');
+    throw new OriginmanMotionError(
+      `预置舞蹈 ID「${String(presetId)}」不在当前动作库，请刷新预置列表。`,
+    );
   if (preset && (Object.hasOwn(args, 'transitionSeconds') || Object.hasOwn(args, 'bpm')))
     throw new OriginmanMotionError('预置使用原有节奏和过渡设置。');
+  let customDisplayName: string | undefined;
+  if (rawDisplayName !== undefined) {
+    if (
+      typeof rawDisplayName !== 'string' ||
+      !rawDisplayName.trim() ||
+      rawDisplayName.trim().length > 80
+    ) {
+      throw new OriginmanMotionError('displayName 须为 1–80 字的非空字符串。');
+    }
+    if (preset && rawDisplayName.trim() !== preset.displayName) {
+      throw new OriginmanMotionError('预置舞蹈自带名称，无需传入不同的 displayName。');
+    }
+    customDisplayName = rawDisplayName.trim();
+  }
   const motions = new Map(catalog.motions.map((motion) => [motion.id, motion]));
   if (preset?.reference) {
     const asset = preset.reference;
@@ -449,7 +489,10 @@ export async function prepareOriginmanMotion(input: unknown) {
     const provenance: OriginmanMotionProvenance = {
       source: `preset:${preset.id}`,
       displayName: preset.displayName,
-      blocks: preset.blocks.map((item) => ({ ...item, sha256: motions.get(item.id)!.sha256 })),
+      blocks: preset.blocks.map((item) => {
+        const meta = motions.get(item.id)!;
+        return { ...item, sha256: meta.sha256, displayName: meta.displayName };
+      }),
       ranges: [],
       bpm: preset.bpm,
       trajectorySha256: originmanReferenceDigest(trajectory),
@@ -466,14 +509,19 @@ export async function prepareOriginmanMotion(input: unknown) {
       extraTransitionSeconds: 0,
     };
   }
-  const selected = preset?.blocks ?? blocks(custom, catalog.motions);
+  const selected = preset?.blocks ?? blocks(custom, catalog.motions, catalog.unavailableMotions);
   const seconds = preset?.transitionSeconds ?? transition(transitionSeconds);
   const tempo = preset?.bpm ?? bpm;
   if (typeof tempo !== 'number' || !Number.isFinite(tempo) || tempo < 80 || tempo > 140)
     throw new OriginmanMotionError('节奏须在 80–140 BPM 之间。');
   const minimumTotal = minimumFrames(selected, seconds, catalog);
-  if (minimumTotal > MAX_FRAMES)
-    throw new OriginmanMotionError(`编排总时长不能超过 ${MAX_SECONDS} 秒，请减少动作或重复次数。`);
+  if (minimumTotal > MAX_FRAMES) {
+    const actualSec = (minimumTotal / FPS).toFixed(1);
+    const excessSec = ((minimumTotal - MAX_FRAMES) / FPS).toFixed(1);
+    throw new OriginmanMotionError(
+      `当前编排约 ${actualSec} 秒，超过 ${MAX_SECONDS} 秒上限，请减少约 ${excessSec} 秒的动作或重复次数。`,
+    );
+  }
 
   const positions: number[][] = [];
   const ranges: { id: string; from: number; to: number }[] = [];
@@ -552,10 +600,22 @@ export async function prepareOriginmanMotion(input: unknown) {
     throw new OriginmanMotionError(error instanceof Error ? error.message : '编排轨迹无效。', 422);
   }
   const trajectorySha256 = originmanReferenceDigest(trajectory);
+  const autoBlocksTitle = selected
+    .slice(0, 3)
+    .map((item) => {
+      const name = motions.get(item.id)?.displayName || item.id;
+      return item.repeats > 1 ? `${name} ×${item.repeats}` : name;
+    })
+    .join(' → ')
+    .concat(selected.length > 3 ? ` 等 ${selected.length} 段` : '')
+    .slice(0, 80);
   const provenance: OriginmanMotionProvenance = {
     source: preset ? `preset:${preset.id}` : 'blocks',
-    displayName: preset?.displayName ?? '动作组自由编排',
-    blocks: selected.map((item) => ({ ...item, sha256: motions.get(item.id)!.sha256 })),
+    displayName: preset?.displayName ?? customDisplayName ?? (autoBlocksTitle || '动作组自由编排'),
+    blocks: selected.map((item) => {
+      const meta = motions.get(item.id)!;
+      return { ...item, sha256: meta.sha256, displayName: meta.displayName };
+    }),
     ranges,
     transitionSeconds: seconds,
     bpm: tempo,
@@ -601,9 +661,52 @@ export async function readOriginmanMotionScene() {
 }
 
 export async function readOriginmanMotionPlayback(input: unknown) {
-  const { presetId, motionId, expectedTrajectorySha256, ...extra } = record(input);
+  const args = record(input);
+  if (args.blocks !== undefined) {
+    const { blocks: customBlocks, bpm, transitionSeconds, displayName, ...extra } = args;
+    if (Object.keys(extra).length)
+      throw new OriginmanMotionError(
+        '自定义编排预览仅支持 blocks、bpm、transitionSeconds 与 displayName。',
+      );
+    const prepared = await prepareOriginmanMotion({
+      blocks: customBlocks,
+      ...(bpm !== undefined ? { bpm } : {}),
+      ...(transitionSeconds !== undefined ? { transitionSeconds } : {}),
+      ...(displayName !== undefined ? { displayName } : {}),
+    });
+    const frames = prepared.trajectory.joint_pos.length;
+    const stride = Math.max(2, Math.ceil(frames / 240));
+    const sampledJointPos: number[][] = [];
+    for (let i = 0; i < frames; i += stride) {
+      sampledJointPos.push(prepared.trajectory.joint_pos[i]);
+    }
+    if ((frames - 1) % stride !== 0) {
+      sampledJointPos.push(prepared.trajectory.joint_pos[frames - 1]);
+    }
+    const blockNames = new Map(
+      prepared.provenance.blocks.map((b) => [b.id, b.displayName || b.id]),
+    );
+    return {
+      playback: {
+        schemaVersion: 1,
+        method: 'fk-composed',
+        fps: FPS,
+        stride,
+        frames,
+        jointNames: prepared.trajectory.joint_names,
+        jointPos: sampledJointPos,
+        ranges: prepared.provenance.ranges.map((r) => ({
+          ...r,
+          displayName: blockNames.get(r.id) || r.id,
+        })),
+        trajectorySha256: prepared.provenance.trajectorySha256,
+      },
+      displayName: prepared.provenance.displayName,
+    };
+  }
+  const { presetId, motionId, expectedTrajectorySha256, ...extra } = args;
   if (Object.keys(extra).length || (presetId === undefined) === (motionId === undefined))
-    throw new OriginmanMotionError('请选择一个预置舞蹈或一个原子动作。');
+    throw new OriginmanMotionError('请选择一个预置舞蹈、一个原子动作，或提供自定义 blocks 编排。');
   if (
     expectedTrajectorySha256 !== undefined &&
     (presetId === undefined ||
@@ -675,10 +778,12 @@ export function summarizeOriginmanMotion(
     };
   });
   return {
+    displayName: provenance.displayName,
     frames,
     seconds: frames / trajectory.fps,
     bpm: provenance.bpm,
     beats: ((frames / trajectory.fps) * provenance.bpm) / 60,
+    ranges: provenance.ranges,
     extraTransitionSeconds: prepared.extraTransitionSeconds,
     adjustedTransitions: prepared.adjustedTransitions,
     ...(provenance.referenceMode && { referenceMode: provenance.referenceMode }),

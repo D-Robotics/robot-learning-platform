@@ -266,6 +266,7 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
   function restoreDraft() {
     if (!draftKey || draftLoaded) return;
     draftLoaded = true;
+    blocks.length = 0;
     try {
       const saved = JSON.parse(document.defaultView.localStorage.getItem(draftKey));
       if (!Array.isArray(saved?.blocks) || saved.blocks.length > 128) return;
@@ -301,6 +302,7 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
   function invalidate() {
     generation++;
     preview = submission = undefined;
+    if (mode.value === 'blocks') visual?.reset();
     result.hidden = true;
     if ('open' in result) result.open = false;
     if (summaryMeta) summaryMeta.textContent = '';
@@ -602,6 +604,9 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
       }
       result.hidden = false;
       plot();
+      if (mode.value === 'blocks' && selected?.blocks?.length) {
+        void visual?.open(selected);
+      }
       return true;
     } catch (error) {
       if (current === generation) status.textContent = error.message;

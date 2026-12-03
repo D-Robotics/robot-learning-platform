@@ -71,7 +71,7 @@
 
 .telemetry-charts-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  grid-template-columns: 1fr;
   gap: 16px;
   margin-top: 16px;
 }
@@ -100,6 +100,7 @@
 .telemetry-bar-tilt { fill: var(--amber); opacity: 0.85; }
 .telemetry-baseline-line { stroke: var(--green); stroke-width: 1.5; stroke-dasharray: 5 4; }
 .telemetry-limit-line { stroke: var(--red); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.telemetry-point-failed { fill: var(--panel); stroke: var(--red); stroke-width: 2; }
 .checkpoint-rmse-wrap { margin-bottom: 16px; }
 
 .experiment-content-stack[data-run-phase="active"] .run-section-summary { order: 1; }

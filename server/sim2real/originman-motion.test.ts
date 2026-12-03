@@ -379,6 +379,29 @@ describe('OriginMan reference choreography', () => {
     await writeFile(path.join(directory, 'arms.json'), '{}');
     await expect(prepareOriginmanMotion({ presetId: 'full-dance' })).rejects.toThrow('摘要');
   });
+
+  it('supports custom displayName on blocks, auto-generates Chinese names, and serves composed blocks playback', async () => {
+    await library();
+    const named = await prepareOriginmanMotion({
+      displayName: '功夫迎宾舞',
+      blocks: [{ id: 'arms', repeats: 2 }],
+    });
+    expect(named.provenance.displayName).toBe('功夫迎宾舞');
+    expect(named.provenance.blocks[0].displayName).toBe('摆臂');
+    const unnamed = await prepareOriginmanMotion({
+      blocks: [{ id: 'arms', repeats: 2 }],
+    });
+    expect(unnamed.provenance.displayName).toBe('摆臂 ×2');
+    const pb = await readOriginmanMotionPlayback({
+      displayName: '功夫迎宾舞',
+      blocks: [{ id: 'arms', repeats: 2 }],
+      transitionSeconds: 0.4,
+    });
+    expect(pb.displayName).toBe('功夫迎宾舞');
+    expect(pb.playback.method).toBe('fk-composed');
+    expect(Array.isArray(pb.playback.jointPos)).toBe(true);
+    expect(pb.playback.ranges[0].displayName).toBe('摆臂');
+  });
 });
 
 it('hashes the same ordered samples after serialization and rejects stale previews', async () => {

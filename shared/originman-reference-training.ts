@@ -26,8 +26,8 @@ export interface OriginmanReferenceTrajectory {
 export interface OriginmanMotionProvenance {
   source: string;
   displayName: string;
-  blocks: { id: string; repeats: number; sha256: string }[];
-  ranges: { id: string; from: number; to: number }[];
+  blocks: { id: string; repeats: number; sha256: string; displayName?: string }[];
+  ranges: { id: string; from: number; to: number; displayName?: string }[];
   transitionSeconds?: number;
   referenceAssetSha256?: string;
   referenceMode?: 'source-exact' | 'timing-preserved';

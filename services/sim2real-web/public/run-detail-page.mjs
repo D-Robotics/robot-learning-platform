@@ -105,6 +105,14 @@ function plannedTrainingSteps(run) {
   return Number.isFinite(Number(raw)) && Number(raw) > 0 ? Number(raw) : null;
 }
 
+function progressPct(doneIter, totalIter) {
+  if (!Number.isFinite(totalIter) || totalIter <= 0 || !Number.isFinite(doneIter) || doneIter <= 0) {
+    return null;
+  }
+  if (doneIter >= totalIter) return 100;
+  return Math.max(1, Math.min(99, Math.floor((doneIter / totalIter) * 100)));
+}
+
 function liveProgressPoints(run) {
   const raw = Array.isArray(run?.progress) ? run.progress : [];
   return raw
@@ -113,6 +121,7 @@ function liveProgressPoints(run) {
       totalIterations: Number(point?.totalIterations),
       meanReward: Number(point?.meanReward ?? point?.reward ?? point?.mean_reward),
       elapsedSeconds: Number(point?.elapsedSeconds),
+      at: typeof point?.at === 'string' ? point.at : '',
     }))
     .filter((point) => Number.isFinite(point.iteration) && Number.isFinite(point.meanReward));
 }
@@ -126,7 +135,8 @@ function projectRunSummary(run) {
       const total = Number.isFinite(lastPoint.totalIterations) && lastPoint.totalIterations > 0
         ? lastPoint.totalIterations
         : Number(run.training?.maxIterations) || Number(run.training?.targetIterations) || 0;
-      const pct = total > 0 ? `（${Math.min(100, Math.round((lastPoint.iteration / total) * 100))}%）` : '';
+      const pctVal = progressPct(lastPoint.iteration, total);
+      const pct = pctVal !== null ? `（${pctVal}%）` : '';
       return `训练进行中：第 ${lastPoint.iteration}${total > 0 ? '/' + total : ''} 轮${pct} · 平均奖励 ${lastPoint.meanReward.toFixed(3)}`;
     }
     const word = { queued: '排队', ready: '排队', running: '启动', completed: '完成' }[run.status];
@@ -266,6 +276,8 @@ function drawCurve(document, run, completion = false) {
         text(document, 'curve-caption', '本次 Run 未返回曲线采样');
         empty.textContent = '暂无可展示的训练曲线；不会用其他 Run 或示例曲线代替。';
       }
+    } else if (!activeRun) {
+      empty.textContent = '本次运行未产出回合完成率采样。';
     }
     return;
   }
@@ -647,11 +659,15 @@ function referenceQualityRows(evidence, composition) {
       sections.every((section, index) => section && composition.ranges[index] &&
         section.id === composition.ranges[index].id &&
         section.framesExpected === composition.ranges[index].to - composition.ranges[index].from)) {
+    const blockNameById = new Map(
+      (composition.blocks ?? []).map((b) => [b.id, b.displayName || b.id]),
+    );
     sections.forEach((section, index) => {
       const metrics = [section.completed ? '完成' : '未完成', section.framesEvaluated + '/' + section.framesExpected + ' 帧'];
       if (Number.isFinite(section.trackingRmseRad)) metrics.push('RMSE ' + section.trackingRmseRad.toFixed(4) + ' rad');
       if (Number.isFinite(section.squatDescentM)) metrics.push('下降 ' + (section.squatDescentM * 1000).toFixed(1) + ' mm');
-      rows.push(['第 ' + (index + 1) + ' 段 · ' + section.id, metrics.join(' · ')]);
+      const secName = section.displayName || composition.ranges[index]?.displayName || blockNameById.get(section.id) || section.id;
+      rows.push(['第 ' + (index + 1) + ' 段 · ' + secName, metrics.join(' · ')]);
     });
   }
   return rows;
@@ -893,6 +909,9 @@ function renderReferenceSegments(document, run, video, available) {
   const notice = document.getElementById('replay-segment-status');
   const evidence = run.metrics?.originmanReference;
   const ranges = run.training?.originmanReferenceComposition?.ranges ?? [];
+  const blockNameById = new Map(
+    (run.training?.originmanReferenceComposition?.blocks ?? []).map((b) => [b.id, b.displayName || b.id]),
+  );
   const fps = evidence?.video?.fps;
   const options = [];
   if (available && run.taskId === REFERENCE_TASK && fps === 50 && Array.isArray(ranges)) {
@@ -903,7 +922,7 @@ function renderReferenceSegments(document, run, video, available) {
       const time = range.from / fps;
       const option = document.createElement('option');
       option.value = String(time);
-      option.textContent = `第 ${index + 1} 段 · ${range.id} · ${time.toFixed(2)} 秒`;
+      option.textContent = `第 ${index + 1} 段 · ${range.displayName || blockNameById.get(range.id) || range.id} · ${time.toFixed(2)} 秒`;
       options.push(option);
     }
   }
@@ -1042,17 +1061,22 @@ function renderLiveStage(document, run, queue, nowMs) {
     0;
   const doneIter = lastPoint ? lastPoint.iteration : 0;
   const budgetSteps = plannedTrainingSteps(run);
-  const rolloutSteps = budgetSteps && totalIter > 0
-    ? Math.round(budgetSteps / totalIter)
-    : run.taskId === REFERENCE_TASK
+  const plannedMaxIter = Number(run.training?.maxIterations) || Number(run.training?.targetIterations) || 0;
+  const isResumedTotal = plannedMaxIter > 0 && totalIter > plannedMaxIter;
+  const rolloutSteps =
+    run.taskId === REFERENCE_TASK
       ? 4096
-      : null;
+      : budgetSteps && plannedMaxIter > 0
+        ? Math.round(budgetSteps / plannedMaxIter)
+        : budgetSteps && totalIter > 0
+          ? Math.round(budgetSteps / totalIter)
+          : null;
+  const displayTargetSteps =
+    isResumedTotal && rolloutSteps ? totalIter * rolloutSteps : budgetSteps;
   const completedSteps = doneIter > 0 && rolloutSteps
-    ? Math.min(budgetSteps ?? Number.POSITIVE_INFINITY, doneIter * rolloutSteps)
+    ? Math.min(displayTargetSteps ?? Number.POSITIVE_INFINITY, doneIter * rolloutSteps)
     : 0;
-  const pct = totalIter > 0 && doneIter > 0
-    ? Math.max(1, Math.min(100, Math.round((doneIter / totalIter) * 100)))
-    : null;
+  const pct = progressPct(doneIter, totalIter);
   const summaryText = projectRunSummary(run);
   const isRendering = run.status === 'running' && /渲染|回放视频/.test(summaryText);
   const isExporting = isRendering || (run.status === 'running' && totalIter > 0 && doneIter >= totalIter);
@@ -1125,7 +1149,10 @@ function renderLiveStage(document, run, queue, nowMs) {
     }
   }
 
-  text(document, 'run-live-message', summaryText);
+  const cancelBtnForMsg = document.getElementById('run-live-cancel');
+  if (cancelBtnForMsg?.dataset.confirming !== 'true') {
+    text(document, 'run-live-message', summaryText);
+  }
   text(
     document,
     'run-live-metric-iter',
@@ -1148,8 +1175,8 @@ function renderLiveStage(document, run, queue, nowMs) {
   text(
     document,
     'run-live-metric-steps',
-    budgetSteps
-      ? `${completedSteps.toLocaleString('zh-CN')} / ${budgetSteps.toLocaleString('zh-CN')} 步${envSuffix}`
+    displayTargetSteps
+      ? `${completedSteps.toLocaleString('zh-CN')} / ${displayTargetSteps.toLocaleString('zh-CN')} 步${envSuffix}`
       : envSuffix
         ? `${Number(run.training.numEnvs)} 路并行`
         : '按引擎配置执行',
@@ -1172,17 +1199,22 @@ function renderLiveStage(document, run, queue, nowMs) {
   }
 
   const createdMs = Date.parse(run.createdAt ?? '');
-  const elapsedMs = Number.isFinite(lastPoint?.elapsedSeconds)
-    ? lastPoint.elapsedSeconds * 1000
+  const hasTrainElapsed = Number.isFinite(lastPoint?.elapsedSeconds);
+  const pointAtMs = hasTrainElapsed ? Date.parse(lastPoint.at ?? '') : Number.NaN;
+  const liveDriftMs =
+    hasTrainElapsed && Number.isFinite(pointAtMs) && nowMs > pointAtMs ? nowMs - pointAtMs : 0;
+  const elapsedMs = hasTrainElapsed
+    ? lastPoint.elapsedSeconds * 1000 + liveDriftMs
     : Number.isFinite(createdMs) && nowMs >= createdMs
       ? nowMs - createdMs
       : null;
   const pollSeconds = run.status === 'queued' || run.status === 'ready' ? 5 : 4;
   const elapsedLabel = elapsedMs !== null ? formatDurationZh(elapsedMs) : '';
+  const elapsedPrefix = hasTrainElapsed ? '训练耗时' : '已用时';
   text(
     document,
     'run-live-metric-elapsed',
-    elapsedLabel ? `已用时 ${elapsedLabel} · ${pollSeconds}s 自动刷新` : `每 ${pollSeconds}s 自动刷新`,
+    elapsedLabel ? `${elapsedPrefix} ${elapsedLabel} · ${pollSeconds}s 自动刷新` : `每 ${pollSeconds}s 自动刷新`,
   );
 
   const logs = document.getElementById('run-logs');
@@ -1365,10 +1397,15 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
   const x5CpuPanel = document.getElementById('run-x5-cpu-panel');
   const canX5CpuRehearse =
     canDownload &&
+    (!tracking || reference?.qualityGatePassed !== false) &&
     ['custom-policy-originman-dance-v2', 'custom-policy-originman-reference-v2'].includes(
       run.contractId ?? '',
     );
   if (x5CpuPanel) x5CpuPanel.hidden = !canX5CpuRehearse;
+  const scopeLabelEl = document.getElementById('run-scope-label');
+  if (scopeLabelEl) {
+    scopeLabelEl.textContent = canCpuBundle ? '仿真 + X5 CPU 部署包' : '仅仿真';
+  }
   const x5Commands = document.getElementById('run-x5-commands');
   if (x5Commands && canCpuBundle) {
     const shortId = runId.slice(0, 8);
@@ -1456,7 +1493,7 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
       : config.originmanReferenceComposition?.referenceAssetSha256 ? '交付原版（50 Hz）' : undefined],
     ['原版源文件 SHA-256', config.originmanReferenceComposition?.sourceSha256],
     ['仿真初始站姿', run.metrics?.originmanReference?.stanceProfile === 'source-neutral-v1' ? '交付原版站姿' : undefined],
-    ['动作顺序', config.originmanReferenceComposition?.blocks?.map(({ id, repeats }) => id + ' × ' + repeats).join(' → ')],
+    ['动作顺序', config.originmanReferenceComposition?.blocks?.map(({ id, displayName, repeats }) => (displayName || id) + ' × ' + repeats).join(' → ')],
     ['参考帧数', config.originmanReferenceSummary?.frames],
     ['训练预算', config.originmanReferenceSummary?.trainingSteps ?? config.originmanReference?.trainingSteps ?? danceConfigFor(run)?.trainingSteps ?? config.timesteps ?? config.trainingSteps ?? config.totalTimesteps],
     ['实际训练步数', run.metrics?.trainingSteps],
@@ -1494,7 +1531,7 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
     const hasObservedFrames = Number.isInteger(run.metrics?.originmanReference?.trainingFramesObserved);
     const hasEpisodeSamples = Array.isArray(run.progress) && run.progress.some((p) => p?.episodeSamples > 0);
     completionSection.hidden = tracking
-      ? isActiveStatus(run.status) && !hasEpisodeSamples && !hasObservedFrames
+      ? !hasEpisodeSamples && !hasObservedFrames
       : !isDance;
   }
   if (tracking || isDance) drawCurve(document, run, true);
@@ -1506,7 +1543,12 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
     telemetrySection.hidden = !showTelemetry;
     if (showTelemetry && Array.isArray(reference?.sections) && reference.sections.length > 0 &&
         document.getElementById('telemetry-charts-grid')?.hidden) {
-      renderTelemetrySectionPreview(document, reference.sections);
+      renderTelemetrySectionPreview(
+        document,
+        reference.sections,
+        config.originmanReferenceComposition?.ranges,
+        config.originmanReferenceComposition?.blocks,
+      );
     }
   }
   updateSidebarSteps(document, run, hasVerifiedReplay);
@@ -1560,7 +1602,12 @@ function drawSimpleSeriesSvg(
     el('line', { x1: padL, y1: padT + plotH, x2: padL + plotW, y2: padT + plotH, class: 'reward-axis' }),
     el('text', { x: padL - 6, y: padT + 4, 'text-anchor': 'end', class: 'reward-label' }, yMax.toFixed(yMax < 1 ? 3 : 1) + unit),
     el('text', { x: padL - 6, y: padT + plotH + 4, 'text-anchor': 'end', class: 'reward-label' }, '0' + unit),
-    el('text', { x: padL, y: h - 6, class: 'reward-label' }, xFormatter(xMin)),
+    el('text', {
+      x: points.length === 1 ? (padL + plotW / 2).toFixed(1) : padL,
+      y: h - 6,
+      ...(points.length === 1 ? { 'text-anchor': 'middle' } : {}),
+      class: 'reward-label',
+    }, xFormatter(xMin)),
     ...(points.length > 1
       ? [el('text', { x: padL + plotW, y: h - 6, 'text-anchor': 'end', class: 'reward-label' }, xFormatter(xMax))]
       : []),
@@ -1576,15 +1623,50 @@ function drawSimpleSeriesSvg(
       ),
     );
   }
-  const stride = Math.max(1, Math.ceil(points.length / 360));
-  const sampled = points.filter((_, idx) => idx % stride === 0 || idx === points.length - 1);
+  // Min-max bucket decimation preserves brief spikes/peaks even on 1,500+ frame dances
+  let sampled;
+  if (points.length <= 360) {
+    sampled = points;
+  } else {
+    sampled = [points[0]];
+    const inner = points.slice(1, -1);
+    const buckets = 178;
+    const bucketSize = inner.length / buckets;
+    for (let b = 0; b < buckets; b++) {
+      const start = Math.floor(b * bucketSize);
+      const end = Math.min(inner.length, Math.floor((b + 1) * bucketSize));
+      if (start >= end) continue;
+      let minIdx = start;
+      let maxIdx = start;
+      for (let i = start + 1; i < end; i++) {
+        if (inner[i].y < inner[minIdx].y) minIdx = i;
+        if (inner[i].y > inner[maxIdx].y) maxIdx = i;
+      }
+      if (minIdx === maxIdx) {
+        sampled.push(inner[minIdx]);
+      } else if (minIdx < maxIdx) {
+        sampled.push(inner[minIdx], inner[maxIdx]);
+      } else {
+        sampled.push(inner[maxIdx], inner[minIdx]);
+      }
+    }
+    sampled.push(points[points.length - 1]);
+  }
   if (sampled.length > 1) {
     const d = sampled.map((p, i) => `${i === 0 ? 'M' : 'L'}${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`).join(' ');
     svg.append(el('path', { d, class: lineClass }));
   }
   if (sampled.length <= 24) {
     for (const p of sampled) {
-      svg.append(el('circle', { cx: sx(p.x).toFixed(1), cy: sy(p.y).toFixed(1), r: '3.2', class: 'reward-dot' }));
+      const dot = el('circle', {
+        cx: sx(p.x).toFixed(1),
+        cy: sy(p.y).toFixed(1),
+        r: '3.4',
+        class: p.failed ? 'telemetry-point-failed' : 'reward-point',
+      });
+      const valText = p.y < 1 ? p.y.toFixed(4) : p.y.toFixed(1);
+      dot.append(el('title', {}, `${xFormatter(p.x)} · ${valText}${unit}${p.failed ? '（未达标）' : ''}`));
+      svg.append(dot);
     }
   }
 }
@@ -1620,15 +1702,28 @@ function drawSectionBarChartSvg(document, svg, items, { barClass, unit, limitVal
   }
   const slotW = plotW / items.length;
   const barW = Math.min(72, Math.max(16, slotW * 0.48));
+  const compactAxis = items.length >= 4;
   items.forEach((item, idx) => {
     const cx = padL + slotW * (idx + 0.5);
     const yTop = sy(item.y);
     const barH = Math.max(2, padT + plotH - yTop);
     const valLabel = item.y < 1 ? item.y.toFixed(4) : item.y.toFixed(1);
+    const shortAxisLabel = compactAxis
+      ? item.shortLabel || (item.label.length > 8 ? `${item.label.slice(0, 7)}…` : item.label)
+      : item.label;
+    const rect = el('rect', {
+      x: (cx - barW / 2).toFixed(1),
+      y: yTop.toFixed(1),
+      width: barW.toFixed(1),
+      height: barH.toFixed(1),
+      rx: '4',
+      class: barClass,
+    });
+    rect.append(el('title', {}, `${item.label} · ${valLabel}${unit}`));
     svg.append(
-      el('rect', { x: (cx - barW / 2).toFixed(1), y: yTop.toFixed(1), width: barW.toFixed(1), height: barH.toFixed(1), rx: '4', class: barClass }),
+      rect,
       el('text', { x: cx.toFixed(1), y: Math.max(padT + 10, yTop - 5).toFixed(1), 'text-anchor': 'middle', class: 'reward-label' }, `${valLabel}${unit}`),
-      el('text', { x: cx.toFixed(1), y: h - 8, 'text-anchor': 'middle', class: 'reward-label' }, item.label),
+      el('text', { x: cx.toFixed(1), y: h - 8, 'text-anchor': 'middle', class: 'reward-label' }, shortAxisLabel),
     );
   });
 }
@@ -1643,7 +1738,11 @@ function drawCheckpointRmseCurve(document, run) {
   const points = Array.isArray(raw)
     ? raw
         .filter((item) => Number.isFinite(item?.steps) && item.steps > 0 && Number.isFinite(item?.trackingRmseRad))
-        .map((item) => ({ x: Number(item.steps), y: Number(item.trackingRmseRad) }))
+        .map((item) => ({
+          x: Number(item.steps),
+          y: Number(item.trackingRmseRad),
+          failed: item.qualityGatePassed === false,
+        }))
     : [];
   if (!points.length) {
     wrap.hidden = true;
@@ -1662,26 +1761,40 @@ function drawCheckpointRmseCurve(document, run) {
     maxFloor: 0.05,
     xFormatter: (steps) => `${Math.round(steps / 1000)}k 步`,
   });
-  const bestRmse = Math.min(...points.map((p) => p.y));
-  const deltaText = hasBaseline
-    ? bestRmse < baselineRmse
-      ? ` · 较基线降 ${(((baselineRmse - bestRmse) / baselineRmse) * 100).toFixed(1)}%`
-      : ` · 参考基线 ${baselineRmse.toFixed(4)} rad`
-    : '';
-  text(
-    document,
-    'checkpoint-rmse-caption',
-    `${points.length} 次检查点评测 · 最低 ${bestRmse.toFixed(4)} rad${deltaText}`,
-  );
+  const passedPoints = points.filter((p) => !p.failed);
+  if (passedPoints.length > 0) {
+    const bestRmse = Math.min(...passedPoints.map((p) => p.y));
+    const deltaText = hasBaseline
+      ? bestRmse < baselineRmse
+        ? ` · 较基线降 ${(((baselineRmse - bestRmse) / baselineRmse) * 100).toFixed(1)}%`
+        : ` · 参考基线 ${baselineRmse.toFixed(4)} rad`
+      : '';
+    const failedSuffix =
+      passedPoints.length < points.length ? `（另有 ${points.length - passedPoints.length} 次未过门禁）` : '';
+    text(
+      document,
+      'checkpoint-rmse-caption',
+      `${points.length} 次检查点评测 · 达标最低 ${bestRmse.toFixed(4)} rad${deltaText}${failedSuffix}`,
+    );
+  } else {
+    text(
+      document,
+      'checkpoint-rmse-caption',
+      `${points.length} 次检查点评测 · 暂无过门禁检查点（红圈为提前失败样本，不计入最优）`,
+    );
+  }
 }
 
-function renderTelemetrySectionPreview(document, sections) {
+function renderTelemetrySectionPreview(document, sections, ranges = [], blocks = []) {
+  const blockNameById = new Map((blocks ?? []).map((b) => [b.id, b.displayName || b.id]));
   const rmseItems = [];
   const tiltItems = [];
   sections.forEach((sec, idx) => {
-    const label = sec?.id ? `第 ${idx + 1} 段 · ${sec.id}` : `第 ${idx + 1} 段`;
-    if (Number.isFinite(sec?.trackingRmseRad)) rmseItems.push({ label, y: sec.trackingRmseRad });
-    if (Number.isFinite(sec?.maxTiltDeg)) tiltItems.push({ label, y: sec.maxTiltDeg });
+    const name = sec?.displayName || ranges?.[idx]?.displayName || blockNameById.get(sec?.id) || sec?.id || '';
+    const label = name ? `第 ${idx + 1} 段 · ${name}` : `第 ${idx + 1} 段`;
+    const shortLabel = name ? `#${idx + 1} ${name.length > 5 ? name.slice(0, 5) : name}` : `#${idx + 1}`;
+    if (Number.isFinite(sec?.trackingRmseRad)) rmseItems.push({ label, shortLabel, y: sec.trackingRmseRad });
+    if (Number.isFinite(sec?.maxTiltDeg)) tiltItems.push({ label, shortLabel, y: sec.maxTiltDeg });
   });
   if (!rmseItems.length && !tiltItems.length) return;
   const grid = document.getElementById('telemetry-charts-grid');
@@ -1699,6 +1812,7 @@ function renderTelemetrySectionPreview(document, sections) {
     text(document, 'telemetry-tilt-caption', '分段机身倾角峰值（° · 红虚线为 32° 稳定上限）');
   }
   text(document, 'telemetry-curve-caption', `分段概览（${sections.length} 段）`);
+  text(document, 'telemetry-curve-status', `已展示 ${sections.length} 个舞段汇总指标；可点击按钮读取完整逐帧曲线。`);
 }
 
 function renderReferenceQueue(document, run, queue, now) {
@@ -1760,6 +1874,8 @@ export async function startRunDetail({
     text(document, 'run-next-action', '检查当前平台登录状态和链接中的 Run ID。');
   };
   if (!document || !location || !RUN_ID_PATTERN.test(runId)) {
+    const refreshBtn = document?.getElementById('refresh-run');
+    if (refreshBtn) refreshBtn.disabled = true;
     fail('运行链接缺少有效的 Run ID。请回到训练回复，打开本次运行链接。');
     return { runId: '', dispose() {} };
   }
@@ -1767,6 +1883,7 @@ export async function startRunDetail({
   text(document, 'run-id-detail', runId);
   const video = document.getElementById('run-video');
   const referenceContent = document.getElementById('reference-run-content');
+  const detailContent = referenceContent ?? document.getElementById('run-detail-content');
   const videoSpeed = document.getElementById('run-video-speed');
   const playbackEvents = ['playing', 'pause', 'ended', 'error'];
   const onPlayback = () => showPlaybackStatus(document, video);
@@ -1969,8 +2086,10 @@ export async function startRunDetail({
       const stickBottom = logsOutput
         ? logsOutput.scrollTop + logsOutput.clientHeight >= logsOutput.scrollHeight - 24
         : false;
-      text(document, 'run-logs-output', rendered);
-      if (logsOutput && stickBottom) logsOutput.scrollTop = logsOutput.scrollHeight;
+      if (!logsOutput || logsOutput.textContent !== rendered) {
+        text(document, 'run-logs-output', rendered);
+        if (logsOutput && stickBottom) logsOutput.scrollTop = logsOutput.scrollHeight;
+      }
       const count = result.lines.length;
       text(
         document,
@@ -2013,8 +2132,12 @@ export async function startRunDetail({
       cancelConfirmTimer = null;
     }
     if (!liveCancelButton || cancellingRun) return;
+    const wasConfirming = liveCancelButton.dataset.confirming === 'true';
     delete liveCancelButton.dataset.confirming;
     liveCancelButton.textContent = '取消训练';
+    if (wasConfirming && lastRun) {
+      text(document, 'run-live-message', projectRunSummary(lastRun));
+    }
   };
   const onLiveCancel = async () => {
     if (disposed || cancellingRun || !liveCancelButton || !lastRun) return;
@@ -2067,11 +2190,12 @@ export async function startRunDetail({
   liveCancelButton?.addEventListener('click', onLiveCancel);
   const telemetryLoadButton = document.getElementById('telemetry-curve-load');
   let loadingTelemetry = false;
-  const loadTelemetryCurves = async () => {
+  let autoLoadedTelemetryRunId = '';
+  const loadTelemetryCurves = async ({ quiet = false } = {}) => {
     if (disposed || loadingTelemetry || !telemetryLoadButton) return;
     loadingTelemetry = true;
     telemetryLoadButton.disabled = true;
-    text(document, 'telemetry-curve-status', '正在读取逐帧仿真遥测…');
+    if (!quiet) text(document, 'telemetry-curve-status', '正在读取逐帧仿真遥测…');
     try {
       const url = new URL(`./api/v1/duck/runs/${encodeURIComponent(runId)}/replay`, location.href);
       const response = await fetchImpl(url.href, { credentials: 'same-origin', cache: 'no-store' });
@@ -2107,19 +2231,23 @@ export async function startRunDetail({
         text(document, 'telemetry-curve-caption', `逐帧曲线 · ${frames.length} 帧`);
         text(document, 'telemetry-curve-status', `已加载 ${frames.length} 帧仿真评测遥测。`);
       } else if (Array.isArray(payload.referenceReplay?.sections) && payload.referenceReplay.sections.length) {
-        renderTelemetrySectionPreview(document, payload.referenceReplay.sections);
+        renderTelemetrySectionPreview(
+          document,
+          payload.referenceReplay.sections,
+          lastRun?.training?.originmanReferenceComposition?.ranges,
+        );
         text(document, 'telemetry-curve-status', `该历史 Run 暂未保留逐帧遥测，已展示 ${payload.referenceReplay.sections.length} 个舞段汇总指标。`);
-      } else {
+      } else if (!quiet) {
         text(document, 'telemetry-curve-status', '该 Run 暂无可绘制的逐帧跟踪遥测（新训练将自动生成）。');
       }
     } catch (cause) {
-      if (!disposed) text(document, 'telemetry-curve-status', cause.message || '逐帧遥测读取失败。');
+      if (!disposed && !quiet) text(document, 'telemetry-curve-status', cause.message || '逐帧遥测读取失败。');
     } finally {
       loadingTelemetry = false;
       telemetryLoadButton.disabled = false;
     }
   };
-  telemetryLoadButton?.addEventListener('click', loadTelemetryCurves);
+  telemetryLoadButton?.addEventListener('click', () => void loadTelemetryCurves({ quiet: false }));
   const x5DeviceSelect = document.getElementById('run-x5-device');
   const x5RefreshButton = document.getElementById('run-x5-refresh');
   const x5EnvCheckButton = document.getElementById('run-x5-env-check');
@@ -2299,7 +2427,8 @@ export async function startRunDetail({
     if (x5StagePreflightButton) {
       const canBundle =
         lastRun?.contractId === 'custom-policy-originman-reference-v2' &&
-        lastRun?.status === 'completed';
+        lastRun?.status === 'completed' &&
+        lastRun?.metrics?.originmanReference?.qualityGatePassed !== false;
       x5StagePreflightButton.disabled = !hasDevice || !canBundle;
     }
     if (x5BoardRunDevice && !x5BoardRunDevice.value && x5DeviceSelect?.value) {
@@ -2670,7 +2799,8 @@ export async function startRunDetail({
         document.getElementById('reference-run-login') ??
         document.getElementById('run-login-prompt');
       if (login) {
-        login.hidden = response.status !== 401;
+        const isSwitchMode = response.status === 403 || response.status === 404;
+        login.hidden = ![401, 403, 404].includes(response.status);
         if (!login.hidden) {
           const isRefPage = login.id === 'reference-run-login';
           const destination = new URL(
@@ -2680,15 +2810,41 @@ export async function startRunDetail({
           destination.searchParams.set('runId', runId);
           const signIn = new URL('./login', destination);
           signIn.searchParams.set('returnTo', destination.pathname + destination.search);
-          login.querySelector('a').href = signIn.href;
+          if (isSwitchMode) signIn.searchParams.set('switch', '1');
+          const link = login.querySelector('a');
+          if (link) {
+            link.href = signIn.href;
+            link.textContent = isSwitchMode
+              ? '退出当前账号并切换登录'
+              : isRefPage
+                ? '登录后查看本次跟跳'
+                : '登录后查看本次运行';
+            link.onclick = isSwitchMode
+              ? async (ev) => {
+                  ev.preventDefault();
+                  try {
+                    const logoutUrl = new URL('./api/sso/logout', destination);
+                    await fetchImpl(logoutUrl.href, {
+                      method: 'POST',
+                      credentials: 'same-origin',
+                    });
+                  } catch {
+                    // Continue navigating to login page even if logout fails
+                  }
+                  if (document.defaultView?.location) {
+                    document.defaultView.location.href = signIn.href;
+                  }
+                }
+              : null;
+          }
         }
       }
       if (!response.ok) {
         if ([401, 403, 404, 409].includes(response.status)) active = false;
-        if (referenceContent && [401, 403, 404].includes(response.status)) {
-          referenceContent.hidden = true;
+        if (detailContent && [401, 403, 404].includes(response.status)) {
+          detailContent.hidden = true;
           lastRun = undefined;
-          text(document, 'run-title', 'OriginMan · 跟跳结果');
+          if (referenceContent) text(document, 'run-title', 'OriginMan · 跟跳结果');
           const jump = document.getElementById('run-replay-jump');
           if (jump) jump.hidden = true;
           if (video?.hasAttribute('src')) {
@@ -2699,7 +2855,29 @@ export async function startRunDetail({
         }
         if (independentPanel) independentPanel.hidden = true;
         if (response.status === 401) throw new Error(login ? '登录后可继续查看这条 Run。' : '当前浏览器尚未登录学习平台。请先登录，再回到此页点“刷新本次运行”。');
-        if (response.status === 403 || response.status === 404) throw new Error('当前账号无权查看这条 Run，或该记录不存在。链接不会切换账号，也不会改看其他实验。');
+        if (response.status === 403 || response.status === 404) {
+          let accountHint = '';
+          try {
+            const sessionUrl = new URL('./api/sso/session', location.href);
+            const sessionRes = await fetchImpl(sessionUrl.href, {
+              method: 'GET',
+              credentials: 'same-origin',
+              cache: 'no-store',
+              headers: { accept: 'application/json' },
+            });
+            const sessionData = sessionRes.ok ? await sessionRes.json().catch(() => null) : null;
+            const acct = sessionData?.identity?.accountId;
+            if (acct) {
+              accountHint = ` 当前浏览器登录账号：${acct}；若该 Run 由 Studio 插件提交，请核对插件授权账号是否一致或点击下方切换账号。`;
+            }
+          } catch {
+            // Keep base error when session probe is unavailable
+          }
+          throw new Error(
+            '当前账号无权查看这条 Run，或该记录不存在。链接不会切换账号，也不会改看其他实验。' +
+              accountHint,
+          );
+        }
         throw new Error('平台暂时无法读取这条 Run。请保留原链接，稍后刷新本页。');
       }
       const run = payload?.run;
@@ -2710,7 +2888,7 @@ export async function startRunDetail({
       if (run.status !== 'queued' || run.computeResourceId !== lastRun?.computeResourceId) clearQueueAlternative();
       const previousRun = lastRun;
       lastRun = run;
-      if (referenceContent) referenceContent.hidden = false;
+      if (detailContent) detailContent.hidden = false;
       active = ['queued', 'running', 'cancelling', 'ready'].includes(run.status);
       if (error) error.hidden = true;
       renderRun(document, location, run, runId, payload.workshopEvidenceIssue, payload.artifactRegistry, payload.queue, now(), payload.artifactRetention);
@@ -2726,6 +2904,17 @@ export async function startRunDetail({
         void loadLogs(true);
       }
       if (previousRun?.status !== run.status || !quiet) void checkIndependentReview();
+      if (
+        run.taskId === REFERENCE_TASK &&
+        run.status === 'completed' &&
+        !run.mock &&
+        !referenceEvidenceMismatch(run) &&
+        telemetryLoadButton &&
+        autoLoadedTelemetryRunId !== runId
+      ) {
+        autoLoadedTelemetryRunId = runId;
+        void loadTelemetryCurves({ quiet: true });
+      }
       renderReferenceQueue(document, run, payload.queue, now());
       if (queueButton) queueButton.hidden = !run.computeResourceId;
       void showResimulatedReplay(document, location, fetchImpl, run);

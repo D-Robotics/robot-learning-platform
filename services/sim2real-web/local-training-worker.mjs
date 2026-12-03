@@ -257,7 +257,8 @@ function parseProgressLine(chunk, job) {
       job.progress.splice(0, job.progress.length - MAX_PROGRESS_POINTS);
     }
     if (job.status === 'running' && !job.cancelRequestedAt && !job.timedOutAt) {
-      const pct = Math.min(100, Math.round((iteration / total) * 100));
+      const pct =
+        iteration >= total ? 100 : Math.min(99, Math.max(1, Math.floor((iteration / total) * 100)));
       const elapsedNote = Number.isFinite(elapsed)
         ? ` · 已用时 ${formatWorkerElapsed(elapsed)}`
         : '';

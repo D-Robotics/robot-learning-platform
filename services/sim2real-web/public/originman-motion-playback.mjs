@@ -1,5 +1,10 @@
 import { createHeadExpressiveController } from './originman-head-expressive.mjs';
 import { resolveAppUrl } from './originman-creative-decks.mjs';
+import {
+  ORIGINMAN_JOINT_ORDER,
+  computeOriginmanFK,
+  fkToMujocoBodies,
+} from './originman-kinematics.mjs';
 
 /** Read-only playback of catalog simulations in the existing OriginMan viewer. */
 export function mountMotionPlayback({ document, api, onQuickTrain }) {
@@ -24,6 +29,7 @@ export function mountMotionPlayback({ document, api, onQuickTrain }) {
   let animation;
   let clip;
   let samples;
+  let canTrainSelection = false;
   let position = 0;
   let previousTime = null;
   let xrayActive = false;
@@ -78,7 +84,18 @@ export function mountMotionPlayback({ document, api, onQuickTrain }) {
     }
     renderer.showFrame(a, b, Math.max(0, Math.min(1, alpha)));
     range.value = String(position);
-    time.textContent = position.toFixed(2) + ' / ' + duration.toFixed(2) + ' 秒';
+    let segHint = '';
+    if (Array.isArray(clip.ranges) && clip.ranges.length) {
+      const fIdx = Math.round(frame);
+      const hitIdx = clip.ranges.findIndex((r) => fIdx >= r.from && fIdx < r.to);
+      if (hitIdx >= 0) {
+        const hit = clip.ranges[hitIdx];
+        segHint = ' · 第 ' + (hitIdx + 1) + ' 段：' + (hit.displayName || hit.id);
+      } else {
+        segHint = ' · 动作过渡中';
+      }
+    }
+    time.textContent = position.toFixed(2) + ' / ' + duration.toFixed(2) + ' 秒' + segHint;
   }
 
   function tick(now) {
@@ -131,14 +148,37 @@ export function mountMotionPlayback({ document, api, onQuickTrain }) {
       if (generation !== current) return;
       const asset = data.playback;
       if (!visual.supported()) throw Error('当前浏览器无法显示三维预览。轨迹校验和训练仍可使用。');
-      if (!asset || asset.sceneSha256 !== scene.sceneSha256 || asset.bodyCount !== scene.scene.bodyCount)
-        throw Error('预览轨迹与仿真模型不一致。');
-      const bytes = Uint8Array.from(win.atob(asset.samples), (character) => character.charCodeAt(0));
-      const values = new Float32Array(bytes.buffer);
-      if (values.length !== (Math.ceil((asset.frames - 1) / asset.stride) + 1) * asset.bodyCount * 7 ||
-          !values.every(Number.isFinite)) throw Error('仿真预览帧不完整。');
-      clip = asset;
+      let values;
+      let normalizedAsset = asset;
+      if (asset?.method === 'fk-composed' && Array.isArray(asset.jointPos) && asset.jointPos.length > 0) {
+        const bodyCount = scene.scene.bodyCount || 22;
+        const names = Array.isArray(asset.jointNames) ? asset.jointNames : [];
+        const nameToIdx = new Map(names.map((n, i) => [n, i]));
+        const out = new Float32Array(asset.jointPos.length * bodyCount * 7);
+        for (let fi = 0; fi < asset.jointPos.length; fi++) {
+          const row = asset.jointPos[fi];
+          const pose20 = ORIGINMAN_JOINT_ORDER.map((jName) => {
+            const jIdx = nameToIdx.get(jName);
+            return jIdx !== undefined && Number.isFinite(row[jIdx]) ? row[jIdx] : 0;
+          });
+          const fk = computeOriginmanFK(pose20, { absoluteJoints: false });
+          const bodies = fkToMujocoBodies(fk, [0, 0, 0]);
+          const copyLen = Math.min(bodies.length, bodyCount * 7);
+          out.set(bodies.subarray(0, copyLen), fi * bodyCount * 7);
+        }
+        values = out;
+        normalizedAsset = { ...asset, bodyCount };
+      } else {
+        if (!asset || asset.sceneSha256 !== scene.sceneSha256 || asset.bodyCount !== scene.scene.bodyCount)
+          throw Error('预览轨迹与仿真模型不一致。');
+        const bytes = Uint8Array.from(win.atob(asset.samples), (character) => character.charCodeAt(0));
+        values = new Float32Array(bytes.buffer);
+        if (values.length !== (Math.ceil((asset.frames - 1) / asset.stride) + 1) * asset.bodyCount * 7 ||
+            !values.every(Number.isFinite)) throw Error('仿真预览帧不完整。');
+      }
+      clip = normalizedAsset;
       samples = values;
+      canTrainSelection = !selection?.motionId;
       renderer = visual.create(canvas, scene.scene, () => {}, () => {
         if (generation !== current) return;
         pause();
@@ -152,13 +192,16 @@ export function mountMotionPlayback({ document, api, onQuickTrain }) {
       const metrics = clip.evaluation;
       status.textContent = clip.method === 'pose'
         ? '定格姿态。加入一个动态动作后可提交组合训练。'
-        : '参考控制 · ' + (metrics?.completed ? '完整跑完' : '提前结束') +
-          (metrics?.framesExpected ? ' · ' + metrics.framesEvaluated + '/' + metrics.framesExpected + ' 帧' : '') +
-          (Number.isFinite(metrics?.maxTiltDeg) ? ' · 峰值倾角 ' + metrics.maxTiltDeg.toFixed(1) + '°' : '') +
-          '。训练结果在对应 Run 查看。';
+        : clip.method === 'fk-composed'
+          ? '完整自由编排 3D 预览 · ' + (clip.ranges?.length || 0) + ' 个舞段 · ' +
+            (clip.frames / clip.fps).toFixed(2) + ' 秒。点击播放查看整支拼接动作与过渡。'
+          : '参考控制 · ' + (metrics?.completed ? '完整跑完' : '提前结束') +
+            (metrics?.framesExpected ? ' · ' + metrics.framesEvaluated + '/' + metrics.framesExpected + ' 帧' : '') +
+            (Number.isFinite(metrics?.maxTiltDeg) ? ' · 峰值倾角 ' + metrics.maxTiltDeg.toFixed(1) + '°' : '') +
+            '。训练结果在对应 Run 查看。';
       canvas.hidden = false;
       controls.hidden = clip.method === 'pose';
-      if (trainBar) trainBar.hidden = clip.method === 'pose' || !onQuickTrain;
+      if (trainBar) trainBar.hidden = clip.method === 'pose' || !onQuickTrain || !canTrainSelection;
       range.max = String(clip.frames / clip.fps);
       seek(0);
     } catch (cause) {
@@ -187,7 +230,7 @@ export function mountMotionPlayback({ document, api, onQuickTrain }) {
   }
   if (trainButton) {
     trainButton.onclick = () => {
-      if (clip && clip.method !== 'pose') onQuickTrain?.();
+      if (clip && clip.method !== 'pose' && canTrainSelection) onQuickTrain?.();
     };
   }
   return { open, reset };

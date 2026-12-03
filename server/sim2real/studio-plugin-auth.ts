@@ -192,13 +192,16 @@ export function createStudioPluginAuthRouter({
         `<p class="auth-sub">请先登录 RDK 账号，再完成一次插件授权。</p><p><a class="auth-cta" href="${escapeHtml(basePath + '/login?returnTo=' + encodeURIComponent(authorizePath + '?id=' + id))}">登录学习平台并继续授权</a></p><p class="auth-note">登录并授权一次后，本机插件将在 14 天内自动复用当前账号，无需重复输入密码。</p>`,
       );
     const name = escapeHtml(principal.displayName ?? principal.accountId);
+    const switchHref = escapeHtml(
+      basePath + '/login?switch=1&returnTo=' + encodeURIComponent(authorizePath + '?id=' + id),
+    );
     // no-referrer would also make the browser send Origin: null on this
     // form POST. strict-origin preserves the origin without exposing the flow ID.
     response.set('Referrer-Policy', 'strict-origin');
     page(
       response,
       200,
-      `<p class="auth-account">当前账号：<strong>${name}</strong></p><p class="auth-sub">输入对话里显示的 8 位连接码完成本次授权。请只确认你本人发起的连接。</p><form method="post" action="${escapeHtml(authorizePath)}"><input type="hidden" name="id" value="${id}"/><label for="plugin-auth-code">连接码</label><input id="plugin-auth-code" name="code" required maxlength="16" autocapitalize="characters" autocomplete="off" autofocus placeholder="输入 8 位连接码"/><button type="submit">确认授权（14 天免重复登录）</button></form><p class="auth-note">仅需确认这一次；成功后本机插件将在 14 天内自动复用当前账号，不会保存你的密码。</p>`,
+      `<p class="auth-account">当前账号：<strong>${name}</strong> · <a href="${switchHref}">切换其他账号</a></p><p class="auth-sub">输入对话里显示的 8 位连接码完成本次授权。请只确认你本人发起的连接。</p><form method="post" action="${escapeHtml(authorizePath)}"><input type="hidden" name="id" value="${id}"/><label for="plugin-auth-code">连接码</label><input id="plugin-auth-code" name="code" required maxlength="16" autocapitalize="characters" autocomplete="off" autofocus placeholder="输入 8 位连接码"/><button type="submit">确认授权（14 天免重复登录）</button></form><p class="auth-note">仅需确认这一次；成功后本机插件将在 14 天内自动复用当前账号，不会保存你的密码。</p>`,
     );
   });
 

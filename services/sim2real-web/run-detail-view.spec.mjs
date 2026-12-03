@@ -1592,3 +1592,111 @@ test('X5 CPU panel auto-checks zero-extra-dep board env and triggers one-click s
   assert.match(envBar.textContent, /串口已释放/);
   assert.match(document.getElementById('run-x5-status').textContent, /板端环境已就绪/);
 });
+
+test('Batch 2 regressions: failed checkpoint excluded from best RMSE, 403/404 shows switch-account & accountId, failed-gate hides X5 deploy', async (t) => {
+  const runId = 'e1111111-2222-4333-8444-555555555555';
+  const refHtml = fs.readFileSync(
+    new URL('./public/originman-reference-run.html', import.meta.url),
+    'utf8',
+  );
+  const dom = new JSDOM(refHtml, {
+    url: `https://platform.test/robotics-learning/originman-reference-run.html?runId=${runId}`,
+  });
+  dom.window.HTMLMediaElement.prototype.pause = () => {};
+  dom.window.HTMLMediaElement.prototype.load = () => {};
+  t.after(() => dom.window.close());
+  const { document, location } = dom.window;
+
+  const failedGateRun = {
+    id: runId,
+    modelId: 'm1',
+    taskId: 'originman-reference-track',
+    contractId: 'custom-policy-originman-reference-v2',
+    backend: 'local',
+    externalRunId: 'ext-1',
+    status: 'completed',
+    createdAt: '2026-12-03T08:00:00Z',
+    finishedAt: '2026-12-03T08:05:00Z',
+    training: {
+      engine: 'originman-reference-ppo',
+      algorithm: 'ppo',
+      numEnvs: 64,
+      maxIterations: 123,
+      originmanReferenceSummary: {
+        frames: 706,
+        trainingSteps: 503808,
+        trajectorySha256: 'a'.repeat(64),
+      },
+      originmanReferenceComposition: {
+        source: 'blocks',
+        displayName: '功夫迎宾舞',
+        blocks: [{ id: 'wave', displayName: '挥手打招呼', repeats: 1, sha256: 'b'.repeat(64) }],
+        ranges: [{ id: 'wave', from: 0, to: 155 }],
+        bpm: 100,
+        trajectorySha256: 'a'.repeat(64),
+      },
+    },
+    artifact: { format: 'onnx', sha256: 'c'.repeat(64), sizeBytes: 120000 },
+    metrics: {
+      originmanReference: {
+        qualityGatePassed: false,
+        zeroResidualRmseRad: 0.06,
+        trackingRmseRad: 0.055,
+        framesExpected: 706,
+        framesEvaluated: 706,
+        trajectorySha256: 'a'.repeat(64),
+        checkpointHistory: [
+          { steps: 32768, trackingRmseRad: 0.015, qualityGatePassed: false },
+          { steps: 65536, trackingRmseRad: 0.048, qualityGatePassed: true },
+        ],
+      },
+    },
+  };
+  const page = await startRunDetail({
+    document,
+    location,
+    fetchImpl: async (url) => {
+      if (String(url).includes('/replay')) return Response.json({ ok: true, frames: [] });
+      return Response.json({ ok: true, run: failedGateRun });
+    },
+  });
+  t.after(() => page.dispose());
+  await new Promise((r) => setTimeout(r, 25));
+
+  // Failed checkpoint (0.015) MUST NOT be reported as best RMSE (0.048 passed checkpoint must be best)
+  const rmseCaption = document.getElementById('checkpoint-rmse-caption').textContent;
+  assert.match(rmseCaption, /达标最低 0\.0480 rad/);
+  assert.doesNotMatch(rmseCaption, /0\.0150/);
+  assert.ok(document.querySelector('#checkpoint-rmse-chart .telemetry-point-failed'));
+  assert.equal(document.querySelector('#checkpoint-rmse-chart .reward-dot'), null);
+
+  // Failed gate MUST hide X5 deploy panel & show Chinese block name in config
+  assert.equal(document.getElementById('run-x5-cpu-panel').hidden, true);
+  assert.match(document.getElementById('run-config-body').textContent, /挥手打招呼 × 1/);
+
+  // 404 account mismatch MUST unhide switch-account link & report current browser accountId
+  const dom404 = new JSDOM(refHtml, {
+    url: `https://platform.test/robotics-learning/originman-reference-run.html?runId=${runId}`,
+  });
+  dom404.window.HTMLMediaElement.prototype.pause = () => {};
+  dom404.window.HTMLMediaElement.prototype.load = () => {};
+  t.after(() => dom404.window.close());
+  const p404 = await startRunDetail({
+    document: dom404.window.document,
+    location: dom404.window.location,
+    fetchImpl: async (url) => {
+      if (String(url).includes('/api/sso/session')) {
+        return Response.json({ ok: true, identity: { accountId: 'lx131' } });
+      }
+      return new Response('{}', { status: 404 });
+    },
+  });
+  t.after(() => p404.dispose());
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(dom404.window.document.getElementById('reference-run-login').hidden, false);
+  assert.match(
+    dom404.window.document.getElementById('reference-run-login').textContent,
+    /退出当前账号并切换登录/,
+  );
+  assert.match(dom404.window.document.getElementById('run-error').textContent, /lx131/);
+});
