@@ -18,6 +18,9 @@ Wire contract (identical to services/sim2real-web/local-board-agent.mjs):
   GET  /v1/station/policy/files          list staged policies (name/size)
   POST /v1/station/policy/upload         stage one SHA-256-verified ONNX (gated)
   POST /v1/station/originman-dance-cpu-rehearsal  isolated OriginMan ONNX inference
+  GET  /v1/station/originman/teleop      OriginMan Mode A teleop status (read-only)
+  POST /v1/station/originman/teleop      OriginMan Mode A high-level teleop (gated)
+  POST /v1/station/originman/teleop/stop OriginMan Mode A emergency stop (always on)
   POST /v1/station/policy/load           load a policies/ ONNX (gated)
   POST /v1/station/policy/start          begin policy-driven motion (gated)
   POST /v1/station/policy/reset          clear a sticky fault (gated)
@@ -1851,6 +1854,39 @@ def _finite_number(value):
 # commands and best-effort returns home. The arm's own physical e-stop stays
 # the final safety floor.
 ARM_ENABLED = os.environ.get("RDK_SIM2REAL_BOARD_AGENT_ENABLE_ARM", "").strip() == "1"
+ORIGINMAN_TELEOP_ENABLED = (
+    os.environ.get("RDK_SIM2REAL_BOARD_AGENT_ENABLE_ORIGINMAN_TELEOP", "").strip() == "1"
+)
+_originman_teleop_lock = threading.Lock()
+_originman_teleop_controller = None
+
+
+def _get_originman_teleop():
+    global _originman_teleop_controller
+    with _originman_teleop_lock:
+        if _originman_teleop_controller is None:
+            from board_originman_teleop import OriginmanTeleopController
+
+            _originman_teleop_controller = OriginmanTeleopController(
+                enabled=ORIGINMAN_TELEOP_ENABLED,
+            )
+        return _originman_teleop_controller
+
+
+def originman_teleop_status():
+    return _get_originman_teleop().status()
+
+
+def originman_teleop_command(payload):
+    return _get_originman_teleop().handle(payload)
+
+
+def originman_teleop_emergency_stop(reason="operator-emergency-stop"):
+    return _get_originman_teleop().emergency_stop(reason)
+
+
+def originman_teleop_capability():
+    return ["originman-teleop"] if ORIGINMAN_TELEOP_ENABLED else ["originman-teleop-status"]
 ARM_PREFLIGHT_ENABLED = (
     os.environ.get("RDK_SIM2REAL_BOARD_AGENT_ENABLE_ARM_PREFLIGHT", "1").strip() != "0"
 )
@@ -2782,7 +2818,11 @@ AGENT_ENV_FILE = os.environ.get(
 AGENT_UNIT_NAME = os.environ.get(
     "RDK_SIM2REAL_BOARD_AGENT_UNIT", "rdk-board-agent.service"
 )
-_CONFIG_SWITCHES = ("RDK_SIM2REAL_BOARD_AGENT_ENABLE_DRIVE", "RDK_SIM2REAL_BOARD_AGENT_ENABLE_POLICY")
+_CONFIG_SWITCHES = (
+    "RDK_SIM2REAL_BOARD_AGENT_ENABLE_DRIVE",
+    "RDK_SIM2REAL_BOARD_AGENT_ENABLE_POLICY",
+    "RDK_SIM2REAL_BOARD_AGENT_ENABLE_ORIGINMAN_TELEOP",
+)
 
 
 def config_status():
@@ -2805,6 +2845,7 @@ def config_status():
         "switches": {
             "RDK_SIM2REAL_BOARD_AGENT_ENABLE_DRIVE": MOTION_SWITCH_ENABLED,
             "RDK_SIM2REAL_BOARD_AGENT_ENABLE_POLICY": POLICY_ENABLED,
+            "RDK_SIM2REAL_BOARD_AGENT_ENABLE_ORIGINMAN_TELEOP": ORIGINMAN_TELEOP_ENABLED,
         },
         "restartable": env_present and os.path.isdir("/run/systemd/system"),
     }
@@ -3388,7 +3429,8 @@ class Handler(BaseHTTPRequestHandler):
                 "service": "rdk-x5-board-agent",
                 "capabilities": ["read-only-preflight", "originbot-onboarding", "host-station"]
                 + (["constrained-drive"] if DRIVE_ENABLED else [])
-                + arm_capability(),
+                + arm_capability()
+                + originman_teleop_capability(),
                 "stationCommands": [{"id": c["id"], "label": c["label"]} for c in STATION_COMMANDS],
                 "actuatorControl": MOTION_SWITCH_ENABLED,
                 "actuatorPolicy": _actuator_policy(),
@@ -3424,6 +3466,17 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/v1/station/arm/status":
             self._json(200, {"ok": True, "arm": arm_status(),
                              "capabilities": arm_capability()})
+            return
+        if path == "/v1/station/originman/teleop":
+            self._json(200, {
+                "ok": True,
+                "teleop": originman_teleop_status(),
+                "camera": {
+                    "devices": find_camera_device(),
+                    "cv2": CV2_AVAILABLE,
+                },
+                "capabilities": originman_teleop_capability(),
+            })
             return
         if path == "/v1/station/policy":
             self._json(200, {"ok": True, "policy": policy_status()})
@@ -3523,6 +3576,8 @@ class Handler(BaseHTTPRequestHandler):
             drive_stopped = drive_stop("operator-emergency-stop")
             policy_stop("operator-emergency-stop")
             stop_originman_cpu_bundle_run("operator-emergency-stop")
+            if _originman_teleop_controller is not None:
+                _originman_teleop_controller.emergency_stop("operator-emergency-stop")
             self._json(200 if drive_stopped else 503, {
                 "ok": drive_stopped,
                 "drive": drive_status(),
@@ -3541,6 +3596,8 @@ class Handler(BaseHTTPRequestHandler):
             res = policy_stop("operator-stop")
             drive_stopped = drive_stop("operator-stop")
             stop_originman_cpu_bundle_run("operator-stop")
+            if _originman_teleop_controller is not None:
+                _originman_teleop_controller.emergency_stop("operator-stop")
             self._json(200 if drive_stopped else 503, {
                 "ok": drive_stopped, "stop": res, "policy": policy_status(),
                 **({} if drive_stopped else {"error": "BOARD_AGENT_DRIVE_STOP_UNCONFIRMED"}),
@@ -3596,6 +3653,21 @@ class Handler(BaseHTTPRequestHandler):
                                                                          "state": None}
             self._json(200 if res.get("ok") else 409, {"ok": res.get("ok", True),
                                                         "policy": policy_status()})
+            return
+        if path == "/v1/station/originman/teleop":
+            payload = self._read_json()
+            if not isinstance(payload, dict):
+                self._json(400, {"ok": False, "error": "BOARD_AGENT_INVALID_JSON"})
+                return
+            status_code, result = originman_teleop_command(payload)
+            self._json(status_code, result)
+            return
+        if path == "/v1/station/originman/teleop/stop":
+            if not self._require_empty_body():
+                self._json(400, {"ok": False, "error": "BOARD_AGENT_BODY_NOT_ALLOWED"})
+                return
+            status_code, result = originman_teleop_emergency_stop("operator-emergency-stop")
+            self._json(status_code, result)
             return
         if path == "/v1/station/originman-dance-cpu-rehearsal":
             from board_originman_dance_cpu import MAX_REQUEST_BYTES, rehearse
@@ -4066,6 +4138,8 @@ def main():
                 pass
         if DRIVE_ENABLED:
             drive_stop("agent-shutdown")
+        if _originman_teleop_controller is not None:
+            _originman_teleop_controller.shutdown()
 
 
 if __name__ == "__main__":

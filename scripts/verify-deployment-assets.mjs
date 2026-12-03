@@ -748,6 +748,7 @@ const pythonFiles = [
   'services/sim2real-web/install-nginx-route.py',
   'services/sim2real-web/board_ipc.py',
   'services/sim2real-web/board-agent-x5.py',
+  'services/sim2real-web/board_originman_teleop.py',
   'services/sim2real-web/board-drive-publisher.py',
   'services/sim2real-web/board-telemetry-node.py',
   'services/sim2real-web/board-policy-runtime.py',

@@ -483,3 +483,206 @@ test('resolveAppUrl keeps /robotics-learning prefix on no-trailing-slash URLs an
     loginDom.window.close();
   }
 });
+
+test('sandbox engine supports diagonal W+A locomotion, stress telemetry, and studio auto-demo', () => {
+  const engine = createOriginmanSandboxEngine();
+  engine.setDriveCommand({ linear: 1, yaw: 1 });
+  let frame;
+  for (let i = 0; i < 60; i++) frame = engine.step(0.02);
+  assert.ok(frame.rootPos[0] > 0.05, `expected forward travel > 0.05m, got ${frame.rootPos[0]}`);
+  assert.ok(
+    frame.yawDegrees > 15,
+    `expected simultaneous left yaw > 15 deg, got ${frame.yawDegrees}`,
+  );
+  assert.equal(frame.stress.length, ORIGINMAN_JOINT_ORDER.length + 2);
+  assert.equal(frame.bodies.length, (ORIGINMAN_JOINT_ORDER.length + 2) * 7);
+
+  const dom = new JSDOM('<div id="originman-sim-studio"></div>', {
+    url: 'https://platform.test/learning/?robot=originman#simulate',
+    pretendToBeVisual: true,
+  });
+  const { window } = dom;
+  const { document } = window;
+  window.OriginmanWebGL = { supported: () => false };
+  const studio = mountOriginmanLiveStudio({
+    container: document.getElementById('originman-sim-studio'),
+    document,
+    window,
+    fetchImpl: async () => Response.json({ ok: true, mujocoAvailable: false, controlHz: 50 }),
+  });
+  try {
+    assert.equal(studio.startAutoDemo(), true);
+    assert.equal(studio.engine.isRecording(), true);
+    for (let i = 0; i < 30; i++) studio.engine.step(0.02);
+    // Pressing R / toggling recording during auto-demo stops both recording and demo cleanly
+    studio.toggleRecording();
+    assert.equal(studio.engine.isRecording(), false);
+    assert.equal(studio.engine.getRecording().length, 30);
+    const demoBtn = [...document.querySelectorAll('button')].find((b) =>
+      b.textContent.includes('一键组合演练'),
+    );
+    assert.ok(demoBtn, 'auto-demo button should reset after toggleRecording');
+  } finally {
+    studio.dispose();
+    dom.window.close();
+  }
+});
+
+test('OriginmanLiveTraining3D computes per-body error heatmap, switches round history, and docks into replay-section on completion', async () => {
+  const dom = new JSDOM(
+    '<div id="run-live-3d-panel" hidden></div><section id="replay-section"><div class="section-heading"><h2>回放</h2></div><p id="replay-empty">empty</p></section>',
+    {
+      url: 'https://platform.test/learning/originman-reference-run.html?runId=run_evo_3d',
+      pretendToBeVisual: true,
+    },
+  );
+  const { window } = dom;
+  const { document } = window;
+  const shownFrames = [];
+  const heatmapStates = [];
+  window.OriginmanWebGL = {
+    supported: () => true,
+    create: () => ({
+      showFrame: (a, b, alpha) => shownFrames.push({ a, b, alpha }),
+      setGhostFrame: () => {},
+      setCamera: () => {},
+      setXRay: () => {},
+      setHeatmap: (enabled) => heatmapStates.push(Boolean(enabled)),
+      setPreset: () => {},
+      attachOrbitControls: () => () => {},
+      dispose: () => {},
+    }),
+  };
+
+  const bodyCount = 4;
+  const frameCount = 2;
+  const packBodies = (offsetZ, rotXRad) => {
+    const raw = new Float32Array(frameCount * bodyCount * 7);
+    const qw = Math.cos(rotXRad * 0.5);
+    const qx = Math.sin(rotXRad * 0.5);
+    for (let f = 0; f < frameCount; f++) {
+      for (let b = 0; b < bodyCount; b++) {
+        const o = (f * bodyCount + b) * 7;
+        raw[o + 2] = 0.22 + (b > 0 ? offsetZ : 0);
+        raw[o + 3] = b > 0 ? qw : 1;
+        raw[o + 4] = b > 0 ? qx : 0;
+      }
+    }
+    return Buffer.from(raw.buffer).toString('base64');
+  };
+  const refB64 = packBodies(0, 0);
+  const iter1Clip = {
+    schemaVersion: 1,
+    renderKind: 'mujoco-scene',
+    engine: 'originman-reference-ppo',
+    iteration: 1,
+    totalIterations: 8,
+    timesteps: 4096,
+    meanReward: 1.5,
+    trackingRmseRad: 0.32,
+    maxTiltDeg: 4.5,
+    fps: 25,
+    bodyCount,
+    frameCount,
+    frameTimes: [0, 0.04],
+    bodiesSamples: packBodies(0.03, 0.45),
+    refBodiesSamples: refB64,
+    capturedAt: '2026-12-03T00:00:01Z',
+  };
+  const iter8Clip = {
+    ...iter1Clip,
+    iteration: 8,
+    timesteps: 32768,
+    meanReward: 2.45,
+    trackingRmseRad: 0.05,
+    maxTiltDeg: 0.8,
+    bodiesSamples: packBodies(0.002, 0.03),
+    capturedAt: '2026-12-03T00:00:08Z',
+  };
+  const historySummary = [
+    {
+      iteration: 1,
+      totalIterations: 8,
+      timesteps: 4096,
+      meanReward: 1.5,
+      trackingRmseRad: 0.32,
+      maxTiltDeg: 4.5,
+      capturedAt: iter1Clip.capturedAt,
+    },
+    {
+      iteration: 8,
+      totalIterations: 8,
+      timesteps: 32768,
+      meanReward: 2.45,
+      trackingRmseRad: 0.05,
+      maxTiltDeg: 0.8,
+      capturedAt: iter8Clip.capturedAt,
+    },
+  ];
+  const fakeScene = {
+    sceneSha256: 'b'.repeat(64),
+    scene: { version: 1, bodyCount, geoms: [], meshes: { 0: { vertices: '', faces: '' } } },
+  };
+  const host = document.getElementById('run-live-3d-panel');
+  const viewer = mountOriginmanLiveTraining3D({
+    container: host,
+    document,
+    window,
+    pollIntervalMs: 60_000,
+    fetchImpl: async (url) => {
+      const s = String(url);
+      if (s.includes('/live-preview-scene')) {
+        return Response.json({ ok: true, available: true, ...fakeScene });
+      }
+      if (s.includes('iteration=1')) {
+        return Response.json({
+          ok: true,
+          available: true,
+          preview: iter1Clip,
+          history: historySummary,
+        });
+      }
+      return Response.json({
+        ok: true,
+        available: true,
+        preview: iter8Clip,
+        history: historySummary,
+      });
+    },
+  });
+  try {
+    viewer.updateRun({
+      run: { id: 'run_evo_3d', taskId: 'originman-reference-track', status: 'running' },
+      runId: 'run_evo_3d',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.ok(heatmapStates.includes(true));
+    const iter8Stress = shownFrames.at(-1)?.a?.stress?.[1] ?? 0;
+
+    // Fetch historical Iter 1 on demand and confirm stress heatmap is much hotter than converged Iter 8
+    const switched = await viewer.selectIteration(1);
+    assert.equal(switched, true);
+    const iter1Stress = shownFrames.at(-1)?.a?.stress?.[1] ?? 0;
+    assert.ok(
+      iter1Stress > iter8Stress + 0.3,
+      `expected iter1 stress (${iter1Stress}) >> iter8 (${iter8Stress})`,
+    );
+    assert.match(host.textContent, /演进对比（第 1 → 8 轮）/);
+    assert.match(host.textContent, /RMSE 0\.320 → 0\.050 rad/);
+
+    // Transition to completed: active panel hides, interactive 3D replay docks inside #replay-section
+    viewer.updateRun({
+      run: { id: 'run_evo_3d', taskId: 'originman-reference-track', status: 'completed' },
+      runId: 'run_evo_3d',
+    });
+    assert.equal(host.hidden, true);
+    assert.equal(viewer.isReplayDocked(), true);
+    const replaySlot = document.getElementById('run-replay-3d-slot');
+    assert.ok(replaySlot);
+    assert.equal(replaySlot.hidden, false);
+    assert.match(replaySlot.textContent, /训练演进 3D 交互回放/);
+  } finally {
+    viewer.dispose();
+    dom.window.close();
+  }
+});

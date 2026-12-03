@@ -12,6 +12,7 @@ import {
   clamp,
   compileOriginmanTrajectory,
   computeOriginmanFK,
+  fkToMujocoBodies,
   ORIGINMAN_FPS,
   ORIGINMAN_JOINT_LIMITS,
   ORIGINMAN_JOINT_ORDER,
@@ -152,6 +153,10 @@ export function createOriginmanSandboxEngine() {
   let driveGain = 0;
   let activeDrive = null;
   let requestedDrive = null;
+  let requestedLinear = 0;
+  let requestedYaw = 0;
+  let activeLinear = 0;
+  let activeYaw = 0;
 
   let gesture = null; // { id, startTime, duration }
   let tiltRoll = 0;
@@ -175,6 +180,10 @@ export function createOriginmanSandboxEngine() {
     driveGain = 0;
     activeDrive = null;
     requestedDrive = null;
+    requestedLinear = 0;
+    requestedYaw = 0;
+    activeLinear = 0;
+    activeYaw = 0;
     gesture = null;
     tiltRoll = 0;
     tiltPitch = 0;
@@ -189,9 +198,36 @@ export function createOriginmanSandboxEngine() {
 
   function setDrive(direction) {
     requestedDrive = direction && ORIGINMAN_DRIVE_ACTIONS[direction] ? direction : null;
+    if (requestedDrive === 'walk-forward') {
+      requestedLinear = 1;
+      requestedYaw = 0;
+    } else if (requestedDrive === 'walk-backward') {
+      requestedLinear = -1;
+      requestedYaw = 0;
+    } else if (requestedDrive === 'turn-left') {
+      requestedLinear = 0;
+      requestedYaw = 1;
+    } else if (requestedDrive === 'turn-right') {
+      requestedLinear = 0;
+      requestedYaw = -1;
+    } else {
+      requestedLinear = 0;
+      requestedYaw = 0;
+    }
     if (requestedDrive && !activeDrive) {
       activeDrive = requestedDrive;
     }
+  }
+
+  function setDriveCommand({ linear = 0, yaw: yawCmd = 0 } = {}) {
+    requestedLinear = clamp(Number(linear) || 0, -1, 1);
+    requestedYaw = clamp(Number(yawCmd) || 0, -1, 1);
+    if (requestedLinear > 0.1) requestedDrive = 'walk-forward';
+    else if (requestedLinear < -0.1) requestedDrive = 'walk-backward';
+    else if (requestedYaw > 0.1) requestedDrive = 'turn-left';
+    else if (requestedYaw < -0.1) requestedDrive = 'turn-right';
+    else requestedDrive = null;
+    if (requestedDrive && !activeDrive) activeDrive = requestedDrive;
   }
 
   function triggerGesture(id) {
@@ -233,27 +269,11 @@ export function createOriginmanSandboxEngine() {
     const worldFeet = fk.feet.map((f) => [f[0] + posX, f[1] + posY, f[2]]);
     const worldCom = [fk.com[0] + posX, fk.com[1] + posY, fk.com[2]];
     const zOffset = worldZ - fk.rootPos[2];
-    const bodies = new Float32Array((ORIGINMAN_JOINT_ORDER.length + 2) * 7);
-    // Body 0 = MuJoCo world frame
-    bodies[3] = 1;
-    // Body 1 = body_link (root)
-    bodies[7] = fk.frames.root.pos[0] + posX;
-    bodies[8] = fk.frames.root.pos[1] + posY;
-    bodies[9] = fk.frames.root.pos[2] + zOffset;
-    bodies[10] = fk.frames.root.quat[0];
-    bodies[11] = fk.frames.root.quat[1];
-    bodies[12] = fk.frames.root.quat[2];
-    bodies[13] = fk.frames.root.quat[3];
+    const bodies = fkToMujocoBodies(fk, [posX, posY, zOffset]);
+    const stress = new Float32Array(ORIGINMAN_JOINT_ORDER.length + 2);
+    stress[1] = clamp(tiltDeg / 32, 0, 1);
     for (let i = 0; i < ORIGINMAN_JOINT_ORDER.length; i++) {
-      const f = fk.frames[ORIGINMAN_JOINT_ORDER[i]];
-      const o = (i + 2) * 7;
-      bodies[o] = f.pos[0] + posX;
-      bodies[o + 1] = f.pos[1] + posY;
-      bodies[o + 2] = f.pos[2] + zOffset;
-      bodies[o + 3] = f.quat[0];
-      bodies[o + 4] = f.quat[1];
-      bodies[o + 5] = f.quat[2];
-      bodies[o + 6] = f.quat[3];
+      stress[i + 2] = fk.stress?.[i] ?? 0;
     }
     return {
       time: Number(time.toFixed(4)),
@@ -262,6 +282,7 @@ export function createOriginmanSandboxEngine() {
       joints,
       jointVel,
       bodies,
+      stress,
       qpos: [...rootPos, ...rootQuat, ...joints],
       tiltDegrees: Number(tiltDeg.toFixed(2)),
       yawDegrees: Number(((yaw * 180) / Math.PI).toFixed(1)),
@@ -286,32 +307,44 @@ export function createOriginmanSandboxEngine() {
     time += h;
 
     const target = {};
-    // 1. Locomotion ramp & gait synthesis
+    // 1. Locomotion ramp & combined linear + yaw gait synthesis (supports W+A, W+D, S+A, S+D)
     if (!fallen) {
-      if (requestedDrive && activeDrive === requestedDrive) {
-        driveGain = clamp(driveGain + h / 0.28, 0, 1);
+      const hasCommand = Math.abs(requestedLinear) > 0.05 || Math.abs(requestedYaw) > 0.05;
+      const smoothK = clamp(h * 10, 0.12, 0.5);
+      activeLinear += (requestedLinear - activeLinear) * smoothK;
+      activeYaw += (requestedYaw - activeYaw) * smoothK;
+      if (hasCommand) {
+        driveGain = clamp(driveGain + h / 0.24, 0, 1);
+        activeDrive = requestedDrive;
       } else {
-        driveGain = clamp(driveGain - h / 0.24, 0, 1);
-        if (driveGain === 0) activeDrive = requestedDrive;
+        driveGain = clamp(driveGain - h / 0.22, 0, 1);
+        if (driveGain === 0) {
+          activeDrive = null;
+          activeLinear = 0;
+          activeYaw = 0;
+        }
       }
-      if (activeDrive && driveGain > 0.001) {
-        const spec = ORIGINMAN_DRIVE_ACTIONS[activeDrive];
+      if (driveGain > 0.001) {
         const blend = 0.5 - 0.5 * Math.cos(Math.PI * driveGain);
-        const speedSign = spec.linearSpeed >= 0 ? 1 : -1;
-        gaitPhase = (gaitPhase + h * 2.15 * (spec.linearSpeed !== 0 ? 1 : 0.85)) % 1;
+        const linearSpeed =
+          activeLinear >= 0 ? activeLinear * 0.24 : activeLinear * 0.16;
+        const yawRate = activeYaw * 1.05;
+        const movingLinear = Math.abs(activeLinear) > 0.12;
+        const speedSign = activeLinear >= 0 ? 1 : -1;
+        gaitPhase = (gaitPhase + h * 2.15 * (movingLinear ? 1 : 0.85)) % 1;
         const theta = gaitPhase * Math.PI * 2;
         const sinT = Math.sin(theta);
         const cosT = Math.cos(theta);
 
-        const strideAmp = spec.linearSpeed !== 0 ? 0.34 * speedSign : 0.06;
-        const liftAmp = spec.linearSpeed !== 0 ? 0.42 : 0.32;
-        const swayAmp = spec.linearSpeed !== 0 ? 0.11 : 0.14;
+        const strideAmp = movingLinear ? 0.34 * speedSign * Math.abs(activeLinear) : 0.06;
+        const liftAmp = movingLinear ? 0.42 : 0.32;
+        const swayAmp = movingLinear ? 0.11 : 0.14;
 
         const leftSwing = Math.max(0, sinT);
         const rightSwing = Math.max(0, -sinT);
 
-        target.l_hip_roll = swayAmp * cosT * blend;
-        target.r_hip_roll = -swayAmp * cosT * blend;
+        target.l_hip_roll = (swayAmp * cosT + activeYaw * 0.04) * blend;
+        target.r_hip_roll = (-swayAmp * cosT + activeYaw * 0.04) * blend;
         target.l_ank_roll = -swayAmp * 0.8 * cosT * blend;
         target.r_ank_roll = -swayAmp * 0.8 * cosT * blend;
 
@@ -322,16 +355,19 @@ export function createOriginmanSandboxEngine() {
         target.l_ank_pitch = (-0.1 - 0.22 * leftSwing + strideAmp * 0.35 * sinT) * blend;
         target.r_ank_pitch = (-0.1 - 0.22 * rightSwing - strideAmp * 0.35 * sinT) * blend;
 
-        // Counter-swing arms naturally while walking
+        // Counter-swing arms naturally while walking & look slightly into turns
         target.l_sho_pitch = 0.32 * sinT * blend;
         target.r_sho_pitch = -0.32 * sinT * blend;
         target.l_el = 0.22 * blend;
         target.r_el = -0.22 * blend;
+        if (Math.abs(activeYaw) > 0.15) {
+          target.head_pan = clamp(activeYaw * 0.28 * blend, -0.4, 0.4);
+        }
 
         // Integrate planar arena position & heading
-        yaw += spec.yawRate * blend * h;
-        posX = clamp(posX + Math.cos(yaw) * spec.linearSpeed * blend * h, -1.6, 1.6);
-        posY = clamp(posY + Math.sin(yaw) * spec.linearSpeed * blend * h, -1.6, 1.6);
+        yaw += yawRate * blend * h;
+        posX = clamp(posX + Math.cos(yaw) * linearSpeed * blend * h, -1.6, 1.6);
+        posY = clamp(posY + Math.sin(yaw) * linearSpeed * blend * h, -1.6, 1.6);
       }
 
       // 2. Upper-body / gesture overlay (works simultaneously with locomotion AND recording!)
@@ -414,6 +450,9 @@ export function createOriginmanSandboxEngine() {
         externalForceWorldN: frame.force,
       };
       Object.defineProperty(row, 'bodies', { value: frame.bodies, enumerable: false });
+      Object.defineProperty(row, 'stress', { value: frame.stress, enumerable: false });
+      Object.defineProperty(row, 'com', { value: frame.com, enumerable: false });
+      Object.defineProperty(row, 'feet', { value: frame.feet, enumerable: false });
       recordedRows.push(row);
       frame.recordedFrames = recordedRows.length;
       if (recordedRows.length >= MAX_RECORDED_FRAMES) {
@@ -440,6 +479,7 @@ export function createOriginmanSandboxEngine() {
     reset,
     step,
     setDrive,
+    setDriveCommand,
     triggerGesture,
     applyPush,
     startRecording,

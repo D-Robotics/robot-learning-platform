@@ -403,12 +403,17 @@ export function create(canvas, description, onStats, onError, onDisplay = () => 
   ghostGroup.visible = false;
   ghostBodies.forEach((b) => ghostGroup.add(b));
   scene.add(ghostGroup);
-  const ghostMat = new THREE.MeshBasicMaterial({
+  const ghostMat = new THREE.MeshStandardMaterial({
     color: 0x38bdf8,
+    emissive: 0x0284c7,
+    emissiveIntensity: 0.42,
+    roughness: 0.28,
+    metalness: 0.14,
     transparent: true,
-    opacity: 0.28,
+    opacity: 0.3,
     depthWrite: false,
   });
+  const bracketBodyIndices = new Set([4, 8, 9, 13, 14, 18]);
   for (const geom of description.geoms || []) {
     // Skip raw MuJoCo ground plane — our studio cyclorama floor renders it cleaner.
     if (geom.type === 0) continue;
@@ -426,14 +431,16 @@ export function create(canvas, description, onStats, onError, onDisplay = () => 
       (Math.abs(geom.rgba[0] - 0.72) < 0.08 &&
         Math.abs(geom.rgba[1] - 0.75) < 0.08 &&
         Math.abs(geom.rgba[2] - 0.86) < 0.08);
-    const baseColor =
-      Math.abs(geom.rgba[0] - 0.45) < 0.08 && Math.abs(geom.rgba[1] - 0.58) < 0.08
-        ? new THREE.Color(0xcbd7e6)
+    const isAnodizedBracket = isDefaultSteel && bracketBodyIndices.has(geom.body);
+    const baseColor = isAnodizedBracket
+      ? new THREE.Color(0x8ea3bd)
+      : isDefaultSteel
+        ? new THREE.Color(0xd9e3ef)
         : new THREE.Color(...geom.rgba.slice(0, 3));
     const material = new THREE.MeshStandardMaterial({
       color: baseColor.clone(),
-      roughness: isDefaultSteel ? 0.34 : 0.62,
-      metalness: isDefaultSteel ? 0.28 : 0.14,
+      roughness: isAnodizedBracket ? 0.36 : isDefaultSteel ? 0.28 : 0.62,
+      metalness: isAnodizedBracket ? 0.44 : isDefaultSteel ? 0.3 : 0.14,
     });
     material.userData.baseColor = baseColor;
     materials.push(material);
@@ -455,7 +462,10 @@ export function create(canvas, description, onStats, onError, onDisplay = () => 
   const projectiles = createProjectilePool(scene);
   let headOverlay = null;
   let ghostBodiesArray = null;
+  let heatmapEnabled = false;
+  const stressWarm = new THREE.Color(0xf59e0b);
   const stressHot = new THREE.Color(0xff3b1f);
+  const stressTmp = new THREE.Color();
   const headAxisPan = new THREE.Vector3(0, 0, -1);
   const headAxisTilt = new THREE.Vector3(0, 1, 0);
   const qOverlay = new THREE.Quaternion();
@@ -539,14 +549,17 @@ export function create(canvas, description, onStats, onError, onDisplay = () => 
                 ]
               : []);
           xray.update({ com, feet });
+        }
+        if (xray.isVisible() || heatmapEnabled) {
           const stress = f.stress || null;
           for (let bi = 0; bi < bodyMeshes.length; bi++) {
             const load = stress ? clamp(Number(stress[bi] ?? 0), 0, 1) : 0;
             for (const mat of bodyMeshes[bi]) {
-              if (load > 0.45) {
-                const t = clamp((load - 0.45) / 0.55, 0, 1);
-                mat.emissive.copy(stressHot);
-                mat.emissiveIntensity = 0.25 + t * 0.95;
+              if (load > 0.22) {
+                const t = clamp((load - 0.22) / 0.78, 0, 1);
+                stressTmp.copy(stressWarm).lerp(stressHot, clamp(t * 1.25, 0, 1));
+                mat.emissive.copy(stressTmp);
+                mat.emissiveIntensity = 0.2 + t * 0.95;
               } else {
                 mat.emissive.setHex(0x000000);
                 mat.emissiveIntensity = 0;
@@ -623,7 +636,19 @@ export function create(canvas, description, onStats, onError, onDisplay = () => 
     setStageEnvironment: rig.setStageEnvironment,
     setXRay(enabled) {
       xray.setVisible(enabled);
-      if (!enabled) {
+      if (!enabled && !heatmapEnabled) {
+        for (const list of bodyMeshes) {
+          for (const mat of list) {
+            mat.emissive.setHex(0x000000);
+            mat.emissiveIntensity = 0;
+          }
+        }
+      }
+      rig.markDirty();
+    },
+    setHeatmap(enabled) {
+      heatmapEnabled = Boolean(enabled);
+      if (!heatmapEnabled && !xray.isVisible()) {
         for (const list of bodyMeshes) {
           for (const mat of list) {
             mat.emissive.setHex(0x000000);

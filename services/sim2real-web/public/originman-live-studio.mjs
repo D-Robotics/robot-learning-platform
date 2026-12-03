@@ -26,6 +26,7 @@ import {
   createMujocoSessionClient,
   probeMujocoSimulatorStatus,
 } from './originman-mujoco-bridge.mjs';
+import { mountOriginmanLiveTeleopDock } from './originman-live-teleop.mjs';
 import { ORIGINMAN_FPS } from './originman-kinematics.mjs';
 
 const DRIVE_KEY_MAP = {
@@ -76,6 +77,7 @@ export function mountOriginmanLiveStudio({
   let reviewIndex = 0;
   let reviewSpeed = 1;
   let reviewAcc = 0;
+  let autoDemo = null; // { elapsedSec, phase, startedRecording }
 
   let webglApi = null;
   let realVisualScene = null;
@@ -114,7 +116,7 @@ export function mountOriginmanLiveStudio({
   });
   const keyHint = el(doc, 'div', {
     className: 'originman-sim-key-hint',
-    text: '点击画面聚焦 · WASD 走/转 · Q/E 挥手 · J/L/N 头部 · H/K/B 动作 · ←/→ 侧推 · R 录制',
+    text: 'WASD 走/组合转向 · Q/E 挥手 · J/L/N 头部 · H/K/B 动作 · 方向键 四向侧推 · R 录制',
   });
   const viewport = el(
     doc,
@@ -127,10 +129,39 @@ export function mountOriginmanLiveStudio({
     keyHint,
   );
 
+  const teleopDock = mountOriginmanLiveTeleopDock({
+    document: doc,
+    window: win,
+    fetchImpl,
+    viewportEl: viewport,
+    onEmergencyStop: () => {
+      if (autoDemo) stopAutoDemo();
+      heldDriveKeys.clear();
+      for (const btn of driveButtons.values()) btn.classList.remove('is-active');
+      if (backendMode === 'mujoco') mujocoClient?.setDrive(null);
+      else if (typeof engine.setDriveCommand === 'function') engine.setDriveCommand({ linear: 0, yaw: 0 });
+      else engine.setDrive(null);
+    },
+    onFeedback: (msg) => {
+      if (feedbackLine) feedbackLine.textContent = msg;
+    },
+  });
+
   // --- Header controls ---
   const statusBadge = el(doc, 'span', {
     className: 'originman-sim-status-badge',
-    text: '运行中 · 20-DOF 沙箱',
+    text: '运行中 · 原版 21-STL',
+  });
+  const stabilityBadge = el(doc, 'span', {
+    className: 'originman-sim-stability',
+    dataset: { stability: 'safe' },
+    text: '稳态安全',
+  });
+  const demoBtn = el(doc, 'button', {
+    type: 'button',
+    className: 'button button-primary button-small',
+    text: '✨ 一键组合演练',
+    onClick: () => (autoDemo ? stopAutoDemo('已手动停止组合演练。') : startAutoDemo()),
   });
   const backendBtn = el(doc, 'button', {
     type: 'button',
@@ -362,6 +393,18 @@ export function mountOriginmanLiveStudio({
     el(doc, 'button', {
       type: 'button',
       className: 'button button-ghost button-small',
+      text: '↑ 前推',
+      onClick: () => triggerPush(0),
+    }),
+    el(doc, 'button', {
+      type: 'button',
+      className: 'button button-ghost button-small',
+      text: '↓ 后推',
+      onClick: () => triggerPush(180),
+    }),
+    el(doc, 'button', {
+      type: 'button',
+      className: 'button button-ghost button-small',
       text: '● 投掷扰动球',
       onClick: () => triggerPush(180, true),
     }),
@@ -382,12 +425,97 @@ export function mountOriginmanLiveStudio({
   }
 
   function applyHeldDrive() {
-    const dir = currentHeldDirection();
-    for (const [key, btn] of driveButtons.entries()) {
-      btn.classList.toggle('is-active', key === dir);
+    const linear = (heldDriveKeys.has('w') ? 1 : 0) - (heldDriveKeys.has('s') ? 1 : 0);
+    const yawCmd = (heldDriveKeys.has('a') ? 1 : 0) - (heldDriveKeys.has('d') ? 1 : 0);
+    if (linear !== 0 || yawCmd !== 0) {
+      if (autoDemo) stopAutoDemo();
     }
-    if (backendMode === 'mujoco') mujocoClient?.setDrive(dir);
-    else engine.setDrive(dir);
+    const activeDirs = new Set();
+    if (linear > 0) activeDirs.add('walk-forward');
+    if (linear < 0) activeDirs.add('walk-backward');
+    if (yawCmd > 0) activeDirs.add('turn-left');
+    if (yawCmd < 0) activeDirs.add('turn-right');
+    for (const [key, btn] of driveButtons.entries()) {
+      btn.classList.toggle('is-active', activeDirs.has(key));
+    }
+    if (backendMode === 'mujoco') {
+      mujocoClient?.setDrive(currentHeldDirection());
+    } else if (typeof engine.setDriveCommand === 'function') {
+      engine.setDriveCommand({ linear, yaw: yawCmd });
+    } else {
+      engine.setDrive(currentHeldDirection());
+    }
+    if (teleopDock.isLinked()) {
+      void teleopDock.setDirection(currentHeldDirection());
+    }
+  }
+
+  function stopAutoDemo(message = '') {
+    if (!autoDemo) return;
+    const shouldStopRec = autoDemo.startedRecording && engine.isRecording();
+    autoDemo = null;
+    demoBtn.textContent = '✨ 一键组合演练';
+    if (backendMode === 'sandbox') {
+      if (typeof engine.setDriveCommand === 'function') engine.setDriveCommand({ linear: 0, yaw: 0 });
+      else engine.setDrive(null);
+    }
+    if (shouldStopRec) engine.stopRecording();
+    if (message) feedbackLine.textContent = message;
+    syncControls();
+  }
+
+  function startAutoDemo() {
+    if (backendMode === 'mujoco') {
+      feedbackLine.textContent = '一键组合演练仅在 20-DOF 原版 21-STL 沙箱模式运行；切回沙箱即可一键录演。';
+      return false;
+    }
+    exitReviewMode();
+    heldDriveKeys.clear();
+    if (engine.getState().fallen) engine.reset();
+    running = true;
+    pauseBtn.textContent = '暂停';
+    let startedRecording = false;
+    if (!engine.isRecording()) {
+      engine.startRecording({ clearExisting: engine.getRecording().length >= 4500 });
+      startedRecording = true;
+    }
+    autoDemo = { elapsedSec: 0, phase: 0, startedRecording };
+    demoBtn.textContent = '■ 停止演练';
+    if (typeof engine.setDriveCommand === 'function') {
+      engine.setDriveCommand({ linear: 1, yaw: 0.45 });
+    } else {
+      engine.setDrive('walk-forward');
+    }
+    engine.triggerGesture('wave-right');
+    feedbackLine.textContent =
+      '✨ 正在执行 4.6 秒组合演练（弯道行走 + 挥手 + 欢呼 + 抗扰侧推恢复）并同步 50 Hz 录制…';
+    syncControls();
+    return true;
+  }
+
+  function advanceAutoDemo(dt) {
+    if (!autoDemo) return;
+    autoDemo.elapsedSec += dt;
+    const t = autoDemo.elapsedSec;
+    if (t >= 1.5 && autoDemo.phase < 1) {
+      autoDemo.phase = 1;
+      if (typeof engine.setDriveCommand === 'function') {
+        engine.setDriveCommand({ linear: 1, yaw: -0.55 });
+      }
+      engine.triggerGesture('cheer');
+    } else if (t >= 2.9 && autoDemo.phase < 2) {
+      autoDemo.phase = 2;
+      if (typeof engine.setDriveCommand === 'function') {
+        engine.setDriveCommand({ linear: 0, yaw: 0 });
+      }
+      engine.triggerGesture('nod');
+      triggerPush(90, true);
+    } else if (t >= 4.6) {
+      const totalFrames = engine.getRecording().length;
+      stopAutoDemo(
+        `✨ 组合演练完成！已保留 ${totalFrames} 帧 (${(totalFrames / ORIGINMAN_FPS).toFixed(1)}s) 50 Hz 轨迹，可直接回放、导出或一键送训。`,
+      );
+    }
   }
 
   function triggerGestureAction(id) {
@@ -401,9 +529,15 @@ export function mountOriginmanLiveStudio({
       } else {
         feedbackLine.textContent = `「${ORIGINMAN_GESTURE_ACTIONS[id]?.label || id}」为 20-DOF 沙箱专属动作，切换回沙箱模式可体验。`;
       }
+      if (teleopDock.isLinked()) {
+        void teleopDock.triggerGesture(id);
+      }
       return;
     }
     engine.triggerGesture(id);
+    if (teleopDock.isLinked()) {
+      void teleopDock.triggerGesture(id);
+    }
     feedbackLine.textContent = `正在执行：${ORIGINMAN_GESTURE_ACTIONS[id]?.label || id}${engine.isRecording() ? '（已实时写入录制）' : ''}`;
   }
 
@@ -441,6 +575,7 @@ export function mountOriginmanLiveStudio({
   }
 
   function resetSimulation() {
+    if (autoDemo) stopAutoDemo();
     exitReviewMode();
     heldDriveKeys.clear();
     applyHeldDrive();
@@ -462,6 +597,7 @@ export function mountOriginmanLiveStudio({
       mujocoRecording = !mujocoRecording;
       if (mujocoRecording && mujocoRows.length >= 5000) mujocoRows = [];
     } else if (engine.isRecording()) {
+      if (autoDemo) stopAutoDemo();
       engine.stopRecording();
     } else {
       engine.startRecording({ clearExisting: engine.getRecording().length >= 5000 });
@@ -474,6 +610,7 @@ export function mountOriginmanLiveStudio({
   }
 
   function clearRecording() {
+    if (autoDemo) stopAutoDemo();
     exitReviewMode();
     mujocoRecording = false;
     mujocoRows = [];
@@ -592,15 +729,21 @@ export function mountOriginmanLiveStudio({
       backendMode === 'mujoco' ? '切回 20-DOF 沙箱模式后可导出 50 Hz 参考轨迹 JSON' : '';
     sendTrainBtn.title =
       backendMode === 'mujoco' ? '切回 20-DOF 沙箱模式后可一键送入参考轨迹跟跳训练' : '';
+    const modelLabel =
+      backendMode === 'mujoco'
+        ? 'MuJoCo 物理'
+        : rendererType === 'sandbox-stl'
+          ? '原版 21-STL'
+          : '20-DOF 沙箱';
     statusBadge.textContent = reviewMode
       ? `回放检视 · 帧 ${reviewIndex + 1}/${rows.length}`
-      : rec
-        ? `录制中 · ${backendMode === 'mujoco' ? 'MuJoCo' : '20-DOF 沙箱'}`
-        : !running
-          ? '已暂停'
-          : backendMode === 'mujoco'
-            ? '运行中 · MuJoCo 物理'
-            : '运行中 · 20-DOF 沙箱';
+      : autoDemo
+        ? `组合演练录制中 · ${modelLabel}`
+        : rec
+          ? `录制中 · ${modelLabel}`
+          : !running
+            ? '已暂停'
+            : `运行中 · ${modelLabel}`;
   }
 
   // --- Renderer lifecycle ---
@@ -674,6 +817,7 @@ export function mountOriginmanLiveStudio({
       renderer.setXRay?.(xrayEnabled);
       stageFallback.hidden = true;
       applySandboxFrame(engine.getState());
+      syncControls();
     } catch {
       stageFallback.hidden = false;
       stageFallback.textContent = '3D 画布暂未就绪，仍可运行 50 Hz 操控与轨迹导出。';
@@ -752,6 +896,7 @@ export function mountOriginmanLiveStudio({
         force: frame.force,
         com: frame.com,
         feet: frame.feet,
+        stress: frame.stress,
       };
       renderer?.showFrame?.(sample, sample, 0);
     } else {
@@ -762,6 +907,7 @@ export function mountOriginmanLiveStudio({
         force: frame.force,
         com: frame.com,
         feet: frame.feet,
+        stress: frame.stress ? Array.from(frame.stress.subarray(2)) : undefined,
       });
     }
     const now = performance.now();
@@ -779,6 +925,10 @@ export function mountOriginmanLiveStudio({
         `位置 X ${(frame.rootPos[0] * 100).toFixed(1)} cm / Y ${(frame.rootPos[1] * 100).toFixed(1)} cm · ` +
         `朝向 ${frame.yawDegrees.toFixed(1)}° · 倾角 ${frame.tiltDegrees.toFixed(1)}° · ` +
         `CoM 余量 ${frame.comMarginCm.toFixed(1)} cm · 50 Hz`;
+      const stab = frame.fallen ? 'tip' : frame.stability || 'safe';
+      stabilityBadge.dataset.stability = stab;
+      stabilityBadge.textContent =
+        stab === 'tip' ? '失衡跌倒' : stab === 'warn' ? '边缘预警' : '稳态安全';
       if (frame.recording) syncControls();
     }
   }
@@ -792,6 +942,9 @@ export function mountOriginmanLiveStudio({
         time: row.tNext,
         bodies: row.bodies,
         force: row.externalForceWorldN || [0, 0, 0],
+        com: row.com,
+        feet: row.feet,
+        stress: row.stress,
       };
       renderer?.showFrame?.(sample, sample, 0);
     } else {
@@ -800,6 +953,8 @@ export function mountOriginmanLiveStudio({
         rootQuat: row.rootQuat,
         joints: row.joints,
         force: row.externalForceWorldN || [0, 0, 0],
+        com: row.com,
+        feet: row.feet,
       });
     }
     scrubber.value = String(reviewIndex);
@@ -809,9 +964,11 @@ export function mountOriginmanLiveStudio({
       `倾角 ${(row.metrics?.tiltDegrees ?? 0).toFixed(1)}° · 动作：${row.interactiveMotion || '站立'}`;
   }
 
-  // --- Keyboard controls (scoped to canvas focus) ---
+  // --- Keyboard controls (scoped to studio shell so clicking buttons never drops WASD) ---
   const onKeyDown = (event) => {
-    if (isTypingTarget(event.target) || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (!isStudioVisible() || isTypingTarget(event.target) || event.metaKey || event.ctrlKey || event.altKey) {
+      return;
+    }
     const key = String(event.key || '').toLowerCase();
     if (DRIVE_KEY_MAP[key]) {
       event.preventDefault();
@@ -831,10 +988,22 @@ export function mountOriginmanLiveStudio({
     } else if (event.key === 'ArrowRight' && !event.repeat) {
       event.preventDefault();
       triggerPush(-90);
+    } else if (event.key === 'ArrowUp' && !event.repeat) {
+      event.preventDefault();
+      triggerPush(0);
+    } else if (event.key === 'ArrowDown' && !event.repeat) {
+      event.preventDefault();
+      triggerPush(180);
     } else if (key === 'r' && !event.repeat) {
       event.preventDefault();
       toggleRecording();
-    } else if (event.key === ' ' && !event.repeat) {
+    } else if (event.key === 'Escape' && !event.repeat && teleopDock.isLinked()) {
+      event.preventDefault();
+      void teleopDock.emergencyStop();
+    } else if (event.key === ' ' && !event.repeat && teleopDock.isLinked()) {
+      event.preventDefault();
+      void teleopDock.emergencyStop();
+    } else if (event.key === ' ' && !event.repeat && event.target === canvas) {
       event.preventDefault();
       setRunning(!running);
     }
@@ -849,8 +1018,8 @@ export function mountOriginmanLiveStudio({
       applyHeldDrive();
     }
   };
-  canvas.addEventListener('keydown', onKeyDown);
   canvas.addEventListener('blur', onCanvasBlur);
+  win.addEventListener('blur', onCanvasBlur);
   win.addEventListener('keyup', onKeyUp);
 
   // --- Layout assembly ---
@@ -872,7 +1041,17 @@ export function mountOriginmanLiveStudio({
           text: '键盘 WASD / 按键面板实时操控步行转向、头臂动作与抗扰侧推；支持边操控边 50 Hz 录制、时间轴回放及一键送入跟跳训练。',
         }),
       ),
-      el(doc, 'div', { className: 'originman-sim-header-actions' }, statusBadge, backendBtn, pauseBtn, resetBtn),
+      el(
+        doc,
+        'div',
+        { className: 'originman-sim-header-actions' },
+        statusBadge,
+        stabilityBadge,
+        demoBtn,
+        backendBtn,
+        pauseBtn,
+        resetBtn,
+      ),
     ),
     el(
       doc,
@@ -890,6 +1069,7 @@ export function mountOriginmanLiveStudio({
         doc,
         'div',
         { className: 'originman-sim-control-col' },
+        teleopDock.cardEl,
         el(
           doc,
           'div',
@@ -941,6 +1121,7 @@ export function mountOriginmanLiveStudio({
     ),
   );
   container.replaceChildren(shell);
+  shell.addEventListener('keydown', onKeyDown);
 
   function isStudioVisible() {
     return !container.closest?.('[hidden]');
@@ -972,6 +1153,7 @@ export function mountOriginmanLiveStudio({
         let lastFrame = null;
         while (simAccSec >= 0.02) {
           simAccSec -= 0.02;
+          if (autoDemo) advanceAutoDemo(0.02);
           lastFrame = engine.step(0.02);
         }
         if (lastFrame) applySandboxFrame(lastFrame);
@@ -999,15 +1181,20 @@ export function mountOriginmanLiveStudio({
 
   return {
     engine,
+    teleop: teleopDock,
     triggerGesture: triggerGestureAction,
     triggerPush,
     toggleRecording,
+    startAutoDemo,
+    stopAutoDemo,
     dispose() {
       disposed = true;
       win.cancelAnimationFrame(rafId);
-      canvas.removeEventListener('keydown', onKeyDown);
+      shell.removeEventListener('keydown', onKeyDown);
       canvas.removeEventListener('blur', onCanvasBlur);
+      win.removeEventListener('blur', onCanvasBlur);
       win.removeEventListener('keyup', onKeyUp);
+      teleopDock.dispose();
       void mujocoClient?.disconnect();
       detachOrbit?.();
       renderer?.dispose?.();

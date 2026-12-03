@@ -30,12 +30,13 @@ import { resolveDataDir } from './standalone-adapters.js';
  * emergency-stop endpoints never consult either.
  */
 
-export type StationSwitch = 'drive' | 'policy' | 'arm';
+export type StationSwitch = 'drive' | 'policy' | 'arm' | 'originmanTeleop';
 
 const ENV_FLAG: Record<StationSwitch, string> = {
   drive: 'RDK_SIM2REAL_STATION_DRIVE_ENABLED',
   policy: 'RDK_SIM2REAL_STATION_POLICY_ENABLED',
   arm: 'RDK_SIM2REAL_STATION_ARM_ENABLED',
+  originmanTeleop: 'RDK_SIM2REAL_STATION_ORIGINMAN_TELEOP_ENABLED',
 };
 
 function switchesFile(owner?: string): string {
@@ -49,6 +50,7 @@ interface StoredSwitches {
   drive?: boolean;
   policy?: boolean;
   arm?: boolean;
+  originmanTeleop?: boolean;
 }
 
 const MAX_SWITCHES_FILE_BYTES = 16 * 1024;
@@ -93,13 +95,14 @@ function readOverrides(owner?: string): StoredSwitches {
     }
     const source = parsed as Record<string, unknown>;
     const unknownKeys = Object.keys(source).filter(
-      (key) => key !== 'drive' && key !== 'policy' && key !== 'arm',
+      (key) => key !== 'drive' && key !== 'policy' && key !== 'arm' && key !== 'originmanTeleop',
     );
     if (unknownKeys.length) throw new Error('station switch registry contains unknown keys');
     if (
       (source.drive !== undefined && typeof source.drive !== 'boolean') ||
       (source.policy !== undefined && typeof source.policy !== 'boolean') ||
-      (source.arm !== undefined && typeof source.arm !== 'boolean')
+      (source.arm !== undefined && typeof source.arm !== 'boolean') ||
+      (source.originmanTeleop !== undefined && typeof source.originmanTeleop !== 'boolean')
     ) {
       throw new Error('station switch registry contains a non-boolean override');
     }
@@ -107,6 +110,8 @@ function readOverrides(owner?: string): StoredSwitches {
       drive: typeof source.drive === 'boolean' ? source.drive : undefined,
       policy: typeof source.policy === 'boolean' ? source.policy : undefined,
       arm: typeof source.arm === 'boolean' ? source.arm : undefined,
+      originmanTeleop:
+        typeof source.originmanTeleop === 'boolean' ? source.originmanTeleop : undefined,
     };
   } catch (error) {
     // A missing override file is the documented state in which env defaults

@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  secondaryStudioDataDirectories,
   studioDataDirectory,
   syncStudioPluginRegistryVersion,
 } from '../plugins/rdk-robot-learning-platform/scripts/install-host.mjs';
@@ -142,14 +143,18 @@ function pruneEmptyDirs(directory) {
 
 export function syncLocalStudioPlugin({
   sourceDir = path.join(repositoryRoot, 'plugins', PLUGIN_NAME),
-  studioDataDir = studioDataDirectory(),
+  studioDataDir,
   targetDir,
   registryOnly = false,
   registerIfMissing = false,
   home = os.homedir(),
   now = () => Date.now(),
 } = {}) {
-  const resolvedTarget = path.resolve(targetDir ?? resolveDefaultTargetDir(studioDataDir, home));
+  const explicitStudioDataDir = Boolean(studioDataDir);
+  const resolvedStudioDataDir = studioDataDir ?? studioDataDirectory({ home });
+  const resolvedTarget = path.resolve(
+    targetDir ?? resolveDefaultTargetDir(resolvedStudioDataDir, home),
+  );
   if (fs.existsSync(resolvedTarget) && fs.lstatSync(resolvedTarget).isSymbolicLink()) {
     throw new Error(`Target plugin directory must not be a symlink: ${resolvedTarget}`);
   }
@@ -205,12 +210,37 @@ export function syncLocalStudioPlugin({
   }
 
   const registrySync = syncStudioPluginRegistryVersion({
-    directory: studioDataDir,
+    directory: resolvedStudioDataDir,
     pluginRoot: resolvedTarget,
     pluginVersion: version,
     createIfMissing: registerIfMissing,
     now,
   });
+
+  const syncedSecondaryDirectories = [];
+  if (!explicitStudioDataDir && !process.env.RDK_DATA_DIR) {
+    for (const secondary of secondaryStudioDataDirectories({
+      home,
+      primary: resolvedStudioDataDir,
+    })) {
+      if (!secondary || !fs.existsSync(secondary)) continue;
+      try {
+        if (fs.lstatSync(secondary).isSymbolicLink() || !fs.statSync(secondary).isDirectory()) {
+          continue;
+        }
+        const secSync = syncStudioPluginRegistryVersion({
+          directory: secondary,
+          pluginRoot: resolvedTarget,
+          pluginVersion: version,
+          createIfMissing: registerIfMissing,
+          now,
+        });
+        if (secSync.synced) syncedSecondaryDirectories.push(secondary);
+      } catch {
+        /* best-effort sync for macOS secondary Studio directory */
+      }
+    }
+  }
 
   const nextAction = registrySync.synced
     ? '已在 plugins-registry.json 中同步插件版本；若 RDK Studio 正在运行，请在扩展中心重新启停一次插件或重启 Studio 使新进程生效。'
@@ -234,7 +264,7 @@ export function syncLocalStudioPlugin({
     version,
     ...(resolvedSource ? { sourceDir: resolvedSource } : {}),
     targetDir: resolvedTarget,
-    studioDataDir,
+    studioDataDir: resolvedStudioDataDir,
     copiedFiles,
     prunedFiles,
     preservedFiles,
@@ -242,6 +272,7 @@ export function syncLocalStudioPlugin({
       ? { mcpNeedsConfiguration: true }
       : {}),
     registrySync,
+    ...(syncedSecondaryDirectories.length ? { syncedSecondaryDirectories } : {}),
     nextAction,
   };
 }

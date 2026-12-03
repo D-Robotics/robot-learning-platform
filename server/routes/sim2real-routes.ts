@@ -2189,19 +2189,60 @@ const gunzipAsync = promisify(gunzip);
 
 // Module-scoped live 3D training preview caches shared across `/api/sim2real` and
 // `/api/v1/duck` routers, keyed by `${ownerKey}:${runId}` for strict tenant isolation.
-const sharedLivePreviewCache = new Map<
-  string,
-  { owner: string; updatedAt: number; preview: LivePreviewClip }
->();
-function cacheSharedLivePreview(runId: string, ownerKey: string, preview: LivePreviewClip): void {
+const MAX_LIVE_PREVIEW_HISTORY_PER_RUN = 12;
+type LivePreviewCacheEntry = {
+  owner: string;
+  source: 'push' | 'worker';
+  updatedAt: number;
+  preview: LivePreviewClip;
+  history: Map<number, LivePreviewClip>;
+};
+const sharedLivePreviewCache = new Map<string, LivePreviewCacheEntry>();
+function cacheSharedLivePreview(
+  runId: string,
+  ownerKey: string,
+  preview: LivePreviewClip,
+  source: 'push' | 'worker' = 'push',
+): LivePreviewCacheEntry {
   const key = `${ownerKey}:${runId}`;
+  const existing = sharedLivePreviewCache.get(key);
+  const history = existing?.history ?? new Map<number, LivePreviewClip>();
+  if (history.has(preview.iteration)) history.delete(preview.iteration);
+  history.set(preview.iteration, preview);
+  while (history.size > MAX_LIVE_PREVIEW_HISTORY_PER_RUN) {
+    const oldestIter = history.keys().next().value;
+    if (oldestIter !== undefined) history.delete(oldestIter);
+    else break;
+  }
   if (sharedLivePreviewCache.has(key)) sharedLivePreviewCache.delete(key);
-  sharedLivePreviewCache.set(key, { owner: ownerKey, updatedAt: Date.now(), preview });
+  const entry: LivePreviewCacheEntry = {
+    owner: ownerKey,
+    source: existing?.source === 'push' && source === 'worker' ? 'push' : source,
+    updatedAt: Date.now(),
+    preview,
+    history,
+  };
+  sharedLivePreviewCache.set(key, entry);
   while (sharedLivePreviewCache.size > 32) {
     const oldest = sharedLivePreviewCache.keys().next().value;
     if (oldest !== undefined) sharedLivePreviewCache.delete(oldest);
     else break;
   }
+  return entry;
+}
+function summarizeLivePreviewHistory(entry?: LivePreviewCacheEntry) {
+  if (!entry || entry.history.size === 0) return [];
+  return [...entry.history.values()]
+    .sort((a, b) => a.iteration - b.iteration)
+    .map((item) => ({
+      iteration: item.iteration,
+      totalIterations: item.totalIterations,
+      timesteps: item.timesteps,
+      ...(item.meanReward !== undefined ? { meanReward: item.meanReward } : {}),
+      ...(item.trackingRmseRad !== undefined ? { trackingRmseRad: item.trackingRmseRad } : {}),
+      ...(item.maxTiltDeg !== undefined ? { maxTiltDeg: item.maxTiltDeg } : {}),
+      capturedAt: item.capturedAt,
+    }));
 }
 
 const sharedLivePreviewSceneCache = new Map<
@@ -5469,13 +5510,14 @@ export function createSim2RealRouter(
         sendApiError(response, 400, 'SIM2REAL_LIVE_PREVIEW_INVALID', '实时动作快照格式无效。');
         return;
       }
-      cacheSharedLivePreview(run.id, owner ?? 'local-dev', preview);
+      const entry = cacheSharedLivePreview(run.id, owner ?? 'local-dev', preview, 'push');
       response.json({
         ok: true,
         runId: run.id,
         renderKind: preview.renderKind,
         iteration: preview.iteration,
         frames: preview.frameCount ?? preview.frames?.length ?? 0,
+        historyCount: entry.history.size,
       });
     }),
   );
@@ -5495,7 +5537,29 @@ export function createSim2RealRouter(
       }
       const ownerKey = owner ?? 'local-dev';
       const cached = sharedLivePreviewCache.get(`${ownerKey}:${run.id}`);
-      if (cached && cached.owner === ownerKey) {
+      const rawIterQuery = request.query?.iteration;
+      const requestedIteration =
+        typeof rawIterQuery === 'string' && /^\d+$/.test(rawIterQuery.trim())
+          ? Number.parseInt(rawIterQuery.trim(), 10)
+          : null;
+      if (cached && cached.owner === ownerKey && requestedIteration !== null) {
+        const historical = cached.history.get(requestedIteration);
+        if (historical) {
+          response.json({
+            ok: true,
+            runId: run.id,
+            status: run.status,
+            available: true,
+            source: 'cache-history',
+            preview: historical,
+            history: summarizeLivePreviewHistory(cached),
+          });
+          return;
+        }
+      }
+      const isTerminal =
+        run.status === 'completed' || run.status === 'failed' || run.status === 'cancelled';
+      if (cached && cached.owner === ownerKey && (cached.source === 'push' || isTerminal)) {
         response.json({
           ok: true,
           runId: run.id,
@@ -5503,6 +5567,7 @@ export function createSim2RealRouter(
           available: true,
           source: 'cache',
           preview: cached.preview,
+          history: summarizeLivePreviewHistory(cached),
         });
         return;
       }
@@ -5545,6 +5610,18 @@ export function createSim2RealRouter(
           : {}),
       });
       if (typeof fetched === 'string') {
+        if (cached && cached.owner === ownerKey) {
+          response.json({
+            ok: true,
+            runId: run.id,
+            status: run.status,
+            available: true,
+            source: 'cache',
+            preview: cached.preview,
+            history: summarizeLivePreviewHistory(cached),
+          });
+          return;
+        }
         response.json({
           ok: true,
           runId: run.id,
@@ -5554,7 +5631,19 @@ export function createSim2RealRouter(
         });
         return;
       }
-      if (!fetched || !fetched.available) {
+      if (!fetched || !fetched.available || !fetched.preview) {
+        if (cached && cached.owner === ownerKey) {
+          response.json({
+            ok: true,
+            runId: run.id,
+            status: run.status,
+            available: true,
+            source: 'cache',
+            preview: cached.preview,
+            history: summarizeLivePreviewHistory(cached),
+          });
+          return;
+        }
         response.json({
           ok: true,
           runId: run.id,
@@ -5564,6 +5653,7 @@ export function createSim2RealRouter(
         });
         return;
       }
+      const updated = cacheSharedLivePreview(run.id, ownerKey, fetched.preview, 'worker');
       response.json({
         ok: true,
         runId: run.id,
@@ -5571,6 +5661,7 @@ export function createSim2RealRouter(
         available: true,
         source: 'worker',
         preview: fetched.preview,
+        history: summarizeLivePreviewHistory(updated),
       });
     }),
   );

@@ -35,6 +35,10 @@ import {
   validateBoardRehearsalReceipt,
 } from '../../shared/board-rehearsal.js';
 import type { LatencyMeasurementStage } from '../../shared/board-rehearsal.js';
+import {
+  originmanTeleopRequiresMotionGate,
+  validateOriginmanTeleopCommand,
+} from '../../shared/originman-teleop.js';
 import type { Sim2RealRunRecord } from '../../shared/sim2real.js';
 import type { Device } from '../../shared/types.js';
 import { principalCan, SIM2REAL_PERMISSIONS } from '../sim2real/sim2real-rbac.js';
@@ -981,6 +985,7 @@ export function registerSim2RealBoardStationRoutes(
         drive: stationSwitchEnabled('drive', scope),
         policy: stationSwitchEnabled('policy', scope),
         arm: stationSwitchEnabled('arm', scope),
+        originmanTeleop: stationSwitchEnabled('originmanTeleop', scope),
       });
     }),
   );
@@ -1002,7 +1007,12 @@ export function registerSim2RealBoardStationRoutes(
         request.body && typeof request.body === 'object' && !Array.isArray(request.body)
           ? (request.body as Record<string, unknown>)
           : {};
-      const patch: { drive?: boolean; policy?: boolean; arm?: boolean } = {};
+      const patch: {
+        drive?: boolean;
+        policy?: boolean;
+        arm?: boolean;
+        originmanTeleop?: boolean;
+      } = {};
       if (body.drive !== undefined) {
         if (typeof body.drive !== 'boolean') {
           sendApiError(response, 400, 'SIM2REAL_STATION_SWITCH_INVALID', 'drive 需为布尔值。', {
@@ -1030,12 +1040,30 @@ export function registerSim2RealBoardStationRoutes(
         }
         patch.arm = body.arm;
       }
-      if (patch.drive === undefined && patch.policy === undefined && patch.arm === undefined) {
+      if (body.originmanTeleop !== undefined) {
+        if (typeof body.originmanTeleop !== 'boolean') {
+          sendApiError(
+            response,
+            400,
+            'SIM2REAL_STATION_SWITCH_INVALID',
+            'originmanTeleop 需为布尔值。',
+            { retryable: false },
+          );
+          return;
+        }
+        patch.originmanTeleop = body.originmanTeleop;
+      }
+      if (
+        patch.drive === undefined &&
+        patch.policy === undefined &&
+        patch.arm === undefined &&
+        patch.originmanTeleop === undefined
+      ) {
         sendApiError(
           response,
           400,
           'SIM2REAL_STATION_SWITCH_INVALID',
-          '需要 drive、policy 或 arm 布尔字段。',
+          '需要 drive、policy、arm 或 originmanTeleop 布尔字段。',
           { retryable: false },
         );
         return;
@@ -1043,7 +1071,10 @@ export function registerSim2RealBoardStationRoutes(
       // Turning motion ON requires the operator's explicit confirmation flag
       // in the same request, mirroring the drive panel's confirm dialog.
       if (
-        (patch.drive === true || patch.policy === true || patch.arm === true) &&
+        (patch.drive === true ||
+          patch.policy === true ||
+          patch.arm === true ||
+          patch.originmanTeleop === true) &&
         body.confirm !== true
       ) {
         sendApiError(
@@ -1068,11 +1099,16 @@ export function registerSim2RealBoardStationRoutes(
         if (body.reset === true) clearStationSwitch('arm', scope);
         else setStationSwitch('arm', patch.arm, scope);
       }
+      if (patch.originmanTeleop !== undefined) {
+        if (body.reset === true) clearStationSwitch('originmanTeleop', scope);
+        else setStationSwitch('originmanTeleop', patch.originmanTeleop, scope);
+      }
       response.json({
         ok: true,
         drive: stationSwitchEnabled('drive', scope),
         policy: stationSwitchEnabled('policy', scope),
         arm: stationSwitchEnabled('arm', scope),
+        originmanTeleop: stationSwitchEnabled('originmanTeleop', scope),
       });
     }),
   );
@@ -1363,6 +1399,267 @@ export function registerSim2RealBoardStationRoutes(
         return;
       }
       response.json(agent);
+    }),
+  );
+
+  /** GET /board-station/config — board-side switch states via any station transport. */
+  router.get(
+    api('/board-station/config'),
+    wrapAsync(async (request, response) => {
+      const resolved = await resolveStation(request, response);
+      if (!resolved) return;
+      noStore(response);
+      const config = await stationAgentFetch(
+        '/v1/config',
+        stationOptions(request, { timeoutMs: 5000 }),
+      );
+      if (!config || config.ok !== true) {
+        sendStationOffline(
+          response,
+          '板端开关配置不可达（请确认已连接且板端 agent 支持 /v1/config）。',
+          {
+            device: {
+              id: resolved.device.id,
+              name: resolved.device.name,
+              status: resolved.device.status,
+            },
+            config: null,
+          },
+        );
+        return;
+      }
+      response.json({
+        ok: true,
+        device: {
+          id: resolved.device.id,
+          name: resolved.device.name,
+          status: resolved.device.status,
+        },
+        config,
+      });
+    }),
+  );
+
+  /**
+   * POST /board-station/config — flip allowlisted board-side motion switches
+   * through the unified station proxy (works across SSH tunnels, Studio Desktop
+   * Relay, and local agents without manual SSH). Enabling any switch requires
+   * explicit body.confirm=true; disabling is always allowed.
+   */
+  router.post(
+    api('/board-station/config'),
+    wrapAsync(async (request, response) => {
+      const resolved = await resolveStation(request, response);
+      if (!resolved) return;
+      if (!requirePermission(request, response, SIM2REAL_PERMISSIONS.operate)) return;
+      noStore(response);
+      const body =
+        request.body && typeof request.body === 'object' && !Array.isArray(request.body)
+          ? (request.body as Record<string, unknown>)
+          : {};
+      const switches =
+        body.switches && typeof body.switches === 'object' && !Array.isArray(body.switches)
+          ? (body.switches as Record<string, unknown>)
+          : null;
+      if (!switches || Object.keys(switches).length === 0) {
+        sendApiError(response, 400, 'SIM2REAL_STATION_CONFIG_INVALID', '需要非空 switches 对象。', {
+          retryable: false,
+        });
+        return;
+      }
+      const ALLOWED = new Set([
+        'RDK_SIM2REAL_BOARD_AGENT_ENABLE_DRIVE',
+        'RDK_SIM2REAL_BOARD_AGENT_ENABLE_POLICY',
+        'RDK_SIM2REAL_BOARD_AGENT_ENABLE_ORIGINMAN_TELEOP',
+      ]);
+      const unknownKeys = Object.keys(switches).filter((key) => !ALLOWED.has(key));
+      if (unknownKeys.length) {
+        sendApiError(
+          response,
+          400,
+          'SIM2REAL_STATION_CONFIG_INVALID',
+          `仅允许修改这些板端开关：${[...ALLOWED].join('、')}`,
+          { retryable: false, allowed: [...ALLOWED] },
+        );
+        return;
+      }
+      let enablingAny = false;
+      for (const [key, value] of Object.entries(switches)) {
+        if (typeof value !== 'boolean') {
+          sendApiError(response, 400, 'SIM2REAL_STATION_CONFIG_INVALID', `${key} 需为布尔值。`, {
+            retryable: false,
+          });
+          return;
+        }
+        if (value === true) enablingAny = true;
+      }
+      if (enablingAny && body.confirm !== true) {
+        sendApiError(
+          response,
+          400,
+          'SIM2REAL_STATION_SWITCH_CONFIRM_REQUIRED',
+          '开启板端运动开关需要 body.confirm=true（操作者在场、场地清空确认）。',
+          { retryable: false },
+        );
+        return;
+      }
+      const agent = await stationAgentFetchWithStatus(
+        '/v1/config',
+        stationOptions(request, {
+          method: 'POST',
+          timeoutMs: 20_000,
+          body: JSON.stringify({ switches }),
+        }),
+      );
+      if (!agent || !agent.payload) {
+        sendApiError(
+          response,
+          502,
+          'SIM2REAL_BOARD_AGENT_UNREACHABLE',
+          '板端 agent 不可达，开关未修改。',
+          { retryable: true },
+        );
+        return;
+      }
+      response.status(agent.status).json(agent.payload);
+    }),
+  );
+
+  // ---- OriginMan Mode A high-level game teleop -----------------------------
+  const originmanTeleopPlatformEnabled = (owner?: string) =>
+    stationSwitchEnabled('originmanTeleop', switchScope(owner));
+
+  /** GET /board-station/originman-teleop — read-only Mode A teleop status & camera info. */
+  router.get(
+    api('/board-station/originman-teleop'),
+    wrapAsync(async (request, response) => {
+      const resolved = await resolveStation(request, response);
+      if (!resolved) return;
+      noStore(response);
+      const cameraUrl =
+        api('/board-station/camera.mjpeg') + `?deviceId=${encodeURIComponent(resolved.device.id)}`;
+      const agent = await stationAgentFetch(
+        '/v1/station/originman/teleop',
+        stationOptions(request, { timeoutMs: 4000 }),
+      );
+      if (!agent) {
+        sendStationOffline(response, '实体板卡当前离线，无法读取 OriginMan 遥操状态。', {
+          device: {
+            id: resolved.device.id,
+            name: resolved.device.name,
+            status: resolved.device.status,
+          },
+          platformEnabled: originmanTeleopPlatformEnabled(resolved.owner),
+          teleop: {
+            ok: false,
+            enabled: false,
+            dryRun: true,
+            backend: 'offline',
+            leaseActive: false,
+            direction: null,
+            activeGesture: null,
+            lastStopReason: 'board-agent-unreachable',
+          },
+          camera: { devices: [], cv2: false },
+          cameraUrl,
+        });
+        return;
+      }
+      response.json({
+        ok: true,
+        device: {
+          id: resolved.device.id,
+          name: resolved.device.name,
+          status: resolved.device.status,
+        },
+        mock: Boolean(agent.mock),
+        platformEnabled: originmanTeleopPlatformEnabled(resolved.owner),
+        teleop: agent.teleop ?? null,
+        camera: agent.camera ?? null,
+        capabilities: agent.capabilities ?? [],
+        cameraUrl,
+      });
+    }),
+  );
+
+  /** POST /board-station/originman-teleop — strictly validated Mode A command proxy. */
+  router.post(
+    api('/board-station/originman-teleop'),
+    wrapAsync(async (request, response) => {
+      const resolved = await resolveStation(request, response);
+      if (!resolved) return;
+      noStore(response);
+      const command = validateOriginmanTeleopCommand(request.body);
+      if (!command) {
+        sendApiError(
+          response,
+          400,
+          'SIM2REAL_ORIGINMAN_TELEOP_INVALID',
+          'OriginMan 遥操指令无效（仅允许白名单内的 status/acquire/drive/gesture/heartbeat/stop）。',
+          { retryable: false },
+        );
+        return;
+      }
+      if (originmanTeleopRequiresMotionGate(command)) {
+        if (!requirePermission(request, response, SIM2REAL_PERMISSIONS.operate)) return;
+        if (!originmanTeleopPlatformEnabled(resolved.owner)) {
+          sendApiError(
+            response,
+            409,
+            'SIM2REAL_STATION_ORIGINMAN_TELEOP_DISABLED',
+            '平台未开启 OriginMan 实时遥操开关（RDK_SIM2REAL_STATION_ORIGINMAN_TELEOP_ENABLED），保持只读。',
+            { retryable: false },
+          );
+          return;
+        }
+      }
+      const agent = await stationAgentFetchWithStatus(
+        '/v1/station/originman/teleop',
+        stationOptions(request, {
+          method: 'POST',
+          timeoutMs: 4000,
+          body: JSON.stringify(command),
+        }),
+      );
+      if (!agent) {
+        sendApiError(
+          response,
+          502,
+          'SIM2REAL_BOARD_AGENT_UNREACHABLE',
+          '板端 agent 不可达，OriginMan 遥操指令未下发。板端 350 ms 心跳看门狗保证自动停机回站姿。',
+          { retryable: true },
+        );
+        return;
+      }
+      response.status(agent.status).json(agent.payload);
+    }),
+  );
+
+  /** POST /board-station/originman-teleop/stop — emergency stop, always allowed. */
+  router.post(
+    api('/board-station/originman-teleop/stop'),
+    wrapAsync(async (request, response) => {
+      const resolved = await resolveStation(request, response);
+      if (!resolved) return;
+      noStore(response);
+      const agent = await stationAgentFetchWithStatus(
+        '/v1/station/originman/teleop/stop',
+        stationOptions(request, {
+          method: 'POST',
+          timeoutMs: 4000,
+        }),
+      );
+      if (!agent) {
+        sendApiError(
+          response,
+          502,
+          'SIM2REAL_BOARD_AGENT_UNREACHABLE',
+          '无法确认板端收到 OriginMan 急停指令。请使用物理急停/断电并检查连接。',
+          { retryable: true },
+        );
+        return;
+      }
+      response.status(agent.status).json(agent.payload);
     }),
   );
 

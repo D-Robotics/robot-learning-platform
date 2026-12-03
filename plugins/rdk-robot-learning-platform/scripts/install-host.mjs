@@ -312,10 +312,49 @@ export function secondaryStudioDataDirectories({
   return candidates;
 }
 
+export function resolveActiveStudioDataDirectory({
+  directory,
+  platform = process.platform,
+  home = os.homedir(),
+  env = process.env,
+} = {}) {
+  if (directory) return directory;
+  const primary = studioDataDirectory({ platform, home, env });
+  if (env.RDK_DATA_DIR || fs.existsSync(primary)) return primary;
+  for (const candidate of secondaryStudioDataDirectories({ platform, home, env, primary })) {
+    if (candidate && fs.existsSync(candidate)) return candidate;
+  }
+  return primary;
+}
+
+function syncSecondaryStudioMcp(secondary, connection, { connectionName, configuredEnv } = {}) {
+  const target = path.join(secondary, 'mcp.json');
+  if (!fs.existsSync(target)) return false;
+  const stat = fs.lstatSync(target);
+  if (stat.isSymbolicLink() || !stat.isFile() || stat.size > 2 * 1024 * 1024) return false;
+  const existing = fs.readFileSync(target);
+  const current = JSON.parse(existing.toString('utf8'));
+  const result = mergeStudioConnection(current, connection, { connectionName, configuredEnv });
+  if (result.needsSelection) return false;
+  const output = JSON.stringify(result.configuration, null, 2) + '\n';
+  if (existing.toString('utf8') === output) return false;
+  const suffix = randomBytes(8).toString('hex');
+  const temp = target + '.' + suffix + '.tmp';
+  try {
+    fs.writeFileSync(temp, output, { mode: stat.mode & 0o777 || 0o600, flag: 'wx' });
+    if (!fs.readFileSync(target).equals(existing)) return false;
+    fs.writeFileSync(target + '.before-learning-' + suffix, existing, { mode: 0o600, flag: 'wx' });
+    replaceFileSync(temp, target);
+    return true;
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
+}
+
 export function installStudioConnection(
   connection,
   {
-    directory = studioDataDirectory(),
+    directory,
     connectionName,
     pluginRoot,
     pluginVersion,
@@ -323,15 +362,19 @@ export function installStudioConnection(
     secondaryDirectories,
   } = {},
 ) {
-  if (!fs.existsSync(directory))
+  const resolvedDirectory = resolveActiveStudioDataDirectory({ directory });
+  if (!fs.existsSync(resolvedDirectory))
     return {
       installed: false,
       needsHostImport: true,
       reason: '未检测到已初始化的Studio数据目录；在宿主插件中心导入当前目录即可。',
     };
-  if (fs.lstatSync(directory).isSymbolicLink() || !fs.statSync(directory).isDirectory())
+  if (
+    fs.lstatSync(resolvedDirectory).isSymbolicLink() ||
+    !fs.statSync(resolvedDirectory).isDirectory()
+  )
     throw Error('Studio数据目录必须是明确的常规目录。');
-  const registry = path.join(directory, 'plugins-registry.json');
+  const registry = path.join(resolvedDirectory, 'plugins-registry.json');
   if (pluginRoot && fs.existsSync(registry)) {
     const stat = fs.lstatSync(registry);
     if (stat.isSymbolicLink() || !stat.isFile() || stat.size > 2 * 1024 * 1024)
@@ -351,7 +394,7 @@ export function installStudioConnection(
           '本次只完成了新版配置。请在 Studio 插件中心更新 RDK Robot Learning Platform，选择本次解压后的完整插件目录。若当前 Studio 只提供「导入本地插件」，先移除插件中心的旧条目，再导入这个目录。完成后新建对话，用 rdk_plugin_status 核对运行版本。',
       };
   }
-  const target = path.join(directory, 'mcp.json');
+  const target = path.join(resolvedDirectory, 'mcp.json');
   let existing = null,
     current = { mcpServers: {} };
   if (fs.existsSync(target)) {
@@ -391,11 +434,11 @@ export function installStudioConnection(
     ? syncPreservedConfigToPluginManifest(pluginRoot, mergedEntry)
     : false;
   const registrySync = pluginRoot
-    ? syncStudioPluginRegistryVersion({ directory, pluginRoot, pluginVersion })
+    ? syncStudioPluginRegistryVersion({ directory: resolvedDirectory, pluginRoot, pluginVersion })
     : { synced: false };
   const secondaryTargets = Array.isArray(secondaryDirectories)
     ? secondaryDirectories
-    : secondaryStudioDataDirectories({ primary: directory });
+    : secondaryStudioDataDirectories({ primary: resolvedDirectory });
   const syncedSecondaryDirectories = [];
   if (pluginRoot) {
     for (const secondary of secondaryTargets) {
@@ -408,7 +451,11 @@ export function installStudioConnection(
           pluginRoot,
           pluginVersion,
         });
-        if (secSync.synced) {
+        const secMcpSynced = syncSecondaryStudioMcp(secondary, connection, {
+          connectionName,
+          configuredEnv,
+        });
+        if (secSync.synced || secMcpSynced) {
           syncedSecondaryDirectories.push(secondary);
         }
       } catch {

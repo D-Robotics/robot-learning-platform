@@ -2303,11 +2303,11 @@ test('0.7.23 curates default tools/list to core surface, supports RDK_MCP_TOOLSE
       { env },
     );
 
-  // 1. Default curated surface: exactly 69 full-loop tools (train/compute-onboarding/iterate/eval/deploy/sim2real/X5/OriginMan full natural-language pipeline), zero arm/board-extra/advanced/legacy/studio/unavailable
+  // 1. Default curated surface: exactly 72 full-loop tools (train/compute-onboarding/iterate/eval/deploy/sim2real/X5/OriginMan full natural-language + teleop pipeline), zero arm/board-extra/advanced/legacy/studio/unavailable
   const defaultProxy = make({});
   const defaultCatalog = (await defaultProxy('tools/list')).tools;
   const defaultNames = new Set(defaultCatalog.map((t) => t.name));
-  assert.equal(defaultCatalog.length, 69);
+  assert.equal(defaultCatalog.length, 72);
   for (const requiredCore of [
     'rdk_compute_resource_register',
     'rdk_artifact_promote',
@@ -2322,6 +2322,9 @@ test('0.7.23 curates default tools/list to core surface, supports RDK_MCP_TOOLSE
     'rdk_board_stop',
     'rdk_originman_dance_cpu_rehearse',
     'rdk_originman_cpu_bundle_export',
+    'rdk_originman_teleop_status',
+    'rdk_originman_teleop_configure',
+    'rdk_originman_teleop_action',
   ]) {
     assert.ok(
       defaultNames.has(requiredCore),
@@ -2343,20 +2346,20 @@ test('0.7.23 curates default tools/list to core surface, supports RDK_MCP_TOOLSE
   ).structuredContent;
   assert.deepEqual(pluginStatus.diagnostics.toolsets.active, ['core']);
 
-  // 2. Desktop Studio relay env automatically enables studio compute tools (69 -> 72)
+  // 2. Desktop Studio relay env automatically enables studio compute tools (72 -> 75)
   const studioProxy = make({
     RDK_LEARNING_STUDIO_HOST_ORIGIN: 'http://127.0.0.1:19999',
     RDK_LEARNING_STUDIO_HOST_TOKEN: 'studio-secret',
   });
   const studioNames = new Set((await studioProxy('tools/list')).tools.map((t) => t.name));
-  assert.equal(studioNames.size, 72);
+  assert.equal(studioNames.size, 75);
   for (const name of MCP_TOOLSETS.studio) assert.ok(studioNames.has(name));
 
-  // 3. Opt-in toolsets: arm (+4), board-extra (+6), hardware alias (+10), all (108 working, still excluding 9 unavailable)
+  // 3. Opt-in toolsets: arm (+4), board-extra (+6), hardware alias (+10), all (111 working, still excluding 9 unavailable)
   const armExtra = (await make({ RDK_MCP_TOOLSETS: 'arm,board-extra' })('tools/list')).tools;
-  assert.equal(armExtra.length, 69 + MCP_TOOLSETS.arm.length + MCP_TOOLSETS['board-extra'].length);
+  assert.equal(armExtra.length, 72 + MCP_TOOLSETS.arm.length + MCP_TOOLSETS['board-extra'].length);
   const allWorking = (await make({ RDK_MCP_TOOLSETS: 'all' })('tools/list')).tools;
-  assert.equal(allWorking.length, 108);
+  assert.equal(allWorking.length, 111);
   for (const broken of MCP_TOOLSETS.unavailable) {
     assert.equal(
       allWorking.some((t) => t.name === broken),
@@ -2365,7 +2368,7 @@ test('0.7.23 curates default tools/list to core surface, supports RDK_MCP_TOOLSE
     );
   }
   const fullRaw = (await make({ RDK_MCP_TOOLSETS: 'all,studio,unavailable' })('tools/list')).tools;
-  assert.equal(fullRaw.length, 116);
+  assert.equal(fullRaw.length, 119);
 
   // 4. Alias resolution works cleanly (hardware -> arm + board-extra, board -> board-extra)
   const aliased = resolveToolsets({ RDK_MCP_TOOLSETS: 'hardware' });

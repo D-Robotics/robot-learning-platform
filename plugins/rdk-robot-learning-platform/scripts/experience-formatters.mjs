@@ -163,11 +163,13 @@ export function workbenchViewUrl(baseUrl, pathOrHash) {
     base.hash = pathOrHash.slice(1);
     return base.href;
   }
-  const [pathname, query] = pathOrHash.split('?');
+  const [pathAndQuery, hash] = pathOrHash.split('#');
+  const [pathname, query] = pathAndQuery.split('?');
   base.pathname = root + (pathname.startsWith('/') ? pathname : '/' + pathname);
   if (query) {
     for (const [k, v] of new URLSearchParams(query).entries()) base.searchParams.set(k, v);
   }
+  if (hash) base.hash = hash;
   return base.href;
 }
 

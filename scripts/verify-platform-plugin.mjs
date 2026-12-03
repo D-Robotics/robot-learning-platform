@@ -492,8 +492,8 @@ async function main(distribution) {
     );
     assert.equal(
       curatedTools.length,
-      69,
-      `Default curated MCP surface must expose 69 tools (got ${curatedTools.length})`,
+      72,
+      `Default curated MCP surface must expose 72 tools (got ${curatedTools.length})`,
     );
     const extendedTools = await probeMcp(
       {
@@ -590,6 +590,8 @@ async function main(distribution) {
       'rdk_originman_dance_evaluate',
       'rdk_originman_dance_acceptance',
       'rdk_originman_dance_cpu_rehearse',
+      'rdk_originman_teleop_configure',
+      'rdk_originman_teleop_action',
       'rdk_originman_dance_iterate',
       'rdk_originman_motion_import',
       'rdk_originman_board_env',

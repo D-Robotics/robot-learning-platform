@@ -17,7 +17,7 @@
  * Replace this process with the controlled RDK-X5 agent in a hardware
  * deployment; the wire contract is documented in docs/host-station.md.
  */
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -58,6 +58,253 @@ const STATION_STARTED_AT_MS = Date.now();
 // software loop can stage + load a trained policy without a board; every
 // staged entry carries the SHA-256 it was verified against at upload time.
 const stagedPolicies = new Map();
+
+const ORIGINMAN_MOCK_DIRECTIONS = new Set([
+  'walk-forward',
+  'walk-backward',
+  'turn-left',
+  'turn-right',
+]);
+const ORIGINMAN_MOCK_GESTURES = new Set([
+  'wave-left',
+  'wave-right',
+  'look-left',
+  'look-right',
+  'nod',
+  'cheer',
+  'squat',
+  'bow',
+  'stand',
+]);
+const ORIGINMAN_MOCK_LEASE_RE = /^[a-f0-9]{48}$/;
+const ORIGINMAN_MOCK_TTL_MS = 350;
+
+function createMockOriginmanTeleop() {
+  let lease = null;
+  let direction = null;
+  let activeGesture = null;
+  let deadlineMs = 0;
+  let timer = null;
+  let started = 0;
+  let stopped = 0;
+  let gesturesExecuted = 0;
+  let timeouts = 0;
+  let emergencyStops = 0;
+  let lastStopReason = null;
+  let lastCommandAt = null;
+  const recentEvents = [];
+
+  const pushEvent = (kind, detail) => {
+    recentEvents.push({ at: Math.round(Date.now()) / 1000, kind, detail });
+    if (recentEvents.length > 12) recentEvents.shift();
+  };
+
+  const clearWatchdog = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  const expireNow = () => {
+    if (!lease) return false;
+    const hadMotion = Boolean(direction || activeGesture);
+    clearWatchdog();
+    lease = null;
+    direction = null;
+    activeGesture = null;
+    deadlineMs = 0;
+    timeouts += 1;
+    if (hadMotion) stopped += 1;
+    lastStopReason = 'heartbeat-timeout';
+    pushEvent('timeout', 'heartbeat-timeout');
+    return true;
+  };
+
+  const expireIfDue = () => {
+    if (lease && Date.now() >= deadlineMs) return expireNow();
+    return false;
+  };
+
+  const renew = () => {
+    clearWatchdog();
+    deadlineMs = Date.now() + ORIGINMAN_MOCK_TTL_MS;
+    timer = setTimeout(() => {
+      if (lease && Date.now() >= deadlineMs - 2) expireNow();
+    }, ORIGINMAN_MOCK_TTL_MS);
+    timer.unref?.();
+  };
+
+  const snapshot = () => ({
+    ok: true,
+    mock: true,
+    enabled: true,
+    dryRun: true,
+    motorsTouched: false,
+    backend: 'local-mock-originman',
+    availableBackends: ['local-mock-originman'],
+    originmanServiceActive: false,
+    cmdVelTopic: '/cmd_vel',
+    actionTopic: '/originman/action_group',
+    actionGroupsDir: null,
+    availableActions: [
+      'go_forward',
+      'back_fast',
+      'turn_left_small_step',
+      'turn_right_small_step',
+      'wave',
+      'look_left',
+      'look_right',
+      'nod',
+      'cheer',
+      'squat',
+      'bow',
+      'stand',
+    ],
+    leaseActive: lease !== null,
+    direction,
+    activeGesture,
+    started,
+    stopped,
+    gesturesExecuted,
+    timeouts,
+    emergencyStops,
+    lastStopReason,
+    lastCommandAt,
+    ttlMs: ORIGINMAN_MOCK_TTL_MS,
+    remainingMs: lease ? Math.max(0, deadlineMs - Date.now()) : 0,
+    supportedDirections: [...ORIGINMAN_MOCK_DIRECTIONS],
+    supportedGestures: [...ORIGINMAN_MOCK_GESTURES],
+    recentEvents: [...recentEvents],
+  });
+
+  return {
+    status() {
+      expireIfDue();
+      return snapshot();
+    },
+    emergencyStop(reason = 'operator-emergency-stop') {
+      const hadMotion = Boolean(direction || activeGesture);
+      clearWatchdog();
+      lease = null;
+      direction = null;
+      activeGesture = null;
+      deadlineMs = 0;
+      emergencyStops += 1;
+      if (hadMotion) stopped += 1;
+      lastStopReason = reason;
+      lastCommandAt = Math.round(Date.now()) / 1000;
+      pushEvent('emergency-stop', reason);
+      return [200, { ...snapshot(), stopResult: { ok: true, dispatched: 'stand', reason } }];
+    },
+    handle(body) {
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return [400, { ok: false, error: 'ORIGINMAN_TELEOP_INVALID_COMMAND' }];
+      }
+      const { operation } = body;
+      const keys = Object.keys(body).sort().join(',');
+      if (operation === 'status' && keys === 'operation') {
+        expireIfDue();
+        return [200, snapshot()];
+      }
+      if (operation === 'stop') {
+        if (
+          keys !== 'operation' &&
+          !(keys === 'lease,operation' && ORIGINMAN_MOCK_LEASE_RE.test(String(body.lease || '')))
+        ) {
+          return [400, { ok: false, error: 'ORIGINMAN_TELEOP_INVALID_COMMAND' }];
+        }
+        expireIfDue();
+        if (!body.lease || body.lease === lease) {
+          const hadMotion = Boolean(direction || activeGesture);
+          clearWatchdog();
+          lease = null;
+          direction = null;
+          activeGesture = null;
+          deadlineMs = 0;
+          if (hadMotion) stopped += 1;
+          lastStopReason = 'operator-stop';
+          lastCommandAt = Math.round(Date.now()) / 1000;
+          pushEvent('stop', 'operator-stop');
+        }
+        return [
+          200,
+          { ...snapshot(), stopResult: { ok: true, dispatched: 'stand', reason: 'operator-stop' } },
+        ];
+      }
+      if (operation === 'acquire' && keys === 'operation') {
+        expireIfDue();
+        if (lease) return [409, { ...snapshot(), ok: false, error: 'lease-busy' }];
+        lease = randomBytes(24).toString('hex');
+        direction = null;
+        activeGesture = null;
+        lastCommandAt = Math.round(Date.now()) / 1000;
+        renew();
+        pushEvent('acquire', 'lease-granted');
+        return [200, { ...snapshot(), lease }];
+      }
+      if (operation === 'drive') {
+        if (
+          keys !== 'direction,lease,operation' ||
+          !ORIGINMAN_MOCK_LEASE_RE.test(String(body.lease || '')) ||
+          !ORIGINMAN_MOCK_DIRECTIONS.has(body.direction)
+        ) {
+          return [400, { ok: false, error: 'ORIGINMAN_TELEOP_INVALID_COMMAND' }];
+        }
+        expireIfDue();
+        if (body.lease !== lease)
+          return [409, { ...snapshot(), ok: false, error: 'lease-expired' }];
+        const changed = direction !== body.direction;
+        direction = body.direction;
+        activeGesture = null;
+        if (changed) {
+          started += 1;
+          pushEvent('drive', direction);
+        }
+        lastCommandAt = Math.round(Date.now()) / 1000;
+        renew();
+        return [200, { ...snapshot(), dispatch: { ok: true, dispatched: direction } }];
+      }
+      if (operation === 'gesture') {
+        if (
+          keys !== 'gesture,lease,operation' ||
+          !ORIGINMAN_MOCK_LEASE_RE.test(String(body.lease || '')) ||
+          !ORIGINMAN_MOCK_GESTURES.has(body.gesture)
+        ) {
+          return [400, { ok: false, error: 'ORIGINMAN_TELEOP_INVALID_COMMAND' }];
+        }
+        expireIfDue();
+        if (body.lease !== lease)
+          return [409, { ...snapshot(), ok: false, error: 'lease-expired' }];
+        activeGesture = body.gesture === 'stand' ? null : body.gesture;
+        if (body.gesture === 'stand') direction = null;
+        gesturesExecuted += 1;
+        lastCommandAt = Math.round(Date.now()) / 1000;
+        renew();
+        pushEvent('gesture', body.gesture);
+        return [200, { ...snapshot(), dispatch: { ok: true, dispatched: body.gesture } }];
+      }
+      if (operation === 'heartbeat') {
+        if (keys !== 'lease,operation' || !ORIGINMAN_MOCK_LEASE_RE.test(String(body.lease || ''))) {
+          return [400, { ok: false, error: 'ORIGINMAN_TELEOP_INVALID_COMMAND' }];
+        }
+        expireIfDue();
+        if (body.lease !== lease)
+          return [409, { ...snapshot(), ok: false, error: 'lease-expired' }];
+        lastCommandAt = Math.round(Date.now()) / 1000;
+        renew();
+        return [200, snapshot()];
+      }
+      return [400, { ok: false, error: 'ORIGINMAN_TELEOP_INVALID_COMMAND' }];
+    },
+    shutdown() {
+      clearWatchdog();
+      lease = null;
+      direction = null;
+      activeGesture = null;
+    },
+  };
+}
 
 export function buildBoardPreflightCommand() {
   return [
@@ -502,6 +749,7 @@ export function createLocalBoardAgentServer() {
   // One shared budget across every stream of this process: a demo browser
   // cannot fan out unbounded status/camera timers per tab.
   const streams = { clients: 0 };
+  const originmanTeleop = createMockOriginmanTeleop();
   const server = createServer(async (request, response) => {
     const framingError = requestFramingError(request);
     if (framingError) {
@@ -543,11 +791,78 @@ export function createLocalBoardAgentServer() {
     // starts motion or touches hardware, but it keeps the same stop contract
     // used by the real agent so Agent safety-gate and stop-path tests exercise
     // a complete request/response cycle.
+    if (request.method === 'GET' && request.url === '/v1/config') {
+      if (rejectUnexpectedBody(request, response)) return;
+      json(response, 200, {
+        ok: true,
+        mock: true,
+        systemdManaged: false,
+        restartable: false,
+        switches: {
+          RDK_SIM2REAL_BOARD_AGENT_ENABLE_DRIVE: false,
+          RDK_SIM2REAL_BOARD_AGENT_ENABLE_POLICY: false,
+          RDK_SIM2REAL_BOARD_AGENT_ENABLE_ORIGINMAN_TELEOP: true,
+        },
+      });
+      return;
+    }
+    if (request.method === 'POST' && request.url === '/v1/config') {
+      try {
+        const body = JSON.parse(await readBodyBounded(request, MAX_BODY_BYTES));
+        const switches = body?.switches && typeof body.switches === 'object' ? body.switches : body;
+        json(response, 200, {
+          ok: true,
+          mock: true,
+          restarted: false,
+          switches: {
+            RDK_SIM2REAL_BOARD_AGENT_ENABLE_DRIVE: false,
+            RDK_SIM2REAL_BOARD_AGENT_ENABLE_POLICY: false,
+            RDK_SIM2REAL_BOARD_AGENT_ENABLE_ORIGINMAN_TELEOP:
+              switches?.RDK_SIM2REAL_BOARD_AGENT_ENABLE_ORIGINMAN_TELEOP !== false,
+          },
+          message: '本地模拟板端已就绪（无需重启服务）。',
+        });
+      } catch {
+        json(response, 400, { ok: false, error: 'BOARD_AGENT_INVALID_JSON' });
+      }
+      return;
+    }
+    if (request.method === 'GET' && request.url === '/v1/station/originman/teleop') {
+      if (rejectUnexpectedBody(request, response)) return;
+      json(response, 200, {
+        ok: true,
+        mock: true,
+        teleop: originmanTeleop.status(),
+        camera: { devices: ['mock-camera-0'], cv2: true },
+        capabilities: ['originman-teleop-mock'],
+      });
+      return;
+    }
+    if (request.method === 'POST' && request.url === '/v1/station/originman/teleop') {
+      try {
+        const body = JSON.parse(await readBodyBounded(request, MAX_BODY_BYTES));
+        const [statusCode, payload] = originmanTeleop.handle(body);
+        json(response, statusCode, payload);
+      } catch (error) {
+        json(response, Number(error?.statusCode) || 400, {
+          ok: false,
+          error: 'BOARD_AGENT_INVALID_JSON',
+        });
+      }
+      return;
+    }
+    if (request.method === 'POST' && request.url === '/v1/station/originman/teleop/stop') {
+      if (rejectUnexpectedBody(request, response)) return;
+      const [statusCode, payload] = originmanTeleop.emergencyStop('operator-emergency-stop');
+      json(response, statusCode, payload);
+      return;
+    }
     if (
       request.method === 'POST' &&
       (request.url === '/v1/station/drive/stop' || request.url === '/v1/station/policy/stop')
     ) {
       if (rejectUnexpectedBody(request, response)) return;
+      originmanTeleop.emergencyStop('operator-emergency-stop');
       json(response, 200, {
         ok: true,
         stopped: true,
@@ -676,6 +991,7 @@ export function createLocalBoardAgentServer() {
       });
     }
   });
+  server.once('close', () => originmanTeleop.shutdown());
   return hardenLocalBoardAgentHttpServer(server);
 }
 

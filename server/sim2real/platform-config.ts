@@ -509,6 +509,12 @@ export const PLATFORM_CONFIG_READONLY_FIELDS: readonly PlatformConfigReadOnlyFie
     category: RUNTIME,
     note: '可在「板端工位」视图运行时切换，无需重启。',
   },
+  {
+    key: 'RDK_SIM2REAL_STATION_ORIGINMAN_TELEOP_ENABLED',
+    label: 'OriginMan 实时遥操总开关（环境默认值）',
+    category: RUNTIME,
+    note: '可在 OriginMan 3D 实时仿真工作台运行时切换，需配合板端开关双闸放行。',
+  },
 ];
 
 export interface PlatformConfigPoolEntry {

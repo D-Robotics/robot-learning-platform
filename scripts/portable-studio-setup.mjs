@@ -132,9 +132,11 @@ try {
     }
     options.set(key, value);
   }
-  const { studioDataDirectory } = await import('./scripts/install-host.mjs');
-  const dataDirectory = options.get('--studio-data-dir') ?? studioDataDirectory();
-  if (!path.isAbsolute(dataDirectory)) throw Error('Studio 数据目录必须是绝对路径。');
+  const { studioDataDirectory, secondaryStudioDataDirectories } =
+    await import('./scripts/install-host.mjs');
+  const explicitDataDirectory = options.get('--studio-data-dir');
+  const primaryDataDirectory = explicitDataDirectory ?? studioDataDirectory();
+  if (!path.isAbsolute(primaryDataDirectory)) throw Error('Studio 数据目录必须是绝对路径。');
   const manifest = JSON.parse(readFile(path.join(root, 'plugin.json')));
   const target = process.platform + '-' + process.arch;
   const runtimeDirectory = path.join('mcp', 'runtime');
@@ -149,7 +151,23 @@ try {
   ) {
     throw Error('插件或 Node 与当前 Studio 安装包不匹配。请按系统和架构选择对应包。');
   }
-  const installed = importedRoot(dataDirectory, manifest.version);
+  const candidateDirs =
+    explicitDataDirectory || process.env.RDK_DATA_DIR
+      ? [primaryDataDirectory]
+      : [
+          primaryDataDirectory,
+          ...secondaryStudioDataDirectories({ primary: primaryDataDirectory }),
+        ];
+  let matchedDataDirectory = primaryDataDirectory;
+  let installed = null;
+  for (const dir of candidateDirs) {
+    const found = importedRoot(dir, manifest.version);
+    if (found) {
+      matchedDataDirectory = dir;
+      installed = found;
+      break;
+    }
+  }
   if (!installed) {
     console.log(
       JSON.stringify({
@@ -166,9 +184,13 @@ try {
       runtimeDirectory,
       process.platform === 'win32' ? 'node.exe' : 'node',
     );
+    const forwardArgs =
+      !explicitDataDirectory && matchedDataDirectory !== primaryDataDirectory
+        ? ['--studio-data-dir', matchedDataDirectory, ...args]
+        : args;
     const child = spawnSync(
       binary,
-      [path.join(installed, 'setup.mjs'), '--host', 'studio', ...args],
+      [path.join(installed, 'setup.mjs'), '--host', 'studio', ...forwardArgs],
       {
         stdio: ['ignore', 'pipe', 'pipe'],
         encoding: 'utf8',

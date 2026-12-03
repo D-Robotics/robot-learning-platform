@@ -1881,6 +1881,17 @@ export function createDshCapabilityHandlers(
       } catch {
         // Recorded in the aggregated failure below.
       }
+      try {
+        await context.fetch(
+          stationPath('/api/sim2real/board-station/originman-teleop/stop', input),
+          {
+            method: 'POST',
+            json: {},
+          },
+        );
+      } catch {
+        // Best-effort emergency stop for OriginMan Mode A teleop if supported.
+      }
       if (
         !policyStop ||
         !driveStop ||

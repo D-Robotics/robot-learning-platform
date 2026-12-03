@@ -415,6 +415,7 @@
 /* RL Live Training 3D Motion Stream Viewer */
 .run-live-3d-panel {
   margin-bottom: 16px;
+  min-width: 0;
 }
 .run-live-3d-panel[hidden] {
   display: none;
@@ -426,6 +427,10 @@
   border: 1px solid var(--line-strong);
   border-radius: var(--ui-radius-lg);
   background: var(--panel-soft);
+  min-width: 0;
+}
+.run-live-3d-shell > * {
+  min-width: 0;
 }
 .run-live-3d-head {
   display: flex;
@@ -518,6 +523,74 @@
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--accent-text);
+}
+.run-live-3d-evolution {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--ui-radius-md);
+  background: var(--panel);
+  min-width: 0;
+}
+.run-live-3d-evolution[hidden] {
+  display: none;
+}
+.run-live-3d-delta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  color: var(--green-text);
+  font-variant-numeric: tabular-nums;
+}
+.run-live-3d-rounds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.run-live-3d-round-btn {
+  padding: 4px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--panel-soft);
+  color: var(--muted-strong);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.run-live-3d-round-btn[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.run-live-3d-round-btn.is-follow[aria-pressed='true'] {
+  border-color: var(--green-border);
+  background: var(--green-soft);
+  color: var(--green-text);
+}
+.run-live-3d-diag {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--ui-radius-md);
+  background: var(--panel);
+  font-size: var(--fs-meta);
+  color: var(--muted-strong);
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+.run-live-3d-diag[hidden] {
+  display: none;
 }
 .run-live-3d-note {
   margin: 0;

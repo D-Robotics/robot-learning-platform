@@ -733,6 +733,27 @@
   font-size: var(--fs-meta);
   font-weight: 600;
 }
+.originman-sim-stability {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border: 1px solid var(--green-border);
+  border-radius: 999px;
+  background: var(--green-soft);
+  color: var(--green-text);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+}
+.originman-sim-stability[data-stability='warn'] {
+  border-color: var(--amber-border);
+  background: var(--amber-soft);
+  color: var(--amber-text);
+}
+.originman-sim-stability[data-stability='tip'] {
+  border-color: var(--red-border);
+  background: var(--red-soft);
+  color: var(--red-text);
+}
 .originman-sim-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
@@ -850,11 +871,187 @@
   border-radius: var(--ui-radius-md);
   background: var(--panel-soft);
 }
+.originman-sim-recorder-bar select {
+  width: auto;
+  min-width: 72px;
+}
 .originman-sim-rec-count {
   font-size: var(--fs-meta);
   font-weight: 600;
   color: var(--muted-strong);
   font-variant-numeric: tabular-nums;
+}
+/* OriginMan Mode A Real-Robot Teleop Dock & First-Person Camera PiP */
+.originman-teleop-card {
+  border-color: var(--line-strong);
+}
+.originman-teleop-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.originman-teleop-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--muted-strong);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+}
+.originman-teleop-badge[data-state='live'],
+.originman-teleop-badge[data-state='ready'] {
+  border-color: var(--green-border);
+  background: var(--green-soft);
+  color: var(--green-text);
+}
+.originman-teleop-badge[data-state='mock'] {
+  border-color: var(--accent-ring);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.originman-teleop-badge[data-state='gated'],
+.originman-teleop-badge[data-state='warn'] {
+  border-color: var(--amber-border);
+  background: var(--amber-soft);
+  color: var(--amber-text);
+}
+.originman-teleop-subrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.originman-teleop-meta {
+  font-size: var(--fs-meta);
+  color: var(--muted-strong);
+  font-variant-numeric: tabular-nums;
+}
+.originman-teleop-select {
+  max-width: 100%;
+  min-width: 0;
+  font-size: var(--fs-meta);
+}
+.originman-teleop-gate {
+  display: grid;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--amber-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--amber-soft);
+}
+.originman-teleop-gate[hidden] {
+  display: none;
+}
+.originman-teleop-confirm {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: var(--fs-meta);
+  color: var(--amber-text);
+  cursor: pointer;
+}
+.originman-teleop-confirm input[type='checkbox'] {
+  margin-top: 2px;
+  accent-color: var(--accent);
+}
+.originman-teleop-estop {
+  border-color: var(--red-border);
+  background: var(--red);
+  color: var(--white);
+  font-weight: 700;
+}
+.originman-teleop-estop:hover {
+  background: var(--stop-red);
+}
+.originman-teleop-readout {
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--ui-radius-md);
+  background: var(--panel);
+  color: var(--muted-strong);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+}
+.originman-cam-pip {
+  position: absolute;
+  right: 10px;
+  bottom: 44px;
+  z-index: 4;
+  width: 224px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-radius-md);
+  background: var(--navy-deep);
+  box-shadow: var(--shadow-strong);
+  overflow: hidden;
+}
+.originman-cam-pip.is-expanded {
+  width: 360px;
+}
+.originman-cam-pip[hidden] {
+  display: none;
+}
+.originman-cam-pip-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px;
+  background: var(--frame-navy);
+  color: var(--frost);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+}
+.originman-cam-pip-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.originman-cam-pip-btn {
+  padding: 2px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: var(--navy-deep);
+  color: var(--mist);
+  font-size: var(--fs-meta);
+  cursor: pointer;
+}
+.originman-cam-pip-frame {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  background: var(--frame-navy);
+}
+.originman-cam-pip-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.originman-cam-pip-img[hidden],
+.originman-cam-pip-fallback[hidden] {
+  display: none;
+}
+.originman-cam-pip-fallback {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  text-align: center;
+  color: var(--mist);
+  font-size: var(--fs-meta);
+}
+@media (max-width: 720px) {
+  .originman-cam-pip,
+  .originman-cam-pip.is-expanded {
+    width: 176px;
+  }
 }
 @media (max-width: 1080px) {
   .originman-creative-grid,

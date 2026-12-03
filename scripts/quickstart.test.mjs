@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -113,6 +114,72 @@ test('hardened macOS and Windows plugin installers support rich Node discovery a
   assert.match(win, /256MB/);
   assert.match(win, /Security\.Cryptography\.SHA256/);
   assert.match(win, /ReparsePoint/);
+
+  const studioMac = fs.readFileSync(
+    path.join(ROOT, 'scripts/portable-studio-setup-macos.command'),
+    'utf8',
+  );
+  if (process.platform !== 'win32') {
+    const studioSyntax = spawnSync(
+      'bash',
+      ['-n', path.join(ROOT, 'scripts/portable-studio-setup-macos.command')],
+      { encoding: 'utf8' },
+    );
+    assert.equal(studioSyntax.status, 0, studioSyntax.stderr);
+  }
+  assert.match(studioMac, /exec \/bin\/bash "\$root\/setup-macos\.command"/);
+
+  const studioWin = fs.readFileSync(
+    path.join(ROOT, 'scripts/portable-studio-setup-windows.ps1'),
+    'utf8',
+  );
+  assert.match(studioWin, /setup-windows\.ps1/);
+});
+
+test('Studio host installer resolves macOS secondary data dir fallback and mirrors mcp.json updates', async (t) => {
+  const { resolveActiveStudioDataDirectory, installStudioConnection } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/install-host.mjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rdk-studio-fallback-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const dotStudio = path.join(tmp, '.rdk-studio', 'data');
+  fs.mkdirSync(dotStudio, { recursive: true });
+  assert.equal(
+    resolveActiveStudioDataDirectory({ platform: 'darwin', home: tmp, env: {} }),
+    dotStudio,
+  );
+  const appSupport = path.join(tmp, 'Library', 'Application Support', 'rdk-studio', 'data');
+  fs.mkdirSync(appSupport, { recursive: true });
+  assert.equal(
+    resolveActiveStudioDataDirectory({ platform: 'darwin', home: tmp, env: {} }),
+    appSupport,
+  );
+
+  // When both primary and secondary macOS dirs have mcp.json, installStudioConnection mirrors both.
+  const pluginRoot = path.join(tmp, 'plugin');
+  fs.mkdirSync(pluginRoot, { recursive: true });
+  fs.writeFileSync(
+    path.join(dotStudio, 'mcp.json'),
+    JSON.stringify({
+      mcpServers: {
+        unrelated: { command: 'keep-me' },
+        'rdk-robot-learning-platform': { command: '/old/node', args: ['/old/mcp.mjs'] },
+      },
+    }),
+  );
+  const res = installStudioConnection(
+    { command: '/new/node', args: ['/new/mcp.mjs'], env: { RDK_STUDIO_INHERIT_LOGIN: '0' } },
+    {
+      directory: appSupport,
+      pluginRoot,
+      pluginVersion: '0.7.42',
+      secondaryDirectories: [dotStudio],
+    },
+  );
+  assert.equal(res.installed, true);
+  assert.deepEqual(res.syncedSecondaryDirectories, [dotStudio]);
+  const secMcp = JSON.parse(fs.readFileSync(path.join(dotStudio, 'mcp.json'), 'utf8'));
+  assert.equal(secMcp.mcpServers.unrelated.command, 'keep-me');
+  assert.equal(secMcp.mcpServers['rdk-robot-learning-platform'].command, '/new/node');
 });
 
 test('Docker assets follow least-privilege, pinned LTS Node, loopback binding, and FD ulimits', () => {

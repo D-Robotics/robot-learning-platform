@@ -2331,6 +2331,191 @@ export async function connectAuthenticatedCore({
       }
       throw new PluginRequestError('ORIGINMAN_SIMULATOR_INVALID_ACTION', '不支持的仿真操作。');
     },
+    async readOriginmanTeleopStatus({ deviceId } = {}, { signal } = {}) {
+      const { accountId, cookie: sessionCookie } = await verifiedWorkspaceSession();
+      const requestSignal = AbortSignal.any([
+        AbortSignal.timeout(15_000),
+        ...(signal ? [signal] : []),
+      ]);
+      const read = (route, options) =>
+        readWorkspaceJson(route, requestSignal, accountId, options, sessionCookie);
+      const query = deviceId ? `?deviceId=${encodeURIComponent(deviceId)}` : '';
+      let statusPayload = null;
+      let statusError = null;
+      try {
+        statusPayload = await read('/board-station/originman-teleop' + query);
+      } catch (err) {
+        statusError = err instanceof Error ? err.message : '板端遥操状态不可达';
+      }
+      const [devicesRes, connectionsRes] = await Promise.all([
+        read('/board-station/devices').catch(() => ({ devices: [] })),
+        read('/device-connections').catch(() => ({ connections: [] })),
+      ]);
+      const teleop =
+        statusPayload?.teleop && typeof statusPayload.teleop === 'object'
+          ? statusPayload.teleop
+          : null;
+      const reachable = Boolean(statusPayload?.ok === true && teleop && teleop.ok !== false);
+      const platformEnabled = Boolean(statusPayload?.platformEnabled);
+      const boardEnabled = Boolean(teleop?.enabled);
+      return {
+        ok: true,
+        reachable,
+        readyToDrive: Boolean(reachable && platformEnabled && boardEnabled),
+        mock: Boolean(statusPayload?.mock || teleop?.mock),
+        device: statusPayload?.device ?? null,
+        platformEnabled,
+        boardEnabled,
+        backend: teleop?.backend ?? 'offline',
+        availableBackends: Array.isArray(teleop?.availableBackends) ? teleop.availableBackends : [],
+        dryRun: teleop?.dryRun !== false,
+        camera: statusPayload?.camera ?? null,
+        cameraAvailable: Boolean(
+          reachable &&
+          ((Array.isArray(statusPayload?.camera?.devices) &&
+            statusPayload.camera.devices.length > 0) ||
+            statusPayload?.mock),
+        ),
+        cameraUrl: statusPayload?.cameraUrl ?? null,
+        teleop,
+        devices: Array.isArray(devicesRes?.devices) ? devicesRes.devices : [],
+        connections: Array.isArray(connectionsRes?.connections) ? connectionsRes.connections : [],
+        ...(statusError ? { error: statusError } : {}),
+      };
+    },
+    async configureOriginmanTeleop(
+      { deviceId, platformEnabled, boardEnabled, confirm = false } = {},
+      { signal } = {},
+    ) {
+      const { accountId, cookie: sessionCookie } = await verifiedWorkspaceSession();
+      const requestSignal = AbortSignal.any([
+        AbortSignal.timeout(25_000),
+        ...(signal ? [signal] : []),
+      ]);
+      const read = (route, options) =>
+        readWorkspaceJson(route, requestSignal, accountId, options, sessionCookie);
+      const query = deviceId ? `?deviceId=${encodeURIComponent(deviceId)}` : '';
+      let platformResult = null;
+      let boardResult = null;
+      if (typeof platformEnabled === 'boolean') {
+        platformResult = await read('/board-station/switches', {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            originmanTeleop: platformEnabled,
+            ...(platformEnabled ? { confirm: Boolean(confirm) } : {}),
+          }),
+        });
+      }
+      if (typeof boardEnabled === 'boolean') {
+        boardResult = await read('/board-station/config' + query, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            switches: { RDK_SIM2REAL_BOARD_AGENT_ENABLE_ORIGINMAN_TELEOP: boardEnabled },
+            ...(boardEnabled ? { confirm: Boolean(confirm) } : {}),
+          }),
+        });
+        if (boardResult?.restarted === true) {
+          await new Promise((resolve) => setTimeout(resolve, 2200));
+        }
+      }
+      const status = await this.readOriginmanTeleopStatus({ deviceId }, { signal });
+      return {
+        ...status,
+        platformSwitchUpdated: platformResult !== null,
+        boardSwitchUpdated: boardResult !== null,
+        boardRestarted: Boolean(boardResult?.restarted),
+        boardConfigMessage: boardResult?.message ?? null,
+      };
+    },
+    async runOriginmanTeleopAction(
+      { deviceId, action, direction, gesture, durationMs = 600 } = {},
+      { signal } = {},
+    ) {
+      const { accountId, cookie: sessionCookie } = await verifiedWorkspaceSession();
+      const requestSignal = AbortSignal.any([
+        AbortSignal.timeout(15_000),
+        ...(signal ? [signal] : []),
+      ]);
+      const read = (route, options) =>
+        readWorkspaceJson(route, requestSignal, accountId, options, sessionCookie);
+      const query = deviceId ? `?deviceId=${encodeURIComponent(deviceId)}` : '';
+      const postTeleop = (body) =>
+        read('/board-station/originman-teleop' + query, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+
+      if (action === 'stop') {
+        const stopped = await read('/board-station/originman-teleop/stop' + query, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({}),
+        });
+        return { ok: stopped?.ok !== false, action: 'stop', receipt: stopped };
+      }
+
+      const acquired = await postTeleop({ operation: 'acquire' });
+      const lease = acquired?.lease;
+      if (typeof lease !== 'string' || !/^[a-f0-9]{48}$/.test(lease)) {
+        throw new PluginRequestError('ORIGINMAN_TELEOP_LEASE_FAILED', '板端未返回有效遥操租约。', {
+          httpStatus: 502,
+        });
+      }
+
+      if (action === 'gesture') {
+        try {
+          const receipt = await postTeleop({ operation: 'gesture', lease, gesture });
+          return {
+            ok: receipt?.ok !== false,
+            action: 'gesture',
+            gesture,
+            receipt,
+          };
+        } catch (err) {
+          await postTeleop({ operation: 'stop', lease }).catch(() => {});
+          throw err;
+        }
+      }
+
+      if (action === 'drive') {
+        const boundedMs = Math.max(200, Math.min(1500, Math.round(Number(durationMs) || 600)));
+        try {
+          const started = await postTeleop({ operation: 'drive', lease, direction });
+          const deadline = Date.now() + boundedMs;
+          let heartbeats = 0;
+          while (Date.now() < deadline) {
+            requestSignal.throwIfAborted();
+            const waitMs = Math.min(90, Math.max(10, deadline - Date.now()));
+            await new Promise((resolve) => setTimeout(resolve, waitMs));
+            if (Date.now() < deadline) {
+              await postTeleop({ operation: 'heartbeat', lease });
+              heartbeats += 1;
+            }
+          }
+          const stopped = await postTeleop({ operation: 'stop', lease });
+          return {
+            ok: stopped?.ok !== false,
+            action: 'drive',
+            direction,
+            durationMs: boundedMs,
+            heartbeats,
+            started,
+            receipt: stopped,
+          };
+        } catch (err) {
+          await postTeleop({ operation: 'stop', lease }).catch(() => {});
+          throw err;
+        }
+      }
+
+      await postTeleop({ operation: 'stop', lease }).catch(() => {});
+      throw new PluginRequestError('ORIGINMAN_TELEOP_INVALID_ACTION', '不支持的遥操动作类型。', {
+        httpStatus: 400,
+      });
+    },
     async verifyPolicyDownload(runId, sha256, { signal } = {}) {
       const response = await fetchPlatform(
         '/api/v1/duck/runs/' + encodeURIComponent(runId) + '/artifact',

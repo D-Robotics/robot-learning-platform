@@ -3214,6 +3214,115 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/StationSwitchState" } } }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/AuthRequired" }
+  /api/v1/duck/board-station/config:
+    get:
+      tags: [board-station]
+      summary: Read board-side motion switch config via unified station proxy
+      operationId: getBoardStationConfig
+      description: >-
+        Proxies GET /v1/config on the active board agent over any station
+        transport (RDK Studio desktop relay, SSH tunnel, or local agent).
+      parameters:
+        - in: query
+          name: deviceId
+          schema: { type: string }
+      responses:
+        "200": { description: Board-side switch config retrieved. }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+        "502": { description: Board agent unreachable or /v1/config unavailable. }
+    post:
+      tags: [board-station]
+      summary: Update allowlisted board-side motion switches via unified station proxy
+      operationId: postBoardStationConfig
+      description: >-
+        Flips allowlisted board-side switches (DRIVE / POLICY / ORIGINMAN_TELEOP)
+        via POST /v1/config and restarts the board agent when managed by systemd.
+        Enabling any switch requires body.confirm=true; disabling is always allowed.
+      parameters:
+        - in: query
+          name: deviceId
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [switches]
+              properties:
+                switches:
+                  type: object
+                  additionalProperties: { type: boolean }
+                confirm: { type: boolean }
+      responses:
+        "200": { description: Board-side switch configuration updated. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+        "502": { description: Board agent unreachable; switches unchanged. }
+  /api/v1/duck/board-station/originman-teleop:
+    get:
+      tags: [board-station]
+      summary: Read-only OriginMan Mode A teleop status and camera availability
+      operationId: getBoardStationOriginmanTeleop
+      description: >-
+        Reports platform/board switch states, detected OriginMan teleop backend
+        (ROS2 / Hiwonder .d6a / mock), lease state, and onboard camera URL.
+      parameters:
+        - in: query
+          name: deviceId
+          schema: { type: string }
+      responses:
+        "200": { description: OriginMan teleop status. }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+        "502": { description: Board agent offline; returns honest offline status payload. }
+    post:
+      tags: [board-station]
+      summary: Send strictly validated OriginMan Mode A game teleop command
+      operationId: postBoardStationOriginmanTeleop
+      description: >-
+        Proxies whitelisted Mode A operations (status/acquire/drive/gesture/heartbeat/stop)
+        protected by exclusive 48-hex lease and 350 ms board-side watchdog.
+        Motion operations require both platform and board switches enabled.
+      parameters:
+        - in: query
+          name: deviceId
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [operation]
+              properties:
+                operation:
+                  type: string
+                  enum: [status, acquire, drive, gesture, heartbeat, stop]
+                lease: { type: string }
+                direction: { type: string }
+                gesture: { type: string }
+      responses:
+        "200": { description: Teleop command accepted by board agent. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+        "409": { description: Platform or board teleop switch disabled or lease conflict. }
+        "502": { description: Board agent unreachable; 350 ms watchdog guarantees safe stop. }
+  /api/v1/duck/board-station/originman-teleop/stop:
+    post:
+      tags: [board-station]
+      summary: OriginMan Mode A teleop emergency stop (always available)
+      operationId: postBoardStationOriginmanTeleopStop
+      description: >-
+        Always forwarded regardless of switches; halts OriginMan Mode A teleop
+        motion and returns the robot to standing neutral pose.
+      parameters:
+        - in: query
+          name: deviceId
+          schema: { type: string }
+      responses:
+        "200": { description: Emergency stop delivered to board agent. }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+        "502": { description: Board agent unreachable; use physical e-stop/power cut. }
   /api/v1/duck/admin/platform-config:
     get:
       tags: [admin]
@@ -5208,12 +5317,16 @@ components:
         arm:
           type: boolean
           description: Platform constrained-arm (D6A) switch (runtime override over RDK_SIM2REAL_STATION_ARM_ENABLED).
+        originmanTeleop:
+          type: boolean
+          description: Platform OriginMan Mode A teleop switch (runtime override over RDK_SIM2REAL_STATION_ORIGINMAN_TELEOP_ENABLED).
     StationSwitchPatch:
       type: object
       properties:
         drive: { type: boolean, description: New platform drive switch value. }
         policy: { type: boolean, description: New platform policy switch value. }
         arm: { type: boolean, description: New platform constrained-arm (D6A) switch value. }
+        originmanTeleop: { type: boolean, description: New platform OriginMan Mode A teleop switch value. }
         confirm:
           type: boolean
           description: Required true when turning a switch ON (operator present, area cleared).

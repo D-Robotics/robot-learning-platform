@@ -1,8 +1,10 @@
-# RDK Robot Learning 插件（Qoder / Studio） 0.7.41
+# RDK Robot Learning 插件（Qoder / Studio） 0.7.42
 
 **安装先运行对应的 setup。** 根目录的 `.mcp.json` 在安装前是待配置入口，安装后导入该文件。通用 MCP/DSH 宿主可复制它的命令、参数和平台地址。`mcp/source-checkout.example.json` 是平台源码开发者使用的示例。旧版 0.6.33 的传输诊断有限，遇到 `fetch failed` 请升级并调用 `rdk_platform_status` 核对平台地址、健康和登录状态。
 
 自建算力请看 [Worker 接入协议](references/runner-contract.md)，包括 `GET /healthz` 和 `POST /train`。
+
+0.7.42 整合 OriginMan Mode A 游戏化真机遥操（纯网页 + 纯插件零命令行双闭环）、训练中实时 3D 多轮演进回放以及新电脑 RDK Studio 通用插件包免脚本直装：1）**OriginMan 游戏化真机遥操双闭环**：新增 `rdk_originman_teleop_status`（只读，已入 Studio 白名单）、`rdk_originman_teleop_configure`（经用户现场确认一键开启平台与板端双开关并自动重启 agent，免手工 SSH）与 `rdk_originman_teleop_action`（200–1500ms 受控移动/离散动作/随时急停），同步打通 3D 实时仿真工作台一键连机、双开关确认、第一人称画中画与 350ms 断连看门狗急停（默认核心工具面 69 → 72）；2）**训练实时 3D 多轮演进与一键演练升级**：后端 `live-preview` 保留每 Run 12 轮历史并支持 `?iteration=` 切换，前端升级原版 21-STL 落地实体 + 目标全息 + 误差热力同屏、完训自动停靠与一键组合演练 `R` 键即时中断保护；3）**新电脑 RDK Studio 通用插件包 3 步直装**：修复 macOS 双 Studio 数据目录回退与镜像同步，补齐 Intel Mac / Windows ARM64 自动拉取校验版 Node 24.15.0 兜底，新增 `npm run package:plugin:studio` 一键打包通用 Studio ZIP。
 
 0.7.41 整合全链路高并发抗压、零停机主备热切、PostgreSQL 存储适配器与插件/前后端深度模块化升级：1）**20–50 并发教室/团队抗压**：存储层落地持久化 Group Commit 写合并、无变更写/SSE 抑制、`WeakMap` `O(1)`/`O(ownerRows)` 惰性读写索引与租约 15 秒刷新节流；服务端补齐 `SingleFlight` 防惊群、舞蹈评测/`ffmpeg`/DSH 有界信号量排队、异步 zip 压缩、仿真会话可配扩容（32/48）、教室单出口 NAT IP 静态资源免扣限流与 `backlog=511`；实测 50 并发 553 req/s 零报错；2）**真正只读/热备与零停机滚动发布**：补齐 `RDK_SIM2REAL_STORAGE_READ_ONLY=1` 与 `RDK_SIM2REAL_STANDBY_MODE=1` 运行时语义（读正常、写 fail-closed 返回 `503 + Retry-After: 2`、不竞争写者租约、`/readyz` 返回 `role: "standby"`），新增版本化主备 Nginx/systemd 配置与两阶段预热切流部署；3）**PostgreSQL `StoragePort` 运行时适配器**：新增 `db/postgres/003_control_plane_ledger.sql`（fail-closed RLS + 租户幂等约束）与 `postgres-storage-port.ts` 多写者存储实现，并支持 `RDK_SIM2REAL_STORAGE_BACKEND=file-ledger|postgres` 切换；4）**插件韧性与全栈模块化**：`authenticated-core.mjs` 增加只读非板端 `GET`/`HEAD` 瞬时 `429` 按 `Retry-After` 退避重试与高频读 `SingleFlight` 合并，`experience-mcp.mjs` 增加 `rdk_training_wait` ±20% 抖动、`RDK_MCP_TOOLSETS=compact`（27 工具精简档）并拆出 `experience-formatters.mjs`；同步拆出服务端 `ledger-schema.ts` / `storage-port.ts` / `sim2real-studio-bridge.ts` / `sim2real-preflight-helpers.ts` 与前端 `workbench-catalog.js`，并为 `demo:sim2real` 预置诚实标注的只读示例闭环。
 

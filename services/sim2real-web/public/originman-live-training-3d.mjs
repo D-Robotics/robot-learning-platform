@@ -1,15 +1,20 @@
 /**
- * RL Live Training 3D Motion Viewer for OriginMan runs.
+ * RL Live Training 3D Motion & Evolution Viewer for OriginMan runs.
  *
  * PRIMARY MODE: renders the exact real OriginMan MuJoCo STL robot model and
  * simulation scene (`OriginmanWebGL.create(canvas, scene, ...)`) loaded once
  * from `/api/sim2real/runs/:id/live-preview-scene` (exported directly from the
  * training worker's `env.model`) or `/api/sim2real/originman-motion/visual-scene`,
  * driven by float32-packed real MuJoCo body poses (`bodiesSamples`) plus optional
- * translucent STL reference target ghost (`refBodiesSamples`).
+ * shaded holographic STL reference target ghost (`refBodiesSamples`).
  *
- * FALLBACK MODE: if neither worker nor server has STL scene assets mounted,
- * gracefully falls back to `OriginmanWebGL.createArticulated` for 20-DOF clips.
+ * CAPABILITIES:
+ * - Real-time per-body 3D pose tracking error heatmap & top lagging limb readout
+ * - Interactive round-by-round evolution switcher (`Iter 1` -> `Iter N`) with
+ *   convergence delta summary (RMSE / reward improvement)
+ * - Seamless post-completion docking inside `#replay-section` so the 3D STL
+ *   evolution replay stays interactive after training finishes
+ * - Graceful fallback to `OriginmanWebGL.createArticulated` for 20-DOF clips
  */
 
 import {
@@ -21,6 +26,33 @@ import {
 import { computeOriginmanFK, fkToMujocoBodies } from './originman-kinematics.mjs';
 
 const ACTIVE_STATUSES = new Set(['queued', 'ready', 'running', 'cancelling']);
+const PLAYBACK_SPEEDS = [0.25, 0.5, 1, 1.5];
+const MAX_LOCAL_HISTORY = 12;
+
+const ORIGINMAN_BODY_LABELS = [
+  '世界',
+  '躯干',
+  '头偏航',
+  '头俯仰',
+  '左髋外展',
+  '左髋前摆',
+  '左膝',
+  '左踝俯仰',
+  '左足',
+  '右髋外展',
+  '右髋前摆',
+  '右膝',
+  '右踝俯仰',
+  '右足',
+  '左肩前摆',
+  '左肩外展',
+  '左肘',
+  '左手',
+  '右肩前摆',
+  '右肩外展',
+  '右肘',
+  '右手',
+];
 
 function isOriginmanRun(run) {
   if (!run || typeof run !== 'object') return false;
@@ -32,6 +64,10 @@ function isOriginmanRun(run) {
     engine.startsWith('originman-') ||
     modelId.includes('originman')
   );
+}
+
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
 }
 
 function decodeFloat32Base64(b64, win) {
@@ -84,6 +120,58 @@ function lerpBodies(a, b, alpha, out) {
   return out;
 }
 
+/**
+ * Compute per-body 3D pose tracking error between live RL policy bodies and
+ * reference target ghost bodies (position delta + quaternion geodesic angle).
+ */
+function computeBodyErrorProfile(actualBodies, refBodies, bodyCount, stressOut) {
+  const stress = stressOut && stressOut.length === bodyCount ? stressOut : new Float32Array(bodyCount);
+  stress[0] = 0;
+  let sumDeg = 0;
+  let counted = 0;
+  const worst = [];
+  for (let bi = 1; bi < bodyCount; bi++) {
+    const o = bi * 7;
+    const dx = actualBodies[o] - refBodies[o];
+    const dy = actualBodies[o + 1] - refBodies[o + 1];
+    const dz = actualBodies[o + 2] - refBodies[o + 2];
+    const posErr = Math.hypot(dx, dy, dz);
+    const dot = Math.abs(
+      actualBodies[o + 3] * refBodies[o + 3] +
+        actualBodies[o + 4] * refBodies[o + 4] +
+        actualBodies[o + 5] * refBodies[o + 5] +
+        actualBodies[o + 6] * refBodies[o + 6],
+    );
+    const angRad = 2 * Math.acos(clamp(dot, 0, 1));
+    const angDeg = (angRad * 180) / Math.PI;
+    // Map ~6 deg error to subtle amber (~0.24) and >=24 deg error to full red (1.0)
+    stress[bi] = clamp(posErr * 10 + angRad * 1.6, 0, 1);
+    sumDeg += angDeg;
+    counted += 1;
+    if (angDeg >= 4.5 && bi < ORIGINMAN_BODY_LABELS.length) {
+      worst.push({ label: ORIGINMAN_BODY_LABELS[bi], angDeg });
+    }
+  }
+  worst.sort((a, b) => b.angDeg - a.angDeg);
+  return {
+    stress,
+    meanDeg: counted > 0 ? sumDeg / counted : 0,
+    topLimbs: worst.slice(0, 2),
+  };
+}
+
+function clipSummary(item) {
+  return {
+    iteration: Number(item.iteration) || 0,
+    totalIterations: Number(item.totalIterations) || 0,
+    timesteps: Number(item.timesteps) || 0,
+    meanReward: Number.isFinite(item.meanReward) ? item.meanReward : undefined,
+    trackingRmseRad: Number.isFinite(item.trackingRmseRad) ? item.trackingRmseRad : undefined,
+    maxTiltDeg: Number.isFinite(item.maxTiltDeg) ? item.maxTiltDeg : undefined,
+    capturedAt: String(item.capturedAt || ''),
+  };
+}
+
 export function mountOriginmanLiveTraining3D({
   container,
   document: doc = globalThis.document,
@@ -99,17 +187,30 @@ export function mountOriginmanLiveTraining3D({
   let clip = null;
   let decodedBodies = null;
   let decodedRefBodies = null;
+  let actualScratch = null;
   let ghostScratch = null;
+  let stressScratch = null;
   let lastClipKey = '';
   let playing = true;
-  let speed = 1;
+  let speedIndex = 2; // 1.0x
   let playCursor = 0;
   let showGhost = true;
+  let showHeatmap = true;
   let showXRay = false;
+  let followLatest = true;
+  let pinnedIteration = null;
+  let latestIteration = 0;
+  let completedHydratedRunId = '';
+  let replaySlot = null;
+  let dockedInReplay = false;
   let pollTimer = null;
   let polling = false;
   let rafId = 0;
   let lastTickMs = 0;
+  let lastDiagMs = 0;
+
+  const clipHistory = new Map(); // iteration -> full clip
+  const historyMeta = new Map(); // iteration -> summary
 
   let webglApi = null;
   let realScene = null; // { sceneSha256, scene }
@@ -120,7 +221,7 @@ export function mountOriginmanLiveTraining3D({
   let detachOrbit = null;
   let disposed = false;
 
-  // --- Build compact live 3D card ---
+  // --- Build live 3D card ---
   const canvas = el(doc, 'canvas', {
     className: 'run-live-3d-canvas',
     'aria-label': 'RL 训练实时 3D 仿真环境与机器人动作画布（拖动旋转、滚轮缩放）',
@@ -162,8 +263,9 @@ export function mountOriginmanLiveTraining3D({
     className: 'run-live-3d-btn',
     text: '1.0×',
     onClick: () => {
-      speed = speed === 1 ? 0.5 : 1;
-      speedBtn.textContent = speed === 1 ? '1.0×' : '0.5×';
+      speedIndex = (speedIndex + 1) % PLAYBACK_SPEEDS.length;
+      const val = PLAYBACK_SPEEDS[speedIndex];
+      speedBtn.textContent = `${val.toFixed(val % 0.5 === 0 ? 1 : 2)}×`;
     },
   });
   const ghostBtn = el(doc, 'button', {
@@ -177,9 +279,20 @@ export function mountOriginmanLiveTraining3D({
       if (!showGhost) {
         renderer?.setGhostFrame?.(null);
         renderer?.setGhostPose?.(null);
-      } else {
-        renderFrame(playCursor);
       }
+      renderFrame(playCursor);
+    },
+  });
+  const heatmapBtn = el(doc, 'button', {
+    type: 'button',
+    className: 'run-live-3d-btn',
+    'aria-pressed': 'true',
+    text: '🔥 误差热力',
+    onClick: () => {
+      showHeatmap = !showHeatmap;
+      heatmapBtn.setAttribute('aria-pressed', String(showHeatmap));
+      renderer?.setHeatmap?.(showHeatmap);
+      renderFrame(playCursor);
     },
   });
   const xrayBtn = el(doc, 'button', {
@@ -191,6 +304,7 @@ export function mountOriginmanLiveTraining3D({
       showXRay = !showXRay;
       xrayBtn.setAttribute('aria-pressed', String(showXRay));
       renderer?.setXRay?.(showXRay);
+      renderFrame(playCursor);
     },
   });
   const camBtns = [
@@ -224,6 +338,31 @@ export function mountOriginmanLiveTraining3D({
       renderFrame(playCursor);
     },
   });
+
+  const diagFrameEl = el(doc, 'span', { text: '帧 0 / 0 · 0.00s' });
+  const diagLimbEl = el(doc, 'span', { text: '等待位姿误差分析…' });
+  const diagBar = el(
+    doc,
+    'div',
+    { className: 'run-live-3d-diag', hidden: true, role: 'status' },
+    diagFrameEl,
+    diagLimbEl,
+  );
+
+  const deltaLine = el(doc, 'div', { className: 'run-live-3d-delta' });
+  const roundStrip = el(doc, 'div', {
+    className: 'run-live-3d-rounds',
+    role: 'group',
+    'aria-label': '训练轮次 3D 演化对比',
+  });
+  const evolutionBox = el(
+    doc,
+    'div',
+    { className: 'run-live-3d-evolution', hidden: true },
+    deltaLine,
+    roundStrip,
+  );
+
   const statusNote = el(doc, 'p', {
     className: 'run-live-3d-note',
     role: 'status',
@@ -239,10 +378,27 @@ export function mountOriginmanLiveTraining3D({
     el(doc, 'div', { className: 'run-live-3d-head' }, headTitle, headMeta),
     viewport,
     scrubber,
-    el(doc, 'div', { className: 'run-live-3d-controls' }, playBtn, speedBtn, ghostBtn, xrayBtn, ...camBtns),
+    diagBar,
+    evolutionBox,
+    el(
+      doc,
+      'div',
+      { className: 'run-live-3d-controls' },
+      playBtn,
+      speedBtn,
+      ghostBtn,
+      heatmapBtn,
+      xrayBtn,
+      ...camBtns,
+    ),
     statusNote,
   );
   container.replaceChildren(shell);
+
+  function isViewerVisible() {
+    if (dockedInReplay) return Boolean(replaySlot && !replaySlot.hidden);
+    return !container.hidden;
+  }
 
   function clipFrameCount() {
     if (!clip) return 0;
@@ -250,13 +406,184 @@ export function mountOriginmanLiveTraining3D({
     return Array.isArray(clip.frames) ? clip.frames.length : 0;
   }
 
+  function ensureReplaySlot() {
+    if (replaySlot && doc.contains?.(replaySlot)) return replaySlot;
+    const replaySection = doc.getElementById('replay-section');
+    if (!replaySection) return null;
+    const existing = doc.getElementById('run-replay-3d-slot');
+    if (existing) {
+      replaySlot = existing;
+      return replaySlot;
+    }
+    const slot = el(doc, 'div', {
+      id: 'run-replay-3d-slot',
+      className: 'run-live-3d-panel',
+      hidden: true,
+    });
+    const heading = replaySection.querySelector?.('.section-heading');
+    if (heading && heading.nextSibling) {
+      replaySection.insertBefore(slot, heading.nextSibling);
+    } else {
+      replaySection.appendChild(slot);
+    }
+    replaySlot = slot;
+    return replaySlot;
+  }
+
+  function dockToActive() {
+    dockedInReplay = false;
+    if (replaySlot) replaySlot.hidden = true;
+    if (shell.parentNode !== container) {
+      container.replaceChildren(shell);
+    }
+    headTitle.textContent = '训练中实时 3D 策略动作';
+    container.hidden = false;
+  }
+
+  function dockToReplay() {
+    const slot = ensureReplaySlot();
+    if (!slot) return false;
+    dockedInReplay = true;
+    container.hidden = true;
+    if (shell.parentNode !== slot) {
+      slot.replaceChildren(shell);
+    }
+    slot.hidden = false;
+    headTitle.textContent = '训练演进 3D 交互回放（原版 MuJoCo STL）';
+    renderEvolutionStrip();
+    startLoop();
+    return true;
+  }
+
+  function undockReplay() {
+    dockedInReplay = false;
+    if (replaySlot) replaySlot.hidden = true;
+    if (shell.parentNode !== container) {
+      container.replaceChildren(shell);
+    }
+  }
+
+  function recordHistorySummary(summary) {
+    if (!summary || !Number.isFinite(summary.iteration) || summary.iteration <= 0) return;
+    historyMeta.set(summary.iteration, summary);
+    if (summary.iteration > latestIteration) latestIteration = summary.iteration;
+    if (historyMeta.size > MAX_LOCAL_HISTORY) {
+      const sorted = [...historyMeta.keys()].sort((a, b) => a - b);
+      while (sorted.length > MAX_LOCAL_HISTORY) {
+        const drop = sorted.shift();
+        if (drop !== undefined) {
+          historyMeta.delete(drop);
+          clipHistory.delete(drop);
+        }
+      }
+    }
+  }
+
+  function mergeHistoryList(list) {
+    if (!Array.isArray(list)) return;
+    for (const item of list) recordHistorySummary(clipSummary(item));
+  }
+
+  async function selectIteration(iter) {
+    if (disposed || !currentRunId) return false;
+    const targetIter = Number(iter);
+    if (!Number.isFinite(targetIter) || targetIter <= 0) return false;
+    followLatest = false;
+    pinnedIteration = targetIter;
+    const cached = clipHistory.get(targetIter);
+    if (cached) {
+      await applyClip(cached, { fromHistorySelect: true });
+      return true;
+    }
+    try {
+      const url = resolveAppUrl(
+        `api/sim2real/runs/${encodeURIComponent(currentRunId)}/live-preview?iteration=${encodeURIComponent(String(targetIter))}`,
+        win,
+        import.meta.url,
+      );
+      const res = await fetchImpl(url, {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { accept: 'application/json' },
+      });
+      const data = await res.json().catch(() => null);
+      if (disposed || !res.ok || !data?.ok || !data.available || !data.preview) return false;
+      mergeHistoryList(data.history);
+      await applyClip(data.preview, { fromHistorySelect: true });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function renderEvolutionStrip() {
+    const entries = [...historyMeta.values()].sort((a, b) => a.iteration - b.iteration);
+    if (entries.length < 2) {
+      evolutionBox.hidden = true;
+      return;
+    }
+    evolutionBox.hidden = false;
+    const first = entries[0];
+    const last = entries[entries.length - 1];
+    const deltaParts = [`演进对比（第 ${first.iteration} → ${last.iteration} 轮）`];
+    if (Number.isFinite(first.trackingRmseRad) && Number.isFinite(last.trackingRmseRad) && first.trackingRmseRad > 0) {
+      const dropPct = ((first.trackingRmseRad - last.trackingRmseRad) / first.trackingRmseRad) * 100;
+      const arrow = dropPct >= 0 ? `↓${dropPct.toFixed(0)}%` : `↑${Math.abs(dropPct).toFixed(0)}%`;
+      deltaParts.push(`RMSE ${first.trackingRmseRad.toFixed(3)} → ${last.trackingRmseRad.toFixed(3)} rad (${arrow})`);
+    }
+    if (Number.isFinite(first.meanReward) && Number.isFinite(last.meanReward)) {
+      const diff = last.meanReward - first.meanReward;
+      deltaParts.push(`奖励 ${first.meanReward.toFixed(2)} → ${last.meanReward.toFixed(2)} (${diff >= 0 ? '+' : ''}${diff.toFixed(2)})`);
+    }
+    deltaLine.textContent = deltaParts.join(' · ');
+
+    const buttons = [];
+    if (ACTIVE_STATUSES.has(currentStatus)) {
+      buttons.push(
+        el(doc, 'button', {
+          type: 'button',
+          className: 'run-live-3d-round-btn is-follow',
+          'aria-pressed': String(followLatest),
+          text: followLatest
+            ? `⚡ 自动追踪最新 (第 ${latestIteration} 轮)`
+            : `⚡ 回到最新 (第 ${latestIteration} 轮)`,
+          onClick: () => {
+            followLatest = true;
+            pinnedIteration = null;
+            const latestClip = clipHistory.get(latestIteration);
+            if (latestClip) void applyClip(latestClip, { fromHistorySelect: true });
+            else void pollOnce();
+          },
+        }),
+      );
+    }
+    for (const item of entries) {
+      const active = clip?.iteration === item.iteration;
+      const metricHint = Number.isFinite(item.trackingRmseRad)
+        ? ` · ${item.trackingRmseRad.toFixed(2)}`
+        : Number.isFinite(item.meanReward)
+          ? ` · ${item.meanReward.toFixed(1)}`
+          : '';
+      const suffix = item.iteration === last.iteration && !ACTIVE_STATUSES.has(currentStatus) ? ' 终态' : '';
+      buttons.push(
+        el(doc, 'button', {
+          type: 'button',
+          className: 'run-live-3d-round-btn',
+          'aria-pressed': String(active),
+          dataset: { live3dIteration: String(item.iteration) },
+          text: `第 ${item.iteration} 轮${metricHint}${suffix}`,
+          onClick: () => void selectIteration(item.iteration),
+        }),
+      );
+    }
+    roundStrip.replaceChildren(...buttons);
+  }
+
   async function ensureRealScene(runId) {
     if (realScene && sceneFetchRunId === runId) return realScene;
     if (sceneFetchPromise && sceneFetchRunId === runId) return sceneFetchPromise;
     sceneFetchRunId = runId;
     const loader = (async () => {
-      // 1. Prefer the exact compiled MuJoCo STL scene exported by this run's worker
-      //    (server route also falls back automatically to motion-library & bundled 21-STL asset)
       const candidates = [
         resolveAppUrl(`api/sim2real/runs/${encodeURIComponent(runId)}/live-preview-scene`, win, import.meta.url),
         resolveAppUrl('api/sim2real/originman-motion/visual-scene', win, import.meta.url),
@@ -283,7 +610,6 @@ export function mountOriginmanLiveTraining3D({
           // Try next source
         }
       }
-      // 2. Direct static fallback: bundled 21-STL OriginMan scene (`originman-scene-stl.json.gz`)
       const bundled = await loadBundledOriginmanStlScene(win, fetchImpl);
       if (bundled?.scene) {
         realScene = bundled;
@@ -291,7 +617,6 @@ export function mountOriginmanLiveTraining3D({
       }
       return null;
     })().finally(() => {
-      // Never pin a null failure forever: allow subsequent polls to retry once worker emits the scene.
       if (!realScene && sceneFetchPromise === loader) {
         sceneFetchPromise = null;
       }
@@ -339,6 +664,7 @@ export function mountOriginmanLiveTraining3D({
           renderer.setCamera?.({ azimuth: 35, elevation: -14, distance: 0.92 });
           detachOrbit = renderer.attachOrbitControls?.(canvas) || null;
           renderer.setXRay?.(showXRay);
+          renderer.setHeatmap?.(showHeatmap);
           return renderer;
         }
       }
@@ -375,27 +701,68 @@ export function mountOriginmanLiveTraining3D({
     return frame;
   }
 
+  function updateDiagnostics(idx, total, frameTimeSec, totalDurationSec, errorProfile) {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (now - lastDiagMs < 110 && playing) return;
+    lastDiagMs = now;
+    diagBar.hidden = false;
+    diagFrameEl.textContent = `帧 ${idx + 1}/${total} · ${frameTimeSec.toFixed(2)}s / ${totalDurationSec.toFixed(2)}s`;
+    if (errorProfile) {
+      if (errorProfile.topLimbs.length) {
+        const list = errorProfile.topLimbs
+          .map((item) => `${item.label} ${item.angDeg.toFixed(1)}°`)
+          .join(' · ');
+        diagLimbEl.textContent = `逐刚体误差热力 · 最大偏差：${list}（均值 ${errorProfile.meanDeg.toFixed(1)}°）`;
+      } else {
+        diagLimbEl.textContent = `逐刚体误差热力 · 全身紧密贴合目标（均值 ${errorProfile.meanDeg.toFixed(1)}°）`;
+      }
+    } else if (Number.isFinite(clip?.trackingRmseRad)) {
+      diagLimbEl.textContent = `全程跟踪 RMSE ${clip.trackingRmseRad.toFixed(3)} rad · 峰值倾角 ${(clip.maxTiltDeg ?? 0).toFixed(1)}°`;
+    } else {
+      diagLimbEl.textContent = `仿真频率 ${clip?.fps ?? 25} Hz · 鼠标拖拽可 360° 观察`;
+    }
+  }
+
   function renderFrame(cursor) {
     const total = clipFrameCount();
     if (!renderer || !total) return;
     const idx0 = Math.floor(cursor) % total;
     const idx1 = (idx0 + 1) % total;
     const alpha = idx1 === 0 ? 0 : cursor - Math.floor(cursor);
+    const fps = Number(clip.fps) || 25;
+    const totalDur = total > 1 ? (total - 1) / fps : 0;
 
     if (rendererKind === 'mujoco-stl' && decodedBodies) {
       const a = mujocoFrameAt(idx0);
       const b = mujocoFrameAt(idx1);
-      if (showGhost && decodedRefBodies) {
+      let errorProfile = null;
+      if (decodedRefBodies) {
         const width = clip.bodyCount * 7;
         const ga = decodedRefBodies.subarray(idx0 * width, (idx0 + 1) * width);
         const gb = decodedRefBodies.subarray(idx1 * width, (idx1 + 1) * width);
         if (!ghostScratch || ghostScratch.length !== width) ghostScratch = new Float32Array(width);
-        renderer.setGhostFrame?.(lerpBodies(ga, gb, alpha, ghostScratch));
+        lerpBodies(ga, gb, alpha, ghostScratch);
+        if (showGhost) {
+          renderer.setGhostFrame?.(ghostScratch);
+        } else {
+          renderer.setGhostFrame?.(null);
+        }
+        if (!actualScratch || actualScratch.length !== width) actualScratch = new Float32Array(width);
+        lerpBodies(a.bodies, b.bodies, alpha, actualScratch);
+        if (!stressScratch || stressScratch.length !== clip.bodyCount) {
+          stressScratch = new Float32Array(clip.bodyCount);
+        }
+        errorProfile = computeBodyErrorProfile(actualScratch, ghostScratch, clip.bodyCount, stressScratch);
+        if (showHeatmap || showXRay) {
+          a.stress = errorProfile.stress;
+          b.stress = errorProfile.stress;
+        }
       } else {
         renderer.setGhostFrame?.(null);
       }
       renderer.showFrame?.(a, b, alpha);
       scrubber.value = String(idx0);
+      updateDiagnostics(idx0, total, a.time + (b.time - a.time) * alpha, totalDur, errorProfile);
       return;
     }
 
@@ -410,19 +777,22 @@ export function mountOriginmanLiveTraining3D({
       const offset = [rootPos[0], rootPos[1], rootPos[2] - fk.rootPos[2]];
       const bodies = fkToMujocoBodies(fk, offset);
       const sample = { time: f0.t + (f1.t - f0.t) * alpha, bodies, force: [0, 0, 0], com: fk.com };
-      if (showGhost && Array.isArray(f0.refJoints)) {
+      let errorProfile = null;
+      if (Array.isArray(f0.refJoints)) {
         const refJoints = Array.isArray(f1.refJoints)
           ? lerpArray(f0.refJoints, f1.refJoints, alpha)
           : f0.refJoints;
         const refFk = computeOriginmanFK(refJoints, { absoluteJoints: abs });
-        renderer.setGhostFrame?.(
-          fkToMujocoBodies(refFk, [rootPos[0], rootPos[1], rootPos[2] - refFk.rootPos[2]]),
-        );
+        const refBodies = fkToMujocoBodies(refFk, [rootPos[0], rootPos[1], rootPos[2] - refFk.rootPos[2]]);
+        renderer.setGhostFrame?.(showGhost ? refBodies : null);
+        errorProfile = computeBodyErrorProfile(bodies, refBodies, 22, stressScratch);
+        if (showHeatmap || showXRay) sample.stress = errorProfile.stress;
       } else {
         renderer.setGhostFrame?.(null);
       }
       renderer.showFrame?.(sample, sample, 0);
       scrubber.value = String(idx0);
+      updateDiagnostics(idx0, total, sample.time, totalDur, errorProfile);
       return;
     }
 
@@ -433,25 +803,34 @@ export function mountOriginmanLiveTraining3D({
       const rootQuat = lerpQuat(f0.rootQuat, f1.rootQuat, alpha);
       const joints = lerpArray(f0.joints, f1.joints, alpha);
       const abs = clip.absoluteJoints !== false;
-      renderer.setPose?.({ rootPos, rootQuat, joints, absoluteJoints: abs });
-      if (showGhost && Array.isArray(f0.refJoints)) {
+      const posePayload = { rootPos, rootQuat, joints, absoluteJoints: abs };
+      if (Array.isArray(f0.refJoints)) {
         const refJoints = Array.isArray(f1.refJoints)
           ? lerpArray(f0.refJoints, f1.refJoints, alpha)
           : f0.refJoints;
-        renderer.setGhostPose?.({
-          rootPos: [rootPos[0], rootPos[1], rootPos[2]],
-          rootQuat: [1, 0, 0, 0],
-          joints: refJoints,
-          absoluteJoints: abs,
-        });
+        if (showGhost) {
+          renderer.setGhostPose?.({
+            rootPos: [rootPos[0], rootPos[1], rootPos[2]],
+            rootQuat: [1, 0, 0, 0],
+            joints: refJoints,
+            absoluteJoints: abs,
+          });
+        } else {
+          renderer.setGhostPose?.(null);
+        }
+        if (showHeatmap || showXRay) {
+          posePayload.stress = joints.map((v, i) => clamp(Math.abs(v - (refJoints[i] ?? 0)) * 2.2, 0, 1));
+        }
       } else {
         renderer.setGhostPose?.(null);
       }
+      renderer.setPose?.(posePayload);
       scrubber.value = String(idx0);
+      updateDiagnostics(idx0, total, f0.t + (f1.t - f0.t) * alpha, totalDur, null);
     }
   }
 
-  async function applyClip(nextClip) {
+  async function applyClip(nextClip, { fromHistorySelect = false } = {}) {
     if (!nextClip) return;
     const isMujocoStream =
       typeof nextClip.bodiesSamples === 'string' &&
@@ -460,6 +839,18 @@ export function mountOriginmanLiveTraining3D({
       nextClip.frameCount > 0;
     const isJointStream = Array.isArray(nextClip.frames) && nextClip.frames.length > 0;
     if (!isMujocoStream && !isJointStream) return;
+
+    if (Number.isFinite(nextClip.iteration) && nextClip.iteration > 0) {
+      clipHistory.set(nextClip.iteration, nextClip);
+      recordHistorySummary(clipSummary(nextClip));
+    }
+
+    // When the user pinned an earlier round for comparison, keep recording newer
+    // live snapshots in history without yanking the viewport away from their view.
+    if (!fromHistorySelect && !followLatest && pinnedIteration !== null && clip && nextClip.iteration !== pinnedIteration) {
+      renderEvolutionStrip();
+      return;
+    }
 
     const key = `${nextClip.iteration}:${nextClip.timesteps}:${nextClip.capturedAt}`;
     const isNew = key !== lastClipKey;
@@ -477,8 +868,6 @@ export function mountOriginmanLiveTraining3D({
     }
 
     const total = clipFrameCount();
-    // Always attempt real 21-STL OriginMan MuJoCo renderer first (works for both
-    // native MuJoCo body streams AND 20-DOF joint streams via exact FK!).
     const readyRenderer = await ensureRendererForClip('mujoco-stl');
     if (disposed) return;
 
@@ -494,10 +883,15 @@ export function mountOriginmanLiveTraining3D({
     scrubber.max = String(Math.max(0, total - 1));
     if (isNew) {
       playCursor = 0;
-      freshPill.hidden = false;
-      setTimeout(() => {
-        if (!disposed) freshPill.hidden = true;
-      }, 2200);
+      if (!fromHistorySelect && ACTIVE_STATUSES.has(currentStatus)) {
+        freshPill.hidden = false;
+        freshPill.textContent = `● 已同步第 ${clip.iteration} 轮`;
+        setTimeout(() => {
+          if (!disposed) freshPill.hidden = true;
+        }, 2200);
+      } else {
+        freshPill.hidden = true;
+      }
     }
     const parts = [`第 ${clip.iteration}/${clip.totalIterations} 轮`];
     if (Number.isFinite(clip.timesteps) && clip.timesteps > 0) {
@@ -510,20 +904,26 @@ export function mountOriginmanLiveTraining3D({
 
     const hasGhost = Boolean(decodedRefBodies || clip.frames?.[0]?.refJoints);
     ghostBtn.hidden = !hasGhost;
+    heatmapBtn.hidden = !hasGhost;
+    renderer?.setHeatmap?.(hasGhost && showHeatmap);
     const modelTag =
       rendererKind === 'mujoco-stl' ? '原版 MuJoCo STL 模型' : '轻量 20-DOF 预览';
-    headMeta.textContent = `${modelTag} · ${total} 帧 @ ${clip.fps} Hz${hasGhost ? ' · 蓝透明为目标参考' : ''}`;
+    headMeta.textContent = `${modelTag} · ${total} 帧 @ ${clip.fps} Hz${hasGhost ? ' · 蓝全息为目标参考' : ''}`;
     statusNote.textContent =
       rendererKind === 'mujoco-stl'
         ? hasGhost
-          ? '直接使用原版 OriginMan MuJoCo STL 机器人模型与真实仿真位姿；蓝透明叠影为目标参考动作，可鼠标拖动视角。'
-          : '直接使用原版 OriginMan MuJoCo STL 机器人模型与真实仿真位姿，可鼠标拖动视角。'
+          ? '直接使用原版 OriginMan 21-STL 机器人与真实 MuJoCo 位姿；蓝全息叠影为目标动作，橙红热力标示高误差关节，可切换轮次对比收敛。'
+          : '直接使用原版 OriginMan 21-STL 机器人与真实 MuJoCo 位姿，可鼠标拖拽 360° 观察。'
         : '当前环境未挂载 MuJoCo STL 场景资产，已自动降级为 20-DOF 关节预览。';
+    renderEvolutionStrip();
     if (readyRenderer) renderFrame(playCursor);
   }
 
-  async function pollOnce() {
-    if (disposed || polling || !currentRunId || currentStatus !== 'running') return;
+  async function pollOnce({ allowCompleted = false } = {}) {
+    if (disposed || polling || !currentRunId) return false;
+    if (currentStatus !== 'running' && !(allowCompleted && currentStatus === 'completed')) {
+      return false;
+    }
     polling = true;
     try {
       const url = resolveAppUrl(
@@ -537,10 +937,14 @@ export function mountOriginmanLiveTraining3D({
         headers: { accept: 'application/json' },
       });
       const data = await res.json().catch(() => null);
-      if (disposed || !res.ok || !data?.ok) return;
+      if (disposed || !res.ok || !data?.ok) return false;
+      mergeHistoryList(data.history);
       if (data.available && data.preview) {
+        if (currentStatus === 'completed') dockToReplay();
         await applyClip(data.preview);
-      } else if (!clip) {
+        return true;
+      }
+      if (!clip && currentStatus === 'running') {
         const msg =
           data.reason === 'worker-upgrade-required'
             ? '当前远端 Worker 暂未开启实时 3D 动作流（训练进度、曲线与日志正常同步）。'
@@ -551,8 +955,9 @@ export function mountOriginmanLiveTraining3D({
         emptyOverlay.textContent = msg;
         headMeta.textContent = data.reason === 'worker-upgrade-required' ? '未开启' : '等待采样';
       }
+      return false;
     } catch {
-      // Transient poll errors never disturb training detail monitoring
+      return false;
     } finally {
       polling = false;
     }
@@ -580,13 +985,32 @@ export function mountOriginmanLiveTraining3D({
   }
 
   function startLoop() {
-    if (disposed || rafId || container.hidden) return;
+    if (disposed || rafId || !isViewerVisible()) return;
     lastTickMs = 0;
     rafId = win.requestAnimationFrame(loop);
   }
 
+  function resetRunState() {
+    clip = null;
+    decodedBodies = null;
+    decodedRefBodies = null;
+    lastClipKey = '';
+    followLatest = true;
+    pinnedIteration = null;
+    latestIteration = 0;
+    completedHydratedRunId = '';
+    clipHistory.clear();
+    historyMeta.clear();
+    realScene = null;
+    sceneFetchPromise = null;
+    sceneFetchRunId = '';
+    evolutionBox.hidden = true;
+    diagBar.hidden = true;
+  }
+
   function updateRun({ run, runId } = {}) {
     if (!run || !isOriginmanRun(run)) {
+      undockReplay();
       container.hidden = true;
       currentRunId = '';
       currentStatus = '';
@@ -598,33 +1022,57 @@ export function mountOriginmanLiveTraining3D({
     const active = ACTIVE_STATUSES.has(run.status);
     const nextRunId = runId || run.id || '';
     if (nextRunId !== currentRunId) {
-      realScene = null;
-      sceneFetchPromise = null;
-      sceneFetchRunId = '';
+      resetRunState();
     }
     currentRunId = nextRunId;
     currentStatus = run.status || '';
-    container.hidden = !active;
-    if (!active) {
+
+    if (active) {
+      dockToActive();
+      startLoop();
+      void ensureRealScene(currentRunId);
+      if (run.status === 'queued' || run.status === 'ready') {
+        if (!clip) {
+          emptyOverlay.hidden = false;
+          emptyOverlay.textContent = '排队等待算力分配，启动首轮 PPO 采样后自动加载原版 MuJoCo 模型呈现实时动作…';
+          headMeta.textContent = '排队中';
+        }
+      }
       syncPolling();
-      stopLoop();
-      disposeRenderer();
       return;
     }
-    startLoop();
-    void ensureRealScene(currentRunId);
-    if (run.status === 'queued' || run.status === 'ready') {
-      if (!clip) {
-        emptyOverlay.hidden = false;
-        emptyOverlay.textContent = '排队等待算力分配，启动首轮 PPO 采样后自动加载原版 MuJoCo 模型呈现实时动作…';
-        headMeta.textContent = '排队中';
-      }
-    }
+
+    // Active panel always hides on terminal status.
+    container.hidden = true;
     syncPolling();
+
+    // On completed runs, preserve/hydrate the interactive 3D STL evolution viewer
+    // inside `#replay-section` so users can still orbit, compare Iter 1 vs final,
+    // and inspect the error heatmap even when no MP4 is rendered yet.
+    if (run.status === 'completed' && doc.getElementById('replay-section')) {
+      if (clip) {
+        dockToReplay();
+        renderFrame(playCursor);
+      } else if (completedHydratedRunId !== currentRunId) {
+        completedHydratedRunId = currentRunId;
+        void pollOnce({ allowCompleted: true }).then((ok) => {
+          if (!ok && !disposed && currentStatus === 'completed' && !clip) {
+            undockReplay();
+            stopLoop();
+            disposeRenderer();
+          }
+        });
+      }
+      return;
+    }
+
+    undockReplay();
+    stopLoop();
+    disposeRenderer();
   }
 
   function loop(now) {
-    if (disposed || container.hidden) {
+    if (disposed || !isViewerVisible()) {
       rafId = 0;
       return;
     }
@@ -632,8 +1080,9 @@ export function mountOriginmanLiveTraining3D({
     const dt = Math.min(0.08, Math.max(0.004, (now - lastTickMs) / 1000));
     lastTickMs = now;
     const total = clipFrameCount();
-    if (!container.hidden && playing && total > 1) {
+    if (isViewerVisible() && playing && total > 1) {
       const fps = Number(clip.fps) || 25;
+      const speed = PLAYBACK_SPEEDS[speedIndex] || 1;
       playCursor = (playCursor + dt * fps * speed) % total;
       renderFrame(playCursor);
     }
@@ -648,12 +1097,16 @@ export function mountOriginmanLiveTraining3D({
     updateRun,
     applyClip,
     pollOnce,
+    selectIteration,
+    getHistory: () => [...historyMeta.values()].sort((a, b) => a.iteration - b.iteration),
+    isReplayDocked: () => dockedInReplay,
     getRendererKind: () => rendererKind,
     dispose() {
       disposed = true;
       if (pollTimer) win.clearInterval(pollTimer);
       stopLoop();
       win.removeEventListener?.('rdk:run-detail-updated', onDetailEvent);
+      undockReplay();
       disposeRenderer();
     },
   };

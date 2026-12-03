@@ -14,7 +14,11 @@ node_path="$runtime/node"
 if [ ! -f "$runtime/provenance.json" ]; then
   if [ "$(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null || true)" != 1 ] &&
     [ "$(/usr/bin/uname -m)" != arm64 ]; then
-    printf '此通用安装包的 macOS 运行时适用于 Apple 芯片 Mac。\n' >&2
+    if [ -f "$root/setup-macos.command" ]; then
+      printf '检测到 Intel Mac，正在切换为自动准备 Intel (x64) 校验版 Node.js 运行时…\n'
+      exec /bin/bash "$root/setup-macos.command" "$@"
+    fi
+    printf '此通用安装包的内置 macOS 运行时适用于 Apple 芯片 Mac。\n' >&2
     exit 1
   fi
   runtime="$runtime/darwin-arm64"

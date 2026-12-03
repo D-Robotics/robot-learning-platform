@@ -469,6 +469,7 @@ export function registerSim2RealDeviceConnectionRoutes(
       const ALLOWED = new Set([
         'RDK_SIM2REAL_BOARD_AGENT_ENABLE_DRIVE',
         'RDK_SIM2REAL_BOARD_AGENT_ENABLE_POLICY',
+        'RDK_SIM2REAL_BOARD_AGENT_ENABLE_ORIGINMAN_TELEOP',
       ]);
       const unknownKeys = Object.keys(switches).filter((key) => !ALLOWED.has(key));
       if (unknownKeys.length) {
@@ -477,7 +478,7 @@ export function registerSim2RealDeviceConnectionRoutes(
           response,
           400,
           'SIM2REAL_STATION_CONFIG_INVALID',
-          `仅允许修改这两个开关：${[...ALLOWED].join('、')}`,
+          `仅允许修改这些板端开关：${[...ALLOWED].join('、')}`,
           { retryable: false, allowed: [...ALLOWED] },
         );
         return;

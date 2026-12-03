@@ -552,6 +552,92 @@ const ORIGINMAN_CPU_BUNDLE_EXPORT_TOOL = {
   annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
 };
 
+const ORIGINMAN_TELEOP_STATUS_TOOL = {
+  name: 'rdk_originman_teleop_status',
+  title: 'OriginMan · 查看真机游戏联动状态与 3D 操控入口',
+  description:
+    '只读查询 OriginMan Mode A 高层游戏式遥操状态：检查已连接设备、平台与板端双开关、自动识别的底层后端（ROS2 /cmd_vel、Hiwonder .d6a 动作组或本地模拟板端）、机载相机第一人称流可用性，并返回直达 3D 实时仿真操控台的链接。不触发任何运动。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      deviceId: { type: 'string', description: '可选：指定目标 OriginMan 设备 ID。' },
+    },
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
+};
+
+const ORIGINMAN_TELEOP_CONFIGURE_TOOL = {
+  name: 'rdk_originman_teleop_configure',
+  title: 'OriginMan · 一键配置平台与板端遥操开关',
+  description:
+    '全网页/插件闭环配置 OriginMan Mode A 遥操双开关：可一键开启或关闭平台开关（RDK_SIM2REAL_STATION_ORIGINMAN_TELEOP_ENABLED）和板端开关（自动写板端 env 并重启 agent，无需手工 SSH）。开启任一开关前必须先征得用户现场确认并传 confirm=true；关闭开关随时免确认。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      deviceId: { type: 'string', description: '可选：目标 OriginMan 设备 ID。' },
+      platformEnabled: { type: 'boolean', description: '可选：开启或关闭平台侧遥操开关。' },
+      boardEnabled: {
+        type: 'boolean',
+        description: '可选：开启或关闭板端遥操开关（写板端配置并自动重启 agent）。',
+      },
+      confirm: {
+        type: 'boolean',
+        description: '开启开关时必传 true（确认机器人在视野内、场地清空且可随时断电）。',
+      },
+    },
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+};
+
+const ORIGINMAN_TELEOP_ACTION_TOOL = {
+  name: 'rdk_originman_teleop_action',
+  title: 'OriginMan · 发送受控高层游戏指令或急停',
+  description:
+    '通过服务端安全代理与 350ms 心跳看门狗，向已连 OriginMan 发送单次受控 Mode A 高层指令：action="stop" 随时急停（绕过所有开关）；action="gesture" 触发挥手/点头/欢呼/深蹲/鞠躬/回站姿；action="drive" 执行短时限（200-1500ms 自动释放回站姿）前进/后退/左右转。连续 WASD 手柄式操控请打开返回的 3D 操控台链接。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      deviceId: { type: 'string', description: '可选：目标 OriginMan 设备 ID。' },
+      action: {
+        type: 'string',
+        enum: ['drive', 'gesture', 'stop'],
+        description: 'drive=短时限移动转向，gesture=离散动作，stop=急停回站姿（绕过开关）。',
+      },
+      direction: {
+        type: 'string',
+        enum: ['walk-forward', 'walk-backward', 'turn-left', 'turn-right'],
+        description: 'action="drive" 时必填。',
+      },
+      gesture: {
+        type: 'string',
+        enum: [
+          'wave-left',
+          'wave-right',
+          'look-left',
+          'look-right',
+          'nod',
+          'cheer',
+          'squat',
+          'bow',
+          'stand',
+        ],
+        description: 'action="gesture" 时必填。',
+      },
+      durationMs: {
+        type: 'integer',
+        minimum: 200,
+        maximum: 1500,
+        description: 'action="drive" 时的移动时长（毫秒，默认 600，上限 1500，到期自动释放停止）。',
+      },
+    },
+    required: ['action'],
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+};
+
 const DEPLOYMENT_RECORD_BOARD_RUN_TOOL = {
   name: 'rdk_deployment_record_board_run',
   title: '登记真机板端执行结果到部署台账',
@@ -957,6 +1043,9 @@ export const EXPERIENCE_TOOLS = [
   ORIGINMAN_BOARD_STOP_TOOL,
   ORIGINMAN_BOARD_CLOSED_LOOP_TOOL,
   ORIGINMAN_SIMULATOR_TOOL,
+  ORIGINMAN_TELEOP_STATUS_TOOL,
+  ORIGINMAN_TELEOP_CONFIGURE_TOOL,
+  ORIGINMAN_TELEOP_ACTION_TOOL,
   DEPLOYMENT_RECORD_BOARD_RUN_TOOL,
   DANCE_REPLAY_READ_TOOL,
   ...WORKSHOP_TOOLS,
@@ -2794,6 +2883,146 @@ export function experienceProxy(
                   : ''),
             };
           }
+        } else if (params.name === ORIGINMAN_TELEOP_STATUS_TOOL.name) {
+          if (
+            Object.keys(input).some((key) => key !== 'deviceId') ||
+            (input.deviceId !== undefined &&
+              (typeof input.deviceId !== 'string' ||
+                !input.deviceId.trim() ||
+                input.deviceId.length > 200))
+          ) {
+            throw Error('deviceId 需为非空字符串。');
+          }
+          if (!upstream.readOriginmanTeleopStatus)
+            throw Error('请先连接机器人学习平台，再查询 OriginMan 遥操状态。');
+          const status = await upstream.readOriginmanTeleopStatus(
+            { ...(input.deviceId ? { deviceId: input.deviceId.trim() } : {}) },
+            { signal },
+          );
+          const nav = workbenchViewNavigation(baseUrl, '?robot=originman#simulate', 'liveStudio');
+          const gateSummary = !status.reachable
+            ? '当前未检测到在线板卡；可先调 rdk_device_discover / rdk_device_connect 一键接通设备。'
+            : status.readyToDrive
+              ? `双端开关已就绪（后端：${status.backend}，相机画中画：${status.cameraAvailable ? '可用' : '未就绪'}），可直接打开 3D 实时操控台用 WASD 操控或调用 rdk_originman_teleop_action。`
+              : `设备在线（后端：${status.backend}），当前平台开关=${status.platformEnabled ? '开' : '关'}、板端开关=${status.boardEnabled ? '开' : '关'}；确认现场安全后可调用 rdk_originman_teleop_configure({platformEnabled:true,boardEnabled:true,confirm:true}) 一键开启，或直接在 3D 操控台勾选确认开启。`;
+          payload = {
+            ...status,
+            ...nav,
+            studentReply:
+              `OriginMan Mode A 游戏联动状态：${gateSummary}` +
+              (nav.links?.liveStudio
+                ? `\n[打开 OriginMan 3D 实时操控台（含第一人称画中画）](${nav.links.liveStudio})`
+                : ''),
+          };
+        } else if (params.name === ORIGINMAN_TELEOP_CONFIGURE_TOOL.name) {
+          const allowedKeys = new Set(['deviceId', 'platformEnabled', 'boardEnabled', 'confirm']);
+          if (
+            Object.keys(input).some((key) => !allowedKeys.has(key)) ||
+            (input.platformEnabled === undefined && input.boardEnabled === undefined) ||
+            (input.platformEnabled !== undefined && typeof input.platformEnabled !== 'boolean') ||
+            (input.boardEnabled !== undefined && typeof input.boardEnabled !== 'boolean') ||
+            (input.confirm !== undefined && typeof input.confirm !== 'boolean') ||
+            (input.deviceId !== undefined &&
+              (typeof input.deviceId !== 'string' ||
+                !input.deviceId.trim() ||
+                input.deviceId.length > 200))
+          ) {
+            throw Error(
+              '请至少提供 platformEnabled 或 boardEnabled（布尔值），开启开关需同时传 confirm=true。',
+            );
+          }
+          if (
+            (input.platformEnabled === true || input.boardEnabled === true) &&
+            input.confirm !== true
+          ) {
+            throw Error(
+              '开启 OriginMan 遥操开关前必须由操作者确认机器人在视野内、场地清空且可随时断电，并传入 confirm=true。',
+            );
+          }
+          if (!upstream.configureOriginmanTeleop)
+            throw Error('请先连接机器人学习平台，再配置 OriginMan 遥操开关。');
+          const configured = await upstream.configureOriginmanTeleop(
+            {
+              ...(input.deviceId ? { deviceId: input.deviceId.trim() } : {}),
+              ...(input.platformEnabled !== undefined
+                ? { platformEnabled: input.platformEnabled }
+                : {}),
+              ...(input.boardEnabled !== undefined ? { boardEnabled: input.boardEnabled } : {}),
+              confirm: input.confirm === true,
+            },
+            { signal },
+          );
+          const nav = workbenchViewNavigation(baseUrl, '?robot=originman#simulate', 'liveStudio');
+          payload = {
+            ...configured,
+            ...nav,
+            studentReply:
+              `已更新 OriginMan 遥操开关：平台开关=${configured.platformEnabled ? '开' : '关'}，板端开关=${configured.boardEnabled ? '开' : '关'}${configured.boardRestarted ? '（板端 agent 已自动重启生效）' : ''}。` +
+              (configured.readyToDrive
+                ? '现在可直接打开 3D 实时操控台用 WASD + 第一人称画中画操控真机！'
+                : '请核对设备在线与双开关状态。') +
+              (nav.links?.liveStudio
+                ? `\n[打开 OriginMan 3D 实时操控台](${nav.links.liveStudio})`
+                : ''),
+          };
+        } else if (params.name === ORIGINMAN_TELEOP_ACTION_TOOL.name) {
+          const allowedKeys = new Set(['deviceId', 'action', 'direction', 'gesture', 'durationMs']);
+          const dirs = new Set(['walk-forward', 'walk-backward', 'turn-left', 'turn-right']);
+          const gestures = new Set([
+            'wave-left',
+            'wave-right',
+            'look-left',
+            'look-right',
+            'nod',
+            'cheer',
+            'squat',
+            'bow',
+            'stand',
+          ]);
+          if (
+            Object.keys(input).some((key) => !allowedKeys.has(key)) ||
+            !['drive', 'gesture', 'stop'].includes(input.action) ||
+            (input.action === 'drive' && !dirs.has(input.direction)) ||
+            (input.action === 'gesture' && !gestures.has(input.gesture)) ||
+            (input.durationMs !== undefined &&
+              (!Number.isInteger(input.durationMs) ||
+                input.durationMs < 200 ||
+                input.durationMs > 1500)) ||
+            (input.deviceId !== undefined &&
+              (typeof input.deviceId !== 'string' ||
+                !input.deviceId.trim() ||
+                input.deviceId.length > 200))
+          ) {
+            throw Error(
+              '遥操动作参数不合法：action 需为 drive/gesture/stop；drive 需提供白名单 direction（可选 durationMs 200-1500）；gesture 需提供白名单 gesture。',
+            );
+          }
+          if (!upstream.runOriginmanTeleopAction)
+            throw Error('请先连接机器人学习平台，再执行 OriginMan 遥操指令。');
+          const result = await upstream.runOriginmanTeleopAction(
+            {
+              ...(input.deviceId ? { deviceId: input.deviceId.trim() } : {}),
+              action: input.action,
+              ...(input.direction ? { direction: input.direction } : {}),
+              ...(input.gesture ? { gesture: input.gesture } : {}),
+              ...(input.durationMs !== undefined ? { durationMs: input.durationMs } : {}),
+            },
+            { signal },
+          );
+          const nav = workbenchViewNavigation(baseUrl, '?robot=originman#simulate', 'liveStudio');
+          payload = {
+            ...result,
+            ...nav,
+            studentReply:
+              (input.action === 'stop'
+                ? '🛑 已发送 OriginMan 紧急停止指令，真机归零回站姿。'
+                : input.action === 'gesture'
+                  ? `已向 OriginMan 发送动作指令：\`${input.gesture}\`。`
+                  : `已向 OriginMan 发送短时限移动指令：\`${input.direction}\`（${result.durationMs}ms，已完成并自动释放回站姿）。`) +
+              (nav.links?.liveStudio
+                ? `\n如需连续 WASD 游戏式操控与第一人称画中画，请打开：[OriginMan 3D 实时操控台](${nav.links.liveStudio})`
+                : ''),
+          };
         } else if (params.name === DEPLOYMENT_RECORD_BOARD_RUN_TOOL.name) {
           const input = parseBoardRunSummaryInput(params.arguments ?? {});
           if (upstream.recordBoardDeploymentRun) {

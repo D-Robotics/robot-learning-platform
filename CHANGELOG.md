@@ -4,6 +4,14 @@
 （`npm run verify`）的提交；门禁含 API 契约、UI IA、escape 审计、训练溯源与
 本地 E2E 冒烟。
 
+## 0.7.42（2026-12）
+
+### OriginMan 游戏化真机遥操双闭环、训练实时 3D 演进回放与新电脑 Studio 通用插件零脚本直装
+
+- **OriginMan Mode A 游戏化真机遥操（纯网页 + 纯插件零命令行双闭环）**：新增 `shared/originman-teleop.ts`、`services/sim2real-web/board_originman_teleop.py`（48-hex 独占租约 + 350 ms 看门狗自动回站姿 + ROS2 / Hiwonder `.d6a` / Mock 自动探测）、`GET/POST /api/sim2real/board-station/config` 统一板端开关代理与 `/board-station/originman-teleop` + `/stop` 代理路由（同步接入 OpenAPI 契约与 `rdk_board_stop` 全局急停联动）；3D 仿真工作台新增 `originman-live-teleop.mjs` 一站式连机/双开关确认/第一人称画中画与 WASD 连续操控；插件新增 `rdk_originman_teleop_status`（纳入 Studio 只读白名单）、`rdk_originman_teleop_configure` 与 `rdk_originman_teleop_action`（默认核心工具面 69 → 72），并修复 `experience-formatters.mjs` 中 `workbenchViewUrl` 对 `?query#hash` 链接的编码。
+- **OriginMan 3D 实时仿真与训练中 3D 演进/完训停靠回放升级**：`sim2real-routes.ts` 的 `live-preview` 缓存新增每 Run 12 轮历史留存与 `?iteration=` 历史回看查询；`originman-live-training-3d.mjs` / `originman-live-studio.mjs` / `originman-sim-engine.mjs` / `originman-scene.css` / `run-detail.css` 升级原版 21-STL 落地实体、目标全息与误差热力同屏、8 轮演进切换、完训回放停靠、一键组合演练及 `R` 键/清空同步中断演练保护。
+- **新电脑 RDK Studio 通用插件包 3 步直装**：`install-host.mjs` 与 `sync-local-studio-plugin.mjs` 修复 macOS 双 Studio 数据目录（`~/.rdk-studio/data` 回退发现与 `mcp.json` / `plugins-registry.json` 双目录镜像同步）；`portable-studio-setup-macos.command` / `portable-studio-setup-windows.ps1` 增加 Intel Mac 与 Windows ARM64 自动拉取校验版 Node 24.15.0 兜底；新增 `npm run package:plugin:studio`（`--fetch-universal-runtimes`）一键打包通用 Studio ZIP，补齐 `quickstart.test.mjs` 与 `docs/first-run.md` 指引。
+
 ## 0.7.41（2026-12）
 
 ### 高并发加固、零停机主备热切、PostgreSQL 存储适配与全栈模块化（30–50 并发教室场景实证）
