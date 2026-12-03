@@ -164,6 +164,9 @@ ORIGINMAN_CAPABILITIES = [
     "live-stop",
     "env-check",
     "env-prepare",
+    "numpy-onnx-fallback",
+    "env-service-start",
+    "env-install-opencv",
 ]
 _originman_lock = threading.Lock()
 _originman_preflight_tokens = {}
@@ -781,6 +784,20 @@ def _stop_originman_systemd_service():
         return False, str(exc)
 
 
+def _start_originman_systemd_service():
+    try:
+        proc = subprocess.run(
+            ["systemctl", "start", "originman.service"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        return proc.returncode == 0, (proc.stderr or proc.stdout or "").strip()
+    except Exception as exc:
+        return False, str(exc)
+
+
 def _probe_originman_systemd_active():
     try:
         proc = subprocess.run(
@@ -1183,10 +1200,17 @@ def originman_env_check(bundle_root=None, python_bin=None, service_probe=None):
         "'pythonVersion': sys.version.split()[0],"
         "'numpy': mod_ver('numpy'),"
         "'onnxruntime': mod_ver('onnxruntime'),"
+        "'cv2': mod_ver('cv2'),"
         "'hiwonderSdk': bool(importlib.util.find_spec('ros_robot_controller_sdk') or importlib.util.find_spec('hiwonder'))"
         "}))\n"
     )
-    py_info = {"pythonVersion": sys.version.split()[0], "numpy": None, "onnxruntime": None, "hiwonderSdk": False}
+    py_info = {
+        "pythonVersion": sys.version.split()[0],
+        "numpy": None,
+        "onnxruntime": None,
+        "cv2": None,
+        "hiwonderSdk": False,
+    }
     try:
         proc = subprocess.run([py, "-c", probe_code], capture_output=True, text=True, timeout=8, check=False)
         if proc.returncode == 0 and proc.stdout.strip():
@@ -1205,10 +1229,21 @@ def originman_env_check(bundle_root=None, python_bin=None, service_probe=None):
         bundle_dir_writable = os.access(base_dir, os.W_OK)
     except OSError:
         bundle_dir_writable = False
+    has_numpy = bool(py_info.get("numpy")) and not str(py_info.get("numpy")).startswith("error:")
+    has_ort = bool(py_info.get("onnxruntime")) and not str(py_info.get("onnxruntime")).startswith("error:")
+    has_cv2 = bool(
+        CV2_AVAILABLE or (py_info.get("cv2") and not str(py_info.get("cv2")).startswith("error:"))
+    )
+    camera_devices = find_camera_device()
+    ros2_available = bool(shutil.which("ros2"))
+    inference_mode = "onnxruntime" if has_ort else ("numpy-mlp-fallback" if has_numpy else "unavailable")
+    zero_extra_deps_ready = bool(has_numpy)
+
+    # Built-in pure-NumPy ONNX engine covers OriginMan MLP & reference-dance
+    # policies at 50 Hz with <5e-6 float32 parity, so missing onnxruntime is
+    # no longer a hard blocker when numpy is available.
     blockers = []
-    if not py_info.get("onnxruntime") or str(py_info.get("onnxruntime")).startswith("error:"):
-        blockers.append("onnxruntime_missing")
-    if not py_info.get("numpy") or str(py_info.get("numpy")).startswith("error:"):
+    if not has_numpy:
         blockers.append("numpy_missing")
     if service_active is True:
         blockers.append("originman_service_active")
@@ -1216,6 +1251,19 @@ def originman_env_check(bundle_root=None, python_bin=None, service_probe=None):
         blockers.append("serial_device_missing")
     if not bundle_dir_writable:
         blockers.append("bundle_dir_unwritable")
+
+    optional_hints = []
+    if has_numpy and not has_ort:
+        optional_hints.append("onnxruntime_optional_for_mlp")
+    if camera_devices and not has_cv2:
+        optional_hints.append("cv2_missing_for_camera_pip")
+
+    teleop_blockers = []
+    if service_active is False:
+        teleop_blockers.append("originman_service_stopped")
+    if not ros2_available:
+        teleop_blockers.append("ros2_unavailable")
+
     return {
         "ok": True,
         "boardModel": model,
@@ -1224,6 +1272,12 @@ def originman_env_check(bundle_root=None, python_bin=None, service_probe=None):
         "pythonVersion": py_info.get("pythonVersion"),
         "numpy": py_info.get("numpy"),
         "onnxruntime": py_info.get("onnxruntime"),
+        "inferenceMode": inference_mode,
+        "zeroExtraDepsReady": zero_extra_deps_ready,
+        "cv2": py_info.get("cv2") or ("installed" if CV2_AVAILABLE else None),
+        "cv2Available": has_cv2,
+        "cameraDevices": camera_devices,
+        "ros2Available": ros2_available,
         "hiwonderSdk": bool(py_info.get("hiwonderSdk")),
         "serialDevice": "/dev/ttyS1",
         "serialDevicePresent": serial_exists,
@@ -1232,7 +1286,10 @@ def originman_env_check(bundle_root=None, python_bin=None, service_probe=None):
         "bundleDirWritable": bundle_dir_writable,
         "capabilities": list(ORIGINMAN_CAPABILITIES),
         "blockers": blockers,
+        "optionalHints": optional_hints,
         "readyForPreflight": len(blockers) == 0,
+        "readyForTeleop": len(teleop_blockers) == 0,
+        "teleopBlockers": teleop_blockers,
     }
 
 
@@ -1241,12 +1298,15 @@ def originman_env_prepare(
     bundle_root=None,
     python_bin=None,
     service_stopper=None,
+    service_starter=None,
     service_probe=None,
     pip_runner=None,
 ):
     """Execute explicitly requested, bounded OriginMan X5 environment fixes."""
     if not isinstance(payload, dict):
         return {"ok": False, "error": "ORIGINMAN_ENV_INVALID_PAYLOAD"}
+    if payload.get("stopOriginmanService") is True and payload.get("startOriginmanService") is True:
+        return {"ok": False, "error": "ORIGINMAN_ENV_CONFLICTING_SERVICE_ACTION"}
     if _originman_run_active() or _policy_runtime_alive() or drive_status().get("active"):
         return {"ok": False, "error": "ORIGINMAN_BUNDLE_BOARD_BUSY"}
     actions = []
@@ -1258,13 +1318,20 @@ def originman_env_prepare(
         actions.append({"action": "stopOriginmanService", "ok": bool(stopped), "detail": detail})
         if not stopped:
             errors.append("stop_originman_service_failed")
-    if payload.get("installOnnxruntime") is True:
+    if payload.get("startOriginmanService") is True:
+        starter = service_starter or _start_originman_systemd_service
+        started, detail = starter()
+        actions.append({"action": "startOriginmanService", "ok": bool(started), "detail": detail})
+        if not started:
+            errors.append("start_originman_service_failed")
+
+    def _run_pip(action_name, package_spec, offline_pkg, error_code):
         wheel_dir = str(payload.get("wheelDir") or "").strip()
         if wheel_dir:
             abs_w = os.path.abspath(wheel_dir)
             if not (abs_w.startswith("/tmp/") or abs_w.startswith("/root/")) or not os.path.isdir(abs_w):
                 return {"ok": False, "error": "ORIGINMAN_ENV_INVALID_WHEEL_DIR"}
-            cmd = [py, "-m", "pip", "install", "--no-index", "--find-links", abs_w, "onnxruntime"]
+            cmd = [py, "-m", "pip", "install", "--no-index", "--find-links", abs_w, offline_pkg]
         else:
             cmd = [
                 py,
@@ -1273,7 +1340,7 @@ def originman_env_prepare(
                 "install",
                 "-i",
                 "https://pypi.tuna.tsinghua.edu.cn/simple",
-                "onnxruntime<1.22",
+                package_spec,
             ]
         if pip_runner is not None:
             ok_pip, detail = pip_runner(cmd)
@@ -1285,9 +1352,24 @@ def originman_env_prepare(
             except Exception as exc:
                 ok_pip = False
                 detail = str(exc)
-        actions.append({"action": "installOnnxruntime", "ok": bool(ok_pip), "detail": detail})
+        actions.append({"action": action_name, "ok": bool(ok_pip), "detail": detail})
         if not ok_pip:
-            errors.append("install_onnxruntime_failed")
+            errors.append(error_code)
+        return None
+
+    if payload.get("installOnnxruntime") is True:
+        err = _run_pip("installOnnxruntime", "onnxruntime<1.22", "onnxruntime", "install_onnxruntime_failed")
+        if err is not None:
+            return err
+    if payload.get("installOpencv") is True:
+        err = _run_pip(
+            "installOpencv",
+            "opencv-python-headless",
+            "opencv-python-headless",
+            "install_opencv_failed",
+        )
+        if err is not None:
+            return err
     env_snap = originman_env_check(bundle_root=bundle_root, python_bin=py, service_probe=service_probe)
     return {
         "ok": len(errors) == 0,

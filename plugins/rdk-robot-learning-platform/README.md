@@ -1,8 +1,10 @@
-# RDK Robot Learning 插件（Qoder / Studio） 0.7.42
+# RDK Robot Learning 插件（Qoder / Studio） 0.7.43
 
 **安装先运行对应的 setup。** 根目录的 `.mcp.json` 在安装前是待配置入口，安装后导入该文件。通用 MCP/DSH 宿主可复制它的命令、参数和平台地址。`mcp/source-checkout.example.json` 是平台源码开发者使用的示例。旧版 0.6.33 的传输诊断有限，遇到 `fetch failed` 请升级并调用 `rdk_platform_status` 核对平台地址、健康和登录状态。
 
 自建算力请看 [Worker 接入协议](references/runner-contract.md)，包括 `GET /healthz` 和 `POST /train`。
+
+0.7.43 落地 OriginMan RDK X5 零额外依赖 50 Hz 推理与全端一键板端环境体检/修复/部署：1）**免装 `onnxruntime` 的内置纯 NumPy ONNX 引擎**：新增 `board_onnx_numpy.py` 并内嵌至 `act_onnx.py` 与 `board_originman_dance_cpu.py`，出厂 RDK X5 仅凭系统 Python + NumPy 即可 50 Hz 实时推理 MLP 与全部 10 套官方参考舞策略（实测与 `onnxruntime 1.19.2` 误差 `< 5e-6`，不支持算子严格 fail-closed，离线 8 文件部署包免联网装包直接跑）；2）**双向 `originman.service` 启停、可选画中画 `cv2` 与一键 SSH 安装/升级 BoardAgent**：`board-agent-x5.py` + 服务端 + OpenAPI 新增 `startOriginmanService` / `installOpencv` 与 `POST /device-connections/:id/deploy-agent`（需 `confirm: true`，云端私网快速返回一键本地命令）；3）**全端极简一键体验**：Run 详情页与 3D 实时操控台自动展示板端环境状态条并提供一键停/启 `originman.service`、可选装 `cv2` 及装/升 Agent 按钮，`#deploy` 设备行新增「装/升 Agent」，插件扩展 `rdk_originman_board_env`（核心工具数维持 72 不膨胀）。
 
 0.7.42 整合 OriginMan Mode A 游戏化真机遥操（纯网页 + 纯插件零命令行双闭环）、训练中实时 3D 多轮演进回放以及新电脑 RDK Studio 通用插件包免脚本直装：1）**OriginMan 游戏化真机遥操双闭环**：新增 `rdk_originman_teleop_status`（只读，已入 Studio 白名单）、`rdk_originman_teleop_configure`（经用户现场确认一键开启平台与板端双开关并自动重启 agent，免手工 SSH）与 `rdk_originman_teleop_action`（200–1500ms 受控移动/离散动作/随时急停），同步打通 3D 实时仿真工作台一键连机、双开关确认、第一人称画中画与 350ms 断连看门狗急停（默认核心工具面 69 → 72）；2）**训练实时 3D 多轮演进与一键演练升级**：后端 `live-preview` 保留每 Run 12 轮历史并支持 `?iteration=` 切换，前端升级原版 21-STL 落地实体 + 目标全息 + 误差热力同屏、完训自动停靠与一键组合演练 `R` 键即时中断保护；3）**新电脑 RDK Studio 通用插件包 3 步直装**：修复 macOS 双 Studio 数据目录回退与镜像同步，补齐 Intel Mac / Windows ARM64 自动拉取校验版 Node 24.15.0 兜底，新增 `npm run package:plugin:studio` 一键打包通用 Studio ZIP。
 

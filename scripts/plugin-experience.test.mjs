@@ -4750,6 +4750,15 @@ test('0.7.40 covers full OriginMan natural-language Studio-to-X5 lifecycle (impo
       },
       originmanBoardEnv: async (input) => {
         envCalls.push(input);
+        if (input.action === 'deploy-agent') {
+          return {
+            ok: true,
+            deployed: true,
+            restarted: true,
+            profile: input.profile || 'rdk-x5-originbot-real.json',
+            probe: { ok: true, message: '连接正常' },
+          };
+        }
         if (input.action === 'prepare') {
           return {
             ok: true,
@@ -4958,7 +4967,15 @@ test('0.7.40 covers full OriginMan natural-language Studio-to-X5 lifecycle (impo
     })
   ).structuredContent;
   assert.match(envPrep.studentReply, /全部运行环境检查通过/);
-  assert.equal(envCalls.length, 2);
+  const envDeploy = (
+    await proxy('tools/call', {
+      name: 'rdk_originman_board_env',
+      arguments: { action: 'deploy-agent', connectionId: 'board-x5-1', confirm: true },
+    })
+  ).structuredContent;
+  assert.equal(envDeploy.deployed, true);
+  assert.match(envDeploy.studentReply, /一键安装\/升级并重启/);
+  assert.equal(envCalls.length, 3);
 
   // 4. stage-preflight surfaces preflightToken & nextManagedRun
   const preflight = (

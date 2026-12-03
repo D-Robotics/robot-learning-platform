@@ -2544,7 +2544,7 @@ paths:
     post:
       tags: [board-station]
       operationId: prepareOriginManBoardEnvironment
-      summary: Execute controlled OriginMan X5 environment preparation (stop service / install onnxruntime)
+      summary: Execute controlled OriginMan X5 environment preparation (stop/start originman.service, optional onnxruntime/opencv install)
       parameters:
         - in: query
           name: deviceId
@@ -2558,7 +2558,9 @@ paths:
               type: object
               properties:
                 stopOriginmanService: { type: boolean }
+                startOriginmanService: { type: boolean }
                 installOnnxruntime: { type: boolean }
+                installOpencv: { type: boolean }
                 wheelDir: { type: string }
       responses:
         "200": { description: Environment preparation actions and refreshed diagnostics }
@@ -3475,6 +3477,34 @@ paths:
         "401": { $ref: "#/components/responses/AuthRequired" }
         "404": { $ref: "#/components/responses/NotFound" }
         "502": { description: SSH or agent health failure (reason passed through). }
+        "503": { description: ssh client unavailable on the server. }
+  /api/v1/duck/device-connections/{connectionId}/deploy-agent:
+    post:
+      tags: [devices]
+      summary: Install or upgrade rdk-board-agent over SSH and reconnect the tunnel
+      operationId: deployDeviceConnectionAgent
+      parameters:
+        - $ref: "#/components/parameters/ConnectionId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm]
+              properties:
+                confirm: { type: boolean }
+                profile:
+                  type: string
+                  enum: [rdk-x5-originbot-real.json, rdk-x5-microduck-leg.json, rdk-s100-generic-drive.json]
+      responses:
+        "200": { description: Board agent installed/upgraded, restarted, and tunnel re-probed. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: Device uses Studio Bridge; returns local one-line command. }
+        "422": { description: Cloud deployment cannot SSH to private LAN host; returns local one-line command. }
+        "502": { description: SSH deploy or post-upgrade health probe failed. }
         "503": { description: ssh client unavailable on the server. }
   /api/v1/duck/device-connections/{connectionId}/disconnect:
     post:

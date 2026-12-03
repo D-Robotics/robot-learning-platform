@@ -12,6 +12,7 @@ import csv
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import queue
 import statistics
@@ -306,13 +307,406 @@ def load_verified_bundle(bundle_dir: Path):
     return manifest, policy_path.read_bytes(), joint_pos, joint_vel, fps, joint_map
 
 
-def create_cpu_session(policy_bytes: bytes):
-    import onnxruntime as ort
+_FALLBACK_ONNX_DTYPES = {
+    1: (np.float32, "tensor(float)"),
+    2: (np.uint8, "tensor(uint8)"),
+    3: (np.int8, "tensor(int8)"),
+    5: (np.int16, "tensor(int16)"),
+    6: (np.int32, "tensor(int32)"),
+    7: (np.int64, "tensor(int64)"),
+    9: (np.bool_, "tensor(bool)"),
+    10: (np.float16, "tensor(float16)"),
+    11: (np.float64, "tensor(double)"),
+}
 
-    opts = ort.SessionOptions()
-    opts.intra_op_num_threads = 1
-    opts.inter_op_num_threads = 1
-    session = ort.InferenceSession(policy_bytes, sess_options=opts, providers=["CPUExecutionProvider"])
+
+class _StandalonePort:
+    __slots__ = ("name", "type", "shape")
+
+    def __init__(self, name, type_str, shape):
+        self.name = name
+        self.type = type_str
+        self.shape = shape
+
+
+class _StandaloneNumpyOnnxSession:
+    """Self-contained zero-dependency pure-NumPy ONNX MLP fallback for offline X5 bundles."""
+
+    inference_backend = "numpy-mlp-onnx"
+    provider = "NumPyCPUFallback"
+
+    @staticmethod
+    def _varint(buf, pos):
+        res = shift = 0
+        end = len(buf)
+        while pos < end:
+            b = buf[pos]
+            pos += 1
+            res |= (b & 0x7F) << shift
+            if not (b & 0x80):
+                return res, pos
+            shift += 7
+            if shift > 70:
+                raise ValueError("corrupt protobuf varint")
+        raise ValueError("truncated protobuf varint")
+
+    @staticmethod
+    def _s64(v):
+        return v - (1 << 64) if v >= (1 << 63) else v
+
+    @classmethod
+    def _fields(cls, view):
+        pos, end = 0, len(view)
+        while pos < end:
+            tag, pos = cls._varint(view, pos)
+            fn, wt = tag >> 3, tag & 7
+            if wt == 0:
+                v, pos = cls._varint(view, pos)
+                yield fn, wt, v
+            elif wt == 1:
+                yield fn, wt, bytes(view[pos : pos + 8])
+                pos += 8
+            elif wt == 2:
+                ln, pos = cls._varint(view, pos)
+                yield fn, wt, view[pos : pos + ln]
+                pos += ln
+            elif wt == 5:
+                yield fn, wt, bytes(view[pos : pos + 4])
+                pos += 4
+            else:
+                raise ValueError(f"unsupported protobuf wire type {wt}")
+
+    @classmethod
+    def _packed_i(cls, view):
+        out, pos, end = [], 0, len(view)
+        while pos < end:
+            v, pos = cls._varint(view, pos)
+            out.append(cls._s64(v))
+        return out
+
+    @classmethod
+    def _tensor(cls, view):
+        dims, dt, name, raw, f4, i32, i64, f8, loc = [], 0, "", None, [], [], [], [], 0
+        for fn, wt, val in cls._fields(view):
+            if fn == 1:
+                dims.extend(cls._packed_i(val) if wt == 2 else [cls._s64(val)])
+            elif fn == 2:
+                dt = int(val)
+            elif fn == 4:
+                f4.extend(np.frombuffer(val, dtype="<f4").tolist() if wt == 2 else [struct.unpack("<f", val)[0]])
+            elif fn == 5:
+                i32.extend(cls._packed_i(val) if wt == 2 else [cls._s64(val)])
+            elif fn == 7:
+                i64.extend(cls._packed_i(val) if wt == 2 else [cls._s64(val)])
+            elif fn == 8:
+                name = bytes(val).decode("utf-8")
+            elif fn == 9:
+                raw = bytes(val)
+            elif fn == 10:
+                f8.extend(np.frombuffer(val, dtype="<f8").tolist() if wt == 2 else [struct.unpack("<d", val)[0]])
+            elif fn == 14:
+                loc = int(val)
+        if loc != 0 or dt not in _FALLBACK_ONNX_DTYPES:
+            raise ModuleNotFoundError(f"ONNX tensor '{name}' requires onnxruntime", name="onnxruntime")
+        np_dt = _FALLBACK_ONNX_DTYPES[dt][0]
+        if raw is not None:
+            arr = np.frombuffer(raw, dtype=np.dtype(np_dt).newbyteorder("<")).copy()
+        elif f4:
+            arr = np.asarray(f4, dtype=np_dt)
+        elif i64:
+            arr = np.asarray(i64, dtype=np_dt)
+        elif i32:
+            arr = np.asarray(i32, dtype=np_dt)
+        elif f8:
+            arr = np.asarray(f8, dtype=np_dt)
+        else:
+            arr = np.empty(tuple(dims), dtype=np_dt)
+        return name, arr.reshape(tuple(dims))
+
+    @classmethod
+    def _port(cls, view):
+        name, et, shp = "", 0, []
+        for fn, wt, val in cls._fields(view):
+            if fn == 1 and wt == 2:
+                name = bytes(val).decode("utf-8")
+            elif fn == 2 and wt == 2:
+                for tf, tw, tv in cls._fields(val):
+                    if tf == 1 and tw == 2:
+                        for ttf, ttw, ttv in cls._fields(tv):
+                            if ttf == 1:
+                                et = int(ttv)
+                            elif ttf == 2 and ttw == 2:
+                                for sf, sw, sv in cls._fields(ttv):
+                                    if sf == 1 and sw == 2:
+                                        dv_out = None
+                                        for df, dw, dv in cls._fields(sv):
+                                            if df == 1:
+                                                dv_out = cls._s64(dv)
+                                            elif df == 2 and dw == 2:
+                                                dv_out = bytes(dv).decode("utf-8")
+                                        shp.append(dv_out)
+        return _StandalonePort(name, _FALLBACK_ONNX_DTYPES.get(et, (None, f"tensor(type_{et})"))[1], shp)
+
+    @classmethod
+    def _attr(cls, view):
+        name, at, fv, iv, sv, tv, fl, il = "", 0, None, None, None, None, [], []
+        for fn, wt, val in cls._fields(view):
+            if fn == 1 and wt == 2:
+                name = bytes(val).decode("utf-8")
+            elif fn == 2 and wt == 5:
+                fv = struct.unpack("<f", val)[0]
+            elif fn == 3 and wt == 0:
+                iv = cls._s64(val)
+            elif fn == 4 and wt == 2:
+                sv = bytes(val)
+            elif fn == 5 and wt == 2:
+                _, tv = cls._tensor(val)
+            elif fn == 7:
+                fl.extend(np.frombuffer(val, dtype="<f4").tolist() if wt == 2 else [struct.unpack("<f", val)[0]])
+            elif fn == 8:
+                il.extend(cls._packed_i(val) if wt == 2 else [cls._s64(val)])
+            elif fn == 20 and wt == 0:
+                at = int(val)
+        if at == 1 or (at == 0 and fv is not None):
+            return name, float(fv or 0.0)
+        if at == 2 or (at == 0 and iv is not None):
+            return name, int(iv or 0)
+        if at == 3 or (at == 0 and sv is not None):
+            return name, (sv or b"").decode("utf-8", errors="replace")
+        if at == 4 or (at == 0 and tv is not None):
+            return name, tv
+        if at == 6 or fl:
+            return name, fl
+        if at == 7 or il:
+            return name, il
+        return name, None
+
+    def __init__(self, policy_bytes: bytes):
+        gv = None
+        for fn, wt, val in self._fields(memoryview(policy_bytes)):
+            if fn == 7 and wt == 2:
+                gv = val
+                break
+        if gv is None:
+            raise ValueError("ONNX ModelProto missing GraphProto")
+        self._nodes, self._inits, raw_in, self._outputs = [], {}, [], []
+        for fn, wt, val in self._fields(gv):
+            if fn == 1 and wt == 2:
+                ins, outs, op, attrs = [], [], "", {}
+                for nf, nw, nv in self._fields(val):
+                    if nf == 1 and nw == 2:
+                        ins.append(bytes(nv).decode("utf-8"))
+                    elif nf == 2 and nw == 2:
+                        outs.append(bytes(nv).decode("utf-8"))
+                    elif nf == 4 and nw == 2:
+                        op = bytes(nv).decode("utf-8")
+                    elif nf == 5 and nw == 2:
+                        k, v = self._attr(nv)
+                        attrs[k] = v
+                self._nodes.append((op, ins, outs, attrs))
+            elif fn == 5 and wt == 2:
+                tn, arr = self._tensor(val)
+                self._inits[tn] = arr
+            elif fn == 11 and wt == 2:
+                raw_in.append(self._port(val))
+            elif fn == 12 and wt == 2:
+                self._outputs.append(self._port(val))
+        self._inputs = [p for p in raw_in if p.name not in self._inits]
+        supported = {
+            "Gemm", "MatMul", "Add", "Sub", "Mul", "Div", "Neg", "Abs", "Sqrt", "Exp",
+            "Floor", "Ceil", "Min", "Max", "Clip", "Tanh", "Relu", "LeakyRelu", "Elu",
+            "Sigmoid", "Sin", "Cos", "Acos", "Asin", "Atan", "Less", "LessOrEqual",
+            "Greater", "GreaterOrEqual", "Equal", "Where", "Cast", "Gather", "Unsqueeze",
+            "Squeeze", "Reshape", "Transpose", "Flatten", "Concat", "Shape", "Slice",
+            "Constant", "Identity",
+        }
+        for op, _, outs, _ in self._nodes:
+            if op not in supported or len(outs) != 1:
+                raise ModuleNotFoundError(
+                    f"ONNX operator '{op}' requires onnxruntime", name="onnxruntime"
+                )
+
+    def get_inputs(self):
+        return list(self._inputs)
+
+    def get_outputs(self):
+        return list(self._outputs)
+
+    def run(self, output_names, input_feed):
+        env = dict(self._inits)
+        for k, v in input_feed.items():
+            env[k] = np.asarray(v)
+        for op, ins, outs, attrs in self._nodes:
+            a = [env[n] if n else None for n in ins]
+            if op == "Constant":
+                res = attrs["value"] if isinstance(attrs.get("value"), np.ndarray) else np.asarray(
+                    attrs.get("value_float", attrs.get("value_int", attrs.get("value_floats", attrs.get("value_ints", 0)))),
+                    dtype=np.float32 if "value_float" in attrs or "value_floats" in attrs else np.int64,
+                )
+            elif op == "Identity":
+                res = a[0]
+            elif op == "Gemm":
+                x, y = (a[0].T if attrs.get("transA") else a[0]), (a[1].T if attrs.get("transB") else a[1])
+                al = np.float32(attrs.get("alpha", 1.0)) if x.dtype == np.float32 else attrs.get("alpha", 1.0)
+                be = np.float32(attrs.get("beta", 1.0)) if x.dtype == np.float32 else attrs.get("beta", 1.0)
+                res = al * np.matmul(x, y) + (be * a[2] if len(a) > 2 and a[2] is not None else 0)
+            elif op == "MatMul":
+                res = np.matmul(a[0], a[1])
+            elif op == "Add":
+                res = np.add(a[0], a[1])
+            elif op == "Sub":
+                res = np.subtract(a[0], a[1])
+            elif op == "Mul":
+                res = np.multiply(a[0], a[1])
+            elif op == "Div":
+                res = np.trunc(a[0] / a[1]).astype(a[0].dtype) if np.issubdtype(a[0].dtype, np.integer) and np.issubdtype(a[1].dtype, np.integer) else np.divide(a[0], a[1])
+            elif op == "Neg":
+                res = np.negative(a[0])
+            elif op == "Abs":
+                res = np.abs(a[0])
+            elif op == "Sqrt":
+                res = np.sqrt(a[0])
+            elif op == "Exp":
+                res = np.exp(a[0])
+            elif op == "Floor":
+                res = np.floor(a[0])
+            elif op == "Ceil":
+                res = np.ceil(a[0])
+            elif op == "Min":
+                res = a[0]
+                for ex in a[1:]:
+                    res = np.minimum(res, ex)
+            elif op == "Max":
+                res = a[0]
+                for ex in a[1:]:
+                    res = np.maximum(res, ex)
+            elif op == "Clip":
+                res = a[0]
+                lo = a[1] if len(a) > 1 and a[1] is not None else attrs.get("min")
+                hi = a[2] if len(a) > 2 and a[2] is not None else attrs.get("max")
+                if lo is not None:
+                    res = np.maximum(res, lo)
+                if hi is not None:
+                    res = np.minimum(res, hi)
+                res = res.astype(a[0].dtype, copy=False)
+            elif op == "Tanh":
+                res = np.tanh(a[0])
+            elif op == "Relu":
+                res = np.maximum(a[0], np.zeros((), dtype=a[0].dtype))
+            elif op == "LeakyRelu":
+                al = np.asarray(attrs.get("alpha", 0.01), dtype=a[0].dtype)
+                res = np.where(a[0] >= 0, a[0], al * a[0])
+            elif op == "Elu":
+                al = np.asarray(attrs.get("alpha", 1.0), dtype=a[0].dtype)
+                res = np.where(a[0] >= 0, a[0], al * (np.exp(np.minimum(a[0], 0)) - 1))
+            elif op == "Sigmoid":
+                res = (1.0 / (1.0 + np.exp(-a[0]))).astype(a[0].dtype, copy=False)
+            elif op == "Sin":
+                res = np.sin(a[0])
+            elif op == "Cos":
+                res = np.cos(a[0])
+            elif op == "Acos":
+                res = np.arccos(a[0])
+            elif op == "Asin":
+                res = np.arcsin(a[0])
+            elif op == "Atan":
+                res = np.arctan(a[0])
+            elif op == "Less":
+                res = np.less(a[0], a[1])
+            elif op == "LessOrEqual":
+                res = np.less_equal(a[0], a[1])
+            elif op == "Greater":
+                res = np.greater(a[0], a[1])
+            elif op == "GreaterOrEqual":
+                res = np.greater_equal(a[0], a[1])
+            elif op == "Equal":
+                res = np.equal(a[0], a[1])
+            elif op == "Where":
+                res = np.where(a[0], a[1], a[2])
+            elif op == "Cast":
+                res = a[0].astype(_FALLBACK_ONNX_DTYPES[int(attrs.get("to", 1))][0])
+            elif op == "Gather":
+                res = np.take(a[0], a[1].astype(np.int64), axis=int(attrs.get("axis", 0)))
+            elif op == "Unsqueeze":
+                axes = [int(v) for v in np.ravel(a[1]).tolist()] if len(a) > 1 and a[1] is not None else [int(v) for v in (attrs.get("axes") or [])]
+                res = a[0]
+                rank = res.ndim + len(axes)
+                for ax in sorted(v + rank if v < 0 else v for v in axes):
+                    res = np.expand_dims(res, axis=ax)
+            elif op == "Squeeze":
+                axes = [int(v) for v in np.ravel(a[1]).tolist()] if len(a) > 1 and a[1] is not None else [int(v) for v in (attrs.get("axes") or [])]
+                res = np.squeeze(a[0], axis=tuple(axes)) if axes else np.squeeze(a[0])
+            elif op == "Reshape":
+                tshp = [int(d) for d in np.ravel(a[1]).tolist()]
+                res = np.reshape(a[0], [a[0].shape[i] if d == 0 and i < a[0].ndim else d for i, d in enumerate(tshp)])
+            elif op == "Transpose":
+                perm = attrs.get("perm")
+                res = np.transpose(a[0], axes=perm) if perm is not None else np.transpose(a[0])
+            elif op == "Flatten":
+                ax = int(attrs.get("axis", 1))
+                ax = ax + a[0].ndim if ax < 0 else ax
+                res = a[0].reshape((int(np.prod(a[0].shape[:ax])) if ax > 0 else 1, int(np.prod(a[0].shape[ax:])) if ax < a[0].ndim else 1))
+            elif op == "Concat":
+                res = np.concatenate(a, axis=int(attrs.get("axis", 0)))
+            elif op == "Shape":
+                res = np.asarray(a[0].shape, dtype=np.int64)
+            elif op == "Slice":
+                x = a[0]
+                if len(a) >= 3:
+                    st = [int(v) for v in np.ravel(a[1]).tolist()]
+                    en = [int(v) for v in np.ravel(a[2]).tolist()]
+                    ax = [int(v) for v in np.ravel(a[3]).tolist()] if len(a) > 3 and a[3] is not None else list(range(len(st)))
+                    sp = [int(v) for v in np.ravel(a[4]).tolist()] if len(a) > 4 and a[4] is not None else [1] * len(st)
+                else:
+                    st, en = [int(v) for v in (attrs.get("starts") or [])], [int(v) for v in (attrs.get("ends") or [])]
+                    ax, sp = [int(v) for v in (attrs.get("axes") or range(len(st)))], [1] * len(st)
+                sl = [slice(None)] * x.ndim
+                for s0, e0, axi, stp in zip(st, en, ax, sp):
+                    sl[axi + x.ndim if axi < 0 else axi] = slice(s0, e0, stp)
+                res = x[tuple(sl)]
+            else:
+                raise ModuleNotFoundError(f"ONNX operator '{op}' requires onnxruntime", name="onnxruntime")
+            env[outs[0]] = res
+        wanted = output_names if output_names is not None else [o.name for o in self._outputs]
+        return [env[n] for n in wanted]
+
+
+def create_cpu_session(policy_bytes: bytes):
+    force_numpy = os.environ.get("RDK_ORIGINMAN_FORCE_NUMPY_ONNX", "").strip() == "1"
+    session = None
+    backend = "onnxruntime-cpu"
+    if not force_numpy:
+        try:
+            import onnxruntime as ort
+
+            opts = ort.SessionOptions()
+            opts.intra_op_num_threads = 1
+            opts.inter_op_num_threads = 1
+            session = ort.InferenceSession(
+                policy_bytes, sess_options=opts, providers=["CPUExecutionProvider"]
+            )
+            try:
+                session.inference_backend = "onnxruntime-cpu"
+            except Exception:
+                pass
+        except ImportError as exc:
+            session = None
+            ort_import_error = exc
+        else:
+            ort_import_error = None
+    else:
+        ort_import_error = None
+    if session is None:
+        try:
+            session = _StandaloneNumpyOnnxSession(policy_bytes)
+        except Exception as fb_exc:
+            if ort_import_error is not None:
+                raise ModuleNotFoundError(
+                    f"onnxruntime is not installed and pure-NumPy fallback rejected model: {fb_exc}",
+                    name="onnxruntime",
+                ) from fb_exc
+            raise
+        backend = "numpy-mlp-onnx"
     inp, *extra_in = session.get_inputs()
     out, *extra_out = session.get_outputs()
     if (
@@ -322,6 +716,11 @@ def create_cpu_session(policy_bytes: bytes):
         or (out.name, out.type, list(out.shape)) != ("action", "tensor(float)", [1, 18])
     ):
         raise ValueError("ONNX input/output does not match [1,78] -> [1,18]")
+    if not hasattr(session, "inference_backend"):
+        try:
+            session.inference_backend = backend
+        except Exception:
+            pass
     return session
 
 
@@ -418,6 +817,7 @@ def run_dry_synthetic(manifest, session, joint_pos, fps, cycles: int = 100, quie
         "mode": "dry-synthetic",
         "runId": manifest.get("runId"),
         "contractId": manifest["contractId"],
+        "inferenceBackend": getattr(session, "inference_backend", "onnxruntime-cpu"),
         "cycles": cycles,
         "frames": n_frames,
         "inferenceMs": {
@@ -1141,6 +1541,7 @@ def main():
         run_config_payload = {
             "runId": manifest.get("runId"),
             "policySha256": manifest.get("policySha256"),
+            "inferenceBackend": getattr(session, "inference_backend", "onnxruntime-cpu"),
             "mode": "dry" if a.dry else "live",
             **runtime_cfg,
             "actScale": round(float(a.act_scale), 4),

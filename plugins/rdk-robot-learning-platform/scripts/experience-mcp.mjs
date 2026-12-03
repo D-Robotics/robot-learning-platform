@@ -858,25 +858,55 @@ const ORIGINMAN_BOARD_ENV_TOOL = {
   name: 'rdk_originman_board_env',
   title: 'OriginMan · RDK X5 板端环境体检与一键准备',
   description:
-    '检查或一键准备已连接 RDK X5 的 OriginMan 运行环境（检查/安装 onnxruntime、检查/停止占用串口的 originman.service、核对 BoardAgent 托管能力与 /dev/ttyS1）。action="check" 只读体检；action="prepare" 执行用户确认的修复项。',
+    '检查或一键准备已连接 RDK X5 的 OriginMan 运行环境（内置纯 NumPy 50Hz ONNX 引擎，出厂板免装 onnxruntime 即可跑策略；支持双向启停 originman.service、按需安装画中画 opencv 或 onnxruntime、以及通过 SSH 一键安装/升级 rdk-board-agent）。action="check" 只读体检；action="prepare" 执行确认的环境修复；action="deploy-agent" 通过 SSH 安装或原子升级板端 Agent（需 confirm:true）。',
   inputSchema: {
     type: 'object',
     additionalProperties: false,
     properties: {
-      action: { type: 'string', enum: ['check', 'prepare'] },
+      action: { type: 'string', enum: ['check', 'prepare', 'deploy-agent'] },
       deviceId: { type: 'string', minLength: 1, maxLength: 200 },
+      connectionId: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 200,
+        description: 'action="deploy-agent" 时可选：目标已登记 SSH 连接 ID（单连接时可省略）。',
+      },
       stopOriginmanService: {
         type: 'boolean',
-        description: 'action="prepare" 时可选：停止占用 /dev/ttyS1 的 originman.service。',
+        description:
+          'action="prepare" 时可选：停止占用 /dev/ttyS1 的 originman.service（跑 ONNX 策略前）。',
+      },
+      startOriginmanService: {
+        type: 'boolean',
+        description: 'action="prepare" 时可选：启动 originman.service（恢复 Mode A ROS2 遥操时）。',
       },
       installOnnxruntime: {
         type: 'boolean',
-        description: 'action="prepare" 时可选：安装 onnxruntime（联网或通过 wheelDir 离线安装）。',
+        description:
+          'action="prepare" 时可选：安装 onnxruntime（MLP/参考跟跳策略已内置纯 NumPy 引擎，通常无需安装）。',
+      },
+      installOpencv: {
+        type: 'boolean',
+        description:
+          'action="prepare" 时可选：安装 opencv-python-headless（仅开启第一人称画中画相机流需要）。',
       },
       wheelDir: {
         type: 'string',
         maxLength: 260,
         description: '可选：离线安装 wheel 目录（仅限 /tmp/ 或 /root/ 下）。',
+      },
+      profile: {
+        type: 'string',
+        enum: [
+          'rdk-x5-originbot-real.json',
+          'rdk-x5-microduck-leg.json',
+          'rdk-s100-generic-drive.json',
+        ],
+        description: 'action="deploy-agent" 时可选：目标板端 Profile。',
+      },
+      confirm: {
+        type: 'boolean',
+        description: 'action="deploy-agent" 时必选：经用户明确确认后传 true。',
       },
     },
   },
@@ -3150,10 +3180,20 @@ export function experienceProxy(
           const res = await upstream.originmanBoardEnv(input, { signal });
           if (res.stopWorkflow) {
             payload = { ...res, studentReply: res.nextAction };
+          } else if ((input.action ?? 'check') === 'deploy-agent') {
+            payload = {
+              ...res,
+              studentReply: res.ok
+                ? `已完成板端 rdk-board-agent 一键安装/升级并重启（Profile: ${res.profile ?? 'default'}，已内置免 onnxruntime 纯 NumPy 50Hz 推理引擎）${res.probe?.ok ? '，SSH 隧道已重新验证在线！' : '。'}`
+                : `板端 Agent 部署未完成：${res.message ?? res.error ?? '请检查 SSH 连通性'}。` +
+                  (res.oneLineCommand
+                    ? `\n在同局域网开发机运行以下一键命令即可完成安装/升级：\n\`${res.oneLineCommand}\``
+                    : ''),
+            };
           } else if (res.agentUpgradeRequired) {
             payload = {
               ...res,
-              studentReply: `设备「${res.deviceName ?? res.deviceId}」上的 BoardAgent 版本较旧，暂不支持在线环境体检与真机托管；${res.upgradeGuidance ?? '请先升级板端 agent'}（也可先使用 rdk_originman_cpu_bundle_export 走离线压缩包自检）。`,
+              studentReply: `设备「${res.deviceName ?? res.deviceId}」上的 BoardAgent 版本较旧，暂不支持在线环境体检与真机托管；${res.upgradeGuidance ?? '请先升级板端 agent'}（可由我调用 rdk_originman_board_env(action:"deploy-agent", confirm:true) 一键升级，或先使用 rdk_originman_cpu_bundle_export 走离线压缩包自检）。`,
             };
           } else if ((input.action ?? 'check') === 'prepare') {
             const blockers = Array.isArray(res.env?.blockers) ? res.env.blockers : [];
@@ -3163,18 +3203,28 @@ export function experienceProxy(
                 ? `已完成板端环境准备（设备 ${res.deviceName ?? res.deviceId}）。` +
                   (blockers.length
                     ? `当前剩余阻断项：${blockers.join('、')}。`
-                    : '全部运行环境检查通过，可以直接推包自检（stage-preflight）！')
+                    : '全部运行环境检查通过，可以直接推包自检（stage-preflight）或开启遥操！')
                 : `环境准备部分失败（${(res.errors ?? []).join('、')}），请查看 actionsExecuted 明细。`,
             };
           } else {
             const blockers = Array.isArray(res.blockers) ? res.blockers : [];
+            const optionalHints = Array.isArray(res.optionalHints) ? res.optionalHints : [];
+            const engineSummary = res.onnxruntime
+              ? `onnxruntime ${res.onnxruntime}`
+              : res.inferenceMode === 'numpy-mlp-fallback' || res.zeroExtraDepsReady
+                ? '内置纯 NumPy 50Hz 推理就绪（免装 onnxruntime）'
+                : 'onnxruntime 缺失且未检测到 numpy';
+            const hintLine = optionalHints.includes('cv2_missing_for_camera_pip')
+              ? '\n可选提示：检测到机载相机但未装 cv2（不影响策略与遥操，如需画中画可说“帮我装画中画依赖 cv2”）。'
+              : '';
             payload = {
               ...res,
               studentReply:
-                `RDK X5（${res.deviceName ?? res.deviceId}）环境体检完成：Python ${res.pythonVersion ?? '—'}，onnxruntime ${res.onnxruntime ?? '缺失'}，originman.service ${res.originmanServiceActive ? '运行中（占用串口）' : '未占用'}，串口 ${res.serialDevicePresent ? '就绪' : '未检测到'}。` +
+                `RDK X5（${res.deviceName ?? res.deviceId}）环境体检完成：Python ${res.pythonVersion ?? '—'}，${engineSummary}，originman.service ${res.originmanServiceActive ? '运行中（ROS2 遥操可用，跑 ONNX 策略前需暂停）' : '未占用（可直接跑 ONNX 策略，切回遥操时可一键恢复）'}，串口 ${res.serialDevicePresent ? '就绪' : '未检测到'}。` +
+                hintLine +
                 (blockers.length
-                  ? `\n发现阻断项：${blockers.join('、')}。可以说“帮我停掉 originman.service / 安装 onnxruntime”一键准备环境。`
-                  : '\n环境全部就绪，可以直接推包做只读自检！'),
+                  ? `\n发现阻断项：${blockers.join('、')}。可以说“帮我停掉 originman.service”一键准备环境。`
+                  : '\n零额外依赖环境全部就绪，可以直接推包做只读自检！'),
             };
           }
         } else if (params.name === ORIGINMAN_BOARD_CALIBRATE_TOOL.name) {

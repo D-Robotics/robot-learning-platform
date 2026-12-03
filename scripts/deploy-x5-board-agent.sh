@@ -44,6 +44,23 @@ if [[ -z "$ssh_user" || -z "$ssh_host" ]]; then
   echo 'RDK_X5_SSH_TARGET must include non-empty user and host.' >&2
   exit 2
 fi
+ssh_port=${RDK_X5_SSH_PORT:-22}
+case "$ssh_port" in
+  ''|*[!0-9]*)
+    echo 'RDK_X5_SSH_PORT must be a numeric TCP port.' >&2
+    exit 2
+    ;;
+esac
+if (( ssh_port < 1 || ssh_port > 65535 )); then
+  echo 'RDK_X5_SSH_PORT must be between 1 and 65535.' >&2
+  exit 2
+fi
+ssh_opts=(-p "$ssh_port")
+scp_opts=(-P "$ssh_port")
+if [[ "${RDK_X5_SSH_NONINTERACTIVE:-0}" == "1" ]]; then
+  ssh_opts+=(-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new)
+  scp_opts+=(-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new)
+fi
 case "$remote_dir" in
   /*|/*/*) ;;
   *)
@@ -65,6 +82,7 @@ esac
 for file in \
   "$repo_root/services/sim2real-web/board-agent-x5.py" \
   "$repo_root/services/sim2real-web/board_ipc.py" \
+  "$repo_root/services/sim2real-web/board_onnx_numpy.py" \
   "$repo_root/services/sim2real-web/board_originman_dance_cpu.py" \
   "$repo_root/services/sim2real-web/board_originman_teleop.py" \
   "$repo_root/services/sim2real-web/board-drive-publisher.py" \
@@ -84,19 +102,20 @@ done
 # uploader checkpoint under /var/lib.  Provision those directories here as
 # part of the deploy transaction; otherwise a fresh board can start the HTTP
 # process but silently lose the telemetry sampler on its first boot.
-remote_stage=$(ssh "$target" "umask 077; mkdir -p '$remote_dir' '$remote_dir/profiles' '$remote_dir/telemetry' '/root/rdk-board-agent/policies' '/var/lib/rdk-board-agent/telemetry' '/var/lib/rdk-board-agent/roslogs' '/var/lib/rdk-board-agent/runtime'; chmod 0700 '/root/rdk-board-agent' '/root/rdk-board-agent/policies' '/var/lib/rdk-board-agent' '/var/lib/rdk-board-agent/telemetry' '/var/lib/rdk-board-agent/roslogs' '/var/lib/rdk-board-agent/runtime'; mktemp -d '$remote_dir/.staging.XXXXXX'")
+remote_stage=$(ssh "${ssh_opts[@]}" "$target" "umask 077; mkdir -p '$remote_dir' '$remote_dir/profiles' '$remote_dir/telemetry' '/root/rdk-board-agent/policies' '/var/lib/rdk-board-agent/telemetry' '/var/lib/rdk-board-agent/roslogs' '/var/lib/rdk-board-agent/runtime'; chmod 0700 '/root/rdk-board-agent' '/root/rdk-board-agent/policies' '/var/lib/rdk-board-agent' '/var/lib/rdk-board-agent/telemetry' '/var/lib/rdk-board-agent/roslogs' '/var/lib/rdk-board-agent/runtime'; mktemp -d '$remote_dir/.staging.XXXXXX'")
 case "$remote_stage" in
   "$remote_dir"/.staging.*) ;;
   *) echo 'remote staging directory was unexpected; refusing to continue' >&2; exit 1 ;;
 esac
-ssh "$target" "mkdir -p '$remote_stage/profiles'"
+ssh "${ssh_opts[@]}" "$target" "mkdir -p '$remote_stage/profiles'"
 cleanup_stage() {
-  ssh "$target" "rm -rf '$remote_stage'" >/dev/null 2>&1 || true
+  ssh "${ssh_opts[@]}" "$target" "rm -rf '$remote_stage'" >/dev/null 2>&1 || true
 }
 trap cleanup_stage EXIT
-scp \
+scp "${scp_opts[@]}" \
   "$repo_root/services/sim2real-web/board-agent-x5.py" \
   "$repo_root/services/sim2real-web/board_ipc.py" \
+  "$repo_root/services/sim2real-web/board_onnx_numpy.py" \
   "$repo_root/services/sim2real-web/board_originman_dance_cpu.py" \
   "$repo_root/services/sim2real-web/board_originman_teleop.py" \
   "$repo_root/services/sim2real-web/board-drive-publisher.py" \
@@ -105,13 +124,13 @@ scp \
   "$repo_root/services/sim2real-web/board-joint-policy-runtime.py" \
   "$repo_root/services/sim2real-web/board-telemetry-uploader.py" \
   "$target:$remote_stage/"
-scp "$profile" "$target:$remote_stage/profiles/$profile_name"
+scp "${scp_opts[@]}" "$profile" "$target:$remote_stage/profiles/$profile_name"
 
 # Stop both consumers, swap the reviewed bundle from a private staging
 # directory, and keep a rollback copy until both services report active. This
 # prevents a failed upload from leaving agent and telemetry code mixed while a
 # long-running process continues to serve the old contract.
-ssh "$target" /bin/sh -s -- "$remote_stage" "$profile_name" <<'REMOTE'
+ssh "${ssh_opts[@]}" "$target" /bin/sh -s -- "$remote_stage" "$profile_name" <<'REMOTE'
 set -eu
 stage=$1
 profile_name=$2
@@ -121,7 +140,7 @@ case "$profile_name" in
 esac
 root=/opt/rdk-board-agent
 backup=$(mktemp -d "$root/.backup.XXXXXX")
-files="board-agent-x5.py board_ipc.py board_originman_dance_cpu.py board-drive-publisher.py board_originman_teleop.py board-telemetry-node.py board-policy-runtime.py board-joint-policy-runtime.py board-telemetry-uploader.py"
+files="board-agent-x5.py board_ipc.py board_originman_dance_cpu.py board-drive-publisher.py board_originman_teleop.py board_onnx_numpy.py board-telemetry-node.py board-policy-runtime.py board-joint-policy-runtime.py board-telemetry-uploader.py"
 agent_was_active=0
 uploader_was_active=0
 # This command is update-only for the reviewed systemd installation. Refuse

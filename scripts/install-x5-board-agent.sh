@@ -93,6 +93,24 @@ if [[ -z "$ssh_user" || -z "$ssh_host" ]]; then
   exit 2
 fi
 
+ssh_port=${RDK_X5_SSH_PORT:-22}
+case "$ssh_port" in
+  ''|*[!0-9]*)
+    echo 'RDK_X5_SSH_PORT must be a numeric TCP port.' >&2
+    exit 2
+    ;;
+esac
+if (( ssh_port < 1 || ssh_port > 65535 )); then
+  echo 'RDK_X5_SSH_PORT must be between 1 and 65535.' >&2
+  exit 2
+fi
+ssh_opts=(-p "$ssh_port")
+scp_opts=(-P "$ssh_port")
+if [[ "${RDK_X5_SSH_NONINTERACTIVE:-0}" == "1" ]]; then
+  ssh_opts+=(-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new)
+  scp_opts+=(-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new)
+fi
+
 agent_unit="$repo_root/services/sim2real-web/rdk-board-agent.service"
 uploader_unit="$repo_root/services/sim2real-web/rdk-board-telemetry-uploader.service"
 for file in "$agent_unit" "$uploader_unit"; do
@@ -102,7 +120,7 @@ done
 # Keep the temporary directory outside the deployment tree.  The generated
 # path is checked before it is used as an scp destination and is subsequently
 # passed as an argv to the remote shell, never concatenated with user input.
-remote_stage=$(ssh "$target" 'umask 077; mktemp -d /tmp/rdk-board-agent-install.XXXXXX')
+remote_stage=$(ssh "${ssh_opts[@]}" "$target" 'umask 077; mktemp -d /tmp/rdk-board-agent-install.XXXXXX')
 case "$remote_stage" in
   /tmp/rdk-board-agent-install.*) ;;
   *)
@@ -111,7 +129,7 @@ case "$remote_stage" in
     ;;
 esac
 cleanup_stage() {
-  ssh "$target" /bin/sh -s -- "$remote_stage" <<'REMOTE_CLEANUP' >/dev/null 2>&1 || true
+  ssh "${ssh_opts[@]}" "$target" /bin/sh -s -- "$remote_stage" <<'REMOTE_CLEANUP' >/dev/null 2>&1 || true
 set -eu
 stage=$1
 case "$stage" in
@@ -121,12 +139,12 @@ REMOTE_CLEANUP
 }
 trap cleanup_stage EXIT
 
-scp "$agent_unit" "$uploader_unit" "$target:$remote_stage/"
+scp "${scp_opts[@]}" "$agent_unit" "$uploader_unit" "$target:$remote_stage/"
 
 # The remote transaction is deliberately idempotent and non-destructive:
 # directories are tightened, missing env files receive safe loopback-only
 # skeletons, and existing units are left untouched unless --force is set.
-ssh "$target" /bin/sh -s -- "$remote_stage" "$force" "$enable" "$profile_name" <<'REMOTE_INSTALL'
+ssh "${ssh_opts[@]}" "$target" /bin/sh -s -- "$remote_stage" "$force" "$enable" "$profile_name" <<'REMOTE_INSTALL'
 set -eu
 stage=$1
 force=$2

@@ -504,6 +504,75 @@ class OriginmanActOnnxTests(unittest.TestCase):
             self.assertEqual(written["joints"]["l_knee"]["pwm_zero"], 504.0)
             self.assertIsNone(written["joints"]["l_hand"]["sign"])
 
+    def test_dry_synthetic_works_standalone_with_pure_numpy_fallback_without_onnxruntime(self):
+        try:
+            from onnx import TensorProto, helper, numpy_helper
+        except ImportError:
+            return
+        rng = np.random.default_rng(19)
+        w1 = rng.normal(0, 0.2, (160, 78)).astype(np.float32)
+        b1 = rng.normal(0, 0.05, (160,)).astype(np.float32)
+        w2 = rng.normal(0, 0.2, (18, 160)).astype(np.float32)
+        b2 = rng.normal(0, 0.05, (18,)).astype(np.float32)
+        graph = helper.make_graph(
+            [
+                helper.make_node("Gemm", ["observation", "w1", "b1"], ["h1"], alpha=1.0, beta=1.0, transB=1),
+                helper.make_node("Tanh", ["h1"], ["a1"]),
+                helper.make_node("Gemm", ["a1", "w2", "b2"], ["action"], alpha=1.0, beta=1.0, transB=1),
+            ],
+            "mlp_fallback",
+            [helper.make_tensor_value_info("observation", TensorProto.FLOAT, [1, 78])],
+            [helper.make_tensor_value_info("action", TensorProto.FLOAT, [1, 18])],
+            [
+                numpy_helper.from_array(w1, name="w1"),
+                numpy_helper.from_array(b1, name="b1"),
+                numpy_helper.from_array(w2, name="w2"),
+                numpy_helper.from_array(b2, name="b2"),
+            ],
+        )
+        model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)])
+        model.ir_version = 8
+        policy_bytes = model.SerializeToString()
+
+        with tempfile.TemporaryDirectory(prefix="act-onnx-standalone-") as tmp:
+            bundle = Path(tmp)
+            # Copy ONLY act_onnx.py into an isolated dir to prove zero sibling file dependency.
+            standalone_script = bundle / "act_onnx.py"
+            standalone_script.write_bytes((HERE / "originman-act-onnx.py").read_bytes())
+            (bundle / "policy.onnx").write_bytes(policy_bytes)
+            joint_pos = np.zeros((60, 20), dtype=np.float32)
+            np.savez(bundle / "ref.npz", joint_pos=joint_pos, joint_vel=np.zeros_like(joint_pos), fps=np.array([50], dtype=np.int32))
+            (bundle / "joint_map.json").write_text(json.dumps({"servo_index": {}, "joints": {}}), encoding="utf-8")
+            manifest = {
+                "schemaVersion": 1,
+                "runId": "test-numpy-fallback",
+                "contractId": "custom-policy-originman-reference-v2",
+                "policySha256": hashlib.sha256(policy_bytes).hexdigest(),
+                "refNpzSha256": hashlib.sha256((bundle / "ref.npz").read_bytes()).hexdigest(),
+                "bpm": 100,
+                "referenceLeadFrames": 4,
+                "jointOrder": [f"j{i}" for i in range(20)],
+                "stanceRad20": [0.0] * 20,
+                "residualScale18": [0.05] * 18,
+                "jointLimitsRad18": [[-2.09, 2.09]] * 18,
+            }
+            (bundle / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            import os
+            env = {**os.environ, "RDK_ORIGINMAN_FORCE_NUMPY_ONNX": "1"}
+            proc = subprocess.run(
+                [sys.executable, str(standalone_script), "--bundle", str(bundle), "--dry-synthetic"],
+                capture_output=True,
+                text=True,
+                env=env,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+            self.assertIn("DRY_SYNTHETIC_PASS", proc.stdout)
+            line = [ln for ln in proc.stdout.splitlines() if ln.startswith("DRY_SYNTHETIC_PASS ")][0]
+            payload = json.loads(line.split(" ", 1)[1])
+            self.assertEqual(payload["inferenceBackend"], "numpy-mlp-onnx")
+            self.assertLess(payload["inferenceMs"]["p95"], 10.0)
+
 
 if __name__ == "__main__":
     unittest.main()

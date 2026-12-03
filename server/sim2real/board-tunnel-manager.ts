@@ -1,4 +1,4 @@
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import {
   closeSync,
   constants as fsConstants,
@@ -14,6 +14,7 @@ import {
 } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { platformSetting } from './platform-config.js';
 import { Sim2RealError } from './sim2real-errors.js';
@@ -847,6 +848,204 @@ export async function markConnectionCheck(
     };
     writeConnections(next);
   });
+}
+
+const ALLOWED_DEPLOY_PROFILES = new Set([
+  'rdk-x5-originbot-real.json',
+  'rdk-x5-microduck-leg.json',
+  'rdk-s100-generic-drive.json',
+]);
+
+export interface BoardAgentDeployStepResult {
+  step: 'install-units' | 'deploy-bundle' | 'enable-service';
+  ok: boolean;
+  output: string;
+}
+
+export type BoardAgentDeployRunner = (
+  scriptPath: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+) => Promise<{ ok: boolean; output: string }>;
+
+export interface BoardAgentDeployOptions {
+  profile?: string;
+  enable?: boolean;
+  reconnect?: boolean;
+  runner?: BoardAgentDeployRunner;
+}
+
+export type BoardAgentDeployResult =
+  | {
+      ok: true;
+      deployed: true;
+      restarted: true;
+      profile: string;
+      steps: BoardAgentDeployStepResult[];
+      output: string;
+      tunnelUrl: string | null;
+      probe: TunnelProbeResult | null;
+    }
+  | {
+      error: string;
+      detail?: string;
+      steps?: BoardAgentDeployStepResult[];
+    };
+
+const deployingAgents = new Map<string, Promise<BoardAgentDeployResult>>();
+
+function resolveDeployScriptPaths(): { installScript: string; deployScript: string } | null {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [path.resolve(here, '../..'), process.cwd()];
+  for (const root of candidates) {
+    const installScript = path.join(root, 'scripts', 'install-x5-board-agent.sh');
+    const deployScript = path.join(root, 'scripts', 'deploy-x5-board-agent.sh');
+    if (existsSync(installScript) && existsSync(deployScript)) {
+      return { installScript, deployScript };
+    }
+  }
+  return null;
+}
+
+function defaultDeployRunner(
+  scriptPath: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+): Promise<{ ok: boolean; output: string }> {
+  return new Promise((resolve) => {
+    execFile(
+      'bash',
+      [scriptPath, ...args],
+      { env, timeout: 90_000, maxBuffer: 512 * 1024 },
+      (error, stdout, stderr) => {
+        const combined = `${stdout || ''}\n${stderr || ''}`.trim().slice(-1200);
+        if (error) {
+          resolve({
+            ok: false,
+            output: combined || (error instanceof Error ? error.message : String(error)),
+          });
+          return;
+        }
+        resolve({ ok: true, output: combined });
+      },
+    );
+  });
+}
+
+/**
+ * One-click SSH install + atomic bundle update + service enable for a saved
+ * board connection, using the reviewed install/deploy scripts directly with
+ * zero shell interpolation.
+ */
+export function deployBoardAgentOverSsh(
+  id: string,
+  owner?: string,
+  options: BoardAgentDeployOptions = {},
+): Promise<BoardAgentDeployResult> {
+  const key = tunnelKey(id, owner);
+  const pending = deployingAgents.get(key);
+  if (pending) return pending;
+  const op = deployBoardAgentOverSshInternal(id, owner, options);
+  deployingAgents.set(key, op);
+  const clear = () => {
+    if (deployingAgents.get(key) === op) deployingAgents.delete(key);
+  };
+  void op.then(clear, clear);
+  return op;
+}
+
+async function deployBoardAgentOverSshInternal(
+  id: string,
+  owner?: string,
+  options: BoardAgentDeployOptions = {},
+): Promise<BoardAgentDeployResult> {
+  const { matches } = ownerScope(owner);
+  const record = readConnections().find((item) => item.id === id && matches(item));
+  if (!record) return { error: 'NOT_FOUND' };
+  const profile = String(options.profile || 'rdk-x5-originbot-real.json').trim();
+  if (!ALLOWED_DEPLOY_PROFILES.has(profile)) {
+    return {
+      error: 'INVALID_PROFILE',
+      detail: `不支持的板端 Profile：${profile}`,
+    };
+  }
+  const scripts = resolveDeployScriptPaths();
+  if (!scripts) {
+    return {
+      error: 'DEPLOY_ASSETS_MISSING',
+      detail: '服务端未找到板端安装脚本（scripts/install-x5-board-agent.sh）。',
+    };
+  }
+  const runner = options.runner ?? defaultDeployRunner;
+  if (!options.runner && !isSshAvailable()) {
+    return { error: 'SSH_UNAVAILABLE' };
+  }
+
+  const target = `${record.username}@${record.host}`;
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    RDK_X5_SSH_TARGET: target,
+    RDK_X5_SSH_PORT: String(record.port),
+    RDK_X5_SSH_NONINTERACTIVE: '1',
+    RDK_X5_PROFILE_NAME: profile,
+  };
+
+  await closeDeviceConnectionTunnel(id, owner);
+
+  const steps: BoardAgentDeployStepResult[] = [];
+  const plan: Array<{
+    step: BoardAgentDeployStepResult['step'];
+    script: string;
+    args: string[];
+  }> = [
+    { step: 'install-units', script: scripts.installScript, args: [] },
+    { step: 'deploy-bundle', script: scripts.deployScript, args: [] },
+  ];
+  if (options.enable !== false) {
+    plan.push({ step: 'enable-service', script: scripts.installScript, args: ['--enable'] });
+  }
+
+  for (const item of plan) {
+    const res = await runner(item.script, item.args, env);
+    steps.push({ step: item.step, ok: res.ok, output: res.output });
+    if (!res.ok) {
+      const msg = `板端 Agent 安装/升级在 ${item.step} 失败：${res.output || 'SSH 执行返回非零状态'}`;
+      await markConnectionCheck(id, false, msg, owner);
+      return { error: 'DEPLOY_FAILED', detail: msg, steps };
+    }
+  }
+
+  let tunnelUrl: string | null = null;
+  let probe: TunnelProbeResult | null = null;
+  if (options.reconnect !== false) {
+    const connected = await openDeviceConnectionTunnel(id, owner);
+    if ('error' in connected) {
+      await markConnectionCheck(id, false, connected.error, owner);
+      return {
+        error: 'DEPLOY_RECONNECT_FAILED',
+        detail: `板端 Agent 已更新，但重新建立隧道探测失败：${connected.error}`,
+        steps,
+      };
+    }
+    tunnelUrl = connected.url;
+    probe = connected.probe;
+  } else {
+    await markConnectionCheck(id, true, '板端 Agent 已更新并重启。', owner);
+  }
+
+  return {
+    ok: true,
+    deployed: true,
+    restarted: true,
+    profile,
+    steps,
+    output: steps
+      .map((s) => `[${s.step}] ${s.output || 'ok'}`)
+      .join('\n')
+      .slice(-1600),
+    tunnelUrl,
+    probe,
+  };
 }
 
 process.once('exit', () => {

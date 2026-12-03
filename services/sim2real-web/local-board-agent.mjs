@@ -750,6 +750,60 @@ export function createLocalBoardAgentServer() {
   // cannot fan out unbounded status/camera timers per tab.
   const streams = { clients: 0 };
   const originmanTeleop = createMockOriginmanTeleop();
+  const mockOriginmanEnv = {
+    originmanServiceActive: true,
+    onnxruntime: null,
+    cv2: '4.10.0',
+    numpy: '1.26.4',
+  };
+  function buildMockOriginmanEnv() {
+    const blockers = mockOriginmanEnv.originmanServiceActive ? ['originman_service_active'] : [];
+    const optionalHints = [];
+    if (!mockOriginmanEnv.onnxruntime) optionalHints.push('onnxruntime_optional_for_mlp');
+    if (!mockOriginmanEnv.cv2) optionalHints.push('cv2_missing_for_camera_pip');
+    const teleopBlockers = mockOriginmanEnv.originmanServiceActive
+      ? []
+      : ['originman_service_stopped'];
+    return {
+      ok: true,
+      mock: true,
+      boardModel: 'D-Robotics RDK X5 (Local Mock)',
+      isX5: true,
+      pythonBin: 'python3',
+      pythonVersion: '3.10.12',
+      numpy: mockOriginmanEnv.numpy,
+      onnxruntime: mockOriginmanEnv.onnxruntime,
+      inferenceMode: mockOriginmanEnv.onnxruntime ? 'onnxruntime' : 'numpy-mlp-fallback',
+      zeroExtraDepsReady: true,
+      cv2: mockOriginmanEnv.cv2,
+      cv2Available: Boolean(mockOriginmanEnv.cv2),
+      cameraDevices: ['mock-camera-0'],
+      ros2Available: true,
+      hiwonderSdk: true,
+      serialDevice: '/dev/ttyS1',
+      serialDevicePresent: true,
+      originmanServiceActive: mockOriginmanEnv.originmanServiceActive,
+      bundleDir: '/root/rdk-board-agent/originman-cpu-bundles',
+      bundleDirWritable: true,
+      capabilities: [
+        'stage-preflight',
+        'calibrate',
+        'live-run',
+        'live-status',
+        'live-stop',
+        'env-check',
+        'env-prepare',
+        'numpy-onnx-fallback',
+        'env-service-start',
+        'env-install-opencv',
+      ],
+      blockers,
+      optionalHints,
+      readyForPreflight: blockers.length === 0,
+      readyForTeleop: teleopBlockers.length === 0,
+      teleopBlockers,
+    };
+  }
   const server = createServer(async (request, response) => {
     const framingError = requestFramingError(request);
     if (framingError) {
@@ -824,6 +878,70 @@ export function createLocalBoardAgentServer() {
         });
       } catch {
         json(response, 400, { ok: false, error: 'BOARD_AGENT_INVALID_JSON' });
+      }
+      return;
+    }
+    if (request.method === 'GET' && request.url === '/v1/station/originman-env') {
+      if (rejectUnexpectedBody(request, response)) return;
+      json(response, 200, buildMockOriginmanEnv());
+      return;
+    }
+    if (request.method === 'POST' && request.url === '/v1/station/originman-env/prepare') {
+      try {
+        const body = JSON.parse(await readBodyBounded(request, MAX_BODY_BYTES));
+        if (body?.stopOriginmanService === true && body?.startOriginmanService === true) {
+          json(response, 409, {
+            ok: false,
+            mock: true,
+            error: 'ORIGINMAN_ENV_CONFLICTING_SERVICE_ACTION',
+          });
+          return;
+        }
+        const actionsExecuted = [];
+        if (body?.stopOriginmanService === true) {
+          mockOriginmanEnv.originmanServiceActive = false;
+          actionsExecuted.push({
+            action: 'stopOriginmanService',
+            ok: true,
+            detail: 'mock originman.service stopped',
+          });
+        }
+        if (body?.startOriginmanService === true) {
+          mockOriginmanEnv.originmanServiceActive = true;
+          actionsExecuted.push({
+            action: 'startOriginmanService',
+            ok: true,
+            detail: 'mock originman.service started',
+          });
+        }
+        if (body?.installOnnxruntime === true) {
+          mockOriginmanEnv.onnxruntime = '1.19.2';
+          actionsExecuted.push({
+            action: 'installOnnxruntime',
+            ok: true,
+            detail: 'mock onnxruntime 1.19.2 ready',
+          });
+        }
+        if (body?.installOpencv === true) {
+          mockOriginmanEnv.cv2 = '4.10.0';
+          actionsExecuted.push({
+            action: 'installOpencv',
+            ok: true,
+            detail: 'mock opencv-python-headless ready',
+          });
+        }
+        json(response, 200, {
+          ok: true,
+          mock: true,
+          actionsExecuted,
+          errors: [],
+          env: buildMockOriginmanEnv(),
+        });
+      } catch (error) {
+        json(response, Number(error?.statusCode) || 400, {
+          ok: false,
+          error: 'BOARD_AGENT_INVALID_JSON',
+        });
       }
       return;
     }

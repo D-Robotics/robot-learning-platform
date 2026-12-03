@@ -168,6 +168,35 @@ class BoardOriginmanDanceCpuTests(unittest.TestCase):
         self.assertEqual(closed["timing"]["steps"], 2)
         self.assertFalse(cpu.has_active_session())
 
+    def test_rehearse_and_closed_loop_session_fall_back_to_pure_numpy_without_onnxruntime(self):
+        try:
+            import onnx  # noqa: F401
+        except ImportError:
+            return
+        import os
+        raw = _linear_onnx_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
+        encoded = base64.b64encode(raw).decode("ascii")
+        prev = os.environ.get("RDK_ORIGINMAN_FORCE_NUMPY_ONNX")
+        os.environ["RDK_ORIGINMAN_FORCE_NUMPY_ONNX"] = "1"
+        try:
+            receipt = cpu.rehearse({
+                "contractId": cpu.REFERENCE_CONTRACT,
+                "sceneSha256": MESH_SCENE,
+                "sha256": digest,
+                "bytesBase64": encoded,
+            })
+            self.assertTrue(receipt["ok"], receipt)
+            self.assertEqual(receipt["runtime"]["name"], "numpy-onnx-fallback")
+            self.assertEqual(receipt["runtime"]["provider"], "NumPyCPUFallback")
+            self.assertEqual(receipt["action"]["sent"], 0)
+            self.assertLess(receipt["timing"]["inferenceMs"]["p95"], 10.0)
+        finally:
+            if prev is None:
+                os.environ.pop("RDK_ORIGINMAN_FORCE_NUMPY_ONNX", None)
+            else:
+                os.environ["RDK_ORIGINMAN_FORCE_NUMPY_ONNX"] = prev
+
 
 if __name__ == "__main__":
     unittest.main()

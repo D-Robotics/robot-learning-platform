@@ -1162,6 +1162,53 @@ describe('OriginMan X5 managed env, calibration, run, status auto-ledger, and em
       'http://127.0.0.1:19101/v1/station/originman-env/prepare',
       expect.objectContaining({ method: 'POST' }),
     );
+
+    const conflict = await call(
+      routeHandler(
+        buildRouter({ resolveDeviceAgentUrl: linked }),
+        'post',
+        '/api/sim2real/board-station/originman-env/prepare',
+      ),
+      {
+        method: 'POST',
+        query: { deviceId: 'x5-real-001' },
+        body: { stopOriginmanService: true, startOriginmanService: true },
+      },
+    );
+    expect(conflict.statusCode).toBe(400);
+    expect(conflict.body).toMatchObject({ error: 'ORIGINMAN_ENV_CONFLICTING_SERVICE_ACTION' });
+
+    const startMock = mockAgent(200, {
+      ok: true,
+      actionsExecuted: [
+        { action: 'startOriginmanService', ok: true, detail: 'started' },
+        { action: 'installOpencv', ok: true, detail: 'installed' },
+      ],
+      env: { originmanServiceActive: true, cv2Available: true, readyForTeleop: true },
+    });
+    const started = await call(
+      routeHandler(
+        buildRouter({ resolveDeviceAgentUrl: linked }),
+        'post',
+        '/api/sim2real/board-station/originman-env/prepare',
+      ),
+      {
+        method: 'POST',
+        query: { deviceId: 'x5-real-001' },
+        body: { startOriginmanService: true, installOpencv: true },
+      },
+    );
+    expect(started.statusCode).toBe(200);
+    expect(started.body).toMatchObject({ ok: true, deviceId: 'x5-real-001' });
+    const sentBody = JSON.parse(
+      String((startMock.mock.calls.at(-1)?.[1] as { body?: string })?.body),
+    );
+    expect(sentBody).toMatchObject({
+      stopOriginmanService: false,
+      startOriginmanService: true,
+      installOnnxruntime: false,
+      installOpencv: true,
+    });
   });
 
   it('originman-cpu-bundle/calibrate validates arguments and forwards check/apply', async () => {

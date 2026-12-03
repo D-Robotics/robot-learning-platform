@@ -192,6 +192,34 @@ try {
     path.join('services', 'sim2real-web', 'originman-act-onnx.py'),
     path.join('dist-server', 'services', 'sim2real-web', 'originman-act-onnx.py'),
   );
+  // Ship the X5/S100 board-agent bundle and systemd units so one-click SSH
+  // agent install/upgrade works from compiled dist-server releases as well.
+  for (const file of [
+    'board-agent-x5.py',
+    'board_ipc.py',
+    'board_onnx_numpy.py',
+    'board_originman_dance_cpu.py',
+    'board_originman_teleop.py',
+    'board-drive-publisher.py',
+    'board-telemetry-node.py',
+    'board-policy-runtime.py',
+    'board-joint-policy-runtime.py',
+    'board-telemetry-uploader.py',
+    'rdk-board-agent.service',
+    'rdk-board-telemetry-uploader.service',
+  ]) {
+    copyFile(
+      path.join('services', 'sim2real-web', file),
+      path.join('dist-server', 'services', 'sim2real-web', file),
+    );
+  }
+  for (const file of [
+    'rdk-x5-originbot-real.json',
+    'rdk-x5-microduck-leg.json',
+    'rdk-s100-generic-drive.json',
+  ]) {
+    copyFile(path.join('profiles', file), path.join('dist-server', 'profiles', file));
+  }
 
   // The web installer serves this dependency-free agent to user machines.
   copyFile(
@@ -203,6 +231,8 @@ try {
   // intentionally kept beside the server output so an operator can run a
   // post-deploy probe or a maintenance-window backup without a source checkout.
   for (const file of [
+    'install-x5-board-agent.sh',
+    'deploy-x5-board-agent.sh',
     'verify-production-config.mjs',
     'verify-production-config.test.mjs',
     'probe-sim2real.mjs',

@@ -2032,17 +2032,82 @@ export async function connectAuthenticatedCore({
       return { ...receipt, ...status, phase: 'rehearsal' };
     },
     async originmanBoardEnv(
-      { action = 'check', deviceId, stopOriginmanService, installOnnxruntime, wheelDir } = {},
+      {
+        action = 'check',
+        deviceId,
+        connectionId,
+        stopOriginmanService,
+        startOriginmanService,
+        installOnnxruntime,
+        installOpencv,
+        wheelDir,
+        profile,
+        confirm,
+      } = {},
       { signal } = {},
     ) {
       const { accountId, cookie: sessionCookie } = await verifiedWorkspaceSession();
-      const timeoutMs = action === 'prepare' && installOnnxruntime ? 190_000 : 30_000;
+      const timeoutMs =
+        action === 'deploy-agent' || (action === 'prepare' && (installOnnxruntime || installOpencv))
+          ? 190_000
+          : 30_000;
       const requestSignal = AbortSignal.any([
         AbortSignal.timeout(timeoutMs),
         ...(signal ? [signal] : []),
       ]);
       const read = (route, options) =>
         readWorkspaceJson(route, requestSignal, accountId, options, sessionCookie);
+
+      if (action === 'deploy-agent') {
+        if (confirm !== true) {
+          return {
+            ok: false,
+            status: 'needs-confirmation',
+            stopWorkflow: true,
+            nextAction:
+              '安装或升级板端 rdk-board-agent 会通过 SSH 更新板端代码并重启服务（不覆盖 agent.env）。请先获用户明确确认后，再传入 confirm: true 执行。',
+          };
+        }
+        let targetConnId = typeof connectionId === 'string' ? connectionId.trim() : '';
+        if (!targetConnId) {
+          const listing = await read('/device-connections');
+          const connections = Array.isArray(listing?.connections) ? listing.connections : [];
+          if (connections.length === 1) {
+            targetConnId = String(connections[0].id || '');
+          } else if (connections.length === 0) {
+            return {
+              ok: false,
+              status: 'blocked',
+              blocker: 'no-saved-ssh-connection',
+              stopWorkflow: true,
+              nextAction:
+                '当前没有已登记的 SSH 设备连接，请先在「真机」页面添加 SSH 设备，或在同局域网电脑执行 scripts/install-x5-board-agent.sh && scripts/deploy-x5-board-agent.sh。',
+            };
+          } else {
+            return {
+              ok: true,
+              status: 'select-connection',
+              stopWorkflow: true,
+              connections: connections.map((c) => ({
+                id: c.id,
+                label: c.label || c.host || c.id,
+                host: c.host,
+              })),
+              nextAction:
+                '检测到多个已登记 SSH 连接，请明确指定 connectionId 再安装/升级板端 Agent。',
+            };
+          }
+        }
+        return read(`/device-connections/${encodeURIComponent(targetConnId)}/deploy-agent`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            confirm: true,
+            ...(profile ? { profile } : {}),
+          }),
+        });
+      }
+
       const { devices } = await read('/board-station/devices');
       const eligible = Array.isArray(devices)
         ? devices.filter((item) => item?.boardPlatform === 'rdk-x5' && item.status === 'connected')
@@ -2084,7 +2149,9 @@ export async function connectAuthenticatedCore({
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
             ...(stopOriginmanService === true ? { stopOriginmanService: true } : {}),
+            ...(startOriginmanService === true ? { startOriginmanService: true } : {}),
             ...(installOnnxruntime === true ? { installOnnxruntime: true } : {}),
+            ...(installOpencv === true ? { installOpencv: true } : {}),
             ...(wheelDir ? { wheelDir } : {}),
           }),
         });

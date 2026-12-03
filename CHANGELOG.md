@@ -4,6 +4,14 @@
 （`npm run verify`）的提交；门禁含 API 契约、UI IA、escape 审计、训练溯源与
 本地 E2E 冒烟。
 
+## 0.7.43（2026-12）
+
+### OriginMan RDK X5 零额外依赖 50 Hz 推理与全端一键板端环境体检/修复/部署
+
+- **零额外依赖纯 NumPy ONNX 推理引擎（不降精度、不降频率、免装 `onnxruntime`）**：新增 `services/sim2real-web/board_onnx_numpy.py`（纯 Python protobuf + NumPy 解析与执行，覆盖 MLP 与 10 套官方参考舞 ONNX 全部算子，与 `onnxruntime 1.19.2` 实测最大浮点误差 `< 5e-6`、50 Hz 实时单步 `< 5 ms`，遇到 `Conv` 等非 MLP 算子或外置权重严格 fail-closed）；同步接入 `board_originman_dance_cpu.py` 与离线部署包单文件 `originman-act-onnx.py`（保持 8 文件部署包契约，出厂 RDK X5 无需 `pip install onnxruntime` 即可离线跑通 `--preflight` / `--dry-synthetic` / `--safe`），并纳入 `deploy-x5-board-agent.sh`、`copy-server-assets.mjs` 与 `verify:originman-contracts`。
+- **双向 `originman.service` 启停、可选 `cv2` 安装与一键 SSH 安装/升级 BoardAgent API**：升级 `board-agent-x5.py`、`local-board-agent.mjs` 与 `POST /api/sim2real/board-station/originman-env/prepare`（有 `numpy` 时缺 `onnxruntime` 不再阻断 `readyForPreflight`，新增 `inferenceMode` / `zeroExtraDepsReady` / `optionalHints` / `readyForTeleop`，支持 `startOriginmanService` 与 `installOpencv` 并拒绝 `stop+start` 冲突）；`install-x5-board-agent.sh` 与 `deploy-x5-board-agent.sh` 支持 `RDK_X5_SSH_PORT` 与 `RDK_X5_SSH_NONINTERACTIVE`；新增 `deployBoardAgentOverSsh` 与 `POST /api/sim2real/device-connections/:connectionId/deploy-agent`（强制 `confirm: true`、私网云端 422 快速失败并附一键本地命令、按 install → deploy → enable 顺序执行并自动重连探测），同步更新 OpenAPI 3.1 契约。
+- **高易用性全端一键体检与修复（Run 详情页 + 3D 实时操控台 + 设备管理 + MCP 插件）**：`originman-reference-run.html` / `run-detail-page.mjs` 新增 X5 环境体检条（自动识别纯 NumPy 零额外依赖就绪、一键停/启 `originman.service`、按需安装 `cv2`）；3D 仿真工作台 `originman-live-teleop.mjs` 新增板端环境快捷条（一键启动 `originman.service` 恢复 ROS2 遥操、按需装画中画 `cv2`、离线一键装/升 Agent）；`#deploy` 设备管理新增 SSH 设备行「装/升 Agent」二次确认按钮；插件扩展 `rdk_originman_board_env`（保持核心 72 工具不膨胀），支持 `action: "deploy-agent"`、`startOriginmanService` 与 `installOpencv`。
+
 ## 0.7.42（2026-12）
 
 ### OriginMan 游戏化真机遥操双闭环、训练实时 3D 演进回放与新电脑 Studio 通用插件零脚本直装

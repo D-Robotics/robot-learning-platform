@@ -614,6 +614,11 @@ assert.match(
 );
 assert.match(
   deployX5Source,
+  /files="[^"]*board_onnx_numpy\.py/,
+  'X5 rollback must include the zero-dependency NumPy ONNX fallback module',
+);
+assert.match(
+  deployX5Source,
   /systemctl stop rdk-board-agent\.service[\s\S]*mv -f "\$backup\/\$file"/,
   'X5 deployment rollback must stop the live agent before restoring files',
 );
@@ -747,6 +752,7 @@ const pythonFiles = [
   'services/mujoco-web/install-nginx-route.py',
   'services/sim2real-web/install-nginx-route.py',
   'services/sim2real-web/board_ipc.py',
+  'services/sim2real-web/board_onnx_numpy.py',
   'services/sim2real-web/board-agent-x5.py',
   'services/sim2real-web/board_originman_teleop.py',
   'services/sim2real-web/board-drive-publisher.py',

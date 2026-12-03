@@ -150,7 +150,7 @@
     "verify:golden-path": "vitest run --configLoader runner shared/rdk-golden-path.test.ts",
     "verify:microduck-recurrent": "node scripts/verify-microduck-recurrent.mjs",
     "verify:board-policy-batch": "python3 services/sim2real-web/board-policy-batch.test.py",
-    "verify:originman-contracts": "python3 engines/originman-dance-ppo/test_asset_provenance.py && python3 services/sim2real-web/board-originman-dance-cpu.test.py && python3 services/sim2real-web/originman-act-onnx.test.py && python3 services/sim2real-web/board-originman-teleop.test.py",
+    "verify:originman-contracts": "python3 engines/originman-dance-ppo/test_asset_provenance.py && python3 services/sim2real-web/board-onnx-numpy.test.py && python3 services/sim2real-web/board-originman-dance-cpu.test.py && python3 services/sim2real-web/originman-act-onnx.test.py && python3 services/sim2real-web/board-originman-teleop.test.py",
     "verify:microduck-rl-parity": "python3 engines/microduck-rl-adapter/parity_check.py --self-test",
     "verify:arm-acceptance": "node scripts/verify-arm-acceptance.mjs",
     "verify:ci:static": "npm run format:check && npm run lint -- --max-warnings=0 && npx tsc -p tsconfig.build.json --noEmit",

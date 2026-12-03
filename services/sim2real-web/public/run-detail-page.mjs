@@ -1365,7 +1365,7 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
   if (x5Commands && canCpuBundle) {
     const shortId = runId.slice(0, 8);
     x5Commands.textContent = [
-      `# 1) 板端解压并执行零致动自检（SHA256 + 50Hz ONNX + 硬件只读）`,
+      `# 1) 板端解压并执行零致动自检（SHA256 + 内置纯 NumPy 50Hz ONNX 推理免装 onnxruntime + 硬件只读）`,
       `unzip -o originman-x5-cpu-${runId}.zip -d originman-cpu-${shortId} && cd originman-cpu-${shortId}`,
       `python3 act_onnx.py --bundle . --preflight`,
       `# 2) 若提示 originman_service_active，先停服务再复检`,
@@ -1998,6 +1998,8 @@ export async function startRunDetail({
   telemetryLoadButton?.addEventListener('click', loadTelemetryCurves);
   const x5DeviceSelect = document.getElementById('run-x5-device');
   const x5RefreshButton = document.getElementById('run-x5-refresh');
+  const x5EnvCheckButton = document.getElementById('run-x5-env-check');
+  const x5EnvBar = document.getElementById('run-x5-env-bar');
   const x5RehearseButton = document.getElementById('run-x5-rehearse');
   const x5StagePreflightButton = document.getElementById('run-x5-stage-preflight');
   const x5CopyCommandsButton = document.getElementById('run-x5-copy-commands');
@@ -2168,6 +2170,7 @@ export async function startRunDetail({
   };
   const syncX5RehearseState = () => {
     const hasDevice = Boolean(x5DeviceSelect?.value);
+    if (x5EnvCheckButton) x5EnvCheckButton.disabled = !hasDevice;
     if (x5RehearseButton) x5RehearseButton.disabled = !hasDevice;
     if (x5StagePreflightButton) {
       const canBundle =
@@ -2178,6 +2181,160 @@ export async function startRunDetail({
     if (x5BoardRunDevice && !x5BoardRunDevice.value && x5DeviceSelect?.value) {
       x5BoardRunDevice.value = x5DeviceSelect.value;
     }
+    if (!hasDevice && x5EnvBar) {
+      x5EnvBar.hidden = true;
+      x5EnvBar.replaceChildren();
+    }
+  };
+  const renderX5EnvBar = (deviceId, env) => {
+    if (!x5EnvBar || !env || typeof env !== 'object') return;
+    x5EnvBar.replaceChildren();
+    const pills = document.createElement('div');
+    pills.className = 'x5-env-pills';
+    const actions = document.createElement('div');
+    actions.className = 'x5-env-actions';
+    const addPill = (label, tone) => {
+      const span = document.createElement('span');
+      span.className = 'x5-env-pill';
+      if (tone) span.dataset.tone = tone;
+      span.textContent = label;
+      pills.append(span);
+    };
+    const addAction = (label, handler) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = label;
+      btn.addEventListener('click', () => void handler(btn));
+      actions.append(btn);
+    };
+    if (env.agentUpgradeRequired === true) {
+      addPill('BoardAgent 需升级', 'warn');
+      addPill('升级后支持在线环境体检与免装 onnxruntime 推理', 'info');
+    } else {
+      if (env.inferenceMode === 'onnxruntime' || env.onnxruntime) {
+        addPill(`ONNXRuntime ${env.onnxruntime || '就绪'}`, 'ok');
+      } else if (env.inferenceMode === 'numpy-mlp-fallback' || env.zeroExtraDepsReady) {
+        addPill('零额外依赖就绪（内置纯 NumPy 50Hz）', 'ok');
+      } else {
+        addPill('缺少 numpy', 'warn');
+      }
+      if (env.originmanServiceActive === true) {
+        addPill('originman.service 运行中（占用串口）', 'warn');
+        addAction('⏹ 一键停止 originman.service 释放串口', async (btn) => {
+          btn.disabled = true;
+          await runX5EnvPrepare(deviceId, { stopOriginmanService: true }, '正在停止 originman.service 释放 /dev/ttyS1…');
+        });
+      } else if (env.originmanServiceActive === false) {
+        addPill('串口已释放（可跑策略）', 'ok');
+        addAction('▶ 恢复 originman.service（切回遥操）', async (btn) => {
+          btn.disabled = true;
+          await runX5EnvPrepare(deviceId, { startOriginmanService: true }, '正在恢复 originman.service…');
+        });
+      }
+      if (env.serialDevicePresent === true) {
+        addPill('/dev/ttyS1 就绪', 'ok');
+      } else if (env.serialDevicePresent === false) {
+        addPill('未检测到 /dev/ttyS1', 'warn');
+      }
+      const cams = Array.isArray(env.cameraDevices) ? env.cameraDevices : [];
+      if (cams.length > 0 && env.cv2Available === false) {
+        addPill('相机画中画待装 cv2（可选）', 'info');
+        addAction('📦 安装画中画依赖 (cv2)', async (btn) => {
+          btn.disabled = true;
+          await runX5EnvPrepare(deviceId, { installOpencv: true }, '正在板端安装 opencv-python-headless（仅画中画需要）…');
+        });
+      }
+    }
+    x5EnvBar.append(pills);
+    if (actions.childNodes.length > 0) x5EnvBar.append(actions);
+    x5EnvBar.hidden = false;
+  };
+  const runX5EnvPrepare = async (deviceId, body, progressMessage) => {
+    if (!deviceId) return;
+    if (x5EnvCheckButton) x5EnvCheckButton.disabled = true;
+    text(document, 'run-x5-status', progressMessage);
+    try {
+      const url = new URL('./api/v1/duck/board-station/originman-env/prepare', location.href);
+      url.searchParams.set('deviceId', deviceId);
+      const res = await fetchImpl(url.href, {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const payload = await res.json().catch(() => null);
+      if (!res.ok || payload?.ok !== true) {
+        throw Error(payload?.message || payload?.error || '板端环境准备未完成。');
+      }
+      if (payload.env) renderX5EnvBar(deviceId, payload.env);
+      const blockers = Array.isArray(payload.env?.blockers) ? payload.env.blockers : [];
+      text(
+        document,
+        'run-x5-status',
+        blockers.length
+          ? `板端环境操作已完成（${deviceId}），当前剩余提示：${blockers.join('、')}。`
+          : `板端环境已就绪（${deviceId}），无需额外装包即可执行 50 Hz 验收或一键推包自检。`,
+      );
+    } catch (cause) {
+      text(document, 'run-x5-status', cause.message || '板端环境准备请求失败。');
+    } finally {
+      syncX5RehearseState();
+    }
+  };
+  const probeSelectedX5Env = async (deviceId, { quiet = true } = {}) => {
+    if (!deviceId) return null;
+    if (!quiet) {
+      if (x5EnvCheckButton) x5EnvCheckButton.disabled = true;
+      text(document, 'run-x5-status', `正在体检 ${deviceId} 的板端运行环境…`);
+    }
+    try {
+      const eUrl = new URL('./api/v1/duck/board-station/originman-env', location.href);
+      eUrl.searchParams.set('deviceId', deviceId);
+      const eRes = await fetchImpl(eUrl.href, { credentials: 'same-origin', cache: 'no-store' });
+      const eJson = await eRes.json().catch(() => null);
+      if (eRes.ok && eJson && eJson.ok === true) {
+        renderX5EnvBar(deviceId, eJson);
+        if (!quiet) {
+          const blockers = Array.isArray(eJson.blockers) ? eJson.blockers : [];
+          const engineText =
+            eJson.inferenceMode === 'onnxruntime' || eJson.onnxruntime
+              ? `ONNXRuntime ${eJson.onnxruntime || '就绪'}`
+              : eJson.inferenceMode === 'numpy-mlp-fallback' || eJson.zeroExtraDepsReady
+                ? '内置纯 NumPy 50Hz 推理（免装 onnxruntime）'
+                : '缺少 numpy';
+          text(
+            document,
+            'run-x5-status',
+            eJson.agentUpgradeRequired
+              ? `板端 ${deviceId} 的 BoardAgent 版本较旧：${eJson.upgradeGuidance || '请升级板端 agent'}。`
+              : blockers.length
+                ? `板端体检完成（${deviceId}，${engineText}），阻断项：${blockers.join('、')}，可点上方按钮一键处理。`
+                : `板端体检全部通过（${deviceId}，${engineText}），可直接执行 50 Hz 验收或一键推包自检。`,
+          );
+        }
+        return eJson;
+      }
+      if (!quiet) {
+        text(document, 'run-x5-status', eJson?.message || '暂无法读取板端环境状态。');
+      }
+    } catch (cause) {
+      if (!quiet) {
+        text(document, 'run-x5-status', cause.message || '板端环境体检请求失败。');
+      }
+    } finally {
+      if (!quiet) syncX5RehearseState();
+    }
+    return null;
+  };
+  const onX5DeviceChange = () => {
+    syncX5RehearseState();
+    const deviceId = x5DeviceSelect?.value;
+    if (deviceId) void probeSelectedX5Env(deviceId, { quiet: true });
+  };
+  const onX5EnvCheckClick = () => {
+    const deviceId = x5DeviceSelect?.value;
+    if (deviceId) void probeSelectedX5Env(deviceId, { quiet: false });
   };
   const probeSelectedX5Health = async (deviceId, count) => {
     try {
@@ -2197,6 +2354,7 @@ export async function startRunDetail({
       /* keep optimistic list message when health probe is unavailable in offline test stubs */
     }
     text(document, 'run-x5-status', `已发现 ${count} 台在线 RDK X5，可执行 50 Hz 零致动推理验收或一键推包只读自检。`);
+    void probeSelectedX5Env(deviceId, { quiet: true });
   };
   const loadX5Devices = async () => {
     if (!x5DeviceSelect || !x5RefreshButton) return;
@@ -2350,8 +2508,9 @@ export async function startRunDetail({
     boardRunsLoadedOnce = true;
     void loadBoardRunLedger(false);
   };
-  x5DeviceSelect?.addEventListener('change', syncX5RehearseState);
+  x5DeviceSelect?.addEventListener('change', onX5DeviceChange);
   x5RefreshButton?.addEventListener('click', loadX5Devices);
+  x5EnvCheckButton?.addEventListener('click', onX5EnvCheckClick);
   x5RehearseButton?.addEventListener('click', runX5CpuRehearsal);
   x5StagePreflightButton?.addEventListener('click', runX5StagePreflight);
   x5CopyCommandsButton?.addEventListener('click', copyX5Commands);
@@ -2506,8 +2665,9 @@ export async function startRunDetail({
       if (cancelConfirmTimer !== null) clearTimeoutImpl(cancelConfirmTimer);
       replayRetry?.removeEventListener('click', retryReplay);
       independentButton?.removeEventListener('click', startIndependentReview);
-      x5DeviceSelect?.removeEventListener('change', syncX5RehearseState);
+      x5DeviceSelect?.removeEventListener('change', onX5DeviceChange);
       x5RefreshButton?.removeEventListener('click', loadX5Devices);
+      x5EnvCheckButton?.removeEventListener('click', onX5EnvCheckClick);
       x5RehearseButton?.removeEventListener('click', runX5CpuRehearsal);
       x5StagePreflightButton?.removeEventListener('click', runX5StagePreflight);
       x5CopyCommandsButton?.removeEventListener('click', copyX5Commands);

@@ -5831,6 +5831,42 @@ describe('Sim2Real HTTP routes', () => {
       ok: false,
       error: 'SIM2REAL_PRIVATE_LAN_REQUIRES_BRIDGE',
     });
+
+    // 3. deploy-agent requires explicit confirm and fails fast on private LAN with copyable oneLineCommand.
+    const noConfirm = await invoke(
+      router,
+      'post',
+      '/api/sim2real/device-connections/:connectionId/deploy-agent',
+      {
+        headers: { 'x-test-account': 'alice' },
+        params: { connectionId: savedId },
+        body: {},
+      },
+    );
+    expect(noConfirm.statusCode).toBe(400);
+    expect(noConfirm.body).toMatchObject({
+      ok: false,
+      error: 'SIM2REAL_DEPLOY_AGENT_CONFIRM_REQUIRED',
+    });
+
+    const blockedDeploy = await invoke(
+      router,
+      'post',
+      '/api/sim2real/device-connections/:connectionId/deploy-agent',
+      {
+        headers: { 'x-test-account': 'alice' },
+        params: { connectionId: savedId },
+        body: { confirm: true },
+      },
+    );
+    expect(blockedDeploy.statusCode).toBe(422);
+    expect(blockedDeploy.body).toMatchObject({
+      ok: false,
+      error: 'SIM2REAL_PRIVATE_LAN_REQUIRES_BRIDGE',
+    });
+    expect(String((blockedDeploy.body as { oneLineCommand?: string }).oneLineCommand)).toContain(
+      'RDK_X5_SSH_TARGET=root@192.168.127.10',
+    );
   });
 });
 

@@ -2261,7 +2261,7 @@ export function registerSim2RealBoardStationRoutes(
     }),
   );
 
-  // Controlled OriginMan X5 environment preparation (stop originman.service / install onnxruntime).
+  // Controlled OriginMan X5 environment preparation (stop/start originman.service, optional onnxruntime/opencv install).
   router.post(
     api('/board-station/originman-env/prepare'),
     wrapAsync(async (request, response) => {
@@ -2293,27 +2293,45 @@ export function registerSim2RealBoardStationRoutes(
           ? (request.body as Record<string, unknown>)
           : {};
       const stopOriginmanService = body.stopOriginmanService === true;
+      const startOriginmanService = body.startOriginmanService === true;
       const installOnnxruntime = body.installOnnxruntime === true;
+      const installOpencv = body.installOpencv === true;
       const wheelDir =
         typeof body.wheelDir === 'string' && body.wheelDir.trim()
           ? body.wheelDir.trim().slice(0, 260)
           : undefined;
-      if (!stopOriginmanService && !installOnnxruntime) {
+      if (stopOriginmanService && startOriginmanService) {
+        sendApiError(
+          response,
+          400,
+          'ORIGINMAN_ENV_CONFLICTING_SERVICE_ACTION',
+          'stopOriginmanService 与 startOriginmanService 不能同时开启。',
+        );
+        return;
+      }
+      if (
+        !stopOriginmanService &&
+        !startOriginmanService &&
+        !installOnnxruntime &&
+        !installOpencv
+      ) {
         sendApiError(
           response,
           400,
           'ORIGINMAN_ENV_ACTION_REQUIRED',
-          '请至少指定一项环境准备动作（stopOriginmanService 或 installOnnxruntime）。',
+          '请至少指定一项环境准备动作（stopOriginmanService、startOriginmanService、installOnnxruntime 或 installOpencv）。',
         );
         return;
       }
       const agent = await stationAgentFetchWithStatus('/v1/station/originman-env/prepare', {
         ...options,
         method: 'POST',
-        timeoutMs: installOnnxruntime ? 185_000 : 20_000,
+        timeoutMs: installOnnxruntime || installOpencv ? 185_000 : 20_000,
         body: JSON.stringify({
           stopOriginmanService,
+          startOriginmanService,
           installOnnxruntime,
+          installOpencv,
           ...(wheelDir ? { wheelDir } : {}),
         }),
       });

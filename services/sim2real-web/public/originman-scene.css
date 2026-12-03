@@ -937,6 +937,41 @@
   min-width: 0;
   font-size: var(--fs-meta);
 }
+.originman-teleop-env {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--ui-radius-md);
+  background: var(--panel);
+  font-size: var(--fs-meta);
+}
+.originman-teleop-env[hidden] {
+  display: none;
+}
+.originman-teleop-env[data-tone='ok'] {
+  border-color: var(--green-border);
+  background: var(--green-soft);
+  color: var(--green-text);
+}
+.originman-teleop-env[data-tone='warn'] {
+  border-color: var(--amber-border);
+  background: var(--amber-soft);
+  color: var(--amber-text);
+}
+.originman-teleop-env-text {
+  color: inherit;
+  font-weight: 600;
+}
+.originman-teleop-env-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
 .originman-teleop-gate {
   display: grid;
   gap: 8px;

@@ -160,16 +160,18 @@
           <section id="run-x5-cpu-panel" aria-labelledby="run-x5-cpu-heading" hidden>
             <div class="section-heading">
               <h3 id="run-x5-cpu-heading">RDK X5 CPU 部署与零致动推理验收</h3>
-              <span>无需 BPU 量化</span>
+              <span>无需 BPU 量化 · 免装 onnxruntime</span>
             </div>
-            <p>OriginMan 采用 X5 CPU（ONNX Runtime CPUExecutionProvider，50 Hz）直接推理。可下载上方完整部署包（含本轮 <code>policy.onnx</code>、<code>ref.npz</code>、<code>manifest.json</code>、<code>joint_map.json</code> 与带安全守卫的 <code>act_onnx.py</code>）由讲师现场扶机确认启动，或连接实体 X5 在线跑 100 周期零致动时延验收。</p>
+            <p>OriginMan 支持 X5 CPU 50 Hz 零额外依赖直接推理（已装 <code>onnxruntime</code> 时优先使用，未装时自动切内置纯 NumPy 推理，误差 &lt; 5e-6，无需联网装包）。可下载上方完整部署包（含本轮 <code>policy.onnx</code>、<code>ref.npz</code>、<code>manifest.json</code>、<code>joint_map.json</code> 与带安全守卫的 <code>act_onnx.py</code>）由讲师现场扶机确认启动，或连接实体 X5 一键体检环境并跑 100 周期零致动时延验收。</p>
             <p class="x5-action-row">
               <label for="run-x5-device">目标 X5 板卡</label>
               <select id="run-x5-device"><option value="">尚未加载设备</option></select>
               <button type="button" id="run-x5-refresh">刷新 X5 设备</button>
+              <button type="button" id="run-x5-env-check" disabled>一键体检板端环境</button>
               <button type="button" id="run-x5-rehearse" disabled>运行 50Hz CPU 零致动验收</button>
               <button type="button" id="run-x5-stage-preflight" disabled>一键推包到 X5 并只读自检</button>
             </p>
+            <div id="run-x5-env-bar" class="x5-env-bar" hidden aria-live="polite"></div>
             <p id="run-x5-status" role="status" aria-live="polite">点击「刷新 X5 设备」查看当前账号已接通的 RDK X5。</p>
             <details class="experiment-details" id="run-x5-board-run-details">
               <summary>板端四步命令与真机回执登记</summary>

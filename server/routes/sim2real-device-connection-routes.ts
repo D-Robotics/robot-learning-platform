@@ -8,6 +8,7 @@ import {
   closeDeviceConnectionTunnel,
   createDeviceConnection,
   deleteDeviceConnection,
+  deployBoardAgentOverSsh,
   deviceConnectionAgentUrl,
   listDeviceConnections,
   markConnectionCheck,
@@ -362,6 +363,129 @@ export function registerSim2RealDeviceConnectionRoutes(
           },
           result.url,
         ),
+        probe: result.probe,
+      });
+    }),
+  );
+
+  /**
+   * POST /device-connections/:id/deploy-agent — one-click SSH install/upgrade
+   * of rdk-board-agent on the saved board connection, followed by reconnect.
+   */
+  router.post(
+    api('/device-connections/:connectionId/deploy-agent'),
+    wrapAsync(async (request, response) => {
+      const owner = requestOwner(request, response);
+      if (owner === null) return;
+      const id = String(request.params.connectionId || '');
+      const body =
+        request.body && typeof request.body === 'object' && !Array.isArray(request.body)
+          ? (request.body as Record<string, unknown>)
+          : {};
+      if (body.confirm !== true) {
+        noStore(response);
+        sendApiError(
+          response,
+          400,
+          'SIM2REAL_DEPLOY_AGENT_CONFIRM_REQUIRED',
+          '请显式确认（confirm: true）后再在目标开发板上安装或升级 rdk-board-agent。',
+          { retryable: false },
+        );
+        return;
+      }
+      const profile =
+        typeof body.profile === 'string' && body.profile.trim()
+          ? body.profile.trim()
+          : 'rdk-x5-originbot-real.json';
+      const [desktop, relayDevices] = await Promise.all([
+        studioDesktopBridge.catalog(),
+        Promise.resolve(listDesktopRelayDevices?.(owner) ?? []),
+      ]);
+      const bridgeDevice =
+        desktop.devices.find((item) => item.id === id) ??
+        relayDevices.find((item) => item.id === id);
+      if (bridgeDevice) {
+        const record = bridgeDevice as Record<string, unknown>;
+        const host = String(record.host ?? '192.168.127.10');
+        const user = String(record.username ?? 'root');
+        const port = Number(record.port ?? 22);
+        const portEnv = port && port !== 22 ? `RDK_X5_SSH_PORT=${port} ` : '';
+        const oneLineCommand = `${portEnv}RDK_X5_SSH_TARGET=${user}@${host} RDK_X5_PROFILE_NAME=${profile} ./scripts/install-x5-board-agent.sh && ${portEnv}RDK_X5_SSH_TARGET=${user}@${host} RDK_X5_PROFILE_NAME=${profile} ./scripts/deploy-x5-board-agent.sh && ${portEnv}RDK_X5_SSH_TARGET=${user}@${host} RDK_X5_PROFILE_NAME=${profile} ./scripts/install-x5-board-agent.sh --enable`;
+        noStore(response);
+        sendApiError(
+          response,
+          409,
+          'SIM2REAL_STUDIO_BRIDGE_USE_LOCAL_SCRIPT',
+          '该设备通过 RDK Studio 本地桥接接入，服务端无直连 SSH 权限；请在与板卡同局域网的开发机执行下方一键命令安装/升级板端 Agent。',
+          { retryable: false, oneLineCommand },
+        );
+        return;
+      }
+      const savedRecord = listDeviceConnections(multiUser ? owner : undefined).find(
+        (item) => item.id === id,
+      );
+      if (!savedRecord) {
+        connectionError(response, 'NOT_FOUND', '连接记录不存在。');
+        return;
+      }
+      const portEnv = savedRecord.port !== 22 ? `RDK_X5_SSH_PORT=${savedRecord.port} ` : '';
+      const oneLineCommand = `${portEnv}RDK_X5_SSH_TARGET=${savedRecord.username}@${savedRecord.host} RDK_X5_PROFILE_NAME=${profile} ./scripts/install-x5-board-agent.sh && ${portEnv}RDK_X5_SSH_TARGET=${savedRecord.username}@${savedRecord.host} RDK_X5_PROFILE_NAME=${profile} ./scripts/deploy-x5-board-agent.sh && ${portEnv}RDK_X5_SSH_TARGET=${savedRecord.username}@${savedRecord.host} RDK_X5_PROFILE_NAME=${profile} ./scripts/install-x5-board-agent.sh --enable`;
+      if (
+        multiUser &&
+        isPrivateLanHost(savedRecord.host) &&
+        process.env.RDK_SIM2REAL_ALLOW_CLOUD_PRIVATE_SSH !== '1'
+      ) {
+        noStore(response);
+        sendApiError(
+          response,
+          422,
+          'SIM2REAL_PRIVATE_LAN_REQUIRES_BRIDGE',
+          `云端服务无法直连私网/USB 地址 ${savedRecord.host} 推送板端 Agent；请在与开发板同局域网的宿主机执行下方一键命令安装/升级 rdk-board-agent（已内置免 onnxruntime 纯 NumPy 推理）。`,
+          { retryable: false, host: savedRecord.host, oneLineCommand },
+        );
+        return;
+      }
+      const result = await deployBoardAgentOverSsh(id, multiUser ? owner : undefined, {
+        profile,
+      });
+      if ('error' in result) {
+        if (result.error === 'INVALID_PROFILE') {
+          noStore(response);
+          sendApiError(
+            response,
+            400,
+            'SIM2REAL_DEPLOY_AGENT_INVALID_PROFILE',
+            result.detail || '不支持的板端 Profile。',
+            { retryable: false },
+          );
+          return;
+        }
+        if (result.error === 'NOT_FOUND' || result.error === 'SSH_UNAVAILABLE') {
+          connectionError(response, result.error, result.detail || result.error);
+          return;
+        }
+        noStore(response);
+        sendApiError(
+          response,
+          502,
+          `SIM2REAL_DEPLOY_AGENT_${result.error}`,
+          result.detail || '板端 Agent 安装或升级失败。',
+          { retryable: true, steps: result.steps, oneLineCommand },
+        );
+        return;
+      }
+      const updated =
+        listDeviceConnections(multiUser ? owner : undefined).find((item) => item.id === id) ??
+        savedRecord;
+      noStore(response);
+      response.json({
+        ok: true,
+        deployed: true,
+        restarted: true,
+        profile: result.profile,
+        steps: result.steps,
+        output: result.output,
+        connection: serializeConnection(updated, result.tunnelUrl),
         probe: result.probe,
       });
     }),

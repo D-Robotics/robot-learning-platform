@@ -1432,6 +1432,59 @@ class OriginManCpuBundleStagePreflightContract(unittest.TestCase):
         self.assertEqual(len(prep["actionsExecuted"]), 2)
         self.assertTrue(any("onnxruntime<1.22" in arg for arg in pip_cmds[0]))
 
+    def test_env_check_zero_extra_deps_and_bidirectional_service_and_opencv(self):
+        # Missing onnxruntime must NOT block preflight when numpy is installed.
+        with mock.patch.object(self.agent.os.path, "exists", return_value=True):
+            shadow = os.path.join(self.root, "no_ort")
+            os.makedirs(shadow, exist_ok=True)
+            with open(os.path.join(shadow, "onnxruntime.py"), "w", encoding="utf-8") as fh:
+                fh.write("raise ImportError('no ort')\n")
+            prev_pp = os.environ.get("PYTHONPATH")
+            os.environ["PYTHONPATH"] = shadow + (":" + prev_pp if prev_pp else "")
+            try:
+                snap = self.agent.originman_env_check(
+                    bundle_root=self.root,
+                    python_bin=sys.executable,
+                    service_probe=lambda: False,
+                )
+            finally:
+                if prev_pp is None:
+                    os.environ.pop("PYTHONPATH", None)
+                else:
+                    os.environ["PYTHONPATH"] = prev_pp
+        self.assertTrue(snap["ok"])
+        self.assertEqual(snap["inferenceMode"], "numpy-mlp-fallback")
+        self.assertTrue(snap["zeroExtraDepsReady"])
+        self.assertNotIn("onnxruntime_missing", snap["blockers"])
+        self.assertIn("onnxruntime_optional_for_mlp", snap["optionalHints"])
+        self.assertTrue(snap["readyForPreflight"])
+        self.assertIn("originman_service_stopped", snap["teleopBlockers"])
+        self.assertIn("numpy-onnx-fallback", snap["capabilities"])
+
+        conflict = self.agent.originman_env_prepare(
+            {"stopOriginmanService": True, "startOriginmanService": True},
+            bundle_root=self.root,
+            python_bin=sys.executable,
+        )
+        self.assertFalse(conflict["ok"])
+        self.assertEqual(conflict["error"], "ORIGINMAN_ENV_CONFLICTING_SERVICE_ACTION")
+
+        pip_cmds = []
+        started_calls = []
+        prep = self.agent.originman_env_prepare(
+            {"startOriginmanService": True, "installOpencv": True},
+            bundle_root=self.root,
+            python_bin=sys.executable,
+            service_starter=lambda: (started_calls.append(1) or True, "started"),
+            service_probe=lambda: True,
+            pip_runner=lambda cmd: (pip_cmds.append(cmd) or True, "installed opencv"),
+        )
+        self.assertTrue(prep["ok"], prep)
+        self.assertEqual(len(started_calls), 1)
+        self.assertEqual([a["action"] for a in prep["actionsExecuted"]], ["startOriginmanService", "installOpencv"])
+        self.assertTrue(any("opencv-python-headless" in arg for arg in pip_cmds[0]))
+        self.assertTrue(prep["env"]["originmanServiceActive"])
+
 
 if __name__ == "__main__":
 

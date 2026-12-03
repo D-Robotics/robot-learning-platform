@@ -11,7 +11,7 @@ description: 导出 OriginMan 跟跳 X5 CPU 部署包并引导上板自检与扶
 
 节拍舞（`dance-v2`）仅支持仿真、X5 零致动验收（`rdk_originman_dance_cpu_rehearse`）与 X5 板端推理闭环 MuJoCo 视频回放（`rdk_originman_board_closed_loop`）；参考跟跳（`custom-policy-originman-reference-v2`，含预置/编排/自定义 `.d6a`/`.npz`/`.json` 导入）按以下自然语言闭环上 RDK X5 真机：
 
-1. **板端环境体检与准备（免手工 SSH）**：调 `rdk_originman_board_env({ action: "check" })` 核对 X5 `onnxruntime`、`originman.service` 串口占用、`/dev/ttyS1` 与 BoardAgent 托管能力；发现阻断项时在用户确认后调 `rdk_originman_board_env({ action: "prepare", stopOriginmanService, installOnnxruntime, wheelDir })` 一键准备。
+1. **板端环境体检与准备（免装 onnxruntime、免手工 SSH）**：内置纯 NumPy 50Hz ONNX 引擎，出厂 RDK X5 只要有系统 Python + NumPy 即可直接推理 MLP/参考跟跳策略（误差 < 5e-6）。调 `rdk_originman_board_env({ action: "check" })` 核对推理后端、`originman.service` 占用状态、`/dev/ttyS1`、相机 `cv2` 与 BoardAgent 版本；用户确认后可调 `rdk_originman_board_env({ action: "prepare", stopOriginmanService | startOriginmanService, installOpencv, installOnnxruntime })` 一键启停服务或按需装包，旧版/新机可直接调 `rdk_originman_board_env({ action: "deploy-agent", confirm: true })` 通过 SSH 一键安装/升级 BoardAgent。
 2. **第一阶段：一键推包 + 零致动自检**：调 `rdk_originman_dance_cpu_rehearse({ runId, deviceId, mode: "stage-preflight" })` 将完整 X5 CPU 部署包推到板端并跑只读 `--preflight`（0 舵机写入），通过后取得短期 `preflightToken`。如需修正个体零位，调 `rdk_originman_board_calibrate({ runId, action: "check" })` 零致动读取 18 路偏差，确认后 `action: "apply"` 安全写回 `joint_map.json` 并自动复验刷新 `preflightToken`。
 3. **强制人工扶机门禁**：自检后**必须停下**，汇报电池电压、IMU 倾角、舵机状态和全舞时长，等用户下一轮明确回复“确认启动/扶稳了”。
 4. **第二阶段：平台托管真机启动、状态监控、急停与自动回执**：收到明确扶机确认后调 `rdk_originman_board_run({ runId, deviceId, preflightToken, confirm: "YES", mode: "safe" })` 启动谨慎首跑（稳后可确认阶梯放权到 `staged` / `full`）；运行中随时用 `rdk_originman_board_status` 查进度，喊停随时调 `rdk_originman_board_stop` 急停。跑完或停机后平台**自动把带板端核验的回执写入部署台账（`attested=true`）**，无需手工复制 `ACT_STOP`。

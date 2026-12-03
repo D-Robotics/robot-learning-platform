@@ -1485,3 +1485,110 @@ test('run-detail.html exposes 401 login returnTo link, two-step cancel action, a
   assert.equal(cancelBtn.hidden, true);
   assert.equal(f.document.getElementById('run-status').textContent, '正在取消');
 });
+
+test('X5 CPU panel auto-checks zero-extra-dep board env and triggers one-click stop originman.service', async (t) => {
+  const template = fs.readFileSync(
+    new URL('./public/originman-reference-run.html', import.meta.url),
+    'utf8',
+  );
+  const dom = new JSDOM(template, {
+    url: 'https://platform.test/robotics-learning/originman-reference-run.html?runId=run_env_1',
+    pretendToBeVisual: true,
+  });
+  t.after(() => dom.window.close());
+  dom.window.HTMLMediaElement.prototype.pause = () => {};
+  const { document, location } = dom.window;
+
+  let serviceActive = true;
+  const prepareBodies = [];
+  const detail = await startRunDetail({
+    document,
+    location,
+    setTimeoutImpl: () => 1,
+    clearTimeoutImpl: () => {},
+    fetchImpl: async (url, init) => {
+      const s = String(url);
+      if (s.includes('/api/v1/duck/runs/run_env_1')) {
+        return Response.json({
+          ok: true,
+          run: {
+            id: 'run_env_1',
+            modelId: 'originman-dance',
+            taskId: 'originman-dance',
+            contractId: 'custom-policy-originman-reference-v2',
+            status: 'completed',
+            artifact: { format: 'onnx', sha256: 'd'.repeat(64) },
+          },
+        });
+      }
+      if (s.includes('/api/v1/duck/board-station/devices')) {
+        return Response.json({
+          ok: true,
+          devices: [
+            { id: 'x5-zero-dep', name: 'X5 出厂板', boardPlatform: 'rdk-x5', status: 'connected' },
+          ],
+        });
+      }
+      if (s.includes('/api/v1/duck/board-station/health')) {
+        return Response.json({ ok: true, online: true });
+      }
+      if (
+        s.includes('/api/v1/duck/board-station/originman-env/prepare') &&
+        init?.method === 'POST'
+      ) {
+        const body = JSON.parse(String(init.body || '{}'));
+        prepareBodies.push(body);
+        if (body.stopOriginmanService) serviceActive = false;
+        return Response.json({
+          ok: true,
+          env: {
+            ok: true,
+            inferenceMode: 'numpy-mlp-fallback',
+            zeroExtraDepsReady: true,
+            onnxruntime: null,
+            originmanServiceActive: serviceActive,
+            serialDevicePresent: true,
+            cameraDevices: ['/dev/video0'],
+            cv2Available: false,
+            blockers: serviceActive ? ['originman_service_active'] : [],
+          },
+        });
+      }
+      if (s.includes('/api/v1/duck/board-station/originman-env')) {
+        return Response.json({
+          ok: true,
+          inferenceMode: 'numpy-mlp-fallback',
+          zeroExtraDepsReady: true,
+          onnxruntime: null,
+          originmanServiceActive: serviceActive,
+          serialDevicePresent: true,
+          cameraDevices: ['/dev/video0'],
+          cv2Available: false,
+          blockers: serviceActive ? ['originman_service_active'] : [],
+        });
+      }
+      return Response.json({ ok: true });
+    },
+  });
+  t.after(() => detail.dispose());
+
+  document.getElementById('run-x5-refresh').click();
+  await new Promise((resolve) => setTimeout(resolve, 25));
+
+  const envBar = document.getElementById('run-x5-env-bar');
+  assert.equal(envBar.hidden, false);
+  assert.match(envBar.textContent, /零额外依赖就绪（内置纯 NumPy 50Hz）/);
+  assert.match(envBar.textContent, /originman\.service 运行中/);
+
+  const stopBtn = [...envBar.querySelectorAll('button')].find((b) =>
+    b.textContent.includes('一键停止 originman.service'),
+  );
+  assert.ok(stopBtn, 'should render one-click stop originman.service button');
+  stopBtn.click();
+  await new Promise((resolve) => setTimeout(resolve, 25));
+
+  assert.equal(prepareBodies.length, 1);
+  assert.equal(prepareBodies[0].stopOriginmanService, true);
+  assert.match(envBar.textContent, /串口已释放/);
+  assert.match(document.getElementById('run-x5-status').textContent, /板端环境已就绪/);
+});

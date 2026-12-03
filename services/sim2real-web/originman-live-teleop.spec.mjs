@@ -417,3 +417,119 @@ test('OriginmanLiveTeleop preserves mounted basePath (/robotics-learning) from m
     dom.window.close();
   }
 });
+
+test('OriginmanLiveTeleop renders board env bar with one-click start originman.service and optional cv2 install', async () => {
+  let serviceActive = false;
+  let cv2Available = false;
+  const envPrepareBodies = [];
+  const fetchImpl = async (url, options = {}) => {
+    const u = new URL(String(url));
+    const method = String(options.method || 'GET').toUpperCase();
+    if (u.pathname === '/robotics-learning/api/sim2real/workshops/originman/simulator-status') {
+      return Response.json({ ok: true, mujocoAvailable: false, controlHz: 50 });
+    }
+    if (u.pathname === '/robotics-learning/api/sim2real/board-station/devices') {
+      return Response.json({
+        ok: true,
+        devices: [{ id: 'dev_x5', name: 'OriginMan-X5', status: 'connected' }],
+      });
+    }
+    if (u.pathname === '/robotics-learning/api/sim2real/device-connections') {
+      return Response.json({ ok: true, connections: [] });
+    }
+    if (u.pathname === '/robotics-learning/api/sim2real/board-station/originman-teleop') {
+      return Response.json({
+        ok: true,
+        mock: false,
+        device: { id: 'dev_x5', name: 'OriginMan-X5', status: 'connected' },
+        platformEnabled: true,
+        teleop: {
+          ok: true,
+          enabled: true,
+          dryRun: false,
+          backend: 'ros2_cmdvel_action',
+          leaseActive: false,
+        },
+        camera: { devices: ['/dev/video0'], cv2: cv2Available },
+      });
+    }
+    if (
+      u.pathname === '/robotics-learning/api/sim2real/board-station/originman-env/prepare' &&
+      method === 'POST'
+    ) {
+      const body = JSON.parse(String(options.body || '{}'));
+      envPrepareBodies.push(body);
+      if (body.startOriginmanService) serviceActive = true;
+      if (body.installOpencv) cv2Available = true;
+      return Response.json({
+        ok: true,
+        env: {
+          ok: true,
+          inferenceMode: 'numpy-mlp-fallback',
+          zeroExtraDepsReady: true,
+          onnxruntime: null,
+          originmanServiceActive: serviceActive,
+          cameraDevices: ['/dev/video0'],
+          cv2Available,
+        },
+      });
+    }
+    if (u.pathname === '/robotics-learning/api/sim2real/board-station/originman-env') {
+      return Response.json({
+        ok: true,
+        inferenceMode: 'numpy-mlp-fallback',
+        zeroExtraDepsReady: true,
+        onnxruntime: null,
+        originmanServiceActive: serviceActive,
+        cameraDevices: ['/dev/video0'],
+        cv2Available,
+      });
+    }
+    return Response.json({ ok: false }, { status: 404 });
+  };
+
+  const dom = new JSDOM(
+    '<!doctype html><html><head><meta name="rdk-sim2real-base-path" content="/robotics-learning"></head><body><div id="originman-sim-studio"></div></body></html>',
+    {
+      url: 'https://rdkstudio.d-robotics.cc/robotics-learning/?robot=originman#simulate',
+      pretendToBeVisual: true,
+    },
+  );
+  const { window } = dom;
+  const { document } = window;
+  window.OriginmanWebGL = { supported: () => false };
+
+  const studio = mountOriginmanLiveStudio({
+    container: document.getElementById('originman-sim-studio'),
+    document,
+    window,
+    fetchImpl,
+  });
+
+  try {
+    const envBar = document.querySelector('.originman-teleop-env');
+    assert.ok(envBar);
+    await waitFor(() => envBar.hidden === false);
+    assert.match(envBar.textContent, /零额外依赖就绪（纯 NumPy 50Hz）/);
+
+    const startSvcBtn = [...envBar.querySelectorAll('button')].find((b) =>
+      b.textContent.includes('一键启动 originman.service'),
+    );
+    assert.ok(startSvcBtn);
+    startSvcBtn.click();
+    await waitFor(() => envPrepareBodies.length === 1);
+    assert.equal(envPrepareBodies[0].startOriginmanService, true);
+
+    const cv2Btn = [...envBar.querySelectorAll('button')].find((b) =>
+      b.textContent.includes('安装画中画 (cv2)'),
+    );
+    assert.ok(cv2Btn);
+    cv2Btn.click();
+    await waitFor(() => envPrepareBodies.length === 2);
+    assert.equal(envPrepareBodies[1].installOpencv, true);
+    await waitFor(() => envBar.textContent.includes('遥操环境就绪'));
+  } finally {
+    studio.dispose();
+    dom.window.close();
+  }
+});

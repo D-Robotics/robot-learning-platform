@@ -12780,6 +12780,7 @@ function stationDeviceRow(connection) {
     <span class="station-device-badge"></span>
     <div class="station-device-item-actions">
       <button class="button station-device-connect" type="button"></button>
+      <button class="button button-quiet" type="button" data-action="deploy-agent">装/升 Agent</button>
       <button class="button button-quiet" type="button" data-action="remove">移除</button>
     </div>`;
   item.querySelector('.station-device-item-title').textContent =
@@ -13188,6 +13189,33 @@ function wireDeviceManagerEvents() {
         );
         // 隧道改变 boardAgentUrl 的解析结果：重新初始化上位机全部数据面。
         stationInit();
+      } else if (action === 'deploy-agent') {
+        const deviceTitle =
+          item.querySelector('.station-device-item-title')?.textContent || connectionId;
+        const approved = await confirmAction({
+          title: '一键安装 / 升级板端 Agent',
+          note: `通过 SSH 为 ${deviceTitle} 安装或原子更新 rdk-board-agent（内置免 onnxruntime 纯 NumPy 50Hz 推理引擎，不会覆盖已有的 agent.env 开关），完成后自动重连隧道。`,
+          approveLabel: '安装 / 升级并重连',
+        });
+        if (!approved) {
+          button.disabled = false;
+          return;
+        }
+        stationLog(`正在为 ${deviceTitle} 一键安装/升级板端 rdk-board-agent…`);
+        showToast('正在通过 SSH 安装/升级板端 Agent，请稍候…', 'normal');
+        const result = await request(
+          `/sim2real/device-connections/${encodeURIComponent(connectionId)}/deploy-agent`,
+          {
+            method: 'POST',
+            body: JSON.stringify({ confirm: true }),
+          },
+        );
+        stationLog(
+          `板端 Agent 已更新并重启（${result?.profile || 'default'}）${result?.probe?.ok ? '，隧道已重新验证在线' : ''}`,
+          'ok',
+        );
+        showToast('板端 Agent 已安装/升级并重新连接。', 'success');
+        stationInit();
       } else if (action === 'disconnect') {
         await request(`/sim2real/device-connections/${encodeURIComponent(connectionId)}/disconnect`, {
           method: 'POST',
@@ -13217,6 +13245,23 @@ function wireDeviceManagerEvents() {
         const hint = devicePairingHint(raw);
         showPairingHint(hint);
         showToast(hint, 'error');
+      } else if (action === 'deploy-agent') {
+        const oneLine =
+          error && typeof error === 'object' && typeof error.payload?.oneLineCommand === 'string'
+            ? error.payload.oneLineCommand
+            : '';
+        if (oneLine) {
+          const output = $('station-connect-script');
+          const scriptText = $('station-connect-script-text');
+          if (scriptText) scriptText.value = oneLine;
+          output?.removeAttribute('hidden');
+          showPairingHint(
+            `${raw} 已在下方生成同局域网一键安装/升级命令，复制到本机终端运行一次即可完成。`,
+          );
+        } else {
+          showPairingHint(raw);
+        }
+        showToast(raw, 'error');
       }
     } finally {
       button.disabled = false;

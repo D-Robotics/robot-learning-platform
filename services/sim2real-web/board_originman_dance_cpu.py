@@ -4,6 +4,7 @@ import base64
 import binascii
 import hashlib
 import math
+import os
 import re
 import secrets
 import shutil
@@ -90,26 +91,60 @@ def _warmup_observation(width):
 
 def _load_verified_session(path, contract_id):
     import numpy as np
-    import onnxruntime as ort
 
     layout = OBSERVATION_LAYOUTS[contract_id]
     width = sum(size for _, size in layout)
     action_size = len(ACTION_LAYOUT)
-    options = ort.SessionOptions()
-    options.intra_op_num_threads = options.inter_op_num_threads = 1
-    try:
-        # Loading the verified bytes prevents the model from referencing
-        # external tensor files by a relative path on the board.
-        session = ort.InferenceSession(path.read_bytes(), sess_options=options,
-                                       providers=["CPUExecutionProvider"])
-    except Exception as exc:
-        raise ValueError("ONNX Runtime rejected the model") from exc
+    policy_bytes = path.read_bytes()
+    force_numpy = os.environ.get("RDK_ORIGINMAN_FORCE_NUMPY_ONNX", "").strip() == "1"
+    session = None
+    runtime = None
+
+    if not force_numpy:
+        try:
+            import onnxruntime as ort
+
+            options = ort.SessionOptions()
+            options.intra_op_num_threads = options.inter_op_num_threads = 1
+            try:
+                # Loading the verified bytes prevents the model from referencing
+                # external tensor files by a relative path on the board.
+                session = ort.InferenceSession(
+                    policy_bytes, sess_options=options, providers=["CPUExecutionProvider"]
+                )
+            except Exception as exc:
+                raise ValueError("ONNX Runtime rejected the model") from exc
+            runtime = {
+                "name": "onnxruntime",
+                "version": ort.__version__,
+                "provider": "CPUExecutionProvider",
+                "threads": 1,
+            }
+        except ImportError:
+            session = None
+
+    if session is None:
+        from board_onnx_numpy import NumpyOnnxSession, UnsupportedOnnxFallbackError
+
+        try:
+            session = NumpyOnnxSession(policy_bytes)
+        except UnsupportedOnnxFallbackError as exc:
+            raise ImportError(str(exc)) from exc
+        except Exception as exc:
+            raise ValueError("NumPy ONNX fallback rejected the model") from exc
+        runtime = {
+            "name": "numpy-onnx-fallback",
+            "version": np.__version__,
+            "provider": "NumPyCPUFallback",
+            "threads": 1,
+        }
+
     input_node, *additional_inputs = session.get_inputs()
     output_node, *additional_outputs = session.get_outputs()
     if (additional_inputs or additional_outputs
-            or (input_node.name, input_node.type, input_node.shape)
+            or (input_node.name, input_node.type, list(input_node.shape))
             != ("observation", "tensor(float)", [1, width])
-            or (output_node.name, output_node.type, output_node.shape)
+            or (output_node.name, output_node.type, list(output_node.shape))
             != ("action", "tensor(float)", [1, action_size])):
         raise ValueError("unexpected OriginMan dance ONNX input or output")
 
@@ -124,13 +159,13 @@ def _load_verified_session(path, contract_id):
             raise ValueError("invalid OriginMan action")
         return action[0], elapsed
 
-    return session, ort, layout, width, action_size, infer
+    return session, runtime, layout, width, action_size, infer
 
 
 def _compute(path, contract_id=CONTRACT):
     import numpy as np
 
-    _session, ort, layout, width, action_size, infer = _load_verified_session(path, contract_id)
+    _session, runtime, layout, width, action_size, infer = _load_verified_session(path, contract_id)
 
     # Synthetic upright observation, a 116 BPM beat, and gradual prior
     # actions. This exercises the tensor and policy loop without reading IMU,
@@ -172,7 +207,7 @@ def _compute(path, contract_id=CONTRACT):
         missed += end > due + PERIOD_NS
 
     return {
-        "runtime": {"name": "onnxruntime", "version": ort.__version__, "provider": "CPUExecutionProvider", "threads": 1},
+        "runtime": runtime,
         "observation": {"size": width, "source": "synthetic", "layout": [
             {"name": name, "size": size} for name, size in layout
         ], "physicalSensorsVerified": False},
@@ -273,15 +308,9 @@ def start_session(payload):
         if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
             shutil.rmtree(directory, ignore_errors=True)
             return {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_DIGEST_MISMATCH"}
-        session, ort, layout, width, action_size, infer = _load_verified_session(path, contract_id)
+        session, runtime, layout, width, action_size, infer = _load_verified_session(path, contract_id)
         infer(_warmup_observation(width))
         session_id = secrets.token_hex(16)
-        runtime = {
-            "name": "onnxruntime",
-            "version": ort.__version__,
-            "provider": "CPUExecutionProvider",
-            "threads": 1,
-        }
         _SESSION_STATE = {
             "id": session_id,
             "dir": directory,
