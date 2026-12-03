@@ -1019,16 +1019,33 @@ export async function handleOriginmanExperienceTool({
     const res = await upstream.originmanBoardEnv(input, { signal });
     if (res.stopWorkflow) {
       payload = { ...res, studentReply: res.nextAction };
-    } else if ((input.action ?? 'check') === 'deploy-agent') {
-      payload = {
-        ...res,
-        studentReply: res.ok
-          ? `已完成板端 rdk-board-agent 一键安装/升级并重启（Profile: ${res.profile ?? 'default'}，已内置免 onnxruntime 纯 NumPy 50Hz 推理引擎）${res.probe?.ok ? '，SSH 隧道已重新验证在线！' : '。'}`
-          : `板端 Agent 部署未完成：${res.message ?? res.error ?? '请检查 SSH 连通性'}。` +
-            (res.oneLineCommand
-              ? `\n在同局域网开发机运行以下一键命令即可完成安装/升级：\n\`${res.oneLineCommand}\``
-              : ''),
-      };
+    } else if (
+      (input.action ?? 'check') === 'deploy-agent' ||
+      (input.action ?? 'check') === 'export-agent-bundle'
+    ) {
+      if (res.mode === 'studio-direct-install' && res.ok) {
+        const isConfirmedDeploy =
+          (input.action ?? 'check') === 'deploy-agent' && res.confirmed === true;
+        payload = {
+          ...res,
+          studentReply: isConfirmedDeploy
+            ? `已从平台拉取并逐文件 SHA-256 核验最新版 rdk-board-agent 离线安装包（v${res.version}，Profile: ${res.profile}，内置免 onnxruntime 纯 NumPy 50Hz 引擎），正准备通过 RDK Studio 直连通道上传并安装到你的板卡：\n单文件压缩包：\`${res.zipPath}\`\n板端目标路径：\`${res.remoteZipPath}\``
+            : `已从平台拉取并逐文件 SHA-256 核验最新版 rdk-board-agent 离线安装包（v${res.version}，Profile: ${res.profile}，共 ${res.filesCount ?? 19} 个文件；尚未修改板卡，等你确认后再上传并安装）。\n单文件压缩包：\`${res.zipPath}\`\n板端目标路径：\`${res.remoteZipPath}\``,
+          instructions: isConfirmedDeploy
+            ? `用户已明确确认安装/升级板端 rdk-board-agent。若当前宿主（RDK Studio）已连接 RDK X5/S100 开发板并具备板端文件上传与命令执行能力，请直接按 3 步完成直装（勿逐个上传散文件，无需源码仓库）：【步骤 1】单文件上传 zipPath（${res.zipPath}）到板端 ${res.remoteZipPath}；【步骤 2】在板端执行 1 条聚合命令 oneShotInstallCommand（自动解压、校验 SHA256SUMS.txt、保留已有 agent.env、原子部署并启用 rdk-board-agent.service，随后自动轮询 http://127.0.0.1:19100/healthz 验活）；【步骤 3】看到输出 RDK_BOARD_AGENT_INSTALL_OK 后，立即调用 rdk_originman_board_env({ action: "check" }) 或 rdk_device_discover 确认板端在线并向用户汇报版本与就绪状态。若输出 NEED_ROOT_OR_PASSWORDLESS_SUDO，请提示用户在 Studio 改用 root 账号连接或在板端终端执行输出里的 sudo bash 命令。若当前宿主尚未连接板卡，请先引导用户在 RDK Studio 设备管理连上板卡后再继续。`
+            : `本轮为只读拉取并校验板端 Agent 离线安装包，尚未修改板卡。请向用户汇报版本号、Profile 与压缩包路径，等用户明确确认安装后，再单文件上传 zipPath（${res.zipPath}）到 ${res.remoteZipPath} 并执行 oneShotInstallCommand。`,
+        };
+      } else {
+        payload = {
+          ...res,
+          studentReply: res.ok
+            ? `已完成板端 rdk-board-agent 一键安装/升级并重启（Profile: ${res.profile ?? 'default'}，已内置免 onnxruntime 纯 NumPy 50Hz 推理引擎）${res.probe?.ok ? '，SSH 隧道已重新验证在线！' : '。'}`
+            : `板端 Agent 部署未完成：${res.message ?? res.error ?? '请检查 SSH 连通性'}。` +
+              (res.oneLineCommand
+                ? `\n在同局域网开发机运行以下一键命令即可完成安装/升级：\n\`${res.oneLineCommand}\``
+                : ''),
+        };
+      }
     } else if (res.agentUpgradeRequired) {
       payload = {
         ...res,

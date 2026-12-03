@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import { connectAuthenticatedCore } from '../plugins/rdk-robot-learning-platform/scripts/authenticated-core.mjs';
 
 async function fixture(
@@ -911,4 +913,206 @@ test('Route B handoffs: deploy-agent preserves oneLineCommand on error and stage
     { id: 'studio-x5-a', name: 'X5 A' },
     { id: 'studio-x5-b', name: 'X5 B' },
   ]);
+});
+
+function buildTestStoredZip(files) {
+  const crcTable = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    crcTable[i] = c >>> 0;
+  }
+  const crc32 = (buf) => {
+    let c = 0xffffffff;
+    for (let i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const [name, content] of files) {
+    const nameBytes = Buffer.from(name, 'utf8');
+    const data = Buffer.isBuffer(content) ? content : Buffer.from(content, 'utf8');
+    const sum = crc32(data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0x0800, 6);
+    local.writeUInt16LE(0, 8);
+    local.writeUInt32LE(sum, 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(nameBytes.length, 26);
+    locals.push(local, nameBytes, data);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE((3 << 8) | 20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(0x0800, 8);
+    central.writeUInt16LE(0, 10);
+    central.writeUInt32LE(sum, 16);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(nameBytes.length, 28);
+    central.writeUInt32LE(offset, 42);
+    centrals.push(central, nameBytes);
+    offset += local.length + nameBytes.length + data.length;
+  }
+  const cd = Buffer.concat(centrals);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(files.length, 8);
+  eocd.writeUInt16LE(files.length, 10);
+  eocd.writeUInt32LE(cd.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cd, eocd]);
+}
+
+function makeValidBoardAgentTestZip({
+  version = '0.7.47',
+  profile = 'rdk-x5-originbot-real.json',
+  tamperDigest = false,
+} = {}) {
+  const payloadNames = [
+    'board-agent-x5.py',
+    'board_ipc.py',
+    'board_camera_frame.py',
+    'board_onnx_numpy.py',
+    'board_originman_dance_cpu.py',
+    'board_originman_teleop.py',
+    'board-drive-publisher.py',
+    'board-telemetry-node.py',
+    'board-policy-runtime.py',
+    'board-joint-policy-runtime.py',
+    'board-telemetry-uploader.py',
+    'rdk-board-agent.service',
+    'rdk-board-telemetry-uploader.service',
+    'profiles/rdk-x5-originbot-real.json',
+    'profiles/rdk-x5-microduck-leg.json',
+    'profiles/rdk-s100-generic-drive.json',
+    'install-board-agent-local.sh',
+  ];
+  const files = payloadNames.map((name) => [name, Buffer.from(`# fixture ${name}\n`, 'utf8')]);
+  const sums =
+    files
+      .map(([name, data], idx) => {
+        const hex = createHash('sha256').update(data).digest('hex');
+        const digest = tamperDigest && idx === 0 ? '0'.repeat(64) : hex;
+        return `${digest}  ${name}`;
+      })
+      .join('\n') + '\n';
+  const manifest = JSON.stringify({
+    format: 'rdk-board-agent-bundle-v1',
+    version,
+    defaultProfile: profile,
+    profiles: [
+      'rdk-x5-originbot-real.json',
+      'rdk-x5-microduck-leg.json',
+      'rdk-s100-generic-drive.json',
+    ],
+    installScript: 'install-board-agent-local.sh',
+  });
+  files.push(['SHA256SUMS.txt', Buffer.from(sums, 'utf8')]);
+  files.push(['manifest.json', Buffer.from(manifest, 'utf8')]);
+  const zipBytes = buildTestStoredZip(files);
+  const sha256 = createHash('sha256').update(zipBytes).digest('hex');
+  return { zipBytes, sha256, version, profile };
+}
+
+test('Studio direct-install board-agent flow stages verified ZIP on cloud private-LAN 422, studio-* connection, zero SSH connections, and rejects tampered digests', async (t) => {
+  const validBundle = makeValidBoardAgentTestZip();
+  let bundleResponseFactory = () =>
+    new Response(validBundle.zipBytes, {
+      status: 200,
+      headers: {
+        'content-type': 'application/zip',
+        'x-bundle-sha256': validBundle.sha256,
+        'x-board-agent-version': validBundle.version,
+        'x-board-agent-profile': validBundle.profile,
+      },
+    });
+  let connections = [];
+  const f = await fixture(t, async (url) => {
+    const u = new URL(url);
+    if (u.pathname.endsWith('/device-connections')) {
+      return Response.json({ ok: true, connections });
+    }
+    if (u.pathname.endsWith('/device-connections/conn-lan/deploy-agent')) {
+      return Response.json(
+        {
+          ok: false,
+          error: 'SIM2REAL_PRIVATE_LAN_REQUIRES_BRIDGE',
+          message: '云端服务无法直连私网地址 192.168.127.10',
+          studioDirectInstallSupported: true,
+          profile: 'rdk-x5-originbot-real.json',
+          bundleEndpoint: '/api/v1/duck/board-agent/bundle?profile=rdk-x5-originbot-real.json',
+          oneLineCommand:
+            'RDK_X5_SSH_TARGET=root@192.168.127.10 ./scripts/install-x5-board-agent.sh',
+        },
+        { status: 422 },
+      );
+    }
+    if (u.pathname.endsWith('/board-agent/bundle')) {
+      return bundleResponseFactory();
+    }
+    throw new Error('Unexpected URL: ' + url);
+  });
+
+  // 1. No saved cloud SSH connections -> auto Studio direct-install!
+  const noSsh = await f.core.originmanBoardEnv({ action: 'deploy-agent', confirm: true });
+  assert.equal(noSsh.ok, true);
+  assert.equal(noSsh.mode, 'studio-direct-install');
+  assert.equal(noSsh.fallbackReason, 'no-saved-ssh-connection');
+  assert.equal(noSsh.confirmed, true);
+  assert.equal(noSsh.bundleSha256, validBundle.sha256);
+  assert.ok(existsSync(noSsh.zipPath));
+  assert.equal(
+    createHash('sha256').update(readFileSync(noSsh.zipPath)).digest('hex'),
+    validBundle.sha256,
+  );
+  assert.match(
+    noSsh.oneShotInstallCommand,
+    /install-board-agent-local\.sh --profile rdk-x5-originbot-real\.json --enable --cleanup-dir/,
+  );
+
+  // 2. Cloud 422 private LAN -> seamless fallback to Studio direct-install!
+  connections = [{ id: 'conn-lan', host: '192.168.127.10', label: 'Type-C X5' }];
+  const lanFallback = await f.core.originmanBoardEnv({ action: 'deploy-agent', confirm: true });
+  assert.equal(lanFallback.ok, true);
+  assert.equal(lanFallback.mode, 'studio-direct-install');
+  assert.equal(lanFallback.fallbackReason, 'cloud-private-lan');
+  assert.match(lanFallback.oneLineCommand ?? '', /install-x5-board-agent\.sh/);
+
+  // 3. Explicit studio-* connectionId skips cloud SSH and stages Studio direct-install directly.
+  const studioDirect = await f.core.originmanBoardEnv({
+    action: 'deploy-agent',
+    connectionId: 'studio-0123456789abcdef01234567',
+    confirm: true,
+    forceUnit: true,
+  });
+  assert.equal(studioDirect.ok, true);
+  assert.equal(studioDirect.mode, 'studio-direct-install');
+  assert.equal(studioDirect.fallbackReason, 'studio-bridge-device');
+  assert.match(studioDirect.oneShotInstallCommand, /--force-unit/);
+
+  // 4. Read-only export-agent-bundle works without confirm: true.
+  const exported = await f.core.originmanBoardEnv({ action: 'export-agent-bundle' });
+  assert.equal(exported.ok, true);
+  assert.equal(exported.mode, 'studio-direct-install');
+  assert.equal(exported.confirmed, false);
+
+  // 5. Tampered internal file digest is rejected fail-closed!
+  const tampered = makeValidBoardAgentTestZip({ tamperDigest: true });
+  bundleResponseFactory = () =>
+    new Response(tampered.zipBytes, {
+      status: 200,
+      headers: {
+        'content-type': 'application/zip',
+        'x-bundle-sha256': tampered.sha256,
+      },
+    });
+  await assert.rejects(
+    () => f.core.originmanBoardEnv({ action: 'export-agent-bundle' }),
+    (err) => err?.code === 'BOARD_AGENT_BUNDLE_DIGEST_MISMATCH',
+  );
 });

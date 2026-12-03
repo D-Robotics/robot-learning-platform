@@ -1,8 +1,10 @@
-# RDK Robot Learning 插件（Qoder / Studio） 0.7.46
+# RDK Robot Learning 插件（Qoder / Studio） 0.7.47
 
 **安装先运行对应的 setup。** 根目录的 `.mcp.json` 在安装前是待配置入口，安装后导入该文件。通用 MCP/DSH 宿主可复制它的命令、参数和平台地址。`mcp/source-checkout.example.json` 是平台源码开发者使用的示例。旧版 0.6.33 的传输诊断有限，遇到 `fetch failed` 请升级并调用 `rdk_platform_status` 核对平台地址、健康和登录状态。
 
 自建算力请看 [Worker 接入协议](references/runner-contract.md)，包括 `GET /healthz` 和 `POST /train`。
+
+0.7.47 正式打通 **RDK Studio 连板一键直装/升级 `rdk-board-agent`**（零源码仓库、免手工 SSH、支持云端平台 + Type-C/局域网 X5/S100）：1）**服务端签名离线安装包接口（`GET /api/v1/duck/board-agent/bundle`）**：动态打包最新 `board-agent-x5.py`、全部 11 个运行模块、2 份受审 systemd unit、3 份硬件 profile、自包含 `install-board-agent-local.sh`、`SHA256SUMS.txt` 与 `manifest.json`，并同步输出 `X-Bundle-Sha256` 响应头；2）**板端原子安装与验活脚本**：上板前自动核验 `SHA256SUMS.txt`，拒绝符号链接、保留已有 `/etc/rdk-board-agent/agent.env`（不覆盖开关与 Token）、停服备份原子切换并在异常时自动回滚，随后自动启用 `rdk-board-agent.service` 并携带既有 Token 轮询 `http://127.0.0.1:19100/healthz` 输出 `RDK_BOARD_AGENT_INSTALL_OK`；3）**插件与 Studio 零阻力闭环**：升级 `rdk_originman_board_env`（支持 `deploy-agent` 自动直装回退与只读 `export-agent-bundle`、`transport`/`forceUnit` 参数），在 Studio 已连板（`studio-*`）、无云端 SSH 登记或云端私网 `409/422` 下自动拉取并逐文件核验离线压缩包，由 RDK Studio 单文件上传并执行 1 条聚合命令完成装/升与在线验活。
 
 0.7.46 上电真机全链路硬件安全审计与零容忍加固：1）**`originman-act-onnx.py` 实机 50 Hz 控制环安全重写**：修复急停/倾角/异常触发后误报 `completed` 并强行 0.6s 猛拉回站姿的物理风险（改成就地保持当前位姿快速停机并屏蔽重入信号，仅正常舞段结束平缓回站姿）；全环路切单调时钟 `time.monotonic()` 防 X5 无电池 NTP 跳变负帧索引；补齐 live 环路 `NaN`/`Inf` 护栏、逐通道轮询时间戳速度估计（消除 9× 速度尖峰）、从起播实测位姿平滑 `ramp-in`、未标定舵机（`l_hand`/`r_hand` `sign: null`）免盲驱保护、非阻塞电池队列重试与运行中欠压保护、被动标定串口占用/响应数校验及实机 `SHA256SUMS.txt` 复核；2）**`board-agent-x5.py` 并发与互斥封堵**：原子硬件锁杜绝双击/并发启动双 `act_onnx.py` 进程争抢 `/dev/ttyS1` 与孤儿进程逃逸急停、启动窗内急停实时拦截、Mode A 遥操与 ONNX 策略双向互斥及双急停联动、被动标定 `useLatestCheck` 与 `build_calibrated_joint_map` 强制 `±180 PWM` / 尺度范围校验、非零退出拒绝按 `completed` 入账、热装 `cv2` 即时刷新与 `originman.service` 切换自动重置遥操后端；3）**服务端、Run 详情页与 Studio MCP 急停可靠性闭环**：修复旧版 Agent 急停 404 回退不可达时伪造 HTTP 200 `{ok:true}` 的隐患、多板广播急停部分失败显式告警人工断电、指定 `deviceId` 急停直发免受设备缓存阻塞、修正 `batteryMv` 嵌套读取与瞬时轮询抖动防误解锁、修正离线命令 `sunrise` 非 root 目录与 190 s 超时上限。
 

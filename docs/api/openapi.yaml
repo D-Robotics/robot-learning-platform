@@ -3530,6 +3530,31 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "502": { description: SSH or agent health failure (reason passed through). }
         "503": { description: ssh client unavailable on the server. }
+  /api/v1/duck/board-agent/bundle:
+    get:
+      tags: [devices]
+      summary: Download deterministic offline installer ZIP for rdk-board-agent (RDK X5/S100)
+      operationId: downloadBoardAgentBundle
+      parameters:
+        - name: profile
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [rdk-x5-originbot-real.json, rdk-x5-microduck-leg.json, rdk-s100-generic-drive.json]
+      responses:
+        "200":
+          description: Verified ZIP containing board-agent-x5.py, runtime modules, systemd units, profiles, install-board-agent-local.sh, SHA256SUMS.txt, and manifest.json.
+          headers:
+            X-Bundle-Sha256: { schema: { type: string } }
+            X-Board-Agent-Version: { schema: { type: string } }
+            X-Board-Agent-Profile: { schema: { type: string } }
+          content:
+            application/zip:
+              schema: { type: string, format: binary }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+        "500": { description: Board agent bundle assets unavailable on the server. }
   /api/v1/duck/device-connections/{connectionId}/deploy-agent:
     post:
       tags: [devices]

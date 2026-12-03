@@ -5533,3 +5533,54 @@ test('Hardware safety audit: partial E-STOP failure screams manual power-off and
     await core.close();
   }
 });
+
+test('rdk_originman_board_env exposes Studio direct-install schema and returns actionable upload+install instructions', async () => {
+  const { experienceProxy } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
+  const proxy = experienceProxy(
+    {
+      request: async (method) =>
+        method === 'initialize'
+          ? { instructions: 'base', serverInfo: { name: 'duck-lab-mcp' } }
+          : { tools: [] },
+      originmanBoardEnv: async (input) => ({
+        ok: true,
+        mode: 'studio-direct-install',
+        deployed: false,
+        readyForStudioUpload: true,
+        confirmed: input.action === 'deploy-agent' && input.confirm === true,
+        version: '0.7.47',
+        profile: input.profile ?? 'rdk-x5-originbot-real.json',
+        filesCount: 19,
+        zipPath: '/tmp/rdk-board-agent-x5/0.7.47/rdk-board-agent-x5-0.7.47.zip',
+        remoteZipPath: '/tmp/rdk-board-agent-x5-0.7.47.zip',
+        oneShotInstallCommand:
+          'bash /tmp/rdk-board-agent-install-0.7.47/install-board-agent-local.sh --enable',
+      }),
+    },
+    { env: {} },
+  );
+
+  const list = await proxy('tools/list', {});
+  const envTool = list.tools.find((item) => item.name === 'rdk_originman_board_env');
+  assert.ok(envTool?.inputSchema?.properties?.action?.enum?.includes('export-agent-bundle'));
+  assert.ok(envTool?.inputSchema?.properties?.transport?.enum?.includes('studio-local'));
+  assert.ok(envTool?.inputSchema?.properties?.forceUnit);
+
+  const deployReply = await proxy('tools/call', {
+    name: 'rdk_originman_board_env',
+    arguments: { action: 'deploy-agent', confirm: true },
+  });
+  assert.equal(deployReply.structuredContent?.mode, 'studio-direct-install');
+  assert.match(deployReply.structuredContent?.studentReply ?? '', /RDK Studio 直连通道/);
+  assert.match(deployReply.structuredContent?.instructions ?? '', /oneShotInstallCommand/);
+  assert.match(deployReply.structuredContent?.instructions ?? '', /RDK_BOARD_AGENT_INSTALL_OK/);
+
+  const exportReply = await proxy('tools/call', {
+    name: 'rdk_originman_board_env',
+    arguments: { action: 'export-agent-bundle' },
+  });
+  assert.equal(exportReply.structuredContent?.confirmed, false);
+  assert.match(exportReply.structuredContent?.studentReply ?? '', /尚未修改板卡/);
+  assert.match(exportReply.structuredContent?.instructions ?? '', /只读拉取/);
+});

@@ -4,6 +4,13 @@
 （`npm run verify`）的提交；门禁含 API 契约、UI IA、escape 审计、训练溯源与
 本地 E2E 冒烟。
 
+## 0.7.47（2026-12）
+
+### RDK Studio 连板一键直装 / 升级 `rdk-board-agent`（云端平台 + Type-C / 局域网全闭环）
+
+- **服务端板端 Agent 离线安装包接口（`server/sim2real/board-agent-bundle.ts` + `GET /api/v1/duck/board-agent/bundle`）**：基于零依赖确定性 ZIP 打包器生成含 11 个板端 Python 运行模块、2 份受审 systemd unit、3 份硬件 Profile JSON、自包含 `install-board-agent-local.sh`、`SHA256SUMS.txt` 与 `manifest.json` 的离线安装包，返回 `X-Bundle-Sha256` / `X-Board-Agent-Version` / `X-Board-Agent-Profile`；`install-board-agent-local.sh` 严格复刻 `install-x5-board-agent.sh` + `deploy-x5-board-agent.sh` 全部安全边界（`SHA256SUMS.txt` 预检、拒绝符号链接、保留已有 `agent.env` 与既有 systemd unit、停服备份原子替换与失败自动回滚、启用服务后轮询 `127.0.0.1:<port>/healthz` 验活并兼容既有 Bearer Token 不打印密钥）；同步更新 `docs/api/openapi.yaml` 并在 `POST /device-connections/:id/deploy-agent` 的 `409/422` 响应透传 `studioDirectInstallSupported` 与 `bundleEndpoint`。
+- **插件 Studio 宿主直装闭环（`rdk_originman_board_env`）**：扩展 `rdk_originman_board_env`（核心工具数不变）支持 `action="export-agent-bundle"`、可选 `transport`（`auto`/`studio-local`/`server-ssh`）与 `forceUnit`；在 `studio-*` 设备、无已登记云端 SSH 或云端私网 `409/422` 下自动拉取并逐文件 SHA-256 核验离线安装包，生成跨平台安全本地缓存与板端单条 `oneShotInstallCommand`（自动适配 `root` 与免密 `sudo`，非 root 无免密 sudo 时退出码 13 并保留解压目录给出精确 `sudo bash` 提示），引导 RDK Studio 单文件上传 + 一键安装启服 + 在线验活；同步更新 `skills/devices-board/SKILL.md`、MCP 宿主指令与 `#deploy` 网页提示。
+
 ## 0.7.46（2026-12）
 
 ### OriginMan RDK X5 上电真机全链路硬件安全审计与零容忍加固

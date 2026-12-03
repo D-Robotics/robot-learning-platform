@@ -1683,13 +1683,17 @@ function wireDeviceManagerEvents() {
           error && typeof error === 'object' && typeof error.payload?.oneLineCommand === 'string'
             ? error.payload.oneLineCommand
             : '';
+        const studioDirect =
+          error && typeof error === 'object' && error.payload?.studioDirectInstallSupported === true;
         if (oneLine) {
           const output = $('station-connect-script');
           const scriptText = $('station-connect-script-text');
           if (scriptText) scriptText.value = oneLine;
           output?.removeAttribute('hidden');
           showPairingHint(
-            `${raw} 已在下方生成同局域网一键安装/升级命令，复制到本机终端运行一次即可完成。`,
+            studioDirect
+              ? `${raw} 推荐直接在 RDK Studio 内连板后说“帮我安装板端 Agent”（自动上传离线安装包并一键启服验活，无需源码仓库）；也可复制下方局域网脚本到本机终端执行。`
+              : `${raw} 已在下方生成同局域网一键安装/升级命令，复制到本机终端运行一次即可完成。`,
           );
         } else {
           showPairingHint(raw);

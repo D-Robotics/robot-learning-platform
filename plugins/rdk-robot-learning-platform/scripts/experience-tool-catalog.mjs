@@ -413,20 +413,27 @@ export const ORIGINMAN_MOTION_IMPORT_TOOL = {
 
 export const ORIGINMAN_BOARD_ENV_TOOL = {
   name: 'rdk_originman_board_env',
-  title: 'OriginMan · RDK X5 板端环境体检与一键准备',
+  title: 'OriginMan · RDK X5 板端环境体检与 Agent 一键安装',
   description:
-    '检查或一键准备已连接 RDK X5 的 OriginMan 运行环境（内置纯 NumPy 50Hz ONNX 引擎，出厂板免装 onnxruntime 即可跑策略；支持双向启停 originman.service、按需安装画中画 opencv 或 onnxruntime、以及通过 SSH 一键安装/升级 rdk-board-agent）。action="check" 只读体检；action="prepare" 执行确认的环境修复；action="deploy-agent" 通过 SSH 安装或原子升级板端 Agent（需 confirm:true）。',
+    '检查、准备或一键安装/升级 RDK X5/S100 板端 rdk-board-agent 与 OriginMan 运行环境（内置纯 NumPy 50Hz ONNX 引擎，出厂板免装 onnxruntime 即可跑策略；支持双向启停 originman.service、按需安装画中画 opencv 或 onnxruntime，以及 RDK Studio 连板直装 / SSH 一键安装升级 rdk-board-agent）。action="check" 只读体检；action="prepare" 执行确认的环境修复；action="deploy-agent" 一键安装或原子升级板端 Agent（需 confirm:true；在 RDK Studio 连板、无云端 SSH 登记或云端私网 409/422 下自动拉取带 SHA-256 校验的离线安装包，返回单文件上传路径与板端一键安装验活命令，无需源码仓库）；action="export-agent-bundle" 只读拉取离线安装包供 RDK Studio 直推上板。',
   inputSchema: {
     type: 'object',
     additionalProperties: false,
     properties: {
-      action: { type: 'string', enum: ['check', 'prepare', 'deploy-agent'] },
+      action: { type: 'string', enum: ['check', 'prepare', 'deploy-agent', 'export-agent-bundle'] },
       deviceId: { type: 'string', minLength: 1, maxLength: 200 },
       connectionId: {
         type: 'string',
         minLength: 1,
         maxLength: 200,
-        description: 'action="deploy-agent" 时可选：目标已登记 SSH 连接 ID（单连接时可省略）。',
+        description:
+          'action="deploy-agent" 时可选：目标连接 ID（传 studio-* 或省略且无已登记 SSH 时自动走 RDK Studio 直装模式）。',
+      },
+      transport: {
+        type: 'string',
+        enum: ['auto', 'studio-local', 'server-ssh'],
+        description:
+          'action="deploy-agent" 时可选：安装通道。auto（默认）在 Studio 连板或云端私网自动切换为 Studio 宿主直装；studio-local 强制走 RDK Studio 本地直装离线包；server-ssh 强制走平台服务端 SSH。',
       },
       stopOriginmanService: {
         type: 'boolean',
@@ -460,7 +467,12 @@ export const ORIGINMAN_BOARD_ENV_TOOL = {
           'rdk-x5-microduck-leg.json',
           'rdk-s100-generic-drive.json',
         ],
-        description: 'action="deploy-agent" 时可选：目标板端 Profile。',
+        description: 'action="deploy-agent" / "export-agent-bundle" 时可选：目标板端 Profile。',
+      },
+      forceUnit: {
+        type: 'boolean',
+        description:
+          'action="deploy-agent" / "export-agent-bundle" 时可选：是否覆盖板端已有 systemd unit（默认 false 保留现有 unit）。',
       },
       confirm: {
         type: 'boolean',

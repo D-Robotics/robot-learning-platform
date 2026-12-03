@@ -5863,10 +5863,42 @@ describe('Sim2Real HTTP routes', () => {
     expect(blockedDeploy.body).toMatchObject({
       ok: false,
       error: 'SIM2REAL_PRIVATE_LAN_REQUIRES_BRIDGE',
+      studioDirectInstallSupported: true,
+      profile: 'rdk-x5-originbot-real.json',
+      bundleEndpoint: '/api/sim2real/board-agent/bundle?profile=rdk-x5-originbot-real.json',
     });
     expect(String((blockedDeploy.body as { oneLineCommand?: string }).oneLineCommand)).toContain(
       'RDK_X5_SSH_TARGET=root@192.168.127.10',
     );
+
+    // 4. GET /board-agent/bundle requires auth, rejects invalid profile, and serves verified ZIP.
+    const unauthBundle = await invoke(router, 'get', '/api/sim2real/board-agent/bundle', {});
+    expect(unauthBundle.statusCode).toBe(401);
+
+    const badProfileBundle = await invoke(router, 'get', '/api/sim2real/board-agent/bundle', {
+      headers: { 'x-test-account': 'alice' },
+      query: { profile: 'unknown-board.json' },
+    });
+    expect(badProfileBundle.statusCode).toBe(400);
+    expect(badProfileBundle.body).toMatchObject({
+      ok: false,
+      error: 'SIM2REAL_DEPLOY_AGENT_INVALID_PROFILE',
+    });
+
+    const bundleRes = await invoke(router, 'get', '/api/sim2real/board-agent/bundle', {
+      headers: { 'x-test-account': 'alice' },
+      query: { profile: 'rdk-x5-originbot-real.json' },
+    });
+    expect(bundleRes.statusCode).toBe(200);
+    expect(bundleRes.headers['content-type']).toBe('application/zip');
+    expect(bundleRes.headers['x-board-agent-profile']).toBe('rdk-x5-originbot-real.json');
+    expect(String(bundleRes.headers['x-bundle-sha256'] ?? '')).toMatch(/^[a-f0-9]{64}$/);
+    expect(Buffer.isBuffer(bundleRes.body)).toBe(true);
+    expect(
+      createHash('sha256')
+        .update(bundleRes.body as Buffer)
+        .digest('hex'),
+    ).toBe(bundleRes.headers['x-bundle-sha256']);
   });
 });
 

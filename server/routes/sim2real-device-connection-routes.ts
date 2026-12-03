@@ -14,6 +14,10 @@ import {
   markConnectionCheck,
   openDeviceConnectionTunnel,
 } from '../sim2real/board-tunnel-manager.js';
+import {
+  buildBoardAgentBundle,
+  isAllowedBoardAgentProfile,
+} from '../sim2real/board-agent-bundle.js';
 import { stationAgentFetch, stationAgentFetchWithStatus } from '../sim2real/board-station-proxy.js';
 
 /**
@@ -369,6 +373,38 @@ export function registerSim2RealDeviceConnectionRoutes(
   );
 
   /**
+   * GET /board-agent/bundle — deterministic, SHA-256-verified offline ZIP
+   * bundle containing board-agent-x5.py, its runtime modules, reviewed systemd
+   * units, hardware profiles, and self-contained install-board-agent-local.sh
+   * for direct upload & installation from RDK Studio over Type-C / LAN.
+   */
+  router.get(
+    api('/board-agent/bundle'),
+    wrapAsync(async (request, response) => {
+      const owner = requestOwner(request, response);
+      if (owner === null) return;
+      const requestedProfile =
+        typeof request.query.profile === 'string' ? request.query.profile.trim() : undefined;
+      const bundle = await buildBoardAgentBundle({ profile: requestedProfile });
+      if (!bundle.ok) {
+        noStore(response);
+        sendApiError(response, bundle.status, bundle.code, bundle.message, {
+          retryable: false,
+        });
+        return;
+      }
+      response.setHeader('Content-Type', 'application/zip');
+      response.setHeader('Content-Length', String(bundle.bytes.length));
+      response.setHeader('X-Bundle-Sha256', bundle.sha256);
+      response.setHeader('X-Board-Agent-Version', bundle.version);
+      response.setHeader('X-Board-Agent-Profile', bundle.profile);
+      response.setHeader('Cache-Control', 'no-store');
+      response.setHeader('Content-Disposition', `attachment; filename="${bundle.filename}"`);
+      response.end(bundle.bytes);
+    }),
+  );
+
+  /**
    * POST /device-connections/:id/deploy-agent — one-click SSH install/upgrade
    * of rdk-board-agent on the saved board connection, followed by reconnect.
    */
@@ -397,6 +433,18 @@ export function registerSim2RealDeviceConnectionRoutes(
         typeof body.profile === 'string' && body.profile.trim()
           ? body.profile.trim()
           : 'rdk-x5-originbot-real.json';
+      if (!isAllowedBoardAgentProfile(profile)) {
+        noStore(response);
+        sendApiError(
+          response,
+          400,
+          'SIM2REAL_DEPLOY_AGENT_INVALID_PROFILE',
+          `不支持的板端 Profile：${profile}。`,
+          { retryable: false },
+        );
+        return;
+      }
+      const bundleEndpoint = `${api('/board-agent/bundle')}?profile=${encodeURIComponent(profile)}`;
       const [desktop, relayDevices] = await Promise.all([
         studioDesktopBridge.catalog(),
         Promise.resolve(listDesktopRelayDevices?.(owner) ?? []),
@@ -416,8 +464,14 @@ export function registerSim2RealDeviceConnectionRoutes(
           response,
           409,
           'SIM2REAL_STUDIO_BRIDGE_USE_LOCAL_SCRIPT',
-          '该设备通过 RDK Studio 本地桥接接入，服务端无直连 SSH 权限；请在与板卡同局域网的开发机执行下方一键命令安装/升级板端 Agent。',
-          { retryable: false, oneLineCommand },
+          '该设备通过 RDK Studio 本地桥接接入，服务端无直连 SSH 权限；可在 RDK Studio 内自动拉取离线安装包直装到板卡，或在同局域网开发机执行下方一键命令。',
+          {
+            retryable: false,
+            profile,
+            studioDirectInstallSupported: true,
+            bundleEndpoint,
+            oneLineCommand,
+          },
         );
         return;
       }
@@ -440,8 +494,15 @@ export function registerSim2RealDeviceConnectionRoutes(
           response,
           422,
           'SIM2REAL_PRIVATE_LAN_REQUIRES_BRIDGE',
-          `云端服务无法直连私网/USB 地址 ${savedRecord.host} 推送板端 Agent；请在与开发板同局域网的宿主机执行下方一键命令安装/升级 rdk-board-agent（已内置免 onnxruntime 纯 NumPy 推理）。`,
-          { retryable: false, host: savedRecord.host, oneLineCommand },
+          `云端服务无法直连私网/USB 地址 ${savedRecord.host} 推送板端 Agent；可在 RDK Studio 连板后自动拉取离线安装包直装，或在同局域网宿主机执行下方一键命令安装/升级 rdk-board-agent（已内置免 onnxruntime 纯 NumPy 推理）。`,
+          {
+            retryable: false,
+            host: savedRecord.host,
+            profile,
+            studioDirectInstallSupported: true,
+            bundleEndpoint,
+            oneLineCommand,
+          },
         );
         return;
       }

@@ -28,6 +28,34 @@ const CPU_BUNDLE_ALLOWED_ENTRIES = Object.freeze([
 ]);
 const CPU_BUNDLE_MAX_ZIP_BYTES = 40 * 1024 * 1024;
 const CPU_BUNDLE_MAX_ENTRY_BYTES = 32 * 1024 * 1024;
+const BOARD_AGENT_PROFILES = Object.freeze([
+  'rdk-x5-originbot-real.json',
+  'rdk-x5-microduck-leg.json',
+  'rdk-s100-generic-drive.json',
+]);
+const BOARD_AGENT_BUNDLE_ALLOWED_ENTRIES = Object.freeze([
+  'board-agent-x5.py',
+  'board_ipc.py',
+  'board_camera_frame.py',
+  'board_onnx_numpy.py',
+  'board_originman_dance_cpu.py',
+  'board_originman_teleop.py',
+  'board-drive-publisher.py',
+  'board-telemetry-node.py',
+  'board-policy-runtime.py',
+  'board-joint-policy-runtime.py',
+  'board-telemetry-uploader.py',
+  'rdk-board-agent.service',
+  'rdk-board-telemetry-uploader.service',
+  'profiles/rdk-x5-originbot-real.json',
+  'profiles/rdk-x5-microduck-leg.json',
+  'profiles/rdk-s100-generic-drive.json',
+  'install-board-agent-local.sh',
+  'SHA256SUMS.txt',
+  'manifest.json',
+]);
+const BOARD_AGENT_BUNDLE_MAX_ZIP_BYTES = 4 * 1024 * 1024;
+const BOARD_AGENT_BUNDLE_MAX_ENTRY_BYTES = 2 * 1024 * 1024;
 const LOCAL_PLUGIN_VERSION = (() => {
   try {
     const parsed = JSON.parse(readFileSync(new URL('../plugin.json', import.meta.url), 'utf8'));
@@ -167,6 +195,170 @@ function extractVerifiedOriginmanCpuZip(zipBuffer) {
     throw new PluginRequestError('CPU_BUNDLE_CORRUPT', 'manifest.json 无法解析。', {
       httpStatus: 502,
     });
+  }
+  return { entries, manifest };
+}
+
+function extractVerifiedBoardAgentZip(zipBuffer) {
+  if (!Buffer.isBuffer(zipBuffer) || zipBuffer.length < 22) {
+    throw new PluginRequestError(
+      'BOARD_AGENT_BUNDLE_CORRUPT',
+      '平台返回的板端 Agent 安装包不是有效的 ZIP。',
+      { httpStatus: 502 },
+    );
+  }
+  let eocd = -1;
+  const minEocd = Math.max(0, zipBuffer.length - 65557);
+  for (let i = zipBuffer.length - 22; i >= minEocd; i--) {
+    if (zipBuffer.readUInt32LE(i) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) {
+    throw new PluginRequestError('BOARD_AGENT_BUNDLE_CORRUPT', '无法定位板端 Agent ZIP 目录头。', {
+      httpStatus: 502,
+    });
+  }
+  const totalEntries = zipBuffer.readUInt16LE(eocd + 10);
+  const cdSize = zipBuffer.readUInt32LE(eocd + 12);
+  const cdOffset = zipBuffer.readUInt32LE(eocd + 16);
+  if (
+    totalEntries !== BOARD_AGENT_BUNDLE_ALLOWED_ENTRIES.length ||
+    cdOffset + cdSize > eocd ||
+    cdOffset < 0
+  ) {
+    throw new PluginRequestError(
+      'BOARD_AGENT_BUNDLE_CORRUPT',
+      '板端 Agent 安装包条目数量或目录边界不符合预期。',
+      { httpStatus: 502 },
+    );
+  }
+  const allowed = new Set(BOARD_AGENT_BUNDLE_ALLOWED_ENTRIES);
+  const entries = new Map();
+  let pos = cdOffset;
+  for (let idx = 0; idx < totalEntries; idx++) {
+    if (pos + 46 > eocd || zipBuffer.readUInt32LE(pos) !== 0x02014b50) {
+      throw new PluginRequestError('BOARD_AGENT_BUNDLE_CORRUPT', '板端 Agent 目录项格式错误。', {
+        httpStatus: 502,
+      });
+    }
+    const method = zipBuffer.readUInt16LE(pos + 10);
+    const compSize = zipBuffer.readUInt32LE(pos + 20);
+    const uncompSize = zipBuffer.readUInt32LE(pos + 24);
+    const nameLen = zipBuffer.readUInt16LE(pos + 28);
+    const extraLen = zipBuffer.readUInt16LE(pos + 30);
+    const commentLen = zipBuffer.readUInt16LE(pos + 32);
+    const localOffset = zipBuffer.readUInt32LE(pos + 42);
+    if (pos + 46 + nameLen + extraLen + commentLen > eocd) {
+      throw new PluginRequestError('BOARD_AGENT_BUNDLE_CORRUPT', '板端 Agent 文件名越界。', {
+        httpStatus: 502,
+      });
+    }
+    const name = zipBuffer.subarray(pos + 46, pos + 46 + nameLen).toString('utf8');
+    if (
+      !allowed.has(name) ||
+      entries.has(name) ||
+      uncompSize > BOARD_AGENT_BUNDLE_MAX_ENTRY_BYTES
+    ) {
+      throw new PluginRequestError(
+        'BOARD_AGENT_BUNDLE_CORRUPT',
+        `板端 Agent 安装包含非预期文件：${name}`,
+        { httpStatus: 502 },
+      );
+    }
+    if (localOffset + 30 > cdOffset || zipBuffer.readUInt32LE(localOffset) !== 0x04034b50) {
+      throw new PluginRequestError('BOARD_AGENT_BUNDLE_CORRUPT', '板端 Agent 本地文件头损坏。', {
+        httpStatus: 502,
+      });
+    }
+    const localNameLen = zipBuffer.readUInt16LE(localOffset + 26);
+    const localExtraLen = zipBuffer.readUInt16LE(localOffset + 28);
+    const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+    if (dataStart + compSize > cdOffset) {
+      throw new PluginRequestError('BOARD_AGENT_BUNDLE_CORRUPT', '板端 Agent 压缩数据越界。', {
+        httpStatus: 502,
+      });
+    }
+    const rawSlice = zipBuffer.subarray(dataStart, dataStart + compSize);
+    let content;
+    if (method === 0) {
+      content = Buffer.from(rawSlice);
+    } else if (method === 8) {
+      content = inflateRawSync(rawSlice, { maxOutputLength: BOARD_AGENT_BUNDLE_MAX_ENTRY_BYTES });
+    } else {
+      throw new PluginRequestError(
+        'BOARD_AGENT_BUNDLE_CORRUPT',
+        `不支持的板端 Agent ZIP 压缩方式：${method}`,
+        { httpStatus: 502 },
+      );
+    }
+    if (content.length !== uncompSize) {
+      throw new PluginRequestError(
+        'BOARD_AGENT_BUNDLE_CORRUPT',
+        `板端 Agent 文件长度不匹配：${name}`,
+        { httpStatus: 502 },
+      );
+    }
+    entries.set(name, content);
+    pos += 46 + nameLen + extraLen + commentLen;
+  }
+  const sumsText = entries.get('SHA256SUMS.txt')?.toString('utf8') ?? '';
+  const sumsLines = sumsText.trim().split(/\r?\n/).filter(Boolean);
+  const expectedNames = BOARD_AGENT_BUNDLE_ALLOWED_ENTRIES.filter(
+    (item) => item !== 'SHA256SUMS.txt' && item !== 'manifest.json',
+  );
+  if (sumsLines.length !== expectedNames.length) {
+    throw new PluginRequestError(
+      'BOARD_AGENT_BUNDLE_DIGEST_MISMATCH',
+      '板端 Agent SHA256SUMS.txt 条目数不完整。',
+      { httpStatus: 502 },
+    );
+  }
+  const seenSums = new Set();
+  for (const line of sumsLines) {
+    const match = /^([a-f0-9]{64})\s\s([A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)?)$/.exec(line);
+    if (
+      !match ||
+      !entries.has(match[2]) ||
+      match[2] === 'SHA256SUMS.txt' ||
+      match[2] === 'manifest.json' ||
+      seenSums.has(match[2])
+    ) {
+      throw new PluginRequestError(
+        'BOARD_AGENT_BUNDLE_DIGEST_MISMATCH',
+        '板端 Agent SHA256SUMS.txt 格式不合法。',
+        { httpStatus: 502 },
+      );
+    }
+    const actual = createHash('sha256').update(entries.get(match[2])).digest('hex');
+    if (actual !== match[1]) {
+      throw new PluginRequestError(
+        'BOARD_AGENT_BUNDLE_DIGEST_MISMATCH',
+        `板端 Agent 文件摘要核验失败：${match[2]}`,
+        { httpStatus: 502 },
+      );
+    }
+    seenSums.add(match[2]);
+  }
+  let manifest;
+  try {
+    manifest = JSON.parse(entries.get('manifest.json').toString('utf8'));
+  } catch {
+    throw new PluginRequestError(
+      'BOARD_AGENT_BUNDLE_CORRUPT',
+      '板端 Agent manifest.json 无法解析。',
+      {
+        httpStatus: 502,
+      },
+    );
+  }
+  if (manifest?.format !== 'rdk-board-agent-bundle-v1') {
+    throw new PluginRequestError(
+      'BOARD_AGENT_BUNDLE_CORRUPT',
+      '板端 Agent manifest 格式不受支持。',
+      { httpStatus: 502 },
+    );
   }
   return { entries, manifest };
 }
@@ -2283,19 +2475,23 @@ export async function connectAuthenticatedCore({
         action = 'check',
         deviceId,
         connectionId,
+        transport = 'auto',
         stopOriginmanService,
         startOriginmanService,
         installOnnxruntime,
         installOpencv,
         wheelDir,
         profile,
+        forceUnit,
         confirm,
       } = {},
       { signal } = {},
     ) {
       const { accountId, cookie: sessionCookie } = await verifiedWorkspaceSession();
       const timeoutMs =
-        action === 'deploy-agent' || (action === 'prepare' && (installOnnxruntime || installOpencv))
+        action === 'deploy-agent' ||
+        action === 'export-agent-bundle' ||
+        (action === 'prepare' && (installOnnxruntime || installOpencv))
           ? 190_000
           : 30_000;
       const requestSignal = AbortSignal.any([
@@ -2305,6 +2501,168 @@ export async function connectAuthenticatedCore({
       const read = (route, options) =>
         readWorkspaceJson(route, requestSignal, accountId, options, sessionCookie);
 
+      const stageStudioBoardAgentBundle = async ({
+        fallbackReason,
+        oneLineCommand,
+        serverMessage,
+      } = {}) => {
+        const effectiveProfile =
+          typeof profile === 'string' && BOARD_AGENT_PROFILES.includes(profile.trim())
+            ? profile.trim()
+            : BOARD_AGENT_PROFILES[0];
+        const bundleResponse = await fetchPlatform(
+          `/api/v1/duck/board-agent/bundle?profile=${encodeURIComponent(effectiveProfile)}`,
+          {
+            headers: { accept: 'application/zip, application/json' },
+            signal: requestSignal,
+          },
+          accountId,
+          sessionCookie,
+        );
+        if (!bundleResponse.ok) {
+          const failure = await bundleResponse.json().catch(() => null);
+          throw new PluginRequestError(
+            failure?.code ?? 'BOARD_AGENT_BUNDLE_FETCH_FAILED',
+            failure?.message ?? '无法从平台拉取板端 Agent 离线安装包。',
+            { httpStatus: bundleResponse.status, retryable: bundleResponse.status === 502 },
+          );
+        }
+        const reader = bundleResponse.body?.getReader();
+        if (!reader) {
+          throw new PluginRequestError(
+            'BOARD_AGENT_BUNDLE_EMPTY',
+            '平台返回了空的板端 Agent 安装包流。',
+            { httpStatus: 502 },
+          );
+        }
+        const chunks = [];
+        let byteLength = 0;
+        try {
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            byteLength += value.byteLength;
+            if (byteLength > BOARD_AGENT_BUNDLE_MAX_ZIP_BYTES) {
+              throw new PluginRequestError(
+                'BOARD_AGENT_BUNDLE_TOO_LARGE',
+                '板端 Agent 安装包体积超出安全上限。',
+                { httpStatus: 502 },
+              );
+            }
+            chunks.push(Buffer.from(value));
+          }
+        } finally {
+          await reader.cancel().catch(() => {});
+        }
+        const zipBytes = Buffer.concat(chunks);
+        const bundleSha256 = createHash('sha256').update(zipBytes).digest('hex');
+        const headerBundleSha = bundleResponse.headers.get('x-bundle-sha256');
+        if (headerBundleSha && headerBundleSha !== bundleSha256) {
+          throw new PluginRequestError(
+            'BOARD_AGENT_BUNDLE_DIGEST_MISMATCH',
+            '下载的板端 Agent 安装包摘要与平台响应头不一致。',
+            { httpStatus: 502 },
+          );
+        }
+        const { entries, manifest } = extractVerifiedBoardAgentZip(zipBytes);
+        const rawVersion = String(
+          manifest?.version ?? bundleResponse.headers.get('x-board-agent-version') ?? '0.0.0',
+        ).trim();
+        const safeVersion = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9._-]+)?$/.test(rawVersion)
+          ? rawVersion
+          : 'latest';
+        const rootBase = path.join(os.tmpdir(), 'rdk-board-agent-x5');
+        await mkdir(rootBase, { recursive: true, mode: 0o700 });
+        const stagingDir = path.join(
+          rootBase,
+          `${safeVersion}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`,
+        );
+        const finalDir = path.join(
+          rootBase,
+          `${safeVersion}-${effectiveProfile.replace(/\.json$/, '')}`,
+        );
+        const stagedBundleDir = path.join(stagingDir, 'bundle');
+        await mkdir(stagedBundleDir, { recursive: true, mode: 0o700 });
+        const zipFilename = `rdk-board-agent-x5-${safeVersion}.zip`;
+        try {
+          await writeFile(path.join(stagingDir, zipFilename), zipBytes, { mode: 0o600 });
+          for (const [name, content] of entries) {
+            const destPath = path.join(stagedBundleDir, name);
+            await mkdir(path.dirname(destPath), { recursive: true, mode: 0o700 });
+            await writeFile(destPath, content, {
+              mode: name.endsWith('.sh') || name.endsWith('.py') ? 0o755 : 0o600,
+            });
+          }
+          const retries = process.platform === 'win32' ? [50, 150, 300] : [0];
+          let lastErr;
+          for (let attempt = 0; attempt < retries.length; attempt++) {
+            try {
+              await rm(finalDir, { recursive: true, force: true });
+              await rename(stagingDir, finalDir);
+              lastErr = null;
+              break;
+            } catch (err) {
+              lastErr = err;
+              if (
+                process.platform !== 'win32' ||
+                !['EPERM', 'EACCES', 'EBUSY', 'EEXIST'].includes(err?.code) ||
+                attempt === retries.length - 1
+              ) {
+                throw err;
+              }
+              await new Promise((resolve) => setTimeout(resolve, retries[attempt]));
+            }
+          }
+          if (lastErr) throw lastErr;
+        } catch (err) {
+          await rm(stagingDir, { recursive: true, force: true }).catch(() => {});
+          throw err;
+        }
+        const zipPath = path.join(finalDir, zipFilename);
+        const bundleDir = path.join(finalDir, 'bundle');
+        const remoteZipPath = `/tmp/${zipFilename}`;
+        const targetBoardDir = `/tmp/rdk-board-agent-install-${safeVersion}`;
+        const forceFlag = forceUnit === true ? ' --force-unit' : '';
+        const installArgs = `--profile ${effectiveProfile} --enable --cleanup-dir${forceFlag}`;
+        const oneShotInstallCommand =
+          `rm -rf "${targetBoardDir}" && mkdir -p "${targetBoardDir}" && ` +
+          `python3 -c "import zipfile; zipfile.ZipFile('${remoteZipPath}').extractall('${targetBoardDir}')" && ` +
+          `rm -f "${remoteZipPath}" && ` +
+          `if [ "$(id -u)" -eq 0 ]; then bash "${targetBoardDir}/install-board-agent-local.sh" ${installArgs}; ` +
+          `elif sudo -n true 2>/dev/null; then sudo bash "${targetBoardDir}/install-board-agent-local.sh" ${installArgs}; ` +
+          `else echo "NEED_ROOT_OR_PASSWORDLESS_SUDO: 请使用 root 账号连接板卡，或在板卡终端执行: sudo bash ${targetBoardDir}/install-board-agent-local.sh ${installArgs}" >&2; exit 13; fi`;
+        return {
+          ok: true,
+          mode: 'studio-direct-install',
+          deployed: false,
+          readyForStudioUpload: true,
+          confirmed: action === 'deploy-agent' && confirm === true,
+          version: safeVersion,
+          profile: effectiveProfile,
+          bundleSha256,
+          filesCount: entries.size,
+          zipPath,
+          bundleDir,
+          remoteZipPath,
+          targetBoardDir,
+          oneShotInstallCommand,
+          ...(fallbackReason ? { fallbackReason } : {}),
+          ...(oneLineCommand ? { oneLineCommand } : {}),
+          ...(serverMessage ? { serverMessage } : {}),
+          boardWorkflow: {
+            step1UploadBundle: `使用 RDK Studio 宿主单文件上传能力，将 ${zipPath} 上传到已连接板卡的 ${remoteZipPath}`,
+            step2RunInstall:
+              '在已连接板卡上执行 1 条 oneShotInstallCommand（自动解压、校验 SHA256SUMS.txt、保留已有 agent.env、原子安装并启用 rdk-board-agent.service，随后自动轮询 http://127.0.0.1:19100/healthz 验活）',
+            step3VerifyOnline:
+              '看到输出 RDK_BOARD_AGENT_INSTALL_OK 后，调用 rdk_originman_board_env({ action: "check" }) 或 rdk_device_discover 确认板端 Agent 在线就绪',
+          },
+        };
+      };
+
+      if (action === 'export-agent-bundle') {
+        return stageStudioBoardAgentBundle({ fallbackReason: 'explicit-export' });
+      }
+
       if (action === 'deploy-agent') {
         if (confirm !== true) {
           return {
@@ -2312,24 +2670,37 @@ export async function connectAuthenticatedCore({
             status: 'needs-confirmation',
             stopWorkflow: true,
             nextAction:
-              '安装或升级板端 rdk-board-agent 会通过 SSH 更新板端代码并重启服务（不覆盖 agent.env）。请先获用户明确确认后，再传入 confirm: true 执行。',
+              '安装或升级板端 rdk-board-agent 会更新 /opt/rdk-board-agent 代码并启停 rdk-board-agent.service（不覆盖已有 agent.env）。请先获用户明确确认后，再传入 confirm: true 执行。',
           };
         }
+        const effectiveTransport =
+          transport === 'studio-local' || transport === 'server-ssh' ? transport : 'auto';
         let targetConnId = typeof connectionId === 'string' ? connectionId.trim() : '';
+        if (effectiveTransport === 'studio-local' || targetConnId.startsWith('studio-')) {
+          return stageStudioBoardAgentBundle({
+            fallbackReason:
+              effectiveTransport === 'studio-local'
+                ? 'explicit-studio-local'
+                : 'studio-bridge-device',
+          });
+        }
         if (!targetConnId) {
           const listing = await read('/device-connections');
           const connections = Array.isArray(listing?.connections) ? listing.connections : [];
           if (connections.length === 1) {
             targetConnId = String(connections[0].id || '');
           } else if (connections.length === 0) {
-            return {
-              ok: false,
-              status: 'blocked',
-              blocker: 'no-saved-ssh-connection',
-              stopWorkflow: true,
-              nextAction:
-                '当前没有已登记的 SSH 设备连接，请先在「真机」页面添加 SSH 设备，或在同局域网电脑执行 scripts/install-x5-board-agent.sh && scripts/deploy-x5-board-agent.sh。',
-            };
+            if (effectiveTransport === 'server-ssh') {
+              return {
+                ok: false,
+                status: 'blocked',
+                blocker: 'no-saved-ssh-connection',
+                stopWorkflow: true,
+                nextAction:
+                  '当前没有已登记的 SSH 设备连接，请先在「真机」页面添加 SSH 设备，或改用默认 Studio 直装模式（transport:"studio-local"）。',
+              };
+            }
+            return stageStudioBoardAgentBundle({ fallbackReason: 'no-saved-ssh-connection' });
           } else {
             return {
               ok: true,
@@ -2341,19 +2712,52 @@ export async function connectAuthenticatedCore({
                 host: c.host,
               })),
               nextAction:
-                '检测到多个已登记 SSH 连接，请明确指定 connectionId 再安装/升级板端 Agent。',
+                '检测到多个已登记 SSH 连接，请明确指定 connectionId；若要在 RDK Studio 当前已连板卡上直装，请传 transport: "studio-local"。',
             };
           }
         }
-        return read(`/device-connections/${encodeURIComponent(targetConnId)}/deploy-agent`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          returnErrorPayload: true,
-          body: JSON.stringify({
-            confirm: true,
-            ...(profile ? { profile } : {}),
-          }),
-        });
+        if (targetConnId.startsWith('studio-') && effectiveTransport !== 'server-ssh') {
+          return stageStudioBoardAgentBundle({ fallbackReason: 'studio-bridge-device' });
+        }
+        const serverResult = await read(
+          `/device-connections/${encodeURIComponent(targetConnId)}/deploy-agent`,
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            returnErrorPayload: true,
+            body: JSON.stringify({
+              confirm: true,
+              ...(profile ? { profile } : {}),
+            }),
+          },
+        );
+        const serverCode = String(serverResult?.code ?? serverResult?.error ?? '');
+        const shouldFallbackToStudioBundle =
+          effectiveTransport !== 'server-ssh' &&
+          serverResult?.ok !== true &&
+          (serverResult?.studioDirectInstallSupported === true ||
+            serverCode === 'SIM2REAL_STUDIO_BRIDGE_USE_LOCAL_SCRIPT' ||
+            serverCode === 'SIM2REAL_PRIVATE_LAN_REQUIRES_BRIDGE');
+        if (shouldFallbackToStudioBundle) {
+          try {
+            return await stageStudioBoardAgentBundle({
+              fallbackReason:
+                serverCode === 'SIM2REAL_STUDIO_BRIDGE_USE_LOCAL_SCRIPT'
+                  ? 'studio-bridge-device'
+                  : 'cloud-private-lan',
+              oneLineCommand:
+                typeof serverResult?.oneLineCommand === 'string'
+                  ? serverResult.oneLineCommand
+                  : undefined,
+              serverMessage:
+                typeof serverResult?.message === 'string' ? serverResult.message : undefined,
+            });
+          } catch {
+            // Older server without /board-agent/bundle: preserve original 409/422 payload.
+            return serverResult;
+          }
+        }
+        return serverResult;
       }
 
       const { devices } = await read('/board-station/devices');
