@@ -144,6 +144,11 @@ import {
 
 import { createUsageManualRouter } from './usage-manual.js';
 import { createRunQuery, parseRunQuery } from './run-query.js';
+import {
+  MIN_SUPPORTED_PLUGIN_VERSION,
+  PLATFORM_LINKAGE_CAPABILITIES,
+  pluginCompatibilityResponseHeaders,
+} from '../../server/sim2real/plugin-compatibility.js';
 
 export { redactInternalError } from '../../server/sim2real/http-helpers.js';
 export { normalizeMicroduckRedirect } from './runtime-config.js';
@@ -981,6 +986,17 @@ export function createSim2RealWebApp(options: Sim2RealWebAppOptions = {}): Expre
       : {}),
   });
   app.use(observability.requestMiddleware);
+  app.use((request, response, next) => {
+    const clientPluginVersion = request.header('x-rdk-plugin-version');
+    if (clientPluginVersion) {
+      const headers = pluginCompatibilityResponseHeaders(
+        clientPluginVersion,
+        BUNDLED_PLUGIN_VERSION,
+      );
+      for (const [key, value] of Object.entries(headers)) response.setHeader(key, value);
+    }
+    next();
+  });
   // Bearer JWT → 同步会话 cookie 预中间件需位于审计、限流及大体积上传鉴权之前。
   registerAuthPreMiddleware(app);
   app.use(createSim2RealAuditMiddleware(studioSsoAuth));
@@ -1216,6 +1232,8 @@ export function createSim2RealWebApp(options: Sim2RealWebAppOptions = {}): Expre
       schemaVersion: SIM2REAL_SCHEMA_VERSION,
       contractId: MICRODUCK_SIM2REAL_CONTRACT.id,
       ...(BUNDLED_PLUGIN_VERSION ? { latestPluginVersion: BUNDLED_PLUGIN_VERSION } : {}),
+      minSupportedPluginVersion: MIN_SUPPORTED_PLUGIN_VERSION,
+      capabilities: [...PLATFORM_LINKAGE_CAPABILITIES],
       ssoRequired: isSSORequired(),
       ssoConfigured: isSSOEnabled() || authAdapterConfigured,
       // user-center 模式下发给登录页/登录按钮的平台自有登录入口。挂在反向

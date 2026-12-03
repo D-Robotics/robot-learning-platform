@@ -288,8 +288,22 @@ def _iso_utc(ts=None):
 
 
 def _originman_run_active():
+    global _originman_run_proc
     with _originman_lock:
-        return _originman_run_proc is not None and _originman_run_proc.poll() is None
+        if _originman_run_proc is not None and _originman_run_proc.poll() is None:
+            return True
+        # Self-heal stale active flags if the child exited before the monitor cleared state.
+        if _originman_run_proc is not None and _originman_run_proc.poll() is not None:
+            _originman_run_proc = None
+            if _originman_run_state.get("active") is True:
+                _originman_run_state["active"] = False
+                if _originman_run_state.get("state") == "running":
+                    _originman_run_state["state"] = "failed"
+                    _originman_run_state["stopReason"] = (
+                        _originman_run_state.get("stopReason") or "stale-process-reaped"
+                    )
+                    _originman_run_state["endedAt"] = _iso_utc()
+        return False
 
 
 def _originman_bundle_dir_for_run(run_id, bundle_root=None):
@@ -1074,6 +1088,7 @@ def start_originman_cpu_bundle_run(
             bufsize=1,
             cwd=target_dir,
             env=_originman_subprocess_env(),
+            start_new_session=True,
         )
     except Exception as exc:
         return {"ok": False, "error": "ORIGINMAN_RUN_SPAWN_FAILED", "detail": str(exc)}
@@ -1253,16 +1268,30 @@ def stop_originman_cpu_bundle_run(reason="operator-stop"):
             _originman_run_state["stopRequested"] = True
             _originman_run_state["stopReason"] = str(reason or "operator-stop")
     if was_running and proc is not None:
+        def _signal_group(sig):
+            try:
+                if hasattr(os, "killpg"):
+                    os.killpg(os.getpgid(proc.pid), sig)
+                    return
+            except Exception:
+                pass
+            if sig == signal.SIGKILL:
+                proc.kill()
+            elif sig == signal.SIGTERM:
+                proc.terminate()
+            else:
+                proc.send_signal(sig)
+
         try:
-            proc.send_signal(signal.SIGINT)
+            _signal_group(signal.SIGINT)
             proc.wait(timeout=2.0)
         except subprocess.TimeoutExpired:
             try:
-                proc.terminate()
+                _signal_group(signal.SIGTERM)
                 proc.wait(timeout=1.0)
             except subprocess.TimeoutExpired:
                 try:
-                    proc.kill()
+                    _signal_group(signal.SIGKILL)
                     proc.wait(timeout=1.0)
                 except Exception:
                     pass
@@ -1327,13 +1356,16 @@ def originman_env_check(bundle_root=None, python_bin=None, service_probe=None, p
     except Exception:
         pass
     serial_exists = os.path.exists("/dev/ttyS1")
+    serial_rw_ok = bool(serial_exists and os.access("/dev/ttyS1", os.R_OK | os.W_OK))
     probe_fn = service_probe or _probe_originman_systemd_active
     service_active = probe_fn()
     base_dir = _resolve_originman_bundle_root(bundle_root)
     bundle_dir_writable = False
+    disk_free_mb = None
     try:
         os.makedirs(base_dir, mode=0o700, exist_ok=True)
         bundle_dir_writable = os.access(base_dir, os.W_OK)
+        disk_free_mb = int(shutil.disk_usage(base_dir).free // (1024 * 1024))
     except OSError:
         bundle_dir_writable = False
     has_numpy = bool(py_info.get("numpy")) and not str(py_info.get("numpy")).startswith("error:")
@@ -1357,8 +1389,12 @@ def originman_env_check(bundle_root=None, python_bin=None, service_probe=None, p
         blockers.append("originman_service_active")
     if not serial_exists:
         blockers.append("serial_device_missing")
+    elif not serial_rw_ok:
+        blockers.append("serial_permission_denied")
     if not bundle_dir_writable:
         blockers.append("bundle_dir_unwritable")
+    if disk_free_mb is not None and disk_free_mb < 100:
+        blockers.append("low_disk_space")
 
     optional_hints = []
     if has_numpy and not has_ort:
@@ -1390,9 +1426,11 @@ def originman_env_check(bundle_root=None, python_bin=None, service_probe=None, p
         "hiwonderSdk": bool(py_info.get("hiwonderSdk")),
         "serialDevice": "/dev/ttyS1",
         "serialDevicePresent": serial_exists,
+        "serialPermissionOk": serial_rw_ok,
         "originmanServiceActive": service_active,
         "bundleDir": base_dir,
         "bundleDirWritable": bundle_dir_writable,
+        "diskFreeMb": disk_free_mb,
         "capabilities": list(ORIGINMAN_CAPABILITIES),
         "blockers": blockers,
         "optionalHints": optional_hints,

@@ -22,6 +22,7 @@ import {
 import { normalizeComputeRunnerUrl } from '../sim2real/robogo-runner.js';
 import type { Sim2RealAuthPort } from '../sim2real/sim2real-auth.js';
 import { selectComputeResource } from '../sim2real/compute-scheduler.js';
+import { emitSim2RealEvent } from '../sim2real/sim2real-events.js';
 import {
   createSim2RealComputeResource,
   deleteSim2RealComputeResource,
@@ -218,6 +219,12 @@ export function registerSim2RealComputeRoutes(
           },
           owner,
         );
+        void emitSim2RealEvent(
+          'compute.updated',
+          resource.id,
+          { action: 'created', name: resource.name, status: resource.status },
+          owner,
+        );
         response.status(201).json({ ok: true, computeResource: resource });
       } catch (error) {
         storageError(request, response, error, 'sim2real-compute-resource-create');
@@ -385,6 +392,12 @@ export function registerSim2RealComputeRoutes(
         response.status(404).json({ ok: false, error: 'SIM2REAL_COMPUTE_RESOURCE_NOT_FOUND' });
         return;
       }
+      void emitSim2RealEvent(
+        'compute.updated',
+        resource.id,
+        { action: 'updated', name: resource.name, status: resource.status },
+        owner,
+      );
       response.json({ ok: true, computeResource: resource });
     }),
   );
@@ -399,6 +412,12 @@ export function registerSim2RealComputeRoutes(
         response.status(404).json({ ok: false, error: 'SIM2REAL_COMPUTE_RESOURCE_NOT_FOUND' });
         return;
       }
+      void emitSim2RealEvent(
+        'compute.updated',
+        String(request.params.id),
+        { action: 'deleted' },
+        owner,
+      );
       response.json({ ok: true, deleted: true });
     }),
   );
@@ -629,6 +648,14 @@ export function registerSim2RealComputeRoutes(
         return;
       }
       const { updated, diagnostic } = await checkRegisteredWorker(secret, owner);
+      if (updated) {
+        void emitSim2RealEvent(
+          'compute.updated',
+          updated.id,
+          { action: 'tested', name: updated.name, status: updated.status },
+          owner,
+        );
+      }
       response.json({
         ok: true,
         computeResource: updated,

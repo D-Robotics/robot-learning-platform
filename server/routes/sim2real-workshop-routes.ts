@@ -2,6 +2,7 @@ import {
   originmanReferenceDigest,
   REFERENCE_DIGEST_VERSION,
 } from '../sim2real/originman-reference-digest.js';
+import { emitSim2RealEvent } from '../sim2real/sim2real-events.js';
 import {
   OriginmanReferenceImportError,
   parseOriginmanReferenceImport,
@@ -237,6 +238,18 @@ export function registerSim2RealWorkshopRoutes(
         adjustedTransitions: [],
         extraTransitionSeconds: 0,
       });
+      void emitSim2RealEvent(
+        'motion.updated',
+        trajectorySha256,
+        {
+          action: 'imported',
+          displayName: parsed.displayName,
+          format: parsed.format,
+          frames: parsed.trajectory.joint_pos.length,
+          bpm: parsed.bpm,
+        },
+        owner,
+      );
       return {
         referenceId: trajectorySha256,
         trajectorySha256,

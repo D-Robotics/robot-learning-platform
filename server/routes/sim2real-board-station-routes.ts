@@ -14,6 +14,7 @@ import {
 } from './board-dance-replay-routes.js';
 
 import { sendApiError, wrapAsync } from '../sim2real/http-helpers.js';
+import { emitSim2RealEvent } from '../sim2real/sim2real-events.js';
 import { buildOriginmanX5CpuBundle } from '../sim2real/originman-cpu-bundle.js';
 import { isBoardAgentConfigured, safeStudioOrigin } from '../sim2real/standalone-adapters.js';
 import { isStudioDesktopDeviceId } from '../sim2real/studio-desktop-bridge.js';
@@ -2214,6 +2215,17 @@ export function registerSim2RealBoardStationRoutes(
         );
         return;
       }
+      void emitSim2RealEvent(
+        'board.updated',
+        station.device.id,
+        {
+          action: 'stage-preflight',
+          runId: run.id,
+          deviceId: station.device.id,
+          deviceName: station.device.name || station.device.id,
+        },
+        station.owner,
+      );
       response.json({
         ...agent.payload,
         runId: run.id,
@@ -2481,6 +2493,19 @@ export function registerSim2RealBoardStationRoutes(
         );
         return;
       }
+      if (agent.status === 200) {
+        void emitSim2RealEvent(
+          'board.updated',
+          station.device.id,
+          {
+            action: 'calibrate',
+            runId,
+            deviceId: station.device.id,
+            deviceName: station.device.name || station.device.id,
+          },
+          station.owner,
+        );
+      }
       response.status(agent.status).json({
         ...agent.payload,
         runId,
@@ -2634,6 +2659,20 @@ export function registerSim2RealBoardStationRoutes(
           '所选 X5 的 BoardAgent 版本较旧，暂不支持平台托管真机启动；请升级板端 agent。',
         );
         return;
+      }
+      if (agent.status === 200) {
+        void emitSim2RealEvent(
+          'board.updated',
+          station.device.id,
+          {
+            action: 'run-started',
+            runId: run.id,
+            mode,
+            deviceId: station.device.id,
+            deviceName: station.device.name || station.device.id,
+          },
+          station.owner,
+        );
       }
       response.status(agent.status).json({
         ...agent.payload,
@@ -2795,6 +2834,17 @@ export function registerSim2RealBoardStationRoutes(
         agent.status === 200 && nestedStatus
           ? await maybeAutoRecordManagedOriginmanRun(nestedStatus, station)
           : null;
+      void emitSim2RealEvent(
+        'board.updated',
+        station.device.id,
+        {
+          action: 'stopped',
+          wasRunning: Boolean(agent.payload.wasRunning),
+          deviceId: station.device.id,
+          deviceName: station.device.name || station.device.id,
+        },
+        station.owner,
+      );
       response.status(agent.status).json({
         ...agent.payload,
         deviceId: station.device.id,

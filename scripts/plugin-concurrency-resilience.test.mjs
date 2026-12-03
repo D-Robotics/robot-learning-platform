@@ -122,8 +122,9 @@ test('supports compact toolset profile while keeping default core exposure uncha
 
   const compactSet = resolveToolsets({ RDK_MCP_TOOLSETS: 'compact' });
   assert.equal(compactSet.has('compact'), true);
-  assert.equal(COMPACT_CORE_TOOLS.size, 27);
+  assert.equal(COMPACT_CORE_TOOLS.size, 28);
   assert.equal(isToolExposed('rdk_platform_status', compactSet), true);
+  assert.equal(isToolExposed('rdk_preflight_doctor', compactSet), true);
   assert.equal(isToolExposed('rdk_originman_dance_train', compactSet), true);
   assert.equal(isToolExposed('rdk_models_list', compactSet), false);
 });

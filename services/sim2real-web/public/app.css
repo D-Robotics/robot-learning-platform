@@ -12775,3 +12775,161 @@ body.has-guest-gate .view-section:not([hidden]) {
   gap: 8px;
   margin-top: 12px;
 }
+
+.live-sync-toast {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: var(--z-toast);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(520px, calc(100vw - 32px));
+  padding: 12px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-radius-lg);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow-strong);
+  font-size: var(--fs-body);
+}
+
+.live-sync-toast[hidden] {
+  display: none;
+}
+
+.live-sync-toast-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.live-sync-toast-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.doctor-dialog {
+  width: min(640px, calc(100vw - 32px));
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-radius-lg);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow-strong);
+}
+
+.doctor-dialog-shell {
+  display: grid;
+  gap: 16px;
+  padding: 24px;
+}
+
+.doctor-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.doctor-dialog-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.doctor-summary {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--ui-radius-md);
+  background: var(--panel-soft);
+}
+
+.doctor-score-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.doctor-score {
+  font-family: var(--font-label);
+  font-size: var(--fs-body);
+}
+
+.doctor-status-pill,
+.doctor-hop-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-size: var(--fs-meta);
+  white-space: nowrap;
+}
+
+.doctor-status-pill[data-status='ready'],
+.doctor-hop-pill[data-status='pass'] {
+  background: var(--green-soft);
+  border-color: var(--green-border);
+  color: var(--green-text);
+}
+
+.doctor-status-pill[data-status='degraded'],
+.doctor-hop-pill[data-status='warn'] {
+  background: var(--amber-soft);
+  border-color: var(--amber-border);
+  color: var(--amber-text);
+}
+
+.doctor-status-pill[data-status='blocked'],
+.doctor-hop-pill[data-status='fail'] {
+  background: var(--red-soft);
+  border-color: var(--red-border);
+  color: var(--red-text);
+}
+
+.doctor-meta {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.doctor-hop-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.doctor-hop {
+  display: grid;
+  gap: 6px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--ui-radius-md);
+  background: var(--panel);
+}
+
+.doctor-hop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.doctor-hop-detail,
+.doctor-hop-fix {
+  margin: 0;
+  font-size: var(--fs-body);
+}
+
+.doctor-hop-fix {
+  color: var(--accent-text);
+  font-size: var(--fs-meta);
+}

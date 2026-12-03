@@ -473,6 +473,7 @@ export async function handleOriginmanExperienceTool({
         : null,
     ]);
     let defaultComputeNote = '';
+    let autoResolvedCompute = null;
     if (!input.computeResourceId && activeCompute?.computeResourceId) {
       const onlineList = Array.isArray(onlineComputeSummary?.resources)
         ? onlineComputeSummary.resources
@@ -498,9 +499,45 @@ export async function handleOriginmanExperienceTool({
             computeResourceId: activeCompute.computeResourceId,
           };
         }
+        autoResolvedCompute = {
+          computeResourceId: activeCompute.computeResourceId,
+          computeName: activeCompute.name,
+          source: 'default-binding',
+        };
         defaultComputeNote = `\n当前默认开发机：${activeCompute.name}${activeCompute.gpuName ? `（${activeCompute.gpuName}）` : ''}（确认后直接用该机训练，或说“切到 <其他开发机>”换绑）。`;
       } else {
         defaultComputeNote = `\n⚠ 当前默认开发机「${activeCompute.name}」目前离线或未就绪 OriginMan 引擎，请先测试连接或说“切到 <其他在线开发机>”换绑。`;
+      }
+    } else if (!input.computeResourceId && Array.isArray(onlineComputeSummary?.resources)) {
+      const compatible = onlineComputeSummary.resources.filter(
+        (item) =>
+          item?.id &&
+          (!Array.isArray(item.engines) ||
+            item.engines.length === 0 ||
+            item.engines.includes('originman-reference-ppo') ||
+            item.engines.includes('originman-dance-ppo')),
+      );
+      if (compatible.length === 1) {
+        const onlyGpu = compatible[0];
+        prepared.plan.arguments = {
+          ...prepared.plan.arguments,
+          computeResourceId: onlyGpu.id,
+        };
+        if (
+          prepared.response?.nextArguments &&
+          typeof prepared.response.nextArguments === 'object'
+        ) {
+          prepared.response.nextArguments = {
+            ...prepared.response.nextArguments,
+            computeResourceId: onlyGpu.id,
+          };
+        }
+        autoResolvedCompute = {
+          computeResourceId: onlyGpu.id,
+          computeName: onlyGpu.name || onlyGpu.id,
+          source: 'single-online-gpu',
+        };
+        defaultComputeNote = `\n已自动锁定唯一在线算力：${onlyGpu.name || onlyGpu.id}${onlyGpu.gpuName ? `（${onlyGpu.gpuName}）` : ''}（确认后直接训练，随时可说“切到 <其他开发机>”换绑）。`;
       }
     }
     persistReferenceDancePlan(operationId, prepared.plan);
@@ -508,6 +545,7 @@ export async function handleOriginmanExperienceTool({
       ...prepared.response,
       ...(onlineComputeSummary ? { onlineComputeSummary } : {}),
       ...(activeCompute ? { activeCompute } : {}),
+      ...(autoResolvedCompute ? { autoResolvedCompute } : {}),
       ...(defaultComputeNote && typeof prepared.response?.studentReply === 'string'
         ? { studentReply: prepared.response.studentReply + defaultComputeNote }
         : {}),

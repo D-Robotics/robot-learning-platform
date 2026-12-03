@@ -75,6 +75,7 @@ for (const name of [
   'workshop-entry.mjs',
   'development-targets.mjs',
   'compute-onboarding.mjs',
+  'preflight-doctor.mjs',
   'playback-plan.mjs',
   'mcp-app-resource.mjs',
   'guided-input.mjs',

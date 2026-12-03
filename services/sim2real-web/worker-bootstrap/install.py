@@ -57,11 +57,26 @@ def provision_node(root):
         raise ValueError("NODE_RUNTIME_UNSUPPORTED")
     arch, expected = targets[platform.machine()]
     folder = "node-v24.15.0-linux-" + arch
-    url = "https://nodejs.org/dist/v24.15.0/" + folder + ".tar.xz"
-    with urllib.request.urlopen(url, timeout=90) as response:
-        data = response.read(100_000_001)
-    if len(data) > 100_000_000 or hashlib.sha256(data).hexdigest() != expected:
-        raise ValueError("NODE_RUNTIME_DIGEST_MISMATCH")
+    node_urls = (
+        "https://nodejs.org/dist/v24.15.0/" + folder + ".tar.xz",
+        "https://npmmirror.com/mirrors/node/v24.15.0/" + folder + ".tar.xz",
+    )
+    data = None
+    last_exc = None
+    for url in node_urls:
+        try:
+            with urllib.request.urlopen(url, timeout=90) as response:
+                candidate = response.read(100_000_001)
+            if len(candidate) <= 100_000_000 and hashlib.sha256(candidate).hexdigest() == expected:
+                data = candidate
+                break
+            last_exc = ValueError("NODE_RUNTIME_DIGEST_MISMATCH")
+        except Exception as exc:
+            last_exc = exc
+    if data is None:
+        if isinstance(last_exc, ValueError):
+            raise last_exc
+        raise ValueError("NODE_RUNTIME_DOWNLOAD_FAILED") from last_exc
     destination = root / "node"
     destination.mkdir(exist_ok=True)
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:xz") as archive:
@@ -80,6 +95,33 @@ PIP_MIRRORS = {
     "tuna": "https://pypi.tuna.tsinghua.edu.cn/simple",
     "aliyun": "https://mirrors.aliyun.com/pypi/simple",
 }
+
+
+def pip_mirror_candidates(mirror="default"):
+    """Return ordered pip index arguments; default auto-falls back to CN mirrors on network failure."""
+    normalized = str(mirror or "default").strip().lower()
+    if normalized in PIP_MIRRORS:
+        return (["-i", PIP_MIRRORS[normalized]],)
+    return ([], ["-i", PIP_MIRRORS["aliyun"]], ["-i", PIP_MIRRORS["tuna"]])
+
+
+def run_pip_install(python, packages, mirror="default", extra_args=None, timeout=1800, check=True):
+    extra = list(extra_args or [])
+    candidates = pip_mirror_candidates(mirror)
+    last_error = None
+    for mirror_args in candidates:
+        cmd = [
+            str(python), "-m", "pip", "install",
+            "--disable-pip-version-check", "--retries", "3", "--timeout", "60",
+            *mirror_args, *extra, *packages,
+        ]
+        proc = subprocess.run(cmd, check=False, timeout=timeout)
+        if proc.returncode == 0:
+            return True
+        last_error = subprocess.CalledProcessError(proc.returncode, cmd)
+    if check and last_error is not None:
+        raise last_error
+    return False
 
 
 def detect_torch_index_url(cuda_mode):
@@ -181,48 +223,55 @@ def install_dependencies(root, profile="starter-cpu", cuda_mode="cpu", mirror="d
         except subprocess.CalledProcessError as exc:
             raise ValueError("VENV_CREATE_FAILED") from exc
     torch_index = detect_torch_index_url(cuda_mode)
-    mirror_url = PIP_MIRRORS.get(str(mirror or "default").strip().lower())
-    mirror_args = ["-i", mirror_url] if mirror_url else []
     if profile == "originman-gpu":
         try:
             subprocess.run(
                 [str(python), "-m", "pip", "install", "--disable-pip-version-check",
+                 "--retries", "3", "--timeout", "60",
                  "--only-binary=:all:", "--index-url", torch_index, "torch==2.9.1"],
                 check=True, timeout=2400,
             )
         except subprocess.CalledProcessError as exc:
             raise ValueError("PIP_TORCH_FAILED") from exc
         try:
-            subprocess.run(
-                [str(python), "-m", "pip", "install", "--disable-pip-version-check",
-                 *mirror_args, "--only-binary=:all:",
-                 "numpy==2.0.2", "scipy==1.13.1", "mujoco==3.3.7",
+            run_pip_install(
+                python,
+                ["numpy==2.0.2", "scipy==1.13.1", "mujoco==3.3.7",
                  "gymnasium==0.29.1", "stable-baselines3==2.7.1",
                  "onnx==1.19.1", "onnxscript==0.7.2"],
-                check=True, timeout=1800,
+                mirror=mirror,
+                extra_args=["--only-binary=:all:"],
+                timeout=1800,
+                check=True,
             )
         except subprocess.CalledProcessError as exc:
             raise ValueError("PIP_DEPS_FAILED") from exc
         # Optional replay / ONNX runtime helpers (best-effort; never fail installation).
-        subprocess.run(
-            [str(python), "-m", "pip", "install", "--disable-pip-version-check",
-             *mirror_args, "onnxruntime", "imageio", "imageio-ffmpeg"],
-            check=False, timeout=900,
+        run_pip_install(
+            python,
+            ["onnxruntime", "imageio", "imageio-ffmpeg"],
+            mirror=mirror,
+            timeout=900,
+            check=False,
         )
         return python
     try:
         subprocess.run(
             [str(python), "-m", "pip", "install", "--disable-pip-version-check",
+             "--retries", "3", "--timeout", "60",
              "--only-binary=:all:", "--index-url", torch_index,
              "torch==2.9.0"], check=True, timeout=1800
         )
     except subprocess.CalledProcessError as exc:
         raise ValueError("PIP_TORCH_FAILED") from exc
     try:
-        subprocess.run(
-            [str(python), "-m", "pip", "install", "--disable-pip-version-check",
-             *mirror_args, "--only-binary=:all:", "numpy==2.0.2", "onnx==1.19.1", "onnxscript==0.7.2"],
-            check=True, timeout=900
+        run_pip_install(
+            python,
+            ["numpy==2.0.2", "onnx==1.19.1", "onnxscript==0.7.2"],
+            mirror=mirror,
+            extra_args=["--only-binary=:all:"],
+            timeout=900,
+            check=True,
         )
     except subprocess.CalledProcessError as exc:
         raise ValueError("PIP_DEPS_FAILED") from exc

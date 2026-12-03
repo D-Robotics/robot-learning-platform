@@ -56,6 +56,9 @@ const CLAIM_EVENTS = new Set<Sim2RealDomainEventType>([
   'model.created',
   'project.created',
   'project.updated',
+  'compute.updated',
+  'board.updated',
+  'motion.updated',
 ]);
 
 const activeStreams = new Set<() => void>();
@@ -150,6 +153,11 @@ export function createSim2RealEventsSseRouter(
     // once headers arrive, and no event may follow for a while.
     const raw = response as unknown as { flushHeaders?: () => void };
     if (typeof raw.flushHeaders === 'function') raw.flushHeaders();
+    try {
+      response.write(': connected\n\n');
+    } catch {
+      /* ignore closed stream */
+    }
 
     const heartbeat = setInterval(() => {
       try {

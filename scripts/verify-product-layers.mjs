@@ -27,6 +27,8 @@ export const STRICT_CORE_MODULES = Object.freeze([
   'server/routes/sim2real-catalog-bridge-routes.ts',
   'server/routes/sim2real-audit-routes.ts',
   'server/routes/sim2real-device-connection-routes.ts',
+  'server/routes/sim2real-preflight-doctor-routes.ts',
+  'server/sim2real/plugin-compatibility.ts',
   'server/sim2real/storage-port.ts',
   'server/sim2real/storage-port-registry.ts',
   'server/sim2real/postgres-storage-port.ts',

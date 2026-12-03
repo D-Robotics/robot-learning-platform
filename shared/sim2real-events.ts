@@ -21,7 +21,10 @@ export type Sim2RealDomainEventType =
   | 'telemetry.appended'
   | 'deployment.created'
   | 'deployment.updated'
-  | 'feedback.created';
+  | 'feedback.created'
+  | 'compute.updated'
+  | 'board.updated'
+  | 'motion.updated';
 
 export interface Sim2RealDomainEvent<T = unknown> {
   id: string;

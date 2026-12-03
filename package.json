@@ -1,6 +1,6 @@
 {
   "name": "@d-robotics/robot-learning-platform",
-  "version": "0.7.44",
+  "version": "0.7.45",
   "private": false,
   "description": "RDK-X5 × MicroDuck robot learning platform for browser simulation, RL training, model artifacts, Sim2Real evaluation, and deployment.",
   "homepage": "https://github.com/D-Robotics/robot-learning-platform#readme",
@@ -74,6 +74,7 @@
     "verify:onboarding": "node --test scripts/quickstart.test.mjs",
     "verify:concurrency": "node --import tsx/esm scripts/verify-concurrency.mjs",
     "verify:layers": "node scripts/verify-product-layers.mjs && node --test scripts/product-layers.test.mjs",
+    "verify:linkage": "node --import tsx/esm scripts/verify-full-linkage-canary.mjs --self-test",
     "verify:field-evidence": "node scripts/verify-field-evidence.mjs && node --test scripts/field-evidence.test.mjs",
     "verify:postgres-drill": "node --import tsx/esm scripts/verify-postgres-rollback-drill.mjs",
     "verify:api-contract": "node scripts/verify-api-contract.mjs",
@@ -175,9 +176,9 @@
     "package:plugin": "node scripts/package-platform-plugin.mjs",
     "package:plugin:studio": "node scripts/package-platform-plugin.mjs --fetch-universal-runtimes",
     "publish:plugin": "node scripts/publish-plugin-downloads.mjs",
-    "verify:plugin:contracts": "node --test --test-concurrency=1 scripts/originman-dance-config.test.mjs scripts/package-platform-plugin.test.mjs scripts/publish-plugin-downloads.test.mjs scripts/plugin-upgrade.test.mjs scripts/plugin-playback-plan.test.mjs scripts/plugin-workshop-entry.test.mjs scripts/plugin-training-choice.test.mjs scripts/plugin-course-compatibility.test.mjs scripts/plugin-mcp-app.test.mjs scripts/plugin-ui-build.test.mjs scripts/plugin-learner-reply.test.mjs scripts/plugin-qoder-import.test.mjs scripts/experiment-overlay.test.mjs scripts/originman-evaluation-read.test.mjs scripts/plugin-studio-patch.test.mjs scripts/plugin-install.test.mjs scripts/sync-local-studio-plugin.test.mjs scripts/plugin-proxy.test.mjs scripts/plugin-concurrency-resilience.test.mjs scripts/plugin-originman-teleop.test.mjs scripts/plugin-workspace-evidence.test.mjs scripts/plugin-windows.test.mjs scripts/plugin-auth.test.mjs scripts/plugin-short-training.test.mjs scripts/plugin-experience.test.mjs scripts/plugin-runs-list-reply.test.mjs scripts/plugin-compute-onboarding.test.mjs scripts/plugin-workflow.test.mjs scripts/export-studio-plugin.test.mjs scripts/verify-platform-plugin-journey.test.mjs scripts/lib/browser-bc-acceptance.test.mjs",
+    "verify:plugin:contracts": "node --test --test-concurrency=1 scripts/originman-dance-config.test.mjs scripts/package-platform-plugin.test.mjs scripts/publish-plugin-downloads.test.mjs scripts/plugin-upgrade.test.mjs scripts/plugin-playback-plan.test.mjs scripts/plugin-workshop-entry.test.mjs scripts/plugin-training-choice.test.mjs scripts/plugin-course-compatibility.test.mjs scripts/plugin-mcp-app.test.mjs scripts/plugin-ui-build.test.mjs scripts/plugin-learner-reply.test.mjs scripts/plugin-qoder-import.test.mjs scripts/experiment-overlay.test.mjs scripts/originman-evaluation-read.test.mjs scripts/plugin-studio-patch.test.mjs scripts/plugin-install.test.mjs scripts/sync-local-studio-plugin.test.mjs scripts/plugin-proxy.test.mjs scripts/plugin-concurrency-resilience.test.mjs scripts/plugin-originman-teleop.test.mjs scripts/plugin-workspace-evidence.test.mjs scripts/plugin-windows.test.mjs scripts/plugin-auth.test.mjs scripts/plugin-short-training.test.mjs scripts/plugin-experience.test.mjs scripts/plugin-runs-list-reply.test.mjs scripts/plugin-compute-onboarding.test.mjs scripts/plugin-preflight-doctor.test.mjs scripts/plugin-workflow.test.mjs scripts/export-studio-plugin.test.mjs scripts/verify-platform-plugin-journey.test.mjs scripts/lib/browser-bc-acceptance.test.mjs",
     "verify:plugin:workshop": "node scripts/verify-workshop-distribution.mjs",
-    "verify:plugin:experience": "node --test scripts/plugin-experience.test.mjs scripts/plugin-runs-list-reply.test.mjs scripts/plugin-compute-onboarding.test.mjs scripts/plugin-workflow.test.mjs && node --import tsx/esm --test scripts/plugin-experience-integration.test.mjs",
+    "verify:plugin:experience": "node --test scripts/plugin-experience.test.mjs scripts/plugin-runs-list-reply.test.mjs scripts/plugin-compute-onboarding.test.mjs scripts/plugin-preflight-doctor.test.mjs scripts/plugin-workflow.test.mjs && node --import tsx/esm --test scripts/plugin-experience-integration.test.mjs",
     "verify:plugin:experiments": "node --test scripts/plugin-experiment.test.mjs",
     "verify:dependency-security": "node --test scripts/picomatch-security.test.mjs"
   },

@@ -2967,9 +2967,10 @@ describe('records clarity and OriginMan X5 CPU bundle modal affordance', () => {
     doc.querySelector<HTMLButtonElement>('#command-palette-trigger')?.click();
     const cmdText = doc.querySelector('#command-palette-list')?.textContent || '';
     expect(cmdText).not.toContain('登录工作区');
+    expect(cmdText).toContain('全链路一键体检');
     expect(cmdText).toContain('切换亮 / 暗主题');
     expect(cmdText).toContain('打开图文使用手册');
-    expect(cmdText).toContain('打开 OriginMan 创意工坊');
+    expect(cmdText).toContain('打开 OriginMan 外部素材导入工坊');
     expect(errors).toEqual([]);
   });
 });

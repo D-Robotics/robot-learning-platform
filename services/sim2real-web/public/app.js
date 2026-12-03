@@ -533,6 +533,9 @@ const SSE_EVENT_NAMES = [
   'model.created',
   'project.created',
   'project.updated',
+  'compute.updated',
+  'board.updated',
+  'motion.updated',
 ];
 let sseSource = null;
 let sseRefreshQueued = false;
@@ -571,11 +574,21 @@ function connectEventStream() {
     const source = new EventSource(apiPath('/v1/duck/events'));
     sseSource = source;
     for (const name of SSE_EVENT_NAMES) {
-      source.addEventListener(name, sseThrottledRefresh);
+      source.addEventListener(name, (message) => {
+        sseThrottledRefresh();
+        try {
+          const parsed = message?.data ? JSON.parse(message.data) : null;
+          window.dispatchEvent(new CustomEvent('rdk:sse-event', { detail: { type: name, event: parsed } }));
+        } catch {
+          /* ignore malformed frames */
+        }
+      });
     }
+    source.addEventListener('open', () => {
+      window.dispatchEvent(new CustomEvent('rdk:sse-state', { detail: { state: 'connected' } }));
+    });
     source.addEventListener('error', () => {
-      // EventSource auto-reconnects; the poll chain remains the fallback
-      // while disconnected, so no user-facing handling is needed here.
+      window.dispatchEvent(new CustomEvent('rdk:sse-state', { detail: { state: 'reconnecting' } }));
     });
   } catch {
     sseSource = null;
@@ -587,6 +600,11 @@ const $ = (id) => document.getElementById(id);
 function apiPath(path) {
   return BASE_PATH + '/api' + path;
 }
+window.__rdkWorkbenchBridge = {
+  apiPath,
+  setView: (view) => setView(view),
+  loadOverview: (opts) => loadOverview(opts),
+};
 
 function escapeHtml(value) {
   return SimTelemetryCore.escapeHtml(value);
@@ -7654,6 +7672,7 @@ const COMMANDS = [
   { id: 'records', label: '证据与记录', hint: `检索轨迹、Run、制品与部署记录 · ${shortcutHint(7)}`, view: 'records' },
   { id: 'resources', label: '执行资源', hint: `管理本机、远程 GPU 与云端算力 · ${shortcutHint(8)}`, view: 'resources' },
   { id: 'refresh', label: '刷新工作区', hint: '重新加载项目状态与设备信息', action: () => loadOverview() },
+  { id: 'preflight-doctor', label: '全链路一键体检', hint: '并行检查账号、插件契约、GPU 算力、RDK X5 与可上机产物', action: () => window.dispatchEvent(new CustomEvent('rdk:open-preflight-doctor')) },
   { id: 'theme-toggle', label: '切换亮 / 暗主题', hint: '在亮色与暗色工作台配色间即时切换', action: () => toggleTheme() },
   { id: 'usage-manual', label: '打开图文使用手册', hint: '查看平台全流程说明与常见问题', action: () => $('usage-manual-open')?.click() },
   {

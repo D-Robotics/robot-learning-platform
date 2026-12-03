@@ -37,7 +37,13 @@ afterEach(async () => {
         }),
     ),
   );
-  await Promise.all(tmpDirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })));
+  await Promise.all(
+    tmpDirs
+      .splice(0)
+      .map((dir) =>
+        fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 60 }).catch(() => {}),
+      ),
+  );
   if (prevStorage === undefined) delete process.env.RDK_SIM2REAL_STORAGE_DIR;
   else process.env.RDK_SIM2REAL_STORAGE_DIR = prevStorage;
   if (prevData === undefined) delete process.env.RDK_DATA_DIR;

@@ -143,6 +143,7 @@ import { registerSim2RealWorkspaceRoutes } from './sim2real-workspace-routes.js'
 import { registerSim2RealExperimentRoutes } from './sim2real-experiment-routes.js';
 import { registerSim2RealWorkshopRoutes } from './sim2real-workshop-routes.js';
 import { registerSim2RealAuditRoutes } from './sim2real-audit-routes.js';
+import { registerSim2RealPreflightDoctorRoutes } from './sim2real-preflight-doctor-routes.js';
 import {
   deviceConnectionAgentUrl,
   deviceConnectionMetadata,
@@ -2780,6 +2781,14 @@ export function createSim2RealRouter(
     findVisibleDevice,
     publicDeployment,
     storageError,
+  });
+
+  registerSim2RealPreflightDoctorRoutes(router, {
+    api,
+    auth,
+    noStore,
+    requestOwner,
+    visibleDevicesForAuth,
   });
 
   return router;

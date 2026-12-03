@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -28,6 +28,16 @@ const CPU_BUNDLE_ALLOWED_ENTRIES = Object.freeze([
 ]);
 const CPU_BUNDLE_MAX_ZIP_BYTES = 40 * 1024 * 1024;
 const CPU_BUNDLE_MAX_ENTRY_BYTES = 32 * 1024 * 1024;
+const LOCAL_PLUGIN_VERSION = (() => {
+  try {
+    const parsed = JSON.parse(readFileSync(new URL('../plugin.json', import.meta.url), 'utf8'));
+    return typeof parsed?.version === 'string' && /^\d+\.\d+\.\d+$/.test(parsed.version.trim())
+      ? parsed.version.trim()
+      : null;
+  } catch {
+    return null;
+  }
+})();
 
 function extractVerifiedOriginmanCpuZip(zipBuffer) {
   if (!Buffer.isBuffer(zipBuffer) || zipBuffer.length < 22) {
@@ -261,6 +271,7 @@ export async function connectAuthenticatedCore({
   const auth = authentication ?? createPluginAuth({ env, fetchImpl, cacheDirectory });
   let bridgeSession = null;
   let connectingBoard = null;
+  let observedPlatformContract = null;
   const recordingTools = new Set([
     'rdk_recordings_list',
     'rdk_recording_read',
@@ -338,13 +349,28 @@ export async function connectAuthenticatedCore({
       for (let attempt = 0; ; attempt += 1) {
         res = await fetchImpl(auth.audience + pathname, {
           ...fetchOptions,
-          headers: { ...fetchOptions.headers, ...(requestCookie ? { cookie: requestCookie } : {}) },
+          headers: {
+            ...(LOCAL_PLUGIN_VERSION ? { 'x-rdk-plugin-version': LOCAL_PLUGIN_VERSION } : {}),
+            ...fetchOptions.headers,
+            ...(requestCookie ? { cookie: requestCookie } : {}),
+          },
           redirect: 'error',
           signal: AbortSignal.any([
             ...(activeSignal ? [activeSignal] : []),
             AbortSignal.timeout(120000),
           ]),
         });
+        const latestHdr = res.headers?.get?.('x-rdk-platform-plugin-latest');
+        const minHdr = res.headers?.get?.('x-rdk-platform-plugin-min');
+        const noticeHdr = res.headers?.get?.('x-rdk-plugin-upgrade-notice');
+        if (latestHdr || minHdr || noticeHdr) {
+          observedPlatformContract = {
+            latestVersion: latestHdr || observedPlatformContract?.latestVersion || null,
+            minSupportedVersion: minHdr || observedPlatformContract?.minSupportedVersion || null,
+            upgradeNotice: noticeHdr || observedPlatformContract?.upgradeNotice || null,
+            observedAt: new Date().toISOString(),
+          };
+        }
         if (res.status === 429 && canRetry429 && attempt < MAX_READ_429_RETRIES) {
           const retryMs = parseRetryAfterMs(res.headers?.get?.('retry-after'), attempt);
           await res.body?.cancel?.().catch(() => {});
@@ -1148,6 +1174,105 @@ export async function connectAuthenticatedCore({
       } catch (error) {
         if (error?.httpStatus !== 401 && error?.code !== 'LOGIN_REQUIRED') throw error;
         return readWorkspaceJson(route, signal, undefined, { allowAnonymous: true });
+      }
+    },
+    getObservedPlatformContract() {
+      return observedPlatformContract ? { ...observedPlatformContract } : null;
+    },
+    async recommendComputeResource(
+      { engine, taskId, requireNonMock = true, preferGpu = true } = {},
+      { signal } = {},
+    ) {
+      const { accountId, cookie } = await verifiedWorkspaceSession();
+      const probeSignal = signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(8_000)])
+        : AbortSignal.timeout(8_000);
+      return readWorkspaceJson(
+        '/compute-resources/recommend',
+        probeSignal,
+        accountId,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            ...(engine ? { engine } : {}),
+            ...(taskId ? { taskId } : {}),
+            requireNonMock,
+            preferGpu,
+          }),
+        },
+        cookie,
+      );
+    },
+    async readPreflightDoctor(
+      { computeResourceId, deviceId, pluginVersion } = {},
+      { signal } = {},
+    ) {
+      const { accountId, cookie } = await verifiedWorkspaceSession();
+      const params = new URLSearchParams();
+      if (computeResourceId) params.set('computeResourceId', computeResourceId);
+      if (deviceId) params.set('deviceId', deviceId);
+      const query = params.toString() ? `?${params.toString()}` : '';
+      const requestSignal = signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(15_000)])
+        : AbortSignal.timeout(15_000);
+      try {
+        return await readWorkspaceJson(
+          '/preflight-doctor' + query,
+          requestSignal,
+          accountId,
+          {
+            headers: {
+              ...(pluginVersion ? { 'x-rdk-plugin-version': pluginVersion } : {}),
+            },
+          },
+          cookie,
+        );
+      } catch (error) {
+        if (error?.httpStatus !== 404) throw error;
+        const [computeRes, devicesRes] = await Promise.all([
+          readWorkspaceJson('/compute-resources', requestSignal, accountId, {}, cookie).catch(
+            () => ({ computeResources: [] }),
+          ),
+          readWorkspaceJson('/board-station/devices', requestSignal, accountId, {}, cookie).catch(
+            () => ({ devices: [] }),
+          ),
+        ]);
+        const onlineCompute = (computeRes?.computeResources ?? []).filter(
+          (r) => r.status === 'online' && r.mock !== true,
+        );
+        const connectedBoards = (devicesRes?.devices ?? []).filter(
+          (d) => d.status === 'connected' || d.status === 'online',
+        );
+        return {
+          ok: true,
+          checkedAt: new Date().toISOString(),
+          overallStatus: onlineCompute.length > 0 ? 'degraded' : 'blocked',
+          readinessScore: onlineCompute.length > 0 ? 70 : 40,
+          contract: null,
+          capabilities: [],
+          hops: [
+            {
+              id: 'compute-worker',
+              label: '算力 Worker',
+              status: onlineCompute.length > 0 ? 'pass' : 'fail',
+              weight: 50,
+              detail: `检测到 ${onlineCompute.length} 台在线非 Mock 算力（旧版平台兼容模式）。`,
+            },
+            {
+              id: 'board-station',
+              label: '板卡设备',
+              status: connectedBoards.length > 0 ? 'pass' : 'warn',
+              weight: 50,
+              detail: `检测到 ${connectedBoards.length} 台在线板卡。`,
+            },
+          ],
+          recommendedContext: {
+            ...(onlineCompute[0]?.id ? { computeResourceId: onlineCompute[0].id } : {}),
+            ...(connectedBoards[0]?.id ? { deviceId: connectedBoards[0].id } : {}),
+          },
+          nextSteps: ['建议升级学习平台至 0.7.45+ 以启用完整 5 跳全链路体检与 SSE 实时联动。'],
+        };
       }
     },
     async readOnlineComputeSummary({ signal } = {}) {
@@ -2408,6 +2533,37 @@ export async function connectAuthenticatedCore({
         : eligible.length === 1
           ? eligible[0]
           : null;
+      if (!deviceId && eligible.length > 1) {
+        const settled = await Promise.all(
+          eligible.map(async (item) => {
+            try {
+              const res = await read(
+                '/board-station/originman-cpu-bundle/stop?' +
+                  new URLSearchParams({ deviceId: item.id }),
+                { method: 'POST' },
+              );
+              return { deviceId: item.id, deviceName: item.name || item.id, ok: true, ...res };
+            } catch (error) {
+              return {
+                deviceId: item.id,
+                deviceName: item.name || item.id,
+                ok: false,
+                error: error?.message || 'STOP_FAILED',
+              };
+            }
+          }),
+        );
+        const anyRunning = settled.some((r) => r.wasRunning === true);
+        const allOk = settled.every((r) => r.ok === true);
+        return {
+          ok: allOk,
+          broadcastStop: true,
+          wasRunning: anyRunning,
+          deviceId: settled.map((r) => r.deviceId).join(', '),
+          deviceName: settled.map((r) => r.deviceName).join('、'),
+          stoppedDevices: settled,
+        };
+      }
       if (!target) {
         return {
           ok: false,
@@ -2416,7 +2572,7 @@ export async function connectAuthenticatedCore({
           stopWorkflow: true,
           devices: eligible.map((d) => ({ id: d.id, name: d.name || d.id })),
           nextAction: eligible.length
-            ? '请指定一台已接通的 RDK X5 设备 ID 执行急停。'
+            ? '未找到指定 RDK X5 设备 ID，请核对设备列表。'
             : '当前没有已接通的 RDK X5。',
         };
       }

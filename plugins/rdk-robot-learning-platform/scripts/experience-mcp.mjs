@@ -112,6 +112,11 @@ import {
 import { DEVELOPMENT_TARGET_TOOL, developmentTargets } from './development-targets.mjs';
 import { readActiveComputeBinding } from './compute-onboarding.mjs';
 import {
+  PREFLIGHT_DOCTOR_TOOL,
+  resolveSmartComputeContext,
+  runPreflightDoctor,
+} from './preflight-doctor.mjs';
+import {
   DANCE_ACCEPTANCE_TOOL,
   DANCE_EVALUATION_TOOLS,
   acceptDanceSimulation,
@@ -458,6 +463,7 @@ const loadedSources = Object.fromEntries(
     'workshop-entry.mjs',
     'development-targets.mjs',
     'compute-onboarding.mjs',
+    'preflight-doctor.mjs',
     'playback-plan.mjs',
   ].map((name) => [
     'scripts/' + name,
@@ -1280,7 +1286,7 @@ export function experienceProxy(
           : {}),
         instructions:
           (result.instructions ?? '').replace(/[（(]Duck Lab[）)]/gi, '') +
-          '\n面向用户统一称 RDK Robot Learning Platform（RDK 机器人学习平台）。Studio 下本插件工具按需加载：若当前工具表缺本插件工具，先调 mcp__studio__discover_configured_tools 或 load_tools 按 mcp__rdk-robot-learning-platform__<工具名> 加载；严禁把 rdk_* MCP 名传给 capability_invoke、用 rdk-docs 盲翻平台业务数据，也严禁自己写本机脚本或直连 JSON-RPC 旁路插件进程。连接诊断用 rdk_platform_status，版本用 rdk_plugin_status（云端连接下本机 18102 无监听无关）。' +
+          '\n面向用户统一称 RDK Robot Learning Platform（RDK 机器人学习平台）。Studio 下本插件工具按需加载：若当前工具表缺本插件工具，先调 mcp__studio__discover_configured_tools 或 load_tools 按 mcp__rdk-robot-learning-platform__<工具名> 加载；严禁把 rdk_* MCP 名传给 capability_invoke、用 rdk-docs 盲翻平台业务数据，也严禁自己写本机脚本或直连 JSON-RPC 旁路插件进程。连接诊断用 rdk_platform_status，版本用 rdk_plugin_status，一句话全链路排查（账号/契约/平台/开发机GPU/X5真机/代理）直接用 rdk_preflight_doctor（云端连接下本机 18102 无监听无关）。' +
           '\n入口路由：通用任务用 rdk_learning_guide；“带我开始 OriginMan Workshop”直接调 rdk_workshop({intent:"new"}) 打开舞蹈工作台。凡目标包含“上 OriginMan 真机运行”，优先路由到可上真机的参考跟跳 v2：查预置/原子动作与在线卡用 rdk_originman_motion_library（仅问预置传 kind:"presets"；已登录时并行附带 onlineComputeSummary 在线 GPU 摘要，同问“预设+空闲卡”1 次答全，无需再调 rdk_compute_resources_list；严禁扫本机 /root/）；导入本地 .d6a/.npz/.json 自定义动作或查看已导入列表用 rdk_originman_motion_import；预览用 rdk_originman_motion_preview，确认后原样传 nextArguments 给 rdk_originman_dance_train（支持 resumeFromRunId 断点续训，提交后先按 studioNavigation 打开训练可视化页再等待）。自动多轮调优（支持参考跟跳 v2 扩预算/续训达上机标准与节拍舞 v2 调奖）直接用 rdk_originman_dance_iterate；一键仿真验收用 rdk_originman_dance_acceptance；对比用 rdk_originman_dance_compare；3D 互动仿真试用策略用 rdk_originman_simulator。' +
           '\n算力与 Run：查在线共享 GPU 用 rdk_compute_resources_list 或 rdk_workspace_inspect({scope:"compute"})，切换默认开发机或一键部署 GPU/OriginMan 训练环境用 rdk_development_targets（switch-compute / deploy-compute）；严禁把训练算力机当成普通板卡用 device_connect_ssh / switch_device，也严禁绕过平台 SSH 裸跑离线脚本（如 train_motion.py）或 sleep 轮询。查已知 Run 留存/ONNX/回放用 rdk_training_status，展示 artifactRetention、links.policyDownload 与已核验 links.replay（追问刚跑的 Run 时在当前轮按需登记后重新查询）；只有用户明确要求等待正在运行的任务时才用 rdk_training_wait。' +
           '\n' +
@@ -1780,6 +1786,15 @@ export function experienceProxy(
             delivery:
               '回答简洁干脆（2–3 句）：先报版本号和核对结论，再列出 nextChoices 编号选项引导用户选择。不要展开 diagnostics.note 等内部字段，不要顺带调用可观测或视觉等无关插件。',
           };
+        } else if (params.name === PREFLIGHT_DOCTOR_TOOL.name) {
+          payload = await runPreflightDoctor(params.arguments ?? {}, {
+            upstream,
+            baseUrl,
+            signal,
+            readActiveCompute,
+            pluginVersion: pluginRuntimeIdentity().version,
+            env,
+          });
         } else if (params.name === DEVELOPMENT_TARGET_TOOL.name) {
           payload = await developmentTargets(params.arguments ?? {}, {
             authentication,
@@ -2312,10 +2327,17 @@ export function experienceProxy(
               payload = await readOriginmanEvaluation(params.arguments, call);
             else if (params.name === 'rdk_training_prepare') {
               const prepArgs = params.arguments ?? {};
-              const activeBound = prepArgs.computeResourceId ? null : await readActiveCompute();
+              const smartCompute = await resolveSmartComputeContext({
+                explicitComputeResourceId: prepArgs.computeResourceId,
+                readActiveCompute,
+                upstream,
+                engine: prepArgs.engine,
+                taskId: prepArgs.taskId,
+                signal,
+              });
               payload = await prepareTraining(
-                activeBound?.computeResourceId
-                  ? { ...prepArgs, computeResourceId: activeBound.computeResourceId }
+                smartCompute.computeResourceId
+                  ? { ...prepArgs, computeResourceId: smartCompute.computeResourceId }
                   : prepArgs,
                 call,
                 catalog.tools.map((t) => t.name),
@@ -2325,6 +2347,9 @@ export function experienceProxy(
                     ((args) => upstream.courseReadiness({ ...args, signal })),
                 },
               );
+              if (smartCompute.autoSelected && payload && typeof payload === 'object') {
+                payload = { ...payload, autoResolvedCompute: smartCompute };
+              }
             } else if (params.name === 'rdk_workflow_inspect')
               payload = await inspectWorkflow(
                 params.arguments ?? {},
@@ -2870,15 +2895,22 @@ export function experienceProxy(
       }
       return 0;
     }
-    function pluginUpdateCheck(currentVersion, latestVersion) {
+    function pluginUpdateCheck(currentVersion, latestVersion, minSupportedVersion) {
       const diff = compareSemver(currentVersion, latestVersion);
-      if (diff === null) return null;
-      const updateAvailable = diff < 0;
+      const minDiff = minSupportedVersion
+        ? compareSemver(currentVersion, minSupportedVersion)
+        : null;
+      if (diff === null && minDiff === null) return null;
+      const updateAvailable = diff !== null && diff < 0;
+      const upgradeRequired = minDiff !== null && minDiff < 0;
       return {
         currentVersion,
-        latestVersion: String(latestVersion).trim(),
+        ...(latestVersion ? { latestVersion: String(latestVersion).trim() } : {}),
+        ...(minSupportedVersion ? { minSupportedVersion: String(minSupportedVersion).trim() } : {}),
+        compatible: !upgradeRequired,
         updateAvailable,
-        ...(updateAvailable
+        upgradeRequired,
+        ...(updateAvailable || upgradeRequired
           ? {
               downloadUrl: PLUGIN_UNIVERSAL_DOWNLOAD_URL,
               upgradeCommand: 'node ./scripts/upgrade-plugin.mjs --apply',
@@ -2895,7 +2927,11 @@ export function experienceProxy(
       const workbench = baseUrl ? new URL(baseUrl.replace(/\/+$/, '') + '/') : null;
       if (workbench) workbench.hash = 'overview';
       const runtimeVersion = pluginRuntimeIdentity().version;
-      let latestPluginVersion = status.health?.latestPluginVersion;
+      const observedContract = upstream.getObservedPlatformContract?.() ?? null;
+      let latestPluginVersion =
+        status.health?.latestPluginVersion ?? observedContract?.latestVersion;
+      let minSupportedPluginVersion =
+        status.health?.minSupportedPluginVersion ?? observedContract?.minSupportedVersion;
       if (
         !latestPluginVersion &&
         baseUrl &&
@@ -2904,20 +2940,30 @@ export function experienceProxy(
       ) {
         try {
           const probe = await fetch(baseUrl.replace(/\/+$/, '') + '/healthz', {
-            headers: { accept: 'application/json' },
+            headers: {
+              accept: 'application/json',
+              ...(runtimeVersion ? { 'x-rdk-plugin-version': runtimeVersion } : {}),
+            },
             signal: AbortSignal.timeout(2_500),
           });
           if (probe.ok) {
             const body = await probe.json();
-            if (typeof body?.latestPluginVersion === 'string') {
+            if (!latestPluginVersion && typeof body?.latestPluginVersion === 'string') {
               latestPluginVersion = body.latestPluginVersion;
+            }
+            if (!minSupportedPluginVersion && typeof body?.minSupportedPluginVersion === 'string') {
+              minSupportedPluginVersion = body.minSupportedPluginVersion;
             }
           }
         } catch {
           /* best-effort version check; never degrade platform status */
         }
       }
-      const pluginUpdate = pluginUpdateCheck(runtimeVersion, latestPluginVersion);
+      const pluginUpdate = pluginUpdateCheck(
+        runtimeVersion,
+        latestPluginVersion,
+        minSupportedPluginVersion,
+      );
       const connection =
         status.canAccessWorkspace === true
           ? '学习平台已连接，可以读取当前工作区。'
@@ -2929,9 +2975,11 @@ export function experienceProxy(
       const studentReply = [
         connection,
         '你可以按机型和任务进入仿真与录制，配置强化学习或模仿学习，查看本轮评测、回放和策略文件。接入真机后，可以先做部署预检。',
-        pluginUpdate?.updateAvailable
-          ? `提示：发现新版插件 ${pluginUpdate.latestVersion}（当前 ${pluginUpdate.currentVersion}），可下载通用包更新：${pluginUpdate.downloadUrl}`
-          : '',
+        pluginUpdate?.upgradeRequired
+          ? `⚠️ 当前插件版本 ${pluginUpdate.currentVersion} 低于平台最低要求 ${pluginUpdate.minSupportedVersion}，请立即升级：\`${pluginUpdate.upgradeCommand}\` 或下载 ${pluginUpdate.downloadUrl}`
+          : pluginUpdate?.updateAvailable
+            ? `提示：发现新版插件 ${pluginUpdate.latestVersion}（当前 ${pluginUpdate.currentVersion}），可运行 \`${pluginUpdate.upgradeCommand}\` 或下载通用包更新：${pluginUpdate.downloadUrl}`
+            : '',
         workbench ? `[打开机器人学习工作台](${workbench.href})` : '',
       ]
         .filter(Boolean)

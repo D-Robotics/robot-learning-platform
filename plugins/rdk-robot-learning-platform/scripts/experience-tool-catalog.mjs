@@ -20,6 +20,7 @@ import { ROBOT_ONBOARDING_TOOLS } from './robot-onboarding.mjs';
 import { CLASSROOM_TOOLS } from './classroom-guide.mjs';
 import { WORKSHOP_TOOLS, workshopPageNavigation } from './workshop-entry.mjs';
 import { DEVELOPMENT_TARGET_TOOL } from './development-targets.mjs';
+import { PREFLIGHT_DOCTOR_TOOL } from './preflight-doctor.mjs';
 import { DANCE_ACCEPTANCE_TOOL, DANCE_EVALUATION_TOOLS } from './dance-evaluation.mjs';
 import { DANCE_TRAINING_TOOLS } from './dance-training.mjs';
 import { DANCE_ITERATION_TOOL } from './dance-iteration.mjs';
@@ -620,6 +621,7 @@ export const EXPERIENCE_TOOLS = [
       openWorldHint: false,
     },
   },
+  PREFLIGHT_DOCTOR_TOOL,
   COURSE_BRIEF_TOOL,
   TRAINING_CHOICE_TOOL,
   LEARNING_GUIDE_TOOL,
@@ -801,6 +803,7 @@ export const COMPACT_CORE_TOOLS = Object.freeze(
     'rdk_auth_login',
     'rdk_auth_status',
     'rdk_platform_status',
+    'rdk_preflight_doctor',
     'rdk_workbench_open',
     'rdk_workshop',
     'rdk_learning_guide',

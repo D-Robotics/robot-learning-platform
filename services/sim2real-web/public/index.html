@@ -20,7 +20,7 @@
          theme x view screenshots). See services/sim2real-web/ui-layout-invariants.mjs
          for the guards that keep new overrides from re-introducing layering. -->
     <link rel="stylesheet" href="./tokens.css?v=4" />
-    <link rel="stylesheet" href="./app.css?v=83" />
+    <link rel="stylesheet" href="./app.css?v=84" />
     <link rel="stylesheet" href="./originman-scene.css?v=6" />
   </head>
   <body>
@@ -145,6 +145,12 @@
               </button>
               <button class="top-menu-item" type="button" role="menuitem" id="refresh-button">
                 刷新工作区
+              </button>
+              <button class="top-menu-item" type="button" role="menuitem" id="preflight-doctor-open" aria-haspopup="dialog" aria-controls="preflight-doctor-dialog">
+                全链路一键体检
+              </button>
+              <button class="top-menu-item" type="button" role="menuitemcheckbox" id="live-sync-follow-toggle" aria-checked="false">
+                Studio 实时跟随 · 关
               </button>
               <a class="top-menu-item" role="menuitem" href="https://rdkstudio.d-robotics.cc/ducklab-mcp/plugins/rdk-robot-learning-platform-studio-universal-latest.zip" download>下载 Studio 学习插件</a>
               <button class="top-menu-item" id="top-menu-guide" type="button" role="menuitem" aria-haspopup="dialog" aria-controls="usage-guide">使用指引</button>
@@ -3055,7 +3061,23 @@
     <script defer src="./workbench-telemetry-view.js?v=1"></script>
     <script defer src="./workbench-station-view.js?v=1"></script>
     <script defer src="./workbench-records-view.js?v=1"></script>
-    <script defer src="./app.js?v=ux-overhaul-18"></script>
+    <dialog class="doctor-dialog" id="preflight-doctor-dialog" aria-labelledby="preflight-doctor-title">
+      <div class="doctor-dialog-shell">
+        <header class="doctor-dialog-head">
+          <h2 id="preflight-doctor-title">全链路一键体检</h2>
+          <div class="doctor-dialog-actions">
+            <button class="button button-ghost button-small" id="preflight-doctor-refresh" type="button">重新体检</button>
+            <form method="dialog">
+              <button class="button button-ghost button-small" type="submit" aria-label="关闭全链路体检">×</button>
+            </form>
+          </div>
+        </header>
+        <div class="doctor-dialog-body" id="preflight-doctor-body"></div>
+      </div>
+    </dialog>
+    <div class="live-sync-toast" id="live-sync-toast" role="status" aria-live="polite" hidden></div>
+    <script defer src="./app.js?v=ux-overhaul-19"></script>
+    <script type="module" src="./live-sync-client.mjs?v=1"></script>
     <script defer src="./visualization-enhancements.js?v=viz-1"></script>
     <script defer src="./capability-workbench.js?v=1"></script>
     <script defer src="./agent-chat.js?v=agent-22"></script>

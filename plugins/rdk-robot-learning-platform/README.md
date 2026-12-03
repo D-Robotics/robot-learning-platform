@@ -1,8 +1,10 @@
-# RDK Robot Learning 插件（Qoder / Studio） 0.7.44
+# RDK Robot Learning 插件（Qoder / Studio） 0.7.45
 
 **安装先运行对应的 setup。** 根目录的 `.mcp.json` 在安装前是待配置入口，安装后导入该文件。通用 MCP/DSH 宿主可复制它的命令、参数和平台地址。`mcp/source-checkout.example.json` 是平台源码开发者使用的示例。旧版 0.6.33 的传输诊断有限，遇到 `fetch failed` 请升级并调用 `rdk_platform_status` 核对平台地址、健康和登录状态。
 
 自建算力请看 [Worker 接入协议](references/runner-contract.md)，包括 `GET /healthz` 和 `POST /train`。
+
+0.7.45 全链路联动拉满至准生产高标准：1）**6 跳全链路一键体检医生（`rdk_preflight_doctor` + `GET /api/v1/duck/preflight-doctor` + 工作台体检弹窗）**：并行诊断本机代理/默认开发机绑定、账号与插件契约、平台台账、默认开发机/GPU Worker 负载、RDK X5 真机通道与可上机训练产物，红黄绿灯评分并直给一键修复指令；2）**Studio ↔ Web 工作台实时联动（Owner 级 SSE 事件扩展）**：新增 `compute.updated` / `board.updated` / `motion.updated` 实时推送与工作台无刷同步浮条、Studio 自动跟随开关；3）**强版本契约协商 + 智能上下文收敛 + 多板卡广播急停**：全链路携带 `X-RDK-Plugin-Version` 与最低兼容版本提示，单在线 GPU 无歧义自动收敛，多台 X5 在线时省略 `deviceId` 的急停改为并行广播全停；4）**X5 断连锁自愈、进程组急停与国内镜像自动回退**：加固 `board-agent-x5.py` 僵死锁回收、串口权限与磁盘余量预检，以及 `worker-bootstrap/install.py` 的 SHA-256 校验 Node/PyPI 国内镜像自动回退。
 
 0.7.44 全面打通 RDK Studio → OriginMan RDK X5 实机自然语言部署闭环、可自由切换默认开发机与一键部署 GPU/OriginMan 训练环境，并整合平台级开放架构升级与 0.7.43 后的多项线上修复：1）**RDK Studio → X5 实机部署与遥操端到端加固**：修复 `originman-act-onnx.py` 的 `R_IMU` 坐标映射、IMU 断帧保护、Hiwonder SDK 探测与 `SIGTERM` 安全停机；打通 Studio Desktop Relay / Bridge 的 OriginMan 全套路由白名单与长超时，`visibleDevices` 自动合并已登记 SSH 隧道设备（`board-*`），Run 详情页新增「一键连机体检并预检」（含质量门禁保护、电池电压与舵机最高温胶囊），补齐 `rdk-board-agent.service`、`board-agent-x5.py`、`install/deploy-x5-board-agent.sh` 打包资产校验；2）**自由切换持久化默认开发机 + 快速部署 GPU/OriginMan 训练环境**：`rdk_development_targets` 新增 `switch-compute` / `current-compute` / `clear-compute`（按平台与账号私有零密钥持久化绑定），训练/预览/迭代/导入工具自动继承默认绑定并兼顾实时空闲负载排序与负载标签；升级 Studio SSH `deploy-compute`（`worker-bootstrap`）与独立 `scripts/gpu-deploy.mjs`，支持 `originman-gpu` 档位、PyTorch `2.9.1` 官方 CUDA 轮子自动匹配（`cu126`/`cu128`/`cu130`/`cpu`）、无头 `MUJOCO_GL`（`egl`/`osmesa`）自动探测、裸机 SHA-256 校验版 Node 24 自动安装与本地环回代理豁免；3）**开放平台 Core 分层、通用算力调度与 MCP 编舞体验优化**：整合通用算力自动调度（`compute-scheduler.ts` / `computeResourceId: "auto"`）、多轮 Run 对比排行（`run-comparison.ts`）、`Sim2RealStoragePort` / PostgreSQL 路由与 RLS 接入、`@deepseek-ai/dsh-*` 死依赖裁剪至生产 0 CVE、三大巨石模块拆解，以及 OriginMan MCP 编舞规范化、`replayRecoverable` 补渲染、Studio 认证体验与实时 3D 演进里程碑修复。
 

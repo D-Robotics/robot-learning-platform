@@ -3680,6 +3680,23 @@ paths:
       responses:
         "201": { description: Compute resource created. }
         "400": { $ref: "#/components/responses/BadRequest" }
+  /api/v1/duck/preflight-doctor:
+    get:
+      tags: [workspace]
+      summary: Full-chain 5-hop read-only preflight doctor (auth/contract, platform, compute, board, deployable runs)
+      operationId: getPreflightDoctor
+      parameters:
+        - name: computeResourceId
+          in: query
+          required: false
+          schema: { type: string, maxLength: 160 }
+        - name: deviceId
+          in: query
+          required: false
+          schema: { type: string, maxLength: 160 }
+      responses:
+        "200": { description: Structured 5-hop readiness score, plugin compatibility contract, and recommended context. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
   /api/v1/duck/compute-resources/recommend:
     post:
       tags: [workspace]
