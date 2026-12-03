@@ -1,5 +1,6 @@
 import { renderDanceReferenceLinks } from './dance-reference-links.mjs';
 import { anotherWorkshopWorker } from './originman-worker-capacity.mjs';
+import { buildStabilizedRefinement, saveOptimizeHandoff } from './originman-nl-choreo.mjs?v=1';
 
 const RUN_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/;
 const REFERENCE_TASK = 'originman-reference-track';
@@ -2263,7 +2264,32 @@ export async function startRunDetail({
   const x5BoardRunSubmit = document.getElementById('run-x5-board-run-submit');
   const x5BoardRunsRefresh = document.getElementById('run-x5-board-runs-refresh');
   const x5BoardRunsList = document.getElementById('run-x5-board-runs-list');
+  const x5CalibrateCheckButton = document.getElementById('run-x5-calibrate-check');
+  const x5CalibrateApplyButton = document.getElementById('run-x5-calibrate-apply');
+  const x5TokenStatus = document.getElementById('run-x5-token-status');
+  const x5LiveModeSelect = document.getElementById('run-x5-live-mode');
+  const x5SpotterConfirm = document.getElementById('run-x5-spotter-confirm');
+  const x5LiveStartButton = document.getElementById('run-x5-live-start');
+  const x5LiveStopButton = document.getElementById('run-x5-live-stop');
+  const x5FeedbackCard = document.getElementById('run-x5-feedback-card');
+  const x5PromoteStagedButton = document.getElementById('run-x5-promote-staged');
+  const x5FeedbackOptimizeButton = document.getElementById('run-x5-feedback-optimize');
+  const optimizeSection = document.getElementById('run-optimize-section');
+  const resumeStepsSelect = document.getElementById('run-resume-steps');
+  const resumeTrainButton = document.getElementById('run-resume-train');
+  const refineStabilizeButton = document.getElementById('run-refine-stabilize');
+  const refineNlButton = document.getElementById('run-refine-nl');
+  const roundsWrap = document.getElementById('run-rounds-wrap');
+  const roundsBody = document.getElementById('run-rounds-body');
   let boardRunsLoadedOnce = false;
+  let evolutionLoadedRunId = '';
+  let x5PreflightToken = '';
+  let x5PreflightTokenDeviceId = '';
+  let x5PreflightTokenExpiresAt = 0;
+  let x5CalibrateChecked = false;
+  let x5LiveActive = false;
+  let x5LiveTimer = null;
+  let lastBoardFailureDiagnosis = null;
   const copyX5Commands = async () => {
     const cmdText = document.getElementById('run-x5-commands')?.textContent?.trim() ?? '';
     if (!cmdText) return;
@@ -2421,24 +2447,52 @@ export async function startRunDetail({
       x5BoardRunSubmit.disabled = false;
     }
   };
+  const hasValidX5PreflightToken = (deviceId) => {
+    if (!x5PreflightToken || !deviceId || x5PreflightTokenDeviceId !== deviceId) return false;
+    if (x5PreflightTokenExpiresAt > 0 && now() >= x5PreflightTokenExpiresAt) return false;
+    return true;
+  };
+  const syncX5TokenBadge = () => {
+    if (!x5TokenStatus) return;
+    const deviceId = x5DeviceSelect?.value ?? '';
+    if (hasValidX5PreflightToken(deviceId)) {
+      const remSec =
+        x5PreflightTokenExpiresAt > 0
+          ? Math.max(0, Math.round((x5PreflightTokenExpiresAt - now()) / 1000))
+          : null;
+      x5TokenStatus.dataset.tone = 'ok';
+      x5TokenStatus.textContent =
+        remSec !== null ? `自检令牌有效（剩余约 ${remSec}s）` : '自检令牌有效';
+    } else {
+      x5TokenStatus.dataset.tone = 'warn';
+      x5TokenStatus.textContent = '待推包自检获取令牌';
+    }
+  };
   const syncX5RehearseState = () => {
     const hasDevice = Boolean(x5DeviceSelect?.value);
+    const deviceId = x5DeviceSelect?.value ?? '';
+    const canBundle =
+      lastRun?.contractId === 'custom-policy-originman-reference-v2' &&
+      lastRun?.status === 'completed' &&
+      lastRun?.metrics?.originmanReference?.qualityGatePassed !== false;
     if (x5EnvCheckButton) x5EnvCheckButton.disabled = !hasDevice;
     if (x5RehearseButton) x5RehearseButton.disabled = !hasDevice;
-    if (x5StagePreflightButton) {
-      const canBundle =
-        lastRun?.contractId === 'custom-policy-originman-reference-v2' &&
-        lastRun?.status === 'completed' &&
-        lastRun?.metrics?.originmanReference?.qualityGatePassed !== false;
-      x5StagePreflightButton.disabled = !hasDevice || !canBundle;
+    if (x5StagePreflightButton) x5StagePreflightButton.disabled = !hasDevice || !canBundle;
+    if (x5CalibrateCheckButton) x5CalibrateCheckButton.disabled = !hasDevice || !canBundle || x5LiveActive;
+    if (x5CalibrateApplyButton) {
+      x5CalibrateApplyButton.disabled = !hasDevice || !canBundle || !x5CalibrateChecked || x5LiveActive;
     }
     if (x5OneClickPreflightButton) {
-      const canBundle =
-        lastRun?.contractId === 'custom-policy-originman-reference-v2' &&
-        lastRun?.status === 'completed' &&
-        lastRun?.metrics?.originmanReference?.qualityGatePassed !== false;
       x5OneClickPreflightButton.disabled = !canBundle;
     }
+    if (x5LiveStartButton) {
+      const tokenOk = hasValidX5PreflightToken(deviceId);
+      const spotterOk = Boolean(x5SpotterConfirm?.checked);
+      x5LiveStartButton.disabled = !hasDevice || !canBundle || !tokenOk || !spotterOk || x5LiveActive;
+    }
+    // Emergency stop stays enabled whenever an X5 device is selected.
+    if (x5LiveStopButton) x5LiveStopButton.disabled = !hasDevice;
+    syncX5TokenBadge();
     if (x5BoardRunDevice && !x5BoardRunDevice.value && x5DeviceSelect?.value) {
       x5BoardRunDevice.value = x5DeviceSelect.value;
     }
@@ -2613,6 +2667,7 @@ export async function startRunDetail({
     return null;
   };
   const onX5DeviceChange = () => {
+    x5CalibrateChecked = false;
     syncX5RehearseState();
     const deviceId = x5DeviceSelect?.value;
     if (deviceId) void probeSelectedX5Env(deviceId, { quiet: true });
@@ -2741,8 +2796,18 @@ export async function startRunDetail({
       }
       const blockers = Array.isArray(receipt.preflight?.blockers) ? receipt.preflight.blockers : [];
       const batt = receipt.preflight?.batteryMv ? `，电池 ${(receipt.preflight.batteryMv / 1000).toFixed(2)}V` : '';
+      if (receipt.preflightPassed && typeof receipt.preflightToken === 'string' && receipt.preflightToken.trim()) {
+        x5PreflightToken = receipt.preflightToken.trim();
+        x5PreflightTokenDeviceId = deviceId;
+        const parsedExp = Date.parse(receipt.preflightTokenExpiresAt ?? '');
+        x5PreflightTokenExpiresAt = Number.isFinite(parsedExp) ? parsedExp : now() + 10 * 60 * 1000;
+      } else {
+        x5PreflightToken = '';
+        x5PreflightTokenDeviceId = '';
+        x5PreflightTokenExpiresAt = 0;
+      }
       const verdict = receipt.preflightPassed
-        ? `全部只读自检通过${batt}，已在现场扶机确认后可执行：${receipt.nextSafeCommand}`
+        ? `全部只读自检通过${batt}，已取得有效自检令牌，可继续下方步骤 2 被动标定或步骤 3 扶机确认启动（命令参考：${receipt.nextSafeCommand}）`
         : `部署包已暂存，但只读自检发现阻断项（${blockers.join(', ') || '详见自检报告'}）${batt}；解决后重跑 --preflight`;
       text(
         document,
@@ -2754,6 +2819,560 @@ export async function startRunDetail({
     } finally {
       if (x5RefreshButton) x5RefreshButton.disabled = false;
       syncX5RehearseState();
+    }
+  };
+  const runX5CalibrateCheck = async () => {
+    const deviceId = x5DeviceSelect?.value;
+    if (!deviceId || !x5CalibrateCheckButton) return;
+    x5CalibrateCheckButton.disabled = true;
+    text(document, 'run-x5-calibrate-status', `正在读取 ${deviceId} 的 18 路舵机零位偏差（不动电机）…`);
+    try {
+      const url = new URL('./api/v1/duck/board-station/originman-cpu-bundle/calibrate', location.href);
+      url.searchParams.set('deviceId', deviceId);
+      const response = await fetchImpl(url.href, {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ runId, action: 'check' }),
+      });
+      const res = await response.json().catch(() => null);
+      if (!response.ok || res?.ok !== true) {
+        throw Error(res?.message || res?.detail || '被动标定读取失败，请先完成步骤 1 推包自检。');
+      }
+      x5CalibrateChecked = true;
+      const warnings = Array.isArray(res.report?.warnings) ? res.report.warnings : [];
+      text(
+        document,
+        'run-x5-calibrate-status',
+        warnings.length
+          ? `被动标定读取完成（不动电机）：检测到 ${warnings.length} 处零位偏差（${warnings.slice(0, 4).join('；')}）。可点「安全写回 joint_map.json 并复检」更新本机零位。`
+          : '被动标定读取完成（不动电机）：18 路舵机零位偏差均在正常范围内，可直接进入步骤 3 扶机启动，或写回当前实测零位。',
+      );
+    } catch (cause) {
+      x5CalibrateChecked = false;
+      text(document, 'run-x5-calibrate-status', cause.message || '被动标定读取失败。');
+    } finally {
+      syncX5RehearseState();
+    }
+  };
+  const runX5CalibrateApply = async () => {
+    const deviceId = x5DeviceSelect?.value;
+    if (!deviceId || !x5CalibrateApplyButton) return;
+    x5CalibrateApplyButton.disabled = true;
+    text(document, 'run-x5-calibrate-status', `正在安全写回校准后的 joint_map.json 并自动复跑 --preflight…`);
+    try {
+      const url = new URL('./api/v1/duck/board-station/originman-cpu-bundle/calibrate', location.href);
+      url.searchParams.set('deviceId', deviceId);
+      const response = await fetchImpl(url.href, {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ runId, action: 'apply', useLatestCheck: true }),
+      });
+      const res = await response.json().catch(() => null);
+      if (!response.ok || res?.ok !== true) {
+        throw Error(res?.message || res?.error || '应用校准未通过，原 joint_map.json 已保留。');
+      }
+      if (typeof res.preflightToken === 'string' && res.preflightToken.trim()) {
+        x5PreflightToken = res.preflightToken.trim();
+        x5PreflightTokenDeviceId = deviceId;
+        const parsedExp = Date.parse(res.preflightTokenExpiresAt ?? '');
+        x5PreflightTokenExpiresAt = Number.isFinite(parsedExp) ? parsedExp : now() + 10 * 60 * 1000;
+      }
+      text(
+        document,
+        'run-x5-calibrate-status',
+        res.preflightPassed
+          ? '已写回校准后的 joint_map.json（原文件已备份）并自动复检通过，已刷新自检令牌！请扶稳机器人后进入步骤 3。'
+          : '已写回 joint_map.json，但复检未通过，请排查上方自检阻断项。',
+      );
+    } catch (cause) {
+      text(document, 'run-x5-calibrate-status', cause.message || '应用校准请求失败。');
+    } finally {
+      syncX5RehearseState();
+    }
+  };
+  const showX5BoardFeedback = ({ kind, message, diagnosis }) => {
+    if (!x5FeedbackCard) return;
+    x5FeedbackCard.hidden = false;
+    x5FeedbackCard.dataset.tone = kind === 'ok' ? 'ok' : 'warn';
+    text(document, 'run-x5-feedback-text', message);
+    if (x5PromoteStagedButton) x5PromoteStagedButton.hidden = kind !== 'promote-staged';
+    if (x5FeedbackOptimizeButton) x5FeedbackOptimizeButton.hidden = kind !== 'optimize';
+    lastBoardFailureDiagnosis = diagnosis ?? null;
+  };
+  const stopX5LivePolling = () => {
+    if (x5LiveTimer !== null) {
+      clearTimeoutImpl(x5LiveTimer);
+      x5LiveTimer = null;
+    }
+  };
+  const pollX5LiveStatus = async (deviceId, modeUsed) => {
+    if (disposed || !deviceId) return;
+    try {
+      const url = new URL('./api/v1/duck/board-station/originman-cpu-bundle/status', location.href);
+      url.searchParams.set('deviceId', deviceId);
+      const response = await fetchImpl(url.href, { credentials: 'same-origin', cache: 'no-store' });
+      const res = await response.json().catch(() => null);
+      if (disposed) return;
+      if (!response.ok || res?.ok === false) {
+        throw Error(res?.message || '查询真机运行状态失败。');
+      }
+      if (res.active === true) {
+        x5LiveActive = true;
+        text(
+          document,
+          'run-x5-live-status',
+          `OriginMan 正在 ${deviceId} 上运行中（档位 ${res.mode ?? modeUsed}，已运行 ${res.elapsedSec ?? 0}s）。随时可点红色按钮紧急停止。`,
+        );
+        syncX5RehearseState();
+        x5LiveTimer = setTimeoutImpl(() => {
+          x5LiveTimer = null;
+          void pollX5LiveStatus(deviceId, modeUsed);
+        }, 1500);
+        return;
+      }
+      x5LiveActive = false;
+      stopX5LivePolling();
+      const br = res.boardRunPayload ?? {};
+      const autoId = res.autoRecordedDeployment?.deploymentId;
+      const autoNote = autoId ? `（已自动入账：${autoId}）` : '';
+      const stopReason = String(res.stopReason ?? br.stopReason ?? 'completed');
+      const tilt = br.tiltPeakDeg != null ? `，峰值倾角 ${br.tiltPeakDeg}°` : '';
+      if (res.state === 'completed') {
+        text(
+          document,
+          'run-x5-live-status',
+          `OriginMan 真机运行已完成（${br.frames ?? '—'} 帧 / ${br.seconds ?? '—'}s${tilt}，原因 ${stopReason}）${autoNote}。`,
+        );
+        if ((res.mode ?? modeUsed) === 'safe') {
+          showX5BoardFeedback({
+            kind: 'promote-staged',
+            message: `安全首跑（safe）稳定完成${tilt}！确认姿态正常后，可一键切到半放权 staged（60% 幅度·原速）继续验证。`,
+          });
+        } else {
+          showX5BoardFeedback({
+            kind: 'ok',
+            message: `真机档位 ${res.mode ?? modeUsed} 执行完成${tilt}${autoNote}，本次真机验证已留档。`,
+          });
+        }
+      } else {
+        text(
+          document,
+          'run-x5-live-status',
+          `OriginMan 真机运行已结束（状态 ${res.state ?? 'stopped'}，停止原因：${stopReason}${tilt}）${autoNote}。`,
+        );
+        showX5BoardFeedback({
+          kind: 'optimize',
+          message: `真机实测触发停机（${stopReason}${tilt}）。可直接把本次真机故障回流到编排器，自动降速、拉长过渡并替换高风险片段后重新训练！`,
+          diagnosis: {
+            source: 'board',
+            stopReason,
+            tiltPeakDeg: br.tiltPeakDeg,
+            firstFailedFrame: br.frames,
+            framesExpected: lastRun?.metrics?.originmanReference?.framesExpected,
+          },
+        });
+      }
+      void loadBoardRunLedger(true);
+    } catch (cause) {
+      x5LiveActive = false;
+      stopX5LivePolling();
+      text(document, 'run-x5-live-status', cause.message || '轮询真机状态失败，请现场确认机器人状态。');
+    } finally {
+      syncX5RehearseState();
+    }
+  };
+  const runX5LiveStart = async () => {
+    const deviceId = x5DeviceSelect?.value;
+    const mode = x5LiveModeSelect?.value || 'safe';
+    if (!deviceId || !x5LiveStartButton || !x5SpotterConfirm?.checked) return;
+    if (!hasValidX5PreflightToken(deviceId)) {
+      text(document, 'run-x5-live-status', '自检令牌缺失或已过期，请先重新执行「一键推包到 X5 并只读自检」。');
+      syncX5RehearseState();
+      return;
+    }
+    x5LiveActive = true;
+    if (x5FeedbackCard) x5FeedbackCard.hidden = true;
+    syncX5RehearseState();
+    text(document, 'run-x5-live-status', `正在以 ${mode} 档位启动 ${deviceId} 真机闭环运行（confirm=YES）…`);
+    try {
+      const url = new URL('./api/v1/duck/board-station/originman-cpu-bundle/run', location.href);
+      url.searchParams.set('deviceId', deviceId);
+      const response = await fetchImpl(url.href, {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({
+          runId,
+          preflightToken: x5PreflightToken,
+          confirm: 'YES',
+          mode,
+        }),
+      });
+      const res = await response.json().catch(() => null);
+      if (!response.ok || res?.ok !== true) {
+        throw Error(res?.message || res?.detail || '真机启动被拒绝，请检查自检令牌与质量门状态。');
+      }
+      text(
+        document,
+        'run-x5-live-status',
+        `已在 ${deviceId} 启动真机运行（档位 ${res.mode ?? mode}，会话 ${res.sessionId ?? '—'}）。正在实时监测，随时可点红色按钮紧急停止。`,
+      );
+      void pollX5LiveStatus(deviceId, res.mode ?? mode);
+    } catch (cause) {
+      x5LiveActive = false;
+      text(document, 'run-x5-live-status', cause.message || '真机启动请求失败。');
+      syncX5RehearseState();
+    }
+  };
+  const runX5LiveStop = async () => {
+    const deviceId = x5DeviceSelect?.value;
+    if (!deviceId || !x5LiveStopButton) return;
+    stopX5LivePolling();
+    text(document, 'run-x5-live-status', `正在向 ${deviceId} 发送紧急停止指令…`);
+    try {
+      const url = new URL('./api/v1/duck/board-station/originman-cpu-bundle/stop', location.href);
+      url.searchParams.set('deviceId', deviceId);
+      const response = await fetchImpl(url.href, {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const res = await response.json().catch(() => null);
+      if (!response.ok || res?.ok === false) {
+        throw Error(res?.message || '紧急停止未获板端确认，请现场立即扶稳或断电！');
+      }
+      x5LiveActive = false;
+      const autoId = res.autoRecordedDeployment?.deploymentId;
+      text(
+        document,
+        'run-x5-live-status',
+        (res.wasRunning
+          ? `已对 ${deviceId} 发出紧急停止并确认进程退出。`
+          : `${deviceId} 当前已处于静止空闲状态。`) +
+          (autoId ? ` 停机摘要已入账（${autoId}）。` : ''),
+      );
+      void loadBoardRunLedger(true);
+    } catch (cause) {
+      x5LiveActive = false;
+      text(document, 'run-x5-live-status', cause.message || '急停请求异常，请现场立即扶稳或断电！');
+    } finally {
+      syncX5RehearseState();
+    }
+  };
+  const onPromoteStagedClick = () => {
+    if (x5LiveModeSelect) x5LiveModeSelect.value = 'staged';
+    if (x5SpotterConfirm) x5SpotterConfirm.checked = false;
+    text(document, 'run-x5-live-status', '已切换至半放权 staged（幅度 60% · 原速），请重新确认扶稳机器人后勾选并启动。');
+    syncX5RehearseState();
+    x5SpotterConfirm?.focus?.();
+  };
+  const setOptimizeStatus = (msg) => {
+    const el = document.getElementById('run-optimize-status');
+    if (!el) return;
+    el.textContent = msg;
+    el.hidden = !msg;
+  };
+  const submitResumeTraining = async () => {
+    if (!lastRun || !resumeTrainButton) return;
+    if (lastRun.status !== 'completed' || lastRun.mock || lastRun.taskId !== REFERENCE_TASK) {
+      setOptimizeStatus('仅支持从已完成的真实 OriginMan 参考跟跳 Run 发起断点续训。');
+      return;
+    }
+    const computeResourceId = lastRun.computeResourceId;
+    const modelId = lastRun.modelId;
+    if (!computeResourceId || !modelId) {
+      setOptimizeStatus('当前运行缺少原算力资源或模型绑定，请回工作台重新选择算力后训练。');
+      return;
+    }
+    const trainingSteps = Number(resumeStepsSelect?.value || 503808);
+    const numEnvs = Number(lastRun.training?.numEnvs) || 64;
+    const ckpt = lastRun.checkpoint;
+    const extId = lastRun.externalRunId ?? lastRun.id;
+    const resumeFrom = {
+      checkpointId: ckpt?.checkpointId || `originman-reference-${extId}-final`,
+      artifactRef: ckpt?.artifactRef || `artifact://originman-reference-ppo/${extId}/final.zip`,
+      ...(Number.isSafeInteger(ckpt?.iteration) ? { iteration: ckpt.iteration } : {}),
+    };
+    const refMetrics = lastRun.metrics?.originmanReference ?? {};
+    const comp = lastRun.training?.originmanReferenceComposition;
+    const trajSha = refMetrics.trajectorySha256 ?? lastRun.training?.originmanReferenceSummary?.trajectorySha256;
+    const originmanReference = comp && typeof comp.source === 'string' && comp.source.startsWith('preset:')
+      ? {
+          composition: { presetId: comp.source.slice('preset:'.length) },
+          ...(trajSha ? { expectedTrajectorySha256: trajSha } : {}),
+          ...(comp.stanceProfile ? { expectedStanceProfile: comp.stanceProfile } : {}),
+          trainingSteps,
+          seed: 7,
+        }
+      : comp && comp.source === 'blocks' && Array.isArray(comp.blocks) && comp.blocks.length
+        ? {
+            composition: {
+              blocks: comp.blocks.map(({ id, repeats }) => ({ id, repeats })),
+              bpm: comp.bpm ?? 100,
+              transitionSeconds: comp.transitionSeconds ?? 0.4,
+            },
+            ...(trajSha ? { expectedTrajectorySha256: trajSha } : {}),
+            ...(comp.stanceProfile ? { expectedStanceProfile: comp.stanceProfile } : {}),
+            trainingSteps,
+            seed: 7,
+          }
+        : trajSha
+          ? {
+              retainedTrajectorySha256: trajSha,
+              ...(comp?.displayName ? { displayName: comp.displayName } : {}),
+              ...(typeof comp?.bpm === 'number' ? { bpm: comp.bpm } : {}),
+              trainingSteps,
+              seed: 7,
+            }
+          : null;
+    if (!originmanReference) {
+      setOptimizeStatus('当前运行缺少可复用的参考轨迹绑定，请点击右侧按钮回到工作台重新编排训练。');
+      return;
+    }
+    resumeTrainButton.disabled = true;
+    setOptimizeStatus(`正在基于本轮权重（${resumeFrom.checkpointId}）提交 +${trainingSteps.toLocaleString('zh-CN')} 步断点续训…`);
+    try {
+      const url = new URL('./api/v1/duck/runs', location.href);
+      const idemKey = `resume-${lastRun.id}-${trainingSteps}-${now()}`;
+      const response = await fetchImpl(url.href, {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json',
+          'Idempotency-Key': idemKey,
+          'X-RDK-Reference-Trajectory': '1',
+        },
+        body: JSON.stringify({
+          requestedVia: 'workbench',
+          modelId,
+          computeResourceId,
+          ...(lastRun.projectId ? { projectId: lastRun.projectId, datasetIds: [] } : {}),
+          backend: 'local',
+          taskId: REFERENCE_TASK,
+          label: `${lastRun.label || 'OriginMan · 参考轨迹跟跳'}（续训优化）`,
+          resumeFrom,
+          training: {
+            profile: trainingSteps <= 32768 ? 'smoke' : 'standard',
+            algorithm: 'ppo',
+            engine: 'originman-reference-ppo',
+            video: true,
+            maxIterations: Math.max(1, Math.round(trainingSteps / 4096)),
+            numEnvs,
+            originmanReference,
+          },
+        }),
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok || payload?.ok === false || !payload?.run?.id) {
+        throw Error(payload?.message || payload?.error?.message || '断点续训提交失败。');
+      }
+      const nextId = payload.run.id;
+      resumeTrainButton.dataset.lastResumedRunId = nextId;
+      setOptimizeStatus(`已提交续训任务 ${nextId}，正在打开新一轮监控页…`);
+      const nextUrl = new URL('./originman-reference-run.html', location.href);
+      nextUrl.searchParams.set('runId', nextId);
+      document.defaultView?.location?.assign?.(nextUrl.href);
+    } catch (cause) {
+      setOptimizeStatus(cause.message || '断点续训请求失败。');
+    } finally {
+      resumeTrainButton.disabled = false;
+    }
+  };
+  const handoffToWorkbench = async ({ stabilize = false, boardDiagnosis = null } = {}) => {
+    if (!lastRun) return;
+    const comp = lastRun.training?.originmanReferenceComposition ?? null;
+    const ref = lastRun.metrics?.originmanReference ?? {};
+    const diagnosis = boardDiagnosis ?? {
+      source: 'sim',
+      firstFailedFrame: ref.firstFailedFrame,
+      framesExpected: ref.framesExpected,
+      tiltPeakDeg: ref.maxTiltDeg,
+      stopReason: ref.qualityGatePassed === false ? referenceFailureReasons(ref).join('；') : '',
+    };
+    setOptimizeStatus(stabilize ? '正在根据失稳/倾角诊断生成稳态编排…' : '正在将当前编排带回工作台…');
+    let catalog = null;
+    try {
+      const catUrl = new URL('./api/v1/duck/originman-motion/catalog', location.href);
+      const catRes = await fetchImpl(catUrl.href, { credentials: 'same-origin', cache: 'no-store' });
+      const catData = await catRes.json().catch(() => null);
+      if (catRes.ok && catData?.motions) catalog = catData;
+    } catch {
+      /* fallback below when catalog cannot be fetched */
+    }
+    let payload = {
+      sourceRunId: lastRun.id,
+      banner: `已从 Run ${lastRun.id} 带回当前编排，可直接用自然语言继续微调（如“再慢一点更稳”“第 2 段换挥臂”）后启动下一轮训练。`,
+      suggestedPrompt: stabilize ? '把当前舞蹈再放慢更稳一点，拉长过渡，去掉易摔动作' : '',
+    };
+    if (stabilize && catalog) {
+      const refined = buildStabilizedRefinement(comp, diagnosis, catalog);
+      if (refined.ok) {
+        payload = {
+          ...payload,
+          blocks: refined.blocks,
+          bpm: refined.bpm,
+          transitionSeconds: refined.transitionSeconds,
+          changes: refined.changes,
+          diagnosisSummary: refined.diagnosisSummary,
+          banner: refined.diagnosisSummary,
+          note: '已载入自动稳态优化方案，请 3D 预览确认后发起下一轮训练。',
+        };
+      }
+    } else if (comp?.source === 'blocks' && Array.isArray(comp.blocks) && comp.blocks.length) {
+      payload = {
+        ...payload,
+        blocks: comp.blocks.map(({ id, repeats }) => ({ id, repeats })),
+        bpm: comp.bpm ?? 100,
+        transitionSeconds: comp.transitionSeconds ?? 0.4,
+      };
+    } else if (typeof comp?.source === 'string' && comp.source.startsWith('preset:')) {
+      payload = {
+        ...payload,
+        presetId: comp.source.slice('preset:'.length),
+      };
+    }
+    saveOptimizeHandoff(payload, document.defaultView?.sessionStorage);
+    const targetUrl = new URL('./', location.href);
+    targetUrl.searchParams.set('robot', 'originman');
+    targetUrl.searchParams.set('mode', payload.blocks ? 'blocks' : payload.presetId ? 'preset' : 'blocks');
+    targetUrl.searchParams.set('focus', 'nl');
+    targetUrl.hash = '#train/configure';
+    if (refineStabilizeButton) refineStabilizeButton.dataset.lastHandoffUrl = targetUrl.href;
+    document.defaultView?.location?.assign?.(targetUrl.href);
+  };
+  const loadEvolutionRounds = async (currentRun) => {
+    if (!roundsWrap || !roundsBody || !currentRun) return;
+    const currentTraj =
+      currentRun.metrics?.originmanReference?.trajectorySha256 ??
+      currentRun.training?.originmanReferenceSummary?.trajectorySha256 ??
+      '';
+    try {
+      const url = new URL('./api/v1/duck/runs', location.href);
+      const res = await fetchImpl(url.href, { credentials: 'same-origin', cache: 'no-store' });
+      const data = await res.json().catch(() => null);
+      const list = Array.isArray(data?.runs) ? data.runs : [];
+      const siblings = list
+        .filter((item) => {
+          if (!item || item.taskId !== REFERENCE_TASK || item.mock) return false;
+          if (item.id === currentRun.id) return true;
+          const itemTraj =
+            item.metrics?.originmanReference?.trajectorySha256 ??
+            item.training?.originmanReferenceSummary?.trajectorySha256 ??
+            '';
+          if (currentTraj && itemTraj && itemTraj === currentTraj) return true;
+          if (item.resumeFrom?.checkpointId && item.resumeFrom.checkpointId.includes(currentRun.id)) return true;
+          if (currentRun.resumeFrom?.checkpointId && currentRun.resumeFrom.checkpointId.includes(item.id)) return true;
+          return false;
+        })
+        .sort((a, b) => Date.parse(a.createdAt || 0) - Date.parse(b.createdAt || 0));
+      if (siblings.length < 2) {
+        roundsWrap.hidden = true;
+        return;
+      }
+      roundsBody.replaceChildren();
+      siblings.slice(-8).forEach((item, idx) => {
+        const tr = document.createElement('tr');
+        if (item.id === currentRun.id) tr.className = 'is-current-round';
+        const ref = item.metrics?.originmanReference ?? {};
+        const steps =
+          item.metrics?.trainingSteps ??
+          item.training?.originmanReferenceSummary?.trainingSteps ??
+          item.training?.originmanReference?.trainingSteps;
+        const baseRmse = ref.zeroResidualRmseRad;
+        const ppoRmse = ref.ppoTrackingRmseRad ?? (ref.policySelection === 'ppo' ? ref.trackingRmseRad : undefined);
+        const gain =
+          Number.isFinite(baseRmse) && baseRmse > 0 && Number.isFinite(ppoRmse)
+            ? `${((1 - ppoRmse / baseRmse) * 100).toFixed(1)}%`
+            : '—';
+        const verdict = referenceVerdict(item, ref);
+        const readyLabel =
+          verdict?.kind === 'passed-improved' && verdict?.meetsStrictGainGate
+            ? '推荐上机'
+            : verdict?.kind === 'passed-improved'
+              ? '可继续续训'
+              : verdict?.kind === 'quick-check'
+                ? '快检链路'
+                : verdict?.kind === 'failed'
+                  ? '失稳待优化'
+                  : '待提增益';
+        const linkCell = document.createElement('td');
+        const roundLink = document.createElement('a');
+        const href = new URL('./originman-reference-run.html', location.href);
+        href.searchParams.set('runId', item.id);
+        roundLink.href = href.href;
+        roundLink.textContent = `第 ${idx + 1} 轮${item.id === currentRun.id ? '（当前）' : ''}`;
+        linkCell.append(roundLink);
+        const cells = [
+          `${Number.isFinite(steps) ? steps.toLocaleString('zh-CN') : '—'}${item.resumeFrom ? ' · 续训' : ''}`,
+          Number.isSafeInteger(ref.framesEvaluated) && Number.isSafeInteger(ref.framesExpected)
+            ? `${ref.framesEvaluated}/${ref.framesExpected}`
+            : item.status,
+          Number.isFinite(ref.maxTiltDeg) ? `${ref.maxTiltDeg.toFixed(1)}°` : '—',
+          gain,
+          readyLabel,
+        ];
+        tr.append(linkCell);
+        for (const val of cells) {
+          const td = document.createElement('td');
+          td.textContent = val;
+          tr.append(td);
+        }
+        roundsBody.append(tr);
+      });
+      roundsWrap.hidden = false;
+    } catch {
+      roundsWrap.hidden = true;
+    }
+  };
+  const renderOptimizePanel = (run) => {
+    if (!optimizeSection) return;
+    const show =
+      run?.taskId === REFERENCE_TASK &&
+      ['completed', 'failed'].includes(run.status) &&
+      run.mock !== true;
+    optimizeSection.hidden = !show;
+    if (!show) return;
+    const ref = run.metrics?.originmanReference;
+    const verdict = referenceVerdict(run, ref);
+    if (resumeTrainButton) {
+      resumeTrainButton.disabled = run.status !== 'completed' || !run.computeResourceId || !run.modelId;
+    }
+    if (verdict?.kind === 'failed' || run.status === 'failed') {
+      text(document, 'run-optimize-badge', '建议先稳态改舞再训');
+      text(
+        document,
+        'run-optimize-lead',
+        '本轮出现失稳或失败，推荐点「按失稳/倾角诊断生成稳态编排」自动降速、拉长过渡并避开高危动作后再启动新一轮训练。',
+      );
+    } else if (verdict?.kind === 'quick-check' || verdict?.kind === 'baseline-fallback' || verdict?.kind === 'no-gain') {
+      text(document, 'run-optimize-badge', '推荐断点续训提增益');
+      text(
+        document,
+        'run-optimize-lead',
+        '当前尚未达到正式真机跟踪增益门槛（RMSE 降幅 ≥ 25%），点击「从当前权重断点续训」直接加步数优化，无需重头编排。',
+      );
+    } else {
+      text(document, 'run-optimize-badge', verdict?.meetsStrictGainGate ? '已达真机门槛 · 可继续精调' : '可续训压低误差');
+      text(
+        document,
+        'run-optimize-lead',
+        verdict?.meetsStrictGainGate
+          ? '本轮已达到真机推荐门槛，可直接进入下方 X5 托管台推包上机；也可以继续断点续训或自然语言微调动作细节。'
+          : '本轮仿真稳定通过；如需进一步压低关节跟踪误差，可直接点「从当前权重断点续训」继续迭代。',
+      );
+    }
+    if (evolutionLoadedRunId !== run.id) {
+      evolutionLoadedRunId = run.id;
+      void loadEvolutionRounds(run);
     }
   };
   const onBoardRunFileChange = async () => {
@@ -2824,6 +3443,19 @@ export async function startRunDetail({
   x5EnvCheckButton?.addEventListener('click', onX5EnvCheckClick);
   x5RehearseButton?.addEventListener('click', runX5CpuRehearsal);
   x5StagePreflightButton?.addEventListener('click', runX5StagePreflight);
+  x5CalibrateCheckButton?.addEventListener('click', runX5CalibrateCheck);
+  x5CalibrateApplyButton?.addEventListener('click', runX5CalibrateApply);
+  x5SpotterConfirm?.addEventListener('change', syncX5RehearseState);
+  x5LiveStartButton?.addEventListener('click', runX5LiveStart);
+  x5LiveStopButton?.addEventListener('click', runX5LiveStop);
+  x5PromoteStagedButton?.addEventListener('click', onPromoteStagedClick);
+  const onX5FeedbackOptimizeClick = () => void handoffToWorkbench({ stabilize: true, boardDiagnosis: lastBoardFailureDiagnosis });
+  const onRefineStabilizeClick = () => void handoffToWorkbench({ stabilize: true });
+  const onRefineNlClick = () => void handoffToWorkbench({ stabilize: false });
+  x5FeedbackOptimizeButton?.addEventListener('click', onX5FeedbackOptimizeClick);
+  resumeTrainButton?.addEventListener('click', submitResumeTraining);
+  refineStabilizeButton?.addEventListener('click', onRefineStabilizeClick);
+  refineNlButton?.addEventListener('click', onRefineNlClick);
   x5CopyCommandsButton?.addEventListener('click', copyX5Commands);
   x5BoardRunFile?.addEventListener('change', onBoardRunFileChange);
   x5BoardRunDetails?.addEventListener('toggle', onBoardRunDetailsToggle);
@@ -2950,6 +3582,7 @@ export async function startRunDetail({
       active = ['queued', 'running', 'cancelling', 'ready'].includes(run.status);
       if (error) error.hidden = true;
       renderRun(document, location, run, runId, payload.workshopEvidenceIssue, payload.artifactRegistry, payload.queue, now(), payload.artifactRetention);
+      renderOptimizePanel(run);
       syncX5RehearseState();
       if (active && !configAutoOpened) {
         const configDetails = document.getElementById('run-config-details');
@@ -3042,6 +3675,17 @@ export async function startRunDetail({
       x5EnvCheckButton?.removeEventListener('click', onX5EnvCheckClick);
       x5RehearseButton?.removeEventListener('click', runX5CpuRehearsal);
       x5StagePreflightButton?.removeEventListener('click', runX5StagePreflight);
+      x5CalibrateCheckButton?.removeEventListener('click', runX5CalibrateCheck);
+      x5CalibrateApplyButton?.removeEventListener('click', runX5CalibrateApply);
+      x5SpotterConfirm?.removeEventListener('change', syncX5RehearseState);
+      x5LiveStartButton?.removeEventListener('click', runX5LiveStart);
+      x5LiveStopButton?.removeEventListener('click', runX5LiveStop);
+      x5PromoteStagedButton?.removeEventListener('click', onPromoteStagedClick);
+      x5FeedbackOptimizeButton?.removeEventListener('click', onX5FeedbackOptimizeClick);
+      resumeTrainButton?.removeEventListener('click', submitResumeTraining);
+      refineStabilizeButton?.removeEventListener('click', onRefineStabilizeClick);
+      refineNlButton?.removeEventListener('click', onRefineNlClick);
+      stopX5LivePolling();
       x5CopyCommandsButton?.removeEventListener('click', copyX5Commands);
       x5BoardRunFile?.removeEventListener('change', onBoardRunFileChange);
       x5BoardRunDetails?.removeEventListener('toggle', onBoardRunDetailsToggle);

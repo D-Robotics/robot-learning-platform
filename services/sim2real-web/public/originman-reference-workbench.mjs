@@ -3,7 +3,11 @@ import {
   describeOriginmanLink,
   formatOriginmanAngle,
   mountOriginmanMotion,
-} from './originman-motion-editor.mjs?v=visual-preview-5';
+} from './originman-motion-editor.mjs?v=visual-preview-6';
+import {
+  compileNaturalLanguageDance,
+  consumeOptimizeHandoff,
+} from './originman-nl-choreo.mjs?v=1';
 import { readOriginmanNpz } from './originman-reference-npz.mjs';
 import {
   anotherWorkshopWorker, freshWorkshopWorkerLoad, workshopWorkerReady,
@@ -122,6 +126,14 @@ export function mountOriginmanReference({
   const screenResults = byId('reference-screen-results');
   const exampleButton = byId('reference-example');
   const exampleDownload = byId('reference-example-download');
+  const nlPrompt = byId('reference-nl-prompt');
+  const nlRealSafe = byId('reference-nl-real-safe');
+  const nlApply = byId('reference-nl-apply');
+  const nlTrain = byId('reference-nl-train');
+  const nlFeedback = byId('reference-nl-feedback');
+  const nlTierPill = byId('reference-nl-tier-pill');
+  const handoffBanner = byId('reference-handoff-banner');
+  const nlChips = [...(document.querySelectorAll?.('.originman-nl-chip') ?? [])];
 
   let example;
   let calibration;
@@ -843,6 +855,133 @@ export function mountOriginmanReference({
     refresh();
   }
 
+  function renderNlFeedback(plan) {
+    if (!nlFeedback) return;
+    if (!plan) {
+      nlFeedback.hidden = true;
+      nlFeedback.replaceChildren();
+      return;
+    }
+    nlFeedback.hidden = false;
+    nlFeedback.replaceChildren();
+    const lead = document.createElement('p');
+    lead.className = 'originman-nl-summary';
+    lead.textContent = plan.summary || plan.error || '';
+    nlFeedback.append(lead);
+    if (plan.maxTier && nlTierPill) {
+      nlTierPill.dataset.tier = plan.maxTier.id;
+      nlTierPill.textContent = plan.maxTier.badgeLabel;
+      nlTierPill.title = plan.maxTier.hint;
+    }
+    const items = [...(plan.changes ?? []), ...(plan.warnings ?? []).map((w) => '安全提示：' + w)];
+    if (items.length) {
+      const list = document.createElement('ul');
+      list.className = 'originman-nl-changes';
+      for (const line of items) {
+        const li = document.createElement('li');
+        li.textContent = line;
+        list.append(li);
+      }
+      nlFeedback.append(list);
+    }
+  }
+
+  async function runNaturalLanguagePlan({ autoTrain = false } = {}) {
+    if (!nlPrompt || preparing || submitting || checking || screening) return;
+    const text = nlPrompt.value.trim();
+    if (!text) {
+      renderNlFeedback({ error: '请先输入自然语言舞蹈描述，或点击上方快捷灵感标签。' });
+      nlPrompt.focus?.();
+      return;
+    }
+    if (nlApply) nlApply.disabled = true;
+    if (nlTrain) nlTrain.disabled = true;
+    try {
+      const cat = await motion.ensureCatalog();
+      const draft = motion.getDraftSnapshot();
+      const safeForRealRobot = nlRealSafe ? nlRealSafe.checked : true;
+      const plan = compileNaturalLanguageDance(text, cat, draft, { safeForRealRobot });
+      if (!plan.ok) {
+        renderNlFeedback(plan);
+        return;
+      }
+      const applied = motion.applyBlocksPlan({
+        blocks: plan.blocks,
+        bpm: plan.bpm,
+        transitionSeconds: plan.transitionSeconds,
+        note: `已按自然语言更新编排（${plan.blocks.length} 段 · ${plan.maxTier.badgeLabel}）。`,
+      });
+      if (!applied) {
+        renderNlFeedback({ error: '未能将生成方案写入编排，请刷新动作库重试。' });
+        return;
+      }
+      syncUrlMode('blocks');
+      renderNlFeedback(plan);
+      const ok = await motion.prepare();
+      if (ok && autoTrain) {
+        await quickTrainCurrentDance();
+      }
+    } finally {
+      if (nlApply) nlApply.disabled = false;
+      if (nlTrain) nlTrain.disabled = false;
+    }
+  }
+
+  async function applyPendingOptimizeHandoff() {
+    const handoff = consumeOptimizeHandoff(win?.sessionStorage);
+    if (!handoff) return;
+    const cat = await motion.ensureCatalog();
+    if (!cat) return;
+    if (handoffBanner) {
+      handoffBanner.hidden = false;
+      handoffBanner.textContent =
+        handoff.banner ||
+        `已从上一轮运行（${handoff.sourceRunId ?? '最近实验'}）带回优化编排，可直接 3D 预览、继续自然语言微调或发起下一轮训练。`;
+    }
+    if (Array.isArray(handoff.blocks) && handoff.blocks.length) {
+      const applied = motion.applyBlocksPlan({
+        blocks: handoff.blocks,
+        bpm: handoff.bpm,
+        transitionSeconds: handoff.transitionSeconds,
+        note: handoff.note || '已载入上一轮诊断优化编排，点击「校验编排并准备训练」或继续自然语言微调。',
+      });
+      if (applied) {
+        syncUrlMode('blocks');
+        if (handoff.changes?.length || handoff.diagnosisSummary) {
+          renderNlFeedback({
+            summary: handoff.diagnosisSummary || handoff.banner,
+            changes: handoff.changes || [],
+            maxTier: motion.getDraftSnapshot().maxTier,
+          });
+        }
+        await motion.prepare();
+      }
+    } else if (handoff.presetId) {
+      motion.setMode('preset', { presetId: handoff.presetId });
+      syncUrlMode('preset');
+    }
+    if (handoff.suggestedPrompt && nlPrompt) {
+      nlPrompt.value = handoff.suggestedPrompt;
+    }
+    byId('reference-nl-card')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  }
+
+  nlApply?.addEventListener('click', () => void runNaturalLanguagePlan({ autoTrain: false }));
+  nlTrain?.addEventListener('click', () => void runNaturalLanguagePlan({ autoTrain: true }));
+  nlPrompt?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.isComposing) {
+      event.preventDefault();
+      void runNaturalLanguagePlan({ autoTrain: false });
+    }
+  });
+  for (const chip of nlChips) {
+    chip.addEventListener('click', () => {
+      if (!nlPrompt) return;
+      nlPrompt.value = chip.dataset.nlPrompt || chip.textContent.trim();
+      void runNaturalLanguagePlan({ autoTrain: false });
+    });
+  }
+
   function start() {
     if (started) return bootPromise;
     started = true;
@@ -850,6 +989,10 @@ export function mountOriginmanReference({
       await loadSetup({ fromLink: true, requestedResource: query.get('computeResourceId') });
       motion.setDraftScope(draftScope);
       await motion.start(draftScope);
+      await applyPendingOptimizeHandoff();
+      if (query.get('focus') === 'nl') {
+        nlPrompt?.focus?.();
+      }
     })();
     return bootPromise;
   }
@@ -874,7 +1017,7 @@ export function mountOriginmanReference({
         motion.resetVisual();
       }
     },
-    openMode(modeValue, { budget, computeResourceId, presetId, motionId, trajectorySha256 } = {}) {
+    openMode(modeValue, { budget, computeResourceId, presetId, motionId, trajectorySha256, focus } = {}) {
       if (budget === 'quick' || budget === 'formal') applyBudget(budget);
       const selection = presetId || motionId || trajectorySha256
         ? { presetId, motionId, trajectorySha256 }
@@ -884,9 +1027,17 @@ export function mountOriginmanReference({
         syncUrlMode(modeValue);
       }
       if (!started) {
-        void start();
-      } else if (computeResourceId && authenticated) {
-        void loadWorkers(computeResourceId, { fromLink: true }).then(refresh);
+        void start().then(() => {
+          if (focus === 'nl') nlPrompt?.focus?.();
+        });
+      } else {
+        if (computeResourceId && authenticated) {
+          void loadWorkers(computeResourceId, { fromLink: true }).then(refresh);
+        }
+        if (focus === 'nl') {
+          byId('reference-nl-card')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+          nlPrompt?.focus?.();
+        }
       }
     },
     syncAuth(isAuthenticated) {

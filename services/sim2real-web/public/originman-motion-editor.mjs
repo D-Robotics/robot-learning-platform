@@ -1,4 +1,8 @@
 import { mountMotionPlayback } from './originman-motion-playback.mjs?v=2';
+import {
+  classifyOriginmanSafetyTier,
+  maxSafetyTierOfBlocks,
+} from './originman-nl-choreo.mjs?v=1';
 
 const FPS = 50;
 const RAD_TO_DEG = 180 / Math.PI;
@@ -202,6 +206,7 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
   const catalogSource = byId('motion-source');
   const retry = byId('motion-retry');
   const preset = byId('motion-preset');
+  const presetTierBadge = byId('preset-tier');
   const search = byId('motion-search');
   const matches = byId('motion-matches');
   const action = byId('motion-action');
@@ -348,8 +353,13 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
     const motions = catalog.motions.filter((motion) =>
       (!category.value || motion.category === category.value) && matchesQuery(motion));
     const unavailable = (catalog.unavailableMotions ?? []).filter(matchesQuery);
-    action.replaceChildren(...motions.map((motion) =>
-      new Option(motion.displayName + ' · ' + motion.category + (motion.poseOnly ? ' · 定格' : '') + (motion.clipped ? ' · 已限幅' : ''), motion.id)));
+    action.replaceChildren(...motions.map((motion) => {
+      const tier = classifyOriginmanSafetyTier(motion);
+      return new Option(
+        '[' + tier.shortLabel + '] ' + motion.displayName + ' · ' + motion.category + (motion.poseOnly ? ' · 定格' : '') + (motion.clipped ? ' · 已限幅' : ''),
+        motion.id,
+      );
+    }));
     if (!motions.length) action.add(new Option('没有可添加的动作', ''));
     if (motions.some(({ id }) => id === selection)) action.value = selection;
     matches.hidden = !filtered;
@@ -375,6 +385,12 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
       const row = document.createElement('li');
       const title = document.createElement('span');
       title.textContent = block.motion.displayName + (block.motion.poseOnly ? '（定格）' : '') + (block.motion.clipped ? '（已限幅）' : '') + ' ';
+      const tier = classifyOriginmanSafetyTier(block.motion);
+      const badge = document.createElement('em');
+      badge.className = 'originman-tier-badge';
+      badge.dataset.tier = tier.id;
+      badge.textContent = tier.shortLabel;
+      badge.title = tier.badgeLabel + '：' + tier.hint;
       const repeats = document.createElement('input');
       Object.assign(repeats, { type: 'number', min: '1', max: '8', value: block.repeats, disabled: locked });
       repeats.setAttribute('aria-label', '第 ' + (index + 1) + ' 段重复次数');
@@ -408,7 +424,7 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
         return control;
       };
       const move = (target) => { [blocks[index], blocks[target]] = [blocks[target], blocks[index]]; };
-      row.append(title, repeats,
+      row.append(title, badge, repeats,
         button('上移', index === 0, () => move(index - 1)),
         button('下移', index === blocks.length - 1, () => move(index + 1)),
         button('移除', false, () => blocks.splice(index, 1)));
@@ -488,6 +504,21 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
         );
       }
       if (catalog.presets[0]?.id) preset.value = catalog.presets[0].id;
+      const syncPresetTier = () => {
+        if (!presetTierBadge || !catalog) return;
+        const hit = catalog.presets.find((item) => item.id === preset.value);
+        if (!hit) {
+          presetTierBadge.hidden = true;
+          return;
+        }
+        const tier = classifyOriginmanSafetyTier(hit);
+        presetTierBadge.dataset.tier = tier.id;
+        presetTierBadge.textContent = tier.badgeLabel;
+        presetTierBadge.title = tier.hint;
+        presetTierBadge.hidden = false;
+      };
+      syncPresetTier();
+      preset.addEventListener('change', syncPresetTier);
       const categories = [...new Set(catalog.motions.map((item) => item.category))];
       category.replaceChildren(new Option('全部分类', ''), ...categories.map((item) => new Option(item, item)));
       restoreDraft();
@@ -679,6 +710,48 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
     },
     resetVisual() {
       visual?.reset();
+    },
+    async ensureCatalog() {
+      if (!catalog) await loadCatalog();
+      return catalog;
+    },
+    getCatalog: () => catalog,
+    getDraftSnapshot: () => ({
+      mode: mode.value,
+      presetId: preset.value,
+      blocks: blocks.map(({ id, repeats }) => ({ id, repeats })),
+      bpm: Number(bpm.value) || 100,
+      transitionSeconds: Number(transition.value) || 0.4,
+      maxTier: maxSafetyTierOfBlocks(blocks),
+    }),
+    applyBlocksPlan({ blocks: nextBlocks, bpm: nextBpm, transitionSeconds: nextTransition, note } = {}) {
+      if (!catalog || !Array.isArray(nextBlocks) || !nextBlocks.length) return false;
+      const byId = new Map(catalog.motions.map((m) => [m.id, m]));
+      const resolved = [];
+      for (const entry of nextBlocks) {
+        const motion = byId.get(entry?.id);
+        if (!motion) continue;
+        const rep = Number.isInteger(entry.repeats) && entry.repeats >= 1 && entry.repeats <= 8
+          ? entry.repeats : 1;
+        resolved.push({ id: motion.id, motion, repeats: rep });
+      }
+      if (!resolved.length) return false;
+      if (mode.value !== 'blocks') {
+        mode.value = 'blocks';
+        showMode();
+      }
+      blocks.splice(0, blocks.length, ...resolved);
+      if (Number.isFinite(Number(nextBpm))) {
+        bpm.value = String(Math.min(140, Math.max(80, Math.round(Number(nextBpm)))));
+      }
+      if (Number.isFinite(Number(nextTransition))) {
+        transition.value = String(Math.min(2, Math.max(0, Number(nextTransition))).toFixed(2));
+      }
+      renderSequence();
+      saveDraft();
+      if (note) draftStatus.textContent = note;
+      invalidate();
+      return true;
     },
     isUpload,
     prepare: prepareCurrent,

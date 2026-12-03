@@ -21,7 +21,7 @@
          for the guards that keep new overrides from re-introducing layering. -->
     <link rel="stylesheet" href="./tokens.css?v=4" />
     <link rel="stylesheet" href="./app.css?v=82" />
-    <link rel="stylesheet" href="./originman-scene.css?v=5" />
+    <link rel="stylesheet" href="./originman-scene.css?v=6" />
   </head>
   <body>
     <a class="skip-link" href="#main-content">跳到主要内容</a>
@@ -748,19 +748,20 @@
               </div>
               <aside class="studio-originman-rail">
                 <div class="panel studio-originman-card">
-                  <h3>用参考动作库编舞训练</h3>
-                  <p class="small-note">在同一工作台内挑选 23 支预置舞蹈、自由拼接动作或上传 50 Hz 轨迹，支持 3D 预览、自动物理筛查与一键提交跟跳训练。</p>
+                  <h3>自然语言编舞与 RL 训练</h3>
+                  <p class="small-note">一句话生成可真机落地的编舞序列，支持增量改舞、3D 预览、自动物理筛查、RTX 5090 强化学习与 RDK X5 一键托管落地。</p>
                   <div class="studio-originman-actions">
                     <button class="button button-primary button-block" type="button" data-studio-dance-train="quick">快检跟跳 · 8,192 步 →</button>
                     <button class="button button-ghost button-block" type="button" data-studio-dance-train="formal">正式长训 · 50 万步 →</button>
                   </div>
                 </div>
                 <div class="panel studio-originman-card">
-                  <h3>按编排方式进入</h3>
-                  <p class="small-note">所有方式都在工作台「训练配置」内完成，无需跳转到外部页面。</p>
+                  <h3>进入核心编舞主线</h3>
+                  <p class="small-note">自然语言编排、动作库微调、RL 续训与真机落地都在同一闭环完成。</p>
                   <div class="studio-originman-links">
-                    <a class="studio-originman-link" href="./?robot=originman&amp;mode=preset#train/configure" data-studio-reference-mode="preset"><strong>预置舞蹈跟跳</strong><span>从 23 支预置舞蹈快速开始并 3D 预览 →</span></a>
-                    <a class="studio-originman-link" href="./?robot=originman&amp;mode=blocks#train/configure" data-studio-reference-mode="blocks"><strong>动作组自由编排</strong><span>搜索动作库拼接序列，支持仿真预览与曲线抽检 →</span></a>
+                    <a class="studio-originman-link" href="./?robot=originman&amp;mode=blocks&amp;focus=nl#train/configure" data-studio-reference-mode="blocks" data-studio-reference-focus="nl"><strong>自然语言编舞与持续改舞（推荐）</strong><span>一句话生成真机稳态舞段，支持多轮自然语言精细微调 →</span></a>
+                    <a class="studio-originman-link" href="./?robot=originman&amp;mode=preset#train/configure" data-studio-reference-mode="preset"><strong>预置舞蹈跟跳</strong><span>从 23 支分级预置舞蹈快速开始并 3D 预览 →</span></a>
+                    <a class="studio-originman-link" href="./?robot=originman&amp;mode=blocks#train/configure" data-studio-reference-mode="blocks"><strong>动作组自由编排</strong><span>按真机安全分级挑选 96 动作拼接序列与曲线抽检 →</span></a>
                     <a class="studio-originman-link" href="./?robot=originman&amp;mode=upload#train/configure" data-studio-reference-mode="upload"><strong>导入参考轨迹</strong><span>上传 50 Hz NPZ / JSON 并做物理筛查 →</span></a>
                   </div>
                 </div>
@@ -774,7 +775,11 @@
                 </div>
               </aside>
               <section class="originman-sim-studio" id="originman-sim-studio" aria-label="OriginMan 3D 实时仿真操控与录制工作台"></section>
-              <section class="originman-creative-lab" id="originman-creative-lab" aria-label="OriginMan 动作创作工坊"></section>
+              <details class="originman-creative-drawer" id="originman-creative-drawer">
+                <summary>可选：从外部素材导入自定义动作（视频动捕 / BGM 卡点 / .d6a / Keypose）</summary>
+                <p class="small-note originman-creative-drawer-note">核心训练主线推荐直接使用上方「自然语言编舞与持续改舞」；如需从本地视频、音乐、原厂 .d6a 动作组或关键帧提取 50 Hz 轨迹，可展开下方素材工坊导入。</p>
+                <section class="originman-creative-lab" id="originman-creative-lab" aria-label="OriginMan 动作创作工坊"></section>
+              </details>
             </div>
             <div class="module-step-strip" aria-label="仿真工作流">
               <div class="module-step is-current"><span>01</span><div><strong>任务与场景</strong><small>选择动作任务和模型</small></div></div>
@@ -1172,6 +1177,40 @@
                     <p id="reference-login" class="originman-ref-login" role="status" hidden>
                       <a id="reference-login-link" class="button button-ghost button-small" href="./login">登录后可选择算力并提交跟跳训练</a>
                     </p>
+                    <section id="reference-nl-card" class="originman-ref-card originman-nl-card" aria-labelledby="reference-nl-heading">
+                      <div class="originman-ref-head">
+                        <div>
+                          <h3 id="reference-nl-heading">自然语言编舞与持续改舞</h3>
+                          <p class="small-note">一句话从零编排，或对当前舞段连续发指令迭代（如“放慢更稳”“第 2 段换挥臂”“结尾加鞠躬”），自动匹配真机稳态动作并实时 3D 预览。</p>
+                        </div>
+                        <span id="reference-nl-tier-pill" class="originman-tier-badge" data-tier="tier1">T1 真机首秀推荐</span>
+                      </div>
+                      <div id="reference-handoff-banner" class="originman-handoff-banner" role="status" hidden></div>
+                      <div class="originman-nl-input-row">
+                        <label class="originman-ref-field originman-ref-field-grow" for="reference-nl-prompt">
+                          <span>自然语言编舞 / 改舞指令</span>
+                          <input id="reference-nl-prompt" type="text" maxlength="240" placeholder="例如：编一段 15 秒真机首秀迎宾舞，开头打招呼，中间欢呼摆臂，结尾鞠躬致谢" />
+                        </label>
+                      </div>
+                      <div class="originman-nl-chips" role="group" aria-label="自然语言编舞快捷指令">
+                        <button type="button" class="button button-ghost button-small originman-nl-chip" data-nl-prompt="帮我编一段 15 秒真机首秀迎宾舞，开头打招呼，中间双臂高举挥臂，结尾鞠躬致谢">真机首秀迎宾舞（15秒稳站）</button>
+                        <button type="button" class="button button-ghost button-small originman-nl-chip" data-nl-prompt="编一段 18 秒活力节奏律动舞，包含挥手、挥臂、原地踏步和欢呼，结尾鞠躬">活力节奏律动 + 致谢</button>
+                        <button type="button" class="button button-ghost button-small originman-nl-chip" data-nl-prompt="编一段 15 秒帅气功夫武术套路，包含寸拳、上勾拳、挥臂横扫，结尾抱拳收势">功夫武术套路</button>
+                        <button type="button" class="button button-ghost button-small originman-nl-chip" data-nl-prompt="把当前舞蹈再放慢更稳一点，拉长过渡，去掉易摔动作">放慢更稳 / 稳态优化</button>
+                        <button type="button" class="button button-ghost button-small originman-nl-chip" data-nl-prompt="结尾加个鞠躬致谢">结尾加鞠躬致谢</button>
+                      </div>
+                      <div class="originman-nl-controls">
+                        <label class="originman-nl-toggle" for="reference-nl-real-safe">
+                          <input id="reference-nl-real-safe" type="checkbox" checked />
+                          <span>真机稳态优先（自动过滤 T3 高摔倒风险动作，过渡 ≥ 0.50s）</span>
+                        </label>
+                        <div class="originman-ref-actions">
+                          <button id="reference-nl-apply" class="button button-primary button-small" type="button">自然语言生成 / 修改并 3D 预览</button>
+                          <button id="reference-nl-train" class="button button-ghost button-small" type="button">生成并直接启动训练 →</button>
+                        </div>
+                      </div>
+                      <div id="reference-nl-feedback" class="originman-nl-feedback" role="status" aria-live="polite" hidden></div>
+                    </section>
                     <div class="originman-ref-card" role="region" aria-labelledby="reference-mode-heading">
                       <div class="originman-ref-head">
                         <div>
@@ -1197,6 +1236,7 @@
                             <span>预置舞蹈</span>
                             <select id="reference-motion-preset" disabled></select>
                           </label>
+                          <span id="reference-preset-tier" class="originman-tier-badge" data-tier="tier1" hidden></span>
                           <button id="reference-motion-show-preset" class="button button-ghost button-small" type="button" disabled>看整支仿真</button>
                           <button id="reference-motion-train-preset" class="button button-primary button-small" type="button" disabled>用这支训练</button>
                         </div>
@@ -3006,9 +3046,9 @@
     <script defer src="./run-inspector-core.js?v=2"></script>
     <script defer src="./run-inspector.js?v=5"></script>
     <script defer src="./training-plans.js?v=10"></script>
-    <script type="module" src="./originman-reference-bridge.mjs?v=3"></script>
+    <script type="module" src="./originman-reference-bridge.mjs?v=4"></script>
     <script type="module" src="./originman-live-studio.mjs?v=1"></script>
-    <script type="module" src="./originman-creative-lab.mjs?v=1"></script>
+    <script type="module" src="./originman-creative-lab.mjs?v=2"></script>
     <script defer src="./workbench-catalog.js?v=1"></script>
     <script defer src="./workbench-core.js?v=1"></script>
     <script defer src="./workbench-promotion-view.js?v=1"></script>

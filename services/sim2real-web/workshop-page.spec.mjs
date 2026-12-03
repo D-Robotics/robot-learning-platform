@@ -2171,3 +2171,122 @@ test('quick-train button on preset dance validates, picks an online GPU worker, 
     'https://platform.test/course/originman-reference-run.html?runId=run-quick-1',
   );
 });
+
+test('natural language choreography card generates safe blocks, refines iteratively, and consumes optimize handoff', async (t) => {
+  const { saveOptimizeHandoff } = await import('./public/originman-nl-choreo.mjs');
+  const digest = 'd'.repeat(64);
+  const previewCalls = [];
+  const catalogPayload = {
+    ok: true,
+    catalogSource: 'library',
+    limits: { maxSeconds: 90 },
+    presets: [{ id: 'verified-greeting', displayName: '挥手与鞠躬', seconds: 7.48, bpm: 100 }],
+    motions: [
+      {
+        id: 'wave',
+        displayName: '右手举起挥动（打招呼）',
+        category: '手臂与上身',
+        frames: 120,
+        clipped: false,
+      },
+      {
+        id: 'huibi',
+        displayName: '单臂横扫（挥臂）',
+        category: '手臂与上身',
+        frames: 110,
+        clipped: false,
+      },
+      {
+        id: 'toulan_0',
+        displayName: '双臂高举（托举起势）',
+        category: '手臂与上身',
+        frames: 130,
+        clipped: false,
+      },
+      { id: 'bow', displayName: '鞠躬收势', category: '手臂与上身', frames: 140, clipped: false },
+      {
+        id: 'right_kick',
+        displayName: '右腿前踢',
+        category: '其他动作',
+        frames: 120,
+        clipped: false,
+      },
+    ],
+  };
+
+  const page = await fs.readFile(new URL('./public/index.html', import.meta.url), 'utf8');
+  const url = new URL('https://platform.test/course/?robot=originman&mode=preset#train/configure');
+  const { window, get, mount } = referencePageFixture(t, page, url, async (target, init) => {
+    const route = target.pathname.split('/api/v1/duck/')[1];
+    if (route === 'originman-reference') {
+      return Response.json({
+        ok: true,
+        authenticated: true,
+        draftScope: 'a'.repeat(64),
+        example: { fps: 50, joint_pos: [[0]], joint_vel: [[0]] },
+        calibration: {
+          robot: { jointOrder: ['head_pan', 'r_el'], massKg: 3 },
+          source: {},
+          servoMap: [],
+        },
+      });
+    }
+    if (route === 'compute-resources') {
+      return Response.json({ ok: true, computeResources: [readyReferenceWorker] });
+    }
+    if (route === 'originman-motion/catalog') {
+      return Response.json(catalogPayload);
+    }
+    if (route === 'originman-motion/preview') {
+      previewCalls.push(JSON.parse(init.body));
+      return Response.json({
+        ok: true,
+        preview: {
+          frames: 360,
+          seconds: 7.2,
+          beats: 12,
+          trajectorySha256: digest,
+          joints: [{ name: 'r_el', min: -0.4, max: 0.6, values: [-0.4, 0.6] }],
+        },
+      });
+    }
+    throw new Error('Unexpected route: ' + route);
+  });
+
+  // 1) Pre-seed a diagnostic handoff from Run Detail and confirm it auto-loads on start
+  saveOptimizeHandoff(
+    {
+      sourceRunId: 'run-prev-1',
+      blocks: [
+        { id: 'wave', repeats: 1 },
+        { id: 'huibi', repeats: 1 },
+      ],
+      bpm: 92,
+      transitionSeconds: 0.6,
+      banner: '真机实测反馈优化：已自动降速并拉长过渡。',
+      changes: ['BPM 104 → 92', '过渡 0.40s → 0.60s'],
+    },
+    window.sessionStorage,
+  );
+
+  const controller = mount();
+  await controller.start();
+  await settle();
+
+  assert.equal(get('handoff-banner').hidden, false);
+  assert.match(get('handoff-banner').textContent, /真机实测反馈优化/);
+  assert.equal(get('mode').value, 'blocks');
+  assert.equal(get('motion-sequence').children.length, 2);
+  assert.equal(get('motion-bpm').value, '92');
+
+  // 2) Incremental NL refinement: append bow & slow down further
+  get('nl-prompt').value = '再放慢更稳一点，结尾加个鞠躬致谢';
+  get('nl-apply').click();
+  await settle();
+
+  assert.equal(get('motion-sequence').children.length, 3);
+  assert.ok(Number(get('motion-bpm').value) < 92);
+  assert.equal(get('nl-feedback').hidden, false);
+  assert.match(get('nl-feedback').textContent, /鞠躬收势/);
+  assert.ok(previewCalls.length >= 2);
+});

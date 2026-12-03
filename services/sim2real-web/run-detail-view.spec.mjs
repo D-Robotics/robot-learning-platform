@@ -1806,3 +1806,241 @@ test('reference Run one-click X5 preflight renders battery/temp pills and stages
   assert.ok(calls.some((c) => c.includes('/originman-cpu-bundle/stage-preflight')));
   assert.match(document.getElementById('run-x5-status').textContent, /全部只读自检通过/);
 });
+
+test('OriginMan reference run supports warm-start resume, multi-round evolution table, and X5 4-step managed execution cockpit', async (t) => {
+  const runId = 'run-opt-2';
+  const trajSha = 'd'.repeat(64);
+  const policySha = 'e'.repeat(64);
+  const refHtml = fs.readFileSync(
+    new URL('./public/originman-reference-run.html', import.meta.url),
+    'utf8',
+  );
+  const dom = new JSDOM(refHtml, {
+    url: `https://platform.test/robotics-learning/originman-reference-run.html?runId=${runId}`,
+  });
+  dom.window.HTMLMediaElement.prototype.pause = () => {};
+  dom.window.HTMLMediaElement.prototype.load = () => {};
+  t.after(() => dom.window.close());
+  const { document, location } = dom.window;
+
+  const currentRun = {
+    id: runId,
+    modelId: 'om-model-1',
+    computeResourceId: 'gpu-5090',
+    taskId: 'originman-reference-track',
+    contractId: 'custom-policy-originman-reference-v2',
+    backend: 'local',
+    externalRunId: 'ext-opt-2',
+    status: 'completed',
+    createdAt: '2026-12-03T10:10:00Z',
+    finishedAt: '2026-12-03T10:15:00Z',
+    resumeFrom: {
+      checkpointId: 'originman-reference-ext-opt-1-final',
+      artifactRef: 'artifact://originman-reference-ppo/ext-opt-1/final.zip',
+    },
+    checkpoint: {
+      checkpointId: 'originman-reference-ext-opt-2-final',
+      artifactRef: 'artifact://originman-reference-ppo/ext-opt-2/final.zip',
+      iteration: 123,
+    },
+    training: {
+      engine: 'originman-reference-ppo',
+      algorithm: 'ppo',
+      numEnvs: 64,
+      maxIterations: 123,
+      originmanReferenceSummary: { frames: 600, trainingSteps: 503808, trajectorySha256: trajSha },
+      originmanReferenceComposition: {
+        source: 'blocks',
+        displayName: '迎宾首秀',
+        blocks: [
+          { id: 'wave', displayName: '挥手', repeats: 1 },
+          { id: 'bow', displayName: '鞠躬', repeats: 1 },
+        ],
+        bpm: 96,
+        transitionSeconds: 0.5,
+      },
+    },
+    artifact: { format: 'onnx', sha256: policySha, sizeBytes: 128000 },
+    metrics: {
+      trainingSteps: 503808,
+      originmanReference: {
+        qualityGatePassed: true,
+        policySelection: 'ppo',
+        zeroResidualRmseRad: 0.12,
+        trackingRmseRad: 0.08,
+        ppoTrackingRmseRad: 0.08,
+        framesExpected: 600,
+        framesEvaluated: 600,
+        zeroResidualFramesEvaluated: 600,
+        ppoFramesEvaluated: 600,
+        maxTiltDeg: 9.4,
+        trajectorySha256: trajSha,
+      },
+    },
+  };
+  const round1Run = {
+    ...currentRun,
+    id: 'run-opt-1',
+    createdAt: '2026-12-03T10:00:00Z',
+    resumeFrom: null,
+    metrics: {
+      trainingSteps: 8192,
+      originmanReference: {
+        ...currentRun.metrics.originmanReference,
+        trackingRmseRad: 0.118,
+        ppoTrackingRmseRad: 0.118,
+        maxTiltDeg: 14.2,
+      },
+    },
+  };
+
+  const calls = [];
+  let statusCallCount = 0;
+  const page = await startRunDetail({
+    document,
+    location,
+    setTimeoutImpl: (fn) => {
+      fn();
+      return 1;
+    },
+    clearTimeoutImpl: () => {},
+    fetchImpl: async (url, init = {}) => {
+      const parsed = new URL(String(url));
+      const p = parsed.pathname;
+      const body = init.body ? JSON.parse(init.body) : null;
+      calls.push({ method: init.method || 'GET', path: p, body });
+      if (p.endsWith(`/runs/${runId}`)) return Response.json({ ok: true, run: currentRun });
+      if (p.endsWith('/runs') && (init.method || 'GET') === 'GET') {
+        return Response.json({ ok: true, runs: [round1Run, currentRun] });
+      }
+      if (p.endsWith('/runs') && init.method === 'POST') {
+        return Response.json({ ok: true, run: { id: 'run-opt-3' } });
+      }
+      if (p.endsWith('/replay')) return Response.json({ ok: true, frames: [] });
+      if (p.endsWith('/deployments')) return Response.json({ ok: true, deployments: [] });
+      if (p.endsWith('/board-station/devices')) {
+        return Response.json({
+          ok: true,
+          devices: [
+            { id: 'x5-real-1', name: 'OriginMan X5', boardPlatform: 'rdk-x5', status: 'connected' },
+          ],
+        });
+      }
+      if (p.endsWith('/board-station/health')) return Response.json({ ok: true, online: true });
+      if (p.endsWith('/board-station/originman-env')) {
+        return Response.json({
+          ok: true,
+          inferenceMode: 'numpy-mlp-fallback',
+          zeroExtraDepsReady: true,
+          blockers: [],
+        });
+      }
+      if (p.endsWith('/originman-cpu-bundle/stage-preflight')) {
+        return Response.json({
+          ok: true,
+          preflightPassed: true,
+          preflightToken: 'tok-stage-1',
+          preflightTokenExpiresAt: new Date(Date.now() + 600_000).toISOString(),
+          stagedDir: '/root/rdk-board-agent/originman-bundles/run-opt-2',
+          nextSafeCommand: 'python3 act_onnx.py --safe --confirm YES',
+          preflight: { batteryMv: 13200, blockers: [] },
+        });
+      }
+      if (p.endsWith('/originman-cpu-bundle/calibrate')) {
+        if (body.action === 'check') {
+          return Response.json({
+            ok: true,
+            report: { warnings: ['l_ank_pitch: pwm_zero drift +31.0'] },
+          });
+        }
+        return Response.json({
+          ok: true,
+          preflightPassed: true,
+          preflightToken: 'tok-cal-2',
+          preflightTokenExpiresAt: new Date(Date.now() + 600_000).toISOString(),
+        });
+      }
+      if (p.endsWith('/originman-cpu-bundle/run')) {
+        return Response.json({ ok: true, mode: body.mode, sessionId: 'sess-live-1', runId });
+      }
+      if (p.endsWith('/originman-cpu-bundle/status')) {
+        statusCallCount += 1;
+        return Response.json({
+          ok: true,
+          active: false,
+          state: statusCallCount === 1 ? 'completed' : 'failed',
+          mode: 'safe',
+          stopReason: statusCallCount === 1 ? 'dance_end' : 'tilt 33.2>32.0',
+          boardRunPayload: {
+            frames: 600,
+            seconds: 12.0,
+            tiltPeakDeg: statusCallCount === 1 ? 8.1 : 33.2,
+            stopReason: statusCallCount === 1 ? 'dance_end' : 'tilt 33.2>32.0',
+          },
+          autoRecordedDeployment: { deploymentId: 'dep-auto-1' },
+        });
+      }
+      if (p.endsWith('/originman-cpu-bundle/stop')) {
+        return Response.json({
+          ok: true,
+          wasRunning: false,
+          autoRecordedDeployment: { deploymentId: 'dep-stop-1' },
+        });
+      }
+      return Response.json({ ok: true });
+    },
+  });
+  t.after(() => page.dispose());
+  await new Promise((r) => setTimeout(r, 30));
+
+  // 1) Optimize section & multi-round comparison table visible
+  assert.equal(document.getElementById('run-optimize-section').hidden, false);
+  assert.equal(document.getElementById('run-rounds-wrap').hidden, false);
+  assert.equal(document.getElementById('run-rounds-body').children.length, 2);
+  assert.match(document.getElementById('run-rounds-body').textContent, /推荐上机/);
+
+  // 2) Warm-start resume sends resumeFrom checkpoint reference
+  document.getElementById('run-resume-train').click();
+  await new Promise((r) => setTimeout(r, 25));
+  const resumeCall = calls.find((c) => c.method === 'POST' && c.path.endsWith('/runs'));
+  assert.ok(resumeCall, 'expected POST /runs for warm-start resume');
+  assert.equal(resumeCall.body.resumeFrom.checkpointId, 'originman-reference-ext-opt-2-final');
+  assert.equal(document.getElementById('run-resume-train').dataset.lastResumedRunId, 'run-opt-3');
+
+  // 3) X5 4-step cockpit: refresh -> stage-preflight -> calibrate check/apply -> spotter gate -> run(safe) -> promote-staged -> estop
+  document.getElementById('run-x5-refresh').click();
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(document.getElementById('run-x5-live-start').disabled, true);
+  assert.equal(document.getElementById('run-x5-live-stop').disabled, false);
+
+  document.getElementById('run-x5-stage-preflight').click();
+  await new Promise((r) => setTimeout(r, 25));
+  assert.match(document.getElementById('run-x5-token-status').textContent, /自检令牌有效/);
+  // Still disabled before spotter confirmation checkbox!
+  assert.equal(document.getElementById('run-x5-live-start').disabled, true);
+
+  document.getElementById('run-x5-calibrate-check').click();
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(document.getElementById('run-x5-calibrate-apply').disabled, false);
+  document.getElementById('run-x5-calibrate-apply').click();
+  await new Promise((r) => setTimeout(r, 25));
+
+  document.getElementById('run-x5-spotter-confirm').checked = true;
+  document.getElementById('run-x5-spotter-confirm').dispatchEvent(new dom.window.Event('change'));
+  assert.equal(document.getElementById('run-x5-live-start').disabled, false);
+
+  document.getElementById('run-x5-live-start').click();
+  await new Promise((r) => setTimeout(r, 30));
+  const runCall = calls.find((c) => c.path.endsWith('/originman-cpu-bundle/run'));
+  assert.ok(runCall, 'expected POST /originman-cpu-bundle/run');
+  assert.equal(runCall.body.confirm, 'YES');
+  assert.equal(runCall.body.preflightToken, 'tok-cal-2');
+  assert.equal(runCall.body.mode, 'safe');
+  assert.equal(document.getElementById('run-x5-feedback-card').hidden, false);
+  assert.equal(document.getElementById('run-x5-promote-staged').hidden, false);
+
+  // Emergency stop always posts to /originman-cpu-bundle/stop
+  document.getElementById('run-x5-live-stop').click();
+  await new Promise((r) => setTimeout(r, 25));
+  assert.ok(calls.some((c) => c.path.endsWith('/originman-cpu-bundle/stop')));
+});

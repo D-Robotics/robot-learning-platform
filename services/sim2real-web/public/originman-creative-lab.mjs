@@ -258,11 +258,12 @@ export function mountOriginmanCreativeLab({
   const exportHeadBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    text: '导出 2-DOF 头部伴随轨（选配）',
+    text: '导出头部实验副轨（未接真机 PWM）',
+    title: '仅导出独立 JSON 副轨供板端二次开发；当前 78→18 策略与 act_onnx.py 仅驱动 18 路身体总线舵机，不含 PWM1/PWM2 头部。',
     onClick: () => {
       const sidecar = headTrack || headCtrl.synthesizeTrack(trajectory);
       triggerDownloadJson(doc, sidecar, `originman-${activeDeck}-head-track.json`);
-      sendStatus.textContent = `已导出 2-DOF 头部伴随轨（${sidecar.head_pan.length} 帧，板端需通过 PWM1/PWM2 单独叠加）。`;
+      sendStatus.textContent = `已导出 2-DOF 头部实验副轨（${sidecar.head_pan.length} 帧；说明：当前 act_onnx.py 尚未接入头部 PWM1/PWM2，仅作扩展数据留档）。`;
     },
   });
 

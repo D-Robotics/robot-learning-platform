@@ -7658,8 +7658,8 @@ const COMMANDS = [
   { id: 'usage-manual', label: '打开图文使用手册', hint: '查看平台全流程说明与常见问题', action: () => $('usage-manual-open')?.click() },
   {
     id: 'originman-creative',
-    label: '打开 OriginMan 创意工坊',
-    hint: '视频扒舞、BGM 卡点、.d6a 焕新、踢馆赛与多机齐舞',
+    label: '打开 OriginMan 外部素材导入工坊',
+    hint: '可选外部素材导入：视频动捕、BGM 卡点、.d6a 改造与 Keypose 关键帧',
     action: () => {
       const sel = $('product-select');
       if (sel && sel.value !== 'originman') {
@@ -7667,6 +7667,8 @@ const COMMANDS = [
         sel.dispatchEvent(new Event('change'));
       }
       setView('simulate');
+      const drawer = $('originman-creative-drawer');
+      if (drawer && 'open' in drawer) drawer.open = true;
       window.setTimeout(() => $('originman-creative-lab')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }), 80);
     },
   },
@@ -8073,6 +8075,7 @@ function wireInteractiveUXEnhancements() {
       showTrainStep('configure');
       openOriginmanReference(mode, {
         ...(selectedMotion ? { presetId: selectedMotion, motionId: selectedMotion } : {}),
+        ...(link.dataset.studioReferenceFocus ? { focus: link.dataset.studioReferenceFocus } : {}),
         computeResourceId: state.selectedComputeResourceId || undefined,
       });
     });

@@ -7,8 +7,8 @@
     <script src="./theme-boot.js?v=2"></script>
     <link rel="stylesheet" href="./tokens.css?v=4" />
     <link rel="stylesheet" href="./experiment.css?v=live-progress-3" />
-    <link rel="stylesheet" href="./run-detail.css?v=2" />
-    <script type="module" src="./run-detail-page.mjs?v=x5-cpu-bundle-5"></script>
+    <link rel="stylesheet" href="./run-detail.css?v=3" />
+    <script type="module" src="./run-detail-page.mjs?v=x5-cpu-bundle-6"></script>
     <script type="module" src="./originman-live-training-3d.mjs?v=1"></script>
   </head>
   <body>
@@ -147,6 +147,47 @@
           </details>
         </section>
 
+        <section id="run-optimize-section" class="run-section-optimize" aria-labelledby="run-optimize-heading" hidden>
+          <div class="section-heading">
+            <h2 id="run-optimize-heading">持续优化与多轮迭代</h2>
+            <span id="run-optimize-badge" class="run-optimize-badge">待评估</span>
+          </div>
+          <p id="run-optimize-lead" class="run-optimize-lead">训练完成后可从当前权重断点续训把跟踪误差压进真机门禁，或按失稳/倾角诊断自动调整编排后重训。</p>
+          <div class="run-optimize-actions">
+            <label class="run-optimize-field" for="run-resume-steps">
+              <span>续训预算</span>
+              <select id="run-resume-steps">
+                <option value="65536">标准续训 · +65,536 步</option>
+                <option value="503808" selected>正式续训 · +503,808 步（推荐）</option>
+                <option value="1007616">深度续训 · +1,007,616 步</option>
+              </select>
+            </label>
+            <button type="button" id="run-resume-train" class="run-live-btn-primary">从当前权重断点续训 →</button>
+            <button type="button" id="run-refine-stabilize">按失稳/倾角诊断生成稳态编排 →</button>
+            <button type="button" id="run-refine-nl">带当前编排回工作台自然语言改舞 →</button>
+          </div>
+          <p id="run-optimize-status" class="run-optimize-status" role="status" aria-live="polite" hidden></p>
+          <div id="run-rounds-wrap" class="run-rounds-wrap" hidden>
+            <h3 id="run-rounds-heading">同支舞多轮进化对比</h3>
+            <div class="comparison-scroll">
+              <table id="run-rounds-table">
+                <caption>同一参考轨迹的多轮训练优化对比</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">轮次</th>
+                    <th scope="col">训练步数</th>
+                    <th scope="col">轨迹完成度</th>
+                    <th scope="col">峰值倾角</th>
+                    <th scope="col">RMSE 降幅</th>
+                    <th scope="col">上机建议</th>
+                  </tr>
+                </thead>
+                <tbody id="run-rounds-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
         <section id="run-overview-section" class="run-section-overview" aria-labelledby="run-overview-heading">
           <div class="section-heading">
             <h2 id="run-overview-heading">本轮运行</h2>
@@ -174,6 +215,48 @@
             </p>
             <div id="run-x5-env-bar" class="x5-env-bar" hidden aria-live="polite"></div>
             <p id="run-x5-status" role="status" aria-live="polite">点击「刷新 X5 设备」查看当前账号已接通的 RDK X5。</p>
+            <div id="run-x5-managed-cockpit" class="x5-managed-cockpit" aria-label="RDK X5 真机托管四步台">
+              <div class="x5-cockpit-step">
+                <div class="x5-cockpit-head">
+                  <strong>步骤 2 · 18 路零致动被动标定（不动电机，首台真机建议先巡检）</strong>
+                </div>
+                <p class="x5-action-row">
+                  <button type="button" id="run-x5-calibrate-check" disabled>读取 18 路舵机零位偏差</button>
+                  <button type="button" id="run-x5-calibrate-apply" disabled>安全写回 joint_map.json 并复检</button>
+                </p>
+                <p id="run-x5-calibrate-status" class="x5-cockpit-status" role="status" aria-live="polite">先完成上方「一键推包到 X5 并只读自检」，再按需读取当前真机 18 路舵机零位偏差。</p>
+              </div>
+              <div class="x5-cockpit-step">
+                <div class="x5-cockpit-head">
+                  <strong>步骤 3 · 现场扶机确认与分级真机运行（safe → staged → full）</strong>
+                  <span id="run-x5-token-status" class="x5-token-pill" data-tone="warn">待自检令牌</span>
+                </div>
+                <div class="x5-action-row">
+                  <label for="run-x5-live-mode">执行档位</label>
+                  <select id="run-x5-live-mode">
+                    <option value="safe" selected>安全首跑 safe（幅度 25% · 半速 0.5× · 推荐首跑）</option>
+                    <option value="staged">半放权 staged（幅度 60% · 原速 1.0×）</option>
+                    <option value="full">全幅原速 full（幅度 100% · 原速 1.0×）</option>
+                  </select>
+                </div>
+                <label class="x5-spotter-label" for="run-x5-spotter-confirm">
+                  <input type="checkbox" id="run-x5-spotter-confirm" />
+                  <span>我已在 OriginMan 实体机器人身旁扶稳，确认场地清空且可随时断电（授权 confirm=YES）</span>
+                </label>
+                <div class="x5-action-row">
+                  <button type="button" id="run-x5-live-start" class="run-live-btn-primary" disabled>扶机确认 · 启动真机跳舞</button>
+                  <button type="button" id="run-x5-live-stop" class="x5-estop-btn" disabled>紧急停止 OriginMan</button>
+                </div>
+                <p id="run-x5-live-status" class="x5-cockpit-status" role="status" aria-live="polite">自检通过并勾选现场扶机确认后，可从安全首跑（safe）启动真机闭环；运行中随时可点红色急停。</p>
+                <div id="run-x5-feedback-card" class="x5-feedback-card" role="status" aria-live="polite" hidden>
+                  <p id="run-x5-feedback-text"></p>
+                  <div class="x5-action-row">
+                    <button type="button" id="run-x5-promote-staged" hidden>首跑稳健 · 切到 staged 半放权再试</button>
+                    <button type="button" id="run-x5-feedback-optimize" hidden>带真机失稳诊断回工作台优化编排重训 →</button>
+                  </div>
+                </div>
+              </div>
+            </div>
             <details class="experiment-details" id="run-x5-board-run-details">
               <summary>板端四步命令与真机回执登记</summary>
               <p class="x5-action-row">
