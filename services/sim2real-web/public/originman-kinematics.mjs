@@ -96,19 +96,18 @@ export function zeroJointVector() {
   return new Array(ORIGINMAN_JOINT_ORDER.length).fill(0);
 }
 
-export function poseMapToVector(pose = {}) {
-  if (Array.isArray(pose) || ArrayBuffer.isView(pose)) {
-    return ORIGINMAN_JOINT_ORDER.map((name, idx) => {
-      const [lo, hi] = ORIGINMAN_JOINT_LIMITS[name];
-      const v = Number(pose[idx] ?? 0);
-      return Number.isFinite(v) ? clamp(v, lo, hi) : 0;
-    });
-  }
-  return ORIGINMAN_JOINT_ORDER.map((name) => {
+export function poseMapToVector(pose = {}, { absoluteJoints = false } = {}) {
+  const clampJoint = (name, raw) => {
+    const v = Number(raw ?? 0);
+    if (!Number.isFinite(v)) return 0;
+    if (absoluteJoints) return clamp(v, -Math.PI, Math.PI);
     const [lo, hi] = ORIGINMAN_JOINT_LIMITS[name];
-    const v = Number(pose[name] ?? 0);
-    return Number.isFinite(v) ? clamp(v, lo, hi) : 0;
-  });
+    return clamp(v, lo, hi);
+  };
+  if (Array.isArray(pose) || ArrayBuffer.isView(pose)) {
+    return ORIGINMAN_JOINT_ORDER.map((name, idx) => clampJoint(name, pose[idx]));
+  }
+  return ORIGINMAN_JOINT_ORDER.map((name) => clampJoint(name, pose[name]));
 }
 
 export function vectorToPoseMap(vector) {
@@ -188,7 +187,7 @@ export function computeOriginmanFK(
   jointInput,
   { payloadKg = 0, rootQuat = [1, 0, 0, 0], absoluteJoints = false } = {},
 ) {
-  const vec = poseMapToVector(jointInput);
+  const vec = poseMapToVector(jointInput, { absoluteJoints });
   const byName = new Map();
   ORIGINMAN_JOINT_ORDER.forEach((name, idx) => byName.set(name, vec[idx]));
 

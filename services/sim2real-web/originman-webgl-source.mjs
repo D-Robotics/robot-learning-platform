@@ -632,6 +632,7 @@ export function create(canvas, description, onStats, onError, onDisplay = () => 
     setPreset: rig.setPreset,
     setFollow: rig.setFollow,
     getCamera: rig.getCamera,
+    syncSize: rig.syncSize,
     attachOrbitControls: rig.attachOrbitControls,
     setStageEnvironment: rig.setStageEnvironment,
     setXRay(enabled) {

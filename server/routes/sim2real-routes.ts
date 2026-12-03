@@ -2196,24 +2196,37 @@ type LivePreviewCacheEntry = {
   updatedAt: number;
   preview: LivePreviewClip;
   history: Map<number, LivePreviewClip>;
+  finalSynced?: boolean;
 };
 const sharedLivePreviewCache = new Map<string, LivePreviewCacheEntry>();
+function pruneHistoryMilestones(history: Map<number, LivePreviewClip>, maxCount: number) {
+  if (history.size <= maxCount) return;
+  const sorted = [...history.keys()].sort((a, b) => a - b);
+  const keep = new Set<number>();
+  keep.add(sorted[0]);
+  keep.add(sorted[sorted.length - 1]);
+  const slots = Math.max(2, maxCount);
+  for (let i = 1; i < slots - 1; i++) {
+    const idx = Math.round((i * (sorted.length - 1)) / (slots - 1));
+    keep.add(sorted[idx]);
+  }
+  for (const iter of sorted) {
+    if (!keep.has(iter)) history.delete(iter);
+  }
+}
 function cacheSharedLivePreview(
   runId: string,
   ownerKey: string,
   preview: LivePreviewClip,
   source: 'push' | 'worker' = 'push',
+  options: { finalSynced?: boolean } = {},
 ): LivePreviewCacheEntry {
   const key = `${ownerKey}:${runId}`;
   const existing = sharedLivePreviewCache.get(key);
   const history = existing?.history ?? new Map<number, LivePreviewClip>();
   if (history.has(preview.iteration)) history.delete(preview.iteration);
   history.set(preview.iteration, preview);
-  while (history.size > MAX_LIVE_PREVIEW_HISTORY_PER_RUN) {
-    const oldestIter = history.keys().next().value;
-    if (oldestIter !== undefined) history.delete(oldestIter);
-    else break;
-  }
+  pruneHistoryMilestones(history, MAX_LIVE_PREVIEW_HISTORY_PER_RUN);
   if (sharedLivePreviewCache.has(key)) sharedLivePreviewCache.delete(key);
   const entry: LivePreviewCacheEntry = {
     owner: ownerKey,
@@ -2221,6 +2234,7 @@ function cacheSharedLivePreview(
     updatedAt: Date.now(),
     preview,
     history,
+    finalSynced: options.finalSynced ?? existing?.finalSynced ?? false,
   };
   sharedLivePreviewCache.set(key, entry);
   while (sharedLivePreviewCache.size > 32) {
@@ -5550,8 +5564,9 @@ export function createSim2RealRouter(
         typeof rawIterQuery === 'string' && /^\d+$/.test(rawIterQuery.trim())
           ? Number.parseInt(rawIterQuery.trim(), 10)
           : null;
-      if (cached && cached.owner === ownerKey && requestedIteration !== null) {
-        const historical = cached.history.get(requestedIteration);
+      if (requestedIteration !== null) {
+        const historical =
+          cached && cached.owner === ownerKey ? cached.history.get(requestedIteration) : undefined;
         if (historical) {
           response.json({
             ok: true,
@@ -5564,10 +5579,25 @@ export function createSim2RealRouter(
           });
           return;
         }
+        response.json({
+          ok: true,
+          runId: run.id,
+          status: run.status,
+          available: false,
+          reason: 'iteration-not-cached',
+          history: summarizeLivePreviewHistory(
+            cached && cached.owner === ownerKey ? cached : undefined,
+          ),
+        });
+        return;
       }
       const isTerminal =
         run.status === 'completed' || run.status === 'failed' || run.status === 'cancelled';
-      if (cached && cached.owner === ownerKey && (cached.source === 'push' || isTerminal)) {
+      if (
+        cached &&
+        cached.owner === ownerKey &&
+        (cached.source === 'push' || (isTerminal && cached.finalSynced))
+      ) {
         response.json({
           ok: true,
           runId: run.id,
@@ -5619,6 +5649,7 @@ export function createSim2RealRouter(
       });
       if (typeof fetched === 'string') {
         if (cached && cached.owner === ownerKey) {
+          if (isTerminal) cached.finalSynced = true;
           response.json({
             ok: true,
             runId: run.id,
@@ -5645,6 +5676,7 @@ export function createSim2RealRouter(
       }
       if (!fetched || !fetched.available || !fetched.preview) {
         if (cached && cached.owner === ownerKey) {
+          if (isTerminal) cached.finalSynced = true;
           response.json({
             ok: true,
             runId: run.id,
@@ -5665,7 +5697,9 @@ export function createSim2RealRouter(
         });
         return;
       }
-      const updated = cacheSharedLivePreview(run.id, ownerKey, fetched.preview, 'worker');
+      const updated = cacheSharedLivePreview(run.id, ownerKey, fetched.preview, 'worker', {
+        finalSynced: isTerminal,
+      });
       response.json({
         ok: true,
         runId: run.id,

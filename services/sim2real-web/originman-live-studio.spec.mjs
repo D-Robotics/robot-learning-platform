@@ -810,8 +810,7 @@ test('OriginmanLiveTraining3D finishes current round before seamlessly swapping 
   const frameCount = 10;
   const makeBodies = () =>
     Buffer.from(new Float32Array(frameCount * bodyCount * 7).buffer).toString('base64');
-  const frameTimes = Array.from({ length: frameCount }, (_, i) => Number((i * 1.569).toFixed(3)));
-  frameTimes[frameCount - 1] = 14.12;
+  const frameTimes = Array.from({ length: frameCount }, (_, i) => Number((i * 0.1).toFixed(3)));
   const makeClip = (iteration) => ({
     schemaVersion: 1,
     renderKind: 'mujoco-scene',
@@ -823,8 +822,8 @@ test('OriginmanLiveTraining3D finishes current round before seamlessly swapping 
     trackingRmseRad: Math.max(0.02, 0.2 - 0.01 * iteration),
     maxTiltDeg: 18.2,
     fps: 10,
-    capturedDurationSec: 14.12,
-    referenceDurationSec: 14.12,
+    capturedDurationSec: 0.9,
+    referenceDurationSec: 0.9,
     fullEpisode: true,
     terminatedEarly: false,
     bodyCount,
@@ -864,13 +863,13 @@ test('OriginmanLiveTraining3D finishes current round before seamlessly swapping 
     });
     await new Promise((resolve) => setTimeout(resolve, 25));
     assert.equal(viewer.getPlaybackState().iteration, 1);
-    assert.equal(viewer.getPlaybackState().durationSec, 14.12);
-    assert.match(host.textContent, /全程 14\.1s/);
+    assert.equal(viewer.getPlaybackState().durationSec, 0.9);
+    assert.match(host.textContent, /全程 0\.9s/);
 
     // Advance Round 1 partway (not finished yet)
     tickRaf(100);
-    tickRaf(180); // dt=0.08s @ 10fps -> cursor=0.8
-    tickRaf(260); // cursor=1.6
+    tickRaf(180); // dt=0.08s -> t=0.08s, cursor=0.8
+    tickRaf(260); // dt=0.08s -> t=0.16s, cursor=1.6
     assert.ok(viewer.getPlaybackState().playCursor > 1.0);
 
     // Poll Round 5 and Round 9 while Round 1 is mid-playback: must NOT interrupt Round 1!
@@ -894,19 +893,206 @@ test('OriginmanLiveTraining3D finishes current round before seamlessly swapping 
     assert.equal(swappedState.iteration, 9);
     assert.equal(swappedState.pendingIteration, null);
 
-    // Queue Round 12 mid-play, then click the follow button to jump immediately
+    // Pause mid-round and poll Round 12: paused/scrubbed frame MUST NOT be yanked back to 0!
     tickRaf(2000);
     tickRaf(2080);
+    tickRaf(2160);
+    const pauseBtn = host.querySelector('.run-live-3d-controls .run-live-3d-btn');
+    pauseBtn.click(); // pause
+    const pausedCursor = viewer.getPlaybackState().playCursor;
+    assert.ok(pausedCursor > 1.0);
     serverClip = makeClip(12);
     await viewer.pollOnce();
     assert.equal(viewer.getPlaybackState().iteration, 9);
+    assert.equal(viewer.getPlaybackState().playCursor, pausedCursor);
     assert.equal(viewer.getPlaybackState().pendingIteration, 12);
+    assert.match(host.textContent, /已暂停/);
+
+    // Clicking the follow button jumps immediately to Round 12
     const jumpBtn = host.querySelector('.run-live-3d-round-btn.is-follow');
     assert.ok(jumpBtn);
     jumpBtn.click();
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(viewer.getPlaybackState().iteration, 12);
     assert.equal(viewer.getPlaybackState().pendingIteration, null);
+
+    // Polling 20+ sequential rounds preserves Round 1 anchor instead of FIFO-evicting it
+    for (let it = 15; it <= 40; it += 2) {
+      serverClip = makeClip(it);
+      await viewer.pollOnce();
+    }
+    const historyIters = viewer.getHistory().map((h) => h.iteration);
+    assert.equal(historyIters[0], 1, 'Round 1 anchor must be preserved in milestone history');
+    assert.equal(historyIters[historyIters.length - 1], 39);
+    assert.ok(historyIters.length <= 12);
+  } finally {
+    viewer.dispose();
+    dom.window.close();
+  }
+});
+
+test('Batch 1 regressions: completed sync fetches final round, beat-dance >12s stays full, and absoluteJoints FK avoids T-pose clamp', async () => {
+  const { computeOriginmanFK, poseMapToVector } = await import('./public/originman-kinematics.mjs');
+  const absolutePose = new Array(20).fill(0);
+  // Raw MuJoCo arms-down neutral: l_sho_roll=+PI/2, r_sho_roll=-PI/2 (must NOT be clamped to +-0.45!)
+  absolutePose[13] = Math.PI / 2;
+  absolutePose[17] = -Math.PI / 2;
+  const vecAbs = poseMapToVector(absolutePose, { absoluteJoints: true });
+  assert.ok(Math.abs(vecAbs[13] - Math.PI / 2) < 1e-6);
+  assert.ok(Math.abs(vecAbs[17] + Math.PI / 2) < 1e-6);
+  const fkAbs = computeOriginmanFK(absolutePose, { absoluteJoints: true });
+  const fkNeutral = computeOriginmanFK(new Array(20).fill(0), { absoluteJoints: false });
+  assert.ok(
+    Math.abs(fkAbs.frames.l_hand.pos[1] - fkNeutral.frames.l_hand.pos[1]) < 1e-6,
+    'absoluteJoints arms-down must match standing neutral rather than clamping into T-pose',
+  );
+
+  // Beat-dance > 12s (32 beats @ 110 BPM = 873 steps = 17.46s) captures full episode under 512 KB
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rdk-live-preview-beat-'));
+  try {
+    const pyScript = `
+import json, sys
+from pathlib import Path
+import numpy as np
+sys.path.insert(0, "engines/originman-dance-ppo")
+from live_preview import ORIGINMAN_JOINT_ORDER, capture_live_preview_clip, write_live_preview
+
+class FakeJoint:
+    def __init__(self, idx): self.id = idx
+class FakeModel:
+    def __init__(self):
+        self.nbody = 22
+        self.jnt_qposadr = list(range(7, 27))
+    def joint(self, name):
+        return FakeJoint(ORIGINMAN_JOINT_ORDER.index(name))
+class FakeData:
+    def __init__(self):
+        self.qpos = np.zeros(27, dtype=np.float64)
+        self.qpos[2] = 0.223
+        self.qpos[3] = 1.0
+        self.xpos = np.zeros((22, 3), dtype=np.float64)
+        self.xpos[:, 2] = 0.223
+        self.xquat = np.zeros((22, 4), dtype=np.float64)
+        self.xquat[:, 0] = 1.0
+        self.subtree_com = np.zeros((22, 3), dtype=np.float64)
+class FakeBeatDanceEnv:
+    def __init__(self):
+        self.model = FakeModel()
+        self.data = FakeData()
+        self.dance_config = {"bpm": 110.0, "totalBeats": 32}
+        self.bpm = 110.0
+        self.start_beat = 0.0
+        self.end_beat = 32.0
+        self.steps = 0
+    def reset(self, options=None):
+        self.steps = 0
+        self.bpm = float((options or {}).get("bpm", 110.0))
+        return np.zeros(4, dtype=np.float32), {}
+    def step(self, action):
+        self.steps += 1
+        done = self.steps >= 873
+        return np.zeros(4, dtype=np.float32), 1.0, False, done, {"tiltDeg": 5.0}
+
+clip = capture_live_preview_clip(
+    FakeBeatDanceEnv(), lambda obs: np.zeros(18),
+    engine="originman-dance-ppo", iteration=10, total_iterations=10, timesteps=40960,
+    reset_options={"bpm": 110.0},
+)
+out = write_live_preview(Path(sys.argv[1]), clip)
+assert out.stat().st_size < 524_288
+assert clip["capturedDurationSec"] == 17.46
+assert clip["referenceDurationSec"] == 17.46
+assert clip["fullEpisode"] is True
+assert clip["frameCount"] <= 260
+`;
+    execFileSync('python3', ['-c', pyScript, tmpDir], { encoding: 'utf8' });
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // Transitioning running -> completed while holding stale Round 12 MUST fetch final Round 123
+  const dom = new JSDOM(
+    '<div id="run-live-3d-panel" hidden></div><section id="replay-section"><div class="section-heading"><h2>回放</h2></div></section>',
+    {
+      url: 'https://platform.test/learning/originman-reference-run.html?runId=run_done_sync',
+      pretendToBeVisual: true,
+    },
+  );
+  const { window } = dom;
+  const { document } = window;
+  window.OriginmanWebGL = {
+    supported: () => true,
+    create: () => ({
+      showFrame: () => {},
+      setGhostFrame: () => {},
+      setCamera: () => {},
+      setPreset: () => {},
+      setXRay: () => {},
+      setHeatmap: () => {},
+      syncSize: () => {},
+      attachOrbitControls: () => () => {},
+      dispose: () => {},
+    }),
+  };
+  const bodyCount = 4;
+  const frameCount = 2;
+  const b64 = Buffer.from(new Float32Array(frameCount * bodyCount * 7).buffer).toString('base64');
+  const makeFinalClip = (iteration) => ({
+    schemaVersion: 1,
+    renderKind: 'mujoco-scene',
+    engine: 'originman-reference-ppo',
+    iteration,
+    totalIterations: 123,
+    timesteps: iteration * 4096,
+    meanReward: 0.3,
+    trackingRmseRad: 0.03,
+    maxTiltDeg: 10,
+    fps: 25,
+    capturedDurationSec: 0.04,
+    fullEpisode: true,
+    bodyCount,
+    frameCount,
+    frameTimes: [0, 0.04],
+    bodiesSamples: b64,
+    refBodiesSamples: b64,
+    capturedAt: `2026-12-03T00:00:${String(iteration).padStart(2, '0')}Z`,
+  });
+  let currentServerClip = makeFinalClip(12);
+  const host = document.getElementById('run-live-3d-panel');
+  const viewer = mountOriginmanLiveTraining3D({
+    container: host,
+    document,
+    window,
+    pollIntervalMs: 60_000,
+    fetchImpl: async (url) => {
+      if (String(url).includes('/live-preview-scene')) {
+        return Response.json({
+          ok: true,
+          available: true,
+          sceneSha256: 'd'.repeat(64),
+          scene: { version: 1, bodyCount, geoms: [], meshes: { 0: { vertices: '', faces: '' } } },
+        });
+      }
+      return Response.json({ ok: true, available: true, preview: currentServerClip });
+    },
+  });
+  try {
+    viewer.updateRun({
+      run: { id: 'run_done_sync', taskId: 'originman-reference-track', status: 'running' },
+      runId: 'run_done_sync',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(viewer.getPlaybackState().iteration, 12);
+
+    // Training finishes on server with Round 123: completed transition must hydrate Round 123!
+    currentServerClip = makeFinalClip(123);
+    viewer.updateRun({
+      run: { id: 'run_done_sync', taskId: 'originman-reference-track', status: 'completed' },
+      runId: 'run_done_sync',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(viewer.isReplayDocked(), true);
+    assert.equal(viewer.getPlaybackState().iteration, 123);
   } finally {
     viewer.dispose();
     dom.window.close();

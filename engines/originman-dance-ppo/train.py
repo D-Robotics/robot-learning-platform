@@ -64,6 +64,8 @@ class WorkerProgress(BaseCallback):
         self.started = time.monotonic()
         self.episode_outcomes = deque(maxlen=50)
         self.preview_emitter = preview_emitter
+        self.last_mean_reward = None
+        self.last_preview_timesteps = -1
         self._step_reward_sum = 0.0
         self._step_reward_count = 0
 
@@ -96,6 +98,7 @@ class WorkerProgress(BaseCallback):
             buffer = self.locals.get("rollout_buffer")
             rewards = buffer.rewards if buffer is not None else None
             mean_reward = float(np.mean(rewards)) if rewards is not None else 0.0
+        self.last_mean_reward = mean_reward
         episode_counts = Counter(self.episode_outcomes)
         episode_samples = len(self.episode_outcomes)
         completed_episodes = episode_counts["completed"]
@@ -110,13 +113,15 @@ class WorkerProgress(BaseCallback):
             flush=True,
         )
         if self.preview_emitter is not None:
-            self.preview_emitter.maybe_emit(
+            emitted = self.preview_emitter.maybe_emit(
                 self.model,
                 iteration=iteration,
                 total_iterations=self.total_iterations,
                 timesteps=int(self.model.num_timesteps),
                 mean_reward=mean_reward,
             )
+            if emitted:
+                self.last_preview_timesteps = int(self.model.num_timesteps)
 
 
 ENGINE_ID = "originman-dance-ppo"
@@ -334,6 +339,20 @@ def train(*, bundle: Path, output: Path, dance_config: dict, num_envs: int,
         if reference is not None:
             model.save(reference_checkpoint)
         model.learn(total_timesteps=total_timesteps, callback=callback, progress_bar=False)
+        if preview_emitter is not None and callback.last_preview_timesteps != int(model.num_timesteps):
+            final_iter = min(
+                callback.total_iterations,
+                max(1, math.ceil(model.num_timesteps / rollout_size)),
+            )
+            if preview_emitter.maybe_emit(
+                model,
+                iteration=final_iter,
+                total_iterations=callback.total_iterations,
+                timesteps=int(model.num_timesteps),
+                mean_reward=callback.last_mean_reward,
+                force=True,
+            ):
+                callback.last_preview_timesteps = int(model.num_timesteps)
 
         def predict(obs):
             action = model.predict(obs, deterministic=True)[0]

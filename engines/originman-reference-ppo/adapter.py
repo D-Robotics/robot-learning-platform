@@ -644,13 +644,20 @@ def train_and_export(bundle, output, trajectory, budget, num_envs, seed, evaluat
                 best = (score, policy_sha, {**result, "selectedCheckpointSteps": learner.num_timesteps}, frames, ckpt_telemetry)
             print(json.dumps({"event": "reference-checkpoint-evaluation", **checkpoints[-1]},
                              allow_nan=False), flush=True)
-            preview_emitter.maybe_emit(
-                learner,
-                iteration=max(1, math.ceil(learner.num_timesteps / ROLLOUT_STEPS)),
-                total_iterations=max(1, math.ceil(budget / ROLLOUT_STEPS)),
-                timesteps=int(learner.num_timesteps),
-                force=True,
-            )
+            if progress.last_preview_timesteps != int(learner.num_timesteps):
+                emitted = preview_emitter.maybe_emit(
+                    learner,
+                    iteration=min(
+                        progress.total_iterations,
+                        max(1, math.ceil(learner.num_timesteps / ROLLOUT_STEPS)),
+                    ),
+                    total_iterations=progress.total_iterations,
+                    timesteps=int(learner.num_timesteps),
+                    mean_reward=progress.last_mean_reward,
+                    force=True,
+                )
+                if emitted:
+                    progress.last_preview_timesteps = int(learner.num_timesteps)
             if stop_when_passing and (
                 improves_reference(result, baseline) if baseline is not None else result["qualityGatePassed"]
             ):

@@ -194,6 +194,7 @@ export function mountOriginmanLiveTraining3D({
   let playing = true;
   let speedIndex = 2; // 1.0x
   let playCursor = 0;
+  let playTimeSec = 0;
   let showGhost = true;
   let showHeatmap = true;
   let showXRay = false;
@@ -206,6 +207,8 @@ export function mountOriginmanLiveTraining3D({
   let dockedInReplay = false;
   let pollTimer = null;
   let polling = false;
+  let polledRunId = '';
+  let polledStatus = '';
   let workerUnavailable = false;
   let rafId = 0;
   let lastTickMs = 0;
@@ -338,6 +341,7 @@ export function mountOriginmanLiveTraining3D({
       playing = false;
       playBtn.textContent = '播放';
       playCursor = Math.min(total - 1, Math.max(0, Number(scrubber.value) || 0));
+      playTimeSec = frameTimeAt(Math.floor(playCursor));
       renderFrame(playCursor);
     },
   });
@@ -472,6 +476,41 @@ export function mountOriginmanLiveTraining3D({
     return count > 1 ? (count - 1) / fps : 0;
   }
 
+  function frameTimeAt(idx, targetClip = clip) {
+    if (!targetClip) return 0;
+    const count = clipFrameCount(targetClip);
+    if (!count) return 0;
+    const clampedIdx = clamp(idx, 0, count - 1);
+    if (Array.isArray(targetClip.frameTimes) && Number.isFinite(targetClip.frameTimes[clampedIdx])) {
+      return Math.max(0, Number(targetClip.frameTimes[clampedIdx]));
+    }
+    if (Array.isArray(targetClip.frames) && Number.isFinite(targetClip.frames[clampedIdx]?.t)) {
+      return Math.max(0, Number(targetClip.frames[clampedIdx].t));
+    }
+    const fps = Number(targetClip.fps) || 25;
+    return clampedIdx / fps;
+  }
+
+  function cursorFromTime(timeSec, targetClip = clip) {
+    const total = clipFrameCount(targetClip);
+    if (total <= 1) return 0;
+    const totalDur = clipDurationSec(targetClip);
+    if (totalDur <= 0) return 0;
+    const t = clamp(timeSec, 0, totalDur);
+    let lo = 0;
+    let hi = total - 2;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (frameTimeAt(mid, targetClip) <= t) lo = mid;
+      else hi = mid - 1;
+    }
+    const t0 = frameTimeAt(lo, targetClip);
+    const t1 = frameTimeAt(lo + 1, targetClip);
+    const span = t1 - t0;
+    const alpha = span > 1e-6 ? clamp((t - t0) / span, 0, 1) : 0;
+    return lo + alpha;
+  }
+
   function ensureReplaySlot() {
     if (replaySlot && doc.contains?.(replaySlot)) return replaySlot;
     const replaySection = doc.getElementById('replay-section');
@@ -504,6 +543,7 @@ export function mountOriginmanLiveTraining3D({
     }
     headTitle.textContent = '训练中实时 3D 策略动作';
     container.hidden = false;
+    renderer?.syncSize?.();
   }
 
   function dockToReplay() {
@@ -516,6 +556,7 @@ export function mountOriginmanLiveTraining3D({
     }
     slot.hidden = false;
     headTitle.textContent = '训练演进 3D 交互回放（原版 MuJoCo STL）';
+    renderer?.syncSize?.();
     renderEvolutionStrip();
     startLoop();
     return true;
@@ -529,20 +570,37 @@ export function mountOriginmanLiveTraining3D({
     }
   }
 
+  function pruneLocalHistory() {
+    if (historyMeta.size <= MAX_LOCAL_HISTORY) return;
+    const sorted = [...historyMeta.keys()].sort((a, b) => a - b);
+    const keep = new Set();
+    // Always retain earliest anchor (Round 1), latest round, and currently viewed/pinned rounds
+    keep.add(sorted[0]);
+    keep.add(sorted[sorted.length - 1]);
+    if (pinnedIteration !== null && historyMeta.has(pinnedIteration)) keep.add(pinnedIteration);
+    if (clip?.iteration && historyMeta.has(clip.iteration)) keep.add(clip.iteration);
+    const remainingSlots = Math.max(0, MAX_LOCAL_HISTORY - keep.size);
+    const interior = sorted.filter((it) => !keep.has(it));
+    for (let i = 0; i < remainingSlots && i < interior.length; i++) {
+      const idx =
+        remainingSlots === 1
+          ? Math.floor(interior.length / 2)
+          : Math.round((i * (interior.length - 1)) / (remainingSlots - 1));
+      keep.add(interior[idx]);
+    }
+    for (const iter of sorted) {
+      if (!keep.has(iter)) {
+        historyMeta.delete(iter);
+        clipHistory.delete(iter);
+      }
+    }
+  }
+
   function recordHistorySummary(summary) {
     if (!summary || !Number.isFinite(summary.iteration) || summary.iteration <= 0) return;
     historyMeta.set(summary.iteration, summary);
     if (summary.iteration > latestIteration) latestIteration = summary.iteration;
-    if (historyMeta.size > MAX_LOCAL_HISTORY) {
-      const sorted = [...historyMeta.keys()].sort((a, b) => a - b);
-      while (sorted.length > MAX_LOCAL_HISTORY) {
-        const drop = sorted.shift();
-        if (drop !== undefined) {
-          historyMeta.delete(drop);
-          clipHistory.delete(drop);
-        }
-      }
-    }
+    pruneLocalHistory();
   }
 
   function mergeHistoryList(list) {
@@ -554,11 +612,11 @@ export function mountOriginmanLiveTraining3D({
     if (disposed || !currentRunId) return false;
     const targetIter = Number(iter);
     if (!Number.isFinite(targetIter) || targetIter <= 0) return false;
-    followLatest = false;
-    pinnedIteration = targetIter;
-    pendingLatestClip = null;
     const cached = clipHistory.get(targetIter);
     if (cached) {
+      followLatest = false;
+      pinnedIteration = targetIter;
+      pendingLatestClip = null;
       await applyClip(cached, { fromHistorySelect: true, immediate: true });
       return true;
     }
@@ -574,8 +632,15 @@ export function mountOriginmanLiveTraining3D({
         headers: { accept: 'application/json' },
       });
       const data = await res.json().catch(() => null);
-      if (disposed || !res.ok || !data?.ok || !data.available || !data.preview) return false;
+      if (disposed || !res.ok || !data?.ok) return false;
       mergeHistoryList(data.history);
+      if (!data.available || !data.preview || Number(data.preview.iteration) !== targetIter) {
+        renderEvolutionStrip();
+        return false;
+      }
+      followLatest = false;
+      pinnedIteration = targetIter;
+      pendingLatestClip = null;
       await applyClip(data.preview, { fromHistorySelect: true, immediate: true });
       return true;
     } catch {
@@ -650,8 +715,14 @@ export function mountOriginmanLiveTraining3D({
     roundStrip.replaceChildren(...buttons);
   }
 
-  async function ensureRealScene(runId) {
-    if (realScene && sceneFetchRunId === runId) return realScene;
+  async function ensureRealScene(runId, expectedBodies = 0) {
+    if (
+      realScene &&
+      sceneFetchRunId === runId &&
+      (!expectedBodies || realScene.scene?.bodyCount === expectedBodies)
+    ) {
+      return realScene;
+    }
     if (sceneFetchPromise && sceneFetchRunId === runId) return sceneFetchPromise;
     sceneFetchRunId = runId;
     const loader = (async () => {
@@ -714,8 +785,8 @@ export function mountOriginmanLiveTraining3D({
         return null;
       }
       if (targetKind === 'mujoco-stl') {
-        const sceneAsset = await ensureRealScene(currentRunId);
         const expectedBodies = clip?.bodyCount || 22;
+        const sceneAsset = await ensureRealScene(currentRunId, expectedBodies);
         if (
           !disposed &&
           sceneAsset?.scene &&
@@ -728,7 +799,10 @@ export function mountOriginmanLiveTraining3D({
             sceneAsset.scene,
             () => {},
             (msg) => {
-              if (!disposed) emptyOverlay.textContent = msg;
+              if (!disposed) {
+                emptyOverlay.hidden = false;
+                emptyOverlay.textContent = msg;
+              }
             },
           );
           rendererKind = 'mujoco-stl';
@@ -797,9 +871,10 @@ export function mountOriginmanLiveTraining3D({
   function renderFrame(cursor) {
     const total = clipFrameCount();
     if (!renderer || !total) return;
-    const idx0 = Math.floor(cursor) % total;
-    const idx1 = (idx0 + 1) % total;
-    const alpha = idx1 === 0 ? 0 : cursor - Math.floor(cursor);
+    const clamped = clamp(cursor, 0, Math.max(0, total - 1));
+    const idx0 = Math.min(total - 1, Math.floor(clamped));
+    const idx1 = Math.min(total - 1, idx0 + 1);
+    const alpha = idx1 === idx0 ? 0 : clamped - idx0;
     const totalDur = clipDurationSec(clip);
 
     if (rendererKind === 'mujoco-stl' && decodedBodies) {
@@ -846,7 +921,10 @@ export function mountOriginmanLiveTraining3D({
       const fk = computeOriginmanFK(joints, { rootQuat, absoluteJoints: abs });
       const offset = [rootPos[0], rootPos[1], rootPos[2] - fk.rootPos[2]];
       const bodies = fkToMujocoBodies(fk, offset);
-      const sample = { time: f0.t + (f1.t - f0.t) * alpha, bodies, force: [0, 0, 0], com: fk.com };
+      const comWorld = Array.isArray(fk.com)
+        ? [fk.com[0] + offset[0], fk.com[1] + offset[1], fk.com[2] + offset[2]]
+        : fk.com;
+      const sample = { time: f0.t + (f1.t - f0.t) * alpha, bodies, force: [0, 0, 0], com: comWorld };
       let errorProfile = null;
       if (Array.isArray(f0.refJoints)) {
         const refJoints = Array.isArray(f1.refJoints)
@@ -934,12 +1012,15 @@ export function mountOriginmanLiveTraining3D({
       isNew &&
       followLatest &&
       ACTIVE_STATUSES.has(currentStatus) &&
-      playing &&
       currentTotal > 1 &&
-      playCursor < currentTotal - 1.25;
+      (!playing || playCursor < currentTotal - 1.25);
     if (shouldDeferSwap) {
       pendingLatestClip = nextClip;
-      showFreshPill(`● 第 ${nextClip.iteration} 轮就绪 · 播完当前第 ${clip.iteration} 轮切换`);
+      showFreshPill(
+        playing
+          ? `● 第 ${nextClip.iteration} 轮就绪 · 播完当前第 ${clip.iteration} 轮切换`
+          : `● 第 ${nextClip.iteration} 轮就绪 · 已暂停（点下方按钮随时切换）`,
+      );
       renderEvolutionStrip();
       return;
     }
@@ -949,6 +1030,10 @@ export function mountOriginmanLiveTraining3D({
 
     clip = nextClip;
     lastClipKey = key;
+    if (isNew) {
+      playCursor = 0;
+      playTimeSec = 0;
+    }
 
     if (isMujocoStream) {
       decodedBodies = decodeFloat32Base64(nextClip.bodiesSamples, win);
@@ -963,6 +1048,13 @@ export function mountOriginmanLiveTraining3D({
     const total = clipFrameCount();
     const readyRenderer = await ensureRendererForClip('mujoco-stl');
     if (disposed) return;
+
+    if (!readyRenderer) {
+      emptyOverlay.hidden = false;
+      headMeta.textContent = '3D 渲染不可用';
+      renderEvolutionStrip();
+      return;
+    }
 
     if (isMujocoStream && rendererKind !== 'mujoco-stl') {
       emptyOverlay.hidden = false;
@@ -979,6 +1071,7 @@ export function mountOriginmanLiveTraining3D({
     scrubber.max = String(Math.max(0, total - 1));
     if (isNew) {
       playCursor = 0;
+      playTimeSec = 0;
       if (!fromHistorySelect && ACTIVE_STATUSES.has(currentStatus)) {
         showFreshPill(`● 已同步第 ${clip.iteration} 轮`, { autoHideMs: 2200 });
       } else {
@@ -996,17 +1089,24 @@ export function mountOriginmanLiveTraining3D({
 
     const hasGhost = Boolean(decodedRefBodies || clip.frames?.[0]?.refJoints);
     ghostBtn.hidden = !hasGhost;
-    heatmapBtn.hidden = !hasGhost;
-    renderer?.setHeatmap?.(hasGhost && showHeatmap);
+    heatmapBtn.hidden = !hasGhost || rendererKind !== 'mujoco-stl';
+    renderer?.setHeatmap?.(hasGhost && rendererKind === 'mujoco-stl' && showHeatmap);
     const modelTag =
       rendererKind === 'mujoco-stl' ? '原版 MuJoCo STL 模型' : '轻量 20-DOF 预览';
     const durSec = clipDurationSec(clip);
+    const refSec = Number.isFinite(clip.referenceDurationSec) ? clip.referenceDurationSec : null;
     const coverageTag =
-      clip.terminatedEarly === true && Number.isFinite(clip.referenceDurationSec)
-        ? ` · 提前倾倒 ${durSec.toFixed(1)}s/${clip.referenceDurationSec.toFixed(1)}s`
-        : durSec > 0
-          ? ` · 全程 ${durSec.toFixed(1)}s`
-          : '';
+      clip.terminatedEarly === true
+        ? refSec !== null
+          ? ` · 提前倾倒 ${durSec.toFixed(1)}s/${refSec.toFixed(1)}s`
+          : ` · 提前倾倒 ${durSec.toFixed(1)}s`
+        : clip.fullEpisode === false && refSec !== null && refSec > durSec + 0.2
+          ? ` · 预览前 ${durSec.toFixed(1)}s / 总 ${refSec.toFixed(1)}s`
+          : clip.fullEpisode === false && durSec > 0
+            ? ` · 片段 ${durSec.toFixed(1)}s`
+            : durSec > 0
+              ? ` · 全程 ${durSec.toFixed(1)}s`
+              : '';
     headMeta.textContent = `${modelTag}${coverageTag} · ${total} 帧 @ ${clip.fps} Hz${hasGhost ? ' · 蓝全息为目标参考' : ''}`;
     statusNote.textContent =
       rendererKind === 'mujoco-stl'
@@ -1067,17 +1167,39 @@ export function mountOriginmanLiveTraining3D({
     }
   }
 
-  function syncPolling() {
+  function isDocumentHidden() {
+    return doc?.visibilityState === 'hidden';
+  }
+
+  function syncPolling({ forceImmediate = false } = {}) {
+    const shouldPoll =
+      !disposed &&
+      Boolean(currentRunId) &&
+      currentStatus === 'running' &&
+      !workerUnavailable &&
+      !isDocumentHidden();
+    if (!shouldPoll) {
+      if (pollTimer) {
+        win.clearInterval(pollTimer);
+        pollTimer = null;
+      }
+      polledRunId = '';
+      polledStatus = '';
+      return;
+    }
+    if (pollTimer && polledRunId === currentRunId && polledStatus === currentStatus && !forceImmediate) {
+      return;
+    }
     if (pollTimer) {
       win.clearInterval(pollTimer);
       pollTimer = null;
     }
-    if (!disposed && currentRunId && currentStatus === 'running' && !workerUnavailable) {
+    polledRunId = currentRunId;
+    polledStatus = currentStatus;
+    void pollOnce();
+    pollTimer = win.setInterval(() => {
       void pollOnce();
-      pollTimer = win.setInterval(() => {
-        void pollOnce();
-      }, pollIntervalMs);
-    }
+    }, pollIntervalMs);
   }
 
   function stopLoop() {
@@ -1168,7 +1290,10 @@ export function mountOriginmanLiveTraining3D({
       } else if (clip) {
         dockToReplay();
         renderFrame(playCursor);
-      } else if (completedHydratedRunId !== currentRunId) {
+      }
+      // Always perform one final post-completion sync so the docked 3D replay
+      // never stays stuck on a stale mid-training round labeled "终态".
+      if (completedHydratedRunId !== currentRunId && pinnedIteration === null) {
         completedHydratedRunId = currentRunId;
         void pollOnce({ allowCompleted: true }).then((ok) => {
           if (!ok && !disposed && currentStatus === 'completed' && !clip) {
@@ -1187,7 +1312,7 @@ export function mountOriginmanLiveTraining3D({
   }
 
   function loop(now) {
-    if (disposed || !isViewerVisible()) {
+    if (disposed || !isViewerVisible() || isDocumentHidden()) {
       rafId = 0;
       return;
     }
@@ -1196,27 +1321,56 @@ export function mountOriginmanLiveTraining3D({
     lastTickMs = now;
     const total = clipFrameCount();
     if (isViewerVisible() && playing && total > 1) {
-      const fps = Number(clip.fps) || 25;
+      const totalDur = clipDurationSec(clip);
       const speed = PLAYBACK_SPEEDS[speedIndex] || 1;
-      const nextCursor = playCursor + dt * fps * speed;
-      if (nextCursor >= total - 1) {
-        if (pendingLatestClip && followLatest && pinnedIteration === null) {
-          const queued = pendingLatestClip;
-          pendingLatestClip = null;
-          playCursor = total - 1;
-          renderFrame(playCursor);
-          void applyClip(queued, { immediate: true });
-          rafId = win.requestAnimationFrame(loop);
-          return;
+      if (totalDur > 0) {
+        const nextTime = playTimeSec + dt * speed;
+        if (nextTime >= totalDur) {
+          if (pendingLatestClip && followLatest && pinnedIteration === null) {
+            const queued = pendingLatestClip;
+            pendingLatestClip = null;
+            playTimeSec = totalDur;
+            playCursor = total - 1;
+            renderFrame(playCursor);
+            void applyClip(queued, { immediate: true });
+            rafId = win.requestAnimationFrame(loop);
+            return;
+          }
+          playTimeSec = nextTime % totalDur;
+        } else {
+          playTimeSec = nextTime;
         }
-        playCursor = nextCursor % total;
+        playCursor = cursorFromTime(playTimeSec);
       } else {
-        playCursor = nextCursor;
+        playCursor = 0;
       }
       renderFrame(playCursor);
     }
     rafId = win.requestAnimationFrame(loop);
   }
+
+  const onVisibilityChange = () => {
+    if (disposed) return;
+    if (isDocumentHidden()) {
+      stopLoop();
+      syncPolling();
+    } else {
+      if (isViewerVisible()) startLoop();
+      syncPolling({ forceImmediate: true });
+    }
+  };
+  const onContextRestored = () => {
+    if (disposed || !clip) return;
+    disposeRenderer();
+    void ensureRendererForClip('mujoco-stl').then((ready) => {
+      if (ready && !disposed) {
+        emptyOverlay.hidden = true;
+        renderFrame(playCursor);
+      }
+    });
+  };
+  doc.addEventListener?.('visibilitychange', onVisibilityChange);
+  canvas.addEventListener?.('webglcontextrestored', onContextRestored);
 
   const onDetailEvent = (event) => updateRun(event?.detail || {});
   win.addEventListener?.('rdk:run-detail-updated', onDetailEvent);
@@ -1231,6 +1385,7 @@ export function mountOriginmanLiveTraining3D({
     getPlaybackState: () => ({
       iteration: clip?.iteration ?? 0,
       playCursor,
+      playTimeSec,
       pendingIteration: pendingLatestClip?.iteration ?? null,
       totalFrames: clipFrameCount(),
       durationSec: clipDurationSec(clip),
@@ -1242,6 +1397,8 @@ export function mountOriginmanLiveTraining3D({
       clearFreshPillTimer();
       if (pollTimer) win.clearInterval(pollTimer);
       stopLoop();
+      doc.removeEventListener?.('visibilitychange', onVisibilityChange);
+      canvas.removeEventListener?.('webglcontextrestored', onContextRestored);
       win.removeEventListener?.('rdk:run-detail-updated', onDetailEvent);
       undockReplay();
       disposeRenderer();

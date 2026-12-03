@@ -49,7 +49,7 @@ ORIGINMAN_JOINT_ORDER = (
 
 LIVE_PREVIEW_FILENAME = "live-preview.json"
 LIVE_PREVIEW_SCENE_FILENAME = "live-preview-scene.json"
-MAX_PREVIEW_STEPS = 2000
+MAX_PREVIEW_STEPS = 4800
 DEFAULT_NO_TARGET_STEPS = 600
 DEFAULT_MAX_PREVIEW_FRAMES = 250
 
@@ -127,7 +127,72 @@ def _extract_reference_joints(env, indices: list[int | None]) -> list[float] | N
     return _extract_20_joints(ref_qpos, indices)
 
 
-def _extract_reference_bodies(env, scratch_data) -> np.ndarray | None:
+def _resolve_foot_body_ids(model) -> list[int]:
+    ids: list[int] = []
+    for name in ("l_ank_roll_link", "r_ank_roll_link", "left_foot", "right_foot"):
+        try:
+            ids.append(int(model.body(name).id))
+        except Exception:
+            pass
+    if ids:
+        return ids
+    nbody = int(getattr(model, "nbody", 0) or 0)
+    return list(range(1, nbody)) if nbody > 1 else []
+
+
+def _compute_standing_foot_z(env, scratch_data, foot_body_ids: list[int]) -> float | None:
+    if scratch_data is None or not foot_body_ids:
+        return None
+    stance = getattr(env, "stance", None)
+    if stance is None:
+        return None
+    try:
+        import mujoco
+
+        scratch_data.qpos[:] = stance
+        mujoco.mj_kinematics(env.model, scratch_data)
+        return min(float(scratch_data.xpos[bid, 2]) for bid in foot_body_ids)
+    except Exception:
+        return None
+
+
+def _estimate_expected_steps(env, control_hz: int, reset_options: dict | None = None) -> int | None:
+    target = getattr(env, "target", None)
+    if target is not None and len(target) > 0:
+        return len(target)
+    dance_cfg = getattr(env, "dance_config", None)
+    end_beat = getattr(env, "end_beat", None)
+    start_beat = float(getattr(env, "start_beat", 0.0) or 0.0)
+    total_beats = None
+    if end_beat is not None and float(end_beat) > start_beat:
+        total_beats = float(end_beat) - start_beat
+    elif isinstance(dance_cfg, dict) and dance_cfg.get("totalBeats"):
+        total_beats = float(dance_cfg["totalBeats"])
+    bpm = 0.0
+    for cand in (
+        (reset_options or {}).get("bpm") if isinstance(reset_options, dict) else None,
+        getattr(env, "bpm", None),
+        dance_cfg.get("bpm") if isinstance(dance_cfg, dict) else None,
+    ):
+        if cand is not None:
+            try:
+                val = float(cand)
+                if math.isfinite(val) and val > 0:
+                    bpm = val
+                    break
+            except Exception:
+                pass
+    if total_beats is not None and total_beats > 0 and bpm > 0:
+        return max(10, int(math.ceil((total_beats / bpm) * 60.0 * max(1, int(control_hz)))))
+    return None
+
+
+def _extract_reference_bodies(
+    env,
+    scratch_data,
+    foot_body_ids: list[int] | None = None,
+    standing_foot_z: float | None = None,
+) -> np.ndarray | None:
     if scratch_data is None:
         return None
     target = getattr(env, "target", None)
@@ -146,6 +211,13 @@ def _extract_reference_bodies(env, scratch_data) -> np.ndarray | None:
             scratch_data.qpos[0] = env.data.qpos[0]
             scratch_data.qpos[1] = env.data.qpos[1]
         mujoco.mj_kinematics(env.model, scratch_data)
+        # Keep the ghost's lowest foot planted at standing ground clearance during crouches/squats
+        if foot_body_ids and standing_foot_z is not None and len(scratch_data.qpos) >= 3:
+            cur_foot_z = min(float(scratch_data.xpos[bid, 2]) for bid in foot_body_ids)
+            dz = standing_foot_z - cur_foot_z
+            if math.isfinite(dz) and abs(dz) > 1e-5:
+                scratch_data.qpos[2] = float(stance[2]) + dz
+                mujoco.mj_kinematics(env.model, scratch_data)
         return np.column_stack((scratch_data.xpos, scratch_data.xquat)).astype("<f4")
     except Exception:
         return None
@@ -207,14 +279,19 @@ def capture_live_preview_clip(
     model = env.model
     data = env.data
     has_bodies = _has_real_body_poses(model, data)
+    expected_steps = _estimate_expected_steps(env, control_hz, reset_options)
     target = getattr(env, "target", None)
-    ref_len = len(target) if target is not None and len(target) > 0 else None
+    has_target = target is not None and len(target) > 0
     scratch_data = None
-    if has_bodies and ref_len is not None:
+    foot_body_ids: list[int] = []
+    standing_foot_z: float | None = None
+    if has_bodies and has_target:
         try:
             import mujoco
 
             scratch_data = mujoco.MjData(model)
+            foot_body_ids = _resolve_foot_body_ids(model)
+            standing_foot_z = _compute_standing_foot_z(env, scratch_data, foot_body_ids)
         except Exception:
             scratch_data = None
 
@@ -229,7 +306,7 @@ def capture_live_preview_clip(
     max_tilt = 0.0
     sq_err_sum = 0.0
     sq_err_count = 0
-    raw_limit = (ref_len if ref_len is not None else DEFAULT_NO_TARGET_STEPS) if max_steps is None else int(max_steps)
+    raw_limit = (expected_steps if expected_steps is not None else DEFAULT_NO_TARGET_STEPS) if max_steps is None else int(max_steps)
     limit = max(10, min(MAX_PREVIEW_STEPS, raw_limit))
     frame_budget = max(20, min(300, int(max_frames)))
     step_stride = max(2, math.ceil(limit / frame_budget)) if stride is None else max(1, int(stride))
@@ -242,7 +319,7 @@ def capture_live_preview_clip(
         frame_tilts.append(tilt_val)
         if has_bodies:
             body_frames.append(np.column_stack((data.xpos, data.xquat)).astype("<f4"))
-            ref_b = _extract_reference_bodies(env, scratch_data)
+            ref_b = _extract_reference_bodies(env, scratch_data, foot_body_ids, standing_foot_z)
             if ref_b is not None:
                 ref_body_frames.append(ref_b)
             sub_com = getattr(data, "subtree_com", None)
@@ -300,7 +377,7 @@ def capture_live_preview_clip(
             completed_full = True
             break
 
-    if not terminated_early and (completed_full or (ref_len is not None and last_step >= ref_len)):
+    if not terminated_early and (completed_full or (expected_steps is not None and last_step >= expected_steps)):
         completed_full = True
 
     rmse = math.sqrt(sq_err_sum / sq_err_count) if sq_err_count > 0 else None
@@ -317,8 +394,8 @@ def capture_live_preview_clip(
         "fullEpisode": completed_full,
         "capturedAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
     }
-    if ref_len is not None:
-        payload["referenceDurationSec"] = round(ref_len * dt, 2)
+    if expected_steps is not None:
+        payload["referenceDurationSec"] = round(expected_steps * dt, 2)
     if has_bodies and body_frames:
         payload["renderKind"] = "mujoco-scene"
         payload["bodyCount"] = int(model.nbody)
