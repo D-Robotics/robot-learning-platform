@@ -661,6 +661,8 @@
 /* Continuous Optimization & Multi-Round Evolution */
 .run-section-optimize {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 12px;
   padding: 16px;
   border: 1px solid var(--accent-ring);
@@ -698,9 +700,23 @@
 }
 .run-rounds-wrap {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 8px;
   padding-top: 8px;
   border-top: 1px solid var(--line);
+}
+.run-rounds-wrap .comparison-scroll {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.run-rounds-wrap table {
+  min-width: 520px;
+}
+.run-rounds-wrap th,
+.run-rounds-wrap td {
+  white-space: nowrap;
 }
 .run-rounds-wrap h3 {
   margin: 0;
@@ -715,6 +731,8 @@
 /* RDK X5 Managed 4-Step Real-Robot Execution Cockpit */
 .x5-managed-cockpit {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 12px;
   margin-top: 12px;
   padding: 12px;
@@ -724,11 +742,18 @@
 }
 .x5-cockpit-step {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 8px;
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: var(--ui-radius-md);
   background: var(--panel);
+}
+.x5-managed-cockpit select,
+.x5-managed-cockpit input:not([type='checkbox']) {
+  max-width: 100%;
+  min-width: 0;
 }
 .x5-cockpit-head {
   display: flex;
@@ -760,12 +785,16 @@
 }
 .x5-spotter-label {
   display: inline-flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   font-size: var(--fs-body);
   font-weight: 600;
   color: var(--text);
   cursor: pointer;
+}
+.x5-spotter-label input {
+  margin-top: 2px;
+  flex: none;
 }
 .x5-estop-btn {
   border: 1px solid var(--red-border);
