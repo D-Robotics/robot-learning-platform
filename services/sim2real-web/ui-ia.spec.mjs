@@ -984,3 +984,40 @@ assert.match(
   'manifest failures are announced',
 );
 assert.equal((downloadsPage.match(/<h1/g) || []).length, 1, 'download page has one h1');
+
+// ---- plugin download page: RDK Camera AI is a separate plugin from RDK Robot Learning ----
+assert.match(
+  downloadsPage,
+  /<script type="module" src="\.\/camera-ai-downloads\.mjs[^"]*"><\/script>/,
+  'the RDK Camera AI card loads its behaviour from its own external module',
+);
+const cameraAiCard =
+  downloadsPage.match(/<section[^>]*data-camera-ai[^>]*>[\s\S]*?<\/section>/)?.[0] ?? '';
+assert.ok(cameraAiCard, 'the download page offers RDK Camera AI as its own card');
+assert.match(
+  cameraAiCard,
+  /href="https:\/\/rdkstudio\.d-robotics\.cc\/ducklab-mcp\/plugins\/rdk-camera-ai-latest\.zip"/,
+  'RDK Camera AI download works before its manifest loads',
+);
+assert.match(cameraAiCard, /data-camera-field="version"/);
+assert.match(cameraAiCard, /data-camera-field="sha256"/);
+assert.match(
+  cameraAiCard,
+  /开启视觉 Workshop/,
+  'RDK Camera AI install steps use its own entry phrase',
+);
+assert.doesNotMatch(
+  cameraAiCard,
+  /OriginMan|rdk-robot-learning-platform|data-package=|data-copy/,
+  'the RDK Camera AI card never points at RDK Robot Learning or shares its controls',
+);
+assert.doesNotMatch(
+  downloadsCard,
+  /Camera AI|视觉 Workshop|rdk-camera-workshop/,
+  'the RDK Robot Learning card never points at RDK Camera AI',
+);
+assert.match(
+  downloadsPage,
+  /data-camera-status[^>]*role="status"/,
+  'RDK Camera AI manifest failures are announced separately',
+);

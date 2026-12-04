@@ -7,8 +7,9 @@
     <script src="./theme-boot.js?v=2"></script>
     <link rel="stylesheet" href="./tokens.css?v=4" />
     <link rel="stylesheet" href="./experiment.css?v=studio-2" />
-    <link rel="stylesheet" href="./downloads.css?v=2" />
+    <link rel="stylesheet" href="./downloads.css?v=3" />
     <script type="module" src="./downloads-page.mjs?v=4"></script>
+    <script type="module" src="./camera-ai-downloads.mjs?v=1"></script>
   </head>
   <body>
     <a class="skip-link" href="#downloads-main">跳到插件下载内容</a>
@@ -70,6 +71,38 @@
           <li>支持 macOS 与 Windows，不支持 Linux。训练与评测在平台的 GPU Worker 上运行，本机不需要 Python。</li>
           <li>下载后可以校验文件：<code>shasum -a 256 &lt;文件名&gt;</code>，输出应与上面列出的 SHA-256 一致。</li>
         </ul>
+      </section>
+
+      <section class="downloads-plugin" aria-labelledby="downloads-camera-title">
+        <div class="downloads-plugin-head">
+          <p class="eyebrow">RDK Studio 插件</p>
+          <h2 id="downloads-camera-title">RDK Camera AI</h2>
+          <p class="downloads-lead">相机点亮、采流诊断、ISP 调参与 180 分钟视觉 Pipeline Workshop（X5 + IMX415）。它与 RDK Robot Learning 是两个相互独立的插件，按需分别安装。</p>
+        </div>
+
+        <section class="downloads-card" aria-labelledby="downloads-camera-package-title" data-camera-ai>
+          <div class="downloads-card-head">
+            <h3 id="downloads-camera-package-title">Studio 插件包</h3>
+          </div>
+          <p>解压后从扩展中心导入。在 Studio 新对话里说「开启视觉 Workshop」即可打开课堂工作台。</p>
+          <dl class="downloads-meta">
+            <div><dt>版本</dt><dd data-camera-field="version">读取中</dd></div>
+            <div><dt>大小</dt><dd data-camera-field="size"></dd></div>
+          </dl>
+          <div class="downloads-actions">
+            <a class="downloads-button" data-camera-field="url" href="https://rdkstudio.d-robotics.cc/ducklab-mcp/plugins/rdk-camera-ai-latest.zip" download>下载 RDK Camera AI</a>
+            <button class="downloads-copy" type="button" data-camera-copy hidden>复制 SHA-256</button>
+          </div>
+          <p class="downloads-sha"><span>SHA-256</span><code data-camera-field="sha256"></code></p>
+          <ol class="downloads-steps">
+            <li>解压 ZIP，得到 <code>rdk-camera-workshop</code> 目录。</li>
+            <li>打开 RDK Studio，在扩展中心选择「添加 → 从目录导入插件」，选中该目录并启用；升级时勾选覆盖安装。</li>
+            <li>新建对话并发送「开启视觉 Workshop」。选中助手给出的开课选项并提交，在安全确认卡上点确认，再用本机浏览器打开助手返回的课堂链接。开课不需要连接板卡或相机。</li>
+          </ol>
+          <p class="downloads-muted">本机需要 Node.js 22 或更高版本。示例图与 ISP 练习免接相机；点亮、实拍和真机调参需要连接 X5 与 d-obs 相机服务，仅训练路径需要 RoboGO 账号。</p>
+        </section>
+
+        <p class="downloads-status" data-camera-status role="status">正在读取版本信息</p>
       </section>
 
       <p class="downloads-status" id="downloads-status" role="status">正在读取版本信息</p>
