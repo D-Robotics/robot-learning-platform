@@ -427,7 +427,7 @@ export function registerSim2RealPreflightDoctorRoutes(
             weight: 20,
             detail: `已登记 ${Math.max(savedConnections.length, devices.length)} 台板卡，但当前暂无活跃 SSH 隧道或在线 Studio 桥接（纯仿真与训练不受影响）。`,
             fixAction:
-              '上真机前在「设备与发布」页建立隧道，或在 Studio 调 rdk_device_connect / rdk_originman_cpu_bundle_export（离线单包部署）。',
+              '上真机前在「设备与发布」页建立隧道，或在 Studio 调 rdk_device_connect / rdk_x5_bundle_export（离线单包部署）。',
             meta: {
               savedConnectionCount: savedConnections.length,
               visibleDeviceCount: devices.length,

@@ -41,7 +41,7 @@ export function classifyMcpToolLayer(toolName) {
 }
 
 export const DANCE_REPLAY_READ_TOOL = {
-  name: 'rdk_originman_dance_replay_read',
+  name: 'rdk_dance_replay_read',
   description:
     '只读核对指定 OriginMan 舞蹈或跟跳 Run 及已有回放，接受完整 ID 或至少 8 位前缀。仅在用户明确要看最新舞蹈时才省略 runId。传 download:true 可将已核验的 dance-replay.mp4 下载到本机临时目录（免浏览器 Cookie）；若参考跟跳 Run 已有回放摘要但尚未生成视频（replayRecoverable:true），可传 recover:true 触发平台从原 Worker 补拉/渲染回放视频。指定 ID 无匹配或有歧义时停止。',
   inputSchema: {
@@ -65,7 +65,7 @@ export const DANCE_REPLAY_READ_TOOL = {
 };
 
 export const DANCE_CPU_REHEARSAL_TOOL = {
-  name: 'rdk_originman_dance_cpu_rehearse',
+  name: 'rdk_x5_cpu_rehearse',
   description:
     'OriginMan 舞蹈或参考跟跳 X5 CPU 零致动验收与一键推包自检。先按完整 Run ID 读取原始训练记录、实际采样步数和 ONNX，再核对目标设备。没有 X5 或未传 deviceId 时只查询并给出缺项，不暂存、不推理。回执 stopWorkflow=true 时直接把 studentReply 告诉用户并结束本轮，无需再查询设备、日志或其他记录。明确选择已连接 X5 后：mode="rehearse"（默认）执行 100 周期 50 Hz 合成推理；mode="stage-preflight" 将完整 X5 CPU 部署包推到板端并执行只读 act_onnx.py --preflight（不写舵机指令，不传 --confirm YES）。',
   inputSchema: {
@@ -90,7 +90,7 @@ export const DANCE_CPU_REHEARSAL_TOOL = {
 };
 
 export const ORIGINMAN_CPU_BUNDLE_EXPORT_TOOL = {
-  name: 'rdk_originman_cpu_bundle_export',
+  name: 'rdk_x5_bundle_export',
   title: 'OriginMan · 导出 RDK X5 CPU 部署包',
   description:
     '直接从平台拉取并逐文件校验 OriginMan 参考跟跳 v2（50 Hz CPUExecutionProvider，免 BPU 量化）的 RDK X5 CPU 完整部署包到本机临时目录。传完整 Run ID 或 ≥8 位前缀；省略 runId 返回已完成候选清单（含帧数/步数/摘要），遇到 stopWorkflow=true 直接展示请用户确认即可，勿再追查 rdk_runs_list/rdk_artifacts_list/rdk_lineage_get。指定 runId 时返回 zipPath、bundleDir、bundleSha256、policySha256、trajectorySha256、frames、targetBoardDir、remoteZipPath 与 boardWorkflow（含 oneShotUploadZip、oneShotPreflightCommand 及分步上板指令）。',
@@ -195,8 +195,11 @@ export const ORIGINMAN_TELEOP_ACTION_TOOL = {
   annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
 };
 
+/** Name the bundled core (or a source server) uses for the ledger tool replaced below. */
+export const CORE_DEPLOYMENT_RECORD_BOARD_RUN_TOOL = 'rdk_deployment_record_board_run';
+
 export const DEPLOYMENT_RECORD_BOARD_RUN_TOOL = {
-  name: 'rdk_deployment_record_board_run',
+  name: 'rdk_record_board_run',
   title: '登记真机板端执行结果到部署台账',
   description:
     '将离线 CPU 包或真机板端实际执行结果登记到平台部署台账（mode=board-run，attested=false）。支持直接传结构化字段，或直接将板端终端 ACT_STOP 行 / <csv>.summary.json 原文传入 summaryJson 自动解析并映射。服务端会强制核验 policySha256 与指定训练 Run 的 ONNX 摘要一致；此工具不触发板端动作。',
@@ -404,6 +407,7 @@ export const ORIGINMAN_MOTION_IMPORT_TOOL = {
         minimum: 8192,
         maximum: 2000000,
         multipleOf: 4096,
+        description: '训练步数，传 JSON 整数（如 65536），不要加引号。',
       },
       numEnvs: { type: 'integer', enum: [1, 2, 4, 8, 16, 32, 64] },
     },
@@ -584,7 +588,7 @@ export const ORIGINMAN_BOARD_STOP_TOOL = {
 };
 
 export const ORIGINMAN_BOARD_CLOSED_LOOP_TOOL = {
-  name: 'rdk_originman_board_closed_loop',
+  name: 'rdk_x5_closed_loop',
   title: 'OriginMan · X5 板端推理闭环 MuJoCo 回放',
   description:
     '将 OriginMan dance-v2 策略发往已连接 RDK X5 做真板推理，实时驱动服务端 MuJoCo 物理仿真并渲染带 SHA-256 回执的闭环舞蹈视频（不驱动真机电机）。',
@@ -827,8 +831,8 @@ export const COMPACT_CORE_TOOLS = Object.freeze(
     'rdk_originman_dance_train',
     'rdk_originman_dance_iterate',
     'rdk_originman_dance_acceptance',
-    'rdk_originman_cpu_bundle_export',
-    'rdk_originman_dance_cpu_rehearse',
+    'rdk_x5_bundle_export',
+    'rdk_x5_cpu_rehearse',
     'rdk_training_submit',
     'rdk_training_preflight',
     'rdk_training_status',
@@ -843,7 +847,7 @@ export const COMPACT_CORE_TOOLS = Object.freeze(
     'rdk_device_discover',
     'rdk_board_health',
     'rdk_board_stop',
-    'rdk_deployment_record_board_run',
+    'rdk_record_board_run',
   ]),
 );
 

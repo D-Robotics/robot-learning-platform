@@ -322,7 +322,7 @@ export function referenceVerdict(report, { trainingSteps } = {}) {
         '下一步建议：打开右侧页面播放仿真回放确认动作连贯度，随后可下载 ONNX 策略或导出 X5 CPU 部署包做零致动自检。',
       nextChoices: [
         '在右侧页面播放本次仿真回放确认动作连贯度',
-        '导出 X5 CPU 部署包（rdk_originman_cpu_bundle_export）做板端只读自检',
+        '导出 X5 CPU 部署包（rdk_x5_bundle_export）做板端只读自检',
         '换一支预置舞蹈或继续增加步数做对照训练',
       ],
     };

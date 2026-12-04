@@ -30,7 +30,7 @@ export const WORKSPACE_EVIDENCE_TOOL = {
 export const WORKSPACE_EVIDENCE_INSTRUCTIONS =
   '账号资产全貌、运行数、最近训练效果、算力可用性、设备状态或部署诊断，先用 rdk_workspace_inspect，按范围选 scope（全貌 all / 算力 compute / 训练 training / 设备 devices / 部署 deployments / 数据集 datasets）。' +
   '向用户汇报时必须翻译为简洁自然中文（先给明确结论与状态，再列 2–3 个编号下一步），禁止照搬 runCountScope、evaluationId=null、taskEvaluation=null、deployable=false、agentConfigured 等底层 JSON 字段名或冗长 SHA 摘要（用户追问明细或需指定记录时再按需给出 ID）。' +
-  'OriginMan 舞蹈/参考跟跳的仿真评测已内嵌在 run.metrics（originmanReference/originmanDance）中，顶层 evaluations 为空属正常现象，绝不能误判成“评审欠账/未评测”；参考跟跳仿真达标后走 rdk_originman_cpu_bundle_export（X5 CPU 部署包），不要求先在平台登记设备或走 BoardAgent/制品晋级。' +
+  'OriginMan 舞蹈/参考跟跳的仿真评测已内嵌在 run.metrics（originmanReference/originmanDance）中，顶层 evaluations 为空属正常现象，绝不能误判成“评审欠账/未评测”；参考跟跳仿真达标后走 rdk_x5_bundle_export（X5 CPU 部署包），不要求先在平台登记设备或走 BoardAgent/制品晋级。' +
   '同时守住事实边界：区分训练完成、仿真达标与真机可运行；列表有上限、缺字段或分项失败时用白话如实说明未知；Worker 并发上限不等于空闲槽位。';
 
 function pick(record, fields) {
@@ -394,7 +394,7 @@ export async function inspectWorkspace(args, read, { signal, baseUrl } = {}) {
           ...(referenceCpuBundleEligible && {
             deploymentChannel: 'x5-cpu-bundle',
             deploymentNote:
-              '本轮参考跟跳仿真已达标，支持通过 rdk_originman_cpu_bundle_export 导出 RDK X5 CPU 离线部署包并经板端只读自检与人工扶机确认后运行（无需先在平台登记设备、制品晋级或走 BoardAgent）。',
+              '本轮参考跟跳仿真已达标，支持通过 rdk_x5_bundle_export 导出 RDK X5 CPU 离线部署包并经板端只读自检与人工扶机确认后运行（无需先在平台登记设备、制品晋级或走 BoardAgent）。',
           }),
         };
       },

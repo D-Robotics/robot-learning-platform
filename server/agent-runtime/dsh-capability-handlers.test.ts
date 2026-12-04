@@ -796,7 +796,7 @@ describe('DSH web search tool (free Bing tier)', () => {
     ).rejects.toMatchObject({
       code: 'SIM2REAL_ARTIFACT_NOT_FOUND',
       httpStatus: 404,
-      recovery: expect.stringMatching(/rdk_originman_cpu_bundle_export.*rdk_artifacts_list/),
+      recovery: expect.stringMatching(/rdk_x5_bundle_export.*rdk_artifacts_list/),
     });
   });
 });

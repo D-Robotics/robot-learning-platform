@@ -20,7 +20,7 @@ description: 连接当前机器人学习平台，确认正式身份与明确模�
 - **通用任务与舞蹈调参**：通用 RL/模仿学习/评测/回放/部署预检默认走 `rdk_learning_guide`；问舞蹈“下一轮怎么调”传 `intent:results` + `runId`（可选 `section`），仅用户确认 `recommendation.previewArguments` 后再提交。预算简答用 `rdk_originman_course_brief`（逐字展示两句 `studentReply`）；手动预算询问用 `rdk_originman_training_choice`；课堂讲解走 [classroom-rehearsal](../classroom-rehearsal/SKILL.md) 与 `rdk_classroom_guide`。
 - **常用只读查询**：「有哪些算力机可用」调用 `rdk_compute_resources_list`。「models list」「有哪些模型」调用 `rdk_models_list`。「插件能做什么」先用 `rdk_plugin_status({includeTools:true})` 核对当前可调用工具。
 - **算力与工作区资产**：查账号资产、Run、算力、设备或部署用 `rdk_workspace_inspect`（按 [工作区技能](../workspace-data/SKILL.md) 选范围），单查 GPU/Worker 也可直调 `rdk_compute_resources_list`。新增自建 Worker 走 `rdk_development_targets` 或 `#resources` 页；**严禁把 GPU 算力机当板卡 `device_connect_ssh` / `switch_device` 并绕过平台 SSH 裸跑训练脚本**。
-- **全链路答疑（目标→RL→训练→评测回放→真机）**：①选预置/动作组/上传轨迹；②平台内置 50 Hz MuJoCo+PPO 环境（改底层代码属平台二次开发）；③平台共享 GPU 异步训练右侧看曲线；④OriginMan 仿真评测与回放已内嵌在 Run 结果中，顶层评测台账为空属正常；⑤参考跟跳达标后直接走 `rdk_originman_cpu_bundle_export` 导出 RDK X5 CPU 离线部署包上板自检与扶机半速运行（无需平台登记设备、制品晋级或 BoardAgent）。
+- **全链路答疑（目标→RL→训练→评测回放→真机）**：①选预置/动作组/上传轨迹；②平台内置 50 Hz MuJoCo+PPO 环境（改底层代码属平台二次开发）；③平台共享 GPU 异步训练右侧看曲线；④OriginMan 仿真评测与回放已内嵌在 Run 结果中，顶层评测台账为空属正常；⑤参考跟跳达标后直接走 `rdk_x5_bundle_export` 导出 RDK X5 CPU 离线部署包上板自检与扶机半速运行（无需平台登记设备、制品晋级或 BoardAgent）。
 - **真机与新机接入**：新机接入/换机复测先读 [逐机验收技能](../robot-acceptance/SKILL.md)；OriginMan 上板与硬件操作转 [设备技能](../devices-board/SKILL.md)；训练与 Run 详情转 [训练技能](../training-runs/SKILL.md)。受控门禁拒绝或工具缺失时保留阻断，绝不用终端/SSH 绕过。
 
 详细参考：[插件使用手册](../../references/user-guide.md)、[客户端接入](../../references/client-setup.md)、[连接契约](../../references/connection-contract.md)、[用户工作流](../../references/user-journeys.md)、[仓库能力](../../references/cli-capabilities.md)。

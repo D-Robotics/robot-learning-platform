@@ -21,7 +21,12 @@ const formalSteps = 500_000;
 const maxSteps = 2_000_000;
 const parallelEnvs = 64;
 
-const stepBudgetSchema = { type: 'integer', maximum: maxSteps };
+// Studio rejects a quoted number before the call leaves the host, so say it in the schema.
+const stepBudgetSchema = {
+  type: 'integer',
+  maximum: maxSteps,
+  description: '训练步数，传 JSON 整数（如 262144），不要加引号。',
+};
 const {
   trainingSteps: _steps,
   rewardTuning: _rewardTuning,
@@ -176,7 +181,7 @@ export async function iterateReferenceDance(
         improvementPct: refMetrics.improvementPct ?? null,
         links: { runDetail: runUrl },
         studioNavigation: { tool: 'studio_open_url', arguments: { url: runUrl } },
-        nextTool: 'rdk_originman_dance_cpu_rehearse',
+        nextTool: 'rdk_x5_cpu_rehearse',
         nextArguments: { runId: parentRun.id, mode: 'stage-preflight' },
         studentReply:
           `参考跟跳 Run \`${parentRun.id}\` 已通过仿真质量门并达到上机标准` +

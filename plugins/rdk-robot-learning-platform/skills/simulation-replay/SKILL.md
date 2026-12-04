@@ -9,7 +9,7 @@ description: 在 RDK 学习平台查阅已有仿真回放和训练详情，或�
 
 ## 只读核对已有舞蹈回放
 
-- 查询最新 OriginMan 舞蹈或参考跟跳训练时调用 `rdk_originman_dance_replay_read({})`，有明确 Run ID 时传入 `runId`；需落盘本地 MP4 副本并校验 SHA-256 时可传 `download: true`。它按当前账号、`originman-reference-track` / `originman-dance` 和创建时间选定原 Run。课程名称和完成状态都不能代替该筛选。
+- 查询最新 OriginMan 舞蹈或参考跟跳训练时调用 `rdk_dance_replay_read({})`，有明确 Run ID 时传入 `runId`；需落盘本地 MP4 副本并校验 SHA-256 时可传 `download: true`。它按当前账号、`originman-reference-track` / `originman-dance` 和创建时间选定原 Run。课程名称和完成状态都不能代替该筛选。
 - 查看工具返回的原 Run、已核验视频入口和轨迹摘要。板端遥测可以为空，独立的仿真回放仍可能存在。有 `trajectoryVerification` 时报告与原始轨迹摘要绑定的姿态帧数、控制步数和频率。只有摘要时，逐帧与步数连续性待核验。
 - 用户要求在 Studio 打开详情时，调用 `studioNavigation` 指定的 `studio_open_url`，核对右侧页面的 Run ID 和登录状态。工具延迟加载时按 [Studio MCP 搜索](../setup/SKILL.md) 查找一次。
 - 只读查询只使用已有记录。跳过 Workshop、舞蹈一键验收、重新仿真和视频生成。无需板端设备或板端项目目录。

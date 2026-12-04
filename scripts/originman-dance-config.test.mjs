@@ -855,7 +855,7 @@ test('Batch 3 UX fixes: schemas, multi-token catalog, idle GPU pick, resumeFromR
   assert.equal(trainSubmittedPayload.seed, 42);
 
   const notFound = await proxy('tools/call', {
-    name: 'rdk_originman_dance_replay_read',
+    name: 'rdk_dance_replay_read',
     arguments: { runId: 'missing-run-1234' },
   });
   assert.equal(notFound.isError, true);
@@ -863,7 +863,7 @@ test('Batch 3 UX fixes: schemas, multi-token catalog, idle GPU pick, resumeFromR
 
   const beforeRecover = (
     await proxy('tools/call', {
-      name: 'rdk_originman_dance_replay_read',
+      name: 'rdk_dance_replay_read',
       arguments: { runId: 'run-recover-1' },
     })
   ).structuredContent;
@@ -871,7 +871,7 @@ test('Batch 3 UX fixes: schemas, multi-token catalog, idle GPU pick, resumeFromR
   assert.equal(beforeRecover.runDelivery.replay, 'recoverable');
   const afterRecover = (
     await proxy('tools/call', {
-      name: 'rdk_originman_dance_replay_read',
+      name: 'rdk_dance_replay_read',
       arguments: { runId: 'run-recover-1', recover: true },
     })
   ).structuredContent;

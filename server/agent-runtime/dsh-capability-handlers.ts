@@ -1442,7 +1442,7 @@ export function createDshCapabilityHandlers(
             code,
             routeMessage || '该制品尚未在平台制品台账登记（404），无法直接晋级。',
             404,
-            '若为 OriginMan 参考跟跳（reference-v2）模型上 RDK X5，无需走制品登记或晋级，请直接调用 rdk_originman_cpu_bundle_export({ runId }) 导出 X5 CPU 离线部署包；若属通用/MicroDuck 任务，平台无 rdk_artifact_register MCP 工具——请最多调用一次 rdk_artifacts_list 核对已登记 ID，若不存在请立即停止搜索并引导用户在工作台或 POST /api/sim2real/artifacts 登记后再晋级。',
+            '若为 OriginMan 参考跟跳（reference-v2）模型上 RDK X5，无需走制品登记或晋级，请直接调用 rdk_x5_bundle_export({ runId }) 导出 X5 CPU 离线部署包；若属通用/MicroDuck 任务，平台无 rdk_artifact_register MCP 工具——请最多调用一次 rdk_artifacts_list 核对已登记 ID，若不存在请立即停止搜索并引导用户在工作台或 POST /api/sim2real/artifacts 登记后再晋级。',
           );
         }
         fail(result.status, result.body, '制品生命周期操作失败');
@@ -1500,7 +1500,7 @@ export function createDshCapabilityHandlers(
             const state = str(studioDesktop.state) || 'disconnected';
             throw new CapabilityError(
               'SIM2REAL_NO_BOARD_CONNECTED',
-              `当前没有可用的已连接目标板卡（Studio Desktop 桥接状态：${state}）。请先在 RDK Studio 本机通过 Local Bridge / Studio Desktop 连接板卡并调用 rdk_device_discover / rdk_device_connect；若为 OriginMan 参考跟跳离线 CPU 包部署，请改用 rdk_originman_cpu_bundle_export 并在实机跑测后调用 rdk_deployment_record_board_run 登记结果。`,
+              `当前没有可用的已连接目标板卡（Studio Desktop 桥接状态：${state}）。请先在 RDK Studio 本机通过 Local Bridge / Studio Desktop 连接板卡并调用 rdk_device_discover / rdk_device_connect；若为 OriginMan 参考跟跳离线 CPU 包部署，请改用 rdk_x5_bundle_export 并在实机跑测后调用 rdk_deployment_record_board_run 登记结果。`,
             );
           }
         }

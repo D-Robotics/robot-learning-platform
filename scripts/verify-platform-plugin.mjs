@@ -327,7 +327,13 @@ function expectedCatalog() {
   );
 }
 
-export function verifyTools(tools, expected, documentedTools, verifiedOptionalTools = []) {
+export function verifyTools(
+  tools,
+  expected,
+  documentedTools,
+  verifiedOptionalTools = [],
+  shippedAs = new Map(),
+) {
   assert.ok(Array.isArray(tools));
   assert.deepEqual(
     tools.map((tool) => tool.name).sort(),
@@ -359,14 +365,17 @@ export function verifyTools(tools, expected, documentedTools, verifiedOptionalTo
       !(tool.annotations.readOnlyHint && tool.annotations.destructiveHint),
       `${tool.name} cannot be both read-only and destructive`,
     );
+    // A core tool shipped under a shorter wrapper name is documented under that name.
     assert.ok(
-      documentedTools.has(tool.name),
+      documentedTools.has(tool.name) || documentedTools.has(shippedAs.get(tool.name) ?? ''),
       `${tool.name} is missing from plugin skills/references`,
     );
   }
+  const shippedAliases = new Set(shippedAs.values());
   for (const name of documentedTools)
     assert.ok(
-      [...tools, ...verifiedOptionalTools].some((tool) => tool.name === name),
+      [...tools, ...verifiedOptionalTools].some((tool) => tool.name === name) ||
+        shippedAliases.has(name),
       `Plugin documentation advertises an unknown tool: ${name}`,
     );
 }
@@ -589,7 +598,7 @@ async function main(distribution) {
       'rdk_originman_dance_train',
       'rdk_originman_dance_evaluate',
       'rdk_originman_dance_acceptance',
-      'rdk_originman_dance_cpu_rehearse',
+      'rdk_x5_cpu_rehearse',
       'rdk_originman_teleop_configure',
       'rdk_originman_teleop_action',
       'rdk_originman_dance_iterate',
@@ -598,9 +607,9 @@ async function main(distribution) {
       'rdk_originman_board_calibrate',
       'rdk_originman_board_run',
       'rdk_originman_board_stop',
-      'rdk_originman_board_closed_loop',
+      'rdk_x5_closed_loop',
       'rdk_originman_simulator',
-      'rdk_deployment_record_board_run',
+      'rdk_record_board_run',
       'rdk_originman_evaluate',
       'rdk_originman_short_train',
       'rdk_originman_short_evaluate',
@@ -642,12 +651,21 @@ async function main(distribution) {
       );
     }
     const developmentNames = new Set(expected.tools.map((tool) => tool.name));
+    const { CORE_DEPLOYMENT_RECORD_BOARD_RUN_TOOL, DEPLOYMENT_RECORD_BOARD_RUN_TOOL } =
+      await import('../plugins/rdk-robot-learning-platform/scripts/experience-tool-catalog.mjs');
+    // Tools the plugin ships under a shorter name than the bundled core declares them.
+    const shippedAs = new Map([
+      [CORE_DEPLOYMENT_RECORD_BOARD_RUN_TOOL, DEPLOYMENT_RECORD_BOARD_RUN_TOOL.name],
+    ]);
     for (const name of developmentNames) {
+      const shipped = shippedAs.get(name) ?? name;
       assert.ok(
-        extendedTools.some((tool) => tool.name === name),
+        extendedTools.some((tool) => tool.name === shipped),
         `Missing shipped tool: ${name}`,
       );
     }
+    // The short wrapper stays a verified optional entry: it is compared against
+    // EXPERIENCE_TOOLS further down.
     const shippedExtras = extendedTools.filter((tool) => !developmentNames.has(tool.name));
     const invocation = mcpInvocation(
       path.join(installedRoot, path.relative(pluginRoot, portable.mcpFile)),
@@ -658,7 +676,13 @@ async function main(distribution) {
         RDK_ROBOT_LEARNING_PLATFORM_MCP_MODE: 'source',
       },
     );
-    verifyTools(await probeMcp(invocation, foreignCwd), expected, documentedTools, shippedExtras);
+    verifyTools(
+      await probeMcp(invocation, foreignCwd),
+      expected,
+      documentedTools,
+      shippedExtras,
+      shippedAs,
+    );
     verifyTools(
       await probeMcp(
         {
@@ -671,6 +695,7 @@ async function main(distribution) {
       expected,
       documentedTools,
       shippedExtras,
+      shippedAs,
     );
     for (const badRoot of [undefined, path.join(temporary, 'missing-root'), foreignCwd]) {
       const env = cleanEnvironment(unconfiguredFile);
@@ -710,6 +735,7 @@ async function main(distribution) {
       expected,
       documentedTools,
       shippedExtras,
+      shippedAs,
     );
     const malformedBinding = path.join(temporary, 'malformed-binding.json');
     fs.writeFileSync(malformedBinding, '{invalid json');
@@ -770,6 +796,7 @@ async function main(distribution) {
         expected,
         documentedTools,
         shippedExtras,
+        shippedAs,
       );
       console.log('[platform-plugin] compiled-only repository entry passed');
     } else {

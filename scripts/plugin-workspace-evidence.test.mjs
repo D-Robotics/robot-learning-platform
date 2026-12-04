@@ -638,7 +638,7 @@ test('OriginMan 参考跟跳 Run 在 workspace_inspect 中保留内嵌评测证�
   assert.equal(evidence.training.evaluationMode, 'embedded-in-run');
   assert.match(evidence.training.evaluationNote, /并非“未评测\/评审欠账”/);
   assert.equal(evidence.training.deploymentChannel, 'x5-cpu-bundle');
-  assert.match(evidence.training.deploymentNote, /rdk_originman_cpu_bundle_export/);
+  assert.match(evidence.training.deploymentNote, /rdk_x5_bundle_export/);
   assert.equal(evidence.training.runDelivery.deployment, 'x5-cpu-bundle');
   assert.equal(evidence.verdict, 'passed-improved');
   assert.doesNotMatch(evidence.studentReply, /本轮策略仅用于仿真|不可部署到真机/);

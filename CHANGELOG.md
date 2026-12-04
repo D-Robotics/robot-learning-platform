@@ -4,6 +4,13 @@
 （`npm run verify`）的提交；门禁含 API 契约、UI IA、escape 审计、训练溯源与
 本地 E2E 冒烟。
 
+## 1.1.0 — 2026-12-04
+
+- 五个工具改为短名，使其在 RDK Studio 中可被调用：`rdk_originman_cpu_bundle_export` → `rdk_x5_bundle_export`、`rdk_originman_dance_cpu_rehearse` → `rdk_x5_cpu_rehearse`、`rdk_originman_board_closed_loop` → `rdk_x5_closed_loop`、`rdk_originman_dance_replay_read` → `rdk_dance_replay_read`、`rdk_deployment_record_board_run` → `rdk_record_board_run`。Studio 1.7.0 会把超过 64 字符的调用名折叠成带哈希的别名，而其派发表无法解析该别名，导致这五个工具在清单中可见、调用却返回 Unknown tool。旧名不再提供；平台接口与插件内置核心仍使用 `rdk_deployment_record_board_run`。
+- 新增门禁：插件可暴露的每个工具名在 Studio 中的完整调用名不得超过 64 字符。
+- `totalSteps` / `additionalSteps` / `referenceTrainingSteps` 的参数说明注明须传 JSON 整数。Studio 在调用前按参数类型校验，传字符串会被宿主直接拒绝，请求不会到达插件。
+- 工作台「设备与发布」相关提示改为引用新的导出工具名。
+
 ## 1.0.2 — 2026-12-04
 
 - 训练 Worker 的 HTTP 接收时限由 10 秒放宽到 180 秒。跟跳请求体携带整条参考轨迹，在丢包的跨云隧道上需要数十秒才能传完，此前被 Worker 以 408 中止，平台随后记为“Worker 确认未收到该提交请求”。
