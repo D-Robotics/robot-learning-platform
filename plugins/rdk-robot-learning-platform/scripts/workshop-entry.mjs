@@ -9,7 +9,7 @@ export const WORKSHOP_TOOLS = [
   {
     name: 'rdk_workshop',
     description:
-      '打开或开始 OriginMan Workshop / 工作坊 / 舞蹈课堂（如“带我开启 Workshop”）用 intent=start；返回舞蹈准备页。回执提供当前平台完整页面。“继续”和“看看效果”已知原 Run 时传 runId，已知受扰恢复实验时传 contextId。学员在页面选择算力和预算。本工具不提交训练。' +
+      '打开或开始 OriginMan Workshop / 工作坊 / 舞蹈课堂（如“开始 OriginMan Workshop”“带我开启 OriginMan Workshop”）用 intent=start；返回舞蹈准备页。回执提供当前平台完整页面。“继续”和“看看效果”已知原 Run 时传 runId，已知受扰恢复实验时传 contextId。学员在页面选择算力和预算。本工具不提交训练。' +
       STUDIO_WORKSHOP_NAVIGATION +
       ' Qoder 按回执操作。',
     inputSchema: {

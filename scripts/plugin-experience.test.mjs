@@ -533,7 +533,7 @@ test('experience MCP preserves upstream tools, results and errors and exposes gu
   assert.ok(list.tools.some((t) => t.name === 'rdk_training_wait'));
   const guide = await proxy('tools/call', { name: 'rdk_experience_guide' });
   assert.match(guide.structuredContent.guide, /场景准备/);
-  assert.equal(guide.structuredContent.learnerInterface.entryPrompt, '带我开始 Workshop');
+  assert.equal(guide.structuredContent.learnerInterface.entryPrompt, '开始 OriginMan Workshop');
   assert.equal(guide.structuredContent.learnerInterface.inlineAppAvailable, false);
   assert.equal(guide.structuredContent.learnerInterface.diagnostics, 'on-demand');
   const passthrough = await proxy('tools/call', {
@@ -3423,8 +3423,13 @@ test('0.7.30 adds unambiguous reference verdicts, complete studioNavigation, and
   assert.equal(inspectTraining.training.runDelivery.deployment, 'x5-cpu-bundle');
   assert.ok(inspectTraining.nextChoices.length >= 2);
 
-  // 8. initialize.instructions enforces Studio load_tools, anti-JSON-RPC-bypass, and plain-Chinese anti-jargon rules
-  assert.match(init.instructions, /调用一次 mcp__studio__discover_configured_tools/);
+  // 8. initialize.instructions names the Studio 1.7 per-server search entry, anti-JSON-RPC-bypass, and plain-Chinese anti-jargon rules
+  assert.match(init.instructions, /先调用 mcp__rdk-robot-learning-platform__search/);
+  assert.match(
+    init.instructions,
+    /“开始 OriginMan Workshop”直接调 rdk_workshop\(\{intent:"start"\}\)/,
+  );
+  assert.match(init.instructions, /mcp__studio__discover_configured_tools/);
   assert.match(init.instructions, /严禁自己写本机脚本或直连 JSON-RPC 旁路/);
   assert.match(init.instructions, /严禁把底层 JSON 字段名/);
   assert.ok(Buffer.byteLength(init.instructions, 'utf8') < 9500);

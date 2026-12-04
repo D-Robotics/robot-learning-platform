@@ -504,7 +504,7 @@ export function pluginRuntimeIdentity() {
 }
 
 const RUN_LOOKUP_INSTRUCTIONS =
-  '收到完整 Run ID 或至少 8 位的 Run ID 前缀（包括只发一个 ID），或追问同一会话里刚刚确认的 Run 时，用 rdk_training_status({runId}) 实时查询原记录。Studio 尚未加载时，先用 mcp__studio__discover_configured_tools 或 load_tools.names 按目录返回的完整名登记，默认 mcp__rdk-robot-learning-platform__rdk_training_status；登记后在当前轮调用。唯一匹配时只用回执的完整 Run ID 和 studioNavigation 在右侧打开原结果。回执 stopWorkflow=true 时展示 studentReply 后结束，不查最新 Run、不列近期记录、不改查其他任务。';
+  '收到完整 Run ID 或至少 8 位的 Run ID 前缀（包括只发一个 ID），或追问同一会话里刚刚确认的 Run 时，用 rdk_training_status({runId}) 实时查询原记录。Studio 尚未加载时，先用 mcp__rdk-robot-learning-platform__search（或 mcp__studio__discover_configured_tools、load_tools.names）按目录返回的完整名登记，默认 mcp__rdk-robot-learning-platform__rdk_training_status；登记后在当前轮调用。唯一匹配时只用回执的完整 Run ID 和 studioNavigation 在右侧打开原结果。回执 stopWorkflow=true 时展示 studentReply 后结束，不查最新 Run、不列近期记录、不改查其他任务。';
 
 function runLookupFailure(identifier, code, httpStatus, accountId) {
   const accountHint =
@@ -1286,8 +1286,8 @@ export function experienceProxy(
           : {}),
         instructions:
           (result.instructions ?? '').replace(/[（(]Duck Lab[）)]/gi, '') +
-          '\n面向用户统一称 RDK Robot Learning Platform（RDK 机器人学习平台）。缺少目标工具时，Studio 调用一次 mcp__studio__discover_configured_tools，使用回执中的完整工具名；只有该搜索入口缺失且当前工具表有 load_tools 时，才用精确工具名查询一次。未找到、拒绝或调用失败后说明原因并结束，严禁把 rdk_* MCP 名传给 capability_invoke，严禁自己写本机脚本或直连 JSON-RPC 旁路。连接诊断用 rdk_platform_status，版本用 rdk_plugin_status，一句话全链路排查（账号/契约/平台/开发机GPU/X5真机/代理）直接用 rdk_preflight_doctor（云端连接下本机 18102 无监听无关）。' +
-          '\n入口路由：通用任务用 rdk_learning_guide；“带我开启 Workshop”直接调 rdk_workshop({intent:"start"}) 打开舞蹈工作台。凡目标包含“上 OriginMan 真机运行”，优先路由到可上真机的参考跟跳 v2：查预置、原子动作及同时询问的在线卡，用 rdk_originman_motion_library；只问预置传 kind:"presets"；导入本地 .d6a/.npz/.json 自定义动作或查看已导入列表用 rdk_originman_motion_import；预览用 rdk_originman_motion_preview，确认后原样传 nextArguments 给 rdk_originman_dance_train（支持 resumeFromRunId 断点续训，提交后先按 studioNavigation 打开训练可视化页再等待）。自动多轮调优（支持参考跟跳 v2 扩预算/续训达上机标准与节拍舞 v2 调奖）直接用 rdk_originman_dance_iterate；一键仿真验收用 rdk_originman_dance_acceptance；对比用 rdk_originman_dance_compare；3D 互动仿真试用策略用 rdk_originman_simulator。' +
+          '\n面向用户统一称 RDK Robot Learning Platform（RDK 机器人学习平台）。缺少目标工具时，先调用 mcp__rdk-robot-learning-platform__search 列出工具，再按完整名调用；该入口不在本轮时，改调一次 mcp__studio__discover_configured_tools 或 load_tools。仍未找到、拒绝或调用失败时，说明本轮未连接学习平台连接器并结束，严禁把 rdk_* MCP 名传给 capability_invoke，严禁自己写本机脚本或直连 JSON-RPC 旁路。连接诊断用 rdk_platform_status，版本用 rdk_plugin_status，一句话全链路排查（账号/契约/平台/开发机GPU/X5真机/代理）直接用 rdk_preflight_doctor（云端连接下本机 18102 无监听无关）。' +
+          '\n入口路由：通用任务用 rdk_learning_guide；“开始 OriginMan Workshop”直接调 rdk_workshop({intent:"start"}) 打开舞蹈工作台；未指明课程的“开启 Workshop”与视觉 Workshop 插件并存时先确认课程。凡目标包含“上 OriginMan 真机运行”，优先路由到可上真机的参考跟跳 v2：查预置、原子动作及同时询问的在线卡，用 rdk_originman_motion_library；只问预置传 kind:"presets"；导入本地 .d6a/.npz/.json 自定义动作或查看已导入列表用 rdk_originman_motion_import；预览用 rdk_originman_motion_preview，确认后原样传 nextArguments 给 rdk_originman_dance_train（支持 resumeFromRunId 断点续训，提交后先按 studioNavigation 打开训练可视化页再等待）。自动多轮调优（支持参考跟跳 v2 扩预算/续训达上机标准与节拍舞 v2 调奖）直接用 rdk_originman_dance_iterate；一键仿真验收用 rdk_originman_dance_acceptance；对比用 rdk_originman_dance_compare；3D 互动仿真试用策略用 rdk_originman_simulator。' +
           '\n算力与 Run：“有哪些算力机可用”“空闲 GPU”直接调 rdk_compute_resources_list；“models list”“有哪些模型”直接调 rdk_models_list；问插件当前能做什么先调 rdk_plugin_status({includeTools:true})，只基于 activeTools 汇总能力，不把隐藏工具、仓库命令或连接未验证的业务当成当前能力，切换默认开发机或一键部署 GPU/OriginMan 训练环境用 rdk_development_targets（switch-compute / deploy-compute）；严禁把训练算力机当成普通板卡用 device_connect_ssh / switch_device，也严禁绕过平台 SSH 裸跑离线脚本（如 train_motion.py）或 sleep 轮询。用户明确要求舞蹈跟跳训练预检时，用选定算力 ID 调 rdk_training_preflight（engine=originman-reference-ppo，device 按本次设置），预检结束后等待手动提交。查已知 Run 留存/ONNX/回放用 rdk_training_status，展示 artifactRetention、links.policyDownload 与已核验 links.replay（追问刚跑的 Run 时在当前轮按需登记后重新查询）；只有用户明确要求等待正在运行的任务时才用 rdk_training_wait。' +
           '\n' +
           RUN_LOOKUP_INSTRUCTIONS +
@@ -2253,7 +2253,7 @@ export function experienceProxy(
             clientContext: clientContext(),
             course: { name: 'OriginMan 舞蹈 Workshop', entryTool: 'rdk_workshop' },
             learnerInterface: {
-              entryPrompt: '带我开始 Workshop',
+              entryPrompt: '开始 OriginMan Workshop',
               locale: 'zh-CN',
               responseOrder: ['当前进度', '本次结果', '下一步'],
               notifyOn: ['stage-change', 'blocked', 'selection-required', 'completed'],

@@ -363,7 +363,7 @@ def write_studio_entries(add, studio):
         + platform + '\n\n'
         '1. 解压 ZIP，打开 Studio。\n'
         '2. 在扩展中心选择「添加 → 从目录导入插件」，选中解压后的插件目录。升级时选择覆盖安装。\n'
-        '3. 在扩展中心的 MCP 页测试 rdk-robot-learning-platform 的连接，成功后新建对话说「带我开启 Workshop」。首次访问账号数据按页面提示登录。\n\n'
+        '3. 在扩展中心的 MCP 页测试 rdk-robot-learning-platform 的连接，成功后新建对话说「开始 OriginMan Workshop」。首次访问账号数据按页面提示登录。\n\n'
         '只有早期 Studio 无法启动 MCP 或需要额外架构运行时时，才运行兼容安装器。' + launcher + '兼容安装器会核对 Studio 已导入的副本与连接。\n\n'
         '安装完成后，启动文件位于 Studio 的插件安装目录。解压来源可移走。'
         '如需停用此插件，也在 Studio 的 MCP 设置中停用机器人学习连接。\n'

@@ -6,7 +6,7 @@
 
 ## 1.0.0 — 2026-12-04
 
-- 为 Workshop、算力和模型查询补齐 Studio 的发现词和结束条件。能力说明以当前 MCP 的实际目录为准。
+- Workshop 入口指引对齐 Studio 1.7.0 的路由句式（须带 OriginMan 限定词），工具发现优先使用 `mcp__rdk-robot-learning-platform__search`；多门 Workshop 插件并存时先确认课程。能力说明以当前 MCP 的实际目录为准。
 - 受扰恢复关闭新建，保留原 Run ID 查询。Studio 通用 ZIP 的安装说明与平台下载入口对齐。
 - 舞蹈跟跳的选定 Worker 可单独执行环境预检，检查依赖、场景和计算设备，无需提交训练。
 

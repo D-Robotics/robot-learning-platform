@@ -322,7 +322,7 @@ export async function startWorkshop({
           ? ['连接暂时中断', '网络恢复后会核对原实验，无需重新开始。', '查看恢复方式', 'workshop-error']
           : ['当前步骤需要处理', '原实验和已经提交的任务会保留，可先重试读取状态。', '查看原因', 'workshop-error'];
     } else if (!session) {
-      guide = ['选择课程实验', '有实验就从列表接着做。第一次可以在聊天说“带我开始 Workshop”。', '查看实验列表', 'history'];
+      guide = ['选择课程实验', '有实验就从列表接着做。第一次可以在聊天说“开始 OriginMan Workshop”。', '查看实验列表', 'history'];
     } else if (ready) {
       if (reference && !$('comparison-recipe-help').hidden) {
         guide = ['修改上一轮配方', '可以直接选步数加倍，或只改一项自定义参数。确认后才会开训。', '选择要改的参数', 'budget-section'];
