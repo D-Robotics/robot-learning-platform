@@ -630,13 +630,18 @@ export async function handleOriginmanExperienceTool({
           : '';
       const hasToken =
         typeof payload.preflightToken === 'string' && payload.preflightToken.length > 0;
+      const nextSafeCommand =
+        typeof payload.nextSafeCommand === 'string' ? payload.nextSafeCommand.trim() : '';
+      const manualFollowup = nextSafeCommand
+        ? `请现场扶稳机器人并明确回复确认后，再在板端执行谨慎首跑：\`${nextSafeCommand}\`。`
+        : '当前回执缺少板端首跑命令。请重新执行只读自检以获取命令，本轮停在自检。';
       payload.studentReply =
         runSummary +
         `完整 X5 CPU 部署包已暂存至板端 \`${payload.stagedDir}\` 并完成只读 --preflight 自检（发送舵机指令 0 条${batt}）。` +
         (payload.preflightPassed
           ? hasToken
             ? `全部只读自检通过！如需调整个体零位可先说“做一下 18 路零位标定”；若已扶稳机器人，请在下一轮明确回复“确认启动”，我将通过平台托管以安全减权模式（safe）直接启动，跑完自动把真机记录写入台账。`
-            : `全部只读自检通过；请现场扶稳机器人并明确回复确认后，再在板端执行谨慎首跑：\`${payload.nextSafeCommand}\`。`
+            : `全部只读自检通过。${manualFollowup}`
           : `自检发现阻断项：${blockers.join(', ') || '详见 preflight 字段'}，可调用 rdk_originman_board_env(action:"prepare") 处理后重跑只读自检。`);
       if (payload.preflightPassed && hasToken) {
         payload.nextManagedRun = {

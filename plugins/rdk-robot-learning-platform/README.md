@@ -1,10 +1,12 @@
-# RDK Robot Learning 插件（Qoder / Studio） 1.1.0
+# RDK Robot Learning 插件（Qoder / Studio） 1.1.5
 
 **RDK Studio 下载通用 ZIP，解压后从扩展中心导入插件目录。** Windows x64 和 Apple 芯片 Mac 使用随包运行时。导入后在 MCP 页测试连接，再开新对话说「开始 OriginMan Workshop」。基础 ZIP 供 Qoder 和手工配置 MCP 的宿主使用，需先运行对应的 setup。详见 [Studio 安装与首次检查](references/workshop-first-run.md)。
 
 自建算力请看 [Worker 接入协议](references/runner-contract.md)，包括 `GET /healthz` 和 `POST /train`。
 
-1.1.2 修复 Studio 插件导入后 MCP 未登记的恢复路径。导入后请退出 Studio 并运行通用包安装器，重新打开 Studio 后测试连接。
+1.1.5 将 Studio 安装流程改为导入后先测试连接。如果检查失败或列表中缺少连接，请退出 Studio 并运行兼容安装器，再重新打开 Studio 测试连接。OriginMan 自检回执缺少首跑命令时会提示重新执行只读自检。
+
+1.1.2 修复 Studio 插件导入后 MCP 未登记的恢复路径。
 
 1.1.1 让 OriginMan Workshop 直接打开「数据与仿真」，并同步快检按钮提示和插件的板端运行登记工具目录。
 

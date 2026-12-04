@@ -8,7 +8,7 @@
     <link rel="stylesheet" href="./tokens.css?v=4" />
     <link rel="stylesheet" href="./experiment.css?v=studio-2" />
     <link rel="stylesheet" href="./downloads.css?v=3" />
-    <script type="module" src="./downloads-page.mjs?v=4"></script>
+    <script type="module" src="./downloads-page.mjs?v=5"></script>
     <script type="module" src="./camera-ai-downloads.mjs?v=1"></script>
   </head>
   <body>
@@ -37,7 +37,7 @@
           <h2 id="downloads-universal-title">Studio 通用包</h2>
         </div>
         <p>内置 Apple 芯片 Mac 和 Windows x64 的 Node 运行时。</p>
-        <p class="downloads-platform"><strong>适用机型</strong>：支持 Apple 芯片 Mac、Windows x64、Intel Mac 和 Windows ARM64。</p>
+        <p class="downloads-platform"><strong>适用机型</strong>：Apple 芯片 Mac 和 Windows x64。</p>
         <p class="downloads-env-hint" id="downloads-env-hint" role="status" hidden></p>
         <dl class="downloads-meta">
           <div><dt>版本</dt><dd data-field="version">读取中</dd></div>
@@ -51,10 +51,9 @@
         <ol class="downloads-steps">
           <li>解压 ZIP，得到 <code>rdk-robot-learning-platform</code> 目录。</li>
           <li>打开 RDK Studio，在扩展中心选择「添加 → 从目录导入插件」，选中该目录并启用；升级时勾选覆盖安装。</li>
-          <li>完全退出 Studio，双击包内的 <code>setup-studio-windows.cmd</code> 或 <code>setup-studio-macos.command</code> 登记 MCP 连接。</li>
-          <li>重新打开 Studio，在扩展中心的 MCP 页对「rdk-robot-learning-platform」点击「测试连接」，成功后新建对话说「开始 OriginMan Workshop」。首次访问账号数据时按页面提示登录。</li>
+          <li>在扩展中心的 MCP 页对「rdk-robot-learning-platform」点击「测试连接」，成功后新建对话说「开始 OriginMan Workshop」。首次访问账号数据时按页面提示登录。</li>
         </ol>
-        <p class="downloads-muted">Intel Mac 和 Windows ARM64 的运行时由安装器下载并校验。</p>
+        <p class="downloads-muted">如果连接测试失败或 MCP 列表没有该连接，请完全退出 Studio 后运行包内的 <code>setup-studio-windows.cmd</code> 或 <code>setup-studio-macos.command</code>。安装器会准备运行时并登记连接。重新打开 Studio 后再测试连接。</p>
       </section>
 
       <details class="downloads-details" id="downloads-history" hidden>
@@ -66,7 +65,7 @@
       <section class="downloads-card downloads-requirements" aria-labelledby="downloads-requirements-title">
         <h2 id="downloads-requirements-title">运行要求</h2>
         <ul>
-          <li>Studio 通用包使用 Node 24.15.0，由安装器选择或准备对应架构的运行时。</li>
+          <li>Studio 通用包内置 Windows x64 和 Apple 芯片 Mac 的 Node 24.15.0。</li>
           <li>需要访问 <code>rdkstudio.d-robotics.cc</code>。首次登录在浏览器完成一次授权，14 天内免登录。</li>
           <li>支持 macOS 与 Windows，不支持 Linux。训练与评测在平台的 GPU Worker 上运行，本机不需要 Python。</li>
           <li>下载后可以校验文件：<code>shasum -a 256 &lt;文件名&gt;</code>，输出应与上面列出的 SHA-256 一致。</li>
