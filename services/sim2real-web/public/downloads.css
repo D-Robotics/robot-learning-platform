@@ -1,0 +1,206 @@
+.downloads-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  max-width: 920px;
+  margin: auto;
+  padding: 32px 24px 64px;
+}
+.downloads-intro h1 {
+  margin-bottom: 12px;
+}
+.downloads-lead {
+  margin: 0;
+  color: var(--muted-strong);
+}
+.downloads-card {
+  min-width: 0;
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: var(--ui-radius-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+.downloads-card-primary {
+  border-color: var(--accent-ring);
+}
+.downloads-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.downloads-badge {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: var(--fs-meta);
+  font-weight: 650;
+}
+.downloads-card code,
+.downloads-requirements code {
+  overflow-wrap: anywhere;
+  font: var(--fs-meta)/1.6 var(--font-label);
+}
+.downloads-platform {
+  color: var(--muted-strong);
+}
+.downloads-env-hint {
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 2px solid var(--accent);
+  border-radius: 0 8px 8px 0;
+  background: var(--bg-soft);
+  color: var(--text);
+}
+.downloads-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 32px;
+  margin: 16px 0;
+  padding: 0;
+}
+.downloads-meta > div {
+  display: flex;
+  gap: 8px;
+}
+.downloads-meta dt {
+  color: var(--muted-strong);
+}
+.downloads-meta dd {
+  margin: 0;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.downloads-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.downloads-button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 10px 20px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: var(--accent-strong);
+  color: var(--white);
+  font-weight: 650;
+  text-decoration: none;
+}
+.downloads-button:hover {
+  background: var(--accent);
+}
+.downloads-button-secondary {
+  border-color: var(--line-strong);
+  background: var(--panel);
+  color: var(--text);
+}
+.downloads-button-secondary:hover {
+  border-color: var(--accent);
+  background: var(--panel);
+  color: var(--accent-text);
+}
+.downloads-copy {
+  min-height: 40px;
+}
+.downloads-sha {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin: 16px 0 0;
+  color: var(--muted-strong);
+  font-size: var(--fs-meta);
+}
+.downloads-sha code {
+  color: var(--text);
+}
+.downloads-steps {
+  margin: 20px 0 0;
+  padding-left: 24px;
+}
+.downloads-steps li {
+  padding: 4px 0;
+}
+.downloads-muted {
+  margin-bottom: 0;
+  color: var(--muted-strong);
+  font-size: var(--fs-meta);
+}
+.downloads-details {
+  padding: 16px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--ui-radius-lg);
+  background: var(--panel);
+}
+.downloads-details > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.downloads-details[open] > summary {
+  margin-bottom: 16px;
+}
+.downloads-alt-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.downloads-alt-grid .downloads-card {
+  padding: 20px;
+  box-shadow: none;
+}
+.downloads-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.downloads-history-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-soft);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+}
+.downloads-history-list strong {
+  font-weight: 650;
+}
+.downloads-requirements ul {
+  margin: 0;
+  padding-left: 24px;
+}
+.downloads-requirements li {
+  padding: 4px 0;
+}
+.downloads-status {
+  margin: 0;
+  color: var(--muted-strong);
+  font-size: var(--fs-meta);
+}
+.downloads-status:empty {
+  display: none;
+}
+@media (max-width: 720px) {
+  .downloads-layout {
+    gap: 20px;
+    padding: 24px 16px 48px;
+  }
+  .downloads-card {
+    padding: 20px;
+  }
+  .downloads-alt-grid {
+    grid-template-columns: 1fr;
+  }
+}

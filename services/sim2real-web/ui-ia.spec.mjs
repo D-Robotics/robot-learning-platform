@@ -116,8 +116,8 @@ assert.match(
 );
 assert.match(
   html,
-  /<a[^>]*role="menuitem"[^>]*href="https:\/\/rdkstudio\.d-robotics\.cc\/ducklab-mcp\/plugins\/rdk-robot-learning-platform-studio-universal-latest\.zip"[^>]*download[^>]*>下载 Studio 学习插件<\/a>/,
-  'the workbench offers one Studio download for Windows and macOS',
+  /<a[^>]*role="menuitem"[^>]*href="\.\/downloads\.html"[^>]*>下载 Studio 学习插件<\/a>/,
+  'the workbench sends learners to the plugin download page',
 );
 assert.match(
   html,
@@ -944,3 +944,44 @@ assert.match(
   /<a class="brand"[\s\S]{0,300}<strong>学习工作台<\/strong>/,
   'workbench brand must stay distinct from the RDK Studio main shell',
 );
+
+// ---- plugin download page: three package forms, usable before the manifest loads ----
+const downloadsPage = fs.readFileSync(path.join(here, 'public/downloads.html'), 'utf8');
+assert.match(
+  downloadsPage,
+  /<script type="module" src="\.\/downloads-page\.mjs[^"]*"><\/script>/,
+  'the download page loads its behaviour from an external module',
+);
+assert.doesNotMatch(
+  downloadsPage,
+  /<script(?![^>]*\ssrc=)[^>]*>[^<]*\S|\son\w+\s*=|javascript:/i,
+  'the download page has no inline script or handler attribute (CSP script-src self)',
+);
+const downloadsCard = (role) =>
+  downloadsPage.match(new RegExp(`<section[^>]*data-package="${role}"[\\s\\S]*?</section>`))?.[0] ??
+  '';
+for (const [role, latest] of [
+  ['universal', 'rdk-robot-learning-platform-studio-universal-latest.zip'],
+  ['darwin', 'rdk-robot-learning-platform-studio-darwin-arm64-latest.zip'],
+  ['base', 'rdk-robot-learning-platform-latest.zip'],
+]) {
+  const card = downloadsCard(role);
+  assert.ok(card, `download page must offer the ${role} package`);
+  assert.match(
+    card,
+    new RegExp(
+      `href="https://rdkstudio\\.d-robotics\\.cc/ducklab-mcp/plugins/${latest.replaceAll('.', '\\.')}"`,
+    ),
+    `${role} download works before the manifest loads`,
+  );
+  assert.match(card, /data-field="version"/);
+  assert.match(card, /data-field="sha256"/);
+}
+assert.match(downloadsPage, /开始 OriginMan Workshop/, 'install steps use the entry Studio routes');
+assert.match(downloadsPage, /Qoder本机导入包\.zip/, 'the base package explains the Qoder import');
+assert.match(
+  downloadsPage,
+  /id="downloads-status"[^>]*role="status"/,
+  'manifest failures are announced',
+);
+assert.equal((downloadsPage.match(/<h1/g) || []).length, 1, 'download page has one h1');
