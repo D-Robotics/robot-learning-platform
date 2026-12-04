@@ -451,6 +451,7 @@ const loadedSources = Object.fromEntries(
     'short-training.mjs',
     'plugin-auth.mjs',
     'authenticated-core.mjs',
+    'battery-gate.mjs',
     'plugin-errors.mjs',
     'course-setup.mjs',
     'submission-journal.mjs',
@@ -1293,7 +1294,7 @@ export function experienceProxy(
           '\n' +
           RUN_LOOKUP_INSTRUCTIONS +
           WORKSPACE_EVIDENCE_INSTRUCTIONS +
-          '\n硬件与部署边界：硬件工具仅按明确请求调用，不绕过阻断。在 RDK Studio 内连上板卡后需要安装或升级板端 rdk-board-agent 时，先获用户确认再调 rdk_originman_board_env({action:"deploy-agent", confirm:true})（Studio 连板或云端私网自动拉取带 SHA-256 校验的离线安装包，按返回单文件上传 zipPath 到 remoteZipPath 并执行 oneShotInstallCommand 一键安装启服验活，无需源码仓库）。OriginMan 参考跟跳（reference-v2）严禁误走通用的 rdk_artifact_promote / rdk_deployment_preflight / rdk_board_policy_stage/load/start。在 RDK Studio 桌面/桥接连板或无服务端直连 SSH 隧道时，首选只读工具 rdk_x5_bundle_export（内置纯 NumPy 50 Hz 引擎，免装 onnxruntime，单文件上传 zipPath + 执行 boardWorkflow.oneShotPreflightCommand 零致动自检，停下汇报电压/IMU/舵机状态并等下一轮明确扶机确认后再执行 --safe --confirm YES，跑完用 rdk_record_board_run 回写台账）；若已建立服务端直连 SSH 隧道且装有新版 BoardAgent，可走托管接口（rdk_originman_board_env → rdk_x5_cpu_rehearse(mode="stage-preflight")，缺工具时走上面的 Studio 搜索规则，仅在唯一匹配时继续 → 可选 rdk_originman_board_calibrate → 扶机确认后 rdk_originman_board_run / status / stop），托管遇隧道 503 或旧版 Agent 时立即改走 rdk_x5_bundle_export。节拍舞 dance-v2 仅支持仿真、零致动验收与闭环视频（rdk_x5_closed_loop），不能上真机。' +
+          '\n硬件与部署边界：硬件工具仅按明确请求调用，不绕过阻断。在 RDK Studio 内连上板卡后需要安装或升级板端 rdk-board-agent 时，先获用户确认再调 rdk_originman_board_env({action:"deploy-agent", confirm:true})（Studio 连板或云端私网自动拉取带 SHA-256 校验的离线安装包，按返回单文件上传 zipPath 到 remoteZipPath 并执行 oneShotInstallCommand 一键安装启服验活，无需源码仓库）。OriginMan 参考跟跳（reference-v2）严禁误走通用的 rdk_artifact_promote / rdk_deployment_preflight / rdk_board_policy_stage/load/start。在 RDK Studio 桌面/桥接连板或无服务端直连 SSH 隧道时，首选只读工具 rdk_x5_bundle_export（内置纯 NumPy 50 Hz 引擎，免装 onnxruntime，单文件上传 zipPath + 执行 boardWorkflow.oneShotPreflightCommand 零致动自检，停下汇报电压/IMU/舵机状态并等下一轮明确扶机确认后再执行 --alpha 1.0 --speed 1.0 --confirm YES（用户要求减权时才加 --safe），跑完用 rdk_record_board_run 回写台账）；若已建立服务端直连 SSH 隧道且装有新版 BoardAgent，可走托管接口（rdk_originman_board_env → rdk_x5_cpu_rehearse(mode="stage-preflight")，缺工具时走上面的 Studio 搜索规则，仅在唯一匹配时继续 → 可选 rdk_originman_board_calibrate → 扶机确认后 rdk_originman_board_run / status / stop），托管遇隧道 503 或旧版 Agent 时立即改走 rdk_x5_bundle_export。节拍舞 dance-v2 仅支持仿真、零致动验收与闭环视频（rdk_x5_closed_loop），不能上真机。' +
           '\n' +
           STUDIO_WORKSHOP_NAVIGATION +
           ' 认证：需登录时提示「连接学习平台」，确认后调 rdk_auth_login（Studio 优先 openBrowser:false + studio_open_url），一次授权 14 天免登，不索取密码/Cookie。' +

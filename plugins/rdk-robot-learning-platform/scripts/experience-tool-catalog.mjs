@@ -526,7 +526,7 @@ export const ORIGINMAN_BOARD_RUN_TOOL = {
   name: 'rdk_originman_board_run',
   title: 'OriginMan · 平台托管 X5 真机启动',
   description:
-    '在完成 stage-preflight 自检且用户明确回复确认扶稳机器人后，通过平台与 BoardAgent 托管在 RDK X5 上运行 OriginMan 参考跟跳策略（免 SSH 拼命令）。强制要求有效 preflightToken 与 confirm="YES"；默认 mode="safe" 减权首跑，稳后可阶梯放权至 staged / full。',
+    '在完成 stage-preflight 自检且用户明确回复确认扶稳机器人后，通过平台与 BoardAgent 托管在 RDK X5 上运行 OriginMan 参考跟跳策略（免 SSH 拼命令）。强制要求有效 preflightToken 与 confirm="YES"；默认 mode="full"（1:1 原速直跑），仅在用户明确要求减权时才传 safe / staged。',
   inputSchema: {
     type: 'object',
     additionalProperties: false,
@@ -543,7 +543,8 @@ export const ORIGINMAN_BOARD_RUN_TOOL = {
       mode: {
         type: 'string',
         enum: ['safe', 'staged', 'full'],
-        description: 'safe(0.25/0.5 首跑默认)、staged(0.6/1.0)、full(1.0/1.0)。',
+        description:
+          'full(1.0/1.0，默认)、staged(0.6/1.0)、safe(0.25/0.5)；仅在用户明确要求减权时传 staged 或 safe。',
       },
       stopOriginmanService: { type: 'boolean' },
       seconds: { type: 'number', minimum: 1, maximum: 300 },
