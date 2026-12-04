@@ -281,8 +281,19 @@ test('demo-sim2real automatically avoids a busy default port and serves /readyz 
   }
   const readyRes = await fetch(`${origin}/readyz`);
   assert.equal(readyRes.status, 200);
-  const workshopRes = await fetch(`${origin}/workshop.html`);
-  assert.equal(workshopRes.status, 200);
+  for (const [query, location] of [
+    ['', '/?robot=originman#simulate'],
+    [
+      '?course=dance&start=1&computeResourceId=worker-1',
+      '/?robot=originman&computeResourceId=worker-1#simulate',
+    ],
+    ['?course=recovery&setup=1&computeResourceId=invalid%2Fworker', '/?robot=originman#simulate'],
+    ['?context=lesson-1', '/experiment.html?context=lesson-1'],
+  ]) {
+    const workshopRes = await fetch(`${origin}/workshop.html${query}`, { redirect: 'manual' });
+    assert.equal(workshopRes.status, 302);
+    assert.equal(workshopRes.headers.get('location'), location);
+  }
   const overviewRes = await fetch(`${origin}/api/v1/duck/overview`);
   assert.equal(overviewRes.status, 200);
   const overviewJson = await overviewRes.json();
