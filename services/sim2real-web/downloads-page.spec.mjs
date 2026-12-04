@@ -140,7 +140,7 @@ test('files outside the public download host are never linked', () => {
 test('the machine hint follows the client platform and architecture', () => {
   assert.match(
     environmentHint({ os: 'macos', architecture: 'arm', bitness: '64' }),
-    /Apple 芯片 Mac/,
+    /Apple 芯片 Mac.*导入后先测试 MCP 连接/,
   );
   assert.match(environmentHint({ os: 'macos', architecture: 'x86', bitness: '64' }), /Intel Mac/);
   assert.match(
@@ -149,9 +149,9 @@ test('the machine hint follows the client platform and architecture', () => {
   );
   assert.match(
     environmentHint({ os: 'windows', architecture: 'x86', bitness: '64' }),
-    /Windows x64/,
+    /Windows x64.*导入后先测试 MCP 连接/,
   );
-  assert.match(environmentHint({ os: 'macos' }), /导入通用包后运行安装器登记 MCP.*Intel 芯片/);
+  assert.match(environmentHint({ os: 'macos' }), /确认使用 Apple 芯片.*测试 MCP 连接/);
   assert.equal(environmentHint({ os: 'linux', architecture: 'x86', bitness: '64' }), '');
   assert.equal(environmentHint(), '');
 });

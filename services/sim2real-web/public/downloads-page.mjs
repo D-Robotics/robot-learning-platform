@@ -79,14 +79,14 @@ export function environmentHint({ os, architecture, bitness } = {}) {
   const arm = architecture === 'arm' && bitness === '64';
   const x64 = architecture === 'x86' && bitness === '64';
   if (os === 'macos') {
-    if (arm) return '当前浏览器运行在 Apple 芯片 Mac 上。通用包已内置运行时，导入后运行安装器登记 MCP。';
-    if (x64) return '当前浏览器运行在 Intel Mac 上。导入后运行 setup-studio-macos.command，它会准备运行时并登记 MCP。';
-    return '当前浏览器运行在 Mac 上。导入通用包后运行安装器登记 MCP，Intel 芯片需要下载运行时。';
+    if (arm) return '当前浏览器运行在 Apple 芯片 Mac 上。通用包已内置运行时，导入后先测试 MCP 连接。';
+    if (x64) return '当前浏览器运行在 Intel Mac 上。此版通用包面向 Apple 芯片 Mac。';
+    return '在“关于本机”确认使用 Apple 芯片后，导入通用包并测试 MCP 连接。';
   }
   if (os === 'windows') {
-    if (x64) return '当前浏览器运行在 Windows x64 上。通用包已内置运行时，导入后运行安装器登记 MCP。';
-    if (arm) return '当前浏览器运行在 Windows ARM64 上。导入后运行 setup-studio-windows.cmd，它会准备运行时并登记 MCP。';
-    return '当前浏览器运行在 Windows 上。导入通用包后运行安装器登记 MCP，ARM64 需要下载运行时。';
+    if (x64) return '当前浏览器运行在 Windows x64 上。通用包已内置运行时，导入后先测试 MCP 连接。';
+    if (arm) return '当前浏览器运行在 Windows ARM64 上。此版通用包面向 Windows x64。';
+    return '在 Windows“系统 → 系统信息”中确认系统类型为 x64 后，导入通用包并测试 MCP 连接。';
   }
   return '';
 }

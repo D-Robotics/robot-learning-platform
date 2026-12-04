@@ -351,8 +351,8 @@ def write_studio_entries(add, studio):
         },
     }}}), 0o100644)
     if studio['universal']:
-        platform = '此包适用于 Windows x64 和 Apple 芯片 Mac（已内置对应 Node.js 运行时）；Intel Mac 与 Windows ARM64 双击下方安装器也会自动拉取校验版运行时。'
-        launcher = 'Windows 双击 setup-studio-windows.cmd，macOS 双击 setup-studio-macos.command。安装器会选择或准备本机架构的运行时。'
+        platform = '此包适用于 Windows x64 和 Apple 芯片 Mac，已内置对应的 Node.js 运行时。'
+        launcher = 'Windows 双击 setup-studio-windows.cmd，macOS 双击 setup-studio-macos.command。'
     else:
         target = studio['runtimes'][0]['target']
         platform = '此包适用于 ' + target + '，已包含 Node.js 运行时。'
@@ -363,9 +363,9 @@ def write_studio_entries(add, studio):
         + platform + '\n\n'
         '1. 解压 ZIP，打开 Studio。\n'
         '2. 在扩展中心选择「添加 → 从目录导入插件」，选中解压后的插件目录。升级时选择覆盖安装。\n'
-        '3. 完全退出 Studio，运行解压目录中的安装器。' + launcher + '\n'
-        '4. 重新打开 Studio，在扩展中心的 MCP 页测试 rdk-robot-learning-platform 的连接，成功后新建对话说「开始 OriginMan Workshop」。首次访问账号数据按页面提示登录。\n\n'
-        '安装器会核对 Studio 已导入的副本，登记学习平台 MCP 连接。\n\n'
+        '3. 在扩展中心的 MCP 页测试 rdk-robot-learning-platform 的连接。成功后新建对话说「开始 OriginMan Workshop」。首次访问账号数据时按页面提示登录。\n\n'
+        '如果连接检查失败或 MCP 列表没有该连接，请完全退出 Studio 后运行兼容安装器。'
+        + launcher + '安装器会准备运行时、核对已导入的副本并登记连接。重新打开 Studio 后再测试连接。\n\n'
         '安装完成后，启动文件位于 Studio 的插件安装目录。解压来源可移走。'
         '如需停用此插件，也在 Studio 的 MCP 设置中停用机器人学习连接。\n'
     ).encode(), 0o100644)

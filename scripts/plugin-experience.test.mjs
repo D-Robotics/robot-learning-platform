@@ -2731,7 +2731,9 @@ test('rdk_x5_cpu_rehearse supports stage-preflight mode without authorizing moti
         preflight: { ok: true, batteryMv: 13200, blockers: [] },
         motorsTouched: false,
         motionAuthorized: false,
-        nextSafeCommand: 'cd /root/... && python3 act_onnx.py --bundle . --safe --confirm YES',
+        ...(args.runId !== 'run-ref-missing-command' && {
+          nextSafeCommand: 'cd /root/... && python3 act_onnx.py --bundle . --safe --confirm YES',
+        }),
       };
     },
   });
@@ -2747,6 +2749,15 @@ test('rdk_x5_cpu_rehearse supports stage-preflight mode without authorizing moti
   assert.equal(res.motorsTouched, false);
   assert.equal(res.motionAuthorized, false);
   assert.match(res.studentReply, /只读 --preflight 自检.*13\.20V.*--safe --confirm YES/);
+  const missingCommand = (
+    await proxy('tools/call', {
+      name: 'rdk_x5_cpu_rehearse',
+      arguments: { runId: 'run-ref-missing-command', deviceId: 'x5-01', mode: 'stage-preflight' },
+    })
+  ).structuredContent;
+  assert.match(missingCommand.studentReply, /缺少板端首跑命令.*本轮停在自检/);
+  assert.doesNotMatch(missingCommand.studentReply, /undefined|--confirm YES/);
+  assert.equal(missingCommand.nextManagedRun, undefined);
 });
 
 test('0.7.25 purifies initialize.instructions against hidden toolsets and drops repeated simulation-only board prefixes', async () => {

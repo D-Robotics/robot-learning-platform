@@ -855,7 +855,7 @@ test('concurrent cookie() calls coalesce /api/sso/session while sequential revoc
 test('plugin auth accepts user-center rdk_sim2real_uc_session cookies in private cache', async (t) => {
   const f = fixture(t);
   const ucCookie = 'rdk_sim2real_uc_session=uc-token-123';
-  const auth = createPluginAuth({
+  const options = {
     env: { RDK_SIM2REAL_MCP_BASE_URL: base },
     cacheDirectory: f.dir,
     now: f.now,
@@ -863,33 +863,25 @@ test('plugin auth accepts user-center rdk_sim2real_uc_session cookies in private
     fetchImpl: async (url, init = {}) => {
       if (String(url) === base + '/api/sso/session') {
         return init.headers?.cookie === ucCookie
-          ? new Response(JSON.stringify({ ok: true, identity: { accountId: 'uc-alice' } }), {
-              status: 200,
-              headers: { 'content-type': 'application/json' },
-            })
-          : new Response('{}', { status: 401 });
+          ? Response.json({ ok: true, identity: { accountId: 'uc-alice' } })
+          : Response.json({}, { status: 401 });
       }
-      return f.fetchImpl(url, init);
+      const response = await f.fetchImpl(url, init);
+      if (!new URL(url).pathname.endsWith('/poll') || response.status !== 200) return response;
+      return Response.json({ ...(await response.json()), accountId: 'uc-alice', cookie: ucCookie });
     },
-  });
-  const cacheScope = base;
-  const { createHash } = await import('node:crypto');
-  const cacheFile = path.join(
-    f.dir,
-    createHash('sha256').update(cacheScope).digest('hex') + '.json',
-  );
-  fs.writeFileSync(
-    cacheFile,
-    JSON.stringify({
-      platformUrl: base,
-      accountId: 'uc-alice',
-      cookie: ucCookie,
-      expiresAt: f.now() + 60_000,
-    }),
-    { mode: 0o600 },
-  );
-  const status = await auth.status();
+  };
+  const auth = createPluginAuth(options);
+  await auth.call('rdk_auth_login', { openBrowser: false });
+  f.approve();
+  assert.equal((await auth.status()).authenticated, true);
+  const files = fs.readdirSync(f.dir);
+  assert.equal(files.length, 1);
+  assertPrivateCacheFile(path.join(f.dir, files[0]), [ucCookie]);
+
+  const restarted = createPluginAuth(options);
+  const status = await restarted.status();
   assert.equal(status.authenticated, true);
   assert.equal(status.accountId, 'uc-alice');
-  assert.equal(await auth.cookie(), ucCookie);
+  assert.equal(await restarted.cookie(), ucCookie);
 });
