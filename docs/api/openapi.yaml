@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: RDK Robot Learning Platform API
-  version: 1.0.1
+  version: 1.0.2
   description: >-
     Versioned control-plane contract for the standalone MicroDuck/RDK Duck
     Sim2Real workflow. The legacy /api/sim2real paths are aliases.

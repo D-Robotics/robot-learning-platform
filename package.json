@@ -1,6 +1,6 @@
 {
   "name": "@d-robotics/robot-learning-platform",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": false,
   "description": "RDK-X5 × MicroDuck robot learning platform for browser simulation, RL training, model artifacts, Sim2Real evaluation, and deployment.",
   "homepage": "https://github.com/D-Robotics/robot-learning-platform#readme",
@@ -95,7 +95,7 @@
     "verify:deployment": "node scripts/verify-deployment-assets.mjs",
     "verify:security": "npm run verify:dependency-security && node scripts/verify-release-security.mjs",
     "verify:examples": "node scripts/verify-examples.mjs",
-    "verify:local-worker": "node services/sim2real-web/local-training-worker.test.mjs && node services/sim2real-web/local-training-cancel.test.mjs && node services/sim2real-web/local-training-reference-screen.test.mjs",
+    "verify:local-worker": "node services/sim2real-web/local-training-worker.test.mjs && node services/sim2real-web/local-training-cancel.test.mjs && node services/sim2real-web/local-training-reference-screen.test.mjs && node services/sim2real-web/local-training-http-timeouts.test.mjs",
     "verify:board-agent": "node services/sim2real-web/local-board-agent.test.mjs",
     "verify:gpu-agent": "node scripts/local-gpu-agent.test.mjs",
     "verify:mcp": "vitest run --configLoader runner services/duck-lab-mcp",

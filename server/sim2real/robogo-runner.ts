@@ -34,6 +34,11 @@ import { Sim2RealError } from './sim2real-errors.js';
 import { resolveTaskPack } from '../../scripts/resolve-task-pack.mjs';
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+// Slow classroom tunnels deliver whole-trajectory request bodies at tens of KB per second.
+const LAUNCH_MIN_UPLOAD_BYTES_PER_SECOND = 16_000;
+const LAUNCH_MAX_TIMEOUT_MS = 120_000;
+// A 408 means the Worker closed the request before its body arrived, so nothing ran.
+const LAUNCH_REQUEST_TIMEOUT_RETRIES = 1;
 const MAX_RESPONSE_BYTES = 1_000_000;
 const SAFE_IDEMPOTENCY_KEY = /^[\x21-\x7e]{1,128}$/;
 
@@ -387,6 +392,12 @@ function boundedTimeout(raw: unknown): number {
   return Number.isFinite(value)
     ? Math.min(60_000, Math.max(3_000, Math.round(value)))
     : DEFAULT_TIMEOUT_MS;
+}
+
+/** Two slow uploads (first attempt plus the 408 retry) on top of the base budget. */
+function launchTimeoutForBody(bytes: number): number {
+  const uploadMs = ((2 * bytes) / LAUNCH_MIN_UPLOAD_BYTES_PER_SECOND) * 1000;
+  return Math.round(Math.min(LAUNCH_MAX_TIMEOUT_MS, DEFAULT_TIMEOUT_MS + uploadMs));
 }
 
 async function boundedResponseText(response: Response): Promise<string> {
@@ -1285,12 +1296,25 @@ export async function requestRobogoTraining(input: {
       '',
   );
   const idempotencyKey = safeIdempotencyKey(input.idempotencyKey);
-  const timeoutMs = boundedTimeout(input.timeoutMs);
+  const body = JSON.stringify(
+    runnerPayload(
+      accountId,
+      input.manifest,
+      input.training,
+      input.resumeFrom,
+      input.taskId,
+      idempotencyKey,
+      input.demonstrations,
+    ),
+  );
+  const timeoutMs =
+    input.timeoutMs === undefined
+      ? launchTimeoutForBody(body.length)
+      : boundedTimeout(input.timeoutMs);
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    let response: Response;
-    try {
-      response = await fetchImpl(url, {
+    const post = () =>
+      fetchImpl(url, {
         method: 'POST',
         signal: controller.signal,
         redirect: 'error',
@@ -1307,18 +1331,21 @@ export async function requestRobogoTraining(input: {
             : {}),
           'User-Agent': 'RDKStudio/1.0 (+sim2real-runner)',
         },
-        body: JSON.stringify(
-          runnerPayload(
-            accountId,
-            input.manifest,
-            input.training,
-            input.resumeFrom,
-            input.taskId,
-            idempotencyKey,
-            input.demonstrations,
-          ),
-        ),
+        body,
       });
+    let response: Response;
+    try {
+      response = await post();
+      // The retry cannot duplicate a launch: the Worker never read the first body and both
+      // attempts carry the same idempotency key.
+      for (
+        let attempt = 0;
+        response.status === 408 && attempt < LAUNCH_REQUEST_TIMEOUT_RETRIES;
+        attempt++
+      ) {
+        await boundedResponseText(response).catch(() => undefined);
+        response = await post();
+      }
     } catch (error) {
       throw unknownOutcomeError(error);
     }
@@ -1437,8 +1464,22 @@ export async function screenOriginmanReferenceWaitingForSlot(
 ): ReturnType<typeof screenOriginmanReferenceWithWorker> {
   const deadline = Date.now() + (options.waitMs ?? originmanScreenBusyWaitMs());
   const random = options.random ?? Math.random;
+  let discardedRequests = 0;
   for (let attempt = 0; ; attempt++) {
-    const result = await screenOriginmanReferenceWithWorker(input);
+    let result: Awaited<ReturnType<typeof screenOriginmanReferenceWithWorker>>;
+    try {
+      result = await screenOriginmanReferenceWithWorker(input);
+    } catch (error) {
+      // A 408 means the Worker closed the request before its body arrived, so nothing was
+      // screened; asking again is safe and rides out a stall on a slow tunnel.
+      const discarded = error instanceof ReferenceScreenWorkerError && error.workerStatus === 408;
+      const remaining = deadline - Date.now();
+      if (!discarded || discardedRequests >= 2 || remaining <= 0 || options.signal?.aborted)
+        throw error;
+      discardedRequests += 1;
+      await abortableDelay(Math.min(remaining, 1_000), options.signal);
+      continue;
+    }
     if (!('busy' in result) || !result.busy) return result;
     const remaining = deadline - Date.now();
     if (remaining <= 0 || options.signal?.aborted) return result;

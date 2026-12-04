@@ -138,6 +138,36 @@ describe('OriginMan screening failure classification', () => {
     });
   });
 
+  it('asks again when the Worker discards a request with 408, then gives up with the cause', async () => {
+    let calls = 0;
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      calls++;
+      if (calls === 1) return new Response('request timeout', { status: 408 });
+      const body = String(init?.body ?? '');
+      return Response.json({
+        ok: true,
+        referenceSha256: createHash('sha256').update(body).digest('hex'),
+        stanceProfile: 'legacy-stance',
+      });
+    }) as typeof fetch;
+    expect(await screenOriginmanReferenceWaitingForSlot(input, { waitMs: 10_000 })).toEqual({
+      unsupportedStance: true,
+    });
+    expect(calls).toBe(2);
+
+    calls = 0;
+    globalThis.fetch = (async () => {
+      calls++;
+      return new Response('request timeout', { status: 408 });
+    }) as typeof fetch;
+    const startedAt = Date.now();
+    await expect(
+      screenOriginmanReferenceWaitingForSlot(input, { waitMs: 10_000 }),
+    ).rejects.toMatchObject({ reason: 'worker_unavailable', workerStatus: 408 });
+    expect(calls).toBe(3);
+    expect(Date.now() - startedAt).toBeLessThan(6_000);
+  });
+
   it('treats a receipt that fails verification as a non-retryable Worker defect', async () => {
     globalThis.fetch = (async () =>
       Response.json({ ok: true, referenceSha256: 'a'.repeat(64) })) as typeof fetch;

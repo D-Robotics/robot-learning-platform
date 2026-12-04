@@ -143,6 +143,42 @@ describe('RoboGo Sim2Real runner adapter', () => {
     expect(JSON.stringify(captured?.body)).not.toContain('shell');
   });
 
+  it('retries a 408 once because the Worker discarded the request before reading it', async () => {
+    const request = {
+      accountId: 'alice',
+      manifest: BUILTIN_MICRODUCK_MODEL.manifest,
+      runnerUrl: 'https://runner.example.test/train',
+      idempotencyKey: 'same-launch-key',
+    } as const;
+    const idempotencyKeys: string[] = [];
+    const result = await requestRobogoTraining({
+      ...request,
+      fetchImpl: (async (_input, init) => {
+        idempotencyKeys.push(String(new Headers(init?.headers).get('idempotency-key')));
+        return idempotencyKeys.length === 1
+          ? new Response('request timeout', { status: 408 })
+          : new Response(JSON.stringify({ status: 'queued', runId: 'retry-run-1' }), {
+              status: 202,
+              headers: { 'content-type': 'application/json' },
+            });
+      }) as typeof fetch,
+    });
+    expect(result.externalRunId).toBe('retry-run-1');
+    expect(idempotencyKeys).toEqual(['same-launch-key', 'same-launch-key']);
+
+    let attempts = 0;
+    await expect(
+      requestRobogoTraining({
+        ...request,
+        fetchImpl: (async () => {
+          attempts += 1;
+          return new Response('request timeout', { status: 408 });
+        }) as typeof fetch,
+      }),
+    ).rejects.toSatisfy((error: unknown) => isSim2RealRunnerOutcomeUnknown(error));
+    expect(attempts).toBe(2);
+  });
+
   it('does not expose an unsafe runner URL returned by the external service', async () => {
     const result = await requestRobogoTraining({
       accountId: 'alice',
