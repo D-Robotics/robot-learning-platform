@@ -880,3 +880,77 @@ test('Batch 3 UX fixes: schemas, multi-token catalog, idle GPU pick, resumeFromR
   assert.equal(afterRecover.runDelivery.replay, 'simulation');
   assert.ok(afterRecover.links?.danceVideo);
 });
+
+test('a wrong-typed training budget is an invalid argument and a real drift names its fields', async () => {
+  const digest = 'd'.repeat(64);
+  const submissions = [];
+  const proxy = experienceProxy(
+    {
+      async previewOriginmanMotion(composition) {
+        return {
+          ok: true,
+          workspaceAccountId: 'alice',
+          preview: { trajectorySha256: digest, composition },
+        };
+      },
+      async submitOriginmanMotion(args) {
+        submissions.push(args);
+        return { ok: true, run: { id: 'unexpected-run', status: 'queued' } };
+      },
+    },
+    { env: { RDK_SIM2REAL_MCP_BASE_URL: 'https://platform.test/robotics-learning' } },
+  );
+  const call = (name, args) => proxy('tools/call', { name, arguments: args });
+  const draft = (
+    await call('rdk_originman_motion_preview', {
+      presetId: 'g1_show',
+      computeResourceId: 'gpu-1',
+    })
+  ).structuredContent;
+  assert.equal(Object.hasOwn(draft.nextArguments, 'resumeFromRunId'), false);
+
+  // A string that prints the same digits as the plan must not read as a changed plan.
+  const stringSteps = await call('rdk_originman_dance_train', {
+    ...draft.nextArguments,
+    referenceTrainingSteps: String(draft.nextArguments.referenceTrainingSteps),
+  });
+  assert.equal(stringSteps.structuredContent.error.platformCode, 'ORIGINMAN_MOTION_INVALID');
+  assert.match(
+    stringSteps.structuredContent.error.message,
+    /当前传入的是 "503808"，须以 JSON 整数表示/,
+  );
+  assert.match(stringSteps.structuredContent.error.recovery, /JSON 整数/);
+
+  const badEnvs = await call('rdk_originman_dance_train', {
+    ...draft.nextArguments,
+    numEnvs: 3,
+  });
+  assert.equal(badEnvs.structuredContent.error.platformCode, 'ORIGINMAN_MOTION_INVALID');
+  assert.match(badEnvs.structuredContent.error.message, /并行环境数 numEnvs 仅支持/);
+  assert.equal(submissions.length, 0);
+
+  const drifted = await call('rdk_originman_dance_train', {
+    ...draft.nextArguments,
+    dance: { presetId: 'g2_other' },
+  });
+  assert.equal(drifted.structuredContent.error.platformCode, 'ORIGINMAN_PLAN_MISMATCH');
+  assert.match(drifted.structuredContent.error.message, /与预览不一致的字段：dance。/);
+  assert.equal(submissions.length, 0);
+});
+
+test('Worker screening failures point at the Worker instead of platform availability', async () => {
+  const { toolFailureDetails } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/plugin-errors.mjs');
+  for (const code of ['ORIGINMAN_REFERENCE_SCREEN_REQUIRED', 'ORIGINMAN_REFERENCE_SCREEN_FAILED']) {
+    const { recovery } = toolFailureDetails(
+      {
+        code,
+        httpStatus: 503,
+        message: 'Worker 未返回可核验的筛查结果。请检查连接后重试。',
+      },
+      'rdk_originman_dance_train',
+    );
+    assert.doesNotMatch(recovery, /rdk_platform_status/, code);
+    assert.match(recovery, /Worker/, code);
+  }
+});

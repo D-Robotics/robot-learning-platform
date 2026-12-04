@@ -313,7 +313,9 @@ test('plugin choreography is screened before dispatch and a retry returns its ex
     );
     screenMode = 'unverified';
     const unverified = await call();
-    assert.equal(unverified.structuredContent?.error?.httpStatus, 503, JSON.stringify(unverified));
+    // An unverifiable receipt is a Worker defect, not a transient outage: 502 and not retryable.
+    assert.equal(unverified.structuredContent?.error?.httpStatus, 502, JSON.stringify(unverified));
+    assert.match(unverified.structuredContent?.error?.message, /未通过校验/);
     assert.equal(launches, 0);
     assert.equal((await (await request('runs')).json()).runs.length, 0);
     screenMode = 'pass';

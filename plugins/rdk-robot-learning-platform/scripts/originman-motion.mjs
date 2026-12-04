@@ -543,7 +543,7 @@ export function validateReferenceDance(input) {
   return input;
 }
 
-function validateReferenceSettings({ computeResourceId, numEnvs, referenceTrainingSteps }) {
+export function validateReferenceSettings({ computeResourceId, numEnvs, referenceTrainingSteps }) {
   if (
     computeResourceId !== undefined &&
     (typeof computeResourceId !== 'string' || !workerId.test(computeResourceId))
@@ -556,7 +556,7 @@ function validateReferenceSettings({ computeResourceId, numEnvs, referenceTraini
   if (!referenceEnvs.includes(numEnvs))
     throw new PluginRequestError(
       'ORIGINMAN_MOTION_INVALID',
-      `并行环境数 numEnvs 仅支持 ${referenceEnvs.join('、')}（当前为 ${numEnvs}）。`,
+      `并行环境数 numEnvs 仅支持 ${referenceEnvs.join('、')}（当前为 ${JSON.stringify(numEnvs) ?? numEnvs}）。`,
       { httpStatus: 400 },
     );
   if (
@@ -575,9 +575,14 @@ function validateReferenceSettings({ computeResourceId, numEnvs, referenceTraini
           ),
         )
       : 503808;
+    // A string "503808" would otherwise print the same digits as the suggestion.
+    const current =
+      typeof referenceTrainingSteps === 'number'
+        ? `当前为 ${referenceTrainingSteps}，建议改为 ${suggested}`
+        : `当前传入的是 ${JSON.stringify(referenceTrainingSteps) ?? referenceTrainingSteps}，须以 JSON 整数表示`;
     throw new PluginRequestError(
       'ORIGINMAN_MOTION_INVALID',
-      `训练步数 referenceTrainingSteps 须为 ${referenceBudget.minimum.toLocaleString('en-US')}–${referenceBudget.maximum.toLocaleString('en-US')} 且为 4,096 的整数倍（当前为 ${referenceTrainingSteps}，建议改为 ${suggested}）。`,
+      `训练步数 referenceTrainingSteps 须为 ${referenceBudget.minimum.toLocaleString('en-US')}–${referenceBudget.maximum.toLocaleString('en-US')} 且为 4,096 的整数倍（${current}）。`,
       { httpStatus: 400 },
     );
   }

@@ -105,6 +105,9 @@ export function workshopEvidenceMessage(issue) {
   return workshopEvidenceMessages.get(issue);
 }
 
+const referenceScreenRecovery =
+  '该错误来自所选 Worker 的物理筛查环节，与平台可用性无关：连接失败、超时或回执校验不通过都会归入此码。先调用 rdk_compute_resources_list 核对提交时使用的 computeResourceId 是否在线，必要时调用 rdk_compute_resource_test 测试连接，或换一台支持跟跳的 Worker 后重新提交；持续失败时请维护者查看该 Worker 的筛查日志。';
+
 const specificRecovery = {
   SIM2REAL_API_NOT_FOUND: '确认当前平台版本已经提供这项接口，或在工作台打开相应页面。',
   SIM2REAL_INVALID_COMPUTE_RESOURCE_URL:
@@ -120,9 +123,11 @@ const specificRecovery = {
   ORIGINMAN_WORKER_REQUIRED:
     '先调用 rdk_compute_resources_list 或 rdk_development_targets 选定在线跟跳 Worker，将 computeResourceId 补进预览返回的 nextArguments 后再提交。',
   ORIGINMAN_PLAN_MISMATCH:
-    '如需修改舞蹈编排、训练步数或并行环境数，请先在 rdk_originman_motion_preview 中传入新参数重新预览，再原样提交新的 nextArguments。',
+    '按报错列出的字段核对提交参数。如需修改舞蹈编排、训练步数或并行环境数，请先在 rdk_originman_motion_preview 中传入新参数重新预览，再原样提交新的 nextArguments；resumeFromRunId 与 seed 是提交时选项，可直接附加在 nextArguments 上，无需重新预览。',
   ORIGINMAN_MOTION_INVALID:
-    '检查 presetId / blocks / bpm（80–140）/ transitionSeconds（0–2）及参数层级（需置于 dance 对象内），可先调用 rdk_originman_motion_library 核对可用 ID。',
+    '检查 presetId / blocks / bpm（80–140）/ transitionSeconds（0–2）及参数层级（需置于 dance 对象内），可先调用 rdk_originman_motion_library 核对可用 ID。顶层数值参数须符合 schema：numEnvs 取 1/2/4/8/16/32/64，referenceTrainingSteps 为 8,192–2,000,000 内 4,096 的倍数，seed 为 0–2147483647 的整数；一律以 JSON 整数传入，不能传字符串。',
+  ORIGINMAN_REFERENCE_SCREEN_REQUIRED: referenceScreenRecovery,
+  ORIGINMAN_REFERENCE_SCREEN_FAILED: referenceScreenRecovery,
 };
 
 export function toolFailureDetails(

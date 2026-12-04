@@ -195,12 +195,40 @@ export async function checkPluginUpdate({
   };
 }
 
-export function detectRunningHostProcess(host = 'studio', { platform = process.platform } = {}) {
-  if (platform === 'win32') return null;
+const WINDOWS_LOCK_CODES = new Set(['EBUSY', 'EPERM', 'EACCES']);
+
+function waitSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+// Windows refuses to rename a directory while another process holds a handle on it
+// (the host, its MCP child, a shell whose cwd is inside, an antivirus scan).
+function renameWithRetry(from, to, platform) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      fs.renameSync(from, to);
+      return;
+    } catch (error) {
+      if (platform !== 'win32' || attempt >= 5 || !WINDOWS_LOCK_CODES.has(error?.code)) throw error;
+      waitSync(25 * 2 ** attempt);
+    }
+  }
+}
+
+export function detectRunningHostProcess(
+  host = 'studio',
+  { platform = process.platform, exec = spawnSync } = {},
+) {
   const pattern = host === 'qoder' ? 'Qoder' : host === 'studio' ? 'RDK Studio' : null;
   if (!pattern) return null;
   try {
-    const res = spawnSync('pgrep', ['-f', pattern], { encoding: 'utf8', timeout: 2_000 });
+    if (platform === 'win32') {
+      const res = exec('tasklist', ['/FO', 'CSV', '/NH'], { encoding: 'utf8', timeout: 5_000 });
+      if (res.error || res.status !== 0 || typeof res.stdout !== 'string') return null;
+      const image = new RegExp(`^"${pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i');
+      return res.stdout.split(/\r?\n/).some((line) => image.test(line));
+    }
+    const res = exec('pgrep', ['-f', pattern], { encoding: 'utf8', timeout: 2_000 });
     if (res.status === 0) return true;
     if (res.status === 1) return false;
   } catch {
@@ -268,9 +296,11 @@ export async function applyPluginUpgrade({
   platform = process.platform,
   arch = process.arch,
   fetchImpl = globalThis.fetch,
+  runCommand = spawnSync,
   runSetup,
 } = {}) {
   const resolvedRoot = fs.realpathSync(pluginRoot);
+  const hostLabel = host === 'qoder' ? 'Qoder' : host === 'studio' ? 'RDK Studio' : '宿主';
   const check = await checkPluginUpdate({
     pluginRoot: resolvedRoot,
     baseUrl,
@@ -287,6 +317,25 @@ export async function applyPluginUpgrade({
       latestVersion: check.latestVersion,
       message: `当前已是最新版本 ${check.currentVersion}，无需升级。`,
     };
+  }
+  if (platform === 'win32') {
+    // The documented invocation runs from inside the plugin directory, and a
+    // process working directory locks that directory against renames on Windows.
+    const cwd = path.resolve(process.cwd()).toLowerCase();
+    if (
+      cwd === resolvedRoot.toLowerCase() ||
+      cwd.startsWith(resolvedRoot.toLowerCase() + path.sep)
+    ) {
+      try {
+        process.chdir(path.dirname(resolvedRoot));
+      } catch {
+        /* keep the current directory */
+      }
+    }
+    if (detectRunningHostProcess(host, { platform, exec: runCommand }) === true)
+      throw Error(
+        `检测到 ${hostLabel} 正在运行。Windows 下运行中的宿主会锁定插件目录，请先完全退出 ${hostLabel} 后重新执行升级；本次升级已中止，未改动现有插件目录。`,
+      );
   }
   const res = await fetchImpl(check.archiveUrl, {
     redirect: 'follow',
@@ -336,18 +385,34 @@ export async function applyPluginUpgrade({
     const stagedSibling = path.join(parent, `.${path.basename(targetRoot)}.stage-${suffix}`);
     const backupSibling = path.join(parent, `.${path.basename(targetRoot)}.bak-${suffix}`);
     const hadExistingTarget = fs.existsSync(targetRoot);
+    const restoreBackup = () => {
+      if (!hadExistingTarget || !fs.existsSync(backupSibling) || fs.existsSync(targetRoot)) return;
+      try {
+        renameWithRetry(backupSibling, targetRoot, platform);
+      } catch (restoreError) {
+        throw Error(
+          `升级回滚受阻：上一版本插件保留在 ${backupSibling}。请完全退出 ${hostLabel} 后把该目录改名为 ${path.basename(targetRoot)}。`,
+          { cause: restoreError },
+        );
+      }
+    };
+    const lockedSwapError = (error) =>
+      platform === 'win32' && WINDOWS_LOCK_CODES.has(error?.code)
+        ? Error(
+            `切换插件目录失败（${error.code}）：插件目录正被其他进程占用。请完全退出 ${hostLabel}（含后台进程）后重试；本次升级已中止，未改动现有插件目录。`,
+            { cause: error },
+          )
+        : error;
     fs.cpSync(candidate, stagedSibling, { recursive: true });
     try {
       if (hadExistingTarget) {
-        fs.renameSync(targetRoot, backupSibling);
+        renameWithRetry(targetRoot, backupSibling, platform);
       }
-      fs.renameSync(stagedSibling, targetRoot);
+      renameWithRetry(stagedSibling, targetRoot, platform);
     } catch (swapError) {
-      if (hadExistingTarget && fs.existsSync(backupSibling) && !fs.existsSync(targetRoot)) {
-        fs.renameSync(backupSibling, targetRoot);
-      }
+      restoreBackup();
       fs.rmSync(stagedSibling, { recursive: true, force: true });
-      throw swapError;
+      throw lockedSwapError(swapError);
     }
 
     let setupResult;
@@ -399,9 +464,7 @@ export async function applyPluginUpgrade({
     } catch (setupError) {
       // Roll back to previous working plugin directory if post-swap verification fails.
       fs.rmSync(targetRoot, { recursive: true, force: true });
-      if (hadExistingTarget && fs.existsSync(backupSibling)) {
-        fs.renameSync(backupSibling, targetRoot);
-      }
+      restoreBackup();
       throw setupError;
     }
     let qoderRegistrySynced = null;
@@ -416,8 +479,14 @@ export async function applyPluginUpgrade({
         /* best-effort Qoder registry sync */
       }
     }
-    fs.rmSync(backupSibling, { recursive: true, force: true });
-    const hostRunning = detectRunningHostProcess(host, { platform });
+    let backupLeftover = null;
+    try {
+      fs.rmSync(backupSibling, { recursive: true, force: true });
+    } catch {
+      // A backup another process still holds does not invalidate the finished swap.
+      backupLeftover = backupSibling;
+    }
+    const hostRunning = detectRunningHostProcess(host, { platform, exec: runCommand });
     const restartRequired = hostRunning !== false;
     return {
       ok: true,
@@ -432,10 +501,12 @@ export async function applyPluginUpgrade({
       hostRunning,
       restartRequired,
       ...(qoderRegistrySynced ? { qoderRegistrySynced } : {}),
+      ...(backupLeftover ? { backupLeftover } : {}),
       nextAction:
-        hostRunning === false
+        (hostRunning === false
           ? '升级完成并已同步台账；当前宿主未在运行，下次打开即直接生效，无需额外重启。'
-          : '升级完成并已同步台账；检测到宿主可能正在运行，请重启宿主或刷新插件连接以加载新版进程。',
+          : '升级完成并已同步台账；检测到宿主可能正在运行，请重启宿主或刷新插件连接以加载新版进程。') +
+        (backupLeftover ? ` 旧版本备份目录仍被占用，可稍后手动删除：${backupLeftover}` : ''),
       ...(setupResult ? { setup: setupResult } : {}),
     };
   } finally {

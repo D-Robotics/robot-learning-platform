@@ -48,8 +48,12 @@ import {
 import { isWebCloudDeployment } from '../sim2real/standalone-adapters.js';
 import { wrapAsync, sendApiError } from '../sim2real/http-helpers.js';
 import {
+  classifyReferenceScreenFailure,
+  referenceScreenFailureMessage,
+  referenceScreenFailureRetryable,
   screenOriginmanReferenceWaitingForSlot,
   screenOriginmanReferenceWithWorker,
+  type ReferenceScreenFailure,
 } from '../sim2real/robogo-runner.js';
 // The public platform validates manifest-defined robots under the custom profile.
 const courseManifest =
@@ -142,7 +146,7 @@ export function registerSim2RealWorkshopRoutes(
     try {
       s.json({ ok: true, schemaVersion: 1, ...((await fn()) as object) });
     } catch (e) {
-      if (e instanceof ExperimentError) sendApiError(s, e.status, e.code, e.message);
+      if (e instanceof ExperimentError) sendApiError(s, e.status, e.code, e.message, e.details);
       else if (e instanceof OriginmanReferenceImportError)
         sendApiError(s, e.status, e.code, e.message);
       else if (e instanceof OriginmanMotionError)
@@ -375,6 +379,7 @@ export function registerSim2RealWorkshopRoutes(
       const disconnected = new AbortController();
       const res = request.res;
       if (typeof res?.once === 'function') res.once('close', () => disconnected.abort());
+      let screenFailure: ReferenceScreenFailure | null = null;
       const result = await screenOriginmanReferenceWaitingForSlot(
         {
           runnerUrl: resource.runnerUrl,
@@ -385,11 +390,17 @@ export function registerSim2RealWorkshopRoutes(
           stanceProfile: composition?.stanceProfile,
         },
         { signal: disconnected.signal },
-      ).catch(() => {
+      ).catch((error: unknown) => {
+        screenFailure = classifyReferenceScreenFailure(error);
+        console.warn(
+          `[workshop] originman reference screen failed (${screenFailure.reason}) for ${resource.id}:`,
+          error instanceof Error ? error.message : error,
+        );
         throw new ExperimentError(
           'ORIGINMAN_REFERENCE_SCREEN_FAILED',
-          'Worker 未返回可核验的筛查结果。请检查连接后重试。',
-          503,
+          referenceScreenFailureMessage(screenFailure.reason, screenFailure.workerStatus),
+          referenceScreenFailureRetryable(screenFailure.reason) ? 503 : 502,
+          { screeningFailure: screenFailure },
         );
       });
       if (result.unsupportedStance) {
