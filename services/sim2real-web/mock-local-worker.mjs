@@ -531,7 +531,8 @@ function isDirectEntry() {
 
 if (isDirectEntry()) {
   const server = createMockLocalWorkerServer();
-  server.requestTimeout = 10_000;
+  // Keep in step with the real Worker: request bodies may cross slow classroom tunnels.
+  server.requestTimeout = 180_000;
   server.headersTimeout = 5_000;
   server.listen(PORT, HOST, () =>
     console.log(`[sim2real-mock] listening on http://${HOST}:${PORT} (cuda=false)`),

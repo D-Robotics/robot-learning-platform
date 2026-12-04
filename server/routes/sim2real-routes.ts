@@ -2003,7 +2003,7 @@ export function createSim2RealRouter(
                 {
                   status: 'failed',
                   summary:
-                    '本地训练 Worker 确认未收到该提交请求，平台已自动释放并发名额；如需继续请重新提交。',
+                    '本地训练 Worker 确认未收到该提交请求，平台已自动释放并发名额；请重新提交。若反复出现，多为平台到该算力的链路过慢或 Worker 刚重启，可先测试连接或更换算力。',
                   failureDetail: { errorCode: 'worker_submission_not_received' },
                   finishedAt: new Date().toISOString(),
                 },

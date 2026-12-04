@@ -3091,6 +3091,16 @@ async function probeWorkerGpuHardware({ engineIds = [] } = {}) {
   return promise;
 }
 
+/** Reference-track request bodies carry whole trajectories and may cross slow classroom tunnels. */
+export const WORKER_HTTP_REQUEST_TIMEOUT_MS = 180_000;
+export const WORKER_HTTP_HEADERS_TIMEOUT_MS = 5_000;
+
+export function applyWorkerHttpTimeouts(server) {
+  server.requestTimeout = WORKER_HTTP_REQUEST_TIMEOUT_MS;
+  server.headersTimeout = WORKER_HTTP_HEADERS_TIMEOUT_MS;
+  return server;
+}
+
 export function createLocalTrainingWorkerServer({ probeGpu } = {}) {
   const server = createServer(async (request, response) => {
     try {
@@ -3297,9 +3307,7 @@ function isDirectEntry() {
 
 if (isDirectEntry()) {
   await mkdir(DATA_DIR, { recursive: true, mode: 0o700 });
-  const server = createLocalTrainingWorkerServer();
-  server.requestTimeout = 10_000;
-  server.headersTimeout = 5_000;
+  const server = applyWorkerHttpTimeouts(createLocalTrainingWorkerServer());
   server.listen(PORT, HOST, 511, () =>
     console.log(`[sim2real-local] listening on http://${HOST}:${PORT}`),
   );
