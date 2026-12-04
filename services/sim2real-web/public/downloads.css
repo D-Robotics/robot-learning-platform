@@ -9,6 +9,16 @@
 .downloads-intro h1 {
   margin-bottom: 12px;
 }
+.downloads-plugin {
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+}
+.downloads-plugin-head {
+  margin-bottom: 16px;
+}
+.downloads-plugin-head h2 {
+  margin: 0 0 12px;
+}
 .downloads-lead {
   margin: 0;
   color: var(--muted-strong);
