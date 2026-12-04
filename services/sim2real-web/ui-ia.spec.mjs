@@ -945,7 +945,7 @@ assert.match(
   'workbench brand must stay distinct from the RDK Studio main shell',
 );
 
-// ---- plugin download page: three package forms, usable before the manifest loads ----
+// ---- plugin download page: the Studio universal package only, usable before the manifest loads ----
 const downloadsPage = fs.readFileSync(path.join(here, 'public/downloads.html'), 'utf8');
 assert.match(
   downloadsPage,
@@ -957,28 +957,27 @@ assert.doesNotMatch(
   /<script(?![^>]*\ssrc=)[^>]*>[^<]*\S|\son\w+\s*=|javascript:/i,
   'the download page has no inline script or handler attribute (CSP script-src self)',
 );
-const downloadsCard = (role) =>
-  downloadsPage.match(new RegExp(`<section[^>]*data-package="${role}"[\\s\\S]*?</section>`))?.[0] ??
-  '';
-for (const [role, latest] of [
-  ['universal', 'rdk-robot-learning-platform-studio-universal-latest.zip'],
-  ['darwin', 'rdk-robot-learning-platform-studio-darwin-arm64-latest.zip'],
-  ['base', 'rdk-robot-learning-platform-latest.zip'],
-]) {
-  const card = downloadsCard(role);
-  assert.ok(card, `download page must offer the ${role} package`);
-  assert.match(
-    card,
-    new RegExp(
-      `href="https://rdkstudio\\.d-robotics\\.cc/ducklab-mcp/plugins/${latest.replaceAll('.', '\\.')}"`,
-    ),
-    `${role} download works before the manifest loads`,
-  );
-  assert.match(card, /data-field="version"/);
-  assert.match(card, /data-field="sha256"/);
-}
+assert.deepEqual(
+  [...downloadsPage.matchAll(/data-package="([^"]+)"/g)].map((match) => match[1]),
+  ['universal'],
+  'the download page offers only the Studio universal package',
+);
+const downloadsCard =
+  downloadsPage.match(/<section[^>]*data-package="universal"[\s\S]*?<\/section>/)?.[0] ?? '';
+assert.ok(downloadsCard, 'download page must offer the universal package');
+assert.match(
+  downloadsCard,
+  /href="https:\/\/rdkstudio\.d-robotics\.cc\/ducklab-mcp\/plugins\/rdk-robot-learning-platform-studio-universal-latest\.zip"/,
+  'download works before the manifest loads',
+);
+assert.match(downloadsCard, /data-field="version"/);
+assert.match(downloadsCard, /data-field="sha256"/);
 assert.match(downloadsPage, /开始 OriginMan Workshop/, 'install steps use the entry Studio routes');
-assert.match(downloadsPage, /Qoder本机导入包\.zip/, 'the base package explains the Qoder import');
+assert.doesNotMatch(
+  downloadsPage,
+  /基础包|Apple 芯片专用包|setup-qoder-/,
+  'the retired package forms are not offered on the download page',
+);
 assert.match(
   downloadsPage,
   /id="downloads-status"[^>]*role="status"/,

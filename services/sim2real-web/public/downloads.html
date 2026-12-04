@@ -7,8 +7,8 @@
     <script src="./theme-boot.js?v=2"></script>
     <link rel="stylesheet" href="./tokens.css?v=4" />
     <link rel="stylesheet" href="./experiment.css?v=studio-2" />
-    <link rel="stylesheet" href="./downloads.css?v=1" />
-    <script type="module" src="./downloads-page.mjs?v=2"></script>
+    <link rel="stylesheet" href="./downloads.css?v=2" />
+    <script type="module" src="./downloads-page.mjs?v=4"></script>
   </head>
   <body>
     <a class="skip-link" href="#downloads-main">跳到插件下载内容</a>
@@ -34,7 +34,6 @@
       <section class="downloads-card downloads-card-primary" aria-labelledby="downloads-universal-title" data-package="universal">
         <div class="downloads-card-head">
           <h2 id="downloads-universal-title">Studio 通用包</h2>
-          <span class="downloads-badge">推荐</span>
         </div>
         <p>内置 Apple 芯片 Mac 和 Windows x64 的 Node 运行时。</p>
         <p class="downloads-platform"><strong>适用机型</strong>：支持 Apple 芯片 Mac、Windows x64、Intel Mac 和 Windows ARM64。</p>
@@ -57,49 +56,6 @@
         <p class="downloads-muted">Intel Mac 和 Windows ARM64 的运行时由安装器下载并校验。</p>
       </section>
 
-      <details class="downloads-details">
-        <summary>其他安装方式</summary>
-        <div class="downloads-alt-grid">
-          <section class="downloads-card" aria-labelledby="downloads-darwin-title" data-package="darwin">
-            <div class="downloads-card-head">
-              <h2 id="downloads-darwin-title">Apple 芯片专用包</h2>
-            </div>
-            <p>只内置 Apple 芯片 Mac 的运行时，体积比通用包小。功能与通用包完全相同，确定只在这类机型上使用时可以选它。</p>
-            <dl class="downloads-meta">
-              <div><dt>版本</dt><dd data-field="version">读取中</dd></div>
-              <div><dt>大小</dt><dd data-field="size"></dd></div>
-            </dl>
-            <div class="downloads-actions">
-              <a class="downloads-button downloads-button-secondary" data-field="url" href="https://rdkstudio.d-robotics.cc/ducklab-mcp/plugins/rdk-robot-learning-platform-studio-darwin-arm64-latest.zip" download>下载 Apple 芯片专用包</a>
-              <button class="downloads-copy" type="button" data-copy hidden>复制 SHA-256</button>
-            </div>
-            <p class="downloads-sha"><span>SHA-256</span><code data-field="sha256"></code></p>
-            <p class="downloads-muted">安装步骤与通用包相同：解压后从扩展中心导入目录，再测试 MCP 连接。</p>
-          </section>
-
-          <section class="downloads-card" aria-labelledby="downloads-base-title" data-package="base">
-            <div class="downloads-card-head">
-              <h2 id="downloads-base-title">基础包</h2>
-            </div>
-            <p>给 Qoder 或手工配置 MCP 的宿主使用。包内不含运行时，必须先运行安装器，由它准备合规的 Node 并生成本机的 MCP 配置。</p>
-            <dl class="downloads-meta">
-              <div><dt>版本</dt><dd data-field="version">读取中</dd></div>
-              <div><dt>大小</dt><dd data-field="size"></dd></div>
-            </dl>
-            <div class="downloads-actions">
-              <a class="downloads-button downloads-button-secondary" data-field="url" href="https://rdkstudio.d-robotics.cc/ducklab-mcp/plugins/rdk-robot-learning-platform-latest.zip" download>下载基础包</a>
-              <button class="downloads-copy" type="button" data-copy hidden>复制 SHA-256</button>
-            </div>
-            <p class="downloads-sha"><span>SHA-256</span><code data-field="sha256"></code></p>
-            <ol class="downloads-steps">
-              <li>解压 ZIP，保留 <code>.qoder-plugin</code>、<code>.mcp.json</code> 等隐藏文件。</li>
-              <li>双击 <code>setup-qoder-macos.command</code> 或 <code>setup-qoder-windows.cmd</code>。</li>
-              <li>在 Qoder 的「扩展 → 已安装 → 添加 → 上传 Plugin」中选择安装器生成的 <code>Qoder本机导入包.zip</code>，不要直接上传未配置的原始包。</li>
-            </ol>
-          </section>
-        </div>
-      </details>
-
       <details class="downloads-details" id="downloads-history" hidden>
         <summary>历史版本</summary>
         <p class="downloads-muted">一般只需最新版。插件版本低于平台最低支持版本时，对话中会出现升级提示。</p>
@@ -109,7 +65,7 @@
       <section class="downloads-card downloads-requirements" aria-labelledby="downloads-requirements-title">
         <h2 id="downloads-requirements-title">运行要求</h2>
         <ul>
-          <li>Studio 通用包与 Apple 芯片专用包自带 Node 24.15.0，不使用电脑上已安装的 Node。基础包由安装器准备 Node，版本需满足 <code>^22.22.2 || ^24.15.0 || &gt;=26.0.0</code>。</li>
+          <li>Studio 通用包使用 Node 24.15.0，由安装器选择或准备对应架构的运行时。</li>
           <li>需要访问 <code>rdkstudio.d-robotics.cc</code>。首次登录在浏览器完成一次授权，14 天内免登录。</li>
           <li>支持 macOS 与 Windows，不支持 Linux。训练与评测在平台的 GPU Worker 上运行，本机不需要 Python。</li>
           <li>下载后可以校验文件：<code>shasum -a 256 &lt;文件名&gt;</code>，输出应与上面列出的 SHA-256 一致。</li>

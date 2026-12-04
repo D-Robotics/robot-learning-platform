@@ -4,6 +4,8 @@
 
 自建算力请看 [Worker 接入协议](references/runner-contract.md)，包括 `GET /healthz` 和 `POST /train`。
 
+1.1.2 修复 Studio 插件导入后 MCP 未登记的恢复路径。导入后请退出 Studio 并运行通用包安装器，重新打开 Studio 后测试连接。
+
 1.1.1 让 OriginMan Workshop 直接打开「数据与仿真」，并同步快检按钮提示和插件的板端运行登记工具目录。
 
 1.1.0 五个工具改为短名，使其在 RDK Studio 中可被调用：`rdk_x5_bundle_export`（原 `rdk_originman_cpu_bundle_export`）、`rdk_x5_cpu_rehearse`（原 `rdk_originman_dance_cpu_rehearse`）、`rdk_x5_closed_loop`（原 `rdk_originman_board_closed_loop`）、`rdk_dance_replay_read`（原 `rdk_originman_dance_replay_read`）、`rdk_record_board_run`（原 `rdk_deployment_record_board_run`）。Studio 1.7.0 会把超过 64 字符的调用名折叠成带哈希的别名，而其派发表无法解析该别名，这五个工具此前在清单中可见、调用却返回 Unknown tool。旧名不再提供；平台接口与插件内置核心仍使用 `rdk_deployment_record_board_run`。另新增门禁：所有可暴露工具的 Studio 调用名不得超过 64 字符。

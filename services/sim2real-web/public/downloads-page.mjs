@@ -2,16 +2,6 @@ const PUBLIC_ORIGIN = 'https://rdkstudio.d-robotics.cc';
 const DOWNLOADS_PATH = '/ducklab-mcp/plugins/';
 const MANIFEST_PATH = `${DOWNLOADS_PATH}rdk-robot-learning-platform-downloads.json`;
 const RELEASE_HISTORY_LIMIT = 5;
-const PACKAGE_ROLES = {
-  universal: 'studio-universal',
-  darwin: 'studio-darwin-arm64',
-  base: 'base',
-};
-const HISTORY_LINKS = [
-  ['universal', '通用包'],
-  ['darwin', 'Apple 芯片包'],
-  ['base', '基础包'],
-];
 
 /** Decimal units: the number macOS Finder and Safari show for the same file. */
 export function formatBytes(bytes) {
@@ -45,12 +35,11 @@ function normalizeFile(raw) {
 
 function normalizeRelease(raw) {
   if (!raw || typeof raw.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(raw.version)) return null;
-  const files = {};
+  const files = { universal: null };
   for (const entry of Array.isArray(raw.files) ? raw.files : []) {
-    const file = normalizeFile(entry);
-    if (!file) continue;
-    const key = Object.keys(PACKAGE_ROLES).find((name) => PACKAGE_ROLES[name] === entry.role);
-    if (key && !files[key]) files[key] = file;
+    if (entry?.role !== 'studio-universal') continue;
+    files.universal = normalizeFile(entry);
+    if (files.universal) break;
   }
   if (!files.universal) return null;
   return {
@@ -90,14 +79,14 @@ export function environmentHint({ os, architecture, bitness } = {}) {
   const arm = architecture === 'arm' && bitness === '64';
   const x64 = architecture === 'x86' && bitness === '64';
   if (os === 'macos') {
-    if (arm) return '当前浏览器运行在 Apple 芯片 Mac 上，可以直接导入通用包。';
-    if (x64) return '当前浏览器运行在 Intel Mac 上：解压后先运行包内的 setup-studio-macos.command。';
-    return '当前浏览器运行在 Mac 上：Apple 芯片可直接导入通用包，Intel 芯片需先运行包内安装器。';
+    if (arm) return '当前浏览器运行在 Apple 芯片 Mac 上。通用包已内置运行时，导入后运行安装器登记 MCP。';
+    if (x64) return '当前浏览器运行在 Intel Mac 上。导入后运行 setup-studio-macos.command，它会准备运行时并登记 MCP。';
+    return '当前浏览器运行在 Mac 上。导入通用包后运行安装器登记 MCP，Intel 芯片需要下载运行时。';
   }
   if (os === 'windows') {
-    if (x64) return '当前浏览器运行在 Windows x64 上，可以直接导入通用包。';
-    if (arm) return '当前浏览器运行在 Windows ARM64 上：解压后先运行包内的 setup-studio-windows.cmd。';
-    return '当前浏览器运行在 Windows 上：Windows x64 可直接导入通用包，Windows ARM64 需先运行包内安装器。';
+    if (x64) return '当前浏览器运行在 Windows x64 上。通用包已内置运行时，导入后运行安装器登记 MCP。';
+    if (arm) return '当前浏览器运行在 Windows ARM64 上。导入后运行 setup-studio-windows.cmd，它会准备运行时并登记 MCP。';
+    return '当前浏览器运行在 Windows 上。导入通用包后运行安装器登记 MCP，ARM64 需要下载运行时。';
   }
   return '';
 }
@@ -170,15 +159,12 @@ function renderHistory(doc, history) {
       time.textContent = date;
       item.append(time);
     }
-    for (const [key, label] of HISTORY_LINKS) {
-      const file = release.files[key];
-      if (!file) continue;
-      const link = doc.createElement('a');
-      link.href = file.url;
-      link.textContent = `${label} · ${formatBytes(file.sizeBytes)}`;
-      link.setAttribute('download', '');
-      item.append(link);
-    }
+    const file = release.files.universal;
+    const link = doc.createElement('a');
+    link.href = file.url;
+    link.textContent = `通用包 · ${formatBytes(file.sizeBytes)}`;
+    link.setAttribute('download', '');
+    item.append(link);
     list.append(item);
   }
   details.hidden = history.length === 0;
