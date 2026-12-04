@@ -622,10 +622,11 @@ export const ORIGINMAN_SIMULATOR_TOOL = {
 export const EXPERIENCE_TOOLS = [
   {
     name: 'rdk_plugin_status',
-    description: '离线核对当前实际运行插件版本和加载源码是否匹配；无需平台登录，不查询设备。',
+    description:
+      '核对实际运行版本。回答“插件能做什么”时传 includeTools:true，读取当前连接实际启用的工具；无需平台登录。',
     inputSchema: {
       type: 'object',
-      properties: {},
+      properties: { includeTools: { type: 'boolean', default: false } },
       additionalProperties: false,
     },
     annotations: {
@@ -750,7 +751,6 @@ export const MCP_TOOLSETS = Object.freeze({
     'rdk_golden_path',
     'rdk_workshop_catalog',
     'rdk_training_prepare',
-    'rdk_training_preflight',
     'rdk_runs_replay',
     'rdk_telemetry_list',
     'rdk_retraining_advice',
@@ -816,6 +816,8 @@ export const COMPACT_CORE_TOOLS = Object.freeze(
     'rdk_auth_login',
     'rdk_auth_status',
     'rdk_platform_status',
+    'rdk_plugin_status',
+    'rdk_models_list',
     'rdk_preflight_doctor',
     'rdk_workbench_open',
     'rdk_workshop',
@@ -828,6 +830,7 @@ export const COMPACT_CORE_TOOLS = Object.freeze(
     'rdk_originman_cpu_bundle_export',
     'rdk_originman_dance_cpu_rehearse',
     'rdk_training_submit',
+    'rdk_training_preflight',
     'rdk_training_status',
     'rdk_training_wait',
     'rdk_run_logs',

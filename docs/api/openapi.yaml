@@ -3769,12 +3769,13 @@ paths:
     post:
       summary: Check the requested task and device using the selected Worker
       operationId: inspectTrainingEnvironment
+      description: OriginMan reference tracking uses originman-reference-ppo with an explicit computeResourceId and cpu or cuda. This request creates no training run.
       requestBody:
         content:
           application/json: { schema: { type: object } }
       responses:
         "200": { description: Validated environment checks. }
-        "409": { description: Worker preflight unavailable or reference trajectory screening required. }
+        "409": { description: The chosen worker does not support environment preflight for this engine. }
         "429": { description: Worker is busy. }
         "503": { description: Worker could not verify its environment. }
   /api/v1/duck/compute-resources/{id}/preflight:
@@ -3783,10 +3784,11 @@ paths:
     post:
       summary: Verify the task environment on one registered resource
       operationId: inspectComputeResourceEnvironment
+      description: Uses the selected resource without automatically trying another worker. The report can show blocked checks without starting training.
       responses:
         "200": { description: Environment report bound to the requested resource. }
         "404": { $ref: "#/components/responses/NotFound" }
-        "409": { description: Worker preflight unavailable or reference trajectory screening required. }
+        "409": { description: The chosen worker does not support environment preflight for this engine. }
         "429": { description: Worker is busy. }
         "503": { description: Worker could not verify its environment. }
   /api/v1/duck/runs/{runId}/cancel:

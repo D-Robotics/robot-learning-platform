@@ -1064,21 +1064,72 @@ describe('Sim2Real HTTP routes', () => {
     }
   });
 
-  it('requires a trajectory screen for the current dance engine instead of a generic preflight', async () => {
+  it('checks the selected reference tracking Worker without starting training or bypassing trajectory screening', async () => {
     const router = await fixture();
-    const response = await invoke(router, 'post', '/api/sim2real/compute-resources/:id/preflight', {
-      params: { id: 'fixture' },
-      body: {
-        taskId: 'originman-reference-track',
-        engine: 'originman-reference-ppo',
-        device: 'cuda',
-      },
+    const resource = await createSim2RealComputeResource({
+      name: 'reference Worker',
+      runnerUrl: 'http://127.0.0.1:18203/train',
+      engines: ['originman-reference-ppo'],
     });
-    expect(response.statusCode).toBe(409);
-    expect(response.body).toMatchObject({
-      code: 'SIM2REAL_REFERENCE_SCREEN_REQUIRED',
-      trainingSubmitted: false,
+    const id = resource.id;
+    const body = {
+      taskId: 'originman-reference-track',
+      engine: 'originman-reference-ppo',
+      device: 'cuda',
+    };
+    const ids = [
+      'dependency-numpy',
+      'dependency-mujoco',
+      'dependency-torch',
+      'dependency-stable_baselines3',
+      'dependency-gymnasium',
+      'scene-contract',
+      'training-device',
+      'training-entrypoint',
+      'training-config',
+    ];
+    const route = '/api/sim2real/compute-resources/:id/preflight';
+    const check = (resourceId: string, input = body) =>
+      invoke(router, 'post', route, { params: { id: resourceId }, body: input });
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      expect(String(input)).toBe(
+        'http://127.0.0.1:18203/engines/originman-reference-ppo/preflight',
+      );
+      expect(JSON.parse(String(init?.body))).toEqual({ device: 'cuda' });
+      return Response.json({
+        ok: true,
+        report: {
+          ...body,
+          schemaVersion: 1,
+          checkedAt: new Date().toISOString(),
+          trainingPerformed: false,
+          readyForSmokeTraining: true,
+          checks: ids.map((id) => ({
+            id,
+            status: id === 'training-device' ? 'blocked' : 'passed',
+          })),
+        },
+      });
     });
+    try {
+      expect((await check('missing')).statusCode).toBe(404);
+      expect((await check(id, { ...body, taskId: 'originman-recovery' })).statusCode).toBe(400);
+      expect(fetchMock).not.toHaveBeenCalled();
+      const response = await check(id);
+      expect(response.statusCode).toBe(200);
+      expect(response.body).toMatchObject({
+        computeResourceId: id,
+        trainingSubmitted: false,
+        report: {
+          trainingPerformed: false,
+          readyForSmokeTraining: false,
+          trajectoryScreenRequired: true,
+        },
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchMock.mockRestore();
+    }
   });
 
   it('reports a Worker without the MicroDuck RL engine as preflight-unsupported, not unavailable', async () => {

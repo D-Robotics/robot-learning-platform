@@ -9,15 +9,16 @@ description: 连接当前机器人学习平台，确认正式身份与明确模�
 
 ## Studio 工具加载、登录与连接诊断
 
-- **按需延迟加载**：RDK Studio 下若当前工具表未出现本插件工具，第一步先调 `mcp__studio__discover_configured_tools` 或 `load_tools` 搜索并按完整名 `mcp__rdk-robot-learning-platform__<工具名>` 加载；**严禁把 `rdk_*` 传给 `capability_invoke`、反复调 `mcp__rdk-docs__get_page` 盲翻文档，或用本机脚本直连 JSON-RPC 旁路插件进程**。仅当工具表仍查不到时，指引用户在插件中心启用/更新（或运行 `setup-windows.cmd` / `setup-macos.command`）后新建对话。
+- **Studio MCP 搜索**：如果目标工具未出现在本轮，调用一次 `mcp__studio__discover_configured_tools`，按回执中的完整名称调用；该入口缺失且工具表提供 `load_tools` 时，用精确工具名查询一次。未找到、连接失败或权限拒绝时，报告实际阻断后结束。
 - **诊断、安装与一键升级**：连接诊断以 `rdk_platform_status` 为准，查版本用 `rdk_plugin_status`，一句话全链路体检（登录/插件契约/平台/默认开发机GPU/RDK X5/本机代理）直接用 `rdk_preflight_doctor`（云端连接下本机 18102 无监听无关）。便携插件免平台源码与 `npm install`，默认不继承宿主账号、不自动选卡或连板。发现新版时可在插件目录直接运行 `node ./scripts/upgrade-plugin.mjs --check` / `--apply`（自动校验 SHA-256、原子替换、同步 macOS 双 Studio 或 Qoder 台账并自检）。Qoder 首次安装用 `setup-qoder-macos.command` / `setup-qoder-windows.cmd`。
 - **浏览器授权**：离线可看课程与预置舞蹈；需登录时提示「连接学习平台」，待用户明确要求后调 `rdk_auth_login`（Studio 优先 `openBrowser:false` 并按 `studioNavigation` 用 `studio_open_url` 打开右侧授权页），展示 8 位连接码；一次授权 14 天免登，核对用 `rdk_auth_status`，换号用 `rdk_auth_switch_account`，不索取密码或 Cookie。插件已登录但右侧网页未登录时，提醒用户在右侧刷新/登录同一账号即可。
 
 ## 任务分流与全链路口径
 
-- **打开 OriginMan Workshop**：用户说「带我开启/开始 OriginMan Workshop」直接调 `rdk_workshop({intent:'new'})`（不先调 `plugin_list`/`todo_write`）；有 `studio_open_url` 时打开右侧即结束本轮，注明“页面渲染未验证，尚未执行训练”，**严禁再追加 `studio_embedded_browser_capture` 或重复查 auth/compute**。受扰恢复加 `course:'recovery'`。完整体验见 [体验流程](../experience-preparation/SKILL.md)。
+- **打开 OriginMan Workshop**：用户说「带我开启/开始 OriginMan Workshop」直接调 `rdk_workshop({intent:'start'})`（不先调 `plugin_list`/`todo_write`）；按回执打开右侧一次，宿主确认后回复并结束。导航失败时给链接并结束。受扰恢复已关闭新建。历史实验按原 Run ID 查询。完整体验见 [体验流程](../experience-preparation/SKILL.md)。
 - **预置舞蹈与参考跟跳**：查预置舞蹈或动作素材必须调 `rdk_originman_motion_library`（仅问预置传 `kind:"presets"`；已登录时自动并行附带 `onlineComputeSummary` 在线 GPU 摘要，同问“预设+空闲卡”1 次调完无需再调 `rdk_compute_resources_list`），按三档分组展示平台真实名称与时长，**严禁扫开发机 `/root/...` 目录或编造无口径指标**。打开跟跳工作台用 `rdk_originman_reference_track`（`mode=preset|blocks|upload`）；查单个 Run（含 ≥8 位前缀）用 `rdk_training_status`。资料见 [跟跳标定与关节映射](../../references/originman-reference-calibration.json) 和 [跟跳策略契约](../../references/originman-reference-manifest.json)。
 - **通用任务与舞蹈调参**：通用 RL/模仿学习/评测/回放/部署预检默认走 `rdk_learning_guide`；问舞蹈“下一轮怎么调”传 `intent:results` + `runId`（可选 `section`），仅用户确认 `recommendation.previewArguments` 后再提交。预算简答用 `rdk_originman_course_brief`（逐字展示两句 `studentReply`）；手动预算询问用 `rdk_originman_training_choice`；课堂讲解走 [classroom-rehearsal](../classroom-rehearsal/SKILL.md) 与 `rdk_classroom_guide`。
+- **常用只读查询**：「有哪些算力机可用」调用 `rdk_compute_resources_list`。「models list」「有哪些模型」调用 `rdk_models_list`。「插件能做什么」先用 `rdk_plugin_status({includeTools:true})` 核对当前可调用工具。
 - **算力与工作区资产**：查账号资产、Run、算力、设备或部署用 `rdk_workspace_inspect`（按 [工作区技能](../workspace-data/SKILL.md) 选范围），单查 GPU/Worker 也可直调 `rdk_compute_resources_list`。新增自建 Worker 走 `rdk_development_targets` 或 `#resources` 页；**严禁把 GPU 算力机当板卡 `device_connect_ssh` / `switch_device` 并绕过平台 SSH 裸跑训练脚本**。
 - **全链路答疑（目标→RL→训练→评测回放→真机）**：①选预置/动作组/上传轨迹；②平台内置 50 Hz MuJoCo+PPO 环境（改底层代码属平台二次开发）；③平台共享 GPU 异步训练右侧看曲线；④OriginMan 仿真评测与回放已内嵌在 Run 结果中，顶层评测台账为空属正常；⑤参考跟跳达标后直接走 `rdk_originman_cpu_bundle_export` 导出 RDK X5 CPU 离线部署包上板自检与扶机半速运行（无需平台登记设备、制品晋级或 BoardAgent）。
 - **真机与新机接入**：新机接入/换机复测先读 [逐机验收技能](../robot-acceptance/SKILL.md)；OriginMan 上板与硬件操作转 [设备技能](../devices-board/SKILL.md)；训练与 Run 详情转 [训练技能](../training-runs/SKILL.md)。受控门禁拒绝或工具缺失时保留阻断，绝不用终端/SSH 绕过。

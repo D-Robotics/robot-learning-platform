@@ -1862,6 +1862,25 @@ function preflightFileStamp(filename) {
   }
 }
 
+function referencePreflightArgs(config) {
+  const { executable, args } = config;
+  const wrapped =
+    executable === '/usr/bin/env' &&
+    args.length === 3 &&
+    args[0].startsWith('RDK_ORIGINMAN_DANCE_BUNDLE_DIR=') &&
+    path.isAbsolute(args[1]);
+  if (!wrapped && args.length !== 1) return undefined;
+  const adapter = args.at(-1);
+  if (
+    !adapter?.endsWith('/engines/originman-reference-ppo/adapter.py') ||
+    !path.isAbsolute(adapter)
+  )
+    return undefined;
+  const probe = path.join(path.dirname(adapter), 'preflight.py');
+  if (!existsSync(probe)) return undefined;
+  return [...args.slice(0, -1), probe];
+}
+
 let preflightInFlight = null;
 let originmanPreflightFlight = null;
 async function handleEnginePreflight(request, response, engineId) {
@@ -1872,18 +1891,26 @@ async function handleEnginePreflight(request, response, engineId) {
   }
   if (!ENGINE_ID_RE.test(engineId)) throw fail('invalid engine id');
   const input = await bodyJson(request);
-  const originman = ['originman-recovery', 'originman-recovery-reflect'].includes(engineId);
+  const reference = engineId === REFERENCE_ENGINE;
+  const originman =
+    reference || ['originman-recovery', 'originman-recovery-reflect'].includes(engineId);
   if (
     originman &&
     (Object.keys(input).some((k) => k !== 'device') || !['cpu', 'cuda'].includes(input.device))
   )
     throw fail('invalid OriginMan preflight request', 400, 'invalid_preflight_request');
-  const taskId = originman ? 'originman-recovery' : input.taskId || 'walk';
+  const taskId = reference
+    ? REFERENCE_TASK
+    : originman
+      ? 'originman-recovery'
+      : input.taskId || 'walk';
   if (typeof taskId !== 'string' || !/^[a-z][a-z0-9-]{0,63}$/.test(taskId))
     throw fail('invalid task id');
   const config = workerEngines().get(engineId);
   if (!config) throw fail('engine is not registered', 404, 'engine_not_registered');
-  if (!config.preflightArgs)
+  const preflightArgs =
+    config.preflightArgs ?? (reference ? referencePreflightArgs(config) : undefined);
+  if (!preflightArgs)
     throw fail(
       'Declare preflightArgs for this engine on the worker; no training command was executed.',
       409,
@@ -1904,7 +1931,8 @@ async function handleEnginePreflight(request, response, engineId) {
           input.device,
           process.env.CUDA_VISIBLE_DEVICES,
           process.env.ORIGINMAN_SCENE,
-          [config.executable, process.env.ORIGINMAN_SCENE, ...config.args, ...config.preflightArgs]
+          ...(reference ? [process.env.RDK_ORIGINMAN_DANCE_BUNDLE_DIR] : []),
+          [config.executable, process.env.ORIGINMAN_SCENE, ...config.args, ...preflightArgs]
             .filter((filename) => filename && path.isAbsolute(filename))
             .map(preflightFileStamp),
         ]
@@ -1912,6 +1940,7 @@ async function handleEnginePreflight(request, response, engineId) {
   ]);
   const cached = preflightCache.get(key);
   if (
+    !reference &&
     cached &&
     Date.now() - cached.storedAt <
       (sharedOriginman && hasWork ? SHARED_PREFLIGHT_MAX_AGE_MS : PREFLIGHT_REFRESH_MS)
@@ -1973,7 +2002,7 @@ async function handleEnginePreflight(request, response, engineId) {
     env.PYTHONIOENCODING = 'utf-8';
     env.PYTHONUTF8 = '1';
     const report = await new Promise((resolve, reject) => {
-      const child = spawn(config.executable, config.preflightArgs, {
+      const child = spawn(config.executable, preflightArgs, {
         cwd: DATA_DIR,
         env,
         shell: false,
@@ -2074,7 +2103,7 @@ async function handleEnginePreflight(request, response, engineId) {
       });
     });
     preflightCache.delete(key);
-    if (!originman || (sharedOriginman && report.readyForSmokeTraining)) {
+    if (!originman || (!reference && sharedOriginman && report.readyForSmokeTraining)) {
       if (preflightCache.size >= 8) preflightCache.delete(preflightCache.keys().next().value);
       preflightCache.set(key, { report, storedAt: Date.now() });
     }

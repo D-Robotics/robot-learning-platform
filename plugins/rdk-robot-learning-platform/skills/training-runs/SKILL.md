@@ -5,7 +5,7 @@ description: 查询指定 Run 的训练状态、ONNX 策略留存与下载、已
 
 ## 只读查询 Run 与清单
 
-- 查单个 Run（含 ≥8 位前缀）：调 `rdk_training_status({ runId })`。Studio 若未出现本工具，先调 `mcp__studio__discover_configured_tools` 或 `load_tools` 加载（严禁用本地脚本或 JSON-RPC 旁路插件进程）。唯一匹配才按 `studioNavigation` 打开右侧；`stopWorkflow=true` 时直接展示 `studentReply` 结束。展示 `artifactRetention`、`links.policyDownload`、`links.replay`。
+- 查单个 Run（含 ≥8 位前缀）：调 `rdk_training_status({ runId })`。Studio 若未出现本工具，先调 一次 `mcp__studio__discover_configured_tools` 并使用回执中的完整工具名（严禁用本地脚本或 JSON-RPC 旁路插件进程）。唯一匹配才按 `studioNavigation` 打开右侧；`stopWorkflow=true` 时直接展示 `studentReply` 结束。展示 `artifactRetention`、`links.policyDownload`、`links.replay`。
 - 查“有哪些训练好的模型/近期记录”：调 1 次 `rdk_runs_list` 或 `rdk_workspace_inspect({scope:"training"})`，基于 `studentReply` 简洁回答即止，不逐条追查或 SSH 扫 `/root/...`。
 - 仅当用户明确要求等待正在运行的任务时调 `rdk_training_wait`（不写 shell `sleep`）。只问预算/计数单位直接调 `rdk_originman_course_brief` 并逐字展示 `studentReply`。
 

@@ -126,9 +126,9 @@ test('account switch during a shared-current read fails closed before returning 
   );
 });
 
-test('legacy new requests select a visible Worker for dance without creating a recovery session', async () => {
+test('new dance requests select a visible Worker without creating a recovery session', async () => {
   const invoke = (computeResourceId) =>
-    workshopEntry({ intent: 'new', course: 'recovery', computeResourceId }, async (name) => {
+    workshopEntry({ intent: 'new', course: 'dance', computeResourceId }, async (name) => {
       if (name === 'rdk_platform_status') return status;
       if (name === 'rdk_compute_resources_list') return { computeResources: [referenceWorker] };
       assert.fail('Unexpected mutation ' + name);
@@ -314,7 +314,7 @@ test('new workshops select the correct page without calling a backend or allocat
       authentication: { audience: 'https://platform.test/learning' },
     },
   );
-  for (const course of ['dance', 'recovery']) {
+  for (const course of [undefined, 'dance']) {
     const result = (
       await proxy('tools/call', {
         name: 'rdk_workshop',
@@ -327,6 +327,14 @@ test('new workshops select the correct page without calling a backend or allocat
     assert.deepEqual(result.submission, { training: false, evaluation: false });
     assert.match(result.studentReply, /8,192 步快检/);
   }
+  const retired = await proxy('tools/call', {
+    name: 'rdk_workshop',
+    arguments: { intent: 'new', course: 'recovery' },
+  });
+  assert.equal(retired.isError, true);
+  assert.equal(retired.structuredContent.error.platformCode, 'ORIGINMAN_RECOVERY_RETIRED');
+  assert.equal(retired.structuredContent.error.retryAllowed, false);
+  assert.equal(retired.structuredContent.links, undefined);
 });
 
 test('Studio gets the right-pane action for starting or continuing without another question', async () => {
@@ -341,15 +349,15 @@ test('Studio gets the right-pane action for starting or continuing without anoth
     { authentication: { audience: status.baseUrl, status: async () => status.session } },
   );
   const initialized = await proxy('initialize', { clientInfo: { name: 'RDK Studio' } });
-  assert.match(initialized.instructions, /Studio.*先调用 studio_open_url.*右侧工作台/);
+  assert.match(initialized.instructions, /Studio.*只调用一次 studio_open_url/);
   for (const intent of ['new', 'continue']) {
     const result = await proxy('tools/call', {
       name: 'rdk_workshop',
       arguments: { intent },
     });
     const compact = JSON.parse(result.content[0].text);
-    assert.match(compact.delivery, /先调用 studio_open_url.*右侧工作台/);
-    assert.match(compact.delivery, /不再询问/);
+    assert.match(compact.delivery, /只调用一次 studio_open_url/);
+    assert.match(compact.delivery, /结束/);
     assert.equal(compact.studioNavigation.arguments.url, compact.links.workshop);
     assert.equal(compact.submission.training, false);
   }

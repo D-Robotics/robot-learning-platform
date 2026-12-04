@@ -2,17 +2,17 @@
   "schemaVersion": 1,
   "name": "learning-experience-extension",
   "version": "0.4.2",
-  "identitySha256": "9607fd1050097cac697a34a0a8d2f1d2441ebeea255b2bd6b62b684a12de0e4a",
+  "identitySha256": "29fc3fc01e15d9d9e2efbe6a77d0929a88e1cece5ea3deb91885eb5650b21be6",
   "files": {
     "references/experience-profile-microduck.json": "4475ca96aeaebf56881054613ee7a44b6c86aa3b571e61745928f0f428752c6f",
     "references/experience-profile.json": "eae9289480fcd7fd8799bf7c09abd5ce0c17650d6a7ba689f09902bcb912daa7",
-    "scripts/experience-mcp.mjs": "997fff954a1da338aae00884a7b1bbcf0bfb326be86bdfe7b5547103f08e03fb",
+    "scripts/experience-mcp.mjs": "8cb0d22a01b1cd8b97c53daaaf787e8fc1a58651da9d3cabd5f627531351f460",
     "scripts/experience.mjs": "cc66d31e44f4fb09286e840896288d7225afbe0c41b6a2b71c97d219cef08e8f",
     "scripts/experiment-context.mjs": "59bd3dc740d3229c6c8a1567f3275bc8bfa1a9af8b40a616a7fc1027bd25ce87",
     "scripts/workflow-inspection.mjs": "fcc0ae25513cf3c71a2a6b29cc14e9d3aa246ae79aa206037c72e8cb2b6642a8",
     "skills/experience-preparation/SKILL.md": "0f945998d558cf66c09b5edaab289921388c44a72de590ad50e3ff72cc9e9fb2",
-    "skills/simulation-replay/SKILL.md": "bb429ad73c702433c1f8375c6f501040689f8b4afaa72c3c5bc2ae4de1bb417e",
-    "skills/training-runs/SKILL.md": "ca3b253fe170affe5a1289f1bc71c2e1d65a052e5b255569d225932f38213c16"
+    "skills/simulation-replay/SKILL.md": "e60beecc0dbe7f9d777beda972af6fb6818e0de18825ce412049fdd4fbf697f6",
+    "skills/training-runs/SKILL.md": "e984a8e44a47adcfef306b8efdc34d374bb550fa30d82e473a82be6346e5a8aa"
   },
   "identityAlgorithm": "sha256-json-canonical-files-v1"
 }
