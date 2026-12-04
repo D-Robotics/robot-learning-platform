@@ -93,6 +93,7 @@ for (const name of [
   'short-training.mjs',
   'plugin-auth.mjs',
   'authenticated-core.mjs',
+  'battery-gate.mjs',
   'plugin-errors.mjs',
   'course-setup.mjs',
   'submission-journal.mjs',

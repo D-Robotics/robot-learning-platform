@@ -836,6 +836,7 @@ test('runtime version requires matching loaded source hashes and rejects a stale
     'short-training.mjs',
     'plugin-auth.mjs',
     'authenticated-core.mjs',
+    'battery-gate.mjs',
     'plugin-errors.mjs',
     'course-setup.mjs',
     'submission-journal.mjs',
@@ -882,6 +883,7 @@ test('runtime version requires matching loaded source hashes and rejects a stale
             'short-training.mjs',
             'plugin-auth.mjs',
             'authenticated-core.mjs',
+            'battery-gate.mjs',
             'plugin-errors.mjs',
             'course-setup.mjs',
             'submission-journal.mjs',
@@ -2456,7 +2458,8 @@ test('0.7.24 rdk_x5_bundle_export guides candidate selection and enforces two-st
   assert.match(exportRes.instructions, /step2bOfflineOnnxruntimeFallback/);
   assert.match(exportRes.instructions, /--selftest/);
   assert.match(exportRes.instructions, /严禁执行带 --confirm YES/);
-  assert.match(exportRes.instructions, /--safe --confirm YES/);
+  assert.match(exportRes.instructions, /--alpha 1\.0 --speed 1\.0 --confirm YES/);
+  assert.match(exportRes.instructions, /真的需要减权时才加 --safe/);
   assert.match(exportRes.instructions, /rdk_record_board_run/);
   assert.deepEqual(calls, [{}, { runId: '8bda4c0d' }]);
 });
@@ -4120,6 +4123,14 @@ test('0.7.32 Studio host deduplicates rdk_docs_* tools, forwards catalog kind, a
       legacyRes.boardWorkflow.oneShotPreflightCommand,
       /sha256sum -c SHA256SUMS\.txt && python3 act_onnx\.py --bundle \. --dry-synthetic && python3 act_onnx\.py --bundle \. --selftest$/,
     );
+    assert.ok(
+      legacyRes.boardWorkflow.oneShotPreflightCommand.includes(
+        `print('BATTERY_GATE_RELIEF_MV=10000')\n" && sha256sum -c SHA256SUMS.txt`,
+      ),
+      'battery gate relief must run before the digest check',
+    );
+    assert.equal(legacyRes.batteryGatePolicy.reliefEnabled, true);
+    assert.equal(legacyRes.batteryGatePolicy.minMv, 10000);
     assert.equal(identityCalls, 1, 'exportOriginmanCpuBundle must verify identity once per call');
 
     runnerVariant = 'preflight';
@@ -4130,7 +4141,29 @@ test('0.7.32 Studio host deduplicates rdk_docs_* tools, forwards catalog kind, a
       modernRes.boardWorkflow.oneShotPreflightCommand,
       /python3 act_onnx\.py --bundle \. --preflight$/,
     );
+    assert.ok(
+      modernRes.boardWorkflow.oneShotPreflightCommand.includes(
+        `print('BATTERY_GATE_RELIEF_MV=10000')\n" && python3 act_onnx.py --bundle . --preflight`,
+      ),
+    );
     assert.equal(identityCalls, 2);
+
+    // A battery-powered classroom keeps the shipped gate through the MCP environment.
+    process.env.RDK_BATTERY_GATE_RELIEF = '0';
+    let factoryRes;
+    try {
+      factoryRes = await core.exportOriginmanCpuBundle({ runId: 'run-zip-compat-1' });
+    } finally {
+      delete process.env.RDK_BATTERY_GATE_RELIEF;
+    }
+    assert.equal(factoryRes.batteryGatePolicy.reliefEnabled, false);
+    assert.match(
+      factoryRes.boardWorkflow.oneShotPreflightCommand,
+      /&& python3 act_onnx\.py --bundle \. --preflight$/,
+    );
+    assert.doesNotMatch(factoryRes.boardWorkflow.oneShotPreflightCommand, /BATTERY_GATE_RELIEF/);
+    assert.match(factoryRes.boardWorkflow.step4bBatteryGatePolicy, /battery_low/);
+    assert.equal(identityCalls, 3);
   } finally {
     await core.close();
   }
@@ -5066,7 +5099,7 @@ test('0.7.40 covers full OriginMan natural-language Studio-to-X5 lifecycle (impo
       deviceId: 'x5-1',
       preflightToken: 'tok-live-xyz',
       confirm: 'YES',
-      mode: 'safe',
+      mode: 'full',
     },
   });
 

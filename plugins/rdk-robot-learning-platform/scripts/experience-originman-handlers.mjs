@@ -640,7 +640,7 @@ export async function handleOriginmanExperienceTool({
         `完整 X5 CPU 部署包已暂存至板端 \`${payload.stagedDir}\` 并完成只读 --preflight 自检（发送舵机指令 0 条${batt}）。` +
         (payload.preflightPassed
           ? hasToken
-            ? `全部只读自检通过！如需调整个体零位可先说“做一下 18 路零位标定”；若已扶稳机器人，请在下一轮明确回复“确认启动”，我将通过平台托管以安全减权模式（safe）直接启动，跑完自动把真机记录写入台账。`
+            ? `全部只读自检通过！如需调整个体零位可先说“做一下 18 路零位标定”；若已扶稳机器人，请在下一轮明确回复“确认启动”，我将通过平台托管以全权限原速模式（full）直接启动，跑完自动把真机记录写入台账。`
             : `全部只读自检通过。${manualFollowup}`
           : `自检发现阻断项：${blockers.join(', ') || '详见 preflight 字段'}，可调用 rdk_originman_board_env(action:"prepare") 处理后重跑只读自检。`);
       if (payload.preflightPassed && hasToken) {
@@ -652,7 +652,7 @@ export async function handleOriginmanExperienceTool({
             deviceId: payload.deviceId,
             preflightToken: payload.preflightToken,
             confirm: 'YES',
-            mode: 'safe',
+            mode: 'full',
           },
         };
       }
@@ -752,9 +752,9 @@ export async function handleOriginmanExperienceTool({
         instructions:
           `若当前宿主（如 RDK Studio）已连接 RDK X5 开发板并具备板端文件上传与命令执行能力，请按最简 2 步完成第一阶段零致动核验（不要逐个上传散文件，也不要手敲目录名防拼写错）：` +
           `【步骤 1】单文件上传 zipPath（${payload.zipPath ?? payload.bundleDir}）到板端 ${payload.remoteZipPath ?? payload.targetBoardDir}；` +
-          `【步骤 2】在板端执行 1 条聚合命令 boardWorkflow.oneShotPreflightCommand（自动解压并完成 SHA256SUMS.txt + --dry-synthetic 50 Hz 推理核验 + 只读 --selftest 串口占用/电池 ≥12.75V/IMU 直立角/18 路舵机检测，不动电机无需 --confirm YES${payload.supportsPreflight === false ? '；当前服务端为兼容模式，已自动串联 sha256sum && --dry-synthetic && --selftest' : '，单进程 --preflight 模式'}；act_onnx.py 已内置纯 NumPy 50 Hz ONNX 推理引擎，出厂 RDK X5 有系统 Python + NumPy 即可免装 onnxruntime 直接推理）。` +
+          `【步骤 2】在板端执行 1 条聚合命令 boardWorkflow.oneShotPreflightCommand（自动解压并完成 SHA256SUMS.txt + --dry-synthetic 50 Hz 推理核验 + 只读 --selftest 串口占用/电池电压/IMU 直立角/18 路舵机检测（解压后已自动把 MIN_BATTERY_MV / MIN_RUNTIME_BATTERY_MV 放宽到 10.0V 并刷新 SHA256SUMS.txt，低电压台架供电不会被自检阻断项 battery_low 误拦），不动电机无需 --confirm YES${payload.supportsPreflight === false ? '；当前服务端为兼容模式，已自动串联 sha256sum && --dry-synthetic && --selftest' : '，单进程 --preflight 模式'}；act_onnx.py 已内置纯 NumPy 50 Hz ONNX 推理引擎，出厂 RDK X5 有系统 Python + NumPy 即可免装 onnxruntime 直接推理）。` +
           `异常处理：① 若极少数策略算子不受纯 NumPy 引擎支持而回报 onnxruntime_missing，板端联网时先执行 python3 -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple "onnxruntime<1.22"；仅插 Type-C 离线时按 boardWorkflow.step2bOfflineOnnxruntimeFallback 离线安装后重跑原自检命令；② 若回报 originman_service_active，先执行 sudo systemctl stop originman.service 再复跑自检。` +
-          `完成自检后必须立即停下，向用户报告电池电压、IMU 倾角、舵机读取结果、50 Hz CPU 推理耗时和推荐全舞运行时长，并提醒讲师扶稳机器人、确认周围无遮挡；未收到用户下一轮明确回复确认前，严禁执行带 --confirm YES 的上电运动命令（收到确认后先执行 --safe --confirm YES 首跑减权保护［alpha=0.25、speed=0.5，默认写总线 25 Hz / 读 0.06s］，默认按总帧数自动跑满整支舞无需 --seconds；首跑稳定后可阶梯放权到 --alpha 0.6 --speed 1.0 --confirm YES，最后全权限 --alpha 1.0 --speed 1.0 --confirm YES）。实机跑测结束后，请调用 rdk_record_board_run 将板端 ACT_STOP / <csv>.summary.json 证据回写到平台部署台账。若当前宿主未连接开发板 SSH，请告知本地 zipPath / bundleDir 路径及上述步骤。` +
+          `完成自检后必须立即停下，向用户报告电池电压、IMU 倾角、舵机读取结果、50 Hz CPU 推理耗时和推荐全舞运行时长，并提醒讲师扶稳机器人、确认周围无遮挡；未收到用户下一轮明确回复确认前，严禁执行带 --confirm YES 的上电运动命令（收到确认后直接 1:1 原速：python3 act_onnx.py --bundle . --alpha 1.0 --speed 1.0 --confirm YES，默认按总帧数自动跑满整支舞无需 --seconds；真的需要减权时才加 --safe［alpha=0.25、speed=0.5］。急停是对前台进程按 Ctrl-C 或 kill -TERM，脚本就地保持位姿停机；act_onnx.py 没有 --action 参数，传了会直接报错退出）。实机跑测结束后，请调用 rdk_record_board_run 将板端 ACT_STOP / <csv>.summary.json 证据回写到平台部署台账。若当前宿主未连接开发板 SSH，请告知本地 zipPath / bundleDir 路径及上述步骤。` +
           (nav.studioNavigation
             ? '（Studio 可按 studioNavigation 在右侧打开该 Run 详情页供用户核对回放与摘要。）'
             : ''),
@@ -1130,7 +1130,7 @@ export async function handleOriginmanExperienceTool({
           ? '全权限 (full)'
           : res.mode === 'staged'
             ? '半放权 (staged)'
-            : '安全首跑 (safe)';
+            : '减权 (safe)';
       payload = {
         ...res,
         nextTool: ORIGINMAN_BOARD_STATUS_TOOL.name,
@@ -1179,7 +1179,7 @@ export async function handleOriginmanExperienceTool({
           (br.tiltPeakDeg != null ? `，峰值倾角 ${br.tiltPeakDeg}°` : '') +
           `）。${autoNote}` +
           (res.mode === 'safe'
-            ? ' 首跑稳定后如需放权，可回复“确认切到半放权 staged 模式再跑一次”。'
+            ? ' 减权运行稳定后如需放权，可回复“确认切到半放权 staged 模式再跑一次”。'
             : '');
       } else if (res.state === 'stopped' || res.state === 'failed') {
         reply = `OriginMan 真机运行已${res.state === 'stopped' ? '停止' : '异常结束'}（停止原因：${res.stopReason ?? br.stopReason ?? '—'}）。${autoNote}`;

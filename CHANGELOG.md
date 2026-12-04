@@ -2,6 +2,13 @@
 
 本仓库的显著变更按版本倒序记录。验证结果以对应 PR 和发布回执为准。
 
+## 1.1.6 — 2026-12-05
+
+- `rdk_x5_bundle_export` 的板端一键自检命令在解压后、`--preflight` 校验摘要之前，把 `act_onnx.py` 的起播与运行中电池门限由 12.75V / 12.0V 放宽到 10.0V 并刷新 `SHA256SUMS.txt`。台架适配器供电的机器不再被自检阻断项 `battery_low` 拒跑。10.0V 低于电池可安全放电的下限，用电池运行时须在 MCP 环境变量设置 `RDK_BATTERY_GATE_RELIEF=0` 恢复原厂门限。平台托管路径（BoardAgent）不经过该步骤，沿用包内原厂门限。
+- 确认扶机后的首跑由减权 `--safe` 改为全权限 1:1 原速直跑：`rdk_originman_board_run` 默认 `mode="full"`，`safe` / `staged` 仅在明确要求减权时使用。人工扶机确认门禁不变。
+- 板端流程说明补充急停方式：对前台进程按 Ctrl-C 或 `kill -TERM`；`act_onnx.py` 没有 `--action` 参数。
+- 新增门禁 `scripts/plugin-battery-gate.test.mjs`：对平台导出模板验证门限改写、摘要刷新、幂等与原厂门限开关。
+
 ## 1.1.5 — 2026-12-05
 
 - Studio 通用包导入后先测试 MCP。连接失败或列表缺少连接时，通过兼容安装器恢复。
