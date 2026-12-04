@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
  * Atomically publish packaged plugin ZIPs to the production public download host,
- * swap all -latest.zip symlinks, update /opt/duck-lab-marketplace.json, and verify
- * live HTTPS downloads + SHA-256 + /healthz.latestPluginVersion parity.
+ * swap all -latest.zip symlinks, update /opt/duck-lab-marketplace.json, reload nginx so the
+ * -latest.zip redirects follow the symlinks, and verify live HTTPS downloads + SHA-256 +
+ * /healthz.latestPluginVersion parity.
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -160,6 +161,7 @@ export function buildRemoteInstallScript({
   const nginxConf = buildNginxLatestRedirectsConf(artifacts);
   const nginxConfTmp = path.posix.join(remoteDir, `.tmp-${stagingTag}-latest-redirects.conf`);
   const nginxConfPath = path.posix.join(remoteDir, 'latest-redirects.conf');
+  const nginxConfPrev = path.posix.join(remoteDir, '.latest-redirects.conf.prev');
   const patchPayload = JSON.stringify({
     marketplacePath,
     pluginName: artifacts.pluginName,
@@ -179,7 +181,17 @@ export function buildRemoteInstallScript({
     `cat <<'NGINX_EOF' > ${shellQuote(nginxConfTmp)}`,
     nginxConf.trimEnd(),
     'NGINX_EOF',
+    // nginx reads an included file once, so the swapped redirects stay stale until a reload.
+    `cp -f ${shellQuote(nginxConfPath)} ${shellQuote(nginxConfPrev)} 2>/dev/null || true`,
     `mv -f ${shellQuote(nginxConfTmp)} ${shellQuote(nginxConfPath)}`,
+    'if command -v nginx >/dev/null 2>&1; then',
+    '  if ! nginx -t >/dev/null 2>&1; then',
+    `    mv -f ${shellQuote(nginxConfPrev)} ${shellQuote(nginxConfPath)} 2>/dev/null || true`,
+    `    echo "FATAL: nginx rejected ${nginxConfPath}; previous include restored" >&2`,
+    '    exit 1',
+    '  fi',
+    '  systemctl reload nginx',
+    'fi',
     `python3 - <<'PY'`,
     'import json, os',
     `cfg = json.loads(${JSON.stringify(patchPayload)})`,

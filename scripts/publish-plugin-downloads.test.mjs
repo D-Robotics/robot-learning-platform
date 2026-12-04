@@ -60,6 +60,14 @@ test('collectPublishArtifacts hashes all three archives and builds deterministic
     );
     assert.match(remoteScript, /Cache-Control "no-store, max-age=0" always/);
     assert.match(remoteScript, /latest-redirects\.conf/);
+    // The redirects live in an nginx include: validate, reload, and restore the
+    // previous include when nginx rejects the new one.
+    assert.match(remoteScript, /\.latest-redirects\.conf\.prev/);
+    assert.ok(
+      remoteScript.indexOf('nginx -t') < remoteScript.indexOf('systemctl reload nginx'),
+      'nginx must be validated before it is reloaded',
+    );
+    assert.match(remoteScript, /previous include restored/);
     const nginx = buildNginxLatestRedirectsConf(result);
     assert.match(
       nginx,
