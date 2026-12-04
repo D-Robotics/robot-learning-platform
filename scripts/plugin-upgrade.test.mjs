@@ -8,6 +8,7 @@ import path from 'node:path';
 import {
   checkPluginUpdate,
   applyPluginUpgrade,
+  detectRunningHostProcess,
   selectArchiveUrl,
   syncQoderInstalledRegistry,
 } from '../plugins/rdk-robot-learning-platform/scripts/upgrade-plugin.mjs';
@@ -242,4 +243,218 @@ test('checkPluginUpdate and applyPluginUpgrade verify inventory, swap atomically
   ][0];
   assert.equal(updatedEntry.version, '0.7.36');
   assert.equal(fs.realpathSync(updatedEntry.installPath), expectedNewDir);
+});
+
+const PLATFORM_URL = 'https://rdkstudio.d-robotics.cc/robotics-learning';
+
+function makeInstalledPlugin(work, version) {
+  const installed = path.join(work, 'rdk-robot-learning-platform');
+  fs.mkdirSync(path.join(installed, 'scripts'), { recursive: true });
+  fs.writeFileSync(
+    path.join(installed, 'plugin.json'),
+    JSON.stringify({ name: 'rdk-robot-learning-platform', version }),
+  );
+  fs.writeFileSync(path.join(installed, 'scripts', 'marker.txt'), `marker-${version}`);
+  return installed;
+}
+
+function fetchServing(zipBytes, latestVersion) {
+  const zipSha = createHash('sha256').update(zipBytes).digest('hex');
+  return async (url) => {
+    if (String(url).endsWith('/healthz'))
+      return new Response(JSON.stringify({ ok: true, latestPluginVersion: latestVersion }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    if (String(url).endsWith('/marketplace.json'))
+      return new Response(
+        JSON.stringify({
+          plugins: [
+            {
+              name: 'rdk-robot-learning-platform',
+              version: latestVersion,
+              source: { sha256: zipSha },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    if (String(url).endsWith('.zip')) return new Response(zipBytes, { status: 200 });
+    throw new Error('Unexpected fetch ' + url);
+  };
+}
+
+const tasklistWith = (image) => () => ({
+  status: 0,
+  stdout:
+    `"${image}","12063","Console","1","123,456 K"\r\n` +
+    '"explorer.exe","1","Console","1","1,000 K"\r\n',
+});
+const tasklistEmpty = () => ({
+  status: 0,
+  stdout: 'INFO: No tasks are running which match the specified criteria.\r\n',
+});
+const locked = (from) =>
+  Object.assign(new Error(`EBUSY: resource busy or locked, rename '${from}'`), { code: 'EBUSY' });
+
+test('detectRunningHostProcess reads tasklist on Windows and pgrep elsewhere', () => {
+  const onWindows = (exec) => detectRunningHostProcess('studio', { platform: 'win32', exec });
+  assert.equal(onWindows(tasklistWith('RDK Studio.exe')), true);
+  assert.equal(onWindows(tasklistWith('RDK Studio Helper (GPU).exe')), true);
+  assert.equal(onWindows(tasklistWith('Qoder.exe')), false);
+  assert.equal(onWindows(tasklistEmpty), false);
+  assert.equal(
+    onWindows(() => ({ error: new Error('ENOENT') })),
+    null,
+  );
+  assert.equal(
+    detectRunningHostProcess('qoder', { platform: 'win32', exec: tasklistWith('Qoder.exe') }),
+    true,
+  );
+  assert.equal(
+    detectRunningHostProcess('studio', { platform: 'darwin', exec: () => ({ status: 0 }) }),
+    true,
+  );
+  assert.equal(
+    detectRunningHostProcess('studio', { platform: 'darwin', exec: () => ({ status: 1 }) }),
+    false,
+  );
+});
+
+test('Windows upgrade refuses to start while the host runs and leaves the plugin untouched', async (t) => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'rdk-upgrade-win-host-'));
+  t.after(() => fs.rmSync(work, { recursive: true, force: true }));
+  const installed = makeInstalledPlugin(work, '0.7.35');
+  await assert.rejects(
+    applyPluginUpgrade({
+      pluginRoot: installed,
+      baseUrl: PLATFORM_URL,
+      host: 'studio',
+      platform: 'win32',
+      arch: 'x64',
+      fetchImpl: fetchServing(makeValidPluginZip('0.7.36', 'new-marker'), '0.7.36'),
+      runCommand: tasklistWith('RDK Studio.exe'),
+      runSetup: async () => ({ ok: true }),
+    }),
+    /RDK Studio 正在运行.*完全退出 RDK Studio/,
+  );
+  assert.equal(
+    JSON.parse(fs.readFileSync(path.join(installed, 'plugin.json'), 'utf8')).version,
+    '0.7.35',
+  );
+  assert.equal(
+    fs.readFileSync(path.join(installed, 'scripts', 'marker.txt'), 'utf8'),
+    'marker-0.7.35',
+  );
+  assert.deepEqual(
+    fs.readdirSync(work).filter((name) => name.startsWith('.')),
+    [],
+  );
+});
+
+test('Windows upgrade waits out a brief directory lock and explains a persistent one', async (t) => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'rdk-upgrade-win-lock-'));
+  t.after(() => fs.rmSync(work, { recursive: true, force: true }));
+  const installed = makeInstalledPlugin(work, '0.7.35');
+  const realInstalled = fs.realpathSync(installed);
+  const realRename = fs.renameSync;
+  const leftovers = () => fs.readdirSync(work).filter((name) => name.startsWith('.'));
+
+  let briefLocks = 2;
+  fs.renameSync = (from, to) => {
+    if (briefLocks > 0) {
+      briefLocks -= 1;
+      throw locked(from);
+    }
+    return realRename(from, to);
+  };
+  try {
+    const applied = await applyPluginUpgrade({
+      pluginRoot: installed,
+      baseUrl: PLATFORM_URL,
+      host: 'studio',
+      platform: 'win32',
+      arch: 'x64',
+      fetchImpl: fetchServing(makeValidPluginZip('0.7.36', 'new-marker'), '0.7.36'),
+      runCommand: tasklistEmpty,
+      runSetup: async () => ({ ok: true }),
+    });
+    assert.equal(applied.upgradedTo, '0.7.36');
+    assert.equal(applied.hostRunning, false);
+    assert.equal(applied.restartRequired, false);
+  } finally {
+    fs.renameSync = realRename;
+  }
+  assert.equal(
+    fs.readFileSync(path.join(installed, 'scripts', 'marker.txt'), 'utf8'),
+    'new-marker',
+  );
+  assert.deepEqual(leftovers(), []);
+
+  fs.renameSync = (from, to) => {
+    if (from === realInstalled) throw locked(from);
+    return realRename(from, to);
+  };
+  try {
+    await assert.rejects(
+      applyPluginUpgrade({
+        pluginRoot: installed,
+        baseUrl: PLATFORM_URL,
+        host: 'studio',
+        platform: 'win32',
+        arch: 'x64',
+        fetchImpl: fetchServing(makeValidPluginZip('0.7.37', 'newer-marker'), '0.7.37'),
+        runCommand: tasklistEmpty,
+        runSetup: async () => ({ ok: true }),
+      }),
+      /EBUSY.*正被其他进程占用.*完全退出 RDK Studio/,
+    );
+  } finally {
+    fs.renameSync = realRename;
+  }
+  assert.equal(
+    JSON.parse(fs.readFileSync(path.join(installed, 'plugin.json'), 'utf8')).version,
+    '0.7.36',
+  );
+  assert.equal(
+    fs.readFileSync(path.join(installed, 'scripts', 'marker.txt'), 'utf8'),
+    'new-marker',
+  );
+  assert.deepEqual(leftovers(), []);
+});
+
+test('a backup directory still held by another process does not fail a finished upgrade', async (t) => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'rdk-upgrade-backup-'));
+  t.after(() => fs.rmSync(work, { recursive: true, force: true }));
+  const installed = makeInstalledPlugin(work, '0.7.35');
+  const realRm = fs.rmSync;
+  let heldBackup = null;
+  fs.rmSync = (target, options) => {
+    if (typeof target === 'string' && path.basename(target).includes('.bak-')) {
+      heldBackup = target;
+      throw Object.assign(new Error('EBUSY: resource busy or locked, rmdir'), { code: 'EBUSY' });
+    }
+    return realRm(target, options);
+  };
+  try {
+    const applied = await applyPluginUpgrade({
+      pluginRoot: installed,
+      baseUrl: PLATFORM_URL,
+      host: 'studio',
+      platform: 'win32',
+      arch: 'x64',
+      fetchImpl: fetchServing(makeValidPluginZip('0.7.36', 'new-marker'), '0.7.36'),
+      runCommand: tasklistEmpty,
+      runSetup: async () => ({ ok: true }),
+    });
+    assert.equal(applied.upgraded, true);
+    assert.equal(applied.backupLeftover, heldBackup);
+    assert.match(applied.nextAction, /旧版本备份目录仍被占用/);
+  } finally {
+    fs.rmSync = realRm;
+  }
+  assert.equal(
+    JSON.parse(fs.readFileSync(path.join(installed, 'plugin.json'), 'utf8')).version,
+    '0.7.36',
+  );
 });

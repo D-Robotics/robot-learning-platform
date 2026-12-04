@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: RDK Robot Learning Platform API
-  version: 1.0.0
+  version: 1.0.1
   description: >-
     Versioned control-plane contract for the standalone MicroDuck/RDK Duck
     Sim2Real workflow. The legacy /api/sim2real paths are aliases.
@@ -895,7 +895,8 @@ paths:
         "401": { $ref: "#/components/responses/AuthRequired" }
         "409": { description: Screening did not pass, the Worker is busy or incompatible, or the idempotency key conflicts. }
         "429": { description: Per-account active-run quota reached. }
-        "503": { description: The Worker did not return a verifiable screening result, or the service is unavailable. }
+        "502": { description: The Worker rejected the screening request or returned a receipt that failed verification. `screeningFailure.reason` names the cause; not retryable as-is. }
+        "503": { description: The Worker could not be reached, timed out, or answered with a server error. `screeningFailure.reason` names the cause. }
   /api/v1/duck/runs/{runId}/dance-evaluation:
     parameters:
       - $ref: "#/components/parameters/RunId"

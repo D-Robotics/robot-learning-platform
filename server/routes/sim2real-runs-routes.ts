@@ -39,9 +39,13 @@ import {
   retainOriginmanReferenceTrajectory,
 } from '../sim2real/originman-reference-store.js';
 import {
+  classifyReferenceScreenFailure,
   isSim2RealRunnerNotFound,
+  referenceScreenFailureMessage,
+  referenceScreenFailureRetryable,
   requestRobogoTrainingStatus,
   screenOriginmanReferenceWaitingForSlot,
+  type ReferenceScreenFailure,
   type Sim2RealRobogoRunResult,
 } from '../sim2real/robogo-runner.js';
 import { getRunPolicyRetention } from '../sim2real/run-policy.js';
@@ -802,6 +806,7 @@ export function registerSim2RealRunsRoutes(router: Router, deps: Sim2RealRunsRou
       if (referenceWorker && composition && training?.originmanReference) {
         const disconnected = new AbortController();
         if (typeof response.once === 'function') response.once('close', () => disconnected.abort());
+        let screenFailure: ReferenceScreenFailure | null = null;
         const report = await screenOriginmanReferenceWaitingForSlot(
           {
             runnerUrl: referenceWorker.resource.runnerUrl,
@@ -812,16 +817,27 @@ export function registerSim2RealRunsRoutes(router: Router, deps: Sim2RealRunsRou
             stanceProfile: composition.stanceProfile,
           },
           { signal: disconnected.signal },
-        ).catch(() => null);
+        ).catch((error: unknown) => {
+          screenFailure = classifyReferenceScreenFailure(error);
+          console.warn(
+            `[sim2real] originman reference screen failed (${screenFailure.reason}` +
+              `${screenFailure.workerStatus ? `, HTTP ${screenFailure.workerStatus}` : ''}) for ${referenceWorker.resource.id}:`,
+            error instanceof Error ? error.message : error,
+          );
+          return null;
+        });
         if (!report || !('passed' in report) || !report.passed) {
           const unsupported = report?.unsupportedStance;
           const busy = report?.busy;
           const screening =
             report &&
             referenceScreenDiagnosis(report, training.originmanReference.trajectory, composition);
+          const failure: ReferenceScreenFailure = screenFailure ?? {
+            reason: 'worker_unreachable',
+          };
           sendApiError(
             response,
-            !report ? 503 : 409,
+            !report ? (referenceScreenFailureRetryable(failure.reason) ? 503 : 502) : 409,
             unsupported
               ? 'ORIGINMAN_REFERENCE_STANCE_UNAVAILABLE'
               : 'ORIGINMAN_REFERENCE_SCREEN_REQUIRED',
@@ -830,11 +846,15 @@ export function registerSim2RealRunsRoutes(router: Router, deps: Sim2RealRunsRou
               : busy
                 ? '算力正在筛查另一条轨迹或检查环境。请稍后重新提交。'
                 : !report
-                  ? 'Worker 未返回可核验的筛查结果。请检查连接后重试。'
+                  ? referenceScreenFailureMessage(failure.reason, failure.workerStatus)
                   : report.invalid && !screening
                     ? report.invalid
                     : '编排未通过物理筛查。请根据失败位置调整轨迹。',
-            { retryable: !report || busy === true, ...(screening && { screening }) },
+            {
+              retryable: !report ? referenceScreenFailureRetryable(failure.reason) : busy === true,
+              ...(!report && { screeningFailure: failure }),
+              ...(screening && { screening }),
+            },
           );
           return;
         }

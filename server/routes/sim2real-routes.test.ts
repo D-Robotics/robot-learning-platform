@@ -393,6 +393,94 @@ it('finishes a stranded cancel as cancelled without a failure detail', async () 
   });
 });
 
+it('reports why the reference screening Worker did not answer instead of a blanket 503', async () => {
+  const router = await fixture();
+  const resource = await createSim2RealComputeResource({
+    name: 'reference-worker',
+    kind: 'local-gpu',
+    source: 'server-runner',
+    runnerUrl: 'http://127.0.0.1:19091/train',
+    status: 'online',
+    engines: ['originman-reference-ppo'],
+    mock: false,
+    lastCheckedAt: new Date().toISOString(),
+  });
+  const preset = { presetId: 'example-arms-preset' };
+  const preview = await invoke(router, 'post', '/api/sim2real/originman-motion/preview', {
+    body: preset,
+  });
+  const pinned = {
+    composition: preset,
+    expectedTrajectorySha256: preview.body.preview.trajectorySha256,
+  };
+  const model = await invoke(router, 'post', '/api/sim2real/originman-reference/model', {
+    body: { computeResourceId: resource.id },
+  });
+  const originalFetch = globalThis.fetch;
+  let workerAnswer: 'unreachable' | 'rejected' | 'invalid-receipt' = 'unreachable';
+  globalThis.fetch = (async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname === '/healthz')
+      return Response.json({ ok: true, engines: ['originman-reference-ppo'], mock: false });
+    if (url.pathname === '/originman-reference/screen') {
+      if (workerAnswer === 'unreachable')
+        throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
+      if (workerAnswer === 'rejected') return new Response('{"ok":false}', { status: 401 });
+      return Response.json({ ok: true, referenceSha256: 'a'.repeat(64) });
+    }
+    throw new Error(`Unexpected Worker call: ${url.pathname}`);
+  }) as typeof fetch;
+  const submit = (key: string) =>
+    invoke(router, 'post', '/api/sim2real/runs', {
+      body: {
+        modelId: model.body.modelId,
+        backend: 'local',
+        taskId: 'originman-reference-track',
+        computeResourceId: resource.id,
+        idempotencyKey: key,
+        training: {
+          profile: 'smoke',
+          engine: 'originman-reference-ppo',
+          algorithm: 'ppo',
+          video: true,
+          numEnvs: 4,
+          maxIterations: 2,
+          originmanReference: { ...pinned, trainingSteps: 8192, seed: 7 },
+        },
+      },
+    });
+  try {
+    const unreachable = await submit('reference-screen-unreachable');
+    expect(unreachable.statusCode).toBe(503);
+    expect(unreachable.body).toMatchObject({
+      code: 'ORIGINMAN_REFERENCE_SCREEN_REQUIRED',
+      retryable: true,
+      screeningFailure: { reason: 'worker_unreachable' },
+    });
+    expect(unreachable.body.message).toMatch(/无法连接所选 Worker/);
+
+    workerAnswer = 'rejected';
+    const rejected = await submit('reference-screen-rejected-401');
+    expect(rejected.statusCode).toBe(502);
+    expect(rejected.body).toMatchObject({
+      code: 'ORIGINMAN_REFERENCE_SCREEN_REQUIRED',
+      retryable: false,
+      screeningFailure: { reason: 'worker_rejected', workerStatus: 401 },
+    });
+    expect(rejected.body.message).toMatch(/HTTP 401/);
+
+    workerAnswer = 'invalid-receipt';
+    const invalid = await submit('reference-screen-invalid-receipt');
+    expect(invalid.statusCode).toBe(502);
+    expect(invalid.body).toMatchObject({
+      retryable: false,
+      screeningFailure: { reason: 'worker_invalid_response' },
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 it('uses the same trusted Worker resource for manual and submit screening, and skips both on Run replay', async () => {
   const router = await fixture();
   process.env.RDK_SIM2REAL_LOCAL_RUNNER_URL = 'http://127.0.0.1:19090/train';

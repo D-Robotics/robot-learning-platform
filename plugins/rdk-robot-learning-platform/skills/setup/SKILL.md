@@ -10,7 +10,7 @@ description: 连接当前机器人学习平台，确认正式身份与明确模�
 ## Studio 工具加载、登录与连接诊断
 
 - **Studio MCP 搜索**：目标工具未出现在本轮时，先调用一次 `mcp__rdk-robot-learning-platform__search`（可带 `query`），再按列出的完整名 `mcp__rdk-robot-learning-platform__<工具名>` 调用；该入口也不在时，再用 `mcp__studio__discover_configured_tools`（或 `load_tools` 按精确工具名）查询一次。都未找到、连接失败或权限拒绝时，说明本轮未连接学习平台连接器并结束：建议新对话说「开始 OriginMan Workshop」或点名工具。
-- **诊断、安装与一键升级**：连接诊断以 `rdk_platform_status` 为准，查版本用 `rdk_plugin_status`，一句话全链路体检（登录/插件契约/平台/默认开发机GPU/RDK X5/本机代理）直接用 `rdk_preflight_doctor`（云端连接下本机 18102 无监听无关）。便携插件免平台源码与 `npm install`，默认不继承宿主账号、不自动选卡或连板。发现新版时可在插件目录直接运行 `node ./scripts/upgrade-plugin.mjs --check` / `--apply`（自动校验 SHA-256、原子替换、同步 macOS 双 Studio 或 Qoder 台账并自检）。Qoder 首次安装用 `setup-qoder-macos.command` / `setup-qoder-windows.cmd`。
+- **诊断、安装与一键升级**：连接诊断以 `rdk_platform_status` 为准，查版本用 `rdk_plugin_status`，一句话全链路体检（登录/插件契约/平台/默认开发机GPU/RDK X5/本机代理）直接用 `rdk_preflight_doctor`（云端连接下本机 18102 无监听无关）。便携插件免平台源码与 `npm install`，默认不继承宿主账号、不自动选卡或连板。发现新版时可在插件目录直接运行 `node ./scripts/upgrade-plugin.mjs --check` / `--apply`（自动校验 SHA-256、原子替换、同步 macOS 双 Studio 或 Qoder 台账并自检）。Windows 上执行 `--apply` 前须完全退出 RDK Studio 或 Qoder：宿主仍在运行时脚本会直接中止并提示，不改动插件目录。Qoder 首次安装用 `setup-qoder-macos.command` / `setup-qoder-windows.cmd`。
 - **浏览器授权**：离线可看课程与预置舞蹈；需登录时提示「连接学习平台」，待用户明确要求后调 `rdk_auth_login`（Studio 优先 `openBrowser:false` 并按 `studioNavigation` 用 `studio_open_url` 打开右侧授权页），展示 8 位连接码；一次授权 14 天免登，核对用 `rdk_auth_status`，换号用 `rdk_auth_switch_account`，不索取密码或 Cookie。插件已登录但右侧网页未登录时，提醒用户在右侧刷新/登录同一账号即可。
 
 ## 任务分流与全链路口径

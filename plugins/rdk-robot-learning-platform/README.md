@@ -1,8 +1,10 @@
-# RDK Robot Learning 插件（Qoder / Studio） 1.0.0
+# RDK Robot Learning 插件（Qoder / Studio） 1.0.1
 
 **RDK Studio 下载通用 ZIP，解压后从扩展中心导入插件目录。** Windows x64 和 Apple 芯片 Mac 使用随包运行时。导入后在 MCP 页测试连接，再开新对话说「开始 OriginMan Workshop」。基础 ZIP 供 Qoder 和手工配置 MCP 的宿主使用，需先运行对应的 setup。详见 [Studio 安装与首次检查](references/workshop-first-run.md)。
 
 自建算力请看 [Worker 接入协议](references/runner-contract.md)，包括 `GET /healthz` 和 `POST /train`。
+
+1.0.1 修复 Studio 对话链路上的几处契约问题：1）**跟跳训练提交**：`rdk_originman_dance_train` 可在预览 `nextArguments` 上直接附加 `resumeFromRunId` / `seed`；步数与并行环境数类型错误返回 `ORIGINMAN_MOTION_INVALID` 并说明须为 JSON 整数，真实配方偏差会列出不一致字段。2）**Worker 物理筛查失败可诊断**：平台按不可达、超时、被拒绝、服务异常、回执无效分别返回原因与状态码，插件 recovery 指向所选 Worker 的连接与状态，而不是平台可用性。3）**Windows 自助升级**：宿主运行时在改动前中止并提示先完全退出；目录被占用时重试并说明原因；回滚受阻时告知备份位置。4）`rdk_originman_cpu_bundle_export` 的描述补充返回字段。
 
 0.7.47 正式打通 **RDK Studio 连板一键直装/升级 `rdk-board-agent`**（零源码仓库、免手工 SSH、支持云端平台 + Type-C/局域网 X5/S100）：1）**服务端签名离线安装包接口（`GET /api/v1/duck/board-agent/bundle`）**：动态打包最新 `board-agent-x5.py`、全部 11 个运行模块、2 份受审 systemd unit、3 份硬件 profile、自包含 `install-board-agent-local.sh`、`SHA256SUMS.txt` 与 `manifest.json`，并同步输出 `X-Bundle-Sha256` 响应头；2）**板端原子安装与验活脚本**：上板前自动核验 `SHA256SUMS.txt`，拒绝符号链接、保留已有 `/etc/rdk-board-agent/agent.env`（不覆盖开关与 Token）、停服备份原子切换并在异常时自动回滚，随后自动启用 `rdk-board-agent.service` 并携带既有 Token 轮询 `http://127.0.0.1:19100/healthz` 输出 `RDK_BOARD_AGENT_INSTALL_OK`；3）**插件与 Studio 零阻力闭环**：升级 `rdk_originman_board_env`（支持 `deploy-agent` 自动直装回退与只读 `export-agent-bundle`、`transport`/`forceUnit` 参数），在 Studio 已连板（`studio-*`）、无云端 SSH 登记或云端私网 `409/422` 下自动拉取并逐文件核验离线压缩包，由 RDK Studio 单文件上传并执行 1 条聚合命令完成装/升与在线验活。
 

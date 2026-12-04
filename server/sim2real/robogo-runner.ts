@@ -1449,6 +1449,68 @@ export async function screenOriginmanReferenceWaitingForSlot(
   }
 }
 
+export type ReferenceScreenFailureReason =
+  | 'worker_unreachable'
+  | 'worker_timeout'
+  | 'worker_rejected'
+  | 'worker_unavailable'
+  | 'worker_invalid_response';
+
+export interface ReferenceScreenFailure {
+  reason: ReferenceScreenFailureReason;
+  workerStatus?: number;
+}
+
+/** The Worker answered, but not with a screening receipt this server can act on. */
+export class ReferenceScreenWorkerError extends Error {
+  readonly workerStatus?: number;
+
+  constructor(
+    message: string,
+    readonly reason: 'worker_rejected' | 'worker_unavailable' | 'worker_invalid_response',
+    workerStatus?: number,
+  ) {
+    super(message);
+    if (workerStatus !== undefined) this.workerStatus = workerStatus;
+  }
+}
+
+/** Transport errors carry no HTTP status; anything else failed after the Worker replied. */
+export function classifyReferenceScreenFailure(error: unknown): ReferenceScreenFailure {
+  if (error instanceof ReferenceScreenWorkerError)
+    return {
+      reason: error.reason,
+      ...(error.workerStatus !== undefined && { workerStatus: error.workerStatus }),
+    };
+  if (error instanceof TypeError) return { reason: 'worker_unreachable' };
+  if (error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name))
+    return { reason: 'worker_timeout' };
+  return { reason: 'worker_invalid_response' };
+}
+
+export function referenceScreenFailureRetryable(reason: ReferenceScreenFailureReason): boolean {
+  return reason !== 'worker_rejected' && reason !== 'worker_invalid_response';
+}
+
+export function referenceScreenFailureMessage(
+  reason: ReferenceScreenFailureReason,
+  workerStatus?: number,
+): string {
+  const status = workerStatus ? `（HTTP ${workerStatus}）` : '';
+  switch (reason) {
+    case 'worker_unreachable':
+      return '无法连接所选 Worker 的筛查服务。请检查该算力的连接状态，或更换一台支持跟跳的 Worker 后重新提交。';
+    case 'worker_timeout':
+      return '所选 Worker 的筛查在时限内未返回。请检查该算力的负载，或更换 Worker 后重新提交。';
+    case 'worker_rejected':
+      return `所选 Worker 拒绝了筛查请求${status}。请核对该算力登记的访问令牌，或更换 Worker。`;
+    case 'worker_unavailable':
+      return `所选 Worker 的筛查服务返回异常${status}。请检查该 Worker 的状态，或更换 Worker 后重新提交。`;
+    default:
+      return '所选 Worker 返回的筛查回执未通过校验。请更新或更换该 Worker 后重新提交。';
+  }
+}
+
 export async function screenOriginmanReferenceWithWorker(input: {
   runnerUrl: string;
   token?: string;
@@ -1480,11 +1542,32 @@ export async function screenOriginmanReferenceWithWorker(input: {
     },
     body: serialized,
   });
-  const report = JSON.parse(await boundedResponseText(response));
+  const body = await boundedResponseText(response);
+  // A non-JSON body (an nginx error page, a crashed Worker) still classifies by HTTP status.
+  let report: ReturnType<typeof JSON.parse>;
+  try {
+    report = JSON.parse(body);
+  } catch {
+    report = undefined;
+  }
   if (response.status === 409) return { busy: true } as const;
-  if (!response.ok || report?.ok !== true) throw Error('reference screen unavailable');
+  if (!response.ok)
+    throw new ReferenceScreenWorkerError(
+      'reference screen unavailable',
+      response.status === 401 || response.status === 403 ? 'worker_rejected' : 'worker_unavailable',
+      response.status,
+    );
+  if (report?.ok !== true)
+    throw new ReferenceScreenWorkerError(
+      'invalid reference screen response',
+      'worker_invalid_response',
+    );
   const referenceSha256 = createHash('sha256').update(serialized).digest('hex');
-  if (report.referenceSha256 !== referenceSha256) throw Error('invalid reference screen receipt');
+  if (report.referenceSha256 !== referenceSha256)
+    throw new ReferenceScreenWorkerError(
+      'invalid reference screen receipt',
+      'worker_invalid_response',
+    );
   if (input.stanceProfile && report.stanceProfile !== input.stanceProfile)
     return { unsupportedStance: true } as const;
   const stance = input.stanceProfile ? { stanceProfile: input.stanceProfile } : {};

@@ -93,7 +93,7 @@ export const ORIGINMAN_CPU_BUNDLE_EXPORT_TOOL = {
   name: 'rdk_originman_cpu_bundle_export',
   title: 'OriginMan · 导出 RDK X5 CPU 部署包',
   description:
-    '直接从平台拉取并逐文件校验 OriginMan 参考跟跳 v2（50 Hz CPUExecutionProvider，免 BPU 量化）的 RDK X5 CPU 完整部署包到本机临时目录。传完整 Run ID 或 ≥8 位前缀；省略 runId 返回已完成候选清单（含帧数/步数/摘要），遇到 stopWorkflow=true 直接展示请用户确认即可，勿再追查 rdk_runs_list/rdk_artifacts_list/rdk_lineage_get。',
+    '直接从平台拉取并逐文件校验 OriginMan 参考跟跳 v2（50 Hz CPUExecutionProvider，免 BPU 量化）的 RDK X5 CPU 完整部署包到本机临时目录。传完整 Run ID 或 ≥8 位前缀；省略 runId 返回已完成候选清单（含帧数/步数/摘要），遇到 stopWorkflow=true 直接展示请用户确认即可，勿再追查 rdk_runs_list/rdk_artifacts_list/rdk_lineage_get。指定 runId 时返回 zipPath、bundleDir、bundleSha256、policySha256、trajectorySha256、frames、targetBoardDir、remoteZipPath 与 boardWorkflow（含 oneShotUploadZip、oneShotPreflightCommand 及分步上板指令）。',
   inputSchema: {
     type: 'object',
     properties: {

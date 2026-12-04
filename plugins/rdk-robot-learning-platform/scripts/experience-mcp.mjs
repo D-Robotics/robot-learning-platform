@@ -6,6 +6,7 @@ import {
   prepareReferenceDance,
   summarizeOriginmanPresetTiers,
   trainReferenceDance,
+  validateReferenceSettings,
 } from './originman-motion.mjs';
 /** Add read-only experience composition while preserving the installed upstream MCP. */
 import {
@@ -2097,6 +2098,12 @@ export function experienceProxy(
                     : {}),
                 };
               };
+              validateReferenceSettings({
+                computeResourceId: resolvedResourceId,
+                numEnvs: input.numEnvs ?? plan.arguments.numEnvs,
+                referenceTrainingSteps:
+                  input.referenceTrainingSteps ?? plan.arguments.referenceTrainingSteps,
+              });
               const { computeResourceId: _planWorker, ...rawExpectedRecipe } = plan.arguments;
               const {
                 computeResourceId: _inputWorker,
@@ -2120,15 +2127,23 @@ export function experienceProxy(
                   : {}),
               };
               if (!isDeepStrictEqual(normalizedInputRecipe, expectedRecipe)) {
+                const recipeKeys = new Set([
+                  ...Object.keys(expectedRecipe),
+                  ...Object.keys(normalizedInputRecipe),
+                ]);
+                const changedKeys = [...recipeKeys].filter(
+                  (key) => !isDeepStrictEqual(normalizedInputRecipe[key], expectedRecipe[key]),
+                );
                 const budgetChanged =
                   normalizedInputRecipe.referenceTrainingSteps !==
                     expectedRecipe.referenceTrainingSteps ||
                   normalizedInputRecipe.numEnvs !== expectedRecipe.numEnvs;
                 throw new PluginRequestError(
                   'ORIGINMAN_PLAN_MISMATCH',
-                  budgetChanged
+                  (budgetChanged
                     ? '参考配方或训练配置已变更（训练步数或并行环境数与预览不一致）。请在 rdk_originman_motion_preview 中直接传入目标 referenceTrainingSteps / numEnvs 重新预览，再提交 nextArguments。'
-                    : '参考配方或训练配置已变更，请重新预览和确认。',
+                    : '参考配方或训练配置已变更，请重新预览和确认。') +
+                    (changedKeys.length ? `与预览不一致的字段：${changedKeys.join('、')}。` : ''),
                   { httpStatus: 400 },
                 );
               }

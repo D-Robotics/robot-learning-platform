@@ -5,7 +5,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ORIGINMAN_SOURCE_STANCE } from '../../shared/originman-reference-training.js';
 import {
   DEFAULT_ORIGINMAN_SCREEN_BUSY_WAIT_MS,
+  ReferenceScreenWorkerError,
+  classifyReferenceScreenFailure,
   originmanScreenBusyWaitMs,
+  referenceScreenFailureRetryable,
   screenOriginmanReferenceWaitingForSlot,
 } from './robogo-runner.js';
 
@@ -93,5 +96,58 @@ describe('OriginMan screening slot wait', () => {
     expect(originmanScreenBusyWaitMs()).toBe(0);
     process.env.RDK_SIM2REAL_SCREEN_BUSY_WAIT_MS = '9999999';
     expect(originmanScreenBusyWaitMs()).toBe(DEFAULT_ORIGINMAN_SCREEN_BUSY_WAIT_MS);
+  });
+});
+
+const failureOf = (promise: Promise<unknown>) =>
+  promise.catch((error: unknown) => classifyReferenceScreenFailure(error));
+
+describe('OriginMan screening failure classification', () => {
+  it('separates an unreachable Worker from one that timed out', async () => {
+    globalThis.fetch = (async () => {
+      throw new TypeError('fetch failed');
+    }) as typeof fetch;
+    expect(await failureOf(screenOriginmanReferenceWaitingForSlot(input, { waitMs: 0 }))).toEqual({
+      reason: 'worker_unreachable',
+    });
+
+    globalThis.fetch = (async () => {
+      throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+    }) as typeof fetch;
+    expect(await failureOf(screenOriginmanReferenceWaitingForSlot(input, { waitMs: 0 }))).toEqual({
+      reason: 'worker_timeout',
+    });
+  });
+
+  it('keeps the Worker HTTP status for rejected and failed screenings', async () => {
+    globalThis.fetch = (async () => new Response('{"ok":false}', { status: 401 })) as typeof fetch;
+    const rejected = await screenOriginmanReferenceWaitingForSlot(input, { waitMs: 0 }).catch(
+      (error: unknown) => error,
+    );
+    expect(rejected).toBeInstanceOf(ReferenceScreenWorkerError);
+    expect(classifyReferenceScreenFailure(rejected)).toEqual({
+      reason: 'worker_rejected',
+      workerStatus: 401,
+    });
+
+    globalThis.fetch = (async () =>
+      new Response('<html>502 Bad Gateway</html>', { status: 502 })) as typeof fetch;
+    expect(await failureOf(screenOriginmanReferenceWaitingForSlot(input, { waitMs: 0 }))).toEqual({
+      reason: 'worker_unavailable',
+      workerStatus: 502,
+    });
+  });
+
+  it('treats a receipt that fails verification as a non-retryable Worker defect', async () => {
+    globalThis.fetch = (async () =>
+      Response.json({ ok: true, referenceSha256: 'a'.repeat(64) })) as typeof fetch;
+    const invalid = await screenOriginmanReferenceWaitingForSlot(input, { waitMs: 0 }).catch(
+      (error: unknown) => error,
+    );
+    expect(invalid).toBeInstanceOf(ReferenceScreenWorkerError);
+    expect(classifyReferenceScreenFailure(invalid)).toEqual({ reason: 'worker_invalid_response' });
+    expect(referenceScreenFailureRetryable('worker_invalid_response')).toBe(false);
+    expect(referenceScreenFailureRetryable('worker_rejected')).toBe(false);
+    expect(referenceScreenFailureRetryable('worker_unreachable')).toBe(true);
   });
 });

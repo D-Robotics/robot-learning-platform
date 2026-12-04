@@ -4,6 +4,13 @@
 （`npm run verify`）的提交；门禁含 API 契约、UI IA、escape 审计、训练溯源与
 本地 E2E 冒烟。
 
+## 1.0.1 — 2026-12-04
+
+- 跟跳训练提交：`rdk_originman_dance_train` 可在预览返回的 `nextArguments` 上直接附加 `resumeFromRunId` / `seed`；步数或并行环境数类型错误返回 `ORIGINMAN_MOTION_INVALID` 并说明须为 JSON 整数，真实的配方偏差会列出不一致字段，不再把参数类型问题报成“配置已变更”。
+- Worker 物理筛查失败可诊断：服务端区分不可达、超时、被拒绝、服务异常与回执无效（`screeningFailure.reason`），后两者返回 502 且标记不可重试；插件的 recovery 指向所选 Worker 的连接与状态，而不是平台可用性。
+- 插件自助升级器在 Windows 上先检测宿主：宿主运行时在下载前中止并提示完全退出；目录切换遇 `EBUSY` / `EPERM` / `EACCES` 重试并给出可执行提示；回滚受阻时告知备份位置；备份清理失败不再把已完成的升级报为失败。
+- `rdk_originman_cpu_bundle_export` 的描述补充返回字段，便于工具检索命中。
+
 ## 1.0.0 — 2026-12-04
 
 - Workshop 入口指引对齐 Studio 1.7.0 的路由句式（须带 OriginMan 限定词），工具发现优先使用 `mcp__rdk-robot-learning-platform__search`；多门 Workshop 插件并存时先确认课程。能力说明以当前 MCP 的实际目录为准。
