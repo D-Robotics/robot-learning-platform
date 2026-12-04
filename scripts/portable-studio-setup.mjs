@@ -14,6 +14,7 @@ const allowed = new Set([
   '--studio-data-dir',
   '--connection-name',
   '--resource-id',
+  '--studio-login',
 ]);
 
 function readFile(file) {
@@ -87,11 +88,21 @@ async function verifyImportedFiles(installed) {
   }
 }
 
-async function verifyWorkshopTools(installed, binary, version) {
-  const config = JSON.parse(readFile(path.join(installed, '.mcp.json'))).mcpServers[name];
+async function verifyWorkshopTools(installed, binary, version, dataDirectory, connectionName) {
+  const registry = JSON.parse(readFile(path.join(dataDirectory, 'mcp.json')));
+  const config = registry.mcpServers?.[connectionName];
+  const entryPoint = path.join(installed, 'scripts', 'experience-mcp.mjs');
+  if (
+    config?.command !== binary ||
+    config.args?.length !== 1 ||
+    config.args[0] !== entryPoint ||
+    registry.disabled?.includes(connectionName)
+  ) {
+    throw Error('Studio MCP 注册未保存。请退出 Studio 后重新运行安装器。');
+  }
   const client = connectMcp({
-    command: binary,
-    args: [path.join(installed, 'scripts', 'experience-mcp.mjs')],
+    command: config.command,
+    args: config.args,
     env: { ...process.env, ...config.env },
     timeoutMs: 15_000,
   });
@@ -199,7 +210,19 @@ try {
     );
     if (child.error) throw child.error;
     if (child.status === 0 && child.stdout.includes('"installationState":"installed"')) {
-      await verifyWorkshopTools(installed, binary, manifest.version);
+      const receipt = child.stdout
+        .split(/\r?\n/)
+        .filter((line) => line.startsWith('{'))
+        .map((line) => JSON.parse(line))
+        .find((value) => value.installationState === 'installed');
+      if (!receipt?.name) throw Error('安装器未报告 Studio MCP 连接名。');
+      await verifyWorkshopTools(
+        installed,
+        binary,
+        manifest.version,
+        matchedDataDirectory,
+        receipt.name,
+      );
       console.log('Workshop 工具连接检查通过。');
     }
     process.stdout.write(child.stdout ?? '');

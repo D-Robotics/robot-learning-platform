@@ -247,7 +247,7 @@ function replaceFileSync(temp, target) {
   }
 }
 
-function syncPreservedConfigToPluginManifest(pluginRoot, mergedConnection) {
+function syncPreservedConfigToPluginManifest(pluginRoot, mergedConnection, installedCopy) {
   if (!pluginRoot || !mergedConnection || typeof mergedConnection !== 'object') return false;
   const manifestFile = path.join(pluginRoot, '.mcp.json');
   if (!fs.existsSync(manifestFile)) return false;
@@ -265,6 +265,10 @@ function syncPreservedConfigToPluginManifest(pluginRoot, mergedConnection) {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false;
   const nextEntry = {
     ...entry,
+    ...(installedCopy && {
+      command: mergedConnection.command,
+      args: mergedConnection.args,
+    }),
     ...(mergedConnection.env && typeof mergedConnection.env === 'object'
       ? { env: { ...entry.env, ...mergedConnection.env } }
       : {}),
@@ -375,6 +379,7 @@ export function installStudioConnection(
   )
     throw Error('Studio数据目录必须是明确的常规目录。');
   const registry = path.join(resolvedDirectory, 'plugins-registry.json');
+  let installedCopy = false;
   if (pluginRoot && fs.existsSync(registry)) {
     const stat = fs.lstatSync(registry);
     if (stat.isSymbolicLink() || !stat.isFile() || stat.size > 2 * 1024 * 1024)
@@ -383,16 +388,19 @@ export function installStudioConnection(
     if (
       record?.enabled === true &&
       typeof record.installPath === 'string' &&
-      fs.existsSync(record.installPath) &&
-      normalizeComparablePath(record.installPath) !== normalizeComparablePath(pluginRoot)
-    )
-      return {
-        installed: false,
-        needsHostImport: true,
-        importDirectory: path.resolve(pluginRoot),
-        reason:
-          '本次只完成了新版配置。请在 Studio 插件中心更新 RDK Robot Learning Platform，选择本次解压后的完整插件目录。若当前 Studio 只提供「导入本地插件」，先移除插件中心的旧条目，再导入这个目录。完成后新建对话，用 rdk_plugin_status 核对运行版本。',
-      };
+      fs.existsSync(record.installPath)
+    ) {
+      installedCopy =
+        normalizeComparablePath(record.installPath) === normalizeComparablePath(pluginRoot);
+      if (!installedCopy)
+        return {
+          installed: false,
+          needsHostImport: true,
+          importDirectory: path.resolve(pluginRoot),
+          reason:
+            '本次只完成了新版配置。请在 Studio 插件中心更新 RDK Robot Learning Platform，选择本次解压后的完整插件目录。若当前 Studio 只提供「导入本地插件」，先移除插件中心的旧条目，再导入这个目录。完成后新建对话，用 rdk_plugin_status 核对运行版本。',
+        };
+    }
   }
   const target = path.join(resolvedDirectory, 'mcp.json');
   let existing = null,
@@ -431,7 +439,7 @@ export function installStudioConnection(
   }
   const mergedEntry = result.configuration.mcpServers[result.name];
   const pluginManifestSynced = pluginRoot
-    ? syncPreservedConfigToPluginManifest(pluginRoot, mergedEntry)
+    ? syncPreservedConfigToPluginManifest(pluginRoot, mergedEntry, installedCopy)
     : false;
   const registrySync = pluginRoot
     ? syncStudioPluginRegistryVersion({ directory: resolvedDirectory, pluginRoot, pluginVersion })
