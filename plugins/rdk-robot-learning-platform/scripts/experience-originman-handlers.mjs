@@ -25,6 +25,7 @@ import {
   workbenchViewNavigation,
 } from './experience-formatters.mjs';
 import {
+  CORE_DEPLOYMENT_RECORD_BOARD_RUN_TOOL,
   DANCE_CPU_REHEARSAL_TOOL,
   DANCE_REPLAY_READ_TOOL,
   DEPLOYMENT_RECORD_BOARD_RUN_TOOL,
@@ -748,7 +749,7 @@ export async function handleOriginmanExperienceTool({
           `【步骤 1】单文件上传 zipPath（${payload.zipPath ?? payload.bundleDir}）到板端 ${payload.remoteZipPath ?? payload.targetBoardDir}；` +
           `【步骤 2】在板端执行 1 条聚合命令 boardWorkflow.oneShotPreflightCommand（自动解压并完成 SHA256SUMS.txt + --dry-synthetic 50 Hz 推理核验 + 只读 --selftest 串口占用/电池 ≥12.75V/IMU 直立角/18 路舵机检测，不动电机无需 --confirm YES${payload.supportsPreflight === false ? '；当前服务端为兼容模式，已自动串联 sha256sum && --dry-synthetic && --selftest' : '，单进程 --preflight 模式'}；act_onnx.py 已内置纯 NumPy 50 Hz ONNX 推理引擎，出厂 RDK X5 有系统 Python + NumPy 即可免装 onnxruntime 直接推理）。` +
           `异常处理：① 若极少数策略算子不受纯 NumPy 引擎支持而回报 onnxruntime_missing，板端联网时先执行 python3 -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple "onnxruntime<1.22"；仅插 Type-C 离线时按 boardWorkflow.step2bOfflineOnnxruntimeFallback 离线安装后重跑原自检命令；② 若回报 originman_service_active，先执行 sudo systemctl stop originman.service 再复跑自检。` +
-          `完成自检后必须立即停下，向用户报告电池电压、IMU 倾角、舵机读取结果、50 Hz CPU 推理耗时和推荐全舞运行时长，并提醒讲师扶稳机器人、确认周围无遮挡；未收到用户下一轮明确回复确认前，严禁执行带 --confirm YES 的上电运动命令（收到确认后先执行 --safe --confirm YES 首跑减权保护［alpha=0.25、speed=0.5，默认写总线 25 Hz / 读 0.06s］，默认按总帧数自动跑满整支舞无需 --seconds；首跑稳定后可阶梯放权到 --alpha 0.6 --speed 1.0 --confirm YES，最后全权限 --alpha 1.0 --speed 1.0 --confirm YES）。实机跑测结束后，请调用 rdk_deployment_record_board_run 将板端 ACT_STOP / <csv>.summary.json 证据回写到平台部署台账。若当前宿主未连接开发板 SSH，请告知本地 zipPath / bundleDir 路径及上述步骤。` +
+          `完成自检后必须立即停下，向用户报告电池电压、IMU 倾角、舵机读取结果、50 Hz CPU 推理耗时和推荐全舞运行时长，并提醒讲师扶稳机器人、确认周围无遮挡；未收到用户下一轮明确回复确认前，严禁执行带 --confirm YES 的上电运动命令（收到确认后先执行 --safe --confirm YES 首跑减权保护［alpha=0.25、speed=0.5，默认写总线 25 Hz / 读 0.06s］，默认按总帧数自动跑满整支舞无需 --seconds；首跑稳定后可阶梯放权到 --alpha 0.6 --speed 1.0 --confirm YES，最后全权限 --alpha 1.0 --speed 1.0 --confirm YES）。实机跑测结束后，请调用 rdk_record_board_run 将板端 ACT_STOP / <csv>.summary.json 证据回写到平台部署台账。若当前宿主未连接开发板 SSH，请告知本地 zipPath / bundleDir 路径及上述步骤。` +
           (nav.studioNavigation
             ? '（Studio 可按 studioNavigation 在右侧打开该 Run 详情页供用户核对回放与摘要。）'
             : ''),
@@ -915,7 +916,11 @@ export async function handleOriginmanExperienceTool({
           (nav.links?.deploy ? `\n[在工作台查看部署台账](${nav.links.deploy})` : ''),
       };
     } else {
-      return upstream.request('tools/call', params, { signal });
+      return upstream.request(
+        'tools/call',
+        { ...params, name: CORE_DEPLOYMENT_RECORD_BOARD_RUN_TOOL },
+        { signal },
+      );
     }
   } else if (params.name === ORIGINMAN_MOTION_IMPORT_TOOL.name) {
     const action = input.action ?? 'import';
@@ -1049,7 +1054,7 @@ export async function handleOriginmanExperienceTool({
     } else if (res.agentUpgradeRequired) {
       payload = {
         ...res,
-        studentReply: `设备「${res.deviceName ?? res.deviceId}」上的 BoardAgent 版本较旧，暂不支持在线环境体检与真机托管；${res.upgradeGuidance ?? '请先升级板端 agent'}（可由我调用 rdk_originman_board_env(action:"deploy-agent", confirm:true) 一键升级，或先使用 rdk_originman_cpu_bundle_export 走离线压缩包自检）。`,
+        studentReply: `设备「${res.deviceName ?? res.deviceId}」上的 BoardAgent 版本较旧，暂不支持在线环境体检与真机托管；${res.upgradeGuidance ?? '请先升级板端 agent'}（可由我调用 rdk_originman_board_env(action:"deploy-agent", confirm:true) 一键升级，或先使用 rdk_x5_bundle_export 走离线压缩包自检）。`,
       };
     } else if ((input.action ?? 'check') === 'prepare') {
       const blockers = Array.isArray(res.env?.blockers) ? res.env.blockers : [];

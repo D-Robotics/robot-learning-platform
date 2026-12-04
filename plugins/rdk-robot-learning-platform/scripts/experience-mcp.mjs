@@ -27,9 +27,9 @@ import { createInterface } from 'node:readline';
 import { isDeepStrictEqual } from 'node:util';
 import {
   COMPACT_CORE_TOOLS,
+  CORE_DEPLOYMENT_RECORD_BOARD_RUN_TOOL,
   DANCE_CPU_REHEARSAL_TOOL,
   DANCE_REPLAY_READ_TOOL,
-  DEPLOYMENT_RECORD_BOARD_RUN_TOOL,
   DOCS_FORUM_ALIASES,
   EXPERIENCE_TOOLS,
   MCP_TOOLSETS,
@@ -812,7 +812,7 @@ export function experienceProxy(
         ? {
             replayRecoverable: true,
             replayRecoveryHint:
-              '本轮已完成仿真轨迹回放但 MP4 视频尚未落盘，可调用 rdk_originman_dance_replay_read({ runId, recover: true }) 触发平台补渲染。',
+              '本轮已完成仿真轨迹回放但 MP4 视频尚未落盘，可调用 rdk_dance_replay_read({ runId, recover: true }) 触发平台补渲染。',
           }
         : {}),
       links,
@@ -1066,7 +1066,7 @@ export function experienceProxy(
   const reservedNames = new Set(EXPERIENCE_TOOLS.map((tool) => tool.name));
   const overridableUpstreamNames = new Set([
     LEARNING_GUIDE_TOOL.name,
-    DEPLOYMENT_RECORD_BOARD_RUN_TOOL.name,
+    CORE_DEPLOYMENT_RECORD_BOARD_RUN_TOOL,
   ]);
   const validateCatalogPage = (page) => {
     if (
@@ -1293,7 +1293,7 @@ export function experienceProxy(
           '\n' +
           RUN_LOOKUP_INSTRUCTIONS +
           WORKSPACE_EVIDENCE_INSTRUCTIONS +
-          '\n硬件与部署边界：硬件工具仅按明确请求调用，不绕过阻断。在 RDK Studio 内连上板卡后需要安装或升级板端 rdk-board-agent 时，先获用户确认再调 rdk_originman_board_env({action:"deploy-agent", confirm:true})（Studio 连板或云端私网自动拉取带 SHA-256 校验的离线安装包，按返回单文件上传 zipPath 到 remoteZipPath 并执行 oneShotInstallCommand 一键安装启服验活，无需源码仓库）。OriginMan 参考跟跳（reference-v2）严禁误走通用的 rdk_artifact_promote / rdk_deployment_preflight / rdk_board_policy_stage/load/start。在 RDK Studio 桌面/桥接连板或无服务端直连 SSH 隧道时，首选只读工具 rdk_originman_cpu_bundle_export（内置纯 NumPy 50 Hz 引擎，免装 onnxruntime，单文件上传 zipPath + 执行 boardWorkflow.oneShotPreflightCommand 零致动自检，停下汇报电压/IMU/舵机状态并等下一轮明确扶机确认后再执行 --safe --confirm YES，跑完用 rdk_deployment_record_board_run 回写台账）；若已建立服务端直连 SSH 隧道且装有新版 BoardAgent，可走托管接口（rdk_originman_board_env → rdk_originman_dance_cpu_rehearse(mode="stage-preflight")，缺工具时走上面的 Studio 搜索规则，仅在唯一匹配时继续 → 可选 rdk_originman_board_calibrate → 扶机确认后 rdk_originman_board_run / status / stop），托管遇隧道 503 或旧版 Agent 时立即改走 rdk_originman_cpu_bundle_export。节拍舞 dance-v2 仅支持仿真、零致动验收与闭环视频（rdk_originman_board_closed_loop），不能上真机。' +
+          '\n硬件与部署边界：硬件工具仅按明确请求调用，不绕过阻断。在 RDK Studio 内连上板卡后需要安装或升级板端 rdk-board-agent 时，先获用户确认再调 rdk_originman_board_env({action:"deploy-agent", confirm:true})（Studio 连板或云端私网自动拉取带 SHA-256 校验的离线安装包，按返回单文件上传 zipPath 到 remoteZipPath 并执行 oneShotInstallCommand 一键安装启服验活，无需源码仓库）。OriginMan 参考跟跳（reference-v2）严禁误走通用的 rdk_artifact_promote / rdk_deployment_preflight / rdk_board_policy_stage/load/start。在 RDK Studio 桌面/桥接连板或无服务端直连 SSH 隧道时，首选只读工具 rdk_x5_bundle_export（内置纯 NumPy 50 Hz 引擎，免装 onnxruntime，单文件上传 zipPath + 执行 boardWorkflow.oneShotPreflightCommand 零致动自检，停下汇报电压/IMU/舵机状态并等下一轮明确扶机确认后再执行 --safe --confirm YES，跑完用 rdk_record_board_run 回写台账）；若已建立服务端直连 SSH 隧道且装有新版 BoardAgent，可走托管接口（rdk_originman_board_env → rdk_x5_cpu_rehearse(mode="stage-preflight")，缺工具时走上面的 Studio 搜索规则，仅在唯一匹配时继续 → 可选 rdk_originman_board_calibrate → 扶机确认后 rdk_originman_board_run / status / stop），托管遇隧道 503 或旧版 Agent 时立即改走 rdk_x5_bundle_export。节拍舞 dance-v2 仅支持仿真、零致动验收与闭环视频（rdk_x5_closed_loop），不能上真机。' +
           '\n' +
           STUDIO_WORKSHOP_NAVIGATION +
           ' 认证：需登录时提示「连接学习平台」，确认后调 rdk_auth_login（Studio 优先 openBrowser:false + studio_open_url），一次授权 14 天免登，不索取密码/Cookie。' +
@@ -1394,7 +1394,7 @@ export function experienceProxy(
             ? {
                 ...t,
                 description:
-                  `仅用于真机遥测视频渲染；OriginMan短训评测的视频已随评测Run生成，不能用本工具。请${enabledToolsets.has('legacy') ? '使用 rdk_experiment_resume 优先获取 links.experiment' : '使用 rdk_training_status 或 rdk_originman_dance_replay_read 获取已核验回放链接'}；旧平台使用links.workbench并在页面内选择本次Run、打开播放器。\n` +
+                  `仅用于真机遥测视频渲染；OriginMan短训评测的视频已随评测Run生成，不能用本工具。请${enabledToolsets.has('legacy') ? '使用 rdk_experiment_resume 优先获取 links.experiment' : '使用 rdk_training_status 或 rdk_dance_replay_read 获取已核验回放链接'}；旧平台使用links.workbench并在页面内选择本次Run、打开播放器。\n` +
                   t.description,
               }
             : t.name === 'rdk_workshop_catalog'
@@ -1531,7 +1531,7 @@ export function experienceProxy(
           message: 'OriginMan评测视频不使用真机遥测渲染工具。',
           nextAction: enabledToolsets.has('legacy')
             ? '调用rdk_experiment_resume，优先打开links.experiment；旧平台打开links.workbench并按selection选择本次Run、打开播放器。不要新建评测或渲染任务。'
-            : '调用 rdk_training_status 或 rdk_originman_dance_replay_read 获取本轮已核验的仿真回放链接与页面入口。不要新建评测或渲染任务。',
+            : '调用 rdk_training_status 或 rdk_dance_replay_read 获取本轮已核验的仿真回放链接与页面入口。不要新建评测或渲染任务。',
         },
       };
       return {
@@ -2835,7 +2835,7 @@ export function experienceProxy(
                 ? `工具 ${params.name} 属于已停用/平台未实现的工具集（unavailable）。`
                 : `工具 ${params.name} 属于可选工具集「${gatedBucket}」，默认未暴露在工具列表中。`,
               nextAction: isUnavailable
-                ? '请改用默认核心工具（如 rdk_training_status / rdk_originman_dance_acceptance / rdk_originman_cpu_bundle_export）。'
+                ? '请改用默认核心工具（如 rdk_training_status / rdk_originman_dance_acceptance / rdk_x5_bundle_export）。'
                 : `如需在 tools/list 中启用该工具，请在 MCP 配置中设置 RDK_MCP_TOOLSETS=${gatedBucket}（或 RDK_MCP_TOOLSETS=all），详情可调用 rdk_plugin_status 查看 hiddenToolsets。`,
             },
           };
@@ -3132,7 +3132,7 @@ export function experienceProxy(
                   httpStatus: 400,
                   message: `Run ${runId} 属于 OriginMan 任务（${taskId}），不使用 MicroDuck 浏览器仿真器。`,
                   nextAction:
-                    '请用 rdk_originman_dance_replay_read 或 rdk_training_status 查看该 Run 的仿真回放链接。',
+                    '请用 rdk_dance_replay_read 或 rdk_training_status 查看该 Run 的仿真回放链接。',
                 },
               };
               return enrichToolError(
@@ -3331,7 +3331,7 @@ export function experienceProxy(
               : {
                   studentReply: agentReachable
                     ? `实体板卡${deviceId ? `（${deviceId}）` : ''}的板端 Agent 当前在线可达。`
-                    : `实体板卡${deviceId ? `（${deviceId}）` : ''}已在平台登记，但板端 Agent 当前离线不可达；仿真训练与离线导出 OriginMan X5 CPU 部署包（rdk_originman_cpu_bundle_export）仍可正常使用。`,
+                    : `实体板卡${deviceId ? `（${deviceId}）` : ''}已在平台登记，但板端 Agent 当前离线不可达；仿真训练与离线导出 OriginMan X5 CPU 部署包（rdk_x5_bundle_export）仍可正常使用。`,
                 }),
             ...(agentReachable || value.nextAction
               ? {}
@@ -3605,7 +3605,7 @@ export function experienceProxy(
             ? params.arguments.artifactId.trim()
             : '';
         const recovery =
-          '该制品尚未在平台制品台账登记（404）。① 若是 OriginMan 参考跟跳（reference-v2）模型要部署到 RDK X5，无需制品登记或晋级，请直接调用 rdk_originman_cpu_bundle_export({ runId }) 导出 X5 CPU 离线部署包；② 若属通用/MicroDuck 任务需要正式台账晋级，本插件没有 rdk_artifact_register MCP 工具——请最多调用一次 rdk_artifacts_list 核对是否已有已登记 ID，若台账中确实没有，请立即停止继续搜索工具目录或血缘，直接向用户说明需先通过工作台或版本化 HTTP API（POST /api/sim2real/artifacts）登记后再晋级。';
+          '该制品尚未在平台制品台账登记（404）。① 若是 OriginMan 参考跟跳（reference-v2）模型要部署到 RDK X5，无需制品登记或晋级，请直接调用 rdk_x5_bundle_export({ runId }) 导出 X5 CPU 离线部署包；② 若属通用/MicroDuck 任务需要正式台账晋级，本插件没有 rdk_artifact_register MCP 工具——请最多调用一次 rdk_artifacts_list 核对是否已有已登记 ID，若台账中确实没有，请立即停止继续搜索工具目录或血缘，直接向用户说明需先通过工作台或版本化 HTTP API（POST /api/sim2real/artifacts）登记后再晋级。';
         const payload = {
           ...enriched.structuredContent,
           ok: false,
@@ -3617,7 +3617,7 @@ export function experienceProxy(
             '1. 如果这是 OriginMan 参考跟跳模型要上 RDK X5 真机，直接导出 X5 CPU 离线部署包即可，不需要先做制品晋级。\n' +
             '2. 如果这是通用/MicroDuck 任务需要走正式发布门禁，请先在工作台或平台制品接口完成登记，再重新晋级。',
           delivery:
-            '立即停止搜索不存在的 rdk_artifact_register 或循环查询血缘/工具目录；按 recovery 分流：OriginMan 跟跳上 X5 改走 rdk_originman_cpu_bundle_export，否则直接用简洁中文 studentReply 告知用户并结束本轮。',
+            '立即停止搜索不存在的 rdk_artifact_register 或循环查询血缘/工具目录；按 recovery 分流：OriginMan 跟跳上 X5 改走 rdk_x5_bundle_export，否则直接用简洁中文 studentReply 告知用户并结束本轮。',
           error: {
             ...err,
             httpStatus: 404,

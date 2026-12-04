@@ -1649,7 +1649,7 @@ test('Studio protects the automatic scope even after invalid arguments, and reje
 test('Studio and Qoder expose and use the same non-actuating OriginMan CPU tool', async () => {
   const { experienceProxy } =
     await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
-  const tool = 'rdk_originman_dance_cpu_rehearse';
+  const tool = 'rdk_x5_cpu_rehearse';
   const args = { runId: 'dance-run-v2', deviceId: 'x5-real-001' };
   for (const host of ['RDK Studio', 'Qoder']) {
     const requests = [];
@@ -1685,10 +1685,7 @@ test('Studio and Qoder expose and use the same non-actuating OriginMan CPU tool'
     });
     assert.match(instructions, /缺工具时走上面的 Studio 搜索规则/);
     assert.match(instructions, /仅在唯一匹配时继续/);
-    assert.doesNotMatch(
-      instructions,
-      /mcp__rdk-robot-learning-platform__rdk_originman_dance_cpu_rehearse/,
-    );
+    assert.doesNotMatch(instructions, /mcp__rdk-robot-learning-platform__rdk_x5_cpu_rehearse/);
     const catalog = await proxy('tools/list');
     const descriptor = catalog.tools.find(({ name }) => name === tool);
     assert.deepEqual(descriptor.inputSchema.required, ['runId']);
@@ -1841,11 +1838,7 @@ test('follow-up lookup verifies the same replay and ONNX even via the general Ru
     },
     { env: { RDK_SIM2REAL_MCP_BASE_URL: domain } },
   );
-  for (const name of [
-    'rdk_training_status',
-    'rdk_training_wait',
-    'rdk_originman_dance_replay_read',
-  ]) {
+  for (const name of ['rdk_training_status', 'rdk_training_wait', 'rdk_dance_replay_read']) {
     const reply = await proxy('tools/call', { name, arguments: { runId } });
     assert.ok(!reply.isError, JSON.stringify(reply));
     const model = reply.structuredContent;
@@ -1859,7 +1852,7 @@ test('follow-up lookup verifies the same replay and ONNX even via the general Ru
   }
   for (const name of [
     'rdk_training_status',
-    'rdk_originman_dance_replay_read',
+    'rdk_dance_replay_read',
     'rdk_originman_reference_track',
   ]) {
     const model = (await proxy('tools/call', { name, arguments: { runId: prefix } }))
@@ -1916,7 +1909,7 @@ test('explicit Run lookups stop on no match, ambiguity or an unrelated platform 
     );
     for (const name of [
       'rdk_training_status',
-      'rdk_originman_dance_replay_read',
+      'rdk_dance_replay_read',
       'rdk_originman_reference_track',
     ]) {
       const result = await proxy('tools/call', { name, arguments: { runId: '6a526fe7' } });
@@ -2320,7 +2313,7 @@ test('0.7.23 curates default tools/list to core surface, supports RDK_MCP_TOOLSE
     'rdk_compute_resource_register',
     'rdk_artifact_promote',
     'rdk_deployment_preflight',
-    'rdk_deployment_record_board_run',
+    'rdk_record_board_run',
     'rdk_device_discover',
     'rdk_device_connect',
     'rdk_board_health',
@@ -2328,8 +2321,8 @@ test('0.7.23 curates default tools/list to core surface, supports RDK_MCP_TOOLSE
     'rdk_board_policy_load',
     'rdk_board_policy_start',
     'rdk_board_stop',
-    'rdk_originman_dance_cpu_rehearse',
-    'rdk_originman_cpu_bundle_export',
+    'rdk_x5_cpu_rehearse',
+    'rdk_x5_bundle_export',
     'rdk_originman_teleop_status',
     'rdk_originman_teleop_configure',
     'rdk_originman_teleop_action',
@@ -2382,13 +2375,23 @@ test('0.7.23 curates default tools/list to core surface, supports RDK_MCP_TOOLSE
   const fullRaw = (await make({ RDK_MCP_TOOLSETS: 'all,studio,unavailable' })('tools/list')).tools;
   assert.equal(fullRaw.length, 120);
 
+  // 3b. Studio folds any wire name longer than 64 characters into a hashed alias that
+  // its own dispatcher then rejects, so every name must fit: listed and callable alike.
+  const STUDIO_WIRE_PREFIX = 'mcp__rdk-robot-learning-platform__';
+  for (const { name } of fullRaw) {
+    assert.ok(
+      STUDIO_WIRE_PREFIX.length + name.length <= 64,
+      `${name} cannot be dispatched on Studio: ${STUDIO_WIRE_PREFIX}${name} exceeds 64 characters`,
+    );
+  }
+
   // 4. Alias resolution works cleanly (hardware -> arm + board-extra, board -> board-extra)
   const aliased = resolveToolsets({ RDK_MCP_TOOLSETS: 'hardware' });
   assert.ok(aliased.has('arm'));
   assert.ok(aliased.has('board-extra'));
 });
 
-test('0.7.24 rdk_originman_cpu_bundle_export guides candidate selection and enforces two-stage human hold gate', async () => {
+test('0.7.24 rdk_x5_bundle_export guides candidate selection and enforces two-stage human hold gate', async () => {
   const { experienceProxy } =
     await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
   const calls = [];
@@ -2429,9 +2432,8 @@ test('0.7.24 rdk_originman_cpu_bundle_export guides candidate selection and enfo
     },
   });
 
-  const selectRes = (
-    await proxy('tools/call', { name: 'rdk_originman_cpu_bundle_export', arguments: {} })
-  ).structuredContent;
+  const selectRes = (await proxy('tools/call', { name: 'rdk_x5_bundle_export', arguments: {} }))
+    .structuredContent;
   assert.equal(selectRes.status, 'select-run');
   assert.equal(selectRes.stopWorkflow, true);
   assert.match(selectRes.studentReply, /开场秀.*1686 帧/);
@@ -2442,7 +2444,7 @@ test('0.7.24 rdk_originman_cpu_bundle_export guides candidate selection and enfo
 
   const exportRes = (
     await proxy('tools/call', {
-      name: 'rdk_originman_cpu_bundle_export',
+      name: 'rdk_x5_bundle_export',
       arguments: { runId: '8bda4c0d' },
     })
   ).structuredContent;
@@ -2455,11 +2457,11 @@ test('0.7.24 rdk_originman_cpu_bundle_export guides candidate selection and enfo
   assert.match(exportRes.instructions, /--selftest/);
   assert.match(exportRes.instructions, /严禁执行带 --confirm YES/);
   assert.match(exportRes.instructions, /--safe --confirm YES/);
-  assert.match(exportRes.instructions, /rdk_deployment_record_board_run/);
+  assert.match(exportRes.instructions, /rdk_record_board_run/);
   assert.deepEqual(calls, [{}, { runId: '8bda4c0d' }]);
 });
 
-test('rdk_deployment_record_board_run forwards physical board run evidence without authorizing motion and deduplicates source-mode catalog', async () => {
+test('rdk_record_board_run forwards physical board run evidence without authorizing motion and deduplicates source-mode catalog', async () => {
   const { experienceProxy } =
     await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
   const recordedInputs = [];
@@ -2470,6 +2472,7 @@ test('rdk_deployment_record_board_run forwards physical board run evidence witho
         ? {
             tools: [
               {
+                // The bundled core keeps its long name; the wrapper replaces it under the short one.
                 name: 'rdk_deployment_record_board_run',
                 description: 'upstream copy',
                 inputSchema: { type: 'object', properties: {} },
@@ -2501,16 +2504,19 @@ test('rdk_deployment_record_board_run forwards physical board run evidence witho
       };
     },
   });
-  // Source-mode upstream exposing rdk_deployment_record_board_run must not collide.
+  // A source-mode upstream exposing the core's rdk_deployment_record_board_run must not
+  // collide or show up twice: only the short wrapper reaches the host.
   const listed = await proxy('tools/list');
-  const matches = listed.tools.filter((t) => t.name === 'rdk_deployment_record_board_run');
-  assert.equal(matches.length, 1);
-  assert.equal(matches[0].annotations.readOnlyHint, false);
-  assert.equal(matches[0].annotations.destructiveHint, false);
+  const names = listed.tools.map((t) => t.name);
+  assert.equal(names.filter((name) => name === 'rdk_record_board_run').length, 1);
+  assert.equal(names.includes('rdk_deployment_record_board_run'), false);
+  const [wrapper] = listed.tools.filter((t) => t.name === 'rdk_record_board_run');
+  assert.equal(wrapper.annotations.readOnlyHint, false);
+  assert.equal(wrapper.annotations.destructiveHint, false);
 
   const res = (
     await proxy('tools/call', {
-      name: 'rdk_deployment_record_board_run',
+      name: 'rdk_record_board_run',
       arguments: {
         runId: 'run-ref-1',
         deviceId: 'x5-usb-01',
@@ -2540,7 +2546,7 @@ test('rdk_deployment_record_board_run forwards physical board run evidence witho
   // Convenience summaryJson mode: parse raw ACT_STOP / .summary.json directly.
   const viaSummary = (
     await proxy('tools/call', {
-      name: 'rdk_deployment_record_board_run',
+      name: 'rdk_record_board_run',
       arguments: {
         deviceId: 'x5-usb-02',
         summaryJson:
@@ -2568,6 +2574,45 @@ test('rdk_deployment_record_board_run forwards physical board run evidence witho
   assert.equal(recordedInputs[1].stopReason, 'dance_end');
   assert.equal(recordedInputs[1].tiltPeakDeg, 7.4);
   assert.equal(recordedInputs[1].writeHz, 25);
+});
+
+test('rdk_record_board_run falls back to the bundled core under the core tool name', async () => {
+  const { experienceProxy } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
+  const forwarded = [];
+  const proxy = experienceProxy({
+    request: async (method, params) => {
+      if (method === 'tools/call') forwarded.push(params);
+      return method === 'tools/list'
+        ? { tools: [] }
+        : { content: [{ type: 'text', text: '{"ok":true,"core":true}' }] };
+    },
+  });
+  const arguments_ = {
+    deviceId: 'x5-usb-09',
+    summaryJson:
+      'ACT_STOP ' +
+      JSON.stringify({
+        runId: 'run-ref-9',
+        policySha256: 'a'.repeat(64),
+        status: 'completed',
+        reason: 'dance_end',
+        frames: 918,
+        seconds: 18.36,
+        tilt_peak: 7.4,
+        write_hz: 25,
+        writes_sent: 459,
+        read_period: 0.06,
+      }),
+  };
+  const result = await proxy('tools/call', { name: 'rdk_record_board_run', arguments: arguments_ });
+
+  assert.ok(result);
+  // The caller's arguments are forwarded untouched; only the wire name changes.
+  assert.deepEqual(forwarded[0], {
+    name: 'rdk_deployment_record_board_run',
+    arguments: arguments_,
+  });
 });
 
 test('rdk_board_health, rdk_board_station_status, and rdk_board_policy_status normalize agent-offline semantics honestly', async () => {
@@ -2666,7 +2711,7 @@ test('rdk_board_health, rdk_board_station_status, and rdk_board_policy_status no
   );
 });
 
-test('rdk_originman_dance_cpu_rehearse supports stage-preflight mode without authorizing motion', async () => {
+test('rdk_x5_cpu_rehearse supports stage-preflight mode without authorizing motion', async () => {
   const { experienceProxy } =
     await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
   const calls = [];
@@ -2692,7 +2737,7 @@ test('rdk_originman_dance_cpu_rehearse supports stage-preflight mode without aut
   });
   const res = (
     await proxy('tools/call', {
-      name: 'rdk_originman_dance_cpu_rehearse',
+      name: 'rdk_x5_cpu_rehearse',
       arguments: { runId: 'run-ref-stage', deviceId: 'x5-01', mode: 'stage-preflight' },
     })
   ).structuredContent;
@@ -3541,7 +3586,7 @@ test('0.7.30 rdk_artifact_promote 404 stops catalog loops and branches OriginMan
   });
   assert.equal(notFound.isError, true);
   assert.equal(notFound.structuredContent.stopWorkflow, true);
-  assert.match(notFound.structuredContent.recovery, /rdk_originman_cpu_bundle_export/);
+  assert.match(notFound.structuredContent.recovery, /rdk_x5_bundle_export/);
   assert.match(notFound.structuredContent.recovery, /没有 rdk_artifact_register/);
   assert.match(notFound.structuredContent.studentReply, /unreg-1.*尚未在平台制品库登记/);
   assert.match(notFound.structuredContent.delivery, /立即停止搜索不存在的 rdk_artifact_register/);
@@ -3609,7 +3654,7 @@ test('0.7.30 rdk_originman_motion_library returns 3-tier presetGroups and plain 
   assert.match(res.delivery, /严禁提及内部 A\/B 资产割裂、服务器 \/root\/\.\.\./);
 });
 
-test('0.7.31 rdk_originman_cpu_bundle_export attaches #records and run-detail studioNavigation + WorkBuddy browser link', async () => {
+test('0.7.31 rdk_x5_bundle_export attaches #records and run-detail studioNavigation + WorkBuddy browser link', async () => {
   const { experienceProxy } =
     await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
   const domain = 'https://rdkstudio.d-robotics.cc/robotics-learning';
@@ -3637,7 +3682,7 @@ test('0.7.31 rdk_originman_cpu_bundle_export attaches #records and run-detail st
 
   const studioProxy = makeProxy();
   const selectRes = (
-    await studioProxy('tools/call', { name: 'rdk_originman_cpu_bundle_export', arguments: {} })
+    await studioProxy('tools/call', { name: 'rdk_x5_bundle_export', arguments: {} })
   ).structuredContent;
   assert.equal(selectRes.studioNavigation.arguments.url, `${domain}/#records`);
   assert.equal(selectRes.qoderNavigation.steps.length, 3);
@@ -3645,7 +3690,7 @@ test('0.7.31 rdk_originman_cpu_bundle_export attaches #records and run-detail st
 
   const exportRes = (
     await studioProxy('tools/call', {
-      name: 'rdk_originman_cpu_bundle_export',
+      name: 'rdk_x5_bundle_export',
       arguments: { runId: 'run-x5-1' },
     })
   ).structuredContent;
@@ -3660,7 +3705,7 @@ test('0.7.31 rdk_originman_cpu_bundle_export attaches #records and run-detail st
   await wbProxy('initialize', { clientInfo: { name: 'WorkBuddy', version: '1.0.0' } });
   const wbExport = (
     await wbProxy('tools/call', {
-      name: 'rdk_originman_cpu_bundle_export',
+      name: 'rdk_x5_bundle_export',
       arguments: { runId: 'run-x5-1' },
     })
   ).structuredContent;
@@ -3806,10 +3851,10 @@ test('fast-path optimizations: Studio discovery, motion-library GPU summary, run
   assert.match(runs.studentReply, /尚未执行新训练或真机部署，等待你确认/);
   assert.match(runs.delivery, /不要逐条追查 rdk_training_status/);
 
-  // 5. rdk_originman_cpu_bundle_export guides 2-step single-zip + --preflight while keeping safety gates
+  // 5. rdk_x5_bundle_export guides 2-step single-zip + --preflight while keeping safety gates
   const exported = (
     await proxy('tools/call', {
-      name: 'rdk_originman_cpu_bundle_export',
+      name: 'rdk_x5_bundle_export',
       arguments: { runId: 'run-ref-12345678' },
     })
   ).structuredContent;
@@ -3930,7 +3975,7 @@ test('0.7.32 Studio host deduplicates rdk_docs_* tools, forwards catalog kind, a
   // 3. Legacy server export surfaces compatible instructions
   const legacyExport = (
     await studioProxy('tools/call', {
-      name: 'rdk_originman_cpu_bundle_export',
+      name: 'rdk_x5_bundle_export',
       arguments: { runId: 'run-legacy-12345678' },
     })
   ).structuredContent;
@@ -4374,7 +4419,7 @@ test('OriginMan quick-check verdict, cpu_bundle_export ok/guards, replay downloa
 
   const replayRes = (
     await proxy('tools/call', {
-      name: 'rdk_originman_dance_replay_read',
+      name: 'rdk_dance_replay_read',
       arguments: { download: true },
     })
   ).structuredContent;
@@ -4385,7 +4430,7 @@ test('OriginMan quick-check verdict, cpu_bundle_export ok/guards, replay downloa
 
   const exportRes = (
     await proxy('tools/call', {
-      name: 'rdk_originman_cpu_bundle_export',
+      name: 'rdk_x5_bundle_export',
       arguments: { runId: 'ref-baseline-0pct' },
     })
   ).structuredContent;
@@ -4577,7 +4622,7 @@ test('retained-core exposes demonstrationRunId/syntheticSmoke, marks offline boa
   assert.equal(replay.referenceReplay.framesEvaluated, 350);
 });
 
-test('rdk_originman_dance_replay_read refuses unverified video download and setup-windows.cmd clears inherited args', async () => {
+test('rdk_dance_replay_read refuses unverified video download and setup-windows.cmd clears inherited args', async () => {
   const { experienceProxy } =
     await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
   let downloadInvoked = false;
@@ -4617,7 +4662,7 @@ test('rdk_originman_dance_replay_read refuses unverified video download and setu
     { env: { RDK_SIM2REAL_MCP_BASE_URL: 'https://platform.test/robotics-learning' } },
   );
   const res = await proxy('tools/call', {
-    name: 'rdk_originman_dance_replay_read',
+    name: 'rdk_dance_replay_read',
     arguments: { runId: tamperedRun.id, download: true },
   });
   assert.equal(res.isError, true);
@@ -4969,7 +5014,7 @@ test('0.7.40 covers full OriginMan natural-language Studio-to-X5 lifecycle (impo
   ).structuredContent;
   assert.equal(iterPass.state, 'passed');
   assert.equal(iterPass.stopWorkflow, true);
-  assert.equal(iterPass.nextTool, 'rdk_originman_dance_cpu_rehearse');
+  assert.equal(iterPass.nextTool, 'rdk_x5_cpu_rehearse');
   assert.deepEqual(iterPass.nextArguments, { runId: 'ref-ready-1', mode: 'stage-preflight' });
 
   // 3. Env check & prepare
@@ -4997,7 +5042,7 @@ test('0.7.40 covers full OriginMan natural-language Studio-to-X5 lifecycle (impo
   // 4. stage-preflight surfaces preflightToken & nextManagedRun
   const preflight = (
     await proxy('tools/call', {
-      name: 'rdk_originman_dance_cpu_rehearse',
+      name: 'rdk_x5_cpu_rehearse',
       arguments: { runId: 'ref-ready-1', deviceId: 'x5-1', mode: 'stage-preflight' },
     })
   ).structuredContent;
@@ -5070,7 +5115,7 @@ test('0.7.40 covers full OriginMan natural-language Studio-to-X5 lifecycle (impo
   // 7. Board closed-loop replay & 3D interactive simulator
   const cl = (
     await proxy('tools/call', {
-      name: 'rdk_originman_board_closed_loop',
+      name: 'rdk_x5_closed_loop',
       arguments: { runId: 'dance-v2-1', deviceId: 'x5-1' },
     })
   ).structuredContent;
@@ -5250,16 +5295,16 @@ test('Route A hardening: TOOL_TO_TOOLSET upstream error handling, OriginMan rout
   assert.equal(disabledReply.structuredContent?.error?.platformCode, 'TOOLSET_DISABLED');
   assert.equal(disabledReply.structuredContent?.error?.toolset, 'arm');
 
-  // 2. Generic deploy/policy tools steer OriginMan deployments to rdk_originman_cpu_bundle_export.
+  // 2. Generic deploy/policy tools steer OriginMan deployments to rdk_x5_bundle_export.
   const { tools } = await proxy('tools/list');
   const preflight = tools.find((t) => t.name === 'rdk_deployment_preflight');
   const stage = tools.find((t) => t.name === 'rdk_board_policy_stage');
-  assert.match(preflight.description, /rdk_originman_cpu_bundle_export/);
-  assert.match(stage.description, /rdk_originman_cpu_bundle_export/);
+  assert.match(preflight.description, /rdk_x5_bundle_export/);
+  assert.match(stage.description, /rdk_x5_bundle_export/);
 
   // 3. stage-preflight studentReply reads battery voltage from nested preflight.selftest.batteryMv.
   const stageReply = await proxy('tools/call', {
-    name: 'rdk_originman_dance_cpu_rehearse',
+    name: 'rdk_x5_cpu_rehearse',
     arguments: { runId: 'run-ref-batt', deviceId: 'x5-1', mode: 'stage-preflight' },
   });
   assert.match(stageReply.structuredContent?.studentReply ?? '', /13\.20V/);

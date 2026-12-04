@@ -1911,7 +1911,7 @@ export async function connectAuthenticatedCore({
           stopWorkflow: true,
           candidates,
           nextAction:
-            '候选清单已包含完整 Run ID、帧数、训练配置与 policy.onnx 摘要，无需再调用 rdk_runs_list / rdk_artifacts_list / rdk_lineage_get；请直接展示给用户确认一条明确 ID 后再调用 rdk_originman_cpu_bundle_export({ runId })。',
+            '候选清单已包含完整 Run ID、帧数、训练配置与 policy.onnx 摘要，无需再调用 rdk_runs_list / rdk_artifacts_list / rdk_lineage_get；请直接展示给用户确认一条明确 ID 后再调用 rdk_x5_bundle_export({ runId })。',
         };
       }
       const allowPrefix = runId.length >= 8;
@@ -1957,7 +1957,7 @@ export async function connectAuthenticatedCore({
           motionAuthorized: false,
           stopWorkflow: true,
           nextAction:
-            '仅支持已完成且生成原始 ONNX 的 OriginMan 参考跟跳 v2（custom-policy-originman-reference-v2）导出完整 X5 CPU 部署包；舞蹈节拍 v2 可使用 rdk_originman_dance_cpu_rehearse 做板端零致动验收。',
+            '仅支持已完成且生成原始 ONNX 的 OriginMan 参考跟跳 v2（custom-policy-originman-reference-v2）导出完整 X5 CPU 部署包；舞蹈节拍 v2 可使用 rdk_x5_cpu_rehearse 做板端零致动验收。',
         };
       }
       if (run.metrics?.originmanReference?.qualityGatePassed === false) {
@@ -2257,7 +2257,7 @@ export async function connectAuthenticatedCore({
           step5bStagedAndFull:
             '首跑稳定后阶梯放权：python3 act_onnx.py --bundle . --alpha 0.6 --speed 1.0 --confirm YES → 确认稳定后全权限 python3 act_onnx.py --bundle . --alpha 1.0 --speed 1.0 --confirm YES（不传 --safe 时脚本默认即 alpha=1.0、speed=1.0，启动时会打印 RUN_CONFIG）',
           step6RecordBoardRunLedger:
-            '实机跑完后调用 rdk_deployment_record_board_run，把板端 ACT_STOP / <csv>.summary.json 结果回写到平台部署台账（标明 attested=false，供回放与合规追溯）。',
+            '实机跑完后调用 rdk_record_board_run，把板端 ACT_STOP / <csv>.summary.json 结果回写到平台部署台账（标明 attested=false，供回放与合规追溯）。',
         },
       };
     },

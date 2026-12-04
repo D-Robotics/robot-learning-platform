@@ -335,7 +335,7 @@ export function registerSim2RealDeviceConnectionRoutes(
             host: savedRecord.host,
             onlineBridgeCount: onlineBridges,
             nextAction:
-              '1) 在同局域网宿主机登录同一账号的 RDK Studio Desktop（或 Studio Local Bridge）并连接开发板，然后调用 rdk_device_discover 使用 studio-* 设备 ID；2) 若为 OriginMan X5 参考跟跳模型，直接调用 rdk_originman_cpu_bundle_export 导出离线包，并在执行完 act_onnx.py 后用 rdk_deployment_record_board_run 回写部署台账。',
+              '1) 在同局域网宿主机登录同一账号的 RDK Studio Desktop（或 Studio Local Bridge）并连接开发板，然后调用 rdk_device_discover 使用 studio-* 设备 ID；2) 若为 OriginMan X5 参考跟跳模型，直接调用 rdk_x5_bundle_export 导出离线包，并在执行完 act_onnx.py 后用 rdk_record_board_run 回写部署台账。',
           },
         );
         return;
