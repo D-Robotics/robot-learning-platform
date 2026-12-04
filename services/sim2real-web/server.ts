@@ -2200,7 +2200,7 @@ export function createSim2RealWebApp(options: Sim2RealWebAppOptions = {}): Expre
     response.redirect(302, `${publicPath('/')}?${query}#train/configure`);
   });
 
-  app.get('/workshop.html', (request, response, next) => {
+  app.get('/workshop.html', (request, response) => {
     const context = typeof request.query.context === 'string' ? request.query.context : '';
     if (/^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$/.test(context)) {
       response.setHeader('Cache-Control', 'no-store');
@@ -2210,13 +2210,7 @@ export function createSim2RealWebApp(options: Sim2RealWebAppOptions = {}): Expre
       );
       return;
     }
-    if (
-      request.query.course !== 'recovery' &&
-      request.query.setup === undefined &&
-      request.query.context === undefined
-    )
-      return next();
-    const query = new URLSearchParams({ course: 'dance', start: '1' });
+    const query = new URLSearchParams({ robot: 'originman' });
     const computeResourceId = request.query.computeResourceId;
     if (
       typeof computeResourceId === 'string' &&
@@ -2224,7 +2218,7 @@ export function createSim2RealWebApp(options: Sim2RealWebAppOptions = {}): Expre
     )
       query.set('computeResourceId', computeResourceId);
     response.setHeader('Cache-Control', 'no-store');
-    response.redirect(302, publicPath('/workshop.html') + '?' + query);
+    response.redirect(302, `${publicPath('/')}?${query}#simulate`);
   });
 
   app.use('/help', createUsageManualRouter(path.resolve(SERVICE_ROOT, '../../docs'), publicPath));

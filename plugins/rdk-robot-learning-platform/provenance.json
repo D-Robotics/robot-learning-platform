@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "rdk-robot-learning-platform",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "通用机器人学习插件，支持按机型和任务进入仿真与录制、强化学习与模仿学习、Sim2Real 评测与回放、制品管理和受控部署。OriginMan Workshop 提供预置舞蹈、动作组自由编排和舞蹈仿真回放。",
   "composition": "retained-core-with-host-neutral-workflow-extension",
   "coreBundleSha256": "ccd805b7927d7bd8a1e67dd4f8c42fe826ccb7e39e12c8c14046ff105b2a62c1",
@@ -15,7 +15,7 @@
     "scripts/dance-iteration.mjs": "ceb41264ab66d1dd11a92eaacdfa4b785b3be297f2a261f385f47b92df6ef1b2",
     "scripts/originman-dance-config.mjs": "6566534557dc88e635cc378ada52d3426cfbbf1e762b52baf28155b05c8bb85c",
     "scripts/originman-motion.mjs": "defb12bb687e2f8278e4d00e9f51cf2bae65294bb35ad94c09d792b8f618be5c",
-    "scripts/workshop-entry.mjs": "81f3e1bf803579a04949be0436fdee9f5919fd8f9676dac748e582c58fff89fd",
+    "scripts/workshop-entry.mjs": "5f072f1e4babfab9f4f3d256a26ee5d339f0a4ce1ecfa786421071c0e5a908f6",
     "scripts/development-targets.mjs": "2b1b8a1b751947706a83c720b5471e95ef418e48b8ddbcab263fc05383e430c4",
     "scripts/compute-onboarding.mjs": "81f2022cf7f3386fc460be05db0d50adea3d9fbb0130c1a5f97cb638dff2223f",
     "scripts/preflight-doctor.mjs": "5fa9bebc90bb553ab2f6f57489c5ddef1682da134f277f388b2b13f5acfaf00e",

@@ -3057,7 +3057,7 @@ test('0.7.29 compacts heavy MCP payloads (motion preview, lineage, training stat
   assert.match(wcTool.description, /默认 originman/);
   const wcRes = await proxy('tools/call', { name: 'rdk_workshop_catalog', arguments: {} });
   assert.notEqual(wcRes.isError, true);
-  assert.match(wcRes.structuredContent.entryUrl, /workshop\.html\?course=dance&start=1$/);
+  assert.match(wcRes.structuredContent.entryUrl, /\/\?robot=originman#simulate$/);
 
   // 4. rdk_docs_toc caps default 120->80 pages and supports query filtering without leaking extra args upstream
   const tocDefault = (

@@ -186,7 +186,8 @@ test('new dance requests select a visible Worker without creating a recovery ses
     });
   const result = await invoke('chosen');
   const url = new URL(result.links.workshop);
-  assert.equal(url.searchParams.get('course'), 'dance');
+  assert.equal(url.searchParams.get('robot'), 'originman');
+  assert.equal(url.hash, '#simulate');
   assert.equal(url.searchParams.get('computeResourceId'), 'chosen');
   assert.equal(result.contextId, null);
   assert.match(result.studentReply, /Classroom GPU/);
@@ -258,9 +259,8 @@ test('cold Workshop previews offline and only surfaces an already requested auth
   const options = { authentication, remote: noCourse };
   const preview = await workshopEntry({}, noCourse, options);
   assert.equal(preview.stage, 'preview');
-  assert.match(preview.links.workshop, /workshop\.html\?course=dance&start=1$/);
-  assert.match(preview.studentReply, /8,192 步快检/);
-  assert.match(preview.studentReply, /「开始跟跳练习」.*8,192 步快检.*本轮评测、回放和策略/);
+  assert.match(preview.links.workshop, /\/\?robot=originman#simulate$/);
+  assert.match(preview.studentReply, /「快检跟跳 · 8,192 步」.*本轮评测、回放和策略/);
   assert.equal(preview.submission.training, false);
   // A fresh 'new' preview intentionally reads no account data; authorization is
   // only requested when the learner resumes or actually starts practice.
@@ -305,7 +305,7 @@ test('starting Workshop opens a fresh preview even when the current experiment h
     );
     assert.equal(result.stage, stage);
     assert.equal(result.contextId, null);
-    assert.match(result.links.workshop, /workshop\.html\?course=dance&start=1$/);
+    assert.match(result.links.workshop, /\/\?robot=originman#simulate$/);
     assert.equal(result.submission.training, false);
   }
 });
@@ -373,10 +373,11 @@ test('new workshops select the correct page without calling a backend or allocat
       })
     ).structuredContent;
     const url = new URL(result.links.workshop);
-    assert.equal(url.searchParams.get('course'), 'dance');
+    assert.equal(url.searchParams.get('robot'), 'originman');
+    assert.equal(url.hash, '#simulate');
     assert.equal(result.studioNavigation.arguments.url, url.href);
     assert.deepEqual(result.submission, { training: false, evaluation: false });
-    assert.match(result.studentReply, /8,192 步快检/);
+    assert.match(result.studentReply, /快检跟跳 · 8,192 步/);
   }
   const retired = await proxy('tools/call', {
     name: 'rdk_workshop',

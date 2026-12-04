@@ -52,20 +52,20 @@ export function workshopPageNavigation(url) {
   };
 }
 export function workshopPreview(base, stage = 'preview', resource) {
-  const url = new URL(base.replace(/\/+$/, '') + '/workshop.html');
+  const url = new URL(base.replace(/\/+$/, '') + '/');
   if (
     !['http:', 'https:'].includes(url.protocol) ||
     url.username ||
     url.password ||
-    !url.pathname.endsWith('/workshop.html')
+    !url.pathname.endsWith('/')
   )
     throw Error('当前平台地址无效，无法生成 Workshop 入口。');
-  url.searchParams.set('course', 'dance');
-  url.searchParams.set('start', '1');
+  url.searchParams.set('robot', 'originman');
+  url.hash = '#simulate';
   if (resource) url.searchParams.set('computeResourceId', resource.id);
   const href = url.href;
   const firstStep =
-    '点击「开始跟跳练习」，预览预置舞蹈并选择算力后，用 8,192 步快检跑一轮。训练结束后打开本轮评测、回放和策略。';
+    '在「数据与仿真」预览舞蹈，点击「快检跟跳 · 8,192 步」进入训练配置，确认算力后再提交。训练结束后打开本轮评测、回放和策略。';
   const label = 'OriginMan 舞蹈 Workshop';
   return {
     contextId: null,
@@ -75,8 +75,8 @@ export function workshopPreview(base, stage = 'preview', resource) {
     links: { workshop: href },
     submission: noSubmission(),
     studentReply: resource
-      ? `[打开 ${label}](${href})。已选算力 ${resource.name || '指定算力机'}，提交前会核对连接与课程能力；尚未执行训练，页面渲染未验证，等待你在右侧页面确认后开始。`
-      : `[打开 ${label}](${href})。${firstStep}（尚未执行训练，页面实际渲染未验证，等待你在右侧页面确认后开始。）`,
+      ? `[打开 ${label}](${href})。已选算力 ${resource.name || '指定算力机'}，提交前会核对连接与课程能力；点击「快检跟跳 · 8,192 步」进入训练配置，确认后再提交。尚未执行训练，页面渲染未验证。`
+      : `[打开 ${label}](${href})。${firstStep}尚未执行训练，页面渲染未验证。`,
     nextChoices: [
       '预置舞蹈跟跳练习（先预览再 8,192 步快检）',
       '动作组自由编排',
