@@ -125,6 +125,58 @@ test('collectPublishArtifacts hashes all three archives and builds deterministic
   }
 });
 
+test('a Studio universal-only release preserves old base downloads and aliases macOS', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-plugin-universal-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const version = '1.1.2';
+  const base = archiveNames('1.1.1')[0];
+  const universal = archiveNames(version)[2];
+  fs.writeFileSync(path.join(dir, base), Buffer.alloc(2048));
+  fs.writeFileSync(path.join(dir, universal), Buffer.alloc(2048));
+  fs.symlinkSync(base, path.join(dir, `${PLUGIN}-latest.zip`));
+  const artifacts = collectPublishArtifacts({
+    distDir: dir,
+    pluginName: PLUGIN,
+    version,
+    universalOnly: true,
+  });
+  const downloadsRelease = buildDownloadsRelease(artifacts, { publicBase: PUBLIC_BASE });
+  assert.deepEqual(
+    downloadsRelease.files.map((file) => file.filename),
+    [universal],
+  );
+  assert.equal(artifacts.sumsContent.trim().split('  ')[1], universal);
+
+  const script = buildRemoteInstallScript({
+    remoteDir: dir,
+    marketplacePath: path.join(dir, 'marketplace.json'),
+    stagingTag: 'test',
+    artifacts,
+    downloadsRelease,
+    publicBase: PUBLIC_BASE,
+  });
+  const redirects = buildNginxLatestRedirectsConf(artifacts);
+  assert.match(
+    redirects,
+    /studio-darwin-arm64-latest\.zip \{[\s\S]*?1\.1\.2-studio-universal\.zip;/,
+  );
+  const config = path.join(dir, 'redirects.conf');
+  fs.writeFileSync(config, redirects);
+  const preserve = /python3 - [^\n]+ <<'PY'\n([\s\S]*?)\nPY/.exec(script)?.[1];
+  assert.ok(preserve);
+  const result = spawnSync('python3', ['-c', preserve, PLUGIN, config], {
+    cwd: dir,
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(
+    fs.readFileSync(config, 'utf8'),
+    /return 302 \/robotics-learning\/plugins\/rdk-robot-learning-platform-1\.1\.1\.zip;/,
+  );
+  assert.equal(fs.readlinkSync(path.join(dir, `${PLUGIN}-latest.zip`)), base);
+  assert.doesNotMatch(script, /mv -f '[^']*rdk-robot-learning-platform-1\.1\.2\.zip'/);
+});
+
 test('patchMarketplaceJson updates only target plugin and preserves sibling entries', () => {
   const existing = JSON.stringify({
     name: 'rdk-plugins',

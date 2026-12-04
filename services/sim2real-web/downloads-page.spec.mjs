@@ -50,7 +50,7 @@ function page() {
   return dom.window.document;
 }
 
-test('the manifest fills every package card and the release history', async () => {
+test('the download page shows only the universal package, including in release history', async () => {
   const document = page();
   const model = await startDownloadsPage({
     document,
@@ -68,11 +68,7 @@ test('the manifest fills every package card and the release history', async () =
     `${BASE}rdk-robot-learning-platform-1.0.0-studio-universal.zip`,
   );
   assert.equal(card('universal').querySelector('[data-copy]').hidden, false);
-  assert.equal(
-    card('darwin').querySelector('[data-field="url"]').href,
-    `${BASE}rdk-robot-learning-platform-1.0.0-studio-darwin-arm64.zip`,
-  );
-  assert.equal(card('base').querySelector('[data-field="size"]').textContent, '1.1 MB');
+  assert.equal(document.querySelectorAll('[data-package]').length, 1);
   assert.equal(document.getElementById('downloads-status').textContent, '');
 
   const history = document.getElementById('downloads-history');
@@ -83,11 +79,7 @@ test('the manifest fills every package card and the release history', async () =
   assert.equal(items[0].querySelector('time').dateTime, '2026-12-04');
   assert.deepEqual(
     [...items[0].querySelectorAll('a')].map((link) => link.getAttribute('href')),
-    [
-      `${BASE}rdk-robot-learning-platform-0.7.47-studio-universal.zip`,
-      `${BASE}rdk-robot-learning-platform-0.7.47-studio-darwin-arm64.zip`,
-      `${BASE}rdk-robot-learning-platform-0.7.47.zip`,
-    ],
+    [`${BASE}rdk-robot-learning-platform-0.7.47-studio-universal.zip`],
   );
 });
 
@@ -159,7 +151,7 @@ test('the machine hint follows the client platform and architecture', () => {
     environmentHint({ os: 'windows', architecture: 'x86', bitness: '64' }),
     /Windows x64/,
   );
-  assert.match(environmentHint({ os: 'macos' }), /Intel 芯片需先运行包内安装器/);
+  assert.match(environmentHint({ os: 'macos' }), /导入通用包后运行安装器登记 MCP.*Intel 芯片/);
   assert.equal(environmentHint({ os: 'linux', architecture: 'x86', bitness: '64' }), '');
   assert.equal(environmentHint(), '');
 });
@@ -196,12 +188,12 @@ test('copy writes the package SHA-256 to the clipboard', async () => {
     fetch: respond(manifest),
     navigator: { ...plainNavigator, clipboard: { writeText: async (text) => writes.push(text) } },
   });
-  const button = document.querySelector('[data-package="base"] [data-copy]');
+  const button = document.querySelector('[data-package="universal"] [data-copy]');
 
   button.click();
   await new Promise((resolve) => setTimeout(resolve, 0));
 
-  assert.deepEqual(writes, [sha('c')]);
+  assert.deepEqual(writes, [sha('a')]);
   assert.equal(button.textContent, '已复制');
 });
 

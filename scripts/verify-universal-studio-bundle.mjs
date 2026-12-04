@@ -58,11 +58,11 @@ env.PATH = windows
 env.RDK_DATA_DIR = data;
 env.CI = 'true';
 
-function launchInstaller() {
+function launchInstaller(args = []) {
   const cwd = unpacked;
   return windows
-    ? run('cmd.exe', ['/d', '/c', 'setup-studio-windows.cmd'], { cwd, env, input: '\r\n' })
-    : run('./setup-studio-macos.command', [], { cwd, env, input: '' });
+    ? run('cmd.exe', ['/d', '/c', 'setup-studio-windows.cmd', ...args], { cwd, env, input: '\r\n' })
+    : run('./setup-studio-macos.command', args, { cwd, env, input: '' });
 }
 
 const requests = [];
@@ -157,13 +157,8 @@ try {
     await direct.close();
   }
   const configuration = path.join(data, 'mcp.json');
-  fs.writeFileSync(
-    configuration,
-    JSON.stringify({
-      mcpServers: { [pluginName]: { env: { RDK_SIM2REAL_MCP_BASE_URL: platformUrl } } },
-    }),
-  );
-  const installer = requireExit(launchInstaller(), 0);
+  fs.writeFileSync(configuration, JSON.stringify({ version: 1, mcpServers: {}, disabled: [] }));
+  const installer = requireExit(launchInstaller(['--platform-url', platformUrl]), 0);
   assert.match(installer, /"installationState":"installed"/);
   assert.match(installer, /Workshop 工具连接检查通过/);
   const connections = readJson(configuration).mcpServers;
@@ -180,8 +175,8 @@ try {
   assert.equal(entry.permissions.tools.rdk_compute_resource_register, undefined);
   assert.equal(entry.requestTimeoutMs, 150_000);
   const declarations = readJson(path.join(imported, '.mcp.json')).mcpServers;
-  assert.equal(declarations[pluginName].command, './mcp/runtime/' + binary);
-  assert.deepEqual(declarations[pluginName].args, ['./scripts/experience-mcp.mjs']);
+  assert.equal(declarations[pluginName].command, entry.command);
+  assert.deepEqual(declarations[pluginName].args, entry.args);
 
   // Simulate a learner moving the downloaded folder after installation.
   fs.renameSync(download, path.join(fixture, '已移动 下载'));
