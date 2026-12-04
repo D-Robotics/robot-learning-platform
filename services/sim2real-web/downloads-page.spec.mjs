@@ -6,6 +6,7 @@ import {
   environmentHint,
   formatBytes,
   manifestViewModel,
+  publishDate,
   startDownloadsPage,
 } from './public/downloads-page.mjs';
 
@@ -210,4 +211,12 @@ test('sizes are shown in the unit learners read', () => {
   assert.equal(formatBytes(39719584), '39.7 MB');
   assert.equal(formatBytes(512), '512 B');
   assert.equal(formatBytes(0), '');
+});
+
+test('release dates follow the viewer time zone, not UTC', () => {
+  const lateUtc = '2026-12-03T16:57:00.000Z';
+  assert.equal(publishDate(lateUtc, 'Asia/Shanghai'), '2026-12-04');
+  assert.equal(publishDate(lateUtc, 'UTC'), '2026-12-03');
+  assert.equal(publishDate('', undefined), '');
+  assert.equal(publishDate('yesterday', undefined), '');
 });

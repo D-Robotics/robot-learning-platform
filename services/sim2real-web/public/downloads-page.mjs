@@ -142,6 +142,18 @@ function renderPackages(doc, release) {
   }
 }
 
+/** Calendar date of a release in the viewer's time zone, as YYYY-MM-DD. */
+export function publishDate(publishedAt, timeZone) {
+  const date = new Date(publishedAt);
+  if (!publishedAt || Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat('en-CA', {
+    ...(timeZone ? { timeZone } : {}),
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+}
+
 function renderHistory(doc, history) {
   const details = doc.getElementById('downloads-history');
   const list = doc.getElementById('downloads-history-list');
@@ -151,7 +163,7 @@ function renderHistory(doc, history) {
     const version = doc.createElement('strong');
     version.textContent = `v${release.version}`;
     item.append(version);
-    const date = release.publishedAt ? new Date(release.publishedAt).toISOString().slice(0, 10) : '';
+    const date = publishDate(release.publishedAt);
     if (date) {
       const time = doc.createElement('time');
       time.dateTime = date;
