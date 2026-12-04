@@ -504,7 +504,7 @@ export function pluginRuntimeIdentity() {
 }
 
 const RUN_LOOKUP_INSTRUCTIONS =
-  '收到完整 Run ID 或至少 8 位的 Run ID 前缀（包括只发一个 ID），或追问同一会话里刚刚确认的 Run 时，用 rdk_training_status({runId}) 实时查询原记录。Studio 尚未加载时，先用 mcp__studio__discover_configured_tools 或 load_tools.names 按目录返回的完整名登记，默认 mcp__rdk-robot-learning-platform__rdk_training_status；登记后在当前轮调用。唯一匹配时只用回执的完整 Run ID 和 studioNavigation 在右侧打开原结果。回执 stopWorkflow=true 时展示 studentReply 后结束，不查最新 Run、不列近期记录、不改查其他任务。';
+  '收到完整 Run ID 或至少 8 位的 Run ID 前缀（包括只发一个 ID），或追问同一会话里刚刚确认的 Run 时，用 rdk_training_status({runId}) 实时查询原记录。Studio 尚未加载时，先用 mcp__rdk-robot-learning-platform__search（或 mcp__studio__discover_configured_tools、load_tools.names）按目录返回的完整名登记，默认 mcp__rdk-robot-learning-platform__rdk_training_status；登记后在当前轮调用。唯一匹配时只用回执的完整 Run ID 和 studioNavigation 在右侧打开原结果。回执 stopWorkflow=true 时展示 studentReply 后结束，不查最新 Run、不列近期记录、不改查其他任务。';
 
 function runLookupFailure(identifier, code, httpStatus, accountId) {
   const accountHint =
@@ -1286,17 +1286,17 @@ export function experienceProxy(
           : {}),
         instructions:
           (result.instructions ?? '').replace(/[（(]Duck Lab[）)]/gi, '') +
-          '\n面向用户统一称 RDK Robot Learning Platform（RDK 机器人学习平台）。Studio 下本插件工具按需加载：若当前工具表缺本插件工具，先调 mcp__studio__discover_configured_tools 或 load_tools 按 mcp__rdk-robot-learning-platform__<工具名> 加载；严禁把 rdk_* MCP 名传给 capability_invoke、用 rdk-docs 盲翻平台业务数据，也严禁自己写本机脚本或直连 JSON-RPC 旁路插件进程。连接诊断用 rdk_platform_status，版本用 rdk_plugin_status，一句话全链路排查（账号/契约/平台/开发机GPU/X5真机/代理）直接用 rdk_preflight_doctor（云端连接下本机 18102 无监听无关）。' +
-          '\n入口路由：通用任务用 rdk_learning_guide；“带我开始 OriginMan Workshop”直接调 rdk_workshop({intent:"new"}) 打开舞蹈工作台。凡目标包含“上 OriginMan 真机运行”，优先路由到可上真机的参考跟跳 v2：查预置/原子动作与在线卡用 rdk_originman_motion_library（仅问预置传 kind:"presets"；已登录时并行附带 onlineComputeSummary 在线 GPU 摘要，同问“预设+空闲卡”1 次答全，无需再调 rdk_compute_resources_list；严禁扫本机 /root/）；导入本地 .d6a/.npz/.json 自定义动作或查看已导入列表用 rdk_originman_motion_import；预览用 rdk_originman_motion_preview，确认后原样传 nextArguments 给 rdk_originman_dance_train（支持 resumeFromRunId 断点续训，提交后先按 studioNavigation 打开训练可视化页再等待）。自动多轮调优（支持参考跟跳 v2 扩预算/续训达上机标准与节拍舞 v2 调奖）直接用 rdk_originman_dance_iterate；一键仿真验收用 rdk_originman_dance_acceptance；对比用 rdk_originman_dance_compare；3D 互动仿真试用策略用 rdk_originman_simulator。' +
-          '\n算力与 Run：查在线共享 GPU 用 rdk_compute_resources_list 或 rdk_workspace_inspect({scope:"compute"})，切换默认开发机或一键部署 GPU/OriginMan 训练环境用 rdk_development_targets（switch-compute / deploy-compute）；严禁把训练算力机当成普通板卡用 device_connect_ssh / switch_device，也严禁绕过平台 SSH 裸跑离线脚本（如 train_motion.py）或 sleep 轮询。查已知 Run 留存/ONNX/回放用 rdk_training_status，展示 artifactRetention、links.policyDownload 与已核验 links.replay（追问刚跑的 Run 时在当前轮按需登记后重新查询）；只有用户明确要求等待正在运行的任务时才用 rdk_training_wait。' +
+          '\n面向用户统一称 RDK Robot Learning Platform（RDK 机器人学习平台）。缺少目标工具时，先调用 mcp__rdk-robot-learning-platform__search 列出工具，再按完整名调用；该入口不在本轮时，改调一次 mcp__studio__discover_configured_tools 或 load_tools。仍未找到、拒绝或调用失败时，说明本轮未连接学习平台连接器并结束，严禁把 rdk_* MCP 名传给 capability_invoke，严禁自己写本机脚本或直连 JSON-RPC 旁路。连接诊断用 rdk_platform_status，版本用 rdk_plugin_status，一句话全链路排查（账号/契约/平台/开发机GPU/X5真机/代理）直接用 rdk_preflight_doctor（云端连接下本机 18102 无监听无关）。' +
+          '\n入口路由：通用任务用 rdk_learning_guide；“开始 OriginMan Workshop”直接调 rdk_workshop({intent:"start"}) 打开舞蹈工作台；未指明课程的“开启 Workshop”与视觉 Workshop 插件并存时先确认课程。凡目标包含“上 OriginMan 真机运行”，优先路由到可上真机的参考跟跳 v2：查预置、原子动作及同时询问的在线卡，用 rdk_originman_motion_library；只问预置传 kind:"presets"；导入本地 .d6a/.npz/.json 自定义动作或查看已导入列表用 rdk_originman_motion_import；预览用 rdk_originman_motion_preview，确认后原样传 nextArguments 给 rdk_originman_dance_train（支持 resumeFromRunId 断点续训，提交后先按 studioNavigation 打开训练可视化页再等待）。自动多轮调优（支持参考跟跳 v2 扩预算/续训达上机标准与节拍舞 v2 调奖）直接用 rdk_originman_dance_iterate；一键仿真验收用 rdk_originman_dance_acceptance；对比用 rdk_originman_dance_compare；3D 互动仿真试用策略用 rdk_originman_simulator。' +
+          '\n算力与 Run：“有哪些算力机可用”“空闲 GPU”直接调 rdk_compute_resources_list；“models list”“有哪些模型”直接调 rdk_models_list；问插件当前能做什么先调 rdk_plugin_status({includeTools:true})，只基于 activeTools 汇总能力，不把隐藏工具、仓库命令或连接未验证的业务当成当前能力，切换默认开发机或一键部署 GPU/OriginMan 训练环境用 rdk_development_targets（switch-compute / deploy-compute）；严禁把训练算力机当成普通板卡用 device_connect_ssh / switch_device，也严禁绕过平台 SSH 裸跑离线脚本（如 train_motion.py）或 sleep 轮询。用户明确要求舞蹈跟跳训练预检时，用选定算力 ID 调 rdk_training_preflight（engine=originman-reference-ppo，device 按本次设置），预检结束后等待手动提交。查已知 Run 留存/ONNX/回放用 rdk_training_status，展示 artifactRetention、links.policyDownload 与已核验 links.replay（追问刚跑的 Run 时在当前轮按需登记后重新查询）；只有用户明确要求等待正在运行的任务时才用 rdk_training_wait。' +
           '\n' +
           RUN_LOOKUP_INSTRUCTIONS +
           WORKSPACE_EVIDENCE_INSTRUCTIONS +
-          '\n硬件与部署边界：硬件工具仅按明确请求调用，不绕过阻断。在 RDK Studio 内连上板卡后需要安装或升级板端 rdk-board-agent 时，先获用户确认再调 rdk_originman_board_env({action:"deploy-agent", confirm:true})（Studio 连板或云端私网自动拉取带 SHA-256 校验的离线安装包，按返回单文件上传 zipPath 到 remoteZipPath 并执行 oneShotInstallCommand 一键安装启服验活，无需源码仓库）。OriginMan 参考跟跳（reference-v2）严禁误走通用的 rdk_artifact_promote / rdk_deployment_preflight / rdk_board_policy_stage/load/start。在 RDK Studio 桌面/桥接连板或无服务端直连 SSH 隧道时，首选只读工具 rdk_originman_cpu_bundle_export（内置纯 NumPy 50 Hz 引擎，免装 onnxruntime，单文件上传 zipPath + 执行 boardWorkflow.oneShotPreflightCommand 零致动自检，停下汇报电压/IMU/舵机状态并等下一轮明确扶机确认后再执行 --safe --confirm YES，跑完用 rdk_deployment_record_board_run 回写台账）；若已建立服务端直连 SSH 隧道且装有新版 BoardAgent，可走托管接口（rdk_originman_board_env → rdk_originman_dance_cpu_rehearse(mode="stage-preflight")，未加载先调 load_tools({"query":"rdk_originman_dance_cpu_rehearse"})，使用目录中的完整名称调用，只有唯一匹配时才继续 → 可选 rdk_originman_board_calibrate → 扶机确认后 rdk_originman_board_run / status / stop），托管遇隧道 503 或旧版 Agent 时立即改走 rdk_originman_cpu_bundle_export。节拍舞 dance-v2 仅支持仿真、零致动验收与闭环视频（rdk_originman_board_closed_loop），不能上真机。' +
+          '\n硬件与部署边界：硬件工具仅按明确请求调用，不绕过阻断。在 RDK Studio 内连上板卡后需要安装或升级板端 rdk-board-agent 时，先获用户确认再调 rdk_originman_board_env({action:"deploy-agent", confirm:true})（Studio 连板或云端私网自动拉取带 SHA-256 校验的离线安装包，按返回单文件上传 zipPath 到 remoteZipPath 并执行 oneShotInstallCommand 一键安装启服验活，无需源码仓库）。OriginMan 参考跟跳（reference-v2）严禁误走通用的 rdk_artifact_promote / rdk_deployment_preflight / rdk_board_policy_stage/load/start。在 RDK Studio 桌面/桥接连板或无服务端直连 SSH 隧道时，首选只读工具 rdk_originman_cpu_bundle_export（内置纯 NumPy 50 Hz 引擎，免装 onnxruntime，单文件上传 zipPath + 执行 boardWorkflow.oneShotPreflightCommand 零致动自检，停下汇报电压/IMU/舵机状态并等下一轮明确扶机确认后再执行 --safe --confirm YES，跑完用 rdk_deployment_record_board_run 回写台账）；若已建立服务端直连 SSH 隧道且装有新版 BoardAgent，可走托管接口（rdk_originman_board_env → rdk_originman_dance_cpu_rehearse(mode="stage-preflight")，缺工具时走上面的 Studio 搜索规则，仅在唯一匹配时继续 → 可选 rdk_originman_board_calibrate → 扶机确认后 rdk_originman_board_run / status / stop），托管遇隧道 503 或旧版 Agent 时立即改走 rdk_originman_cpu_bundle_export。节拍舞 dance-v2 仅支持仿真、零致动验收与闭环视频（rdk_originman_board_closed_loop），不能上真机。' +
           '\n' +
           STUDIO_WORKSHOP_NAVIGATION +
           ' 认证：需登录时提示「连接学习平台」，确认后调 rdk_auth_login（Studio 优先 openBrowser:false + studio_open_url），一次授权 14 天免登，不索取密码/Cookie。' +
-          '\n回复铁律：简短自然中文，按“当前进度→本次结果→下一步”回答；训练/评测首句给明确判定不隐瞒未达标，再给 2–3 条编号下一步；只读查询或打开页面末尾带一句真实边界（如“本轮为只读查询，尚未执行训练/页面渲染未验证，等待你确认后再开始”）；严禁把底层 JSON 字段名、长 SHA-256 或内部工具名堆给普通用户；收到 studioNavigation 立即调 studio_open_url，优先用 studentReply；失败或 stopWorkflow=true 停止自动提交，仍可只读查询原Run（SUBMISSION_REFERENCE_SAVE_FAILED 表示已提交）。默认核心工具集，可选分组（arm 机械臂 / board-extra 板端运维与回放 / advanced 算力更新与遥测回放明细 / legacy 历史课程与跨会话恢复）默认隐藏，可通过 RDK_MCP_TOOLSETS=arm,board-extra,advanced,legacy,docs（或 all）按需启用，完整隐藏工具清单查 rdk_plugin_status。原生计算配置：' +
+          '\n回复铁律：简短自然中文，按“当前进度→本次结果→下一步”回答；训练/评测首句给明确判定不隐瞒未达标，再给 2–3 条编号下一步；只读查询或打开页面末尾带一句真实边界（如“本轮为只读查询，尚未执行训练/页面渲染未验证，等待你确认后再开始”）；严禁把底层 JSON 字段名、长 SHA-256 或内部工具名堆给普通用户；用户明确要打开页面才按 studioNavigation 调一次 studio_open_url，收到结果后按 studentReply 回复并结束；失败或 stopWorkflow=true 停止自动提交，仍可只读查询原Run（SUBMISSION_REFERENCE_SAVE_FAILED 表示已提交）。默认核心工具集，可选分组（arm 机械臂 / board-extra 板端运维与回放 / advanced 算力更新与遥测回放明细 / legacy 历史课程与跨会话恢复）默认隐藏，可通过 RDK_MCP_TOOLSETS=arm,board-extra,advanced,legacy,docs（或 all）按需启用，完整隐藏工具清单查 rdk_plugin_status。原生计算配置：' +
           clientContext().nativeCompute.configuration +
           '。' +
           (enabledToolsets.has('legacy')
@@ -1414,15 +1414,22 @@ export function experienceProxy(
                   ? {
                       ...t,
                       description:
-                        '只读查询当前账号可用的机器人学习训练算力资源（本地/远程/共享 GPU 与 Worker 状态、显卡、引擎与队列）。用户说「看下我的算力资源」「算力资源都有哪些」时优先调用。\n' +
+                        '只读查询当前账号可用的机器人学习训练算力资源（本地/远程/共享 GPU 与 Worker 状态、显卡、引擎与队列）。匹配「有哪些算力机可用」「空闲 GPU」「我的算力资源」「compute resources list」。只回答所查资源；无需自动打开页面。\n' +
                         (t.description ?? ''),
                     }
-                  : courseToolHint(t.name)
+                  : t.name === 'rdk_training_preflight'
                     ? {
                         ...t,
-                        description: courseToolHint(t.name) + (t.description ?? ''),
+                        description:
+                          '在指定 Worker 检查训练依赖、任务环境和设备，无需提交训练。OriginMan 舞蹈跟跳传 engine=originman-reference-ppo，computeResourceId 传选定资源，device 传 cpu 或 cuda。\n' +
+                          (t.description ?? ''),
                       }
-                    : t,
+                    : courseToolHint(t.name)
+                      ? {
+                          ...t,
+                          description: courseToolHint(t.name) + (t.description ?? ''),
+                        }
+                      : t,
         )
         .map(forUi);
       const visibleExtension = EXPERIENCE_TOOLS.filter((t) =>
@@ -1728,7 +1735,20 @@ export function experienceProxy(
             };
           }
         } else if (params.name === 'rdk_plugin_status') {
-          if (Object.keys(params.arguments ?? {}).length) throw Error('版本检查不需要参数。');
+          const { includeTools, ...unknown } = params.arguments ?? {};
+          if (
+            Object.keys(unknown).length ||
+            (includeTools !== undefined && typeof includeTools !== 'boolean')
+          )
+            throw Error('只支持布尔参数 includeTools。');
+          const activeTools = includeTools
+            ? [...(await readCatalog(signal)).tools, ...EXPERIENCE_TOOLS]
+                .filter(({ name }) =>
+                  isToolExposed(name, enabledToolsets, { hostFamily: host.family, env }),
+                )
+                .map(({ name }) => name)
+                .sort()
+            : undefined;
           const runtime = pluginRuntimeIdentity();
           let upgradeUrls;
           try {
@@ -1754,6 +1774,7 @@ export function experienceProxy(
             ok: runtime.loadedSourcesMatch,
             platformLoginRequired: false,
             motionAuthorized: false,
+            ...(activeTools ? { activeTools } : {}),
             diagnostics: {
               host,
               toolsets: {
@@ -2232,7 +2253,7 @@ export function experienceProxy(
             clientContext: clientContext(),
             course: { name: 'OriginMan 舞蹈 Workshop', entryTool: 'rdk_workshop' },
             learnerInterface: {
-              entryPrompt: '带我开始 Workshop',
+              entryPrompt: '开始 OriginMan Workshop',
               locale: 'zh-CN',
               responseOrder: ['当前进度', '本次结果', '下一步'],
               notifyOn: ['stage-change', 'blocked', 'selection-required', 'completed'],

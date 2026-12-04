@@ -75,7 +75,7 @@ Studio 设备发现由标准构建提供。登录后读取 `GET /api/v1/duck/dev
 Worker（`sim2real-originman-reference-worker.service`，19188），发布会把它们与 Web、
 mock worker 一起预检、重启并探测健康；回滚时同样一并重启，避免停留在上一版代码。
 
-选中 OriginMan 后，工作台的「舞蹈课堂」进入同域的 `workshop.html`。旧 `#classroom` 书签和受扰恢复课程入口也进入舞蹈课堂。新学员从「开始跟跳练习」进入 `originman-reference.html?mode=preset`，Studio 的参考轨迹跟跳工具使用同一入口。结果页按原 Run ID 读取评测、回放和策略。按节拍训练是进阶练习，使用独立引擎和兼容的 Worker。
+选中 OriginMan 后，工作台的「舞蹈课堂」进入同域的 `workshop.html`。旧 `#classroom` 书签继续兼容。受扰恢复新实验已关闭。新学员从「开始跟跳练习」进入 `originman-reference.html?mode=preset`，Studio 的参考轨迹跟跳工具使用同一入口。结果页按原 Run ID 读取评测、回放和策略。按节拍训练是进阶练习，使用独立引擎和兼容的 Worker。
 
 发布验收覆盖课堂按钮、游客登录后续接、旧书签跳转、训练记录链接及桌面和窄屏布局。历史受扰恢复实验继续通过原实验或 Run 链接读取。下列环境配置和回归命令用于保留这些实验的仿真和回放能力。
 

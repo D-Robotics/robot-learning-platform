@@ -1,6 +1,6 @@
 /** One learner entry; workbench buttons own execution, MCP retains full expert tools. */
 export const STUDIO_WORKSHOP_NAVIGATION =
-  '在 RDK Studio 开始、继续或查看 Workshop 结果时，先调用 studio_open_url，使用 studioNavigation.arguments.url 打开右侧工作台，打开后立即结束本轮，并在简短回复里如实写明“页面实际渲染效果未验证，尚未执行训练，请直接在右侧查看并操作”（一次满足宿主事实边界）；严禁再追加 studio_embedded_browser_capture、截屏、plugin_list 或重复查鉴权/算力。不再询问是否打开。用户只要链接或明确指定其他打开方式时，按用户要求执行。若本轮工具清单没有 studio_open_url 或调用失败，无需展开解释宿主工具权限，直接用 2–3 句给出可点击链接与 nextChoices 编号选项即可。';
+  'Studio 中用户要求打开 Workshop 时，只调用一次 studio_open_url，严格使用 studioNavigation.arguments.url。宿主确认后简短回复并结束；无需检查页面渲染或等待训练。导航失败或工具缺失时，发可点击链接并结束，不重复打开。用户只要链接时直接提供。';
 
 const WORKSHOP_PAGE_DELIVERY =
   STUDIO_WORKSHOP_NAVIGATION +
@@ -9,7 +9,7 @@ export const WORKSHOP_TOOLS = [
   {
     name: 'rdk_workshop',
     description:
-      '用户说“带我开启/开始 OriginMan Workshop”时直接调用本工具 intent=new；打开舞蹈准备页。回执提供当前平台完整页面。“继续”和“看看效果”已知原 Run 时传 runId，已知受扰恢复实验时传 contextId。学员在页面选择算力和预算。本工具不提交训练。' +
+      '打开或开始 OriginMan Workshop / 工作坊 / 舞蹈课堂（如“开始 OriginMan Workshop”“带我开启 OriginMan Workshop”）用 intent=start；返回舞蹈准备页。回执提供当前平台完整页面。“继续”和“看看效果”已知原 Run 时传 runId，已知受扰恢复实验时传 contextId。学员在页面选择算力和预算。本工具不提交训练。' +
       STUDIO_WORKSHOP_NAVIGATION +
       ' Qoder 按回执操作。',
     inputSchema: {
@@ -131,6 +131,14 @@ export async function workshopEntry(
   }
   const intent = args.intent ?? 'start';
   const startsNew = ['start', 'new'].includes(intent) && !args.contextId;
+  if (startsNew && args.course === 'recovery') {
+    const error = new Error(
+      '受扰恢复课程已关闭新建。请用原 Run ID 查看历史实验，或明确选择开始舞蹈 Workshop。',
+    );
+    error.code = 'ORIGINMAN_RECOVERY_RETIRED';
+    error.stopWorkflow = true;
+    throw error;
+  }
   const course = startsNew ? 'dance' : (args.course ?? 'recovery');
   if (course === 'dance' && !startsNew)
     throw Error('舞蹈训练和结果请使用原 Run 的进度或结果入口。');

@@ -10,10 +10,10 @@
 
 ### 最快方式：在 RDK Studio 里装好插件直接开始（推荐终端用户 / 学员）
 
-1. 获取或打包通用 Studio 插件包 `rdk-robot-learning-platform-<版本>-studio-universal.zip`（内置 Windows x64 与 Apple 芯片 Mac 校验版 Node 24.15.0；源码仓维护者可一行生成：`npm run package:plugin:studio`）。
+1. [下载 Studio 通用 ZIP](https://rdkstudio.d-robotics.cc/ducklab-mcp/plugins/rdk-robot-learning-platform-studio-universal-latest.zip)，文件名为 `rdk-robot-learning-platform-<版本>-studio-universal.zip`（内置 Windows x64 与 Apple 芯片 Mac 校验版 Node 24.15.0；源码仓维护者可一行生成：`npm run package:plugin:studio`）。
 2. 解压 ZIP → 打开 **RDK Studio** → **扩展中心 → 添加 → 从目录导入插件** → 选中解压目录并启用。
-3. 新建对话直接说 **「开始 OriginMan Workshop」** 或 **「打开机器人学习工作台」** 即可开始；首次访问个人数据或提交训练时说 **「连接学习平台」** 在右侧页面点一次确认（14 天免登）。
-4. 如使用早期 Studio、Intel Mac 或 Windows ARM64，双击解压目录中的 `setup-studio-macos.command` / `setup-studio-windows.cmd` 自动完成运行时与连接配置。
+3. 在扩展中心的 MCP 页对「rdk-robot-learning-platform」运行「测试连接」。成功后，新建对话说 **「开始 OriginMan Workshop」** 或 **「打开机器人学习工作台」** 即可开始；首次访问个人数据或提交训练时说 **「连接学习平台」** 在右侧页面点一次确认（14 天免登）。
+4. 只有早期 Studio 无法启动 MCP 或需要额外架构运行时时，按包内 `STUDIO-SETUP.md` 使用 `setup-studio-macos.command` / `setup-studio-windows.cmd` 自动完成运行时与连接配置。
 
 ### 方式 A：源码目录一键体验（自动准备校验版 Node 24 LTS）
 

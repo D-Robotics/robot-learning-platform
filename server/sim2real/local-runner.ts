@@ -1309,7 +1309,7 @@ export async function requestLocalEnginePreflight(input: {
 }
 
 export async function requestOriginmanEnginePreflight(input: {
-  engine: 'originman-recovery' | 'originman-recovery-reflect';
+  engine: 'originman-recovery' | 'originman-recovery-reflect' | 'originman-reference-ppo';
   accountId: string;
   device: 'cpu' | 'cuda';
   runnerUrl?: string;
@@ -1370,6 +1370,8 @@ export async function requestOriginmanEnginePreflight(input: {
   }
   const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>;
   const report = body.report as Record<string, unknown> | undefined;
+  const taskId =
+    input.engine === 'originman-reference-ppo' ? 'originman-reference-track' : 'originman-recovery';
   const expected = new Set([
     'dependency-numpy',
     'dependency-mujoco',
@@ -1386,7 +1388,7 @@ export async function requestOriginmanEnginePreflight(input: {
     !report ||
     report.schemaVersion !== 1 ||
     report.engine !== input.engine ||
-    report.taskId !== 'originman-recovery' ||
+    report.taskId !== taskId ||
     report.device !== input.device ||
     report.trainingPerformed !== false ||
     !Array.isArray(report.checks) ||
@@ -1419,7 +1421,7 @@ export async function requestOriginmanEnginePreflight(input: {
   return {
     schemaVersion: 1,
     engine: input.engine,
-    taskId: 'originman-recovery',
+    taskId,
     device: input.device,
     checkedAt,
     ...(cached ? { cached: true } : {}),

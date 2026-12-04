@@ -371,8 +371,10 @@ try {
   const guide = await call('rdk_experience_guide');
   assert.equal(guide.course.entryTool, 'rdk_workshop');
   assert.equal(guide.shortTraining, undefined);
-  const legacyRequest = await call('rdk_workshop', { intent: 'new', course: 'recovery' });
-  assert.match(legacyRequest.links.workshop, /workshop\.html\?course=dance&start=1$/);
+  await assert.rejects(
+    call('rdk_workshop', { intent: 'new', course: 'recovery' }),
+    /受扰恢复课程已关闭新建/,
+  );
   assert.ok(
     !catalog.tools.some(({ name }) => /^(rdk_originman_(?:short_)?(?:train|evaluate))$/.test(name)),
   );

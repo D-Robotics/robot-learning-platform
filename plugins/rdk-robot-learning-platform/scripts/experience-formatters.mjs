@@ -15,7 +15,7 @@ export const RUNS_LIST_TOOL_GUIDANCE =
   '盘点近期训练记录、回答“我提交的训练进度如何/有哪些训练好的模型”时首选本工具（严禁用 rdk-docs 文档工具或 SSH 扫描服务器目录代替）。用户说刚提交了训练时先不带 status 过滤列最新记录，再按回执里的本机时间（createdAtLocal）与提交方式（requestedVia：工作台/Agent）判断哪条是用户本次提交。';
 
 export const MODELS_LIST_TOOL_GUIDANCE =
-  '查询平台上有哪些模型/训练好的模型时首选本工具，已完成的训练 Run 用 rdk_runs_list 盘点；严禁用 rdk-docs 文档工具查平台业务数据。';
+  '查询模型清单（models list、list models、有哪些模型、已登记模型）。查询平台上有哪些模型/训练好的模型时首选本工具，已完成的训练 Run 用 rdk_runs_list 盘点；严禁用 rdk-docs 文档工具查平台业务数据。';
 
 export const RUNS_LIST_DELIVERY =
   'Studio 可用 studio_open_url 时按 studioNavigation 打开运行记录页；若用户只是盘点近期训练记录或可用模型，直接基于 studentReply 简洁列出并保留末尾“本轮为只读盘点，尚未执行新训练或真机部署，等待你确认目标记录”的真实边界，给 2–3 个编号下一步即可结束本轮，不要逐条追查 rdk_training_status / rdk_artifacts_list 或用 SSH 扫描服务器目录。' +

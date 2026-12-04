@@ -428,49 +428,51 @@ export function registerSim2RealComputeRoutes(
     owner: string | undefined,
     input: { engine?: unknown; taskId?: unknown; computeResourceId?: unknown; device?: unknown },
   ): Promise<{ computeResourceId: string | null; report: Record<string, unknown> } | null> {
-    if (input.engine === ORIGINMAN_REFERENCE_ENGINE || input.taskId === ORIGINMAN_REFERENCE_TASK) {
-      sendApiError(
-        response,
-        409,
-        'SIM2REAL_REFERENCE_SCREEN_REQUIRED',
-        '舞蹈参考跟跳需要在所选 Worker 上筛查本次轨迹。请打开舞蹈 Workshop，选好动作和算力后点击筛查。',
-        { retryable: false, trainingSubmitted: false },
-      );
-      return null;
-    }
-    const originman =
+    const reference =
+      input.taskId === ORIGINMAN_REFERENCE_TASK || input.engine === ORIGINMAN_REFERENCE_ENGINE;
+    const recovery =
       input.taskId === 'originman-recovery' ||
       input.engine === 'originman-recovery-reflect' ||
       input.engine === 'originman-recovery';
-    if (originman && isWebCloudDeployment()) {
+    const originman = reference || recovery;
+    if (recovery && !reference && isWebCloudDeployment()) {
       sendApiError(
         response,
         410,
         'SIM2REAL_WORKSHOP_RETIRED',
-        '该课程已下线，新实验请打开 OriginMan 舞蹈 Workshop。',
+        '受扰恢复课程已关闭新建。历史实验仍可按原 Run ID 查看。',
+        { retryable: false },
       );
       return null;
     }
     if (
       input.engine !== undefined &&
-      !['microduck-rl', 'originman-recovery', 'originman-recovery-reflect'].includes(
-        String(input.engine),
-      )
+      ![
+        'microduck-rl',
+        'originman-recovery',
+        'originman-recovery-reflect',
+        ORIGINMAN_REFERENCE_ENGINE,
+      ].includes(String(input.engine))
     ) {
       sendApiError(
         response,
         400,
         'SIM2REAL_ENGINE_PREFLIGHT_UNSUPPORTED',
-        '当前环境预检支持 MicroDuck RL 和 OriginMan 受扰恢复引擎。',
+        '此引擎没有已接入的环境预检。OriginMan 舞蹈跟跳使用 originman-reference-ppo。',
         { retryable: false },
       );
       return null;
     }
-    const taskId = input.taskId ?? (originman ? 'originman-recovery' : 'walk');
+    const originmanTask = reference ? ORIGINMAN_REFERENCE_TASK : 'originman-recovery';
+    const taskId = input.taskId ?? (originman ? originmanTask : 'walk');
     if (
       originman &&
-      (input.engine === 'microduck-rl' ||
-        taskId !== 'originman-recovery' ||
+      ((reference && recovery) ||
+        (input.engine !== undefined &&
+          (reference
+            ? input.engine !== ORIGINMAN_REFERENCE_ENGINE
+            : input.engine === 'microduck-rl')) ||
+        taskId !== originmanTask ||
         !['cpu', 'cuda'].includes(String(input.device ?? 'cuda')) ||
         typeof input.computeResourceId !== 'string' ||
         !input.computeResourceId.trim())
@@ -479,7 +481,7 @@ export function registerSim2RealComputeRoutes(
         response,
         400,
         'SIM2REAL_ENGINE_PREFLIGHT_INVALID',
-        '请指定 OriginMan 任务、训练设备和执行资源。',
+        '请指定与引擎匹配的 OriginMan 任务、训练设备和执行资源。',
         { retryable: false },
       );
       return null;
@@ -551,16 +553,20 @@ export function registerSim2RealComputeRoutes(
         ? await requestOriginmanEnginePreflight({
             accountId,
             device: (input.device ?? 'cuda') as 'cpu' | 'cuda',
-            engine:
-              input.engine === 'originman-recovery-reflect' ||
-              (input.engine === undefined &&
-                selected?.resource.engines?.includes('originman-recovery-reflect'))
+            engine: reference
+              ? ORIGINMAN_REFERENCE_ENGINE
+              : input.engine === 'originman-recovery-reflect' ||
+                  (input.engine === undefined &&
+                    selected?.resource.engines?.includes('originman-recovery-reflect'))
                 ? 'originman-recovery-reflect'
                 : 'originman-recovery',
             ...runner,
           })
         : await requestLocalEnginePreflight({ accountId, taskId, ...runner });
-      return { computeResourceId: selected?.resource.id ?? null, report };
+      return {
+        computeResourceId: selected?.resource.id ?? null,
+        report: reference ? { ...report, trajectoryScreenRequired: true } : report,
+      };
     } catch (error) {
       if (error instanceof LocalEnginePreflightUnsupportedError) {
         // Server-runner resources carry no stored engine list; do not claim "none".
@@ -572,7 +578,7 @@ export function registerSim2RealComputeRoutes(
           response,
           409,
           'SIM2REAL_PREFLIGHT_NOT_SUPPORTED',
-          `该 Worker 未注册 ${originman ? 'OriginMan 受扰恢复' : 'MicroDuck RL（microduck-rl）'} 引擎，或尚未配置环境预检${registeredNote}。请选择支持该引擎并已配置预检的 Worker。`,
+          `该 Worker 未注册 ${reference ? 'OriginMan 参考轨迹跟跳' : recovery ? 'OriginMan 受扰恢复' : 'MicroDuck RL（microduck-rl）'} 引擎，或尚未配置环境预检${registeredNote}。请选择支持该引擎并已配置预检的 Worker。`,
           { retryable: false },
         );
         return null;
@@ -606,7 +612,7 @@ export function registerSim2RealComputeRoutes(
       if (owner === null) return;
       noStore(response);
       const result = await inspectTrainingEnvironment(request, response, owner, request.body ?? {});
-      if (result) response.json({ ok: true, ...result });
+      if (result) response.json({ ok: true, trainingSubmitted: false, ...result });
     }),
   );
 

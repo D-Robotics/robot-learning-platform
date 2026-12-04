@@ -1,7 +1,58 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { workshopEntry } from '../plugins/rdk-robot-learning-platform/scripts/workshop-entry.mjs';
 import { experienceProxy } from '../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs';
+const pluginFile = (relative) =>
+  fs.readFileSync(
+    fileURLToPath(new URL(`../plugins/rdk-robot-learning-platform/${relative}`, import.meta.url)),
+    'utf8',
+  );
+const repositoryFile = (relative) =>
+  fs.readFileSync(fileURLToPath(new URL(`../${relative}`, import.meta.url)), 'utf8');
+
+// Studio only mounts the learning connector for an open request that names OriginMan,
+// and offers `mcp__rdk-robot-learning-platform__search` as the first-turn tool entry.
+test('learner guidance names the Workshop entry Studio routes and its per-server search', () => {
+  const entries = [
+    'README.md',
+    'skills/setup/SKILL.md',
+    'skills/experience-preparation/SKILL.md',
+    'scripts/workshop-entry.mjs',
+    'scripts/experience-mcp.mjs',
+  ];
+  for (const relative of entries) {
+    const text = pluginFile(relative);
+    assert.match(text, /开始 OriginMan Workshop/, relative);
+    assert.doesNotMatch(text, /带我(?:开启|开始) Workshop/, relative);
+  }
+  for (const relative of ['skills/setup/SKILL.md', 'scripts/experience-mcp.mjs']) {
+    const text = pluginFile(relative);
+    assert.ok(
+      text.indexOf('mcp__rdk-robot-learning-platform__search') >= 0 &&
+        text.indexOf('mcp__rdk-robot-learning-platform__search') <
+          text.indexOf('mcp__studio__discover_configured_tools'),
+      `${relative} must lead with the per-server search entry`,
+    );
+  }
+  for (const relative of [
+    'scripts/package-platform-plugin.mjs',
+    'services/sim2real-web/public/workshop-page.mjs',
+  ]) {
+    const text = repositoryFile(relative);
+    assert.match(text, /开始 OriginMan Workshop/, relative);
+    assert.doesNotMatch(text, /带我(?:开启|开始) Workshop/, relative);
+  }
+  assert.match(
+    pluginFile('skills/experience-preparation/SKILL.md'),
+    /rdk_workshop\(\{intent:"start"\}\)/,
+  );
+  assert.doesNotMatch(
+    pluginFile('skills/experience-preparation/SKILL.md'),
+    /rdk_workshop\(\{intent:"new"\}\)/,
+  );
+});
 const current = {
   contextId: 'ws-current',
   stage: 'training',
@@ -126,9 +177,9 @@ test('account switch during a shared-current read fails closed before returning 
   );
 });
 
-test('legacy new requests select a visible Worker for dance without creating a recovery session', async () => {
+test('new dance requests select a visible Worker without creating a recovery session', async () => {
   const invoke = (computeResourceId) =>
-    workshopEntry({ intent: 'new', course: 'recovery', computeResourceId }, async (name) => {
+    workshopEntry({ intent: 'new', course: 'dance', computeResourceId }, async (name) => {
       if (name === 'rdk_platform_status') return status;
       if (name === 'rdk_compute_resources_list') return { computeResources: [referenceWorker] };
       assert.fail('Unexpected mutation ' + name);
@@ -314,7 +365,7 @@ test('new workshops select the correct page without calling a backend or allocat
       authentication: { audience: 'https://platform.test/learning' },
     },
   );
-  for (const course of ['dance', 'recovery']) {
+  for (const course of [undefined, 'dance']) {
     const result = (
       await proxy('tools/call', {
         name: 'rdk_workshop',
@@ -327,6 +378,14 @@ test('new workshops select the correct page without calling a backend or allocat
     assert.deepEqual(result.submission, { training: false, evaluation: false });
     assert.match(result.studentReply, /8,192 步快检/);
   }
+  const retired = await proxy('tools/call', {
+    name: 'rdk_workshop',
+    arguments: { intent: 'new', course: 'recovery' },
+  });
+  assert.equal(retired.isError, true);
+  assert.equal(retired.structuredContent.error.platformCode, 'ORIGINMAN_RECOVERY_RETIRED');
+  assert.equal(retired.structuredContent.error.retryAllowed, false);
+  assert.equal(retired.structuredContent.links, undefined);
 });
 
 test('Studio gets the right-pane action for starting or continuing without another question', async () => {
@@ -341,15 +400,15 @@ test('Studio gets the right-pane action for starting or continuing without anoth
     { authentication: { audience: status.baseUrl, status: async () => status.session } },
   );
   const initialized = await proxy('initialize', { clientInfo: { name: 'RDK Studio' } });
-  assert.match(initialized.instructions, /Studio.*先调用 studio_open_url.*右侧工作台/);
+  assert.match(initialized.instructions, /Studio.*只调用一次 studio_open_url/);
   for (const intent of ['new', 'continue']) {
     const result = await proxy('tools/call', {
       name: 'rdk_workshop',
       arguments: { intent },
     });
     const compact = JSON.parse(result.content[0].text);
-    assert.match(compact.delivery, /先调用 studio_open_url.*右侧工作台/);
-    assert.match(compact.delivery, /不再询问/);
+    assert.match(compact.delivery, /只调用一次 studio_open_url/);
+    assert.match(compact.delivery, /结束/);
     assert.equal(compact.studioNavigation.arguments.url, compact.links.workshop);
     assert.equal(compact.submission.training, false);
   }

@@ -533,7 +533,7 @@ test('experience MCP preserves upstream tools, results and errors and exposes gu
   assert.ok(list.tools.some((t) => t.name === 'rdk_training_wait'));
   const guide = await proxy('tools/call', { name: 'rdk_experience_guide' });
   assert.match(guide.structuredContent.guide, /场景准备/);
-  assert.equal(guide.structuredContent.learnerInterface.entryPrompt, '带我开始 Workshop');
+  assert.equal(guide.structuredContent.learnerInterface.entryPrompt, '开始 OriginMan Workshop');
   assert.equal(guide.structuredContent.learnerInterface.inlineAppAvailable, false);
   assert.equal(guide.structuredContent.learnerInterface.diagnostics, 'on-demand');
   const passthrough = await proxy('tools/call', {
@@ -1683,8 +1683,8 @@ test('Studio and Qoder expose and use the same non-actuating OriginMan CPU tool'
     const { instructions } = await proxy('initialize', {
       clientInfo: { name: host, version: '1.0' },
     });
-    assert.match(instructions, /load_tools\(\{"query":"rdk_originman_dance_cpu_rehearse"\}\)/);
-    assert.match(instructions, /使用目录中的完整名称调用.*只有唯一匹配/);
+    assert.match(instructions, /缺工具时走上面的 Studio 搜索规则/);
+    assert.match(instructions, /仅在唯一匹配时继续/);
     assert.doesNotMatch(
       instructions,
       /mcp__rdk-robot-learning-platform__rdk_originman_dance_cpu_rehearse/,
@@ -2041,7 +2041,7 @@ test('rdk_workshop text payload preserves nextChoices and STUDIO_READONLY_TOOLS 
   const textPayload = JSON.parse(workshop.content[0].text);
   assert.ok(Array.isArray(textPayload.nextChoices));
   assert.ok(textPayload.nextChoices.length >= 2);
-  assert.match(textPayload.delivery, /无需展开解释宿主工具权限/);
+  assert.match(textPayload.delivery, /导航失败或工具缺失时，发可点击链接并结束/);
   assert.equal(new Set(STUDIO_READONLY_TOOLS).size, STUDIO_READONLY_TOOLS.length);
   assert.ok(STUDIO_READONLY_TOOLS.includes('rdk_auth_status'));
 });
@@ -2309,13 +2309,14 @@ test('0.7.23 curates default tools/list to core surface, supports RDK_MCP_TOOLSE
       { env },
     );
 
-  // 1. Default curated surface: exactly 73 full-loop tools (train/compute-onboarding/preflight-doctor/iterate/eval/deploy/sim2real/X5/OriginMan full natural-language + teleop pipeline), zero arm/board-extra/advanced/legacy/studio/unavailable
+  // 1. Default curated surface: exactly 74 full-loop tools (train/compute-onboarding/preflight-doctor/iterate/eval/deploy/sim2real/X5/OriginMan full natural-language + teleop pipeline), zero arm/board-extra/advanced/legacy/studio/unavailable
   const defaultProxy = make({});
   const defaultCatalog = (await defaultProxy('tools/list')).tools;
   const defaultNames = new Set(defaultCatalog.map((t) => t.name));
-  assert.equal(defaultCatalog.length, 73);
+  assert.equal(defaultCatalog.length, 74);
   for (const requiredCore of [
     'rdk_preflight_doctor',
+    'rdk_training_preflight',
     'rdk_compute_resource_register',
     'rdk_artifact_promote',
     'rdk_deployment_preflight',
@@ -2349,22 +2350,26 @@ test('0.7.23 curates default tools/list to core surface, supports RDK_MCP_TOOLSE
   assert.match(submitTool.description, /rdk_originman_dance_iterate/);
   // rdk_plugin_status reports active toolsets
   const pluginStatus = (
-    await defaultProxy('tools/call', { name: 'rdk_plugin_status', arguments: {} })
+    await defaultProxy('tools/call', {
+      name: 'rdk_plugin_status',
+      arguments: { includeTools: true },
+    })
   ).structuredContent;
   assert.deepEqual(pluginStatus.diagnostics.toolsets.active, ['core']);
+  assert.deepEqual(pluginStatus.activeTools, [...defaultNames].sort());
 
-  // 2. Desktop Studio relay env automatically enables studio compute tools (73 -> 76)
+  // 2. Desktop Studio relay env automatically enables studio compute tools (74 -> 77)
   const studioProxy = make({
     RDK_LEARNING_STUDIO_HOST_ORIGIN: 'http://127.0.0.1:19999',
     RDK_LEARNING_STUDIO_HOST_TOKEN: 'studio-secret',
   });
   const studioNames = new Set((await studioProxy('tools/list')).tools.map((t) => t.name));
-  assert.equal(studioNames.size, 76);
+  assert.equal(studioNames.size, 77);
   for (const name of MCP_TOOLSETS.studio) assert.ok(studioNames.has(name));
 
   // 3. Opt-in toolsets: arm (+4), board-extra (+6), hardware alias (+10), all (112 working, still excluding 9 unavailable)
   const armExtra = (await make({ RDK_MCP_TOOLSETS: 'arm,board-extra' })('tools/list')).tools;
-  assert.equal(armExtra.length, 73 + MCP_TOOLSETS.arm.length + MCP_TOOLSETS['board-extra'].length);
+  assert.equal(armExtra.length, 74 + MCP_TOOLSETS.arm.length + MCP_TOOLSETS['board-extra'].length);
   const allWorking = (await make({ RDK_MCP_TOOLSETS: 'all' })('tools/list')).tools;
   assert.equal(allWorking.length, 112);
   for (const broken of MCP_TOOLSETS.unavailable) {
@@ -3418,8 +3423,13 @@ test('0.7.30 adds unambiguous reference verdicts, complete studioNavigation, and
   assert.equal(inspectTraining.training.runDelivery.deployment, 'x5-cpu-bundle');
   assert.ok(inspectTraining.nextChoices.length >= 2);
 
-  // 8. initialize.instructions enforces Studio load_tools, anti-JSON-RPC-bypass, and plain-Chinese anti-jargon rules
-  assert.match(init.instructions, /load_tools/);
+  // 8. initialize.instructions names the Studio 1.7 per-server search entry, anti-JSON-RPC-bypass, and plain-Chinese anti-jargon rules
+  assert.match(init.instructions, /先调用 mcp__rdk-robot-learning-platform__search/);
+  assert.match(
+    init.instructions,
+    /“开始 OriginMan Workshop”直接调 rdk_workshop\(\{intent:"start"\}\)/,
+  );
+  assert.match(init.instructions, /mcp__studio__discover_configured_tools/);
   assert.match(init.instructions, /严禁自己写本机脚本或直连 JSON-RPC 旁路/);
   assert.match(init.instructions, /严禁把底层 JSON 字段名/);
   assert.ok(Buffer.byteLength(init.instructions, 'utf8') < 9500);
@@ -3772,8 +3782,8 @@ test('fast-path optimizations: Studio discovery, motion-library GPU summary, run
   // 2. rdk_workshop forbids post-open studio_embedded_browser_capture / plugin_list detours and includes honest acceptance disclosure
   const ws = (await proxy('tools/call', { name: 'rdk_workshop', arguments: { intent: 'new' } }))
     .structuredContent;
-  assert.match(ws.delivery, /严禁再追加 studio_embedded_browser_capture/);
-  assert.match(ws.delivery, /未验证.*尚未执行训练/);
+  assert.match(ws.delivery, /只调用一次 studio_open_url/);
+  assert.match(ws.delivery, /宿主确认后简短回复并结束/);
   assert.match(ws.studentReply, /尚未执行训练.*未验证/);
 
   // 3. rdk_originman_motion_library advertises built-in GPU summary and returns onlineComputeSummary + honest disclosure
