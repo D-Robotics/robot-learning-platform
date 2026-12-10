@@ -154,6 +154,12 @@ const { createSim2RealAgentRouter } = await import(
 const { createSim2RealEventsSseRouter } = await import(
   path.join(root, 'dist-server/server/routes/sim2real-events-sse.js')
 );
+// Mounted on the composition root, so it is covered by its own factory here
+// like the login relay. Its two routes are registered on every deployment;
+// whether they answer or return 404 is a runtime switch, not a routing change.
+const { createSim2RealRegistrationRouter } = await import(
+  path.join(root, 'dist-server/server/routes/sim2real-registration-routes.js')
+);
 const { createSim2RealWebApp } = await import(
   path.join(root, 'dist-server/services/sim2real-web/server.js')
 );
@@ -173,6 +179,7 @@ const eventsLegacyRouter = createSim2RealEventsSseRouter({});
 const eventsVersionedRouter = createSim2RealEventsSseRouter({
   prefix: SIM2REAL_VERSIONED_API_PREFIX,
 });
+const registrationRouter = createSim2RealRegistrationRouter({ auth: standaloneAuth });
 const webApp = createSim2RealWebApp();
 
 // SSE 事件流同厂双挂（legacy 别名 + 版本化前缀）：剥掉各自前缀后路由集合
@@ -225,6 +232,7 @@ assert.deepEqual(
 const runtimeRoutes = new Set([
   ...versionedRoutes.map(([m, p]) => `${m} ${p}`),
   ...collectRoutes(relayRouter).map(([m, p]) => `${m} ${normalizeRoutePath(p)}`),
+  ...collectRoutes(registrationRouter).map(([m, p]) => `${m} ${normalizeRoutePath(p)}`),
   ...collectRoutes(pluginAuthRouter).map(([m, p]) => `${m} ${normalizeRoutePath(p)}`),
   ...collectRoutes(boardDetectRouter).map(([m, p]) => `${m} ${normalizeRoutePath(p)}`),
   ...collectRoutes(agentRouter).map(([m, p]) => `${m} ${normalizeRoutePath(p)}`),

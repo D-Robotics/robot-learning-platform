@@ -215,6 +215,7 @@ assert.deepEqual(
   viewNames,
   [
     'overview',
+    'robots',
     'simulate',
     'train',
     'resources',
@@ -224,7 +225,7 @@ assert.deepEqual(
     'station',
     'admin',
   ],
-  'workflow views: management concerns are separated from the learning loop; platform config is admin-only',
+  'workflow views: management concerns are separated from the learning loop; the robot catalog sits with the workspace views; platform config is admin-only',
 );
 assert.deepEqual(
   [...sections].sort(),
@@ -240,8 +241,8 @@ assert.deepEqual(
 const navItems = [...html.matchAll(/class="nav-item(?:\s[^"]*)?"/g)].length;
 assert.equal(
   navItems,
-  9,
-  'sidebar nav: workspace + build strategy + delivery + evidence center + admin-only platform config',
+  10,
+  'sidebar nav: workspace (overview + robot catalog) + build strategy + delivery + evidence center + admin-only platform config',
 );
 const navLabels = [
   ...html.matchAll(/class="nav-item(?:\s[^"]*)?"[\s\S]*?<strong>([^<]+)<\/strong>/g),
@@ -250,6 +251,7 @@ assert.deepEqual(
   navLabels,
   [
     '项目概况',
+    '机型目录',
     'Agent 助手',
     '数据与仿真',
     '训练与策略',
@@ -574,9 +576,162 @@ for (const mod of [
   './workbench-promotion-view.js',
   './workbench-telemetry-view.js',
   './workbench-station-view.js',
+  './workbench-robots-view.js',
 ]) {
   const modTag = html.indexOf(mod);
   assert.ok(modTag !== -1 && modTag < appTag, `${mod} must load BEFORE app.js`);
+}
+// ---- 机型目录（robot catalog）----
+// A pure read-only view: it lists exactly the robots the server reports and
+// must never describe one the server did not send. The static anchors below
+// keep that honest before any browser runs: all four states (not loaded,
+// loading, empty, failed) exist in markup, the failure state carries a next
+// step and a retry action, the 3D replay link is gated on a model the platform
+// can actually open, and the module has no HTML sink and no hardcoded robots.
+const robotsView = fs.readFileSync(path.join(here, 'public', 'workbench-robots-view.js'), 'utf8');
+const robotsStart = html.indexOf('data-view-section="robots"');
+const robotsEnd = html.indexOf('data-view-section="simulate"');
+assert.ok(
+  robotsStart !== -1 && robotsEnd > robotsStart,
+  'the robots view sits before the simulate view',
+);
+const robotsMarkup = html.slice(robotsStart, robotsEnd);
+for (const id of [
+  'robot-catalog-panel',
+  'robot-catalog-state',
+  'robot-catalog-toolbar',
+  'robot-catalog-form',
+  'robot-catalog-level',
+  'robot-catalog-status',
+  'robot-catalog-loading',
+  'robot-catalog-list',
+  'robot-catalog-empty',
+  'robot-catalog-empty-title',
+  'robot-catalog-empty-note',
+  'robot-catalog-clear-filter',
+  'robot-catalog-error',
+  'robot-catalog-error-message',
+  'robot-catalog-warnings',
+  'robot-catalog-warning-list',
+  'robot-unclaimed-status',
+  'robot-unclaimed-list',
+]) {
+  assert.match(html, new RegExp('id="' + id + '"'), `robot catalog must expose #${id}`);
+}
+assert.doesNotMatch(
+  robotsMarkup,
+  /\son\w+\s*=|\sstyle=|<script|javascript:/i,
+  'robot catalog markup carries no inline script, handler or style (CSP script-src self)',
+);
+assert.match(
+  robotsMarkup,
+  /<ul[^>]*id="robot-catalog-list"[^>]*aria-label="机型列表"/,
+  'the robot list must be an explicitly labelled list',
+);
+assert.match(
+  robotsMarkup,
+  /id="robot-catalog-status"[^>]*role="status"[^>]*aria-live="polite"/,
+  'catalog load results must be announced to assistive technology',
+);
+assert.match(
+  robotsMarkup,
+  /id="robot-catalog-error"[^>]*role="alert"[^>]*hidden/,
+  'the catalog failure state must be a pre-rendered alert, not a blank panel',
+);
+assert.match(
+  robotsMarkup,
+  /id="robot-catalog-error-message"[\s\S]*?\/healthz[\s\S]*?data-robot-catalog-reload[^>]*>重试/,
+  'the catalog failure state must name a next step and a retry action',
+);
+assert.match(
+  robotsMarkup,
+  /id="robot-catalog-empty"[^>]*hidden[\s\S]*?id="robot-catalog-clear-filter"/,
+  'the catalog empty state must exist in markup with a clear-filter action',
+);
+assert.match(
+  robotsMarkup,
+  /id="robot-unclaimed-status"[\s\S]*?id="robot-unclaimed-list"/,
+  'the catalog must surface contracts that no robot pack claims',
+);
+assert.match(
+  html,
+  /class="nav-item" type="button" data-view-target="robots"[\s\S]{0,200}<strong>机型目录<\/strong>/,
+  'the robot catalog is reachable from primary (sidebar) navigation',
+);
+// `body .depth-led .sidebar { display: none }` applies from 1081px up, so on a
+// desktop the top menu is the only persistent navigation besides the top nav.
+assert.match(
+  html,
+  /id="top-menu-list"[\s\S]{0,1200}?role="menuitem" data-view-target="robots">\s*机型目录\s*<\/button>/,
+  'the desktop shell hides the sidebar: the top menu must expose the robot catalog too',
+);
+assert.match(
+  robotsView,
+  /root\.SimRobotsView = api/,
+  'workbench-robots-view.js must publish globalThis.SimRobotsView for app.js',
+);
+assert.match(
+  robotsView,
+  /CATALOG_ENDPOINT = '\/v1\/duck\/catalog\/packs'/,
+  'the catalog view must read the read-only discovery endpoint',
+);
+assert.match(
+  robotsView,
+  /payload\.ok !== true/,
+  'a non-ok catalog payload must be reported as an error, never drawn as an empty catalog',
+);
+assert.match(
+  robotsView,
+  /robot\.simulation\.modelState === 'available'/,
+  'the 3D replay link must be gated on a simulation model the platform can open',
+);
+assert.match(
+  robotsView,
+  /`\$\{VIEWER_PAGE\}\?robot=\$\{encodeURIComponent\(/,
+  'the 3D replay link must encode the robot id',
+);
+assert.doesNotMatch(
+  robotsView,
+  /innerHTML|outerHTML|insertAdjacentHTML|document\.write/,
+  'the robot catalog must not route server strings through an HTML sink',
+);
+assert.doesNotMatch(
+  robotsView,
+  /OriginMan|OriginBot|MicroDuck|Nexus|D6A|S100/,
+  'the robot catalog must not hardcode robot names: every robot comes from the API',
+);
+for (const label of ['模板级（未验证）', '契约验证级', '真机验证级']) {
+  assert.ok(robotsView.includes(`'${label}'`), `verification wording must not overclaim: ${label}`);
+}
+assert.ok(
+  robotsView.includes("'Mock · 非真机数据'"),
+  'mock robots must carry an explicit mock badge',
+);
+assert.match(
+  robotsView,
+  /adaptersWithoutRobotPack/,
+  'the catalog must consume unclaimed contracts',
+);
+assert.match(
+  app,
+  /wanted === 'robots' && globalThis\.SimRobotsView/,
+  'app.js must lazy-load the robot catalog when the view is entered',
+);
+assert.match(
+  app,
+  /request\(globalThis\.SimRobotsView\.CATALOG_ENDPOINT\)/,
+  'the catalog must reuse the app.js request helper (base path, auth gate, error mapping)',
+);
+for (const selector of [
+  '.robot-catalog-list',
+  '.robot-catalog-card',
+  '.robot-catalog-chip',
+  '.robot-catalog-error',
+]) {
+  assert.ok(
+    cssIa.includes(`${selector} {`) || cssIa.includes(`${selector},`),
+    `robot catalog style ${selector} must exist in the merged app.css`,
+  );
 }
 assert.match(
   catalog,

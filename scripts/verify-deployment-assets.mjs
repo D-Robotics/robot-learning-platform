@@ -361,6 +361,11 @@ assert.match(
   'build:assets must ship the field evidence that robot packs cite for verification levels',
 );
 assert.match(
+  copyScript,
+  /robot-pack-render\.py/,
+  'build:assets must ship the offline renderer behind the robot-agnostic 3D viewer',
+);
+assert.match(
   read('server/routes/sim2real-routes.ts'),
   /path\.dirname\(fileURLToPath\(import\.meta\.url\)\)[\s\S]*failure-cases[\\/]goal-navigation-seed\.json/,
   'failure-case route must resolve its asset relative to the compiled module, not cwd',

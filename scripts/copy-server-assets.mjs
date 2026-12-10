@@ -192,6 +192,11 @@ try {
     path.join('services', 'sim2real-web', 'originman-act-onnx.py'),
     path.join('dist-server', 'services', 'sim2real-web', 'originman-act-onnx.py'),
   );
+  // The robot-agnostic 3D viewer spawns this offline renderer (docs/robot-viewer.md).
+  copyFile(
+    path.join('services', 'sim2real-web', 'robot-pack-render.py'),
+    path.join('dist-server', 'services', 'sim2real-web', 'robot-pack-render.py'),
+  );
   // Ship the X5/S100 board-agent bundle and systemd units so one-click SSH
   // agent install/upgrade works from compiled dist-server releases as well.
   for (const file of [

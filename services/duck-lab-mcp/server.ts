@@ -189,6 +189,15 @@ export const TOOL_PARAM_HINTS: Record<string, ToolParamHint> = {
   },
   ...MANUAL_PARAM_HINT_OVERRIDES,
   rdk_compute_resources_list: { required: [], properties: {} },
+  rdk_robots_list: {
+    required: [],
+    properties: {
+      adapterId: { type: 'string' },
+      engine: { type: 'string' },
+      form: { type: 'string' },
+      verificationLevel: { type: 'string' },
+    },
+  },
   rdk_compute_resource_register: {
     required: ['name', 'runnerUrl'],
     properties: {

@@ -11,6 +11,8 @@ export type ProductLayerId = 'core' | 'extension:originman';
 export const CORE_ROUTE_MODULES = Object.freeze([
   'server/routes/sim2real-deployment-routes.ts',
   'server/routes/sim2real-catalog-bridge-routes.ts',
+  'server/routes/sim2real-robot-viewer-routes.ts',
+  'server/routes/sim2real-registration-routes.ts',
   'server/routes/sim2real-workspace-routes.ts',
   'server/routes/sim2real-telemetry-routes.ts',
   'server/routes/sim2real-audit-routes.ts',

@@ -22,6 +22,7 @@ const BASE = process.env.RDK_SIM2REAL_BASE_URL || 'http://127.0.0.1:18102/';
 // Keep in sync with the `data-view-section` values in public/index.html.
 const SECTIONS = [
   'overview',
+  'robots',
   'simulate',
   'train',
   'evaluate',

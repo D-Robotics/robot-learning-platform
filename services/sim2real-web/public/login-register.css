@@ -1,0 +1,53 @@
+/* 邀请码注册表单（login.html 专用）。
+   只引用 tokens.css 的令牌：不声明自定义属性，不写颜色与字号字面量。
+   显隐一律使用 hidden 属性（浏览器默认样式），不写内联样式，以符合 CSP。 */
+
+.register-title {
+  margin: 0;
+  font-size: var(--fs-body);
+  font-weight: 700;
+  color: var(--text);
+}
+.register-sub {
+  margin: 6px 0 0;
+  font-size: var(--fs-meta);
+  line-height: 1.6;
+  color: var(--muted);
+}
+.hint {
+  margin: 6px 0 0;
+  font-size: var(--fs-meta);
+  line-height: 1.6;
+  color: var(--muted);
+}
+.link-button {
+  appearance: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-text);
+  font: inherit;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+.link-button:hover {
+  text-decoration: underline;
+}
+.link-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.register-status {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border-radius: var(--ui-radius-md);
+  border: 1px solid var(--green-border);
+  background: var(--green-soft);
+  color: var(--green-text);
+  font-size: var(--fs-meta);
+  line-height: 1.6;
+}

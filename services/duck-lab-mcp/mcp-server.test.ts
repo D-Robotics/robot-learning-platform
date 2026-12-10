@@ -506,9 +506,12 @@ describe('duck-lab-mcp protocol surface', () => {
       result?: { tools?: Array<Record<string, unknown>> };
     };
     const tools = response.result?.tools ?? [];
-    // The embedded catalog (61 rdk_* tools) plus rdk_platform_status.
-    expect(tools).toHaveLength(62);
+    // The embedded catalog (62 rdk_* tools) plus rdk_platform_status.
+    expect(tools).toHaveLength(63);
     const byName = new Map(tools.map((tool) => [tool.name as string, tool]));
+    expect(byName.get('rdk_robots_list')).toMatchObject({
+      annotations: { readOnlyHint: true, destructiveHint: false },
+    });
     expect(byName.get('rdk_workspace_overview')).toMatchObject({
       annotations: { readOnlyHint: true, destructiveHint: false },
     });

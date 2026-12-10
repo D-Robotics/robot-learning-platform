@@ -104,6 +104,61 @@ describe('DSH capability handlers', () => {
     expect(calls.at(-1)?.path).toBe('/api/sim2real/runs?modelId=model-a&status=completed&limit=7');
   });
 
+  it('lists the robot catalog with its verification levels and never drops the mock flag', async () => {
+    const catalog = {
+      robots: [
+        {
+          id: 'originbot',
+          displayName: 'RDK OriginBot',
+          form: 'wheeled',
+          verificationLevel: 'hardware-verified',
+          mock: false,
+          adapters: ['rdk-originbot'],
+          tasks: ['goal-navigation'],
+          engines: ['starter-ppo'],
+          capabilities: { train: true },
+          evidence: ['docs/evidence/x.json'],
+          internalNote: 'must-not-leak',
+        },
+        {
+          id: 'microduck',
+          displayName: 'MicroDuck',
+          form: 'legged',
+          verificationLevel: 'template',
+          mock: true,
+          adapters: ['microduck-leg'],
+          tasks: [],
+          engines: [],
+          capabilities: { train: false },
+          evidence: [],
+        },
+      ],
+      adaptersWithoutRobotPack: ['orphan-contract'],
+    };
+    const { fetchImpl, calls } = fakeLoopback([
+      () => ({ status: 200, body: catalog }),
+      () => ({ status: 200, body: catalog }),
+      () => ({ status: 503, body: { code: 'SIM2REAL_STORAGE_READ_ONLY' } }),
+    ]);
+    const handlers = createDshCapabilityHandlers({ fetchImpl });
+    const exec = { signal: new AbortController().signal } as never;
+
+    await expect(handlers.rdk_robots_list({ adapterId: 'rdk-originbot' }, exec)).resolves.toEqual({
+      total: 2,
+      robots: [
+        expect.objectContaining({ id: 'originbot', verificationLevel: 'hardware-verified' }),
+        expect.objectContaining({ id: 'microduck', verificationLevel: 'template', mock: true }),
+      ],
+      adaptersWithoutRobotPack: ['orphan-contract'],
+    });
+    expect(calls.at(-1)?.path).toBe('/api/sim2real/catalog/packs?adapterId=rdk-originbot');
+
+    const legged = await handlers.rdk_robots_list({ form: 'legged' }, exec);
+    expect(legged).toMatchObject({ total: 1, robots: [{ id: 'microduck', mock: true }] });
+    expect(JSON.stringify(legged)).not.toContain('must-not-leak');
+    await expect(handlers.rdk_robots_list({}, exec)).rejects.toThrow('机型目录读取失败');
+  });
+
   it('reads the canonical golden path with owner-scoped filters', async () => {
     const { fetchImpl, calls } = fakeLoopback([
       () => ({

@@ -23,6 +23,8 @@
 | [`engine-evidence-2026-09-20.md`](engine-evidence-2026-09-20.md) | 引擎级证据归档：本机真跑 PASS 的引擎门禁与如实 SKIP 清单 |
 | [`hardware-adapters.md`](hardware-adapters.md) | 机型适配包 schema 与新增机型步骤 |
 | [`robot-packs.md`](robot-packs.md) | 机型包：一台机器人的契约、任务、仿真模型与验证等级；内置机型目录、第三方接入与一致性门禁 |
+| [`robot-viewer.md`](robot-viewer.md) | 与机型无关的 3D 回放视图：按机型包声明的 MuJoCo 模型离线渲染，轨迹契约、限额与安全边界 |
+| [`invite-registration.md`](invite-registration.md) | 邀请码自助注册（默认关闭）：账号库、邀请签发 CLI、启用条件与安全边界 |
 | [`host-station.md`](host-station.md) | 上位机视图：心跳、板载相机流、白名单只读命令 |
 | [`standalone-adapters.md`](standalone-adapters.md) | 独立部署的认证与 adapter 边界 |
 | [`operations.md`](operations.md) | 生产环境变量、限流、CSP、日志与指标 |
@@ -40,6 +42,7 @@
 | [`engines/act.md`](engines/act.md) | ACT 动作分块模仿：Transformer + CVAE + k 步动作块 + 时序集成 → ONNX（数值等价证明） |
 | [`engines/diffusion-policy.md`](engines/diffusion-policy.md) | Diffusion Policy 动作分块模仿：条件 1D UNet + DDPM + EMA，整个反向采样循环固化为一张 ONNX |
 | [`engines/smolvla.md`](engines/smolvla.md) | SmolVLA 参考适配：CPU 训练计划（dry-run）/ CUDA 全量微调，缺栈明确拒绝 |
+| [`engines/generic-mjcf-ppo.md`](engines/generic-mjcf-ppo.md) | 通用 MJCF 引擎：任意带执行器的 MuJoCo 模型做姿态保持训练（PPO → ONNX），无需逐机型写代码 |
 | [`engines/lerobot-converter.md`](engines/lerobot-converter.md) | LeRobot v3 数据集双向转换：导出/导入 v3.0 布局，mono8 视频逐字节无损往返 |
 | [`task-pack-training.md`](task-pack-training.md) | 声明式 task-pack 训练与质量门 |
 | [`gpu-runner.md`](gpu-runner.md) | 独立 GPU 机器上的训练 runner 部署 |

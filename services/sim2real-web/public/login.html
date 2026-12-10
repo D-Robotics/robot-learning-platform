@@ -7,6 +7,7 @@
 <title>登录 · RDK Robot Learning Platform</title>
 <script src="./theme-boot.js?v=2"></script>
 <link rel="stylesheet" href="./tokens.css?v=4">
+<link rel="stylesheet" href="./login-register.css?v=1">
 <style>
   /* 视觉范式对齐 RDK Studio 的 SsoLoginScreen：居中大卡、左右分栏
      （左品牌引导 + 右表单）、平台橙、完整状态态。借助 theme-boot.js + tokens.css
@@ -161,11 +162,36 @@
       <input id="password" name="password" type="password" required autocomplete="current-password" placeholder="请输入密码">
       <button type="submit" id="submit" class="submit">登 录</button>
     </form>
+
+    <!-- 邀请码注册：入口默认隐藏，仅当 GET ./api/v1/duck/auth/registration 返回
+         mode=invite 时由 login.js 显示（见 docs/invite-registration.md）。
+         显隐一律用 hidden 属性，不写内联样式，遵守 CSP。 -->
+    <p class="sso register-entry" id="register-entry" hidden>
+      <button type="button" class="link-button" id="register-toggle" aria-expanded="false" aria-controls="register-panel">使用邀请码注册账号 →</button>
+    </p>
+    <section class="register-panel" id="register-panel" aria-labelledby="register-title" hidden>
+      <form id="register-form" class="register-form" novalidate>
+        <h2 class="register-title" id="register-title">使用邀请码注册</h2>
+        <p class="register-sub">注册完成后仍从本页登录；项目与数据按账号隔离。</p>
+        <label for="register-username">用户名</label>
+        <input id="register-username" name="username" type="text" autocomplete="username" spellcheck="false" autocapitalize="none" maxlength="32" aria-describedby="register-username-hint" placeholder="3–32 位小写字母、数字、_ . -">
+        <p class="hint" id="register-username-hint">只能包含小写字母、数字、下划线、点和短横线，注册后不可修改。</p>
+        <label for="register-password">密码</label>
+        <input id="register-password" name="password" type="password" autocomplete="new-password" minlength="10" maxlength="256" aria-describedby="register-password-hint" placeholder="至少 10 位">
+        <p class="hint" id="register-password-hint">至少 10 位，不能与用户名相同，请勿使用常见弱密码。</p>
+        <label for="register-invite">邀请码</label>
+        <input id="register-invite" name="inviteCode" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="32" aria-describedby="register-invite-hint" placeholder="XXXX-XXXX-XXXX">
+        <p class="hint" id="register-invite-hint">向管理员索取。每个邀请码只能使用一次，并决定账号的角色。</p>
+        <button type="submit" id="register-submit" class="submit">注 册</button>
+      </form>
+      <p class="sso"><button type="button" class="link-button" id="register-back">← 返回登录</button></p>
+    </section>
+    <p class="register-status" id="register-status" role="status" hidden></p>
     <p class="sso"><a id="sso-link" href="./api/sim2real/auth/uc/login">使用企业 SSO 授权登录 →</a></p>
     <p class="sso sso-secondary"><a href="./">← 返回工作台（继续游客试玩）</a></p>
     <p class="foot">登录视为您已同意平台的使用条款与隐私政策<br>RDK Robot Learning Platform · Robot Learning Workbench</p>
   </section>
 </main>
-<script src="./login.js" defer></script>
+<script src="./login.js?v=2" defer></script>
 </body>
 </html>

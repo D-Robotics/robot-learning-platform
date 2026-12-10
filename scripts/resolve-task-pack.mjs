@@ -39,6 +39,31 @@ function readJson(relativePath) {
   return JSON.parse(fs.readFileSync(path.join(root, relativePath), 'utf8'));
 }
 
+// Third-party robot packs live outside the repository (RDK_ROBOT_PACKS_DIR, the
+// same roots the discovery catalog reads). Their task packs and contracts are
+// consulted only when the repository itself does not define the id, so a
+// built-in definition always wins over an external one of the same name.
+function externalPackRoots() {
+  return String(process.env.RDK_ROBOT_PACKS_DIR || '')
+    .split(path.delimiter)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function readPackJson(directory, id) {
+  assert.ok(
+    /^[a-z0-9][a-z0-9-]{0,63}$/.test(String(id)),
+    `${directory} id must be a lowercase slug (got ${JSON.stringify(id)})`,
+  );
+  const relative = path.join(directory, `${id}.json`);
+  if (fs.existsSync(path.join(root, relative))) return readJson(relative);
+  for (const packRoot of externalPackRoots()) {
+    const candidate = path.resolve(packRoot, relative);
+    if (fs.existsSync(candidate)) return JSON.parse(fs.readFileSync(candidate, 'utf8'));
+  }
+  throw new Error(`unknown ${directory === 'tasks' ? 'task pack' : 'adapter'}: ${id}`);
+}
+
 function pair(value, where) {
   assert.ok(
     Array.isArray(value) &&
@@ -52,8 +77,8 @@ function pair(value, where) {
 
 export function resolveTaskPack(taskId, context = {}) {
   const resolvedTaskId = TASK_ALIASES[taskId] || taskId;
-  const task = readJson(path.join('tasks', `${resolvedTaskId}.json`));
-  const adapter = readJson(path.join('adapters', `${task.adapterId}.json`));
+  const task = readPackJson('tasks', resolvedTaskId);
+  const adapter = readPackJson('adapters', task.adapterId);
   assert.equal(task.schemaVersion, 1, 'task schemaVersion must be 1');
   assert.equal(adapter.schemaVersion, 1, 'adapter schemaVersion must be 1');
   assert.equal(
@@ -106,19 +131,34 @@ export function resolveTaskPack(taskId, context = {}) {
   // will actually run the task.
   if (
     task.recommendedEngine != null &&
-    !['starter-ppo', 'mjx-ppo', 'microduck-rl', 'isaac-lab'].includes(task.recommendedEngine)
+    !['starter-ppo', 'mjx-ppo', 'microduck-rl', 'isaac-lab', 'generic-mjcf-ppo'].includes(
+      task.recommendedEngine,
+    )
   ) {
     throw new Error(
-      `recommendedEngine must be 'starter-ppo', 'mjx-ppo', 'microduck-rl' or 'isaac-lab' (got ${JSON.stringify(task.recommendedEngine)})`,
+      `recommendedEngine must be 'starter-ppo', 'mjx-ppo', 'microduck-rl', 'isaac-lab' or 'generic-mjcf-ppo' (got ${JSON.stringify(task.recommendedEngine)})`,
     );
   }
   // Packs without a recommendation run on the platform default (the kinematic
   // starter engine), which is also what its capability set is checked against.
   const engine = task.recommendedEngine || 'starter-ppo';
-  const rewardFormula = resolveRewardFormula(
-    { reward: task.reward, rewardFormula: task.rewardFormula },
-    engine,
-  );
+  // The generic MJCF engine takes every reward coefficient from `task.mjcfTask`
+  // and does not evaluate the shared reward vocabulary. A declared formula
+  // would be silently ignored, so it is refused instead of carried along.
+  const genericMjcf = engine === 'generic-mjcf-ppo';
+  if (genericMjcf) {
+    assert.ok(
+      task.mjcfTask && typeof task.mjcfTask === 'object' && !Array.isArray(task.mjcfTask),
+      'generic-mjcf-ppo requires task.mjcfTask (model path and task parameters)',
+    );
+    assert.ok(
+      task.reward === undefined && task.rewardFormula === undefined,
+      'generic-mjcf-ppo takes its reward from task.mjcfTask; do not declare reward or rewardFormula',
+    );
+  }
+  const rewardFormula = genericMjcf
+    ? []
+    : resolveRewardFormula({ reward: task.reward, rewardFormula: task.rewardFormula }, engine);
 
   const pack = {
     schemaVersion: 1,
@@ -142,6 +182,7 @@ export function resolveTaskPack(taskId, context = {}) {
     qualityGate: task.qualityGate,
     microduckTask: task.microduckTask,
     isaacTask: task.isaacTask,
+    mjcfTask: task.mjcfTask,
     ...(resolvedTaskId !== taskId ? { requestedTaskId: taskId, resolvedTaskId } : {}),
     controlHz,
     physicsTimestepSeconds,
