@@ -685,7 +685,13 @@ paths:
   /api/v1/duck/catalog/packs:
     get:
       tags: [workspace]
-      summary: Discover declarative robot adapters, task packs, product profiles, and product layers
+      summary: Discover declarative robot adapters, task packs, robot packs, product profiles, and product layers
+      description: >-
+        Read-only discovery surface. `adapters` and `taskPacks` list individual
+        contracts and tasks; `robots` groups them per physical robot with the
+        simulation model, viewer, board runtime and a verification level that
+        never outranks the archived evidence; `adaptersWithoutRobotPack` lists
+        contracts no robot pack claims yet. See docs/robot-packs.md.
       operationId: listCatalogPacks
       parameters:
         - in: query

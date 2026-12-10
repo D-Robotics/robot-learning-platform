@@ -1,0 +1,91 @@
+# 机型包（Robot Pack）
+
+适配包（`adapters/<id>.json`）描述一份策略契约，任务包（`tasks/<id>.json`）描述一个训练任务；两者都不回答使用者和第三方集成方最先提出的问题：这是哪台机器人、平台能对它做什么、验证到了什么程度。**机型包**把一台物理机器人的契约变体、任务包、仿真模型、查看器与板端运行时归到一处，并连同归档证据声明验证等级。
+
+当前状态：机型包解决的是“识别与一致性”——平台能够列出支持的机器人、校验其内部引用、拒绝夸大的验证声明，并允许第三方在不改核心代码的前提下接入新机型。仿真内训练、与机型无关的 3D 回放视图、按机型包声明的 MCP 工具尚未实现；契约已为它们预留 `simulation`、`viewer`、`mcp` 字段。
+
+## 目录结构
+
+```text
+<包根目录>
+├── adapters/<id>.json        # 策略契约，schema 见 hardware-adapters.md
+├── tasks/<id>.json           # 任务包
+├── profiles/<id>.json        # 板卡硬件 profile
+└── robots/<robot-id>/
+    ├── pack.json             # 机型包清单（本文档的契约）
+    └── models/…              # 可选：随包分发的 MJCF 模型与资产
+```
+
+内置机型的包根目录是仓库根目录。部署方可通过环境变量 `RDK_ROBOT_PACKS_DIR` 追加一个或多个外部包根目录（按系统路径分隔符分隔），第三方机型放在仓库之外即可被平台识别；外部根目录可以自带 `adapters/`、`tasks/`、`profiles/`。平台只读取这些目录里的 JSON 与模型文件，不执行包内任何代码。
+
+## 清单字段
+
+| 字段 | 必填 | 说明 |
+| --- | --- | --- |
+| `schemaVersion` | 是 | 固定为 `1` |
+| `id` / `displayName` | 是 | 小写短横线标识与展示名 |
+| `form` | 是 | `wheeled`、`legged`、`arm`、`humanoid`、`other` |
+| `adapters` | 条件 | 契约变体 id；核心层机型至少有一个契约或一个 `profileId` |
+| `profileId` | 否 | 板卡硬件 profile |
+| `integration` | 是 | `{ "kind": "core" }`，或 `{ "kind": "extension", "layer": "extension:originman" }` 这类已登记的扩展层 |
+| `simulation` | 否 | 仿真声明；`engine` 目前只接受 `mujoco` |
+| `simulation.model.source` | 是（若有仿真） | `pack`（包内相对路径）、`repo`（包根相对路径）、`external`（部署主机绝对路径）、`upstream`（由引擎从上游工作区加载，不在此解析） |
+| `simulation.model.fetch` | 条件 | `external` 与 `upstream` 必须写明获取方式 |
+| `tasks` | 是 | 任务包 id；核心层机型只能引用绑定到自身契约的任务 |
+| `engines` | 是 | 平台可为该机型运行的训练引擎 id（是否在线由 Worker 注册决定） |
+| `viewer` | 是 | `mujoco-mjcf`、`upstream-wasm`、`custom`（需 `id`）、`none` |
+| `board` | 是 | 板端运行时：`twist`、`joint-position-offset`、`arm-sdk`、`extension`、`none` |
+| `mcp.toolset` | 否 | 机型所属的 MCP 工具集 |
+| `provenance` | 是 | `template`、`synthetic`、`real`；`real` 必须 `mock=false`，其余必须 `mock=true` |
+| `verification` | 是 | 验证等级与归档证据路径 |
+| `baseline` | 否 | 标准任务的基线成绩，每条必须指向本机型的任务与已归档证据 |
+
+校验规则由 [`shared/robot-pack.ts`](../shared/robot-pack.ts) 的纯函数实现，HTTP 发现接口与仓库门禁共用同一套规则，不各自解释。
+
+## 验证等级
+
+| 等级 | 含义 | 约束 |
+| --- | --- | --- |
+| `template` | 没有任何预检或仿真验证过平台侧的集成，硬件是否在位不影响该等级 | 无 |
+| `contract-verified` | 契约经板卡预检或仿真核对 | `provenance` 不能是 `template` |
+| `hardware-verified` | 有已归档的真机现场证据 | `provenance.kind=real` 且 `verification.evidence` 至少一个文件存在 |
+
+两条防夸大规则：机型包的 `provenance` 不得高于其 profile 与全部契约所能支持的最高等级；证据文件必须真实存在于包根目录下。路径一律拒绝绝对路径与 `..` 段（`external` 模型只接受绝对路径）。
+
+内置机型的当前等级以 `npm run verify:robot-packs` 的输出为准，下表只是概览：
+
+| 机型 | 形态 | 等级 | 依据 |
+| --- | --- | --- | --- |
+| RDK OriginBot 差速底盘 | 轮式 | 真机验证级 | 现场 X5 的只读预检与受限运动金丝雀证据已归档 |
+| RDK S100 通用差速底盘 | 轮式 | 契约验证级 | 板卡预检与仿真训练通过，底盘话题未接真实底盘 |
+| OriginMan | 人形 | 契约验证级 | 经 MuJoCo 仿真核对，现场证据未归档 |
+| D6A 桌面机械臂 | 臂 | 模板级 | 硬件在位，平台侧验收未执行 |
+| MicroDuck 14 舵机腿式机器人 | 腿式 | 模板级 | 适配包与 profile 均为参考契约 |
+| ORIGIN (Nexus 01) | 人形 | 模板级 | 按公开教程声明，本平台不驱动 |
+
+## 接入一台新机型
+
+内置机型：
+
+1. `npm run create:adapter -- <id> [diff-drive|omni-drive|joint|custom] "<展示名>"` 生成契约、profile 与 `robots/<id>/pack.json` 骨架，全部为模板级。
+2. 替换 `CHANGE_ME`，在机型包里声明仿真模型、任务包与引擎。
+3. 运行 `npm run verify:hardware-profiles` 与 `npm run verify:robot-packs -- --compile`。
+
+第三方机型（不改仓库）：
+
+1. 在仓库外建一个包根目录，放入 `adapters/`、`robots/<id>/pack.json`，需要时放入 `models/`。平台不驱动的机型使用 `board.platform=external-gpu` 的训练专用契约：不声明 ROS 接口，`provenance.mock` 保持 `true`，制品永不标记可部署。
+2. 设置 `RDK_ROBOT_PACKS_DIR=<包根目录>` 后重启服务，或先运行 `npm run verify:robot-packs -- --packs-dir <包根目录> --compile` 核对。
+3. `GET /api/v1/duck/catalog/packs` 的 `robots` 段出现该机型即表示平台已识别。
+
+## 门禁与发现入口
+
+```bash
+npm run verify:robot-packs                                  # 已接入 npm run verify 链
+npm run verify:robot-packs -- --packs-dir /path/to/packs    # 核对外部包根目录
+npm run verify:robot-packs -- --compile                     # 用 Python mujoco 实际编译可解析的模型
+npm run verify:robot-packs -- --json                        # 机器可读输出
+```
+
+门禁失败条件：任一机型包校验不通过；内置适配器没有被任何机型包认领；`--compile` 下可解析的模型编译失败。缺少 Python `mujoco` 时编译核对如实报告 `SKIP`，不计为通过。
+
+发现接口 `GET /api/v1/duck/catalog/packs` 只读，返回 `adapters`、`taskPacks`、`robots` 与 `adaptersWithoutRobotPack`；支持按 `platform`、`engine`、`adapterId` 过滤，`robots` 段随 `adapterId`、`engine`、`platform` 一并收窄。契约见 [`api/openapi.yaml`](api/openapi.yaml)。

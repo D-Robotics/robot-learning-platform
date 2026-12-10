@@ -351,6 +351,16 @@ assert.match(
   'build:assets must place the failure-case seed next to compiled route modules',
 );
 assert.match(
+  copyScript,
+  /copyTreeFiltered\(path\.join\('robots'\), path\.join\('dist-server', 'robots'\)\)/,
+  'build:assets must ship the robot packs the discovery catalog reads at runtime',
+);
+assert.match(
+  copyScript,
+  /path\.join\('docs', 'evidence'/,
+  'build:assets must ship the field evidence that robot packs cite for verification levels',
+);
+assert.match(
   read('server/routes/sim2real-routes.ts'),
   /path\.dirname\(fileURLToPath\(import\.meta\.url\)\)[\s\S]*failure-cases[\\/]goal-navigation-seed\.json/,
   'failure-case route must resolve its asset relative to the compiled module, not cwd',

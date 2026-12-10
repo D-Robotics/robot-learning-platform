@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "s100-generic-drive",
+  "displayName": "RDK S100 通用差速底盘",
+  "description": "用于验证“新机型只加适配包”的 S100 契约机型；底盘话题尚未接入真实底盘验证。",
+  "form": "wheeled",
+  "adapters": ["generic-differential-drive"],
+  "profileId": "rdk-s100-generic-drive",
+  "integration": { "kind": "core" },
+  "tasks": ["generic-goal-navigation", "goal-navigation-clear-arena"],
+  "engines": ["starter-ppo"],
+  "viewer": { "kind": "none" },
+  "board": {
+    "runtime": "twist",
+    "note": "S100 板卡只读预检已通过；底盘话题需接入真实底盘后验证，mock 保持 true。"
+  },
+  "provenance": {
+    "kind": "synthetic",
+    "mock": true,
+    "note": "契约经板卡预检与仿真训练核对，未在真实底盘上验证。"
+  },
+  "verification": { "level": "contract-verified", "evidence": [] }
+}

@@ -217,6 +217,7 @@ try {
   for (const file of [
     'rdk-x5-originbot-real.json',
     'rdk-x5-microduck-leg.json',
+    'rdk-x5-d6a-arm.json',
     'rdk-s100-generic-drive.json',
   ]) {
     copyFile(path.join('profiles', file), path.join('dist-server', 'profiles', file));
@@ -274,6 +275,22 @@ try {
   copyTreeFiltered(path.join('tasks'), path.join('dist-server', 'tasks'));
   copyTreeFiltered(path.join('adapters'), path.join('dist-server', 'adapters'));
   copyTreeFiltered(path.join('engines'), path.join('dist-server', 'engines'));
+  // The discovery catalog reads robot packs at runtime exactly like the task
+  // and adapter JSON above; without them a dist deployment would publish an
+  // empty robot catalog.
+  copyTreeFiltered(path.join('robots'), path.join('dist-server', 'robots'));
+  // Robot packs cite archived field evidence by root-relative path. Ship the
+  // JSON evidence so a compiled release judges verification levels from the
+  // same files as the source checkout.
+  for (const name of fs
+    .readdirSync(path.join('docs', 'evidence'))
+    .filter((file) => file.endsWith('.json'))
+    .sort()) {
+    copyFile(
+      path.join('docs', 'evidence', name),
+      path.join('dist-server', 'docs', 'evidence', name),
+    );
+  }
 } finally {
   fs.rmSync(buildLock, { recursive: true, force: true });
 }
