@@ -65,7 +65,7 @@ async function setupIsolatedApp(): Promise<string> {
 }
 
 describe('open-platform core capabilities (HTTP E2E)', () => {
-  it('GET /api/v1/duck/catalog/packs discovers adapters, task packs, and product layers', async () => {
+  it('GET /api/v1/duck/catalog/packs discovers adapters, task packs, robot packs, and product layers', async () => {
     const baseUrl = await setupIsolatedApp();
     const res = await fetch(`${baseUrl}/api/v1/duck/catalog/packs`);
     expect(res.status).toBe(200);
@@ -76,14 +76,30 @@ describe('open-platform core capabilities (HTTP E2E)', () => {
     expect(Array.isArray(body.taskPacks)).toBe(true);
     expect((body.taskPacks as unknown[]).length).toBeGreaterThanOrEqual(8);
 
+    // Machine-level robot packs: one entry per physical robot, with a
+    // verification level that never outranks the archived evidence.
+    const robots = body.robots as Array<{ id: string; verificationLevel: string; mock: boolean }>;
+    expect(robots.map((r) => r.id)).toContain('originbot');
+    expect(robots.find((r) => r.id === 'originbot')).toMatchObject({
+      verificationLevel: 'hardware-verified',
+      mock: false,
+    });
+    expect(robots.find((r) => r.id === 'd6a-arm')).toMatchObject({
+      verificationLevel: 'template',
+      mock: false,
+    });
+    expect(body.adaptersWithoutRobotPack).toEqual([]);
+
     const filteredRes = await fetch(`${baseUrl}/api/v1/duck/catalog/packs?adapterId=rdk-originbot`);
     expect(filteredRes.status).toBe(200);
     const filtered = (await filteredRes.json()) as {
       adapters: Array<{ id: string }>;
       taskPacks: Array<{ adapterId: string }>;
+      robots: Array<{ id: string }>;
     };
     expect(filtered.adapters.map((a) => a.id)).toEqual(['rdk-originbot']);
     expect(filtered.taskPacks.every((t) => t.adapterId === 'rdk-originbot')).toBe(true);
+    expect(filtered.robots.map((r) => r.id)).toEqual(['originbot']);
   });
 
   it('POST /api/v1/duck/compute-resources/recommend ranks workers and POST /runs supports computeResourceId=auto with idempotent replay', async () => {

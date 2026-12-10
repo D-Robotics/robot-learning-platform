@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>机型 3D 查看 · RDK Robot Learning</title>
+    <script src="./theme-boot.js?v=2"></script>
+    <link rel="stylesheet" href="./tokens.css?v=4" />
+    <link rel="stylesheet" href="./experiment.css?v=studio-2" />
+    <link rel="stylesheet" href="./robot-viewer.css?v=1" />
+    <script type="module" src="./robot-viewer.mjs?v=1"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#viewer-main">跳到机型画面</a>
+    <header class="experiment-header">
+      <a class="experiment-brand" href="./"
+        ><span class="experiment-brand-mark" aria-hidden="true">D</span>RDK Robot Learning</a
+      >
+      <span class="experiment-header-crumb">机型 3D 查看</span>
+      <nav class="page-subnav" aria-label="快捷导航">
+        <a href="./#overview">总览</a>
+        <a href="./#records/run-history">记录</a>
+      </nav>
+      <span id="viewer-status" class="experiment-connection-status" role="status" aria-live="polite"
+        >正在读取机型包</span
+      >
+      <button
+        class="page-theme-toggle"
+        type="button"
+        data-theme-toggle
+        aria-label="切换明暗主题"
+        title="切换明暗主题"
+      >
+        ◐
+      </button>
+    </header>
+    <main id="viewer-main" class="experiment-layout">
+      <aside aria-label="机型查看步骤">
+        <p class="eyebrow">机型包 · 仿真渲染</p>
+        <h1 id="viewer-title">机型 3D 查看</h1>
+        <ol class="experiment-steps">
+          <li id="viewer-step-pack" aria-current="step">读取机型包</li>
+          <li id="viewer-step-model">核对模型与轨迹</li>
+          <li id="viewer-step-replay">查看仿真画面</li>
+        </ol>
+        <p id="viewer-next" aria-live="polite">正在按链接中的机型标识读取。</p>
+        <button id="viewer-refresh" type="button">重新读取</button>
+        <p><a id="viewer-login" href="./login" hidden>登录后查看此机型</a></p>
+        <p><a id="viewer-home" href="./">返回学习平台</a></p>
+      </aside>
+      <section class="experiment-content" aria-label="机型信息与仿真画面">
+        <div id="viewer-error" class="experiment-error" role="alert" hidden></div>
+        <div id="viewer-data" class="experiment-content-stack" hidden>
+          <section class="experiment-summary viewer-summary" aria-label="机型信息">
+            <div><span>形态</span><strong id="viewer-form">待核对</strong></div>
+            <div><span>验证等级</span><strong id="viewer-verification">待核对</strong></div>
+            <div><span>仿真模型</span><strong id="viewer-model-source">待核对</strong></div>
+            <div><span>数据性质</span><strong id="viewer-provenance">待核对</strong></div>
+            <div>
+              <span>机型包声明的查看器</span><strong id="viewer-declared-viewer">待核对</strong>
+            </div>
+          </section>
+          <section id="viewer-stage" aria-labelledby="viewer-stage-heading">
+            <div class="section-heading">
+              <h2 id="viewer-stage-heading">仿真画面</h2>
+              <span id="viewer-stage-status">尚未取得画面</span>
+            </div>
+            <div class="viewer-stage-media">
+              <video
+                id="viewer-video"
+                controls
+                playsinline
+                preload="metadata"
+                hidden
+                aria-label="机型轨迹回放"
+              ></video>
+              <img id="viewer-still" alt="" hidden />
+              <p id="viewer-empty" class="empty-state" hidden>尚未取得画面。</p>
+            </div>
+            <ul id="viewer-notices" class="viewer-notices" aria-label="画面说明"></ul>
+            <dl id="viewer-facts" class="viewer-facts" aria-label="画面参数"></dl>
+            <nav id="viewer-trajectories" aria-label="该机型的轨迹" hidden>
+              <span class="eyebrow">切换轨迹</span>
+              <ul id="viewer-trajectory-list" class="viewer-trajectory-list"></ul>
+            </nav>
+            <div class="viewer-actions">
+              <button id="viewer-retry" type="button" hidden>重试渲染</button>
+            </div>
+          </section>
+          <details class="experiment-details" id="viewer-details">
+            <summary>技术详情</summary>
+            <pre id="viewer-diagnostics">尚未取得机型信息。</pre>
+          </details>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

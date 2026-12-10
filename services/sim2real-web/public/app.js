@@ -709,6 +709,7 @@ function setActionHint(id, stateName, message) {
 // View names for the polite screen-reader announcement on view switch.
 const VIEW_ANNOUNCEMENTS = {
   overview: '工作台',
+  robots: '机型目录',
   simulate: '仿真与录制',
   train: '强化学习训练',
   resources: 'GPU 与算力资源',
@@ -1448,6 +1449,7 @@ function setLoading(value) {
 
 const WORKFLOW_VIEWS = [
   'overview',
+  'robots',
   'simulate',
   'train',
   'resources',
@@ -1463,6 +1465,7 @@ const WORKFLOW_VIEWS = [
 // backend details remain available in the environment drawer below it.
 const VIEW_STAGE_LABELS = {
   overview: '工作台',
+  robots: '机型目录',
   simulate: '数据与仿真',
   train: '训练与策略',
   resources: '执行资源',
@@ -1493,6 +1496,7 @@ const FLOW_CHILD_CONTEXTS = {
 // 无侧栏子项的落地位置（从进度条、对象链或深链直接进入视图）复用的横幅文案。
 // 名称与侧边栏入口保持一致，避免同一视图出现多套叫法。
 const VIEW_BANNERS = {
+  robots: { kicker: '工作区', title: '机型目录', description: '平台支持的每一台机器人：形态、可用能力与验证等级。等级来自机型包声明的归档证据，读取失败时如实说明，不用示例数据代替。' },
   simulate: { kicker: '01 · 数据与仿真', title: '仿真与录制', description: '先把动作任务跑通并录下可复用轨迹，训练、评测和部署都从这份证据继续。' },
   records: { kicker: '证据中心', title: '证据与记录', description: '轨迹、训练 Run、评测证据、模型制品和部署记录统一管理；点击一条记录可继续回放或查看详情。' },
   resources: { kicker: '证据中心', title: '执行资源', description: '统一管理本机 Agent、远程 GPU 与云端算力，供训练任务调用。' },
@@ -1637,6 +1641,14 @@ function setView(view, { updateHash = true, scroll = true, focus = true } = {}) 
   if (wanted === 'admin') {
     if (state.platformConfig) renderPlatformConfig();
     else void loadPlatformConfig();
+  }
+  // 机型目录懒加载：首次进入（以及上次读取失败后再次进入）才请求
+  // catalog/packs；逻辑全部在 workbench-robots-view.js。模块缺席时视图保留
+  // 静态的「未读取」说明，不抛错。
+  if (wanted === 'robots' && globalThis.SimRobotsView) {
+    globalThis.SimRobotsView.activate({
+      fetchCatalog: () => request(globalThis.SimRobotsView.CATALOG_ENDPOINT),
+    });
   }
   // 子界面分割默认值：进入多模块视图而未指定子项时落到第一个模块，
   // 保证「一次只看到一个子项的内容」（D-002）。
@@ -7664,6 +7676,7 @@ const VIEW_SHORTCUT_ORDER = [
 
 const COMMANDS = [
   { id: 'overview', label: '项目概况', hint: `查看工作台与闭环进度 · ${shortcutHint(1)}`, view: 'overview' },
+  { id: 'robots', label: '机型目录', hint: '查看平台支持的机器人、能力与验证等级', view: 'robots' },
   { id: 'simulate', label: '01 · 仿真与录制', hint: `运行浏览器仿真并录制轨迹 · ${shortcutHint(2)}`, view: 'simulate' },
   { id: 'train', label: '02 · 训练与策略', hint: `模型契约、训练配置与 Run 进度 · ${shortcutHint(3)}`, view: 'train' },
   { id: 'evaluate', label: '03 · 评测与证据', hint: `打开评测中心 · 查看指标、结果对比与逐帧回放 · ${shortcutHint(4)}`, view: 'evaluate' },

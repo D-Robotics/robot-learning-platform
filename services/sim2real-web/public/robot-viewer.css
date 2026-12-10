@@ -1,0 +1,100 @@
+/* Robot viewer: the offline-render stage and its data-bound honesty notices.
+   Colors and sizes come from tokens.css only; spacing stays on the shared scale. */
+/* Long declaration labels (model source, data provenance) need one column on phones. */
+@media (max-width: 560px) {
+  .viewer-summary {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+}
+.viewer-stage-media {
+  display: grid;
+  gap: 12px;
+}
+.viewer-stage-media img,
+.viewer-stage-media video {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 560px;
+  aspect-ratio: 4 / 3;
+  object-fit: contain;
+  border-radius: 8px;
+  background: var(--bg-deep);
+}
+.viewer-notices {
+  display: grid;
+  gap: 4px;
+  margin: 16px 0 0;
+  padding: 12px 16px;
+  list-style: none;
+  border: 1px solid var(--amber-border);
+  border-radius: 8px;
+  background: var(--amber-soft);
+  color: var(--amber-text);
+  font-size: var(--fs-meta);
+}
+.viewer-notices:empty {
+  display: none;
+}
+.viewer-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+  margin: 16px 0 0;
+}
+.viewer-facts > div {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-soft);
+  overflow-wrap: anywhere;
+}
+.viewer-facts dt {
+  color: var(--muted-strong);
+  font-size: var(--fs-meta);
+}
+.viewer-facts dd {
+  margin: 4px 0 0;
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.viewer-trajectories {
+  margin-top: 16px;
+}
+.viewer-trajectory-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.viewer-trajectory-list a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--muted-strong);
+  font-size: var(--fs-meta);
+  text-decoration: none;
+}
+.viewer-trajectory-list a:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.viewer-trajectory-list a[aria-current='true'] {
+  border-color: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.viewer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-top: 16px;
+}

@@ -4,7 +4,9 @@
  * Dynamically scans `adapters/*.json` and `tasks/*.json` alongside the canonical
  * product profiles and ADR D-007 product-layer manifest, giving web clients,
  * MCP agents, and third-party integrators a single read-only discovery endpoint
- * without hardcoding robot/task tables.
+ * without hardcoding robot/task tables. Machine-level robot packs (`robots/`)
+ * are layered on top, so a reader can go from "what robots does this deployment
+ * support" down to the contracts and tasks behind each one.
  */
 
 import fs from 'node:fs';
@@ -12,7 +14,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { getProductLayerManifest, type ProductLayerManifest } from '../../shared/product-layers.js';
+import type { RobotPackSummary } from '../../shared/robot-pack.js';
 import { SIM2REAL_PRODUCT_PROFILES, type Sim2RealProductProfile } from '../../shared/sim2real.js';
+import { loadRobotPacks } from './robot-pack-catalog.js';
 
 export interface RobotAdapterPackSummary {
   id: string;
@@ -55,6 +59,10 @@ export interface OpenPackCatalog {
   schemaVersion: 1;
   adapters: RobotAdapterPackSummary[];
   taskPacks: TaskPackSummary[];
+  /** One entry per physical robot, grouped from the machine-level robot packs. */
+  robots: RobotPackSummary[];
+  /** Adapter ids that no robot pack claims; the catalog stays complete but visibly so. */
+  adaptersWithoutRobotPack: string[];
   productProfiles: Sim2RealProductProfile[];
   productLayers: ProductLayerManifest;
   warnings: string[];
@@ -203,9 +211,15 @@ export function loadOpenPackCatalog(
   const tasksDir = path.join(rootDir, 'tasks');
   const adaptersMtimeMs = dirMtimeMs(adaptersDir);
   const tasksMtimeMs = dirMtimeMs(tasksDir);
+  // Robot packs keep their own mtime-keyed cache. They load first so the
+  // decision to reuse this catalog's cache can account for external pack
+  // roots, whose files live outside the directories keyed above.
+  const robotPacks = loadRobotPacks({ rootDir, bypassCache: options.bypassCache });
+  const cacheable = robotPacks.packRoots.length === 1;
 
   if (
     !options.bypassCache &&
+    cacheable &&
     cachedCatalog &&
     cachedCatalog.key === rootDir &&
     cachedCatalog.adaptersMtimeMs === adaptersMtimeMs &&
@@ -228,6 +242,16 @@ export function loadOpenPackCatalog(
   } else {
     warnings.push('adapters/ directory not found.');
   }
+  // Contracts contributed by external pack roots are listed next to the
+  // built-in ones, so a filter by adapterId resolves for third-party robots.
+  const listedAdapterIds = new Set(adapters.map((item) => item.id));
+  for (const file of robotPacks.externalAdapterFiles) {
+    const parsed = parseAdapterFile(file, warnings);
+    if (parsed && !listedAdapterIds.has(parsed.id)) {
+      listedAdapterIds.add(parsed.id);
+      adapters.push(parsed);
+    }
+  }
 
   const adaptersById = new Map(adapters.map((item) => [item.id, item]));
   const taskPacks: TaskPackSummary[] = [];
@@ -243,18 +267,32 @@ export function loadOpenPackCatalog(
   } else {
     warnings.push('tasks/ directory not found.');
   }
+  for (const file of robotPacks.externalTaskFiles) {
+    const parsed = parseTaskFile(file, adaptersById, warnings);
+    if (parsed) taskPacks.push(parsed);
+  }
+
+  // A broken robot pack never hides the rest of the catalog: its problem is
+  // surfaced as a warning next to the robots that did validate.
+  for (const message of [...robotPacks.errors, ...robotPacks.warnings]) {
+    warnings.push(`robot packs: ${message}`);
+  }
 
   const catalog: OpenPackCatalog = {
     schemaVersion: 1,
     adapters,
     taskPacks,
+    robots: robotPacks.robots,
+    adaptersWithoutRobotPack: robotPacks.unclaimedAdapters,
     productProfiles: Object.values(SIM2REAL_PRODUCT_PROFILES),
     productLayers: getProductLayerManifest(),
     warnings,
   };
 
-  if (!options.bypassCache) {
+  if (!options.bypassCache && cacheable) {
     cachedCatalog = { key: rootDir, adaptersMtimeMs, tasksMtimeMs, catalog };
+  } else if (!cacheable) {
+    cachedCatalog = null;
   }
   return catalog;
 }
@@ -280,10 +318,21 @@ export function filterOpenPackCatalog(
       (!adapterId || item.adapterId.toLowerCase() === adapterId) &&
       (!kind || item.kind.toLowerCase() === kind),
   );
+  const robots = catalog.robots.filter(
+    (robot) =>
+      (!adapterId || robot.adapters.includes(adapterId)) &&
+      (!engine || robot.engines.includes(engine)) &&
+      (!platform ||
+        robot.adapters.some(
+          (id) =>
+            catalog.adapters.find((item) => item.id === id)?.platform.toLowerCase() === platform,
+        )),
+  );
 
   return {
     ...catalog,
     adapters,
     taskPacks,
+    robots,
   };
 }

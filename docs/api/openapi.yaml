@@ -685,7 +685,13 @@ paths:
   /api/v1/duck/catalog/packs:
     get:
       tags: [workspace]
-      summary: Discover declarative robot adapters, task packs, product profiles, and product layers
+      summary: Discover declarative robot adapters, task packs, robot packs, product profiles, and product layers
+      description: >-
+        Read-only discovery surface. `adapters` and `taskPacks` list individual
+        contracts and tasks; `robots` groups them per physical robot with the
+        simulation model, viewer, board runtime and a verification level that
+        never outranks the archived evidence; `adaptersWithoutRobotPack` lists
+        contracts no robot pack claims yet. See docs/robot-packs.md.
       operationId: listCatalogPacks
       parameters:
         - in: query
@@ -702,6 +708,132 @@ paths:
           schema: { type: string, maxLength: 80 }
       responses:
         "200": { description: Open declarative pack catalog returned. }
+  /api/v1/duck/auth/registration:
+    get:
+      tags: [sso]
+      summary: Whether this deployment offers invite-code self-registration
+      operationId: getSim2RealRegistration
+      security: []
+      description: >-
+        Public discovery probe used by the login page to decide whether to show
+        the registration form. Returns only { ok, mode } and never reflects
+        whether a username or an invite code exists. Deployments with
+        RDK_SIM2REAL_SELF_REGISTER unset or off answer 404 and never touch the
+        account store. See docs/invite-registration.md.
+      responses:
+        "200":
+          description: Self-registration is open to holders of an invite code.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, mode]
+                properties:
+                  ok: { const: true }
+                  mode: { const: invite }
+        "404": { description: Self-registration is not enabled on this deployment. }
+  /api/v1/duck/auth/register:
+    post:
+      tags: [sso]
+      summary: Create an account from a single-use invite code
+      operationId: registerSim2RealAccount
+      security: []
+      description: >-
+        Validates the username and password, consumes the invite (single use,
+        expiring, fixes the account role) and creates the account. No session is
+        minted: the caller then signs in through POST /api/sso/login with
+        method=account. Rate limited per transport address and audited. Wrong,
+        expired and already-used invites share one 403; 503 means the account
+        store is unavailable and nothing was created. Deployments without
+        self-registration answer 404.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password, inviteCode]
+              properties:
+                username: { type: string }
+                password: { type: string, format: password }
+                inviteCode: { type: string }
+      responses:
+        "201": { description: Account created; a follow-up login is required. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { description: Invite wrong, expired or already used. }
+        "404": { description: Self-registration is not enabled on this deployment. }
+        "409": { description: Username already taken. }
+        "413": { description: Request body larger than 8 KiB. }
+        "429": { description: Registration attempts rate limited per transport address. }
+        "503": { description: Account store unavailable; nothing was created. }
+  /api/v1/duck/robots/{robotId}/view:
+    get:
+      tags: [workspace]
+      summary: Describe a robot pack's MuJoCo model and render it for the 3D viewer
+      description: >-
+        Read-only. Resolves the MJCF named by a VALIDATED robot pack and replays a
+        pack trajectory (or shows the model's default pose) through an offline
+        renderer; returns same-origin still/video URLs with data-bound honesty
+        notices. The client sends ids only, never a path. A robot that exists but
+        cannot be rendered is a 200 whose render is null with an unavailable
+        reason. See docs/robot-viewer.md.
+      operationId: getRobotView
+      parameters:
+        - in: path
+          name: robotId
+          required: true
+          schema: { type: string, pattern: "^[a-z][a-z0-9-]{1,63}$" }
+        - in: query
+          name: trajectory
+          schema: { type: string, pattern: "^[a-z0-9][a-z0-9-]{0,63}$" }
+        - in: query
+          name: camera
+          schema: { type: string, maxLength: 64 }
+      responses:
+        "200": { description: Robot view with render result, or an unavailable reason. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+        "404": { description: Unknown robot, or a pack trajectory that does not exist. }
+  /api/v1/duck/robots/{robotId}/view/still:
+    get:
+      tags: [workspace]
+      summary: Still frame of a robot view, digest-verified on every serve
+      operationId: getRobotViewStill
+      parameters:
+        - in: path
+          name: robotId
+          required: true
+          schema: { type: string, pattern: "^[a-z][a-z0-9-]{1,63}$" }
+        - in: query
+          name: sha256
+          required: true
+          schema: { type: string, pattern: "^[a-f0-9]{64}$" }
+      responses:
+        "200":
+          description: JPEG bytes; single byte ranges supported (206).
+          content: { image/jpeg: { schema: { type: string, format: binary } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { description: Unknown robot, or the picture has not been rendered or no longer matches its digest. }
+  /api/v1/duck/robots/{robotId}/view/video:
+    get:
+      tags: [workspace]
+      summary: Trajectory replay of a robot view, digest-verified on every serve
+      operationId: getRobotViewVideo
+      parameters:
+        - in: path
+          name: robotId
+          required: true
+          schema: { type: string, pattern: "^[a-z][a-z0-9-]{1,63}$" }
+        - in: query
+          name: sha256
+          required: true
+          schema: { type: string, pattern: "^[a-f0-9]{64}$" }
+      responses:
+        "200":
+          description: MP4 bytes; single byte ranges supported (206).
+          content: { video/mp4: { schema: { type: string, format: binary } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { description: Unknown robot, or the replay has not been rendered or no longer matches its digest. }
   /api/v1/duck/datasets:
     get:
       tags: [workspace]

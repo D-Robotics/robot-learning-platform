@@ -26,6 +26,7 @@ import { registerSim2RealTrainingPlanRoutes } from './sim2real-training-plan-rou
 import { registerSim2RealDeploymentRoutes } from './sim2real-deployment-routes.js';
 import { registerSim2RealComputeRoutes } from './sim2real-compute-routes.js';
 import { registerSim2RealCatalogBridgeRoutes } from './sim2real-catalog-bridge-routes.js';
+import { registerSim2RealRobotViewerRoutes } from './sim2real-robot-viewer-routes.js';
 import { registerOriginmanRunMediaRoutes } from './originman-run-media-routes.js';
 import { registerSim2RealRunOperationsRoutes } from './sim2real-run-operations-routes.js';
 import { registerSim2RealRunsRoutes } from './sim2real-runs-routes.js';
@@ -2389,6 +2390,10 @@ export function createSim2RealRouter(
     publicModel,
     storageError,
   });
+
+  // Robot-agnostic 3D viewer: renders a validated robot pack's MuJoCo model offline
+  // (docs/robot-viewer.md). Read-only; the client sends ids only, never a path.
+  registerSim2RealRobotViewerRoutes(router, { api, auth, noStore, requestOwner });
 
   registerSim2RealAuditRoutes(
     router,

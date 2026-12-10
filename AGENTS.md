@@ -35,6 +35,7 @@ D-Robotics RDK 设备（X5 / S600 等）× MicroDuck 机器人的学习工作台
 | 工作台 UI 规则与门禁 | `services/sim2real-web/ui-layout-invariants.mjs`（唯一真源）、`ui-ia.spec.mjs`、[`docs/ui-screen-reader-checklist.md`](./docs/ui-screen-reader-checklist.md) |
 | 引擎与训练 | [`docs/task-pack-training.md`](./docs/task-pack-training.md)、[`docs/engine-evidence-2026-09-20.md`](./docs/engine-evidence-2026-09-20.md)、[`docs/gpu-runner.md`](./docs/gpu-runner.md) |
 | 板端与硬件 | [`docs/host-station.md`](./docs/host-station.md)、[`docs/arm-drive.md`](./docs/arm-drive.md)、[`docs/hardware-adapters.md`](./docs/hardware-adapters.md)、[`docs/actuator-drive.md`](./docs/actuator-drive.md) |
+| 接入新机型 / 机型目录 | [`docs/robot-packs.md`](./docs/robot-packs.md)、[`docs/hardware-adapters.md`](./docs/hardware-adapters.md)、`robots/` |
 | 数据与可追溯 | [`docs/lineage.md`](./docs/lineage.md)、[`docs/dataset-lineage.md`](./docs/dataset-lineage.md) |
 | 路线与研究 | [`docs/roadmap.md`](./docs/roadmap.md)、[`docs/research/`](./docs/research) |
 | 必须继承的设计决策 | [`docs/decisions/`](./docs/decisions/README.md)（ADR：棘轮/子界面/知识源/设备连接/运维自愈） |
@@ -65,6 +66,7 @@ npm run verify              # 完整门禁链（很重，发布前跑）
 | UI 门禁 / 棘轮预算 | `services/sim2real-web/ui-layout-invariants.mjs` 及各 `ui-*.spec.mjs` | 绕过门禁直接改样式 |
 | HTTP 接口 / 台账 | `server/routes/sim2real-routes.ts`、`server/sim2real/` | 前端直连存储 |
 | 训练引擎 | `engines/<engine>/` + `scripts/verify-<engine>.mjs` | 工作台前端硬编码引擎逻辑 |
+| 新机型 / 机型目录 | `robots/<id>/pack.json`、`adapters/`、`tasks/`（见 [`docs/robot-packs.md`](./docs/robot-packs.md)） | 核心路由与前端里的机型分支 |
 | 板端 agent | `services/sim2real-web/local-board-agent.mjs` | 工作台直接驱动电机 |
 | 文档 | `docs/`（本文件只导航） | 把易变状态写进导航文件 |
 

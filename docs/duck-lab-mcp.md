@@ -78,7 +78,7 @@ MCP 客户端自行 spawn 本服务，进程环境即配置：
 
 | 分组 | 工具 | 只读 |
 | --- | --- | --- |
-| 工作区与台账 | `rdk_workspace_overview` `rdk_workspace_summary` `rdk_golden_path` `rdk_projects_list` `rdk_project_create` `rdk_datasets_list` `rdk_dataset_register` `rdk_models_list` `rdk_model_validate` `rdk_model_register` `rdk_runs_list` `rdk_artifacts_list` `rdk_evaluations_list` `rdk_lineage_get` `rdk_compute_resources_list` `rdk_compute_resource_register` `rdk_compute_resource_update` `rdk_compute_resource_test` | 除 create/register/update 外 |
+| 工作区与台账 | `rdk_workspace_overview` `rdk_workspace_summary` `rdk_golden_path` `rdk_projects_list` `rdk_project_create` `rdk_datasets_list` `rdk_dataset_register` `rdk_models_list` `rdk_model_validate` `rdk_model_register` `rdk_runs_list` `rdk_artifacts_list` `rdk_evaluations_list` `rdk_lineage_get` `rdk_compute_resources_list` `rdk_compute_resource_register` `rdk_compute_resource_update` `rdk_compute_resource_test` `rdk_robots_list` | 除 create/register/update 外 |
 | 训练与评测 | `rdk_training_preflight` `rdk_training_submit` `rdk_training_cancel` `rdk_training_status` `rdk_run_logs` `rdk_runs_replay` `rdk_telemetry_list` `rdk_board_sessions` `rdk_retraining_advice` `rdk_replay_video` `rdk_simulator_open` `rdk_evaluation_summarize` `rdk_feedback_summary` | 除 submit / cancel / replay_video 外 |
 | 制品与部署 | `rdk_artifact_promote` `rdk_deployment_preflight` `rdk_deployment_status` `rdk_deployment_history` `rdk_deployment_version_switch` `rdk_deployment_cancel` | preflight/status/history 只读 |
 | 设备连接 | `rdk_device_discover` `rdk_device_connect` `rdk_device_disconnect` | discover 只读 |

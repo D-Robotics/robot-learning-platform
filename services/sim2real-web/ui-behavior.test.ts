@@ -15,6 +15,7 @@ const [html, telemetrySource, catalogSource, appSource] = await Promise.all([
     readFile(path.join(root, 'workbench-telemetry-view.js'), 'utf8'),
     readFile(path.join(root, 'workbench-station-view.js'), 'utf8'),
     readFile(path.join(root, 'workbench-records-view.js'), 'utf8'),
+    readFile(path.join(root, 'workbench-robots-view.js'), 'utf8'),
     readFile(path.join(root, 'app.js'), 'utf8'),
   ]).then((parts) => parts.join('\n')),
 ]);
@@ -175,6 +176,76 @@ function project(
   };
 }
 
+/** Payload of GET /api/v1/duck/catalog/packs with two summarised robot packs. */
+function robotCatalogPayload() {
+  return {
+    ok: true,
+    schemaVersion: 1,
+    adapters: [],
+    taskPacks: [],
+    robots: [
+      {
+        id: 'rdk-originbot',
+        displayName: 'RDK OriginBot 差速底盘',
+        form: 'wheeled',
+        integration: 'core',
+        layer: null,
+        adapters: ['rdk-originbot'],
+        profileId: 'rdk-x5-originbot-real',
+        tasks: ['goal-navigation'],
+        engines: ['starter-ppo'],
+        simulation: null,
+        viewer: 'custom',
+        boardRuntime: 'twist',
+        mcpToolset: null,
+        provenanceKind: 'real',
+        mock: false,
+        verificationLevel: 'hardware-verified',
+        evidence: ['docs/evidence/x5-originbot-preflight-2026-09-11.json'],
+        baselineCount: 0,
+        capabilities: {
+          train: true,
+          evaluate: true,
+          board: true,
+          viewer: true,
+          simulationModel: false,
+        },
+      },
+      {
+        id: 'fixture-quadruped',
+        displayName: 'Fixture Quadruped',
+        form: 'legged',
+        integration: 'core',
+        layer: null,
+        adapters: [],
+        profileId: null,
+        tasks: ['fixture-walk'],
+        engines: ['mjx-ppo'],
+        simulation: { engine: 'mujoco', modelSource: 'pack', modelState: 'available' },
+        viewer: 'mujoco-mjcf',
+        boardRuntime: 'none',
+        mcpToolset: null,
+        provenanceKind: 'synthetic',
+        mock: true,
+        verificationLevel: 'contract-verified',
+        evidence: [],
+        baselineCount: 1,
+        capabilities: {
+          train: true,
+          evaluate: true,
+          board: false,
+          viewer: true,
+          simulationModel: true,
+        },
+      },
+    ],
+    adaptersWithoutRobotPack: ['lonely-contract'],
+    productProfiles: [],
+    productLayers: {},
+    warnings: [],
+  };
+}
+
 function canvasContext() {
   const gradient = { addColorStop: () => undefined };
   return new Proxy(
@@ -226,6 +297,10 @@ async function boot(
     feedbackSummary?: unknown;
     /** Seeded rdk-duck-lab-workspace-context payload (G13 pre-selection). */
     workspaceContext?: Record<string, unknown>;
+    /** Payload served by GET /api/v1/duck/catalog/packs (the robot catalog view). */
+    robotCatalog?: unknown;
+    /** Controls whether GET /api/v1/duck/catalog/packs fails. */
+    robotCatalogStatus?: number;
     /** Override the document URL so hash deep links (#train/configure) can be tested. */
     url?: string;
     /** Optional fields merged onto the mock /overview payload. */
@@ -424,6 +499,21 @@ async function boot(
         };
       } else if (url.includes('/sim2real/notices')) {
         payload = { ok: true, notices: options.notices || [] };
+      } else if (url.includes('/v1/duck/catalog/packs')) {
+        if ((options.robotCatalogStatus || 200) >= 400) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              error: 'SIM2REAL_GATEWAY_DOWN',
+              message: 'gateway unavailable',
+            }),
+            {
+              status: options.robotCatalogStatus,
+              headers: { 'content-type': 'application/json' },
+            },
+          );
+        }
+        payload = options.robotCatalog;
       } else if (url.includes('/sim2real/feedback/summary')) {
         payload = {
           ok: true,
@@ -2971,6 +3061,97 @@ describe('records clarity and OriginMan X5 CPU bundle modal affordance', () => {
     expect(cmdText).toContain('切换亮 / 暗主题');
     expect(cmdText).toContain('打开图文使用手册');
     expect(cmdText).toContain('打开 OriginMan 外部素材导入工坊');
+    expect(errors).toEqual([]);
+  });
+
+  it('lazy-loads the robot catalog from the discovery endpoint when the view is entered', async () => {
+    const { window, requests, errors } = await boot({ robotCatalog: robotCatalogPayload() });
+    const doc = window.document;
+    const catalogRequests = () =>
+      requests.filter((request) => request.url.includes('/v1/duck/catalog/packs'));
+    // The catalog is read-only and not part of the workspace snapshot: it is
+    // requested when the user opens the view, not on every page load.
+    expect(catalogRequests()).toHaveLength(0);
+
+    doc.querySelector<HTMLButtonElement>('.sidebar [data-view-target="robots"]')?.click();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(doc.body.dataset.activeView).toBe('robots');
+    expect(doc.querySelector<HTMLElement>('[data-view-section="robots"]')?.hidden).toBe(false);
+    expect(catalogRequests()).toEqual([
+      { url: '/sim2real/api/v1/duck/catalog/packs', method: 'GET', body: undefined },
+    ]);
+
+    const cards = [...doc.querySelectorAll<HTMLElement>('#robot-catalog-list .robot-catalog-card')];
+    expect(cards.map((card) => card.dataset.robotId)).toEqual([
+      'rdk-originbot',
+      'fixture-quadruped',
+    ]);
+    expect(cards[0].querySelector('.robot-catalog-card-title')?.textContent).toBe(
+      'RDK OriginBot 差速底盘',
+    );
+    expect(cards[0].querySelector('.robot-catalog-level')?.textContent).toBe('真机验证级');
+    expect(cards[0].querySelector('.robot-catalog-evidence-list')?.textContent).toBe(
+      'x5-originbot-preflight-2026-09-11.json',
+    );
+    // No simulation model was declared, so there is no 3D replay link to offer.
+    expect(cards[0].querySelector('a.robot-catalog-viewer-link')).toBeNull();
+    expect(cards[1].querySelector('.robot-catalog-level')?.textContent).toBe('契约验证级');
+    expect(cards[1].querySelector('.state-badge.state-demo')?.textContent).toBe(
+      'Mock · 非真机数据',
+    );
+    expect(cards[1].querySelector('a.robot-catalog-viewer-link')?.getAttribute('href')).toBe(
+      'robot-viewer.html?robot=fixture-quadruped',
+    );
+    expect(
+      [...cards[1].querySelectorAll<HTMLElement>('.robot-catalog-chip')].map(
+        (chip) => `${chip.textContent}=${chip.dataset.available}`,
+      ),
+    ).toEqual(['训练=true', '评测=true', '上板未提供=false', '查看器=true', '仿真模型=true']);
+    expect(doc.getElementById('robot-unclaimed-list')?.textContent).toBe('lonely-contract');
+    expect(doc.getElementById('robot-catalog-status')?.textContent).toBe(
+      '共 2 台机器人：真机验证级 1 · 契约验证级 1 · 模板级 0 · 其中 Mock（非真机数据）1 台。',
+    );
+    expect(doc.getElementById('robot-catalog-error')?.hidden).toBe(true);
+    expect(
+      doc.querySelector('.sidebar [data-view-target="robots"]')?.getAttribute('aria-current'),
+    ).toBe('page');
+
+    // Re-entering the view keeps the catalog that is already on screen. The
+    // second entry goes through the top menu: from 1081px the depth-led shell
+    // hides the sidebar, so the menu is the desktop navigation for this view.
+    doc.querySelector<HTMLButtonElement>('.sidebar [data-view-target="overview"]')?.click();
+    expect(doc.body.dataset.activeView).toBe('overview');
+    doc.querySelector<HTMLButtonElement>('#top-menu-button')?.click();
+    expect(doc.getElementById('top-menu-list')?.hidden).toBe(false);
+    doc.querySelector<HTMLButtonElement>('#top-menu-list [data-view-target="robots"]')?.click();
+    expect(doc.getElementById('top-menu-list')?.hidden).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(doc.body.dataset.activeView).toBe('robots');
+    expect(catalogRequests()).toHaveLength(1);
+    expect(doc.querySelectorAll('#robot-catalog-list .robot-catalog-card')).toHaveLength(2);
+    expect(errors).toEqual([]);
+  });
+
+  it('shows the robot catalog failure with a next step when the endpoint is down', async () => {
+    const { window, errors } = await boot({
+      url: 'http://127.0.0.1:3000/sim2real/#robots',
+      robotCatalogStatus: 503,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    const doc = window.document;
+    expect(doc.body.dataset.activeView).toBe('robots');
+    // A failed read lists nothing: no placeholder robots are drawn.
+    expect(doc.querySelectorAll('#robot-catalog-list .robot-catalog-card')).toHaveLength(0);
+    expect(doc.getElementById('robot-catalog-error')?.hidden).toBe(false);
+    expect(doc.getElementById('robot-catalog-error-message')?.textContent).toBe(
+      '没有拿到机型目录：gateway unavailable',
+    );
+    expect(doc.getElementById('robot-catalog-error')?.textContent).toContain('/healthz');
+    expect(doc.getElementById('robot-catalog-error')?.textContent).toContain('重试');
+    expect(doc.getElementById('robot-catalog-status')?.textContent).toBe(
+      '机型目录读取失败，未显示任何机型。',
+    );
+    expect(doc.getElementById('robot-unclaimed-status')?.textContent).toContain('读取失败');
     expect(errors).toEqual([]);
   });
 });

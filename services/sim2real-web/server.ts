@@ -41,6 +41,16 @@ import {
 } from '../../server/sim2real/standalone-adapters.js';
 import { platformSetting } from '../../server/sim2real/platform-config.js';
 import { createStudioLoginRelayRouter } from '../../server/sim2real/studio-login-relay.js';
+import {
+  createLocalAccountCredentialSource,
+  createLocalAccountSessionIssuer,
+  createLocalAccountStore,
+  resolveSelfRegisterMode,
+} from '../../server/sim2real/local-accounts.js';
+import {
+  createSim2RealRegistrationRouter,
+  type Sim2RealRegistrationRouter,
+} from '../../server/routes/sim2real-registration-routes.js';
 import { createStudioPluginAuthRouter } from '../../server/sim2real/studio-plugin-auth.js';
 import { createRateLimitMiddleware } from '../../server/sim2real/rate-limit.js';
 import {
@@ -906,6 +916,28 @@ export function createSim2RealWebApp(options: Sim2RealWebAppOptions = {}): Expre
     setActiveExternalStoragePort(options.storagePort);
   }
   const app = express();
+  // Invite-only self-registration. Off unless RDK_SIM2REAL_SELF_REGISTER=invite.
+  // The store is constructed (and later read) only when the feature is on AND a
+  // store account can actually sign in: today that is the studio-cookie
+  // adapter, whose encrypted session carries the role claims the RBAC layer
+  // enforces. In any other auth mode the routes stay off (404).
+  const selfRegisterMode = resolveSelfRegisterMode();
+  const localAccountsSupported =
+    studioSsoAdapterMode() === 'studio-cookie' && studioSsoAuth.isMultiUserDeployment();
+  if (selfRegisterMode === 'invite' && !localAccountsSupported) {
+    console.warn(
+      '[sim2real] RDK_SIM2REAL_SELF_REGISTER=invite needs the studio-cookie auth mode; self-registration stays off.',
+    );
+  }
+  const localAccountStore =
+    selfRegisterMode === 'invite' && localAccountsSupported ? createLocalAccountStore() : null;
+  const localAccountSource = localAccountStore
+    ? createLocalAccountCredentialSource(localAccountStore)
+    : undefined;
+  const registrationRouter: Sim2RealRegistrationRouter = createSim2RealRegistrationRouter({
+    auth: studioSsoAuth,
+    ...(localAccountStore ? { mode: 'invite', accountStore: () => localAccountStore } : {}),
+  });
   if (options.storagePort) {
     app.locals.storagePort = options.storagePort;
   }
@@ -1073,6 +1105,8 @@ export function createSim2RealWebApp(options: Sim2RealWebAppOptions = {}): Expre
   app.use(sim2RealCsrfMiddleware);
   // user-center 模式的登录/回调/注销路由与 Bearer 预中间件仍先于全部业务路由挂载。
   registerAuthModeRoutes(app);
+  // 邀请码自助注册：CSRF 中间件与 JSON 解析之后、全部业务路由之前；关闭时两条路由应答 404。
+  app.use(registrationRouter);
 
   // studio-cookie 模式的独立登录页 + 直连登录中继（D-006 的轻量替代路径）：
   // 用户在本平台完成登录，凭据经服务端转发 Studio 直连 API，会话 cookie
@@ -1789,6 +1823,13 @@ export function createSim2RealWebApp(options: Sim2RealWebAppOptions = {}): Expre
   app.use(
     createStudioLoginRelayRouter({
       auth: studioSsoAuth,
+      // Account logins ask this deployment's own sources before the Studio relay.
+      ...(localAccountSource
+        ? {
+            credentialSources: [localAccountSource],
+            issueAccountSession: createLocalAccountSessionIssuer(),
+          }
+        : {}),
       ...(dobsReporter.enabled
         ? {
             // 登录埋点：只带 method/outcome/错误码，凭证字段绝不外传。

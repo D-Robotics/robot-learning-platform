@@ -124,6 +124,11 @@
               <button class="top-menu-item top-menu-mobile-only" type="button" role="menuitem" id="top-menu-onboarding">
                 新手指引
               </button>
+              <!-- 桌面端（≥1081px）depth-led 外壳隐藏侧栏，这个菜单就是机型目录在
+                   宽屏上的主导航入口；窄屏则走侧栏抽屉里的同名条目。 -->
+              <button class="top-menu-item" type="button" role="menuitem" data-view-target="robots">
+                机型目录
+              </button>
               <button class="top-menu-item" type="button" role="menuitem" data-view-target="station">
                 设备控制台
               </button>
@@ -234,6 +239,9 @@
           <nav class="workflow-nav" aria-label="工作区导航">
             <button class="nav-item is-active" type="button" data-view-target="overview" aria-current="page">
               <span class="nav-index" aria-hidden="true">◇</span><span><strong>项目概况</strong><small>项目、机器人、任务与进度</small></span>
+            </button>
+            <button class="nav-item" type="button" data-view-target="robots">
+              <span class="nav-index" aria-hidden="true">▤</span><span><strong>机型目录</strong><small>支持的机器人、能力与验证等级</small></span>
             </button>
             <button class="nav-item" type="button" data-agent-open>
               <span class="nav-index" aria-hidden="true">✦</span><span><strong>Agent 助手</strong><small>浮层对话 · 执行受控操作 ↗</small></span>
@@ -716,6 +724,66 @@
               <button class="button button-primary" type="submit">发送任务 ↗</button>
               <p class="agent-image-disclosure" id="agent-image-disclosure" hidden></p>
             </form>
+          </section>
+
+          <!-- 机型目录：只读展示服务端机型包（GET /api/v1/duck/catalog/packs）。
+               未读取 / 读取中 / 为空 / 读取失败 四种状态都是下面的静态标记；
+               workbench-robots-view.js 只切换 hidden 并填充列表，读取失败时
+               不会用示例数据代替真实目录。 -->
+          <section
+            class="view-section"
+            data-view-section="robots"
+            hidden
+            aria-labelledby="flow-context-title"
+          >
+            <div class="studio-view-subbar studio-subview-back">
+              <button class="button button-ghost button-small" type="button" data-view-target="overview">← 返回总览</button>
+              <div class="training-plans-actions">
+                <button class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="simulate">仿真与录制 ↗</button>
+                <button class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="records">证据与记录 ↗</button>
+              </div>
+            </div>
+            <div class="records-layout records-single">
+              <article class="panel robot-catalog-panel" id="robot-catalog-panel" aria-labelledby="robot-catalog-title" aria-busy="false">
+                <div class="panel-heading panel-heading-lean">
+                  <span><small>只读目录</small><h2 id="robot-catalog-title">平台支持的机器人</h2></span>
+                  <span id="robot-catalog-state" class="state-badge state-neutral">未读取</span>
+                </div>
+                <p class="small-note">目录由服务端按机型包汇总，只读；数据来自 <code>GET /api/v1/duck/catalog/packs</code>。验证等级取自机型包的声明与归档证据，页面不自行推断：模板级（未验证）= 尚无任何预检或仿真核对；契约验证级 = 契约经板卡预检或仿真核对；真机验证级 = 有已归档的真机现场证据。</p>
+                <div class="robot-catalog-toolbar" id="robot-catalog-toolbar" role="group" aria-label="机型筛选" hidden>
+                  <label class="field-label robot-catalog-filter">形态
+                    <select id="robot-catalog-form"></select>
+                  </label>
+                  <label class="field-label robot-catalog-filter">验证等级
+                    <select id="robot-catalog-level"></select>
+                  </label>
+                  <button class="button button-ghost button-small" id="robot-catalog-reload" type="button" data-robot-catalog-reload>重新读取</button>
+                </div>
+                <p class="small-note" id="robot-catalog-status" role="status" aria-live="polite">机型目录尚未读取，因此这里没有显示任何机型。正常情况下进入本页会自动读取；若一直停在这句话，说明目录脚本没有载入，请刷新页面。</p>
+                <p class="robot-catalog-loading" id="robot-catalog-loading" hidden>正在从服务端读取机型包目录，读取完成后在此列出机型。</p>
+                <div class="robot-catalog-empty" id="robot-catalog-empty" hidden>
+                  <p id="robot-catalog-empty-title"></p>
+                  <p class="small-note" id="robot-catalog-empty-note"></p>
+                  <button class="button button-ghost button-small" id="robot-catalog-clear-filter" type="button" hidden>清除筛选</button>
+                </div>
+                <div class="robot-catalog-error" id="robot-catalog-error" role="alert" hidden>
+                  <strong>机型目录读取失败</strong>
+                  <p id="robot-catalog-error-message"></p>
+                  <p>在读取成功之前，这里不会显示任何机型，也不会用示例数据代替。下一步：确认服务在线（<code>/healthz</code>）后点「重试」；如果刚新增机型包或修改了 <code>RDK_ROBOT_PACKS_DIR</code>，请先重启服务再重试。</p>
+                  <button class="button button-ghost button-small" type="button" data-robot-catalog-reload>重试</button>
+                </div>
+                <div class="robot-catalog-warnings" id="robot-catalog-warnings" hidden>
+                  <p class="small-note">服务端提示（目录仍可用，但以下问题被如实返回）</p>
+                  <ul id="robot-catalog-warning-list"></ul>
+                </div>
+                <ul class="robot-catalog-list" id="robot-catalog-list" aria-label="机型列表"></ul>
+                <section class="sim-context-panel robot-catalog-unclaimed" aria-labelledby="robot-unclaimed-title">
+                  <h3 id="robot-unclaimed-title" class="robot-catalog-subheading">尚未归入机型的契约</h3>
+                  <p class="small-note" id="robot-unclaimed-status">目录读取后，这里列出已登记但还没有机型包认领的契约。</p>
+                  <ul class="robot-catalog-id-list" id="robot-unclaimed-list"></ul>
+                </section>
+              </article>
+            </div>
           </section>
 
           <section
@@ -3061,6 +3129,7 @@
     <script defer src="./workbench-telemetry-view.js?v=1"></script>
     <script defer src="./workbench-station-view.js?v=1"></script>
     <script defer src="./workbench-records-view.js?v=1"></script>
+    <script defer src="./workbench-robots-view.js?v=1"></script>
     <dialog class="doctor-dialog" id="preflight-doctor-dialog" aria-labelledby="preflight-doctor-title">
       <div class="doctor-dialog-shell">
         <header class="doctor-dialog-head">

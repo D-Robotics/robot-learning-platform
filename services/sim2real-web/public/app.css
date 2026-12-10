@@ -12933,3 +12933,274 @@ body.has-guest-gate .view-section:not([hidden]) {
   color: var(--accent-text);
   font-size: var(--fs-meta);
 }
+
+/* ======================== robot catalog（机型目录） ========================
+   只读机型目录视图（data-view-section="robots"），由 workbench-robots-view.js
+   填充。全部颜色走 tokens.css；卡片网格用 auto-fill 自适应，筛选条用
+   flex-wrap 收行，因此不需要断点覆盖，每个选择器只定义一次。 */
+.robot-catalog-panel code {
+  overflow-wrap: anywhere;
+}
+
+.robot-catalog-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 16px;
+  margin: 12px 0;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.robot-catalog-filter {
+  display: grid;
+  flex: 1 1 140px;
+  gap: 4px;
+  max-width: 240px;
+  margin-bottom: 0;
+}
+
+.robot-catalog-filter select {
+  width: 100%;
+}
+
+.robot-catalog-toolbar .button {
+  margin-left: auto;
+}
+
+:is(.robot-catalog-loading, .robot-catalog-empty, .robot-catalog-error) {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--ui-radius-md);
+  background: var(--panel-soft);
+}
+
+.robot-catalog-loading {
+  border-style: dashed;
+  color: var(--muted);
+  font-size: var(--fs-body);
+  line-height: 1.55;
+}
+
+:is(.robot-catalog-empty, .robot-catalog-error) p {
+  margin: 0;
+  font-size: var(--fs-body);
+  line-height: 1.55;
+}
+
+.robot-catalog-error strong {
+  font-size: var(--fs-body);
+}
+
+:is(.robot-catalog-empty, .robot-catalog-error) .button {
+  justify-self: start;
+}
+
+.robot-catalog-error {
+  border-color: var(--red-border);
+  background: var(--red-soft);
+  color: var(--red-text);
+}
+
+.robot-catalog-warnings {
+  margin: 0 0 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--amber-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--amber-soft);
+  color: var(--amber-text);
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+}
+
+:is(.robot-catalog-warnings ul, .robot-catalog-id-list) {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.robot-catalog-id-list {
+  margin: 8px 0 0;
+  font-family: var(--font-label);
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+}
+
+.robot-catalog-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 296px), 1fr));
+  gap: 12px;
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+}
+
+.robot-catalog-card {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--ui-radius-md);
+  background: var(--panel);
+}
+
+.robot-catalog-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.robot-catalog-card-title {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.robot-catalog-badges {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.robot-catalog-kind,
+.robot-catalog-counts {
+  margin: 0;
+  color: var(--muted-strong);
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+}
+
+.robot-catalog-capabilities {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.robot-catalog-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--accent-ring);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+/* 未提供的能力保留芯片和名称，只退成虚线灰字并写明「未提供」：
+   空缺不能只靠颜色表达，文字本身就是状态。 */
+.robot-catalog-chip[data-available='false'] {
+  border: 1px dashed var(--line-strong);
+  background: transparent;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.robot-catalog-chip small {
+  font-size: var(--fs-meta);
+  font-weight: 400;
+}
+
+.robot-catalog-evidence {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-soft);
+}
+
+:is(.robot-catalog-evidence-title, .robot-catalog-evidence p, .robot-catalog-evidence-list) {
+  margin: 0;
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+}
+
+.robot-catalog-evidence-title {
+  color: var(--green-text);
+  font-weight: 650;
+}
+
+.robot-catalog-evidence-missing {
+  color: var(--amber-text);
+}
+
+.robot-catalog-evidence-list {
+  display: grid;
+  gap: 2px;
+  padding: 0;
+  list-style: none;
+  font-family: var(--font-label);
+  overflow-wrap: anywhere;
+}
+
+.robot-catalog-detail summary {
+  color: var(--muted-strong);
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.robot-catalog-facts {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0;
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+}
+
+.robot-catalog-fact {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 12px;
+}
+
+.robot-catalog-facts dt {
+  color: var(--muted);
+}
+
+.robot-catalog-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.robot-catalog-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.robot-catalog-viewer-link {
+  white-space: nowrap;
+}
+
+.robot-catalog-unclaimed {
+  margin-bottom: 0;
+}
+
+.robot-catalog-subheading {
+  margin: 0 0 8px;
+  font-size: var(--fs-body);
+  font-weight: 650;
+}

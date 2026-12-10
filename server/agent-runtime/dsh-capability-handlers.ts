@@ -672,6 +672,46 @@ export function createDshCapabilityHandlers(
       };
     },
 
+    async rdk_robots_list(args: unknown, exec: ToolRunContext) {
+      const input = argsRecord(args);
+      const result = await run(exec.signal).fetch(
+        queryPath('/api/sim2real/catalog/packs', {
+          adapterId: argString(input, 'adapterId'),
+          engine: argString(input, 'engine'),
+        }),
+        { method: 'GET' },
+      );
+      if (!result.ok) fail(result.status, result.body, '机型目录读取失败');
+      const form = argString(input, 'form').toLowerCase();
+      const level = argString(input, 'verificationLevel').toLowerCase();
+      const robots = (Array.isArray(result.body.robots) ? result.body.robots : []).filter(
+        (robot: Record<string, unknown>) =>
+          (!form || robot.form === form) && (!level || robot.verificationLevel === level),
+      );
+      return {
+        total: robots.length,
+        robots: compactRecords(robots, [
+          'id',
+          'displayName',
+          'form',
+          'verificationLevel',
+          'mock',
+          'adapters',
+          'profileId',
+          'tasks',
+          'engines',
+          'simulation',
+          'viewer',
+          'boardRuntime',
+          'capabilities',
+          'evidence',
+        ]),
+        ...(Array.isArray(result.body.adaptersWithoutRobotPack) &&
+        result.body.adaptersWithoutRobotPack.length
+          ? { adaptersWithoutRobotPack: result.body.adaptersWithoutRobotPack }
+          : {}),
+      };
+    },
     async rdk_runs_list(args: unknown, exec: ToolRunContext) {
       const input = argsRecord(args);
       const result = await run(exec.signal).fetch(
