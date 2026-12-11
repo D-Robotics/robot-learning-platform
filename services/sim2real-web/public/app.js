@@ -1496,7 +1496,7 @@ const FLOW_CHILD_CONTEXTS = {
 // 无侧栏子项的落地位置（从进度条、对象链或深链直接进入视图）复用的横幅文案。
 // 名称与侧边栏入口保持一致，避免同一视图出现多套叫法。
 const VIEW_BANNERS = {
-  robots: { kicker: '工作区', title: '机型目录', description: '平台支持的每一台机器人：形态、可用能力与验证等级。等级来自机型包声明的归档证据，读取失败时如实说明，不用示例数据代替。' },
+  robots: { kicker: '工作区', title: '机型目录', description: '平台支持的每一台机器人：形态、可用能力、验证等级与训练入口。等级来自机型包声明的归档证据，读取失败时如实说明，不用示例数据代替。' },
   simulate: { kicker: '01 · 数据与仿真', title: '仿真与录制', description: '先把动作任务跑通并录下可复用轨迹，训练、评测和部署都从这份证据继续。' },
   records: { kicker: '证据中心', title: '证据与记录', description: '轨迹、训练 Run、评测证据、模型制品和部署记录统一管理；点击一条记录可继续回放或查看详情。' },
   resources: { kicker: '证据中心', title: '执行资源', description: '统一管理本机 Agent、远程 GPU 与云端算力，供训练任务调用。' },
@@ -1615,6 +1615,44 @@ function syncSidebarSubitemHighlight() {
   });
 }
 
+// 机型目录开训的 Run 归属于平台为该机型推导的起步模型（custom 产品线）。训练
+// 进度卡按「产品 × 模型」取 Run，所以先把工作台切到这条 Run 的上下文，再打开
+// 与手动提交训练相同的进度卡。上下文重置与产品切换保持一致。
+async function openRobotPackTraining(run) {
+  if (!run?.id || !run.modelId) return;
+  state.productId = 'custom';
+  state.productSelectedByUser = true;
+  const project = selectedProject();
+  if (project?.modelIds?.length) state.projectId = '';
+  state.selectedModelId = run.modelId;
+  state.model = null;
+  state.compatibility = [];
+  clearPreflightSource();
+  state.telemetry = null;
+  stopReplay();
+  state.replay = { runId: '', frames: [], index: 0, timer: null, speed: 1, loaded: false };
+  state.overview = {
+    ...state.overview,
+    runs: [run, ...(state.overview?.runs || []).filter((item) => item.id !== run.id)],
+  };
+  // The starting model was created together with the run, so read it back before
+  // the progress card looks the run up by product × model.
+  await loadOverview({ quiet: true });
+  if (state.productId !== 'custom' || state.selectedModelId !== run.modelId) return;
+  state.submittedTraining = { id: run.id, scope: replayContextKey() };
+  saveWorkspaceContext();
+  try {
+    window.localStorage?.setItem('rdk-duck-lab-product-v2', 'custom');
+  } catch {
+    // Preference persistence is optional in file:// and privacy contexts.
+  }
+  renderAll();
+  setView('train');
+  showTrainStep('submit');
+  renderRunProgress();
+  $('run-progress-card')?.focus({ preventScroll: true });
+}
+
 function setView(view, { updateHash = true, scroll = true, focus = true } = {}) {
   if (view === 'classroom') {
     state.productId = 'originman';
@@ -1644,10 +1682,27 @@ function setView(view, { updateHash = true, scroll = true, focus = true } = {}) 
   }
   // 机型目录懒加载：首次进入（以及上次读取失败后再次进入）才请求
   // catalog/packs；逻辑全部在 workbench-robots-view.js。模块缺席时视图保留
-  // 静态的「未读取」说明，不抛错。
+  // 静态的「未读取」说明，不抛错。带机型包的机型可从目录直接开训：提交与
+  // 打开进度都走 app.js 的既有入口，目录模块只负责按钮与结果说明。
   if (wanted === 'robots' && globalThis.SimRobotsView) {
     globalThis.SimRobotsView.activate({
       fetchCatalog: () => request(globalThis.SimRobotsView.CATALOG_ENDPOINT),
+      startTraining: async ({ robotId }) => {
+        const payload = await request('/v1/duck/runs', {
+          method: 'POST',
+          body: JSON.stringify({
+            robotId,
+            requestedVia: 'workbench',
+            idempotencyKey: `robot-pack-${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`}`,
+          }),
+        });
+        return payload.run || {};
+      },
+      openTraining: (run) => {
+        openRobotPackTraining(run).catch((error) => {
+          showToast(error instanceof Error ? `训练已提交，但进度页没有打开：${error.message}` : '训练已提交，但进度页没有打开', 'error');
+        });
+      },
     });
   }
   // 子界面分割默认值：进入多模块视图而未指定子项时落到第一个模块，

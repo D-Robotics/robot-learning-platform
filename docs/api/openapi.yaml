@@ -691,7 +691,10 @@ paths:
         contracts and tasks; `robots` groups them per physical robot with the
         simulation model, viewer, board runtime and a verification level that
         never outranks the archived evidence; `adaptersWithoutRobotPack` lists
-        contracts no robot pack claims yet. See docs/robot-packs.md.
+        contracts no robot pack claims yet; `robotTraining` maps every robot id
+        to where its training starts (`robot-pack`, `workbench`, `workshop` or
+        `unsupported`), so a client never offers an entry the platform refuses.
+        See docs/robot-packs.md.
       operationId: listCatalogPacks
       parameters:
         - in: query
@@ -5909,9 +5912,22 @@ components:
         syntheticSmoke: { type: boolean, description: Explicit synthetic imitation smoke only; mutually exclusive with demonstrationRunId and requires profile=smoke. }
     RunRequest:
       type: object
-      required: [modelId, backend]
+      required: [backend]
+      description: >-
+        Starts from a registered `modelId`, or from a catalog robot given as
+        `robotId`; the two are mutually exclusive. With `robotId` the platform
+        derives the starting model from the robot pack's task, and applies
+        defaults the caller may override: backend local, computeResourceId auto,
+        the standard training profile and the robot's first task.
       properties:
         modelId: { type: string }
+        robotId:
+          type: string
+          pattern: '^[a-z][a-z0-9-]{1,63}$'
+          description: >-
+            Robot id from GET /api/v1/duck/catalog/packs whose `robotTraining`
+            entry is `robot-pack`. Any other entry is refused with
+            ROBOT_PACK_TRAINING_UNSUPPORTED and the real place to start.
         backend: { type: string, enum: [browser, local, robogo, contract] }
         taskId: { type: string }
         projectId: { type: string }

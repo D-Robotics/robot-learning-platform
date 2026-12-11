@@ -38,6 +38,7 @@ interface RobotCardModel {
   evidence: string[];
   capabilities: Capability[];
   viewerHref: string;
+  training: { offered: boolean; taskId: string; engine: string; note: string };
 }
 
 interface NormalizedCatalog {
@@ -64,6 +65,7 @@ interface RobotsViewApi {
   capabilitiesOf(robot: unknown): Capability[];
   canOpenRobotViewer(robot: unknown): boolean;
   robotViewerHref(robot: unknown): string;
+  trainingOf(entry: unknown): RobotCardModel['training'];
   normalizeCatalog(payload: unknown): NormalizedCatalog;
   normalizeFilter(filter: unknown): { form: string; level: string };
   filterRobots(robots: RobotCardModel[], filter: unknown): RobotCardModel[];
@@ -92,6 +94,8 @@ interface RobotsViewApi {
   mount(options: {
     document: Document;
     fetchCatalog?: () => Promise<unknown>;
+    startTraining?: (input: { robotId: string; taskId: string }) => Promise<unknown>;
+    openTraining?: (run: unknown) => void;
   }): RobotsViewController | null;
 }
 
@@ -162,7 +166,12 @@ async function settle() {
 
 async function openCatalog(
   fetchCatalog: () => Promise<unknown> = async () => payload([]),
-  options: { activate?: boolean; inject?: boolean } = {},
+  options: {
+    activate?: boolean;
+    inject?: boolean;
+    startTraining?: (input: { robotId: string; taskId: string }) => Promise<unknown>;
+    openTraining?: (run: unknown) => void;
+  } = {},
 ) {
   const dom = new JSDOM(html, {
     url: 'http://127.0.0.1:18991/',
@@ -177,7 +186,12 @@ async function openCatalog(
   const controller = view.mount(
     options.inject === false
       ? { document: window.document }
-      : { document: window.document, fetchCatalog: loader },
+      : {
+          document: window.document,
+          fetchCatalog: loader,
+          ...(options.startTraining ? { startTraining: options.startTraining } : {}),
+          ...(options.openTraining ? { openTraining: options.openTraining } : {}),
+        },
   );
   const doc = window.document;
   const byId = (id: string) => doc.getElementById(id);
@@ -731,6 +745,139 @@ describe('workbench-robots-view DOM states', () => {
     );
     expect(dom.window.document.getElementById('robot-catalog-status')?.textContent).toContain(
       'robot-catalog-panel',
+    );
+  });
+});
+
+describe('workbench-robots-view training entry', () => {
+  const offered = {
+    entry: 'robot-pack',
+    taskId: 'pack-pose-hold',
+    engine: 'generic-mjcf-ppo',
+  };
+
+  it('offers training only on the server verdict, and repeats its reason everywhere else', () => {
+    expect(api.trainingOf(offered)).toEqual({
+      offered: true,
+      taskId: 'pack-pose-hold',
+      engine: 'generic-mjcf-ppo',
+      note: '',
+    });
+    expect(api.trainingOf({ entry: 'workshop', reason: '请从专属课堂发起。' })).toEqual({
+      offered: false,
+      taskId: '',
+      engine: '',
+      note: '请从专属课堂发起。',
+    });
+    // A verdict without a task, an unknown entry and a server that sent nothing
+    // are all "not offered": none of them becomes a button.
+    expect(api.trainingOf({ entry: 'robot-pack' }).offered).toBe(false);
+    expect(api.trainingOf({ entry: 'brand-new-entry' }).offered).toBe(false);
+    expect(api.trainingOf(undefined).note).toContain('服务端没有提供');
+    expect(api.trainingOf('robot-pack').offered).toBe(false);
+  });
+
+  it('attaches each robot its own verdict and never borrows a neighbours', () => {
+    const normalized = api.normalizeCatalog(
+      payload([robot({ id: 'alpha' }), robot({ id: 'beta' })], {
+        robotTraining: { alpha: offered, beta: { entry: 'unsupported', reason: '没有引擎。' } },
+      }),
+    );
+    expect(normalized.ok).toBe(true);
+    const byId = new Map(normalized.robots.map((item) => [item.id, item.training]));
+    expect(byId.get('alpha')).toMatchObject({ offered: true, taskId: 'pack-pose-hold' });
+    expect(byId.get('beta')).toEqual({
+      offered: false,
+      taskId: '',
+      engine: '',
+      note: '没有引擎。',
+    });
+
+    // A catalog without robotTraining (an older server) offers nothing anywhere.
+    const legacy = api.normalizeCatalog(payload([robot({ id: 'alpha' })]));
+    expect(legacy.robots[0].training.offered).toBe(false);
+  });
+
+  it('renders the button only where offered, and states the real entry as text elsewhere', async () => {
+    const hostile = '<img src=x onerror=alert(1)>';
+    const { doc, cardIds } = await openCatalog(async () =>
+      payload([robot({ id: 'alpha' }), robot({ id: 'beta' }), robot({ id: 'gamma' })], {
+        robotTraining: {
+          alpha: offered,
+          beta: { entry: 'workshop', reason: hostile },
+        },
+      }),
+    );
+    expect(cardIds()).toEqual(['alpha', 'beta', 'gamma']);
+    const buttons = [
+      ...doc.querySelectorAll<HTMLButtonElement>('#robot-catalog-list [data-robot-train]'),
+    ];
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0].dataset.robotTrain).toBe('alpha');
+    expect(buttons[0].textContent).toBe('开始训练');
+    expect(buttons[0].getAttribute('aria-label')).toBe('开始训练 Fixture Arm');
+    const noteOf = (id: string) =>
+      doc.querySelector(`[data-robot-id="${id}"] .small-note`)?.textContent ?? '';
+    expect(noteOf('alpha')).toBe('');
+    expect(noteOf('beta')).toBe(`训练入口：${hostile}`);
+    expect(noteOf('gamma')).toContain('服务端没有提供');
+    expect(doc.querySelectorAll('#robot-catalog-list img')).toHaveLength(0);
+  });
+
+  it('submits the offered task, hands the run to the workbench, and reports a refusal on the card', async () => {
+    const run = { id: 'run-1', modelId: 'model-1', label: 'Fixture Arm 保持默认站姿' };
+    const startTraining = vi.fn(async () => run);
+    const openTraining = vi.fn();
+    const { doc } = await openCatalog(
+      async () => payload([robot({ id: 'alpha' })], { robotTraining: { alpha: offered } }),
+      {
+        startTraining,
+        openTraining,
+      },
+    );
+    const button = doc.querySelector<HTMLButtonElement>('[data-robot-train="alpha"]');
+    if (!button) throw new Error('training button is missing');
+    expect(button.disabled).toBe(false);
+    button.click();
+    await settle();
+    expect(startTraining).toHaveBeenCalledTimes(1);
+    expect(startTraining).toHaveBeenCalledWith({ robotId: 'alpha', taskId: 'pack-pose-hold' });
+    expect(openTraining).toHaveBeenCalledWith(run);
+    expect(button.disabled).toBe(false);
+
+    startTraining.mockRejectedValueOnce(new Error('仿真模型在当前部署主机上不存在'));
+    button.click();
+    await settle();
+    expect(startTraining).toHaveBeenCalledTimes(2);
+    expect(openTraining).toHaveBeenCalledTimes(1);
+    const note = doc.querySelector('[data-robot-training-note="alpha"]');
+    expect(note?.textContent).toContain('训练没有提交：仿真模型在当前部署主机上不存在');
+    expect(note?.hidden).toBe(false);
+    expect(button.disabled).toBe(false);
+  });
+
+  it('keeps the run visible on the card when the workbench supplied no place to open it', async () => {
+    const { doc } = await openCatalog(
+      async () => payload([robot({ id: 'alpha' })], { robotTraining: { alpha: offered } }),
+      {
+        startTraining: async () => ({ id: 'run-7' }),
+      },
+    );
+    doc.querySelector<HTMLButtonElement>('[data-robot-train="alpha"]')?.click();
+    await settle();
+    expect(doc.querySelector('[data-robot-training-note="alpha"]')?.textContent).toBe(
+      '已提交训练：run-7。到「证据与记录」查看进度。',
+    );
+  });
+
+  it('says so instead of starting anything when the workbench did not wire the submission', async () => {
+    const { doc } = await openCatalog(async () =>
+      payload([robot({ id: 'alpha' })], { robotTraining: { alpha: offered } }),
+    );
+    doc.querySelector<HTMLButtonElement>('[data-robot-train="alpha"]')?.click();
+    await settle();
+    expect(doc.querySelector('[data-robot-training-note="alpha"]')?.textContent).toContain(
+      '没有接通训练提交入口',
     );
   });
 });

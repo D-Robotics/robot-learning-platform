@@ -2,7 +2,7 @@
 
 适配包（`adapters/<id>.json`）描述一份策略契约，任务包（`tasks/<id>.json`）描述一个训练任务；两者都不回答使用者和第三方集成方最先提出的问题：这是哪台机器人、平台能对它做什么、验证到了什么程度。**机型包**把一台物理机器人的契约变体、任务包、仿真模型、查看器与板端运行时归到一处，并连同归档证据声明验证等级。
 
-当前状态：机型包解决的是“识别与一致性”——平台能够列出支持的机器人、校验其内部引用、拒绝夸大的验证声明，并允许第三方在不改核心代码的前提下接入新机型。仿真内训练、与机型无关的 3D 回放视图、按机型包声明的 MCP 工具尚未实现；契约已为它们预留 `simulation`、`viewer`、`mcp` 字段。
+当前状态：机型包解决“识别与一致性”，并已带上第一条完整的训练路径——平台能够列出支持的机器人、校验其内部引用、拒绝夸大的验证声明，允许第三方在不改核心代码的前提下接入新机型；带 `generic-mjcf-ppo` 引擎与 MJCF 模型的机型可以从目录直接发起训练，并用与机型无关的 3D 查看器回放。按机型包声明的 MCP 工具尚未实现，契约已为它预留 `mcp` 字段。
 
 ## 目录结构
 
@@ -77,6 +77,29 @@
 2. 设置 `RDK_ROBOT_PACKS_DIR=<包根目录>` 后重启服务，或先运行 `npm run verify:robot-packs -- --packs-dir <包根目录> --compile` 核对。
 3. `GET /api/v1/duck/catalog/packs` 的 `robots` 段出现该机型即表示平台已识别。
 
+## 从机型目录发起训练
+
+目录的 `robotTraining` 为每个机型写明训练从哪里开始，客户端据此决定入口，平台对不支持的请求返回同一个判定：
+
+| `robotTraining[id].entry` | 含义 | `POST /api/v1/duck/runs` 带 `robotId` |
+| --- | --- | --- |
+| `robot-pack` | 机型包声明了 `generic-mjcf-ppo` 引擎和一个推荐该引擎的任务 | 接受 |
+| `workbench` | MicroDuck、OriginBot：从工作台「训练」页选择模型发起 | 409 `ROBOT_PACK_TRAINING_UNSUPPORTED` |
+| `workshop` | OriginMan：从舞蹈 Workshop 发起 | 409 `ROBOT_PACK_TRAINING_UNSUPPORTED` |
+| `unsupported` | 机型包没有平台可直接执行的引擎 | 409 `ROBOT_PACK_TRAINING_UNSUPPORTED` |
+
+起步模型由平台推导，不需要事先准备策略：机器人按 `custom` 产品线登记（公开平台对清单定义的机器人统一如此校验），契约维度取自任务包的适配器，并带一个只用于通过契约校验的占位制品。模型在账号下首次使用时创建、之后复用；任务包改动后与已有模型不一致时返回 `ROBOT_PACK_CONTRACT_MISMATCH`，不会拿旧契约继续训练。
+
+```bash
+curl -X POST https://<host>/api/v1/duck/runs \
+  -H 'content-type: application/json' \
+  -d '{"robotId":"unitree-go2","idempotencyKey":"go2-run-1"}'
+```
+
+只带 `robotId` 时平台补默认值：`backend=local`、`computeResourceId=auto`、`training.profile=standard`、该机型的第一个可训练任务，都可以逐项覆盖。`auto` 按任务包推荐的引擎挑在线 Worker；没有任何可选 Worker 而部署配置了默认本地 runner 时，回退到默认 runner。
+
+引擎在 CPU 上按自己的档位表执行并如实记录：`standard` 为 300 轮 × 64 环境。预算不足时训练后的姿态误差可能劣于零动作基线，质量门会判为未通过——这是正确结果，不是故障；判定与原因在 Run 的 `taskEvaluation.qualityGate`。
+
 ## 门禁与发现入口
 
 ```bash
@@ -88,4 +111,4 @@ npm run verify:robot-packs -- --json                        # 机器可读输出
 
 门禁失败条件：任一机型包校验不通过；内置适配器没有被任何机型包认领；`--compile` 下可解析的模型编译失败。缺少 Python `mujoco` 时编译核对如实报告 `SKIP`，不计为通过。
 
-发现接口 `GET /api/v1/duck/catalog/packs` 只读，返回 `adapters`、`taskPacks`、`robots` 与 `adaptersWithoutRobotPack`；支持按 `platform`、`engine`、`adapterId` 过滤，`robots` 段随 `adapterId`、`engine`、`platform` 一并收窄。契约见 [`api/openapi.yaml`](api/openapi.yaml)。
+发现接口 `GET /api/v1/duck/catalog/packs` 只读，返回 `adapters`、`taskPacks`、`robots`、`robotTraining` 与 `adaptersWithoutRobotPack`；支持按 `platform`、`engine`、`adapterId` 过滤，`robots` 段随 `adapterId`、`engine`、`platform` 一并收窄。契约见 [`api/openapi.yaml`](api/openapi.yaml)。

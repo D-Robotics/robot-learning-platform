@@ -31,6 +31,9 @@
   const CATALOG_ENDPOINT = '/v1/duck/catalog/packs';
   const VIEWER_PAGE = 'robot-viewer.html';
   const VIEWER_LINK_LABEL = '3D 回放';
+  const TRAIN_BUTTON_LABEL = '开始训练';
+  /** The only `robotTraining` entry the platform trains from this view. */
+  const TRAINING_OFFERED_ENTRY = 'robot-pack';
   const ALL = 'all';
 
   // The wording is deliberately narrower than "verified": `template` says in
@@ -182,6 +185,31 @@
       : '';
   }
 
+  /**
+   * Training is offered only when the server's own `robotTraining` verdict says
+   * so. Every other verdict (and a server that sent none) is rendered as the
+   * place training really starts, never as a button the platform would refuse.
+   */
+  function trainingOf(entry) {
+    const value = entry && typeof entry === 'object' && !Array.isArray(entry) ? entry : null;
+    if (value && value.entry === TRAINING_OFFERED_ENTRY && text(value.taskId)) {
+      return {
+        offered: true,
+        taskId: text(value.taskId),
+        engine: text(value.engine),
+        note: '',
+      };
+    }
+    return {
+      offered: false,
+      taskId: '',
+      engine: '',
+      note: value
+        ? text(value.reason) || '服务端没有说明该机型的训练入口。'
+        : '服务端没有提供该机型的训练入口。',
+    };
+  }
+
   function simulationText(robot) {
     if (!robot.simulation) return '未声明仿真模型';
     const source =
@@ -197,7 +225,7 @@
     return `契约 ${robot.adapters.length} · 任务 ${robot.tasks.length} · 引擎 ${robot.engines.length} · 基线成绩 ${robot.baselineCount} 条`;
   }
 
-  function normalizeRobot(entry, warnings) {
+  function normalizeRobot(entry, warnings, robotTraining) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
       warnings.push('已忽略一条不是对象的机型条目。');
       return null;
@@ -207,6 +235,10 @@
       warnings.push('已忽略一条缺少 id 的机型条目。');
       return null;
     }
+    const trainingMap =
+      robotTraining && typeof robotTraining === 'object' && !Array.isArray(robotTraining)
+        ? robotTraining
+        : {};
     let mock = entry.mock;
     if (typeof mock !== 'boolean') {
       warnings.push(`${id}：mock 标记不是布尔值，按 Mock（非真机数据）处理。`);
@@ -242,6 +274,7 @@
       evidence: stringList(entry.evidence),
       capabilities: capabilitiesOf(entry),
       viewerHref: robotViewerHref(entry),
+      training: trainingOf(trainingMap[id]),
     };
   }
 
@@ -286,7 +319,7 @@
     const robots = [];
     const seen = new Set();
     for (const entry of payload.robots) {
-      const robot = normalizeRobot(entry, warnings);
+      const robot = normalizeRobot(entry, warnings, payload.robotTraining);
       if (!robot) continue;
       if (seen.has(robot.id)) {
         warnings.push(`${robot.id}：目录里出现了重复的机型 id，已忽略后一条。`);
@@ -486,8 +519,15 @@
     if (robot.verificationLevel === 'hardware-verified') card.append(buildEvidence(doc, robot));
     card.append(buildDetails(doc, robot));
 
+    const actions = el(doc, 'div', 'robot-catalog-card-actions');
+    if (robot.training.offered) {
+      const train = el(doc, 'button', 'button button-primary button-small', TRAIN_BUTTON_LABEL);
+      train.type = 'button';
+      train.dataset.robotTrain = robot.id;
+      train.setAttribute('aria-label', `开始训练 ${robot.displayName}`);
+      actions.append(train);
+    }
     if (robot.viewerHref) {
-      const actions = el(doc, 'div', 'robot-catalog-card-actions');
       const link = el(
         doc,
         'a',
@@ -497,7 +537,19 @@
       link.href = robot.viewerHref;
       link.setAttribute('aria-label', `在 3D 查看器中回放 ${robot.displayName}`);
       actions.append(link);
-      card.append(actions);
+    }
+    if (actions.childElementCount) card.append(actions);
+
+    if (robot.training.offered) {
+      // The outcome of a run started here; hidden until the visitor starts one.
+      const note = el(doc, 'p', 'small-note', '');
+      note.dataset.robotTrainingNote = robot.id;
+      note.setAttribute('role', 'status');
+      note.setAttribute('aria-live', 'polite');
+      note.hidden = true;
+      card.append(note);
+    } else {
+      card.append(el(doc, 'p', 'small-note', `训练入口：${robot.training.note}`));
     }
     return card;
   }
@@ -572,6 +624,43 @@
     let catalog = null;
     let filter = normalizeFilter(null);
     let fetchCatalog = typeof settings.fetchCatalog === 'function' ? settings.fetchCatalog : null;
+    let startTraining = typeof settings.startTraining === 'function' ? settings.startTraining : null;
+    let openTraining = typeof settings.openTraining === 'function' ? settings.openTraining : null;
+
+    /** Submits one run for a robot the catalog offered; the card reports the outcome. */
+    async function startTrainingFor(button) {
+      const robotId = text(button.dataset.robotTrain);
+      const robot = catalog ? catalog.robots.find((item) => item.id === robotId) : null;
+      if (!robot || !robot.training.offered) return;
+      const card = button.closest ? button.closest('[data-robot-id]') : null;
+      const note = card
+        ? card.querySelector(`[data-robot-training-note="${robotId}"]`)
+        : null;
+      const report = (message) => {
+        if (!note) return;
+        note.hidden = false;
+        note.textContent = message;
+      };
+      if (!startTraining) {
+        report('工作台没有接通训练提交入口，无法从机型目录发起训练。');
+        return;
+      }
+      button.disabled = true;
+      report('正在提交训练…');
+      try {
+        const run = await startTraining({ robotId: robot.id, taskId: robot.training.taskId });
+        if (openTraining) openTraining(run);
+        else {
+          report(
+            `已提交训练：${text(run && run.label) || text(run && run.id) || '运行记录已创建'}。到「证据与记录」查看进度。`,
+          );
+        }
+      } catch (error) {
+        report(`训练没有提交：${errorText(error)}`);
+      } finally {
+        button.disabled = false;
+      }
+    }
 
     function setBadge(label, stateName) {
       refs['robot-catalog-state'].textContent = label;
@@ -718,6 +807,12 @@
       if (phase === 'ready') renderRobots();
     });
     section.addEventListener('click', (event) => {
+      const train =
+        event.target.closest ? event.target.closest('button[data-robot-train]') : null;
+      if (train && section.contains(train)) {
+        void startTrainingFor(train);
+        return;
+      }
       const control = event.target.closest ? event.target.closest('button') : null;
       if (!control || !section.contains(control)) return;
       if (control.hasAttribute('data-robot-catalog-reload')) {
@@ -737,6 +832,12 @@
       activate(nextOptions) {
         if (nextOptions && typeof nextOptions.fetchCatalog === 'function') {
           fetchCatalog = nextOptions.fetchCatalog;
+        }
+        if (nextOptions && typeof nextOptions.startTraining === 'function') {
+          startTraining = nextOptions.startTraining;
+        }
+        if (nextOptions && typeof nextOptions.openTraining === 'function') {
+          openTraining = nextOptions.openTraining;
         }
         if (phase === 'idle' || phase === 'error') void load();
       },
@@ -763,6 +864,7 @@
     capabilitiesOf,
     canOpenRobotViewer,
     robotViewerHref,
+    trainingOf,
     normalizeCatalog,
     normalizeFilter,
     filterRobots,

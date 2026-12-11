@@ -27,7 +27,7 @@ import {
 } from '../sim2real/demonstrations.js';
 import { ExperimentError } from '../sim2real/experiment-sessions.js';
 import { redactInternalError, sendApiError, wrapAsync } from '../sim2real/http-helpers.js';
-import { requestLocalTrainingStatus } from '../sim2real/local-runner.js';
+import { isLocalRunnerConfigured, requestLocalTrainingStatus } from '../sim2real/local-runner.js';
 import {
   OriginmanMotionError,
   preparePinnedOriginmanMotion,
@@ -44,10 +44,15 @@ import {
   referenceScreenFailureMessage,
   referenceScreenFailureRetryable,
   requestRobogoTrainingStatus,
+  resolvedTaskPack,
   screenOriginmanReferenceWaitingForSlot,
   type ReferenceScreenFailure,
   type Sim2RealRobogoRunResult,
 } from '../sim2real/robogo-runner.js';
+import {
+  resolveRobotPackRunModel,
+  RobotPackTrainingError,
+} from '../sim2real/robot-pack-training.js';
 import { getRunPolicyRetention } from '../sim2real/run-policy.js';
 import type { Sim2RealAuthPort } from '../sim2real/sim2real-auth.js';
 import { Sim2RealError } from '../sim2real/sim2real-errors.js';
@@ -145,6 +150,16 @@ export interface Sim2RealRunsRouteDeps {
     owner: string | undefined,
     accountId: string,
   ) => Promise<void>;
+}
+
+/** The engine a task pack recommends; the scheduler needs it before any worker sees the request. */
+function taskPackEngine(taskId: string): string | undefined {
+  try {
+    const recommended = resolvedTaskPack(taskId)?.recommendedEngine;
+    return typeof recommended === 'string' ? recommended : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export function registerSim2RealRunsRoutes(router: Router, deps: Sim2RealRunsRouteDeps): void {
@@ -394,10 +409,55 @@ export function registerSim2RealRunsRoutes(router: Router, deps: Sim2RealRunsRou
       const owner = requestOwner(request, response, auth);
       if (owner === null) return;
       noStore(response);
-      const body =
+      let body =
         request.body && typeof request.body === 'object'
           ? (request.body as Record<string, unknown>)
           : {};
+      // A robot-pack robot arrives as `robotId` instead of `modelId`: its starting
+      // model is derived from the pack's task, then the run takes the ordinary path.
+      let robotPackRun = false;
+      if (body.robotId !== undefined) {
+        if (
+          typeof body.robotId !== 'string' ||
+          !body.robotId.trim() ||
+          Object.hasOwn(body, 'modelId')
+        ) {
+          sendApiError(
+            response,
+            400,
+            'SIM2REAL_INVALID_RUN',
+            'robotId 必须是机型 id，且不能与 modelId 同时提供。',
+            {
+              retryable: false,
+            },
+          );
+          return;
+        }
+        try {
+          const resolved = await resolveRobotPackRunModel(owner, {
+            robotId: body.robotId,
+            ...(typeof body.taskId === 'string' ? { taskId: body.taskId } : {}),
+          });
+          robotPackRun = true;
+          body = {
+            ...body,
+            modelId: resolved.model.id,
+            taskId: resolved.taskId,
+            ...(body.backend === undefined ? { backend: 'local' } : {}),
+            // A catalog click means real training; the quick check stays an explicit choice.
+            ...(body.training === undefined ? { training: { profile: 'standard' } } : {}),
+            ...(body.computeResourceId === undefined ? { computeResourceId: 'auto' } : {}),
+            ...(body.label === undefined ? { label: resolved.label } : {}),
+          };
+        } catch (error) {
+          if (!(error instanceof RobotPackTrainingError)) throw error;
+          sendApiError(response, error.status, error.code, error.message, {
+            retryable: false,
+            ...(error.details ?? {}),
+          });
+          return;
+        }
+      }
       const draft = (body.training as Record<string, unknown> | undefined)?.originmanReference;
       let composition: OriginmanMotionProvenance | undefined;
       if (draft && typeof draft === 'object' && Object.hasOwn(draft, 'composition')) {
@@ -751,6 +811,7 @@ export function registerSim2RealRunsRoutes(router: Router, deps: Sim2RealRunsRou
         ]);
         const targetEngine =
           training?.engine ??
+          (taskId ? taskPackEngine(taskId) : undefined) ??
           (taskId === ORIGINMAN_REFERENCE_TASK
             ? ORIGINMAN_REFERENCE_ENGINE
             : taskId === 'originman-dance'
@@ -772,7 +833,12 @@ export function registerSim2RealRunsRoutes(router: Router, deps: Sim2RealRunsRou
           spreadSeed: idempotencyKey ?? `${model.id}:${Date.now()}`,
           historicalRuns: history,
         });
-        if (!decision.selected) {
+        if (!decision.selected && robotPackRun && isLocalRunnerConfigured()) {
+          // A single-node deployment trains robot packs on its default local
+          // runner, which has no catalog entry the scheduler could select.
+          computeResourceId = undefined;
+          parsed.computeResourceId = undefined;
+        } else if (!decision.selected) {
           sendApiError(response, 409, 'SIM2REAL_NO_ELIGIBLE_COMPUTE_RESOURCE', decision.reason, {
             retryable: true,
             nextAction: '请检查算力资源在线状态或先执行一次健康检查后重试。',
@@ -780,16 +846,18 @@ export function registerSim2RealRunsRoutes(router: Router, deps: Sim2RealRunsRou
           });
           return;
         }
-        computeResourceId = decision.selected.id;
-        parsed.computeResourceId = decision.selected.id;
-        scheduledCompute = {
-          mode: 'auto',
-          resourceId: decision.selected.id,
-          resourceName: decision.selected.name,
-          reason: decision.reason,
-          candidateCount: decision.candidates.length,
-          eta: decision.selectedCandidate?.eta ?? null,
-        };
+        if (decision.selected) {
+          computeResourceId = decision.selected.id;
+          parsed.computeResourceId = decision.selected.id;
+          scheduledCompute = {
+            mode: 'auto',
+            resourceId: decision.selected.id,
+            resourceName: decision.selected.name,
+            reason: decision.reason,
+            candidateCount: decision.candidates.length,
+            eta: decision.selectedCandidate?.eta ?? null,
+          };
+        }
       }
       let referenceWorker: RegisteredWorker | undefined;
       if (taskId === ORIGINMAN_REFERENCE_TASK) {
