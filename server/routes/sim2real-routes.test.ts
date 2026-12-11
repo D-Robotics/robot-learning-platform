@@ -41,6 +41,7 @@ const previousMaxActiveRuns = process.env.RDK_SIM2REAL_MAX_ACTIVE_RUNS;
 const previousStudioOrigin = process.env.RDK_SIM2REAL_STUDIO_ORIGIN;
 const previousStudioExecOrigin = process.env.RDK_SIM2REAL_STUDIO_EXEC_ORIGIN;
 const previousStudioTimeout = process.env.RDK_SIM2REAL_STUDIO_UPSTREAM_TIMEOUT_MS;
+const previousRobotPacksDir = process.env.RDK_ROBOT_PACKS_DIR;
 
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => fs.rm(root, { recursive: true, force: true })));
@@ -70,6 +71,8 @@ afterEach(async () => {
   if (previousStudioTimeout === undefined)
     delete process.env.RDK_SIM2REAL_STUDIO_UPSTREAM_TIMEOUT_MS;
   else process.env.RDK_SIM2REAL_STUDIO_UPSTREAM_TIMEOUT_MS = previousStudioTimeout;
+  if (previousRobotPacksDir === undefined) delete process.env.RDK_ROBOT_PACKS_DIR;
+  else process.env.RDK_ROBOT_PACKS_DIR = previousRobotPacksDir;
 });
 
 async function fixture() {
@@ -3528,6 +3531,128 @@ describe('Sim2Real HTTP routes', () => {
       });
       expect(rejected.statusCode).toBe(400);
       expect(rejected.body).toMatchObject({ code: 'SIM2REAL_INVALID_TRAINING' });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('starts a robot-pack run from the catalog with a derived starting model', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'rdk-robot-pack-run-'));
+    roots.push(root);
+    const write = async (relative: string, value: unknown) => {
+      const file = path.join(root, relative);
+      await fs.mkdir(path.dirname(file), { recursive: true });
+      await fs.writeFile(file, JSON.stringify(value));
+    };
+    await write('adapters/trainer-robot.json', {
+      schemaVersion: 1,
+      id: 'trainer-robot',
+      displayName: 'Trainer Robot',
+      board: { platform: 'external-gpu', family: 'quadruped', model: 'Trainer Robot' },
+      actuator: { kind: 'joint', maxLinear: 0.1, maxAngular: 0.5, watchdogMs: 500 },
+      runtime: { decisionHz: 50, actionProjection: 'custom' },
+      policy: {
+        observationAdapterId: 'trainer-observation-v1',
+        actionAdapterId: 'trainer-action-v1',
+        observationSize: 36,
+        actionSize: 12,
+      },
+      capabilities: ['simulation', 'training'],
+      provenance: { kind: 'template', mock: true },
+    });
+    await write('tasks/trainer-robot-pose-hold.json', {
+      schemaVersion: 1,
+      id: 'trainer-robot-pose-hold',
+      displayName: 'Trainer Robot 保持默认站姿',
+      kind: 'mjcf-pose-hold',
+      adapterId: 'trainer-robot',
+      observationAdapterId: 'trainer-observation-v1',
+      actionAdapterId: 'trainer-action-v1',
+      recommendedEngine: 'generic-mjcf-ppo',
+      mjcfTask: { model: { path: 'models/scene.xml' } },
+      provenance: { kind: 'task-pack', mock: true },
+    });
+    await fs.mkdir(path.join(root, 'robots/trainer-robot/models'), { recursive: true });
+    await fs.writeFile(path.join(root, 'robots/trainer-robot/models/scene.xml'), '<mujoco/>');
+    await write('robots/trainer-robot/pack.json', {
+      schemaVersion: 1,
+      id: 'trainer-robot',
+      displayName: 'Trainer Robot',
+      form: 'legged',
+      adapters: ['trainer-robot'],
+      integration: { kind: 'core' },
+      simulation: { engine: 'mujoco', model: { source: 'pack', path: 'models/scene.xml' } },
+      tasks: ['trainer-robot-pose-hold'],
+      engines: ['generic-mjcf-ppo'],
+      viewer: { kind: 'mujoco-mjcf' },
+      board: { runtime: 'none' },
+      provenance: { kind: 'template', mock: true },
+      verification: { level: 'template', evidence: [] },
+    });
+    process.env.RDK_ROBOT_PACKS_DIR = root;
+    process.env.RDK_SIM2REAL_LOCAL_RUNNER_URL = 'http://127.0.0.1:18199/train';
+    delete process.env.RDK_SIM2REAL_ROBOGO_RUNNER_URL;
+    const originalFetch = globalThis.fetch;
+    const workerRequests: Record<string, unknown>[] = [];
+    globalThis.fetch = (async (_input, init) => {
+      workerRequests.push(JSON.parse(String(init?.body || '{}')) as Record<string, unknown>);
+      return new Response(JSON.stringify({ status: 'queued', runId: 'robot-pack-run-1' }), {
+        status: 202,
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as typeof fetch;
+    try {
+      const router = await fixture();
+      const first = await invoke(router, 'post', '/api/sim2real/runs', {
+        body: { robotId: 'trainer-robot', idempotencyKey: 'robot-pack-run-1' },
+      });
+      expect(first.statusCode).toBe(201);
+      expect(first.body.run).toMatchObject({
+        taskId: 'trainer-robot-pose-hold',
+        productId: 'custom',
+        label: 'Trainer Robot 保持默认站姿',
+      });
+      expect(first.body.run.training).toMatchObject({ profile: 'standard' });
+      expect(workerRequests[0]).toMatchObject({
+        contractId: 'custom-policy-trainer-robot',
+        taskId: 'trainer-robot-pose-hold',
+        task: { id: 'trainer-robot-pose-hold', recommendedEngine: 'generic-mjcf-ppo' },
+      });
+
+      const listed = await invoke(router, 'get', '/api/sim2real/models');
+      const derived = (listed.body.models as Array<{ manifest: Record<string, unknown> }>).filter(
+        (item) =>
+          (item.manifest.metadata as { source?: string } | undefined)?.source ===
+          'robot-pack:trainer-robot',
+      );
+      expect(derived).toHaveLength(1);
+      expect(derived[0].manifest.robot).toEqual({ id: 'custom', variant: 'trainer-robot' });
+      expect(derived[0].manifest.contract).toMatchObject({
+        robotId: 'custom',
+        observationSize: 36,
+        actionSize: 12,
+      });
+
+      // The second run reuses the starting model; an explicit profile is kept.
+      const again = await invoke(router, 'post', '/api/sim2real/runs', {
+        body: {
+          robotId: 'trainer-robot',
+          idempotencyKey: 'robot-pack-run-2',
+          training: { profile: 'smoke' },
+        },
+      });
+      expect(again.statusCode).toBe(201);
+      expect(again.body.run.modelId).toBe(first.body.run.modelId);
+      expect(again.body.run.training).toMatchObject({ profile: 'smoke' });
+
+      const unsupported = await invoke(router, 'post', '/api/sim2real/runs', {
+        body: { robotId: 'originman', idempotencyKey: 'robot-pack-run-3' },
+      });
+      expect(unsupported.statusCode).toBe(409);
+      expect(unsupported.body).toMatchObject({
+        code: 'ROBOT_PACK_TRAINING_UNSUPPORTED',
+        entry: 'workshop',
+      });
     } finally {
       globalThis.fetch = originalFetch;
     }

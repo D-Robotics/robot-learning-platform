@@ -17,6 +17,7 @@ import { getProductLayerManifest, type ProductLayerManifest } from '../../shared
 import type { RobotPackSummary } from '../../shared/robot-pack.js';
 import { SIM2REAL_PRODUCT_PROFILES, type Sim2RealProductProfile } from '../../shared/sim2real.js';
 import { loadRobotPacks } from './robot-pack-catalog.js';
+import { robotPackTrainingEntries, type RobotPackTrainingEntry } from './robot-pack-training.js';
 
 export interface RobotAdapterPackSummary {
   id: string;
@@ -61,6 +62,8 @@ export interface OpenPackCatalog {
   taskPacks: TaskPackSummary[];
   /** One entry per physical robot, grouped from the machine-level robot packs. */
   robots: RobotPackSummary[];
+  /** Robot id to where its training starts, so clients never offer a refused entry. */
+  robotTraining: Record<string, RobotPackTrainingEntry>;
   /** Adapter ids that no robot pack claims; the catalog stays complete but visibly so. */
   adaptersWithoutRobotPack: string[];
   productProfiles: Sim2RealProductProfile[];
@@ -283,6 +286,7 @@ export function loadOpenPackCatalog(
     adapters,
     taskPacks,
     robots: robotPacks.robots,
+    robotTraining: robotPackTrainingEntries(robotPacks),
     adaptersWithoutRobotPack: robotPacks.unclaimedAdapters,
     productProfiles: Object.values(SIM2REAL_PRODUCT_PROFILES),
     productLayers: getProductLayerManifest(),

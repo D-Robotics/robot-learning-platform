@@ -582,12 +582,14 @@ for (const mod of [
   assert.ok(modTag !== -1 && modTag < appTag, `${mod} must load BEFORE app.js`);
 }
 // ---- 机型目录（robot catalog）----
-// A pure read-only view: it lists exactly the robots the server reports and
-// must never describe one the server did not send. The static anchors below
-// keep that honest before any browser runs: all four states (not loaded,
-// loading, empty, failed) exist in markup, the failure state carries a next
-// step and a retry action, the 3D replay link is gated on a model the platform
-// can actually open, and the module has no HTML sink and no hardcoded robots.
+// A read-only catalog with exactly one action. It lists exactly the robots the
+// server reports and must never describe one the server did not send. The
+// static anchors below keep that honest before any browser runs: all four
+// states (not loaded, loading, empty, failed) exist in markup, the failure
+// state carries a next step and a retry action, the 3D replay link is gated on
+// a model the platform can actually open, the "开始训练" button is gated on the
+// server's own `robotTraining` verdict (never on capabilities), and the module
+// has no HTML sink and no hardcoded robots.
 const robotsView = fs.readFileSync(path.join(here, 'public', 'workbench-robots-view.js'), 'utf8');
 const robotsStart = html.indexOf('data-view-section="robots"');
 const robotsEnd = html.indexOf('data-view-section="simulate"');
@@ -690,6 +692,16 @@ assert.match(
   /`\$\{VIEWER_PAGE\}\?robot=\$\{encodeURIComponent\(/,
   'the 3D replay link must encode the robot id',
 );
+assert.match(
+  robotsView,
+  /value\.entry === TRAINING_OFFERED_ENTRY && text\(value\.taskId\)/,
+  'the training button must be gated on the server robotTraining verdict, never on capabilities',
+);
+assert.match(
+  robotsView,
+  /robot\.training\.offered/,
+  'every robot that is not offered training must state where training really starts',
+);
 assert.doesNotMatch(
   robotsView,
   /innerHTML|outerHTML|insertAdjacentHTML|document\.write/,
@@ -721,6 +733,16 @@ assert.match(
   app,
   /request\(globalThis\.SimRobotsView\.CATALOG_ENDPOINT\)/,
   'the catalog must reuse the app.js request helper (base path, auth gate, error mapping)',
+);
+assert.match(
+  app,
+  /startTraining: async \(\{ robotId \}\) => \{[\s\S]{0,400}?request\('\/v1\/duck\/runs'/,
+  'catalog training must be submitted through the app.js request helper, not a bare fetch',
+);
+assert.match(
+  app,
+  /async function openRobotPackTraining\(run\)/,
+  'a run started from the catalog must open on the same progress card as a manual submission',
 );
 for (const selector of [
   '.robot-catalog-list',

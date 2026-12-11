@@ -241,7 +241,7 @@
               <span class="nav-index" aria-hidden="true">◇</span><span><strong>项目概况</strong><small>项目、机器人、任务与进度</small></span>
             </button>
             <button class="nav-item" type="button" data-view-target="robots">
-              <span class="nav-index" aria-hidden="true">▤</span><span><strong>机型目录</strong><small>支持的机器人、能力与验证等级</small></span>
+              <span class="nav-index" aria-hidden="true">▤</span><span><strong>机型目录</strong><small>支持的机器人、能力、验证等级与训练入口</small></span>
             </button>
             <button class="nav-item" type="button" data-agent-open>
               <span class="nav-index" aria-hidden="true">✦</span><span><strong>Agent 助手</strong><small>浮层对话 · 执行受控操作 ↗</small></span>
@@ -726,7 +726,8 @@
             </form>
           </section>
 
-          <!-- 机型目录：只读展示服务端机型包（GET /api/v1/duck/catalog/packs）。
+          <!-- 机型目录：展示服务端机型包（GET /api/v1/duck/catalog/packs），并按服务端
+               给出的 robotTraining 判定提供「开始训练」入口。
                未读取 / 读取中 / 为空 / 读取失败 四种状态都是下面的静态标记；
                workbench-robots-view.js 只切换 hidden 并填充列表，读取失败时
                不会用示例数据代替真实目录。 -->
@@ -746,10 +747,10 @@
             <div class="records-layout records-single">
               <article class="panel robot-catalog-panel" id="robot-catalog-panel" aria-labelledby="robot-catalog-title" aria-busy="false">
                 <div class="panel-heading panel-heading-lean">
-                  <span><small>只读目录</small><h2 id="robot-catalog-title">平台支持的机器人</h2></span>
+                  <span><small>目录与训练入口</small><h2 id="robot-catalog-title">平台支持的机器人</h2></span>
                   <span id="robot-catalog-state" class="state-badge state-neutral">未读取</span>
                 </div>
-                <p class="small-note">目录由服务端按机型包汇总，只读；数据来自 <code>GET /api/v1/duck/catalog/packs</code>。验证等级取自机型包的声明与归档证据，页面不自行推断：模板级（未验证）= 尚无任何预检或仿真核对；契约验证级 = 契约经板卡预检或仿真核对；真机验证级 = 有已归档的真机现场证据。</p>
+                <p class="small-note">目录由服务端按机型包汇总；数据来自 <code>GET /api/v1/duck/catalog/packs</code>。训练入口同样由服务端判定（<code>robotTraining</code>）：只有平台能直接训练的机型才显示「开始训练」，其余机型写明训练从哪里开始。验证等级取自机型包的声明与归档证据，页面不自行推断：模板级（未验证）= 尚无任何预检或仿真核对；契约验证级 = 契约经板卡预检或仿真核对；真机验证级 = 有已归档的真机现场证据。</p>
                 <div class="robot-catalog-toolbar" id="robot-catalog-toolbar" role="group" aria-label="机型筛选" hidden>
                   <label class="field-label robot-catalog-filter">形态
                     <select id="robot-catalog-form"></select>
