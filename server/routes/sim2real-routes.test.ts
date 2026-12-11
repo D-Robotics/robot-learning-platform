@@ -3618,6 +3618,9 @@ describe('Sim2Real HTTP routes', () => {
         taskId: 'trainer-robot-pose-hold',
         task: { id: 'trainer-robot-pose-hold', recommendedEngine: 'generic-mjcf-ppo' },
       });
+      // The recommended engine must reach the Worker: one that registered it has no
+      // default engine and refuses a request naming none (503 engine_executable_unavailable).
+      expect(workerRequests[0].training).toMatchObject({ engine: 'generic-mjcf-ppo' });
 
       const listed = await invoke(router, 'get', '/api/sim2real/models');
       const derived = (listed.body.models as Array<{ manifest: Record<string, unknown> }>).filter(
@@ -3633,17 +3636,24 @@ describe('Sim2Real HTTP routes', () => {
         actionSize: 12,
       });
 
-      // The second run reuses the starting model; an explicit profile is kept.
+      // The second run reuses the starting model; an explicit profile and engine are kept.
       const again = await invoke(router, 'post', '/api/sim2real/runs', {
         body: {
           robotId: 'trainer-robot',
           idempotencyKey: 'robot-pack-run-2',
-          training: { profile: 'smoke' },
+          training: { profile: 'smoke', engine: 'generic-mjcf-ppo' },
         },
       });
       expect(again.statusCode).toBe(201);
       expect(again.body.run.modelId).toBe(first.body.run.modelId);
-      expect(again.body.run.training).toMatchObject({ profile: 'smoke' });
+      expect(again.body.run.training).toMatchObject({
+        profile: 'smoke',
+        engine: 'generic-mjcf-ppo',
+      });
+      expect(workerRequests[1].training).toMatchObject({
+        profile: 'smoke',
+        engine: 'generic-mjcf-ppo',
+      });
 
       const unsupported = await invoke(router, 'post', '/api/sim2real/runs', {
         body: { robotId: 'originman', idempotencyKey: 'robot-pack-run-3' },
