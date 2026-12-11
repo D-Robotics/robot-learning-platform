@@ -44,6 +44,8 @@ import {
 import { registerHostedDatasetRoutes } from './sim2real-hosted-dataset-routes.js';
 import { HOSTED_DATASET_SCHEME } from '../sim2real/hosted-dataset.js';
 import { compareRuns } from '../sim2real/run-comparison.js';
+import { buildTaskScoreboards } from '../sim2real/task-scoreboard.js';
+import { loadOpenPackCatalog } from '../sim2real/pack-catalog.js';
 import { sendApiError, wrapAsync } from '../sim2real/http-helpers.js';
 import { deriveRdkGoldenPath } from '../../shared/rdk-golden-path.js';
 
@@ -796,6 +798,35 @@ export function registerSim2RealWorkspaceRoutes(
         ranking: report.rows,
         bestRunId: report.bestRunId,
         summary: report.summary,
+      });
+    }),
+  );
+
+  // Standard-task scoreboard: runs are grouped by the kind of their task pack,
+  // and each robot is ranked by its best evaluated run. Read-only; every
+  // number is archived evaluation evidence.
+  router.get(
+    api('/tasks/scoreboard'),
+    wrapAsync(async (request, response) => {
+      const owner = deps.requestOwner(request, response);
+      if (owner === null) return;
+      response.setHeader('Cache-Control', 'no-store');
+      const taskId = cleanText(request.query.taskId, 80).toLowerCase();
+      const catalog = loadOpenPackCatalog();
+      const report = buildTaskScoreboards(await listSim2RealRuns(owner), {
+        robots: catalog.robots,
+        taskNames: new Map(catalog.taskPacks.map((task) => [task.id, task.displayName])),
+        taskKinds: new Map(catalog.taskPacks.map((task) => [task.id, task.kind])),
+      });
+      const tasks = taskId
+        ? report.tasks.filter((task) => task.taskId.toLowerCase() === taskId)
+        : report.tasks;
+      response.json({
+        ok: true,
+        total: tasks.length,
+        tasks,
+        runsConsidered: report.runsConsidered,
+        runsWithoutEvaluation: report.runsWithoutEvaluation,
       });
     }),
   );

@@ -13204,3 +13204,105 @@ body.has-guest-gate .view-section:not([hidden]) {
   font-size: var(--fs-body);
   font-weight: 650;
 }
+
+/* ---- 标准任务成绩单（standard-task scoreboard）----
+   外框复用 sim-context-panel，读取中 / 为空 / 读取失败 / 服务端提示复用目录
+   同名状态框；这里只定义排名结构：任务分组 → 有序列表 → 行（名次、机型、
+   结论徽章、成绩芯片）。全部靠 grid / flex-wrap 收行，不需要断点覆盖，
+   颜色与字号一律走 tokens.css。 */
+.robot-scoreboard {
+  margin: 16px 0 0;
+}
+
+.robot-scoreboard-tasks {
+  display: grid;
+  gap: 16px;
+  margin: 12px 0 0;
+}
+
+.robot-scoreboard-task {
+  display: grid;
+  gap: 8px;
+}
+
+/* 任务标题（h4）与区块标题（h3）同为正文字号，只把字重降一级：
+   它从属于「标准任务成绩单」，不能在视觉上压过上一级。 */
+.robot-scoreboard-task-title {
+  margin: 0;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.robot-scoreboard-task .small-note {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.robot-scoreboard-ranking {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.robot-scoreboard-row {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--ui-radius-md);
+  background: var(--panel);
+  font-size: var(--fs-body);
+}
+
+.robot-scoreboard-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.robot-scoreboard-rank {
+  flex: none;
+  color: var(--muted-strong);
+  font-family: var(--font-label);
+  font-size: var(--fs-meta);
+  white-space: nowrap;
+}
+
+.robot-scoreboard-robot {
+  min-width: 0;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.robot-scoreboard-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.robot-scoreboard-fact {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel-soft);
+  color: var(--muted-strong);
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+}
+
+.robot-scoreboard-meta {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
