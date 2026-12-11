@@ -935,17 +935,20 @@ describe('session issuer', () => {
   });
 
   it('clamps the session lifetime and refuses to mint without a secret', () => {
+    // A wall-clock bound is off by however long the issuer takes, which failed
+    // CI by one millisecond; a fixed clock makes the clamp exact.
+    const issuedAt = Date.UTC(2026, 11, 12);
     const issuer = createLocalAccountSessionIssuer({
       secret: SECRET,
       ttlMs: 30 * 24 * 60 * 60 * 1000,
+      now: () => issuedAt,
     });
-    const fixedNow = Date.now();
     const session = issuer({
       principal: { accountId: 'local:alice', roles: ['editor'] },
       secure: false,
     });
-    expect((session as { expiresAt: number }).expiresAt - fixedNow).toBeLessThanOrEqual(
-      LOCAL_ACCOUNT_SESSION_TTL_MS,
+    expect((session as { expiresAt: number }).expiresAt).toBe(
+      issuedAt + LOCAL_ACCOUNT_SESSION_TTL_MS,
     );
     withEnv('RDK_STUDIO_COOKIE_SECRET', undefined);
     withEnv('RDK_STUDIO_COOKIE_SECRET_PREVIOUS', undefined);
