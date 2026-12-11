@@ -244,6 +244,63 @@ export const DEPLOYMENT_RECORD_BOARD_RUN_TOOL = {
   annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
 };
 
+/** Same name and filters as the platform's own `rdk_robots_list`; the retained core does not ship it yet. */
+export const ROBOTS_LIST_TOOL = {
+  name: 'rdk_robots_list',
+  title: '机型目录',
+  description:
+    '列出平台当前支持的机器人（机型包）：形态、验证等级、可用能力、仿真模型状态与训练入口。被问“有哪些机器人 / 支持什么机型 / 某机型能不能训练”时调用；可按 form、verificationLevel、engine、adapterId 筛选。回执里每台机型的 training.entry 是平台自己的判定：robot-pack 表示可以直接调 rdk_robot_train 发起训练，workbench / workshop / unsupported 会写明训练从哪里开始。只读，不创建任何任务。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      form: {
+        type: 'string',
+        enum: ['wheeled', 'legged', 'arm', 'humanoid', 'other'],
+        description: '按形态筛选。',
+      },
+      verificationLevel: {
+        type: 'string',
+        enum: ['template', 'contract-verified', 'hardware-verified'],
+        description: '按验证等级筛选：template 表示尚未验证。',
+      },
+      engine: {
+        type: 'string',
+        maxLength: 64,
+        description: '只列声明了该引擎的机型，如 generic-mjcf-ppo。',
+      },
+      adapterId: { type: 'string', maxLength: 64, description: '只列使用该契约的机型。' },
+    },
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
+};
+
+export const ROBOT_TRAIN_TOOL = {
+  name: 'rdk_robot_train',
+  title: '从机型目录直接发起训练',
+  description:
+    '为一台机型包机器人发起训练，不需要预先准备策略：平台按该机型的任务包推导起步模型（账号下首次创建，之后复用）。传 robotId（取自 rdk_robots_list）；省略 taskId 用该机型第一个可训练任务，省略 profile 用 standard。引擎在 CPU 上按自己的档位表执行并如实记录，预算不足时质量门会判未通过，那是正确结果。只有 training.entry=robot-pack 的机型能从这里发起，其余返回 ROBOT_PACK_TRAINING_UNSUPPORTED 并说明真实入口。提交后用 rdk_training_status 或 rdk_run_logs 跟进；该操作占用训练算力，动真机前请与用户确认机型。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      robotId: {
+        type: 'string',
+        pattern: '^[a-z][a-z0-9-]{1,63}$',
+        description: '机型 id，取自 rdk_robots_list。',
+      },
+      taskId: { type: 'string', maxLength: 64, description: '可选：该机型包里的任务 id。' },
+      profile: {
+        type: 'string',
+        enum: ['smoke', 'standard'],
+        description: '可选：训练档位。smoke 为快检，预算小；默认 standard。',
+      },
+    },
+    required: ['robotId'],
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+};
+
 export function parseBoardRunSummaryInput(input = {}) {
   let extracted = {};
   if (typeof input.summaryJson === 'string' && input.summaryJson.trim()) {
@@ -665,6 +722,8 @@ export const EXPERIENCE_TOOLS = [
   ORIGINMAN_TELEOP_CONFIGURE_TOOL,
   ORIGINMAN_TELEOP_ACTION_TOOL,
   DEPLOYMENT_RECORD_BOARD_RUN_TOOL,
+  ROBOTS_LIST_TOOL,
+  ROBOT_TRAIN_TOOL,
   DANCE_REPLAY_READ_TOOL,
   ...WORKSHOP_TOOLS,
   DEVELOPMENT_TARGET_TOOL,

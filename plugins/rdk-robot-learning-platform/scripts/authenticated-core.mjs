@@ -1654,6 +1654,71 @@ export async function connectAuthenticatedCore({
       );
       return { ...result, workspaceAccountId: accountId };
     },
+    async readRobotCatalog(args = {}, { signal } = {}) {
+      const { accountId, cookie } = await verifiedWorkspaceSession();
+      const params = new URLSearchParams();
+      for (const field of ['engine', 'adapterId']) {
+        if (typeof args?.[field] === 'string' && args[field].trim())
+          params.set(field, args[field].trim());
+      }
+      const payload = await readWorkspaceJson(
+        `/catalog/packs?${params.toString()}`,
+        signal,
+        accountId,
+        {},
+        cookie,
+      );
+      const training =
+        payload.robotTraining && typeof payload.robotTraining === 'object'
+          ? payload.robotTraining
+          : {};
+      const robots = (Array.isArray(payload.robots) ? payload.robots : [])
+        .filter((robot) => robot && typeof robot.id === 'string')
+        .filter(
+          (robot) =>
+            (!args?.form || robot.form === args.form) &&
+            (!args?.verificationLevel || robot.verificationLevel === args.verificationLevel),
+        )
+        .map((robot) => ({
+          id: robot.id,
+          displayName: robot.displayName,
+          form: robot.form,
+          verificationLevel: robot.verificationLevel,
+          mock: robot.mock,
+          capabilities: robot.capabilities,
+          tasks: robot.tasks,
+          engines: robot.engines,
+          simulationModel: robot.simulation?.modelState ?? null,
+          training: training[robot.id] ?? null,
+        }));
+      return { ok: true, robots, workspaceAccountId: accountId };
+    },
+    async startRobotTraining(args = {}, { signal } = {}) {
+      const { accountId, cookie } = await verifiedWorkspaceSession();
+      const requestSignal = AbortSignal.any([
+        AbortSignal.timeout(60_000),
+        ...(signal ? [signal] : []),
+      ]);
+      const result = await readWorkspaceJson(
+        '/runs',
+        requestSignal,
+        accountId,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            robotId: String(args.robotId).trim(),
+            idempotencyKey: `robot-pack-${randomBytes(16).toString('hex')}`,
+            ...(typeof args.taskId === 'string' && args.taskId.trim()
+              ? { taskId: args.taskId.trim() }
+              : {}),
+            ...(args.profile ? { training: { profile: args.profile } } : {}),
+          }),
+        },
+        cookie,
+      );
+      return { ...result, workspaceAccountId: accountId };
+    },
     async submitOriginmanMotion(args, { signal, expectedAccountId } = {}) {
       const { accountId, cookie } = await verifiedWorkspaceSession();
       assertMotionAccount(accountId, expectedAccountId);

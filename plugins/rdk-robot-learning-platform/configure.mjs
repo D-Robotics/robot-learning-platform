@@ -33,6 +33,7 @@ export const STUDIO_READONLY_TOOLS = [
   'rdk_evaluations_list',
   'rdk_lineage_get',
   'rdk_compute_resources_list',
+  'rdk_robots_list',
   'rdk_device_discover',
   'rdk_board_health',
   'rdk_board_station_status',
