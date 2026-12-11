@@ -148,6 +148,10 @@ r = poseWeight * exp(-mse / poseSigmaRad²)        mse: 被驱动关节上 (q - 
 - 质量门（`qualityGate`）默认 `minSuccessRate 0.8`、`gateOn: "ciLowerBound"`、
   `ablation.requireBaseline: true`：成功率按 Wilson 下界判定，缺少基线或指标即 FAIL。
   与 starter-ppo 及 TS 侧 `validateTaskPackEvalForRelease` 的 fail-closed 语义一致。
+- **姿态消融**：默认 `ablation.maxBaselinePoseErrorRatio: 1.0`。只要评测了基线，训练后
+  策略的末态姿态误差就不得劣于零动作基线，否则 FAIL。原因是稳定站姿下基线已把成功率
+  占满，成功率分不出“训练过”和“什么都不做”。任务可以显式放宽该比值；设为 `null` 关闭
+  这条规则（不建议）。实测见下文「预算与质量门」。
 - 报告写入 `eval-report.json` 并嵌入 `result.taskEvaluation`：`trained` / `baseline`
   → `envelopes.nominal` → `episodes`、`successRate`、`successRateCiLow/High`、
   `fallRate`、`fallRateCiLow/High`、`nonFiniteRate`、`poseErrorFailRate`、
@@ -323,6 +327,18 @@ Python 3.9.6、numpy 2.0.2、torch 2.8.0、mujoco 3.3.7、onnx 1.19.1、onnxrunt
 | 质量门 | PASS |
 | `policy.onnx` | 输入 `observation [batch, 36]`、输出 `action [batch, 12]`；ONNX Runtime 与 torch 的最大绝对差 5.36e-07（256 行，容差 1e-4）；92,418 字节 |
 | 耗时 | 训练 228.6 s、评测 8.2 s、引擎总计 238.0 s（进程墙钟 239.1 s） |
+
+**预算与质量门（Go2，默认任务参数，收紧后的姿态消融，各 20 评测回合）**
+
+| 预算 | 训练后末态姿态误差 | 零动作基线 | 质量门 |
+| --- | --- | --- | --- |
+| 40 迭代 × 16 环境（15,360 步） | 0.1154 rad | 0.0480 rad | FAIL：劣于基线 |
+| 120 迭代 × 32 环境（92,160 步） | 0.0944 rad | 0.0480 rad | FAIL：劣于基线 |
+| 300 迭代 × 64 环境（460,800 步） | 0.0271 rad | 0.0475 rad | PASS |
+
+训练早期策略在探索，姿态误差先变差再变好。小预算运行被判失败是正确结果，因此部署侧
+的预算上限不应低于 standard 档；用 `RDK_GENERIC_MJCF_ITERATIONS` / `RDK_GENERIC_MJCF_ENVS`
+压低上限会让该机型的每次运行都过不了门。
 
 解读：训练后的策略确实保持了姿态（50/50），但零动作基线同样是 50/50——Go2 的
 `home` 站姿在 PD 伺服下本身稳定，训练期间完成的 1,152 个回合没有一个触发终止。训练
