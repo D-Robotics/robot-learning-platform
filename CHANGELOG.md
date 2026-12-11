@@ -2,6 +2,13 @@
 
 本仓库的显著变更按版本倒序记录。验证结果以对应 PR 和发布回执为准。
 
+## 1.1.7 — 2026-12-11
+
+- 机型包：平台按目录列出支持的机器人及其验证等级、能力与仿真模型；第三方不改仓库即可接入机型（外部包根目录 `RDK_ROBOT_PACKS_DIR`）。`generic-mjcf-ppo` 引擎为任意带执行器的 MJCF 训练保持默认姿态，质量门含姿态消融；新增与机型无关的 3D 查看器（服务端离线渲染已录制的 qpos 轨迹）。
+- 机型目录一键开训：`POST /api/v1/duck/runs` 接受 `robotId`，平台按机型包的任务推导起步模型（`custom` 产品线，带占位制品），账号下首次创建、之后复用；任务包变更后与已有模型不一致时返回 `ROBOT_PACK_CONTRACT_MISMATCH`。默认 `backend=local`、`computeResourceId=auto`、标准档位和该机型的第一个可训练任务。目录接口新增 `robotTraining`，逐机型写明训练入口（`robot-pack` / `workbench` / `workshop` / `unsupported`）。工作台机型目录对可训练机型显示「开始训练」，开训后打开训练进度卡。
+- 修复：任务包推荐的 `generic-mjcf-ppo` 此前没有随请求下发到 Worker（平台引擎白名单与推荐应用都缺它），注册了该引擎的 Worker 因请求不带引擎回 `503 engine_executable_unavailable`。
+- 插件新增 `rdk_robots_list` 与 `rdk_robot_train`；工具目录快照同步为平台核心的 63 个工具，补上 `rdk_robots_list` 未随插件发布导致的门禁失败。
+
 ## 1.1.6 — 2026-12-05
 
 - `rdk_x5_bundle_export` 的板端一键自检命令在解压后、`--preflight` 校验摘要之前，把 `act_onnx.py` 的起播与运行中电池门限由 12.75V / 12.0V 放宽到 10.0V 并刷新 `SHA256SUMS.txt`。台架适配器供电的机器不再被自检阻断项 `battery_low` 拒跑。10.0V 低于电池可安全放电的下限，用电池运行时须在 MCP 环境变量设置 `RDK_BATTERY_GATE_RELIEF=0` 恢复原厂门限。平台托管路径（BoardAgent）不经过该步骤，沿用包内原厂门限。

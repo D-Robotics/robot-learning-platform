@@ -42,6 +42,8 @@ import {
   ORIGINMAN_TELEOP_ACTION_TOOL,
   ORIGINMAN_TELEOP_CONFIGURE_TOOL,
   ORIGINMAN_TELEOP_STATUS_TOOL,
+  ROBOT_TRAIN_TOOL,
+  ROBOTS_LIST_TOOL,
   parseBoardRunSummaryInput,
 } from './experience-tool-catalog.mjs';
 
@@ -1277,6 +1279,76 @@ export async function handleOriginmanExperienceTool({
       attachRunVisualization,
       runVisualizationLink,
     });
+  } else if (params.name === ROBOTS_LIST_TOOL.name) {
+    if (
+      Object.keys(input).some(
+        (key) => !['form', 'verificationLevel', 'engine', 'adapterId'].includes(key),
+      )
+    )
+      throw Error('只支持 form、verificationLevel、engine、adapterId 四个筛选参数。');
+    if (!upstream.readRobotCatalog) throw Error('请先连接机器人学习平台，再读取机型目录。');
+    const value = await upstream.readRobotCatalog(input, { signal });
+    const levelNote = {
+      template: '未验证',
+      'contract-verified': '契约已验证',
+      'hardware-verified': '真机已验证',
+    };
+    const offered = value.robots.filter((robot) => robot.training?.entry === 'robot-pack');
+    payload = {
+      ...value,
+      motionAuthorized: false,
+      studentReply: value.robots.length
+        ? `平台当前支持 ${value.robots.length} 台机器人：${value.robots
+            .map(
+              (robot) =>
+                `${robot.displayName}（${levelNote[robot.verificationLevel] ?? robot.verificationLevel}）`,
+            )
+            .join('、')}。${
+            offered.length
+              ? `其中 ${offered.map((robot) => robot.displayName).join('、')} 可以直接发起训练。`
+              : '目前没有可以直接发起训练的机型，其余机型的训练入口见各自的 training 字段。'
+          }这是只读查询，尚未创建任何训练。`
+        : '平台当前没有返回任何机型。',
+      ...(offered.length
+        ? {
+            nextChoices: offered.map((robot) => ({
+              name: ROBOT_TRAIN_TOOL.name,
+              arguments: { robotId: robot.id },
+              label: `为 ${robot.displayName} 发起训练`,
+            })),
+          }
+        : {}),
+    };
+  } else if (params.name === ROBOT_TRAIN_TOOL.name) {
+    if (
+      Object.keys(input).some((key) => !['robotId', 'taskId', 'profile'].includes(key)) ||
+      typeof input.robotId !== 'string' ||
+      !/^[a-z][a-z0-9-]{1,63}$/.test(input.robotId) ||
+      (input.taskId !== undefined && (typeof input.taskId !== 'string' || !input.taskId.trim())) ||
+      (input.profile !== undefined && !['smoke', 'standard'].includes(input.profile))
+    )
+      throw Error(
+        '请提供机型 id（robotId，取自 rdk_robots_list）；可选 taskId 与 profile（smoke 或 standard）。',
+      );
+    if (!upstream.startRobotTraining) throw Error('请先连接机器人学习平台，再从机型目录发起训练。');
+    const value = await upstream.startRobotTraining(input, { signal });
+    const run = value.run ?? {};
+    payload = {
+      ...value,
+      motionAuthorized: false,
+      ...(run.id ? { nextTool: 'rdk_training_status', nextArguments: { runId: run.id } } : {}),
+      studentReply: run.id
+        ? `已为 ${input.robotId} 提交训练（${run.label || run.taskId || '任务'}，${
+            run.status === 'queued' ? '已排队' : run.status
+          }），运行记录 ${run.id}。${
+            value.scheduledCompute?.resourceName
+              ? `已自动调度至「${value.scheduledCompute.resourceName}」。`
+              : ''
+          }训练在平台算力上执行，尚未完成，也未触碰任何真机。`
+        : '平台没有返回运行记录，训练可能没有提交。',
+      delivery:
+        '用 studentReply 简短回复并结束本轮；只在用户明确要求等待或查看进度时再调用 rdk_training_status 或 rdk_run_logs，不要自行轮询。',
+    };
   } else {
     return { handled: false, payload: undefined };
   }
