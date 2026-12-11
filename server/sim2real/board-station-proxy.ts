@@ -429,7 +429,7 @@ function uniqueHeredocDelimiter(body: string, prefix: string): string {
   return `__${prefix}_${Date.now().toString(36)}_${randomBytes(12).toString('hex')}__`;
 }
 
-function studioBridgePythonCommand(
+function studioBridgePythonCommandBase(
   pathname: string,
   options: StationAgentFetchOptions,
   token: string,
@@ -448,21 +448,93 @@ function studioBridgePythonCommand(
     timeoutSec: Math.max(12, Math.ceil(timeoutSec)),
     maxBytes: snapshot ? MAX_STATION_SNAPSHOT_BYTES : MAX_STATION_JSON_BYTES,
   });
-  const base = `PYTHONIOENCODING=utf-8 PYTHONUTF8=1 python3 -c ${shellQuote(STUDIO_BRIDGE_PYTHON_REQUEST)} ${shellQuote(config)}`;
-  if (!hasBody) return base;
+  return `PYTHONIOENCODING=utf-8 PYTHONUTF8=1 python3 -c ${shellQuote(STUDIO_BRIDGE_PYTHON_REQUEST)} ${shellQuote(config)}`;
+}
+
+function studioBridgePythonCommand(
+  pathname: string,
+  options: StationAgentFetchOptions,
+  token: string,
+  agentPort: number,
+  snapshot = false,
+  timeoutSec = 12,
+): string {
+  const base = studioBridgePythonCommandBase(
+    pathname,
+    options,
+    token,
+    agentPort,
+    snapshot,
+    timeoutSec,
+  );
+  if (options.body === undefined) return base;
   const delimiter = uniqueHeredocDelimiter(options.body as string, 'RDK_PY_BODY');
   return `${base} <<'${delimiter}'\n${options.body as string}\n${delimiter}`;
 }
 
 const MAX_CURL_INLINE_BODY_BYTES = 32 * 1024;
 
-function studioBridgeCommand(
+// The Studio host runs one command through a shell, and Linux caps a single
+// argv element at 131072 bytes. A body above the inline budget therefore never
+// travels inside the command: it is staged as base64 chunks, one small exec
+// call each, and the final call decodes the staged file and sends it. `set -C`
+// keeps a guessed file name from following a pre-existing symlink.
+const STUDIO_BRIDGE_STAGE_CHUNK_BYTES = 48 * 1024;
+const STUDIO_BRIDGE_STAGE_DECODE_PYTHON =
+  "import base64,sys;sys.stdout.buffer.write(base64.b64decode(open(sys.argv[1],'rb').read()))";
+
+function studioBridgeStageCommand(stagePath: string, chunk: string, create: boolean): string {
+  if (!chunk || !/^[A-Za-z0-9+/=]+$/.test(chunk)) {
+    throw new Error('studio bridge staging chunk must be non-empty base64');
+  }
+  return create
+    ? `umask 077; set -C; : > ${shellQuote(stagePath)} && printf '%s' ${shellQuote(chunk)} >> ${shellQuote(stagePath)}`
+    : `umask 077; printf '%s' ${shellQuote(chunk)} >> ${shellQuote(stagePath)}`;
+}
+
+function studioBridgeStageCleanupCommand(stagePath: string): string {
+  return `rm -f ${shellQuote(`${stagePath}.b64`)} ${shellQuote(`${stagePath}.body`)}`;
+}
+
+function studioBridgeStagedCommand(
   pathname: string,
   options: StationAgentFetchOptions,
   token: string,
   agentPort: number,
   timeoutMs = 12_000,
-): string | null {
+  stagePath: string,
+): string {
+  const method = shellQuote(options.method ?? 'GET');
+  const timeoutSec = Math.max(12, Math.ceil(timeoutMs / 1000));
+  const auth = token ? ` -H ${shellQuote(`Authorization: Bearer ${token}`)}` : '';
+  const url = shellQuote(`http://127.0.0.1:${agentPort}${pathname}`);
+  const encoded = shellQuote(`${stagePath}.b64`);
+  const decoded = shellQuote(`${stagePath}.body`);
+  const cleanup = studioBridgeStageCleanupCommand(stagePath);
+  const python = studioBridgePythonCommandBase(
+    pathname,
+    options,
+    token,
+    agentPort,
+    false,
+    timeoutSec,
+  );
+  return [
+    'umask 077; decode_rc=0',
+    `if command -v base64 >/dev/null 2>&1; then base64 -d < ${encoded} > ${decoded} || decode_rc=$?`,
+    `else python3 -c ${shellQuote(STUDIO_BRIDGE_STAGE_DECODE_PYTHON)} ${encoded} > ${decoded} || decode_rc=$?; fi`,
+    `if [ "$decode_rc" != 0 ] || [ ! -s ${decoded} ]; then ${cleanup}; exit 78; fi`,
+    'if command -v curl >/dev/null 2>&1; then',
+    `  curl --silent --show-error --max-time ${timeoutSec} -w '\\n__RDK_HTTP_STATUS__:%{http_code}' -X ${method}${auth} -H ${shellQuote('Accept: application/json')} -H ${shellQuote('Content-Type: application/json')} --data-binary @${decoded} ${url}; rc=$?`,
+    'else',
+    `  ${python} < ${decoded}; rc=$?`,
+    'fi',
+    cleanup,
+    'exit $rc',
+  ].join('\n');
+}
+
+function studioBridgePathAllowed(pathname: string, method: string): boolean {
   const allowed = new Set([
     '/healthz',
     '/v1/onboarding/preflight',
@@ -492,41 +564,42 @@ function studioBridgeCommand(
     '/v1/station/originman/teleop',
     '/v1/station/originman/teleop/stop',
   ]);
-  if (!allowed.has(pathname)) return null;
-  const method = options.method ?? 'GET';
+  if (!allowed.has(pathname)) return false;
   if (
     ['/v1/onboarding/preflight', '/v1/station/policy/files'].includes(pathname) &&
     method !== 'GET'
   )
-    return null;
+    return false;
+  return true;
+}
+
+function studioBridgeCommand(
+  pathname: string,
+  options: StationAgentFetchOptions,
+  token: string,
+  agentPort: number,
+  timeoutMs = 12_000,
+): string | null {
+  const method = options.method ?? 'GET';
+  if (!studioBridgePathAllowed(pathname, method)) return null;
   const timeoutSec = Math.max(12, Math.ceil(timeoutMs / 1000));
   const auth = token ? ` -H ${shellQuote(`Authorization: Bearer ${token}`)}` : '';
   const url = shellQuote(`http://127.0.0.1:${agentPort}${pathname}`);
   const bodyBytes = options.body !== undefined ? Buffer.byteLength(options.body, 'utf8') : 0;
-  const useStdinCurl = options.body !== undefined && bodyBytes > MAX_CURL_INLINE_BODY_BYTES;
+  // A body above the inline budget is staged by the caller; it must never be
+  // built into this single command (see STUDIO_BRIDGE_STAGE_CHUNK_BYTES).
+  if (bodyBytes > MAX_CURL_INLINE_BODY_BYTES) return null;
   // Do not use curl --fail: a 409 from BoardAgent is a deliberate safety
   // refusal (for example, drive/policy switches are off) and its JSON body
   // must reach the browser intact. Append the real HTTP status sentinel so
   // 401/403/409/500 responses never masquerade as HTTP 200.
-  let curl: string;
-  if (useStdinCurl) {
-    const b64 = Buffer.from(options.body as string, 'utf8').toString('base64');
-    const delimiter = uniqueHeredocDelimiter(b64, 'RDK_CURL_B64');
-    curl =
-      `base64 -d <<'${delimiter}' | curl --silent --show-error --max-time ${timeoutSec} -w '\\n__RDK_HTTP_STATUS__:%{http_code}' -X ${shellQuote(method)}${auth} -H ${shellQuote('Accept: application/json')} -H ${shellQuote('Content-Type: application/json')} --data-binary @- ${url}\n` +
-      `${b64}\n${delimiter}`;
-  } else {
-    const body =
-      options.body !== undefined
-        ? ` -H ${shellQuote('Content-Type: application/json')} --data-binary ${shellQuote(options.body)}`
-        : '';
-    curl = `curl --silent --show-error --max-time ${timeoutSec} -w '\\n__RDK_HTTP_STATUS__:%{http_code}' -X ${shellQuote(method)}${auth} -H ${shellQuote('Accept: application/json')}${body} ${url}`;
-  }
+  const body =
+    options.body !== undefined
+      ? ` -H ${shellQuote('Content-Type: application/json')} --data-binary ${shellQuote(options.body)}`
+      : '';
+  const curl = `curl --silent --show-error --max-time ${timeoutSec} -w '\\n__RDK_HTTP_STATUS__:%{http_code}' -X ${shellQuote(method)}${auth} -H ${shellQuote('Accept: application/json')}${body} ${url}`;
   const python = studioBridgePythonCommand(pathname, options, token, agentPort, false, timeoutSec);
-  const curlReady = useStdinCurl
-    ? 'command -v curl >/dev/null 2>&1 && command -v base64 >/dev/null 2>&1'
-    : 'command -v curl >/dev/null 2>&1';
-  return `if ${curlReady}; then\n${curl}\nelse\n${python}\nfi`;
+  return `if command -v curl >/dev/null 2>&1; then\n${curl}\nelse\n${python}\nfi`;
 }
 
 function studioBridgeSnapshotCommand(token: string, agentPort: number): string {
@@ -544,21 +617,15 @@ function studioBridgeSnapshotCommand(token: string, agentPort: number): string {
   return `if command -v curl >/dev/null 2>&1; then ${curl}; else ${python}; fi`;
 }
 
-async function studioBridgeAgentJson(
-  pathname: string,
-  options: StationAgentFetchOptions,
-  token: string,
-  timeoutMs: number,
-): Promise<StationAgentJson | null> {
-  const config = studioBridgeConfig();
-  const deviceId = String(options.deviceId || config?.deviceId || '').trim();
-  const cookie = safeStudioBridgeCookie(options.cookieHeader);
-  const requestOrigin = studioBridgeRequestOrigin();
-  if (!config || !deviceId || !cookie || !requestOrigin) return null;
-  const command = studioBridgeCommand(pathname, options, token, config.agentPort, timeoutMs);
-  if (!command) return null;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+/** One command execution on the Studio host. Transport failures return null. */
+async function studioBridgeExec(
+  config: NonNullable<ReturnType<typeof studioBridgeConfig>>,
+  deviceId: string,
+  cookie: string,
+  requestOrigin: string,
+  command: string,
+  signal: AbortSignal,
+): Promise<{ status: number; output: string } | null> {
   try {
     const response = await fetch(
       `${config.origin}/api/devices/${encodeURIComponent(deviceId)}/exec`,
@@ -571,18 +638,109 @@ async function studioBridgeAgentJson(
           origin: requestOrigin,
         },
         body: JSON.stringify({ command }),
-        signal: options.signal
-          ? AbortSignal.any([controller.signal, options.signal])
-          : controller.signal,
+        signal,
         redirect: 'error',
       },
     );
     const outer = await boundedJsonObject(response);
-    if (!response.ok || !outer) return { ok: false, status: response.status, payload: null };
-    const rawOutput = typeof outer.output === 'string' ? outer.output.trim() : '';
-    if (!rawOutput) return { ok: false, status: response.status, payload: null };
+    if (!response.ok || !outer) return { status: response.status, output: '' };
+    return {
+      status: response.status,
+      output: typeof outer.output === 'string' ? outer.output.trim() : '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function studioBridgeAgentJson(
+  pathname: string,
+  options: StationAgentFetchOptions,
+  token: string,
+  timeoutMs: number,
+): Promise<StationAgentJson | null> {
+  const config = studioBridgeConfig();
+  const deviceId = String(options.deviceId || config?.deviceId || '').trim();
+  const cookie = safeStudioBridgeCookie(options.cookieHeader);
+  const requestOrigin = studioBridgeRequestOrigin();
+  const bodyBytes = options.body !== undefined ? Buffer.byteLength(options.body, 'utf8') : 0;
+  const staged = bodyBytes > MAX_CURL_INLINE_BODY_BYTES;
+  if (!config || !deviceId || !cookie || !requestOrigin) return null;
+  if (!staged && !studioBridgeCommand(pathname, options, token, config.agentPort, timeoutMs)) {
+    return null;
+  }
+  if (staged && !studioBridgePathAllowed(pathname, options.method ?? 'GET')) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const signal = options.signal
+    ? AbortSignal.any([controller.signal, options.signal])
+    : controller.signal;
+  try {
+    let finalCommand: string | null = staged
+      ? null
+      : studioBridgeCommand(pathname, options, token, config.agentPort, timeoutMs);
+    if (staged) {
+      const stageBase = `/tmp/rdk-bridge-${randomBytes(12).toString('hex')}`;
+      const encoded = Buffer.from(options.body as string, 'utf8').toString('base64');
+      let ready = true;
+      let stageStatus = 0;
+      for (let offset = 0; offset < encoded.length; offset += STUDIO_BRIDGE_STAGE_CHUNK_BYTES) {
+        const step = await studioBridgeExec(
+          config,
+          deviceId,
+          cookie,
+          requestOrigin,
+          studioBridgeStageCommand(
+            `${stageBase}.b64`,
+            encoded.slice(offset, offset + STUDIO_BRIDGE_STAGE_CHUNK_BYTES),
+            offset === 0,
+          ),
+          signal,
+        );
+        if (!step) {
+          ready = false;
+          break;
+        }
+        if (step.status !== 200) {
+          ready = false;
+          stageStatus = step.status;
+          break;
+        }
+      }
+      if (!ready) {
+        await studioBridgeExec(
+          config,
+          deviceId,
+          cookie,
+          requestOrigin,
+          studioBridgeStageCleanupCommand(stageBase),
+          signal,
+        );
+        return stageStatus ? { ok: false, status: stageStatus, payload: null } : null;
+      }
+      finalCommand = studioBridgeStagedCommand(
+        pathname,
+        options,
+        token,
+        config.agentPort,
+        timeoutMs,
+        stageBase,
+      );
+    }
+    if (!finalCommand) return null;
+    const result = await studioBridgeExec(
+      config,
+      deviceId,
+      cookie,
+      requestOrigin,
+      finalCommand,
+      signal,
+    );
+    if (!result) return null;
+    const rawOutput = result.output;
+    if (!rawOutput) return { ok: false, status: result.status, payload: null };
     const statusMatch = /\r?\n__RDK_HTTP_STATUS__:(\d{3})$/.exec(rawOutput);
-    const agentStatus = statusMatch ? Number(statusMatch[1]) : response.status;
+    const agentStatus = statusMatch ? Number(statusMatch[1]) : result.status;
     const output = statusMatch ? rawOutput.slice(0, statusMatch.index).trim() : rawOutput;
     if (!output) return { ok: false, status: agentStatus, payload: null };
     let payload: unknown;
@@ -597,8 +755,6 @@ async function studioBridgeAgentJson(
       status: agentStatus,
       payload: isObject ? (payload as Record<string, unknown>) : null,
     };
-  } catch {
-    return null;
   } finally {
     clearTimeout(timer);
   }
