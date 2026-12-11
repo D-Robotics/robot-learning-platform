@@ -254,6 +254,7 @@ export type Sim2RealTrainingEngine =
   | 'diffusion-policy'
   | 'smolvla'
   | 'isaac-lab'
+  | 'generic-mjcf-ppo'
   | 'originman-dance-ppo'
   | 'originman-recovery'
   | 'originman-recovery-reflect'
@@ -969,6 +970,7 @@ const ALLOWED_TRAINING_ENGINES = new Set<Sim2RealTrainingEngine>([
   'diffusion-policy',
   'smolvla',
   'isaac-lab',
+  'generic-mjcf-ppo',
   'originman-dance-ppo',
   'originman-recovery',
   'originman-recovery-reflect',
@@ -1251,7 +1253,8 @@ export function applyTaskEngineRecommendation(
   if (
     recommendedEngine === 'mjx-ppo' ||
     recommendedEngine === 'microduck-rl' ||
-    recommendedEngine === 'isaac-lab'
+    recommendedEngine === 'isaac-lab' ||
+    recommendedEngine === 'generic-mjcf-ppo'
   ) {
     return { ...spec, engine: recommendedEngine };
   }

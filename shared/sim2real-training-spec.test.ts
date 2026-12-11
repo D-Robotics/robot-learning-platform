@@ -100,6 +100,13 @@ describe('training spec engine routing', () => {
     // (a worker without it fails closed, never falls back).
     const isaac = applyTaskEngineRecommendation(trainingSpecForProfile('smoke'), 'isaac-lab');
     expect(isaac.engine).toBe('isaac-lab');
+    // Robot-pack tasks recommend the generic MJCF engine. A Worker that registered
+    // it has no default engine, so a request naming none is refused (503).
+    const generic = applyTaskEngineRecommendation(
+      trainingSpecForProfile('smoke'),
+      'generic-mjcf-ppo',
+    );
+    expect(generic.engine).toBe('generic-mjcf-ppo');
     const none = applyTaskEngineRecommendation(trainingSpecForProfile('smoke'));
     expect(none.engine).toBeUndefined();
     const junk = applyTaskEngineRecommendation(trainingSpecForProfile('smoke'), 'isaac-sim');
