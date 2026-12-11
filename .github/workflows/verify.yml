@@ -215,7 +215,10 @@ jobs:
         # scope stays obvious.
         run: npm audit --omit=dev --audit-level=high
       - name: Full dependency audit
-        run: npm audit --audit-level=moderate
+        # Same moderate threshold as `npm audit --audit-level=moderate`, plus a
+        # named exception list for advisories with no reachable fix. Every
+        # exception is per advisory and fails the run once it is stale.
+        run: npm run verify:dependency-audit
       - name: Public release security scan
         run: npm run verify:security
 

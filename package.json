@@ -183,7 +183,8 @@
     "verify:plugin:workshop": "node scripts/verify-workshop-distribution.mjs",
     "verify:plugin:experience": "node --test scripts/plugin-experience.test.mjs scripts/plugin-runs-list-reply.test.mjs scripts/plugin-compute-onboarding.test.mjs scripts/plugin-preflight-doctor.test.mjs scripts/plugin-workflow.test.mjs && node --import tsx/esm --test scripts/plugin-experience-integration.test.mjs",
     "verify:plugin:experiments": "node --test scripts/plugin-experiment.test.mjs",
-    "verify:dependency-security": "node --test scripts/picomatch-security.test.mjs"
+    "verify:dependency-security": "node --test scripts/picomatch-security.test.mjs scripts/verify-dependency-audit.test.mjs",
+    "verify:dependency-audit": "node scripts/verify-dependency-audit.mjs"
   },
   "dependencies": {
     "@deepseek-ai/cordis": "4.0.2",
