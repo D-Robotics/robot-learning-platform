@@ -28,7 +28,8 @@ describe('sim2real-web read-only standby mode', () => {
     }
     invalidateSim2RealStoreCacheForTest();
     if (tempDir) {
-      await fs.rm(tempDir, { recursive: true, force: true });
+      // A lease or audit write still in flight from seeding can land during removal.
+      await fs.rm(tempDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 });
       tempDir = '';
     }
   });
