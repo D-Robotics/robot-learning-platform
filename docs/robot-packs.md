@@ -102,6 +102,27 @@ curl -X POST https://<host>/api/v1/duck/runs \
 
 引擎在 CPU 上按自己的档位表执行并如实记录：`standard` 为 300 轮 × 64 环境。预算不足时训练后的姿态误差可能劣于零动作基线，质量门会判为未通过——这是正确结果，不是故障；判定与原因在 Run 的 `taskEvaluation.qualityGate`。
 
+## 标准任务成绩单
+
+机型之间只在同一任务上可比。平台按任务包的 `kind` 把账号下的运行归并为标准任务（例如从 MuJoCo 模型接入的机型，各自的 `…-pose-hold` 任务包同属 `mjcf-pose-hold`），每个机型取最好的一次已评测运行参加排名。
+
+| 比较顺序 | 规则 |
+| --- | --- |
+| 运行来源 | 真实运行在前，Mock 运行在后 |
+| 质量门 | 通过在前，结论未知次之，未通过在后 |
+| 成功率下界 | `successRateCiLow` 降序，缺失时退回 `successRate` |
+| 误差指标 | 取平台指标表中第一项可用指标（`meanFinalPoseErrorRad`、`trackingRmseRad`、`fallRate`、`collisionRate`），升序 |
+| 完成时间 | 新的在前 |
+
+「是否优于基线」先比成功率，持平再比误差指标，两者都无法区分时不下结论。没有评测证据的运行不参与排名，接口以 `runsWithoutEvaluation` 如实计数。
+
+```bash
+curl https://<host>/api/v1/duck/tasks/scoreboard                            # 全部标准任务
+curl https://<host>/api/v1/duck/tasks/scoreboard?taskId=mjcf-pose-hold      # 一个标准任务
+```
+
+工作台机型目录的成绩单区读取同一接口。质量门未通过的运行照实标为「未通过」，与上一节所述一致。
+
 ## 门禁与发现入口
 
 ```bash

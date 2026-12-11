@@ -50,14 +50,59 @@ interface NormalizedCatalog {
   warnings: string[];
 }
 
+interface ScoreboardVerdict {
+  key: string;
+  label: string;
+}
+
+interface ScoreboardRowModel {
+  rank: number;
+  robotId: string;
+  displayName: string;
+  mock: boolean;
+  quality: ScoreboardVerdict & { badge: string };
+  qualityPassed: boolean | null;
+  successText: string;
+  errorText: string;
+  baseline: ScoreboardVerdict;
+  beatsBaseline: boolean | null;
+  evaluatedRuns: number | null;
+  episodes: number | null;
+  engine: string;
+  bestRunId: string;
+}
+
+interface ScoreboardTaskModel {
+  taskId: string;
+  displayName: string;
+  rankingMetricLabel: string;
+  rankingDirectionLabel: string;
+  robots: ScoreboardRowModel[];
+}
+
+interface NormalizedScoreboard {
+  ok: boolean;
+  reason: string;
+  tasks: ScoreboardTaskModel[];
+  runsConsidered: number | null;
+  runsWithoutEvaluation: number | null;
+  warnings: string[];
+}
+
 interface RobotsViewController {
-  activate(options?: { fetchCatalog?: () => Promise<unknown> }): void;
+  activate(options?: {
+    fetchCatalog?: () => Promise<unknown>;
+    fetchScoreboard?: () => Promise<unknown>;
+  }): void;
   reload(): void;
   phase(): string;
+  scoreboardPhase(): string;
+  reloadScoreboard(): void;
 }
 
 interface RobotsViewApi {
   CATALOG_ENDPOINT: string;
+  SCOREBOARD_ENDPOINT: string;
   VIEWER_PAGE: string;
   verificationLabel(level: unknown): string;
   verificationBadge(level: unknown): string;
@@ -91,9 +136,25 @@ interface RobotsViewApi {
     filtered: boolean,
   ): string;
   errorText(error: unknown): string;
+  percentText(value: unknown): string;
+  errorMetricText(metric: unknown): string;
+  successText(row: unknown): string;
+  qualityOf(passed: unknown): ScoreboardVerdict & { badge: string };
+  baselineOf(beatsBaseline: unknown): ScoreboardVerdict;
+  runsText(evaluatedRuns: unknown): string;
+  normalizeScoreboard(payload: unknown): NormalizedScoreboard;
+  rankingText(task: ScoreboardTaskModel): string;
+  coverageText(report: {
+    runsConsidered: number | null;
+    runsWithoutEvaluation: number | null;
+  }): string;
+  scoreboardSummaryText(report: { tasks: { robots: unknown[] }[] }): string;
+  scoreboardReason(error: unknown): string;
+  authRequired(error: unknown): boolean;
   mount(options: {
     document: Document;
     fetchCatalog?: () => Promise<unknown>;
+    fetchScoreboard?: () => Promise<unknown>;
     startTraining?: (input: { robotId: string; taskId: string }) => Promise<unknown>;
     openTraining?: (run: unknown) => void;
   }): RobotsViewController | null;
@@ -101,9 +162,10 @@ interface RobotsViewApi {
 
 const api = (globalThis as unknown as { SimRobotsView: RobotsViewApi }).SimRobotsView;
 const here = path.dirname(fileURLToPath(import.meta.url));
-const [html, source] = await Promise.all([
+const [html, source, appSource] = await Promise.all([
   readFile(path.join(here, 'public', 'index.html'), 'utf8'),
   readFile(path.join(here, 'public', 'workbench-robots-view.js'), 'utf8'),
+  readFile(path.join(here, 'public', 'app.js'), 'utf8'),
 ]);
 
 const openDoms: JSDOM[] = [];
@@ -158,6 +220,83 @@ function payload(robots: unknown[], extras: Record<string, unknown> = {}): Recor
   };
 }
 
+/** One robot's best run, in the exact shape of a `robots[]` entry of the scoreboard. */
+function scoreRow(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    rank: 1,
+    robotId: 'quadruped-a',
+    robotDisplayName: 'Fixture Quadruped',
+    adapterId: 'quadruped-a',
+    bestRunId: 'run-0001',
+    evaluatedRuns: 2,
+    engine: 'generic-mjcf-ppo',
+    mock: false,
+    status: 'completed',
+    qualityPassed: true,
+    successRate: 1,
+    successRateCiLow: 0.929,
+    episodes: 50,
+    baselineSuccessRate: 1,
+    beatsBaseline: true,
+    errorMetric: { name: 'meanFinalPoseErrorRad', value: 0.0271 },
+    finishedAt: '2026-12-11T07:21:04.000Z',
+    ...overrides,
+  };
+}
+
+/** The runner-up: a mock run that failed the gate and did not beat its baseline. */
+const MOCK_ROW: Record<string, unknown> = {
+  rank: 2,
+  robotId: 'rover-b',
+  robotDisplayName: 'Fixture Rover',
+  adapterId: 'rover-b',
+  bestRunId: 'run-0002',
+  evaluatedRuns: 1,
+  engine: null,
+  mock: true,
+  qualityPassed: false,
+  successRate: 0.95,
+  successRateCiLow: 0.9,
+  baselineSuccessRate: 0.95,
+  beatsBaseline: null,
+  errorMetric: { name: 'meanFinalPoseErrorRad', value: 0.05 },
+  finishedAt: '2026-12-11T08:00:00.000Z',
+};
+
+function scoreTask(
+  robots: unknown[] = [scoreRow(), scoreRow(MOCK_ROW)],
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    taskId: 'pose-hold',
+    taskDisplayName: '保持默认站姿（通用 MJCF 引擎）',
+    rankingMetric: 'successRateCiLow',
+    rankingDirection: 'higher',
+    robots,
+    ...overrides,
+  };
+}
+
+/** Payload of `GET /api/v1/duck/tasks/scoreboard`. */
+function scorePayload(
+  tasks: unknown[] = [scoreTask()],
+  extras: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    ok: true,
+    total: tasks.length,
+    runsConsidered: 4,
+    runsWithoutEvaluation: 1,
+    tasks,
+    ...extras,
+  };
+}
+
+/** The error app.js `request()` throws: an `Error` carrying the HTTP status. */
+function httpError(message: string, status: number) {
+  return Object.assign(new Error(message), { status });
+}
+
 async function settle() {
   // The renderer resolves through promise microtasks; a few macrotask ticks
   // are enough and keep the suite fast.
@@ -169,6 +308,7 @@ async function openCatalog(
   options: {
     activate?: boolean;
     inject?: boolean;
+    fetchScoreboard?: () => Promise<unknown>;
     startTraining?: (input: { robotId: string; taskId: string }) => Promise<unknown>;
     openTraining?: (run: unknown) => void;
   } = {},
@@ -183,12 +323,14 @@ async function openCatalog(
   window.eval(source);
   const view = (window as unknown as { SimRobotsView: RobotsViewApi }).SimRobotsView;
   const loader = vi.fn(fetchCatalog);
+  const scoreboardLoader = options.fetchScoreboard ? vi.fn(options.fetchScoreboard) : null;
   const controller = view.mount(
     options.inject === false
       ? { document: window.document }
       : {
           document: window.document,
           fetchCatalog: loader,
+          ...(scoreboardLoader ? { fetchScoreboard: scoreboardLoader } : {}),
           ...(options.startTraining ? { startTraining: options.startTraining } : {}),
           ...(options.openTraining ? { openTraining: options.openTraining } : {}),
         },
@@ -202,7 +344,7 @@ async function openCatalog(
   const text = (id: string) => byId(id)?.textContent ?? '';
   if (options.activate !== false) controller?.activate();
   await settle();
-  return { window, doc, view, loader, controller, byId, cards, cardIds, text };
+  return { window, doc, view, loader, scoreboardLoader, controller, byId, cards, cardIds, text };
 }
 
 describe('workbench-robots-view pure model', () => {
@@ -878,6 +1020,644 @@ describe('workbench-robots-view training entry', () => {
     await settle();
     expect(doc.querySelector('[data-robot-training-note="alpha"]')?.textContent).toContain(
       '没有接通训练提交入口',
+    );
+  });
+});
+
+describe('workbench-robots-view scoreboard pure model', () => {
+  it('reads the account-scoped standard-task scoreboard endpoint', () => {
+    expect(api.SCOREBOARD_ENDPOINT).toBe('/v1/duck/tasks/scoreboard');
+  });
+
+  it('never lets rounding state what the rate does not', () => {
+    expect(api.percentText(0.929)).toBe('93%');
+    expect(api.percentText(0.9)).toBe('90%');
+    expect(api.percentText(1)).toBe('100%');
+    expect(api.percentText(0)).toBe('0%');
+    // A non-zero rate is not reported as 0%, and a rate below 1 is not a full 100%.
+    expect(api.percentText(0.004)).toBe('0.4%');
+    expect(api.percentText(0.9996)).toBe('99.96%');
+    expect(api.percentText(null)).toBe('');
+    expect(api.percentText('0.5')).toBe('');
+    expect(api.percentText(Number.NaN)).toBe('');
+  });
+
+  it('labels a known error measurement and shows an unrecorded one by its raw name', () => {
+    expect(api.errorMetricText({ name: 'meanFinalPoseErrorRad', value: 0.0271 })).toBe(
+      '末态姿态误差 0.027 rad',
+    );
+    expect(api.errorMetricText({ name: 'trackingRmseRad', value: 0.1234 })).toBe(
+      '跟踪误差 0.123 rad',
+    );
+    expect(api.errorMetricText({ name: 'fallRate', value: 0.02 })).toBe('跌倒率 2%');
+    expect(api.errorMetricText({ name: 'collisionRate', value: 0 })).toBe('碰撞率 0%');
+    expect(api.errorMetricText({ name: 'energyJoules', value: 12.3456 })).toBe(
+      'energyJoules 12.3456',
+    );
+    expect(api.errorMetricText({ name: 'fallRate', value: '0.02' })).toBe('');
+    expect(api.errorMetricText({ name: '', value: 1 })).toBe('');
+    expect(api.errorMetricText(null)).toBe('');
+  });
+
+  it('prefers the archived lower bound, falls back to the plain rate, then says there is none', () => {
+    expect(api.successText({ successRateCiLow: 0.929, successRate: 1 })).toBe('成功率下界 93%');
+    expect(api.successText({ successRateCiLow: null, successRate: 1 })).toBe('成功率 100%');
+    expect(api.successText({ successRateCiLow: null, successRate: null })).toBe('暂无成功率');
+    expect(api.successText({})).toBe('暂无成功率');
+  });
+
+  it('keeps an unknown quality-gate verdict and an undecided baseline undecided', () => {
+    expect(api.qualityOf(true)).toEqual({
+      key: 'passed',
+      label: '质量门通过',
+      badge: 'state-ready',
+    });
+    expect(api.qualityOf(false)).toEqual({
+      key: 'failed',
+      label: '质量门未通过',
+      badge: 'state-error',
+    });
+    expect(api.qualityOf(null)).toEqual({
+      key: 'unknown',
+      label: '质量门结论未知',
+      badge: 'state-neutral',
+    });
+    expect(api.qualityOf('true').key).toBe('unknown');
+    expect(api.baselineOf(true)).toEqual({ key: 'beats', label: '优于基线' });
+    expect(api.baselineOf(false)).toEqual({ key: 'behind', label: '未超过基线' });
+    expect(api.baselineOf(null)).toEqual({ key: 'unknown', label: '与基线无法区分' });
+    expect(api.baselineOf(1).key).toBe('unknown');
+    expect(api.runsText(2)).toBe('2 次评测运行');
+    expect(api.runsText(1)).toBe('1 次评测运行');
+    expect(api.runsText(null)).toBe('评测运行次数未知');
+    expect(api.runsText(1.5)).toBe('评测运行次数未知');
+  });
+
+  it('treats a payload that is not the documented scoreboard as an error, never as empty', () => {
+    for (const bad of [null, [], 'ok', { ok: true }, { ok: true, tasks: 'none' }]) {
+      const rejected = api.normalizeScoreboard(bad);
+      expect(rejected.ok, JSON.stringify(bad)).toBe(false);
+      expect(rejected.tasks).toEqual([]);
+      expect(rejected.reason).not.toBe('');
+    }
+    expect(api.normalizeScoreboard({ ok: true }).reason).toContain('缺少 tasks 列表');
+    const failed = api.normalizeScoreboard({ ok: false, error: 'SIM2REAL_STORAGE_READONLY' });
+    expect(failed.ok).toBe(false);
+    expect(failed.reason).toBe('服务端返回错误：SIM2REAL_STORAGE_READONLY');
+    expect(api.normalizeScoreboard({ ok: false }).reason).toContain('ok=false');
+
+    const empty = api.normalizeScoreboard(
+      scorePayload([], { runsConsidered: 3, runsWithoutEvaluation: 3 }),
+    );
+    expect(empty.ok).toBe(true);
+    expect(empty.tasks).toEqual([]);
+    expect(empty.runsConsidered).toBe(3);
+    expect(empty.runsWithoutEvaluation).toBe(3);
+    expect(api.normalizeScoreboard(scorePayload([], { runsConsidered: '3' })).runsConsidered).toBe(
+      null,
+    );
+  });
+
+  it('keeps the server order as the ranking and never upgrades what it left undecided', () => {
+    const normalized = api.normalizeScoreboard(scorePayload());
+    expect(normalized.ok).toBe(true);
+    expect(normalized.tasks).toHaveLength(1);
+    expect(normalized.tasks[0].rankingMetricLabel).toBe('成功率下界');
+    expect(normalized.tasks[0].rankingDirectionLabel).toBe('越高越靠前');
+    expect(normalized.tasks[0].robots.map((row) => [row.rank, row.robotId])).toEqual([
+      [1, 'quadruped-a'],
+      [2, 'rover-b'],
+    ]);
+    // The server sent the runner-up first in a second payload: the view does not re-rank.
+    const reversed = api.normalizeScoreboard(
+      scorePayload([scoreTask([scoreRow(MOCK_ROW), scoreRow()])]),
+    );
+    expect(reversed.tasks[0].robots.map((row) => row.robotId)).toEqual(['rover-b', 'quadruped-a']);
+
+    const undecided = api.normalizeScoreboard(
+      scorePayload([
+        scoreTask([
+          scoreRow({
+            rank: null,
+            qualityPassed: null,
+            successRateCiLow: null,
+            beatsBaseline: 'yes',
+            errorMetric: null,
+            mock: undefined,
+          }),
+          scoreRow({
+            rank: -3,
+            robotId: 'rover-b',
+            qualityPassed: 'false',
+            successRateCiLow: null,
+            successRate: null,
+            errorMetric: { name: 'fallRate', value: 'high' },
+            evaluatedRuns: 1.5,
+          }),
+        ]),
+      ]),
+    );
+    const [first, second] = undecided.tasks[0].robots;
+    // Without a usable rank the place in the ordered list is the rank.
+    expect([first.rank, second.rank]).toEqual([1, 2]);
+    expect(first.qualityPassed).toBeNull();
+    expect(first.quality.label).toBe('质量门结论未知');
+    expect(first.beatsBaseline).toBeNull();
+    expect(first.baseline.label).toBe('与基线无法区分');
+    expect(first.successText).toBe('成功率 100%');
+    expect(first.errorMetric).toBeNull();
+    expect(first.errorText).toBe('');
+    // A missing mock flag is not read as "real": it is reported and badged.
+    expect(first.mock).toBe(true);
+    expect(second.quality.label).toBe('质量门结论未知');
+    expect(second.successText).toBe('暂无成功率');
+    expect(second.errorText).toBe('');
+    expect(undecided.warnings).toEqual([
+      'pose-hold / quadruped-a：mock 标记不是布尔值，按 Mock（仅验证流程）处理。',
+    ]);
+  });
+
+  it('drops unusable tasks and rows, and says so instead of rendering them half-described', () => {
+    const normalized = api.normalizeScoreboard(
+      scorePayload([
+        'not-a-task',
+        { taskDisplayName: '没有任务 ID 的任务', robots: [] },
+        { taskId: 'no-robots', robots: 'none' },
+        scoreTask([scoreRow(), 'junk', { rank: 1 }, scoreRow({ rank: '2', robotId: 'rover-b' })]),
+        scoreTask([], { taskId: 'nobody' }),
+        scoreTask([scoreRow({ rank: 2 })], {
+          taskId: 'other-task',
+          taskDisplayName: '',
+          rankingMetric: 'energy',
+          rankingDirection: '',
+        }),
+      ]),
+    );
+    expect(normalized.ok).toBe(true);
+    expect(normalized.tasks.map((task) => task.taskId)).toEqual(['pose-hold', 'other-task']);
+    // Without a usable rank the place in the list the server sent is the rank,
+    // so dropped rows leave a gap instead of silently re-numbering the rest.
+    expect(normalized.tasks[0].robots.map((row) => [row.rank, row.robotId])).toEqual([
+      [1, 'quadruped-a'],
+      [4, 'rover-b'],
+    ]);
+    // A task without a display name is shown by its id; an unrecorded metric is named as unrecorded.
+    expect(normalized.tasks[1].displayName).toBe('other-task');
+    expect(normalized.tasks[1].rankingMetricLabel).toBe('未知指标（energy）');
+    expect(api.rankingText(normalized.tasks[1])).toBe('排名指标：未知指标（energy）。');
+    expect(api.rankingText(normalized.tasks[0])).toBe('排名指标：成功率下界（越高越靠前）。');
+    expect(normalized.warnings).toEqual([
+      '已忽略一条不是对象的任务成绩。',
+      '已忽略一条缺少 taskId 的任务成绩。',
+      'no-robots：返回里缺少 robots 列表，已忽略该任务。',
+      'pose-hold：已忽略一条不是对象的机型成绩。',
+      'pose-hold：已忽略一条缺少 robotId 的机型成绩。',
+      'nobody：没有任何可显示的机型成绩，已忽略该任务。',
+    ]);
+  });
+
+  it('summarises the ranking and the run coverage from the payload alone', () => {
+    const report = api.normalizeScoreboard(
+      scorePayload([scoreTask(), scoreTask([scoreRow()], { taskId: 'walk' })]),
+    );
+    expect(api.scoreboardSummaryText(report)).toBe(
+      '标准任务成绩单：共 2 个任务、3 条机型成绩（同一机型可在多个任务中各占一行）。',
+    );
+    expect(api.coverageText(report)).toBe(
+      '本次读取检查了 4 次训练运行，其中 1 次没有评测证据、未计入排名。',
+    );
+    expect(api.coverageText({ runsConsidered: 4, runsWithoutEvaluation: 0 })).toBe(
+      '本次读取检查了 4 次训练运行。',
+    );
+    expect(api.coverageText({ runsConsidered: 4, runsWithoutEvaluation: null })).toBe(
+      '本次读取检查了 4 次训练运行。',
+    );
+    expect(api.coverageText({ runsConsidered: null, runsWithoutEvaluation: 1 })).toBe('');
+    expect(api.coverageText(null)).toBe('');
+  });
+
+  it('names the failure with its HTTP status and recognises an anonymous request', () => {
+    expect(api.scoreboardReason(httpError('gateway unavailable', 503))).toBe(
+      'gateway unavailable（HTTP 503）',
+    );
+    expect(api.scoreboardReason(httpError('请求失败（HTTP 503）', 503))).toBe(
+      '请求失败（HTTP 503）',
+    );
+    expect(api.scoreboardReason(new Error('网络连接失败'))).toBe('网络连接失败');
+    expect(api.scoreboardReason({ status: 404 })).toContain('没有提供成绩单接口（HTTP 404）');
+    expect(api.scoreboardReason(null)).toBe('未知错误（接口没有返回错误信息）。');
+    expect(api.scoreboardReason(httpError('x'.repeat(500), 500)).length).toBeLessThan(330);
+
+    expect(api.authRequired(httpError('请先登录', 401))).toBe(true);
+    expect(api.authRequired(httpError('forbidden', 403))).toBe(false);
+    expect(api.authRequired(new Error('请先登录'))).toBe(false);
+    expect(api.authRequired(null)).toBe(false);
+  });
+});
+
+describe('workbench-robots-view scoreboard block', () => {
+  const ROW = '#robot-scoreboard-tasks .robot-scoreboard-row';
+  /** `true` when `later` comes after `earlier` in document order. */
+  const follows = (earlier: Node, later: Node) =>
+    (earlier.compareDocumentPosition(later) & 4) !== 0;
+  const factsOf = (row: Element) =>
+    [...row.querySelectorAll('.robot-scoreboard-fact')].map((node) => node.textContent);
+  const badgesOf = (row: Element) =>
+    [...row.querySelectorAll('.state-badge')].map((node) => node.textContent);
+  const rowsOf = (doc: Document) => [...doc.querySelectorAll<HTMLElement>(ROW)];
+
+  it('stays out of sight while loading, then ranks each task as a named group and an ordered list', async () => {
+    const pending: Array<(value: unknown) => void> = [];
+    const { doc, byId, text, cards, controller, scoreboardLoader } = await openCatalog(
+      async () => payload([robot({ id: 'quadruped-a' })]),
+      { fetchScoreboard: () => new Promise((resolve) => pending.push(resolve)) },
+    );
+    const block = byId('robot-scoreboard')!;
+    expect(scoreboardLoader).toHaveBeenCalledTimes(1);
+    expect(controller?.scoreboardPhase()).toBe('loading');
+    // Nothing is shown before the server answered: no loader, no placeholder rank.
+    expect(block.hidden).toBe(true);
+    expect(text('robot-scoreboard-status')).toBe('');
+    expect(doc.querySelectorAll('#robot-scoreboard-tasks *')).toHaveLength(0);
+
+    pending[0](scorePayload());
+    await settle();
+    expect(controller?.scoreboardPhase()).toBe('ready');
+    expect(block.hidden).toBe(false);
+    expect(block.getAttribute('aria-busy')).toBe('false');
+
+    // Structure: the block heading uses the sibling block's level, sits inside
+    // the catalog panel after the robot cards, and names the block.
+    const title = byId('robot-scoreboard-title')!;
+    expect(title.tagName).toBe('H3');
+    expect(title.className).toBe('robot-catalog-subheading');
+    expect(title.textContent).toBe('标准任务成绩单');
+    expect(block.getAttribute('aria-labelledby')).toBe('robot-scoreboard-title');
+    expect(block.tagName).toBe('SECTION');
+    expect(block.closest('#robot-catalog-panel')).not.toBeNull();
+    expect(follows(byId('robot-catalog-list')!, block)).toBe(true);
+    expect(follows(byId('robot-unclaimed-list')!.closest('section')!, block)).toBe(true);
+
+    const groups = [
+      ...doc.querySelectorAll<HTMLElement>('#robot-scoreboard-tasks > .robot-scoreboard-task'),
+    ];
+    expect(groups).toHaveLength(1);
+    expect(groups[0].getAttribute('role')).toBe('group');
+    expect(groups[0].getAttribute('aria-labelledby')).toBe('robot-scoreboard-task-title-0');
+    expect(byId('robot-scoreboard-task-title-0')?.tagName).toBe('H4');
+    expect(byId('robot-scoreboard-task-title-0')?.textContent).toBe(
+      '保持默认站姿（通用 MJCF 引擎）',
+    );
+    expect(groups[0].querySelector('.small-note')?.textContent).toBe(
+      '排名指标：成功率下界（越高越靠前）。 任务 ID：pose-hold',
+    );
+
+    const ranking = groups[0].querySelector('ol.robot-scoreboard-ranking')!;
+    expect(ranking.getAttribute('role')).toBe('list');
+    expect(ranking.getAttribute('aria-label')).toBe(
+      '保持默认站姿（通用 MJCF 引擎）的机型排名，第 1 名在最前',
+    );
+    const rows = [...ranking.querySelectorAll(':scope > li.robot-scoreboard-row')];
+    expect(rows.map((row) => [row.dataset.rank, row.dataset.robotId])).toEqual([
+      ['1', 'quadruped-a'],
+      ['2', 'rover-b'],
+    ]);
+
+    // Row 1: the real run. Every value is the server's, with its meaning in the label.
+    expect(rows[0].querySelector('.robot-scoreboard-rank')?.textContent).toBe('第 1 名');
+    expect(rows[0].querySelector('.robot-scoreboard-robot')?.textContent).toBe('Fixture Quadruped');
+    expect(badgesOf(rows[0])).toEqual(['质量门通过']);
+    expect(rows[0].querySelector('.state-badge')?.classList.contains('state-ready')).toBe(true);
+    expect(factsOf(rows[0])).toEqual([
+      '成功率下界 93%',
+      '末态姿态误差 0.027 rad',
+      '优于基线',
+      '2 次评测运行',
+    ]);
+    expect(rows[0].querySelector('.robot-scoreboard-meta')?.textContent).toBe(
+      '评测 50 回合 · 引擎 generic-mjcf-ppo · 依据运行 run-0001',
+    );
+
+    // Row 2: the mock run keeps a visible Mock badge next to its failed gate.
+    expect(rows[1].querySelector('.robot-scoreboard-rank')?.textContent).toBe('第 2 名');
+    expect(rows[1].querySelector('.robot-scoreboard-robot')?.textContent).toBe('Fixture Rover');
+    expect(badgesOf(rows[1])).toEqual(['质量门未通过', 'Mock · 仅验证流程']);
+    expect(rows[1].querySelector('.state-badge')?.classList.contains('state-error')).toBe(true);
+    expect(rows[1].querySelector('.state-badge.state-demo')).not.toBeNull();
+    expect(factsOf(rows[1])).toEqual([
+      '成功率下界 90%',
+      '末态姿态误差 0.050 rad',
+      '与基线无法区分',
+      '1 次评测运行',
+    ]);
+    expect(rows[1].querySelector('.robot-scoreboard-meta')?.textContent).toBe(
+      '评测 50 回合 · 依据运行 run-0002',
+    );
+
+    expect(text('robot-scoreboard-status')).toBe(
+      '标准任务成绩单：共 1 个任务、2 条机型成绩（同一机型可在多个任务中各占一行）。本次读取检查了 4 次训练运行，其中 1 次没有评测证据、未计入排名。',
+    );
+    for (const id of [
+      'robot-scoreboard-loading',
+      'robot-scoreboard-empty',
+      'robot-scoreboard-error',
+      'robot-scoreboard-warnings',
+    ]) {
+      expect(byId(id)?.hidden, id).toBe(true);
+    }
+    // The scoreboard is a sibling of the catalog list, not a replacement for it.
+    expect(cards()).toHaveLength(1);
+    expect(text('robot-catalog-status')).toBe(
+      '共 1 台机器人：真机验证级 0 · 契约验证级 0 · 模板级 1 · 其中 Mock（非真机数据）1 台。',
+    );
+  });
+
+  it('lists every task the server sent, each under its own heading', async () => {
+    const { doc, byId } = await openCatalog(async () => payload([]), {
+      fetchScoreboard: async () =>
+        scorePayload([
+          scoreTask([scoreRow()], { taskId: 'pose-hold', taskDisplayName: '保持默认站姿' }),
+          scoreTask(
+            [
+              scoreRow({ robotId: 'rover-b', robotDisplayName: 'Fixture Rover' }),
+              scoreRow({ rank: 2, robotId: 'quadruped-a' }),
+            ],
+            { taskId: 'goal-navigation', taskDisplayName: '目标点导航' },
+          ),
+        ]),
+    });
+    const titles = [...doc.querySelectorAll('#robot-scoreboard-tasks h4')].map((node) => [
+      node.id,
+      node.textContent,
+    ]);
+    expect(titles).toEqual([
+      ['robot-scoreboard-task-title-0', '保持默认站姿'],
+      ['robot-scoreboard-task-title-1', '目标点导航'],
+    ]);
+    expect(doc.querySelectorAll('#robot-scoreboard-tasks ol')).toHaveLength(2);
+    expect(rowsOf(doc).map((row) => row.dataset.robotId)).toEqual([
+      'quadruped-a',
+      'rover-b',
+      'quadruped-a',
+    ]);
+    expect(byId('robot-scoreboard-status')?.textContent).toMatch(
+      /^标准任务成绩单：共 2 个任务、3 条机型成绩/,
+    );
+  });
+
+  it('says so, and why, when no run carries evaluation evidence', async () => {
+    const { doc, byId, text, controller } = await openCatalog(async () => payload([]), {
+      fetchScoreboard: async () =>
+        scorePayload([], { runsConsidered: 3, runsWithoutEvaluation: 3 }),
+    });
+    expect(controller?.scoreboardPhase()).toBe('empty');
+    expect(byId('robot-scoreboard')?.hidden).toBe(false);
+    expect(byId('robot-scoreboard-empty')?.hidden).toBe(false);
+    expect(text('robot-scoreboard-empty-title')).toBe('还没有带评测证据的训练运行。');
+    expect(text('robot-scoreboard-empty-note')).toBe(
+      '训练运行完成并归档评测证据后，对应机型会出现在它所做任务的排名里；还没有评测证据的运行不计入。本次读取检查了 3 次训练运行，其中 3 次没有评测证据、未计入排名。',
+    );
+    expect(text('robot-scoreboard-status')).toBe(
+      '成绩单为空：还没有带评测证据的训练运行。本次读取检查了 3 次训练运行，其中 3 次没有评测证据、未计入排名。',
+    );
+    expect(doc.querySelectorAll('#robot-scoreboard-tasks *')).toHaveLength(0);
+    expect(byId('robot-scoreboard-error')?.hidden).toBe(true);
+    // No coverage numbers were sent: nothing about run counts is made up.
+    const bare = await openCatalog(async () => payload([]), {
+      fetchScoreboard: async () => ({ ok: true, total: 0, tasks: [] }),
+    });
+    expect(bare.text('robot-scoreboard-empty-note')).toBe(
+      '训练运行完成并归档评测证据后，对应机型会出现在它所做任务的排名里；还没有评测证据的运行不计入。',
+    );
+    expect(bare.text('robot-scoreboard-status')).toBe('成绩单为空：还没有带评测证据的训练运行。');
+  });
+
+  it('shows a failure with a retry action and no ranks, then renders after the retry succeeds', async () => {
+    let failing = true;
+    const { doc, byId, text, cards, scoreboardLoader, controller } = await openCatalog(
+      async () => payload([robot()]),
+      {
+        fetchScoreboard: async () => {
+          if (failing) throw httpError('gateway unavailable', 503);
+          return scorePayload();
+        },
+      },
+    );
+    const block = byId('robot-scoreboard')!;
+    const error = byId('robot-scoreboard-error')!;
+    expect(controller?.scoreboardPhase()).toBe('error');
+    expect(block.hidden).toBe(false);
+    expect(error.hidden).toBe(false);
+    expect(error.getAttribute('role')).toBe('alert');
+    expect(error.querySelector('strong')?.textContent).toBe('成绩单读取失败');
+    expect(text('robot-scoreboard-error-message')).toBe(
+      '没有拿到成绩单：gateway unavailable（HTTP 503）',
+    );
+    expect(text('robot-scoreboard-status')).toBe('成绩单读取失败，未显示任何排名。');
+    expect(error.textContent).toContain('不会用示例数据代替');
+    expect(error.textContent).toContain('/healthz');
+    // The failure lists nothing; the catalog above it is untouched.
+    expect(doc.querySelectorAll('#robot-scoreboard-tasks *')).toHaveLength(0);
+    expect(byId('robot-scoreboard-empty')?.hidden).toBe(true);
+    expect(cards()).toHaveLength(1);
+    expect(byId('robot-catalog-error')?.hidden).toBe(true);
+
+    failing = false;
+    doc
+      .querySelector<HTMLButtonElement>('#robot-scoreboard-error [data-robot-scoreboard-reload]')
+      ?.click();
+    expect(scoreboardLoader).toHaveBeenCalledTimes(2);
+    // While the retry is in flight the failure box gives way to the loading line.
+    expect(error.hidden).toBe(true);
+    expect(byId('robot-scoreboard-loading')?.hidden).toBe(false);
+    expect(text('robot-scoreboard-status')).toBe('正在读取标准任务成绩单…');
+    expect(block.getAttribute('aria-busy')).toBe('true');
+    await settle();
+    expect(controller?.scoreboardPhase()).toBe('ready');
+    expect(block.getAttribute('aria-busy')).toBe('false');
+    expect(byId('robot-scoreboard-loading')?.hidden).toBe(true);
+    expect(error.hidden).toBe(true);
+    expect(rowsOf(doc)).toHaveLength(2);
+  });
+
+  it('keeps the block entirely hidden when the server answers 401, until a later entry is allowed', async () => {
+    let authorized = false;
+    const { doc, byId, text, cards, scoreboardLoader, controller } = await openCatalog(
+      async () => payload([robot()]),
+      {
+        fetchScoreboard: async () => {
+          if (!authorized) throw httpError('请先登录', 401);
+          return scorePayload();
+        },
+      },
+    );
+    expect(controller?.scoreboardPhase()).toBe('hidden');
+    expect(scoreboardLoader).toHaveBeenCalledTimes(1);
+    expect(byId('robot-scoreboard')?.hidden).toBe(true);
+    expect(text('robot-scoreboard-status')).toBe('');
+    expect(byId('robot-scoreboard-error')?.hidden).toBe(true);
+    expect(byId('robot-scoreboard-loading')?.hidden).toBe(true);
+    expect(doc.querySelectorAll('#robot-scoreboard-tasks *')).toHaveLength(0);
+    // The public catalog above it is not affected by the anonymous session.
+    expect(cards()).toHaveLength(1);
+    expect(byId('robot-catalog-error')?.hidden).toBe(true);
+
+    // Once the server answers for this account, the next entry shows the block.
+    authorized = true;
+    controller?.activate();
+    await settle();
+    expect(scoreboardLoader).toHaveBeenCalledTimes(2);
+    expect(controller?.scoreboardPhase()).toBe('ready');
+    expect(byId('robot-scoreboard')?.hidden).toBe(false);
+    expect(rowsOf(doc)).toHaveLength(2);
+  });
+
+  it('treats an undocumented payload as a failure instead of inventing ranks', async () => {
+    const broken = await openCatalog(async () => payload([robot()]), {
+      fetchScoreboard: async () => ({ ok: true }),
+    });
+    expect(broken.controller?.scoreboardPhase()).toBe('error');
+    expect(broken.text('robot-scoreboard-error-message')).toBe(
+      '没有拿到成绩单：成绩单接口的返回里缺少 tasks 列表。',
+    );
+    expect(broken.byId('robot-scoreboard')?.hidden).toBe(false);
+    expect(rowsOf(broken.doc)).toHaveLength(0);
+
+    const offline = await openCatalog(async () => payload([robot()]), {
+      fetchScoreboard: async () => {
+        throw httpError('Not Found', 404);
+      },
+    });
+    expect(offline.text('robot-scoreboard-error-message')).toContain(
+      '没有提供成绩单接口（HTTP 404）',
+    );
+    expect(offline.byId('robot-scoreboard')?.hidden).toBe(false);
+  });
+
+  it('stays hidden, without an error, when the workbench did not inject a scoreboard loader', async () => {
+    const { byId, text, controller, scoreboardLoader, cards } = await openCatalog(async () =>
+      payload([robot()]),
+    );
+    expect(scoreboardLoader).toBeNull();
+    expect(controller?.scoreboardPhase()).toBe('hidden');
+    expect(byId('robot-scoreboard')?.hidden).toBe(true);
+    expect(text('robot-scoreboard-status')).toBe('');
+    expect(byId('robot-scoreboard-error')?.hidden).toBe(true);
+    expect(cards()).toHaveLength(1);
+  });
+
+  it('re-reads on every entry, keeps the rows until the answer, and drops them on a failure', async () => {
+    let failing = false;
+    const { byId, doc, text, loader, scoreboardLoader, controller } = await openCatalog(
+      async () => payload([robot()]),
+      {
+        fetchScoreboard: async () => {
+          if (failing) throw new Error('网络连接失败');
+          return scorePayload();
+        },
+      },
+    );
+    const block = byId('robot-scoreboard')!;
+    expect(scoreboardLoader).toHaveBeenCalledTimes(1);
+    expect(rowsOf(doc)).toHaveLength(2);
+    expect(text('robot-scoreboard-status')).toContain('共 1 个任务、2 条机型成绩');
+
+    failing = true;
+    controller?.activate();
+    expect(scoreboardLoader).toHaveBeenCalledTimes(2);
+    // In flight: the rows already on screen stay, and the block says it is busy.
+    expect(block.hidden).toBe(false);
+    expect(rowsOf(doc)).toHaveLength(2);
+    expect(block.getAttribute('aria-busy')).toBe('true');
+    await settle();
+    // Stale rows are never left next to, or instead of, a failure.
+    expect(controller?.scoreboardPhase()).toBe('error');
+    expect(block.getAttribute('aria-busy')).toBe('false');
+    expect(rowsOf(doc)).toHaveLength(0);
+    expect(byId('robot-scoreboard-error')?.hidden).toBe(false);
+    expect(byId('robot-scoreboard-error-message')?.textContent).toBe(
+      '没有拿到成绩单：网络连接失败',
+    );
+    // The catalog itself keeps its load-once behaviour.
+    expect(loader).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets the toolbar re-read refresh the catalog and the scoreboard together', async () => {
+    let authorized = false;
+    const { byId, loader, scoreboardLoader, controller } = await openCatalog(
+      async () => payload([robot()]),
+      {
+        fetchScoreboard: async () => {
+          if (!authorized) throw httpError('请先登录', 401);
+          return scorePayload();
+        },
+      },
+    );
+    expect(controller?.scoreboardPhase()).toBe('hidden');
+    // An anonymous visitor who only re-enters the view is asked about again on
+    // every entry (the session may have changed), and still sees nothing.
+    controller?.activate();
+    expect(scoreboardLoader).toHaveBeenCalledTimes(2);
+    await settle();
+    expect(controller?.scoreboardPhase()).toBe('hidden');
+    expect(byId('robot-scoreboard')?.hidden).toBe(true);
+
+    // The toolbar's re-read refreshes the catalog and the scoreboard together.
+    authorized = true;
+    byId('robot-catalog-reload')?.click();
+    expect(loader).toHaveBeenCalledTimes(2);
+    expect(scoreboardLoader).toHaveBeenCalledTimes(3);
+    await settle();
+    expect(controller?.scoreboardPhase()).toBe('ready');
+    expect(byId('robot-scoreboard')?.hidden).toBe(false);
+  });
+
+  it('renders server strings as text and lists what it had to drop', async () => {
+    const hostile = '<img src=x onerror=alert(1)>';
+    const { doc, byId } = await openCatalog(async () => payload([robot()]), {
+      fetchScoreboard: async () =>
+        scorePayload([
+          scoreTask([scoreRow({ robotDisplayName: hostile, engine: hostile }), 'junk'], {
+            taskDisplayName: hostile,
+          }),
+        ]),
+    });
+    expect(doc.querySelector('.robot-scoreboard-task-title')?.textContent).toBe(hostile);
+    expect(doc.querySelector('.robot-scoreboard-robot')?.textContent).toBe(hostile);
+    expect(doc.querySelector('.robot-scoreboard-meta')?.textContent).toContain(`引擎 ${hostile}`);
+    expect(doc.querySelectorAll('#robot-scoreboard img, #robot-scoreboard-title img')).toHaveLength(
+      0,
+    );
+    expect(byId('robot-scoreboard-warnings')?.hidden).toBe(false);
+    expect(
+      [...byId('robot-scoreboard-warning-list')!.children].map((node) => node.textContent),
+    ).toEqual(['pose-hold：已忽略一条不是对象的机型成绩。']);
+  });
+
+  it('is wired like the catalog: static states in markup, read through the app.js request helper', () => {
+    const start = html.indexOf('data-view-section="robots"');
+    const markup = html.slice(start, html.indexOf('data-view-section="simulate"'));
+    const blockAt = markup.indexOf('id="robot-scoreboard"');
+    expect(blockAt).toBeGreaterThan(markup.indexOf('id="robot-catalog-list"'));
+    expect(blockAt).toBeGreaterThan(markup.indexOf('id="robot-unclaimed-list"'));
+    expect(markup).toMatch(
+      /<section[^>]*id="robot-scoreboard"[^>]*aria-labelledby="robot-scoreboard-title"[^>]*hidden>/,
+    );
+    expect(markup).toMatch(
+      /<h3 id="robot-scoreboard-title" class="robot-catalog-subheading">标准任务成绩单<\/h3>/,
+    );
+    expect(markup).toMatch(/id="robot-scoreboard-status"[^>]*role="status"[^>]*aria-live="polite"/);
+    expect(markup).toMatch(/id="robot-scoreboard-error"[^>]*role="alert"[^>]*hidden/);
+    expect(markup).toMatch(
+      /id="robot-scoreboard-error-message"[\s\S]*?data-robot-scoreboard-reload[^>]*>重试读取成绩单/,
+    );
+    expect(markup).toContain('还没有带评测证据的训练运行。');
+    // No placeholder rank or task is ever shipped in the page itself.
+    expect(markup).not.toMatch(/<ol[\s\S]*?class="robot-scoreboard-ranking"/);
+    // app.js hands the view a reader built on its own request helper (base
+    // path, auth gate, error mapping), exactly as it does for the catalog.
+    expect(appSource).toMatch(
+      /fetchCatalog: \(\) => request\(globalThis\.SimRobotsView\.CATALOG_ENDPOINT\),\n\s+fetchScoreboard: \(\) => request\(globalThis\.SimRobotsView\.SCOREBOARD_ENDPOINT\),/,
     );
   });
 });

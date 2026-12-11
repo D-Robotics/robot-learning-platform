@@ -325,4 +325,80 @@ describe('open-platform core capabilities (HTTP E2E)', () => {
     expect(projCompare.comparison.length).toBe(2);
     expect(projCompare.ranking.length).toBe(2);
   });
+
+  it('GET /api/v1/duck/tasks/scoreboard ranks robots per task by their best evaluated run', async () => {
+    const baseUrl = await setupIsolatedApp();
+    const evaluation = (
+      adapterId: string,
+      successRateCiLow: number,
+      error: number,
+      baselineError: number,
+    ) => ({
+      taskId: 'scoreboard-task',
+      adapterId,
+      trained: {
+        envelopes: {
+          nominal: { successRate: 1, successRateCiLow, episodes: 50, meanFinalPoseErrorRad: error },
+        },
+      },
+      baseline: {
+        envelopes: { nominal: { successRate: 1, meanFinalPoseErrorRad: baselineError } },
+      },
+      qualityGate: { passed: true },
+    });
+    const base = {
+      modelId: BUILTIN_MICRODUCK_MODEL.id,
+      backend: 'local' as const,
+      taskId: 'scoreboard-task',
+      status: 'completed' as const,
+      mock: false,
+      summary: 'scoreboard',
+    };
+    await createSim2RealRun({
+      ...base,
+      taskEvaluation: evaluation('rdk-originbot', 0.9, 0.05, 0.06),
+    } as never);
+    await createSim2RealRun({
+      ...base,
+      taskEvaluation: evaluation('microduck-leg', 0.93, 0.03, 0.05),
+    } as never);
+    await createSim2RealRun({ ...base, summary: 'no evaluation yet' } as never);
+
+    const res = await fetch(`${baseUrl}/api/v1/duck/tasks/scoreboard`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      ok: boolean;
+      total: number;
+      runsConsidered: number;
+      runsWithoutEvaluation: number;
+      tasks: Array<{
+        taskId: string;
+        robots: Array<{
+          rank: number;
+          robotId: string;
+          robotDisplayName: string;
+          beatsBaseline: boolean;
+          evaluatedRuns: number;
+        }>;
+      }>;
+    };
+    expect(body.ok).toBe(true);
+    expect(body.total).toBe(1);
+    expect(body.runsConsidered).toBe(3);
+    expect(body.runsWithoutEvaluation).toBe(1);
+    expect(body.tasks[0].taskId).toBe('scoreboard-task');
+    expect(body.tasks[0].robots).toEqual([
+      expect.objectContaining({
+        rank: 1,
+        robotId: 'microduck',
+        robotDisplayName: 'MicroDuck 14 舵机腿式机器人',
+        beatsBaseline: true,
+        evaluatedRuns: 1,
+      }),
+      expect.objectContaining({ rank: 2, robotId: 'originbot', beatsBaseline: true }),
+    ]);
+
+    const filtered = await fetch(`${baseUrl}/api/v1/duck/tasks/scoreboard?taskId=other-task`);
+    expect((await filtered.json()).total).toBe(0);
+  });
 });

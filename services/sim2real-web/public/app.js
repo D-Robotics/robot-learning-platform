@@ -1687,6 +1687,7 @@ function setView(view, { updateHash = true, scroll = true, focus = true } = {}) 
   if (wanted === 'robots' && globalThis.SimRobotsView) {
     globalThis.SimRobotsView.activate({
       fetchCatalog: () => request(globalThis.SimRobotsView.CATALOG_ENDPOINT),
+      fetchScoreboard: () => request(globalThis.SimRobotsView.SCOREBOARD_ENDPOINT),
       startTraining: async ({ robotId }) => {
         const payload = await request('/v1/duck/runs', {
           method: 'POST',

@@ -17,6 +17,15 @@
  * strings never pass through an HTML sink. The pure half (labels,
  * normalisation, sorting, filtering, the 3D replay link rule) has no DOM
  * dependency and is covered by `workbench-robots-view.test.ts`.
+ *
+ * The same view carries the standard-task scoreboard (标准任务成绩单): per task
+ * pack, the robots that attempted it, each judged by its best evaluated run
+ * (`GET /v1/duck/tasks/scoreboard`, account-scoped and read-only). It is a
+ * sibling block with its own loading / empty / failure states and the same
+ * fail-closed rule as the catalog. A visitor the server answers with 401
+ * never sees the block. A row says exactly what the server archived: a lower
+ * bound is labelled as a lower bound, an unknown quality-gate verdict or an
+ * undecided baseline comparison stays that way, and a mock run keeps its badge.
  */
 (function (root, factory) {
   'use strict';
@@ -29,12 +38,15 @@
   const SECTION_SELECTOR = '[data-view-section="robots"]';
   /** app.js path (without its `/api` prefix) of the read-only discovery catalog. */
   const CATALOG_ENDPOINT = '/v1/duck/catalog/packs';
+  /** app.js path (without its `/api` prefix) of the standard-task scoreboard. */
+  const SCOREBOARD_ENDPOINT = '/v1/duck/tasks/scoreboard';
   const VIEWER_PAGE = 'robot-viewer.html';
   const VIEWER_LINK_LABEL = '3D 回放';
   const TRAIN_BUTTON_LABEL = '开始训练';
   /** The only `robotTraining` entry the platform trains from this view. */
   const TRAINING_OFFERED_ENTRY = 'robot-pack';
   const ALL = 'all';
+  const MOCK_BADGE_LABEL = 'Mock · 非真机数据';
 
   // The wording is deliberately narrower than "verified": `template` says in
   // its own label that nothing was verified, and the higher levels name exactly
@@ -108,6 +120,49 @@
     custom: '自定义查看器',
     none: '无查看器',
   });
+
+  // ---- standard-task scoreboard wording ----
+  // Every label below states what the archived evidence says and nothing more:
+  // `unknown` is a first-class verdict, never promoted to a pass or a fail.
+
+  const QUALITY_LABELS = Object.freeze({
+    passed: '质量门通过',
+    failed: '质量门未通过',
+    unknown: '质量门结论未知',
+  });
+
+  const QUALITY_BADGES = Object.freeze({
+    passed: 'state-ready',
+    failed: 'state-error',
+    unknown: 'state-neutral',
+  });
+
+  const BASELINE_LABELS = Object.freeze({
+    beats: '优于基线',
+    behind: '未超过基线',
+    unknown: '与基线无法区分',
+  });
+
+  /**
+   * Task-specific error measurements (lower is better). A name the platform
+   * has not recorded is still shown, by its raw name and raw value.
+   */
+  const ERROR_METRICS = Object.freeze({
+    meanFinalPoseErrorRad: { label: '末态姿态误差', unit: 'rad', decimals: 3 },
+    trackingRmseRad: { label: '跟踪误差', unit: 'rad', decimals: 3 },
+    fallRate: { label: '跌倒率', unit: 'percent', decimals: 0 },
+    collisionRate: { label: '碰撞率', unit: 'percent', decimals: 0 },
+  });
+
+  const RANKING_METRIC_LABELS = Object.freeze({ successRateCiLow: '成功率下界' });
+  const RANKING_DIRECTION_LABELS = Object.freeze({ higher: '越高越靠前', lower: '越低越靠前' });
+
+  /** A run by the protocol-mock worker proves the flow, not the policy. */
+  const SCOREBOARD_MOCK_LABEL = 'Mock · 仅验证流程';
+
+  const SCOREBOARD_EMPTY_TITLE = '还没有带评测证据的训练运行。';
+  const SCOREBOARD_EMPTY_NOTE =
+    '训练运行完成并归档评测证据后，对应机型会出现在它所做任务的排名里；还没有评测证据的运行不计入。';
 
   // ------------------------------------------------------------------ pure
 
@@ -401,6 +456,238 @@
     return clipped || '未知错误（接口没有返回错误信息）。';
   }
 
+  // ------------------------------------------------- scoreboard (pure)
+
+  /** A finite number from the server, or `null` for anything else (never coerced). */
+  function finite(value) {
+    return typeof value === 'number' && Number.isFinite(value) ? value : null;
+  }
+
+  /** A non-negative integer count, or `null` when the server did not send one. */
+  function count(value) {
+    return Number.isInteger(value) && value >= 0 ? value : null;
+  }
+
+  /** `true` / `false` stay themselves; anything else is "the evidence cannot tell". */
+  function triState(value) {
+    return value === true ? true : value === false ? false : null;
+  }
+
+  /**
+   * Whole-percent wording that never rounds a non-zero rate down to 0% nor a
+   * rate below 1 up to 100%: both would state something the number does not.
+   */
+  function percentText(value) {
+    const points = finite(value);
+    if (points === null) return '';
+    const scaled = points * 100;
+    const rounded = Math.round(scaled);
+    if ((rounded === 0 && scaled > 0) || (rounded === 100 && scaled < 100)) {
+      return `${Number(scaled.toFixed(2))}%`;
+    }
+    return `${rounded}%`;
+  }
+
+  /** `末态姿态误差 0.027 rad`, `跌倒率 2%`; an unrecorded name is shown raw with its raw value. */
+  function errorMetricText(metric) {
+    const name = text(metric && metric.name);
+    const value = finite(metric && metric.value);
+    if (!name || value === null) return '';
+    const knownMetric = known(ERROR_METRICS, name);
+    if (!knownMetric) return `${name} ${value}`;
+    if (knownMetric.unit === 'percent') return `${knownMetric.label} ${percentText(value)}`;
+    return `${knownMetric.label} ${value.toFixed(knownMetric.decimals)} ${knownMetric.unit}`;
+  }
+
+  /** The Wilson lower bound when the server archived one, else the plain rate, else an honest gap. */
+  function successText(row) {
+    const low = finite(row && row.successRateCiLow);
+    if (low !== null) return `成功率下界 ${percentText(low)}`;
+    const rate = finite(row && row.successRate);
+    return rate !== null ? `成功率 ${percentText(rate)}` : '暂无成功率';
+  }
+
+  function qualityOf(passed) {
+    const key = passed === true ? 'passed' : passed === false ? 'failed' : 'unknown';
+    return { key, label: QUALITY_LABELS[key], badge: QUALITY_BADGES[key] };
+  }
+
+  function baselineOf(beatsBaseline) {
+    const key = beatsBaseline === true ? 'beats' : beatsBaseline === false ? 'behind' : 'unknown';
+    return { key, label: BASELINE_LABELS[key] };
+  }
+
+  function runsText(evaluatedRuns) {
+    const runs = count(evaluatedRuns);
+    return runs ? `${runs} 次评测运行` : '评测运行次数未知';
+  }
+
+  /**
+   * Fail-closed view of one robot's best run on a task. `position` is its
+   * place in the server's ordered list, used as the rank only when the server
+   * did not send a usable one.
+   */
+  function scoreboardRow(entry, position, context, warnings) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      warnings.push(`${context}：已忽略一条不是对象的机型成绩。`);
+      return null;
+    }
+    const robotId = text(entry.robotId);
+    if (!robotId) {
+      warnings.push(`${context}：已忽略一条缺少 robotId 的机型成绩。`);
+      return null;
+    }
+    let mock = entry.mock;
+    if (typeof mock !== 'boolean') {
+      warnings.push(`${context} / ${robotId}：mock 标记不是布尔值，按 Mock（仅验证流程）处理。`);
+      mock = true;
+    }
+    const metricName = text(entry.errorMetric && entry.errorMetric.name);
+    const metricValue = finite(entry.errorMetric && entry.errorMetric.value);
+    return {
+      rank: Number.isInteger(entry.rank) && entry.rank > 0 ? entry.rank : position,
+      robotId,
+      displayName: text(entry.robotDisplayName) || robotId,
+      adapterId: text(entry.adapterId),
+      bestRunId: text(entry.bestRunId),
+      evaluatedRuns: count(entry.evaluatedRuns),
+      engine: text(entry.engine),
+      mock,
+      qualityPassed: triState(entry.qualityPassed),
+      quality: qualityOf(entry.qualityPassed),
+      successRate: finite(entry.successRate),
+      successRateCiLow: finite(entry.successRateCiLow),
+      successText: successText(entry),
+      episodes: count(entry.episodes),
+      baselineSuccessRate: finite(entry.baselineSuccessRate),
+      beatsBaseline: triState(entry.beatsBaseline),
+      baseline: baselineOf(entry.beatsBaseline),
+      errorMetric:
+        metricName && metricValue !== null ? { name: metricName, value: metricValue } : null,
+      errorText: errorMetricText(entry.errorMetric),
+      finishedAt: text(entry.finishedAt),
+    };
+  }
+
+  function scoreboardTask(entry, warnings) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      warnings.push('已忽略一条不是对象的任务成绩。');
+      return null;
+    }
+    const taskId = text(entry.taskId);
+    if (!taskId) {
+      warnings.push('已忽略一条缺少 taskId 的任务成绩。');
+      return null;
+    }
+    if (!Array.isArray(entry.robots)) {
+      warnings.push(`${taskId}：返回里缺少 robots 列表，已忽略该任务。`);
+      return null;
+    }
+    const robots = [];
+    for (const [index, row] of entry.robots.entries()) {
+      const normalized = scoreboardRow(row, index + 1, taskId, warnings);
+      if (normalized) robots.push(normalized);
+    }
+    if (!robots.length) {
+      warnings.push(`${taskId}：没有任何可显示的机型成绩，已忽略该任务。`);
+      return null;
+    }
+    const metric = text(entry.rankingMetric);
+    const direction = text(entry.rankingDirection);
+    return {
+      taskId,
+      displayName: text(entry.taskDisplayName) || taskId,
+      rankingMetricLabel:
+        known(RANKING_METRIC_LABELS, metric) ||
+        (metric ? `未知指标（${metric}）` : '服务端未说明排名指标'),
+      rankingDirectionLabel: known(RANKING_DIRECTION_LABELS, direction),
+      robots,
+    };
+  }
+
+  /**
+   * Fail-closed view of the scoreboard payload. A payload that is not the
+   * documented shape is an error, never an empty scoreboard; an unusable row
+   * or task is dropped and reported instead of being rendered half-described.
+   * The server's order is kept as given: it is the ranking.
+   */
+  function normalizeScoreboard(payload) {
+    const warnings = [];
+    const rejected = (reason) => ({
+      ok: false,
+      reason,
+      tasks: [],
+      runsConsidered: null,
+      runsWithoutEvaluation: null,
+      warnings,
+    });
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      return rejected('成绩单接口没有返回可解析的 JSON 对象。');
+    }
+    if (payload.ok !== true) {
+      const message = text(payload.message) || text(payload.error);
+      return rejected(
+        message ? `服务端返回错误：${message}` : '成绩单接口返回 ok=false，且没有说明原因。',
+      );
+    }
+    if (!Array.isArray(payload.tasks)) {
+      return rejected('成绩单接口的返回里缺少 tasks 列表。');
+    }
+    const tasks = [];
+    for (const entry of payload.tasks) {
+      const task = scoreboardTask(entry, warnings);
+      if (task) tasks.push(task);
+    }
+    return {
+      ok: true,
+      reason: '',
+      tasks,
+      runsConsidered: count(payload.runsConsidered),
+      runsWithoutEvaluation: count(payload.runsWithoutEvaluation),
+      warnings,
+    };
+  }
+
+  /** `排名指标：成功率下界（越高越靠前）。`, worded from the task's own fields. */
+  function rankingText(task) {
+    const direction = task.rankingDirectionLabel ? `（${task.rankingDirectionLabel}）` : '';
+    return `排名指标：${task.rankingMetricLabel}${direction}。`;
+  }
+
+  /** One sentence about how many of the account's runs the server could rank. */
+  function coverageText(report) {
+    const considered = report ? report.runsConsidered : null;
+    if (considered === null) return '';
+    const without = report.runsWithoutEvaluation;
+    if (!without) return `本次读取检查了 ${considered} 次训练运行。`;
+    return `本次读取检查了 ${considered} 次训练运行，其中 ${without} 次没有评测证据、未计入排名。`;
+  }
+
+  /** One sentence a screen reader announces once the scoreboard is on screen. */
+  function scoreboardSummaryText(report) {
+    const rows = report.tasks.reduce((sum, task) => sum + task.robots.length, 0);
+    return `标准任务成绩单：共 ${report.tasks.length} 个任务、${rows} 条机型成绩（同一机型可在多个任务中各占一行）。`;
+  }
+
+  /**
+   * Why the scoreboard could not be read. The HTTP status is appended when
+   * the request helper attached one, and a missing endpoint is named as such
+   * instead of being reported as a generic failure.
+   */
+  function scoreboardReason(error) {
+    const status = error && typeof error === 'object' ? Number(error.status) : 0;
+    if (status === 404) {
+      return '当前服务端没有提供成绩单接口（HTTP 404），可能是部署版本早于该接口；升级服务后重试。';
+    }
+    const message = errorText(error);
+    return status > 0 && !/（HTTP \d+）$/.test(message) ? `${message}（HTTP ${status}）` : message;
+  }
+
+  /** The request helper reports an anonymous or expired session as a 401 error. */
+  function authRequired(error) {
+    return Boolean(error && typeof error === 'object' && Number(error.status) === 401);
+  }
+
   // -------------------------------------------------------------------- DOM
 
   function el(doc, tag, className, content) {
@@ -492,7 +779,7 @@
     level.dataset.level = robot.verificationLevel || 'unknown';
     badges.append(level);
     if (robot.mock) {
-      const mock = el(doc, 'span', 'state-badge state-demo', 'Mock · 非真机数据');
+      const mock = el(doc, 'span', 'state-badge state-demo', MOCK_BADGE_LABEL);
       mock.title = '机型包声明 mock=true：契约或数据为参考 / 演示性质，不代表真机行为。';
       badges.append(mock);
     }
@@ -554,6 +841,77 @@
     return card;
   }
 
+  // ------------------------------------------------- scoreboard (DOM)
+
+  /** One ranked robot: its name and verdicts, then the measurements as stated by the server. */
+  function buildScoreboardRow(doc, row) {
+    const item = el(doc, 'li', 'robot-scoreboard-row');
+    item.dataset.robotId = row.robotId;
+    item.dataset.rank = String(row.rank);
+
+    const head = el(doc, 'div', 'robot-scoreboard-row-head');
+    head.append(
+      el(doc, 'span', 'robot-scoreboard-rank', `第 ${row.rank} 名`),
+      el(doc, 'span', 'robot-scoreboard-robot', row.displayName),
+    );
+    const badges = el(doc, 'span', 'robot-catalog-badges');
+    const quality = el(doc, 'span', `state-badge ${row.quality.badge}`, row.quality.label);
+    quality.dataset.quality = row.quality.key;
+    badges.append(quality);
+    if (row.mock) {
+      const mock = el(doc, 'span', 'state-badge state-demo', SCOREBOARD_MOCK_LABEL);
+      mock.title =
+        '该次评测运行由协议模拟 worker 完成（mock=true），只证明流程走通，不代表策略的训练效果。';
+      badges.append(mock);
+    }
+    head.append(badges);
+    item.append(head);
+
+    const facts = el(doc, 'ul', 'robot-scoreboard-facts');
+    for (const fact of [
+      row.successText,
+      row.errorText,
+      row.baseline.label,
+      runsText(row.evaluatedRuns),
+    ]) {
+      if (fact) facts.append(el(doc, 'li', 'robot-scoreboard-fact', fact));
+    }
+    if (facts.childElementCount) item.append(facts);
+
+    const meta = [];
+    if (row.episodes) meta.push(`评测 ${row.episodes} 回合`);
+    if (row.engine) meta.push(`引擎 ${row.engine}`);
+    if (row.bestRunId) meta.push(`依据运行 ${row.bestRunId}`);
+    if (meta.length) item.append(el(doc, 'p', 'robot-scoreboard-meta', meta.join(' · ')));
+    return item;
+  }
+
+  /**
+   * One task: a named group whose heading is the task, the metric the server
+   * ranked by, and an ordered list because the order is the information.
+   */
+  function buildScoreboardTask(doc, task, index) {
+    const group = el(doc, 'section', 'robot-scoreboard-task');
+    group.setAttribute('role', 'group');
+    const titleId = `robot-scoreboard-task-title-${index}`;
+    group.setAttribute('aria-labelledby', titleId);
+
+    const title = el(doc, 'h4', 'robot-scoreboard-task-title', task.displayName);
+    title.id = titleId;
+    group.append(title);
+
+    const rule = el(doc, 'p', 'small-note', `${rankingText(task)} 任务 ID：`);
+    rule.append(el(doc, 'code', '', task.taskId));
+    group.append(rule);
+
+    const ranking = el(doc, 'ol', 'robot-scoreboard-ranking');
+    ranking.setAttribute('role', 'list');
+    ranking.setAttribute('aria-label', `${task.displayName}的机型排名，第 1 名在最前`);
+    for (const row of task.robots) ranking.append(buildScoreboardRow(doc, row));
+    group.append(ranking);
+    return group;
+  }
+
   function fillSelect(doc, select, entries) {
     if (!select) return;
     select.replaceChildren();
@@ -583,6 +941,16 @@
     'robot-catalog-warning-list',
     'robot-unclaimed-status',
     'robot-unclaimed-list',
+    'robot-scoreboard',
+    'robot-scoreboard-status',
+    'robot-scoreboard-loading',
+    'robot-scoreboard-empty',
+    'robot-scoreboard-empty-note',
+    'robot-scoreboard-error',
+    'robot-scoreboard-error-message',
+    'robot-scoreboard-warnings',
+    'robot-scoreboard-warning-list',
+    'robot-scoreboard-tasks',
   ];
 
   /**
@@ -623,8 +991,15 @@
     let sequence = 0;
     let catalog = null;
     let filter = normalizeFilter(null);
+    // The scoreboard has its own lifecycle: `hidden` (never read, not wired, or
+    // answered with 401), `loading`, `ready`, `empty`, `error`.
+    let scoreboardPhase = 'hidden';
+    let scoreboard = null;
     let fetchCatalog = typeof settings.fetchCatalog === 'function' ? settings.fetchCatalog : null;
-    let startTraining = typeof settings.startTraining === 'function' ? settings.startTraining : null;
+    let fetchScoreboard =
+      typeof settings.fetchScoreboard === 'function' ? settings.fetchScoreboard : null;
+    let startTraining =
+      typeof settings.startTraining === 'function' ? settings.startTraining : null;
     let openTraining = typeof settings.openTraining === 'function' ? settings.openTraining : null;
 
     /** Submits one run for a robot the catalog offered; the card reports the outcome. */
@@ -633,9 +1008,7 @@
       const robot = catalog ? catalog.robots.find((item) => item.id === robotId) : null;
       if (!robot || !robot.training.offered) return;
       const card = button.closest ? button.closest('[data-robot-id]') : null;
-      const note = card
-        ? card.querySelector(`[data-robot-training-note="${robotId}"]`)
-        : null;
+      const note = card ? card.querySelector(`[data-robot-training-note="${robotId}"]`) : null;
       const report = (message) => {
         if (!note) return;
         note.hidden = false;
@@ -798,6 +1171,116 @@
       renderUnclaimed();
     }
 
+    // ---- standard-task scoreboard ----
+
+    /** Empties the block; callers then show exactly one state, or hide the whole block. */
+    function clearScoreboard() {
+      refs['robot-scoreboard-tasks'].replaceChildren();
+      refs['robot-scoreboard-warning-list'].replaceChildren();
+      setHidden(refs['robot-scoreboard-loading'], true);
+      setHidden(refs['robot-scoreboard-empty'], true);
+      setHidden(refs['robot-scoreboard-error'], true);
+      setHidden(refs['robot-scoreboard-warnings'], true);
+    }
+
+    /** Written only on change, so a refresh that reads the same data stays silent. */
+    function setScoreboardStatus(message) {
+      const status = refs['robot-scoreboard-status'];
+      if (status.textContent !== message) status.textContent = message;
+    }
+
+    function renderScoreboardWarnings() {
+      const list = refs['robot-scoreboard-warning-list'];
+      list.replaceChildren();
+      for (const message of scoreboard ? scoreboard.warnings : []) {
+        list.append(el(doc, 'li', '', message));
+      }
+      setHidden(refs['robot-scoreboard-warnings'], !scoreboard || !scoreboard.warnings.length);
+    }
+
+    /** Nothing to show and nothing to apologise for: not wired, never read, or answered with 401. */
+    function renderScoreboardHidden() {
+      scoreboardPhase = 'hidden';
+      scoreboard = null;
+      clearScoreboard();
+      setHidden(refs['robot-scoreboard'], true);
+      refs['robot-scoreboard'].setAttribute('aria-busy', 'false');
+      setScoreboardStatus('');
+    }
+
+    function renderScoreboardError(error) {
+      scoreboardPhase = 'error';
+      scoreboard = null;
+      clearScoreboard();
+      setHidden(refs['robot-scoreboard'], false);
+      refs['robot-scoreboard'].setAttribute('aria-busy', 'false');
+      // Rows from an earlier read are never kept next to a failure notice.
+      refs['robot-scoreboard-error-message'].textContent =
+        `没有拿到成绩单：${scoreboardReason(error)}`;
+      setHidden(refs['robot-scoreboard-error'], false);
+      setScoreboardStatus('成绩单读取失败，未显示任何排名。');
+    }
+
+    function renderScoreboard() {
+      clearScoreboard();
+      setHidden(refs['robot-scoreboard'], false);
+      refs['robot-scoreboard'].setAttribute('aria-busy', 'false');
+      const coverage = coverageText(scoreboard);
+      if (!scoreboard.tasks.length) {
+        scoreboardPhase = 'empty';
+        refs['robot-scoreboard-empty-note'].textContent = SCOREBOARD_EMPTY_NOTE + coverage;
+        setHidden(refs['robot-scoreboard-empty'], false);
+        setScoreboardStatus(`成绩单为空：${SCOREBOARD_EMPTY_TITLE}${coverage}`);
+      } else {
+        scoreboardPhase = 'ready';
+        const fragment = doc.createDocumentFragment();
+        scoreboard.tasks.forEach((task, index) =>
+          fragment.append(buildScoreboardTask(doc, task, index)),
+        );
+        refs['robot-scoreboard-tasks'].append(fragment);
+        setScoreboardStatus(scoreboardSummaryText(scoreboard) + coverage);
+      }
+      renderScoreboardWarnings();
+    }
+
+    /**
+     * Reads the scoreboard. The block stays out of sight until the server has
+     * answered, so a visitor it answers with 401 never sees it flash. A
+     * refresh keeps the rows already on screen until the answer arrives.
+     */
+    async function loadScoreboard() {
+      if (!fetchScoreboard) {
+        renderScoreboardHidden();
+        return;
+      }
+      if (scoreboardPhase === 'loading') return;
+      const refreshing = scoreboardPhase === 'ready';
+      const shown = refreshing || scoreboardPhase === 'empty' || scoreboardPhase === 'error';
+      scoreboardPhase = 'loading';
+      if (shown && !refreshing) {
+        clearScoreboard();
+        setHidden(refs['robot-scoreboard-loading'], false);
+        setHidden(refs['robot-scoreboard'], false);
+        setScoreboardStatus('正在读取标准任务成绩单…');
+      }
+      refs['robot-scoreboard'].setAttribute('aria-busy', 'true');
+      let payload;
+      try {
+        payload = await fetchScoreboard();
+      } catch (error) {
+        if (authRequired(error)) renderScoreboardHidden();
+        else renderScoreboardError(error);
+        return;
+      }
+      const normalized = normalizeScoreboard(payload);
+      if (!normalized.ok) {
+        renderScoreboardError(normalized.reason);
+        return;
+      }
+      scoreboard = normalized;
+      renderScoreboard();
+    }
+
     section.addEventListener('change', (event) => {
       const target = event.target;
       if (target !== formSelect && target !== levelSelect) return;
@@ -807,16 +1290,21 @@
       if (phase === 'ready') renderRobots();
     });
     section.addEventListener('click', (event) => {
-      const train =
-        event.target.closest ? event.target.closest('button[data-robot-train]') : null;
+      const train = event.target.closest ? event.target.closest('button[data-robot-train]') : null;
       if (train && section.contains(train)) {
         void startTrainingFor(train);
         return;
       }
       const control = event.target.closest ? event.target.closest('button') : null;
       if (!control || !section.contains(control)) return;
+      if (control.hasAttribute('data-robot-scoreboard-reload')) {
+        void loadScoreboard();
+        return;
+      }
+      // 「重新读取」 re-reads everything this view shows, the scoreboard included.
       if (control.hasAttribute('data-robot-catalog-reload')) {
         void load();
+        void loadScoreboard();
         return;
       }
       if (control === refs['robot-catalog-clear-filter'] && phase === 'ready') {
@@ -833,6 +1321,9 @@
         if (nextOptions && typeof nextOptions.fetchCatalog === 'function') {
           fetchCatalog = nextOptions.fetchCatalog;
         }
+        if (nextOptions && typeof nextOptions.fetchScoreboard === 'function') {
+          fetchScoreboard = nextOptions.fetchScoreboard;
+        }
         if (nextOptions && typeof nextOptions.startTraining === 'function') {
           startTraining = nextOptions.startTraining;
         }
@@ -840,12 +1331,22 @@
           openTraining = nextOptions.openTraining;
         }
         if (phase === 'idle' || phase === 'error') void load();
+        // The scoreboard follows every entry: standings change as runs finish,
+        // and the session may have changed since the last visit.
+        void loadScoreboard();
       },
       reload() {
         void load();
+        void loadScoreboard();
       },
       phase() {
         return phase;
+      },
+      scoreboardPhase() {
+        return scoreboardPhase;
+      },
+      reloadScoreboard() {
+        void loadScoreboard();
       },
     };
   }
@@ -854,6 +1355,7 @@
 
   return Object.freeze({
     CATALOG_ENDPOINT,
+    SCOREBOARD_ENDPOINT,
     VIEWER_PAGE,
     VERIFICATION_LABELS,
     FORM_LABELS,
@@ -872,7 +1374,21 @@
     summarizeRobots,
     summaryText,
     errorText,
+    percentText,
+    errorMetricText,
+    successText,
+    qualityOf,
+    baselineOf,
+    runsText,
+    normalizeScoreboard,
+    rankingText,
+    coverageText,
+    scoreboardSummaryText,
+    scoreboardReason,
+    authRequired,
     buildRobotCard,
+    buildScoreboardRow,
+    buildScoreboardTask,
     mount,
     /** app.js entry point: bind the view on first use, then load it when entered. */
     activate(options) {

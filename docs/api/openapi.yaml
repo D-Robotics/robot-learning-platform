@@ -654,6 +654,25 @@ paths:
       responses:
         "200": { description: Comparison rows with honest ranking and delta summary, content: { application/json: { schema: { $ref: "#/components/schemas/RunComparisonResponse" } } } }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/duck/tasks/scoreboard:
+    get:
+      tags: [workspace]
+      summary: Rank robots per standard task by their best evaluated run
+      description: >-
+        Account-scoped and read-only. Groups the account's evaluated runs by
+        task pack and ranks the robots that attempted each task by their best
+        run: real before mock, a passed quality gate before a failed one, then
+        by the success-rate Wilson lower bound and the task's error
+        measurement. Every number is archived run evaluation evidence;
+        `beatsBaseline` is null when the evidence cannot tell.
+      operationId: listTaskScoreboard
+      parameters:
+        - in: query
+          name: taskId
+          schema: { type: string, maxLength: 80 }
+      responses:
+        "200": { description: Tasks with their ranked robots. }
+        "401": { $ref: "#/components/responses/AuthRequired" }
   /api/v1/duck/runs/compare:
     get:
       tags: [runs]

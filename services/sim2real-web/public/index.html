@@ -783,6 +783,31 @@
                   <p class="small-note" id="robot-unclaimed-status">目录读取后，这里列出已登记但还没有机型包认领的契约。</p>
                   <ul class="robot-catalog-id-list" id="robot-unclaimed-list"></ul>
                 </section>
+                <!-- 标准任务成绩单：GET /api/v1/duck/tasks/scoreboard（按账号、只读）。每个任务是一个
+                     具名分组，组内是有序排名（名次就是信息，所以用 ol）。整块在服务端答复前保持隐藏：
+                     未接通读取入口或匿名（401）时不显示、不报错；读取中 / 为空 / 读取失败三种状态
+                     是下面的静态标记，由 workbench-robots-view.js 切换 hidden 并填充排名。 -->
+                <section class="sim-context-panel robot-scoreboard" id="robot-scoreboard" aria-labelledby="robot-scoreboard-title" aria-busy="false" hidden>
+                  <h3 id="robot-scoreboard-title" class="robot-catalog-subheading">标准任务成绩单</h3>
+                  <p class="small-note">同一个标准任务下，每台机型按自己最好的一次评测运行排名。数据来自 <code>GET /api/v1/duck/tasks/scoreboard</code>（按当前账号统计，进入本页时读取）。真实训练运行排在 Mock 运行之前，质量门通过的运行排在其余之前，再比较成功率下界与任务误差（越小越好）。成功率下界取评测归档的置信下界（通用 MJCF 引擎为成功率的 95% Wilson 区间下界）。「基线」是该运行自带的对照评测（零动作或固定种子的基线策略），证据不足以区分时如实写「与基线无法区分」。成绩单读取的是训练运行自带的仿真评测证据，不含真机评测；页面不估算、不补全任何数字。</p>
+                  <p class="small-note" id="robot-scoreboard-status" role="status" aria-live="polite"></p>
+                  <p class="robot-catalog-loading" id="robot-scoreboard-loading" hidden>正在读取标准任务成绩单，读取完成后在此按任务列出排名。</p>
+                  <div class="robot-catalog-empty" id="robot-scoreboard-empty" hidden>
+                    <p id="robot-scoreboard-empty-title">还没有带评测证据的训练运行。</p>
+                    <p class="small-note" id="robot-scoreboard-empty-note">训练运行完成并归档评测证据后，对应机型会出现在它所做任务的排名里；还没有评测证据的运行不计入。</p>
+                  </div>
+                  <div class="robot-catalog-error" id="robot-scoreboard-error" role="alert" hidden>
+                    <strong>成绩单读取失败</strong>
+                    <p id="robot-scoreboard-error-message"></p>
+                    <p>在读取成功之前，这里不会显示任何排名，也不会用示例数据代替。下一步：确认服务在线（<code>/healthz</code>）后点「重试读取成绩单」。</p>
+                    <button class="button button-ghost button-small" type="button" data-robot-scoreboard-reload>重试读取成绩单</button>
+                  </div>
+                  <div class="robot-catalog-warnings" id="robot-scoreboard-warnings" hidden>
+                    <p class="small-note">以下问题被如实返回（成绩单其余部分仍然可用）</p>
+                    <ul id="robot-scoreboard-warning-list"></ul>
+                  </div>
+                  <div class="robot-scoreboard-tasks" id="robot-scoreboard-tasks"></div>
+                </section>
               </article>
             </div>
           </section>
