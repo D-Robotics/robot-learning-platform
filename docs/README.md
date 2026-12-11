@@ -23,6 +23,7 @@
 | [`engine-evidence-2026-09-20.md`](engine-evidence-2026-09-20.md) | 引擎级证据归档：本机真跑 PASS 的引擎门禁与如实 SKIP 清单 |
 | [`hardware-adapters.md`](hardware-adapters.md) | 机型适配包 schema 与新增机型步骤 |
 | [`robot-packs.md`](robot-packs.md) | 机型包：一台机器人的契约、任务、仿真模型与验证等级；内置机型目录、第三方接入与一致性门禁 |
+| [`robot-onboarding.md`](robot-onboarding.md) | 新机器人上手指南：RDK 板端机器人、已有 MJCF 模型（`npm run import:robot`）、模型库目录三条接入路径的命令、文件落点、验证与证据要求 |
 | [`robot-viewer.md`](robot-viewer.md) | 与机型无关的 3D 回放视图：按机型包声明的 MuJoCo 模型离线渲染，轨迹契约、限额与安全边界 |
 | [`invite-registration.md`](invite-registration.md) | 邀请码自助注册（默认关闭）：账号库、邀请签发 CLI、启用条件与安全边界 |
 | [`host-station.md`](host-station.md) | 上位机视图：心跳、板载相机流、白名单只读命令 |

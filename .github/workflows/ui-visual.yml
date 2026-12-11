@@ -34,17 +34,24 @@ jobs:
         run: npm ci --ignore-scripts --no-fund
       - name: Install Playwright, Chromium and stylelint (not added to package.json)
         run: |
-          # --legacy-peer-deps: the dsh rc.2/rc.3 peer set in the registry does
-          # not co-resolve; runtime deps still come from the locked npm ci.
-          npm i --no-save --no-package-lock --legacy-peer-deps playwright@1.63.0 stylelint@17
-          npx playwright install --with-deps chromium
+          # Install outside the checkout (same packages and flags as before). An
+          # `npm i` inside the project re-resolves package.json and replaces the
+          # locked tree: on 2026-12-11 it removed 58 and changed 95 packages, among
+          # them the lock-only peer package @deepseek-ai/dsh-scope that the service
+          # imports at startup. With --prefix the checkout keeps exactly what the
+          # npm ci above built.
+          npm i --prefix "$RUNNER_TEMP/ui-tools" --no-save --no-package-lock --legacy-peer-deps playwright@1.63.0 stylelint@17
+          "$RUNNER_TEMP/ui-tools/node_modules/.bin/playwright" install --with-deps chromium
+          # The sweeps import 'playwright' from the checkout, so expose the
+          # isolated copy without adding anything else to the project tree.
+          ln -s "$RUNNER_TEMP/ui-tools/node_modules/playwright" node_modules/playwright
       - name: Lint the stylesheets for correctness
         # Catches declarations that are syntactically valid but semantically broken
         # (e.g. "position: absolute" + "bottom: 5px" spliced into "posim: 5px").
         # The browser parses such a rule happily, so neither the parse-integrity
         # check nor any screenshot can see it. Correctness rules only — no style
         # preferences, which would drown a 216 KB stylesheet in noise.
-        run: npx stylelint "services/sim2real-web/public/*.css"
+        run: '"$RUNNER_TEMP/ui-tools/node_modules/.bin/stylelint" "services/sim2real-web/public/*.css"'
       - name: Build the served assets
         # The service serves the built tree, so the sweep must run against a build
         # to test what users actually receive.

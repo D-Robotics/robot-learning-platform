@@ -65,6 +65,8 @@
 
 ## 接入一台新机型
 
+三条入口（RDK 板端机器人、已有 MJCF 模型、模型库目录）的逐条命令、文件落点与证据要求见 [`robot-onboarding.md`](robot-onboarding.md)；已有 MuJoCo 模型用 `npm run import:robot` 一条命令即可生成完整的训练专用机型包，不必手写 JSON。
+
 内置机型：
 
 1. `npm run create:adapter -- <id> [diff-drive|omni-drive|joint|custom] "<展示名>"` 生成契约、profile 与 `robots/<id>/pack.json` 骨架，全部为模板级。
