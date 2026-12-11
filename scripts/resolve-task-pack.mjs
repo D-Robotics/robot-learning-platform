@@ -47,21 +47,76 @@ function externalPackRoots() {
   return String(process.env.RDK_ROBOT_PACKS_DIR || '')
     .split(path.delimiter)
     .map((item) => item.trim())
-    .filter(Boolean);
+    .filter(Boolean)
+    .map((item) => path.resolve(item));
 }
 
-function readPackJson(directory, id) {
+function isRegularFile(filePath) {
+  try {
+    return fs.statSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** The parsed pack JSON plus the root it was read from (absolute). */
+function locatePackJson(directory, id) {
   assert.ok(
     /^[a-z0-9][a-z0-9-]{0,63}$/.test(String(id)),
     `${directory} id must be a lowercase slug (got ${JSON.stringify(id)})`,
   );
   const relative = path.join(directory, `${id}.json`);
-  if (fs.existsSync(path.join(root, relative))) return readJson(relative);
+  if (fs.existsSync(path.join(root, relative))) {
+    return { value: readJson(relative), packRoot: root };
+  }
   for (const packRoot of externalPackRoots()) {
     const candidate = path.resolve(packRoot, relative);
-    if (fs.existsSync(candidate)) return JSON.parse(fs.readFileSync(candidate, 'utf8'));
+    if (fs.existsSync(candidate)) {
+      return { value: JSON.parse(fs.readFileSync(candidate, 'utf8')), packRoot };
+    }
   }
   throw new Error(`unknown ${directory === 'tasks' ? 'task pack' : 'adapter'}: ${id}`);
+}
+
+function readPackJson(directory, id) {
+  return locatePackJson(directory, id).value;
+}
+
+// The engine reads `task.mjcfTask.model.path` from its own working directory
+// (the Worker's job directory), so a relative path would not resolve there.
+// A relative path is therefore anchored to the pack root that supplied the
+// task, in the two conventions the platform writes: relative to the robot
+// pack directory `robots/<adapterId>/` (a model shipped with the pack,
+// `simulation.model.source: "pack"`), then relative to the root itself
+// (`source: "repo"`). The first existing candidate wins; a path that is
+// missing or tries to leave the root fails here instead of in the engine.
+// An absolute path is passed through untouched.
+function resolveMjcfModelPath(task, packRoot) {
+  const at = `task ${task.id}: mjcfTask.model.path`;
+  const declared = task.mjcfTask?.model?.path;
+  assert.ok(
+    typeof declared === 'string' && declared.trim(),
+    `${at} is required: the engine needs an MJCF file to train`,
+  );
+  const modelPath = declared.trim();
+  if (path.isAbsolute(modelPath) || /^[A-Za-z]:[\\/]/.test(modelPath)) return modelPath;
+  assert.ok(
+    !modelPath.startsWith('\\') &&
+      modelPath
+        .split(/[\\/]+/)
+        .every((segment) => segment !== '' && segment !== '.' && segment !== '..'),
+    `${at} must be a relative path without empty, "." or ".." segments (got ${JSON.stringify(declared)})`,
+  );
+  const candidates = [
+    path.resolve(packRoot, 'robots', String(task.adapterId), modelPath),
+    path.resolve(packRoot, modelPath),
+  ];
+  const found = candidates.find((candidate) => isRegularFile(candidate));
+  assert.ok(
+    found,
+    `${at} ${JSON.stringify(declared)} was not found in pack root ${packRoot} (looked for ${candidates.join(' and ')})`,
+  );
+  return found;
 }
 
 function pair(value, where) {
@@ -77,7 +132,8 @@ function pair(value, where) {
 
 export function resolveTaskPack(taskId, context = {}) {
   const resolvedTaskId = TASK_ALIASES[taskId] || taskId;
-  const task = readPackJson('tasks', resolvedTaskId);
+  const located = locatePackJson('tasks', resolvedTaskId);
+  const task = located.value;
   const adapter = readPackJson('adapters', task.adapterId);
   assert.equal(task.schemaVersion, 1, 'task schemaVersion must be 1');
   assert.equal(adapter.schemaVersion, 1, 'adapter schemaVersion must be 1');
@@ -159,6 +215,15 @@ export function resolveTaskPack(taskId, context = {}) {
   const rewardFormula = genericMjcf
     ? []
     : resolveRewardFormula({ reward: task.reward, rewardFormula: task.rewardFormula }, engine);
+  // The model path becomes absolute (or the resolution fails) so the engine
+  // can open it from any working directory; every other parameter is carried
+  // through unchanged.
+  const mjcfTask = genericMjcf
+    ? {
+        ...task.mjcfTask,
+        model: { ...task.mjcfTask.model, path: resolveMjcfModelPath(task, located.packRoot) },
+      }
+    : task.mjcfTask;
 
   const pack = {
     schemaVersion: 1,
@@ -182,7 +247,7 @@ export function resolveTaskPack(taskId, context = {}) {
     qualityGate: task.qualityGate,
     microduckTask: task.microduckTask,
     isaacTask: task.isaacTask,
-    mjcfTask: task.mjcfTask,
+    mjcfTask,
     ...(resolvedTaskId !== taskId ? { requestedTaskId: taskId, resolvedTaskId } : {}),
     controlHz,
     physicsTimestepSeconds,
@@ -288,7 +353,23 @@ export function trainingRequestFor(pack, context = {}) {
   };
 }
 
-const taskId = process.argv[2];
+// CLI entry, only when this file is the process entry point. The server, the
+// gates and the import tool import this module while carrying their own
+// arguments, so keying on argv[2] would resolve (and fail) a task on their
+// behalf.
+function invokedAsCli() {
+  if (!process.argv[1]) return false;
+  try {
+    return (
+      fs.realpathSync(path.resolve(process.argv[1])) ===
+      fs.realpathSync(fileURLToPath(import.meta.url))
+    );
+  } catch {
+    return false;
+  }
+}
+
+const taskId = invokedAsCli() ? process.argv[2] : undefined;
 if (taskId) {
   let context = {};
   if (process.argv[3]) context = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
