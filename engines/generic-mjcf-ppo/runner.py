@@ -162,7 +162,7 @@ DEFAULT_TASK_CONFIG = {
         "maxCollisionRate": None,
         "gateOn": "ciLowerBound",
         "maxActionChangeRms": None,
-        "ablation": {"requireBaseline": True, "minSuccessRateDelta": None},
+        "ablation": {"requireBaseline": True, "minSuccessRateDelta": None, "maxBaselinePoseErrorRatio": 1.0},
     },
     "ppo": dict(PPO_DEFAULTS),
 }
@@ -553,6 +553,8 @@ def validate_task_config(cfg):
         check_number(gate["maxActionChangeRms"], at + "qualityGate.maxActionChangeRms", 0)
     if gate["ablation"]["minSuccessRateDelta"] is not None:
         check_number(gate["ablation"]["minSuccessRateDelta"], at + "qualityGate.ablation.minSuccessRateDelta", -1)
+    if gate["ablation"].get("maxBaselinePoseErrorRatio") is not None:
+        check_number(gate["ablation"]["maxBaselinePoseErrorRatio"], at + "qualityGate.ablation.maxBaselinePoseErrorRatio", 0)
 
     ppo = cfg["ppo"]
     for key in ("actorLr", "clip", "entropyCoef", "valueCoef", "maxGradNorm", "hiddenUnits", "minibatch"):
@@ -1682,6 +1684,24 @@ def evaluate_quality_gate(report, quality_gate, baseline=None):
                 errors.append(
                     "ablation: trained successRate {:.4f} minus baseline {:.4f} is below the required delta {:.4f}".format(
                         float(trained_success), float(baseline_success), float(min_delta)))
+    # Pose-hold ablation. On a stable stance the zero-action baseline already
+    # saturates the success rate, so success alone cannot tell a trained policy
+    # from doing nothing. When the gate configures maxBaselinePoseErrorRatio
+    # (1.0 by default) and a baseline was evaluated, a policy may not be WORSE
+    # than that baseline on the quantity the task is about.
+    trained_pose = nominal.get("meanFinalPoseErrorRad")
+    baseline_pose = baseline_nominal.get("meanFinalPoseErrorRad")
+    pose_ratio = None
+    configured_ratio = ablation.get("maxBaselinePoseErrorRatio") if ablation else None
+    if baseline_nominal and configured_ratio is not None:
+        pose_ratio = float(configured_ratio)
+    if pose_ratio is not None:
+        if trained_pose is None or baseline_pose is None:
+            errors.append("pose ablation needs meanFinalPoseErrorRad for the trained policy and the baseline")
+        elif float(trained_pose) > float(baseline_pose) * pose_ratio:
+            errors.append(
+                "ablation: trained meanFinalPoseErrorRad {:.4f} is worse than the zero-action baseline {:.4f} (allowed ratio {:.2f})".format(
+                    float(trained_pose), float(baseline_pose), pose_ratio))
     return {
         "passed": not errors,
         "errors": errors,
@@ -1691,6 +1711,7 @@ def evaluate_quality_gate(report, quality_gate, baseline=None):
             "gateOn": gate_on,
             **({"maxActionChangeRms": max_action_change} if max_action_change is not None else {}),
             **({"ablation": ablation} if ablation else {}),
+            **({"maxBaselinePoseErrorRatio": pose_ratio} if pose_ratio is not None else {}),
         },
         "measured": {
             "successRate": nominal.get("successRate"),
@@ -1700,6 +1721,8 @@ def evaluate_quality_gate(report, quality_gate, baseline=None):
             "episodes": nominal.get("episodes"),
             **({"actionChangeRms": action_change} if action_change is not None else {}),
             **({"baselineSuccessRate": baseline_nominal.get("successRate")} if baseline_nominal else {}),
+            **({"meanFinalPoseErrorRad": trained_pose, "baselineMeanFinalPoseErrorRad": baseline_pose}
+               if pose_ratio is not None else {}),
         },
     }
 
@@ -2972,7 +2995,26 @@ class SelfTest:
             "collisionRate": 0.0, "collisionRateCiHigh": 0.0714, "episodes": 50}}}
         expect(evaluate_quality_gate(strong, gate, weak)["passed"] is True, "measured evidence passes")
         expect(evaluate_quality_gate(strong, {"minSuccessRate": 0.99}, weak)["passed"] is False, "point gate applies")
-        return "missing metrics / missing baseline / low CI bound all FAIL; measured evidence PASSes"
+        # A saturated success rate cannot tell training from doing nothing: with a
+        # baseline present, a worse pose error never passes.
+        pose = {"envelopes": {"nominal": {
+            "successRate": 1.0, "successRateCiLow": 0.929, "successRateCiHigh": 1.0,
+            "collisionRate": 0.0, "collisionRateCiHigh": 0.0714, "episodes": 50,
+            "meanFinalPoseErrorRad": 0.0475}}}
+        worse = {"envelopes": {"nominal": dict(pose["envelopes"]["nominal"], meanFinalPoseErrorRad=0.1135)}}
+        better = {"envelopes": {"nominal": dict(pose["envelopes"]["nominal"], meanFinalPoseErrorRad=0.03)}}
+        pose_gate = {"minSuccessRate": 0.8, "gateOn": "ciLowerBound",
+                     "ablation": {"requireBaseline": True, "maxBaselinePoseErrorRatio": 1.0}}
+        verdict = evaluate_quality_gate(worse, pose_gate, pose)
+        expect(verdict["passed"] is False and any("worse than the zero-action baseline" in error for error in verdict["errors"]),
+               "a policy worse than doing nothing never passes")
+        expect(evaluate_quality_gate(better, pose_gate, pose)["passed"] is True, "a policy better than the baseline passes")
+        relaxed = {"minSuccessRate": 0.8, "gateOn": "ciLowerBound",
+                   "ablation": {"requireBaseline": True, "maxBaselinePoseErrorRatio": 3.0}}
+        expect(evaluate_quality_gate(worse, relaxed, pose)["passed"] is True, "an explicit ratio relaxes the rule")
+        expect(evaluate_quality_gate(worse, gate, pose)["passed"] is True, "the pose rule stays off without a configured ratio")
+        return ("missing metrics / missing baseline / low CI bound all FAIL; measured evidence PASSes; "
+                "a policy worse than the zero-action baseline FAILs unless the ratio is relaxed")
 
     def manifest_verifies(self):
         directory = self.state["hopper_dir"]
