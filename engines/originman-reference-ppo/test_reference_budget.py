@@ -15,6 +15,20 @@ worker = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(worker)
 
 
+class _StaticProgress:
+    """Stand-in for WorkerProgress carrying the four fields the adapter reads.
+
+    These tests patch the real class out; a bare MagicMock made the adapter
+    compare an integer against a mock and raise.
+    """
+
+    def __init__(self, *_args, observed_frames=0, **_kwargs):
+        self.observed_frames = observed_frames
+        self.last_preview_timesteps = -1
+        self.total_iterations = 10_000
+        self.last_mean_reward = 0.0
+
+
 class TestReferenceBudget(unittest.TestCase):
     def test_observation_contracts_keep_distinct_layouts(self):
         env = worker.ReferenceTracking.__new__(worker.ReferenceTracking)
@@ -74,7 +88,7 @@ class TestReferenceBudget(unittest.TestCase):
             patch.object(worker, "write_onnx", side_effect=export_weights),
             patch.object(worker.onnx, "load"),
             patch.object(worker, "ReferenceEvaluator"),
-            patch.object(worker, "WorkerProgress"),
+            patch.object(worker, "WorkerProgress", _StaticProgress),
             patch.object(worker, "resolve_training_device", return_value="cpu"),
             patch.object(worker.torch, "set_num_threads"),
             patch.object(worker, "evaluate", side_effect=[
@@ -223,7 +237,11 @@ class TestReferenceBudget(unittest.TestCase):
             patch.object(worker, "write_onnx", side_effect=lambda _w, p, _o, *, metadata: (p.write_text("ok"), "b" * 64)[1]),
             patch.object(worker.onnx, "load"),
             patch.object(worker, "ReferenceEvaluator"),
-            patch.object(worker, "ReferenceCoverageProgress", return_value=SimpleNamespace(observed_frames=200)),
+            patch.object(
+                worker,
+                "ReferenceCoverageProgress",
+                return_value=_StaticProgress(observed_frames=200),
+            ),
             patch.object(worker, "resolve_training_device", return_value="cpu"),
             patch.object(worker.torch, "set_num_threads"),
             patch.object(worker, "evaluate", return_value=(better, [])),
