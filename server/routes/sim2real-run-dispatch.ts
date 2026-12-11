@@ -184,6 +184,23 @@ export function parseRunRequest(
   if (taskId && !/^[a-z][a-z0-9_-]{0,31}$/.test(taskId)) {
     return { apiError: { status: 400, code: 'SIM2REAL_INVALID_TASK', message: 'taskId 格式无效' } };
   }
+  if (taskId) {
+    // A declared task pack that exists but does not resolve is refused before
+    // the Run is created: dropping it would make the worker train its default
+    // task under the declared task's name. An id that names no pack (a remote
+    // or legacy task) passes untouched.
+    try {
+      resolvedTaskPack(taskId);
+    } catch (error) {
+      return {
+        apiError: {
+          status: 400,
+          code: 'SIM2REAL_INVALID_TASK',
+          message: `任务包 ${taskId} 无法解析：${error instanceof Error ? error.message : String(error)}`,
+        },
+      };
+    }
+  }
   const hasTraining = Object.prototype.hasOwnProperty.call(body, 'training');
   let training: Sim2RealTrainingSpec | undefined;
   if (backend === 'robogo' || backend === 'local' || hasTraining) {
@@ -232,15 +249,10 @@ export function parseRunRequest(
     // user/agent submission always wins and the ledger keeps the default
     // when the task has no opinion.
     if (taskId) {
-      try {
-        const pack = resolvedTaskPack(taskId);
-        const recommended =
-          pack && typeof pack.recommendedEngine === 'string' ? pack.recommendedEngine : null;
-        training = applyTaskEngineRecommendation(training, recommended);
-      } catch {
-        // resolvedTaskPack already throws through the runner path; keep the
-        // recommendation application non-fatal here.
-      }
+      const pack = resolvedTaskPack(taskId);
+      const recommended =
+        pack && typeof pack.recommendedEngine === 'string' ? pack.recommendedEngine : null;
+      training = applyTaskEngineRecommendation(training, recommended);
     }
   }
   if (

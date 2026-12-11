@@ -2856,6 +2856,20 @@ describe('Sim2Real HTTP routes', () => {
     expect(response.body).toMatchObject({ code: 'SIM2REAL_INVALID_TASK' });
   });
 
+  it('rejects a run whose task pack exists but does not resolve, before creating the run', async () => {
+    const router = await fixture();
+    const response = await invoke(router, 'post', '/api/sim2real/runs', {
+      body: {
+        modelId: BUILTIN_MICRODUCK_MODEL.id,
+        backend: 'contract',
+        taskId: 'goal-navigation-clear-arena',
+      },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.body).toMatchObject({ code: 'SIM2REAL_INVALID_TASK' });
+    expect(String((response.body as { message?: string }).message)).toMatch(/recommendedEngine/);
+  });
+
   it('registers an RDK Duck manifest without applying the MicroDuck dimensions', async () => {
     const router = await fixture();
     const manifest = userManifest();

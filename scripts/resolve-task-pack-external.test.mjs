@@ -5,11 +5,12 @@ import path from 'node:path';
 import { test } from 'node:test';
 
 import { resolveTaskPack } from './resolve-task-pack.mjs';
+import { expandLegacyRewardMap } from './reward-vocabulary.mjs';
 
 // Third-party robot packs live outside the repository. These tests pin the
 // resolver's contract for them: external definitions are consulted only after
-// the repository's own, a built-in id always wins, the generic MJCF engine
-// refuses a reward it would silently ignore, and a relative model path becomes
+// the repository's own, a built-in id always wins, an engine refuses a reward
+// it cannot read instead of ignoring it, and a relative model path becomes
 // an absolute, existing file (or the resolution fails).
 
 const previousRoots = process.env.RDK_ROBOT_PACKS_DIR;
@@ -73,6 +74,25 @@ function withExternalRoot(run) {
         { reward: { progress: 1.0 } },
       ),
     );
+    // The shipped MJX task with its reward written as a formula instead of the
+    // legacy map. Its contract (`rdk-originbot`) is the repository's own.
+    const physicsTask = JSON.parse(
+      fs.readFileSync(
+        new URL('../tasks/originbot-physics-navigation.json', import.meta.url),
+        'utf8',
+      ),
+    );
+    const { reward, ...physicsWithoutReward } = physicsTask;
+    // `improves` is attached for the engines; a pack author writes the bare terms.
+    const authorTerms = expandLegacyRewardMap(reward, 'mjx-ppo').map(
+      ({ improves, ...term }) => term,
+    );
+    writeJson(path.join(root, 'tasks', 'ext-formula-only-navigation.json'), {
+      ...physicsWithoutReward,
+      id: 'ext-formula-only-navigation',
+      displayName: 'Formula-only navigation',
+      rewardFormula: authorTerms,
+    });
     // Same id as a built-in task: must never shadow the repository's definition.
     writeJson(path.join(root, 'tasks', 'microduck-walk.json'), {
       schemaVersion: 1,
@@ -155,6 +175,19 @@ test('refuses a reward the generic MJCF engine would silently ignore', () => {
     assert.throws(
       () => resolveTaskPack('ext-with-reward'),
       /do not declare reward or rewardFormula/,
+    );
+  });
+});
+
+test('refuses a formula-only reward on the engine that evaluates the legacy reward map', () => {
+  withExternalRoot(() => {
+    // Control: the same task with its legacy map resolves for the same engine.
+    const legacy = resolveTaskPack('originbot-physics-navigation');
+    assert.equal(legacy.recommendedEngine, 'mjx-ppo');
+    assert.equal(legacy.reward.progress, 1);
+    assert.throws(
+      () => resolveTaskPack('ext-formula-only-navigation'),
+      /mjx-ppo evaluates the legacy reward map/,
     );
   });
 });

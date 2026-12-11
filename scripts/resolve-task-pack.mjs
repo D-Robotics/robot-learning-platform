@@ -82,6 +82,19 @@ function readPackJson(directory, id) {
   return locatePackJson(directory, id).value;
 }
 
+/**
+ * Whether `taskId` names a declarative task pack (built-in or external),
+ * independently of whether that pack resolves.
+ */
+export function hasTaskPack(taskId) {
+  try {
+    locatePackJson('tasks', TASK_ALIASES[taskId] || taskId);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // The engine reads `task.mjcfTask.model.path` from its own working directory
 // (the Worker's job directory), so a relative path would not resolve there.
 // A relative path is therefore anchored to the pack root that supplied the
@@ -212,6 +225,13 @@ export function resolveTaskPack(taskId, context = {}) {
       'generic-mjcf-ppo takes its reward from task.mjcfTask; do not declare reward or rewardFormula',
     );
   }
+  // The MJX adapter computes the reward from the legacy `reward` weights and
+  // does not read the formula. A formula-only pack would pass every check
+  // below and then train on an all-zero reward, so it is refused here instead.
+  assert.ok(
+    engine !== 'mjx-ppo' || task.reward !== undefined,
+    'mjx-ppo evaluates the legacy reward map and cannot run a task that declares only rewardFormula; declare reward, or use an engine that evaluates rewardFormula',
+  );
   const rewardFormula = genericMjcf
     ? []
     : resolveRewardFormula({ reward: task.reward, rewardFormula: task.rewardFormula }, engine);

@@ -31,7 +31,7 @@ import { normalizeLatencyMeasurementStage } from '../../shared/board-rehearsal.j
 import { SAFE_ARTIFACT_REF } from '../../shared/sim2real.js';
 import { normalizeTaskEvaluationEvidence } from '../../shared/task-evaluation.js';
 import { Sim2RealError } from './sim2real-errors.js';
-import { resolveTaskPack } from '../../scripts/resolve-task-pack.mjs';
+import { hasTaskPack, resolveTaskPack } from '../../scripts/resolve-task-pack.mjs';
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 // Slow classroom tunnels deliver whole-trajectory request bodies at tens of KB per second.
@@ -43,22 +43,26 @@ const MAX_RESPONSE_BYTES = 1_000_000;
 const SAFE_IDEMPOTENCY_KEY = /^[\x21-\x7e]{1,128}$/;
 
 /**
- * Resolve a declarative task pack for the runner payload, best-effort.
+ * Resolve a declarative task pack for the runner payload.
  *
  * The platform, not the engine, owns task/adapter resolution: when the
  * submitted taskId names a pack under tasks/, the merged spec (reward,
  * termination, curriculum, domain randomization, quality gate) is embedded
  * into the request so a worker-side engine trains the declared task instead
- * of whatever default it would pick. Unknown taskIds (RoboGo remote tasks,
- * legacy ids) are left untouched — the extra field is additive and older
- * runners ignore it.
+ * of whatever default it would pick.
+ *
+ * Null only for an id that names no declarative pack (RoboGo remote tasks,
+ * legacy ids): nothing is embedded and the runner keeps its own default. A
+ * pack that exists but does not resolve is thrown — embedding nothing would
+ * make the worker train its default task under the declared task's name.
  */
 export function resolvedTaskPack(taskId?: string): Record<string, unknown> | null {
   if (!taskId || !/^[a-z][a-z0-9_-]{0,63}$/.test(taskId)) return null;
   try {
     const pack = resolveTaskPack(taskId) as unknown as Record<string, unknown>;
     return pack && typeof pack === 'object' ? pack : null;
-  } catch {
+  } catch (error) {
+    if (hasTaskPack(taskId)) throw error;
     return null;
   }
 }
