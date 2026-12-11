@@ -43,7 +43,13 @@ afterEach(async () => {
     ),
   );
   await Promise.all(
-    temporaryRoots.splice(0).map((root) => fs.rm(root, { recursive: true, force: true })),
+    temporaryRoots.splice(0).map((root) =>
+      // `server.close()` stops accepting connections but a request already in
+      // flight can still flush a ledger chunk or telemetry shard afterwards, so
+      // an immediate recursive rm races with that writer and fails ENOTEMPTY
+      // under full-suite parallelism. Retry briefly instead of flaking.
+      fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 }),
+    ),
   );
 });
 

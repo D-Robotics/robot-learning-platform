@@ -1,5 +1,6 @@
-import { createHash, generateKeyPairSync, privateDecrypt, constants } from 'node:crypto';
+import { createHash, generateKeyPair, privateDecrypt, constants } from 'node:crypto';
 import { promises as fs } from 'node:fs';
+import { promisify } from 'node:util';
 import path from 'node:path';
 import type { Request, Response, Router } from 'express';
 import type { Device } from '../../shared/types.js';
@@ -21,6 +22,22 @@ import {
 } from '../sim2real/worker-bootstrap.js';
 
 type OwnedDevice = Device & { bridgeOwnerKey?: string };
+
+const generateKeyPairAsync = promisify(generateKeyPair);
+
+/**
+ * Generate the per-deployment SSH keypair off the event loop. The RSA-2048
+ * derivation is CPU-bound; the synchronous variant blocks every other request
+ * (SSE streams included) for its full duration.
+ */
+function generateWorkerKeyPair(): Promise<{ publicKey: string; privateKey: string }> {
+  return generateKeyPairAsync('rsa', {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+  }) as unknown as Promise<{ publicKey: string; privateKey: string }>;
+}
+
 type Record = {
   id: string;
   owner: string;
@@ -231,11 +248,13 @@ export function registerComputeSshRoutes(router: Router, deps: Deps, prefix: str
         let record = await read(id);
         if (!record) {
           await fs.mkdir(directory(), { recursive: true, mode: 0o700 });
-          const keys = generateKeyPairSync('rsa', {
-            modulusLength: 2048,
-            publicKeyEncoding: { type: 'spki', format: 'pem' },
-            privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-          });
+          // RSA key generation costs tens of milliseconds of pure CPU work.
+          // Generating it asynchronously in the libuv thread pool keeps the
+          // single-threaded event loop serving every other request.
+          const keys = (await generateWorkerKeyPair()) as {
+            publicKey: string;
+            privateKey: string;
+          };
           record = { ...shape, id, ...keys };
           await fs.writeFile(filename(id), JSON.stringify(record), { flag: 'wx', mode: 0o600 });
         }

@@ -44,6 +44,7 @@ const CONTROL_CHAR_SANITIZER_FILES = [
   'server/sim2real/robogo-runner.ts',
   'server/sim2real/audit-log.ts',
   'server/sim2real/sim2real-store.ts',
+  'server/sim2real/postgres-storage-port.ts',
   'server/sim2real/workspace-feedback.ts',
   'server/sim2real/standalone-adapters.ts',
   'server/sim2real/board-station-proxy.ts',
@@ -239,9 +240,14 @@ export default tseslint.config(
   },
   {
     // Modularized classic-script view chunks extracted from `app.js`. They
-    // share the top-level classic-script scope with `app.js` (so cross-file
-    // globals are intentionally shared), while retaining all correctness rules
-    // (stricter than the ignored monolith).
+    // share the top-level classic-script scope with `app.js`, so two rules stay
+    // off by necessity — but only those two:
+    //   - `no-undef`: every cross-file helper (request, setView, $, state
+    //     objects…) lives in a sibling classic script, not in this file.
+    //   - `no-unused-vars`: an identifier this file defines may be consumed
+    //     only by another classic script, which the rule cannot see.
+    // `no-empty`, `prefer-const` and `no-useless-escape` are file-local and
+    // therefore enforced here like everywhere else.
     files: [
       'services/sim2real-web/public/workbench-promotion-view.js',
       'services/sim2real-web/public/workbench-telemetry-view.js',
@@ -258,9 +264,6 @@ export default tseslint.config(
     rules: {
       'no-undef': 'off',
       'no-unused-vars': 'off',
-      'no-empty': 'off',
-      'prefer-const': 'off',
-      'no-useless-escape': 'off',
     },
   },
   {

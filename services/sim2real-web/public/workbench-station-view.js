@@ -1476,7 +1476,14 @@ function wireDeviceManagerEvents() {
         ? `设备已添加（仅限服务器直连且免密 SSH，不使用密码框）。若 ${host} 是插在您本机电脑上的 Type-C / 局域网板卡，云端服务器无法直连，请改点「生成配对脚本（推荐）」在本机电脑终端启动 Local Bridge。`
         : '设备已添加。请在设备列表点击「连接」，验证板卡是否可达。';
       showPairingHint(localOrPasswordHint);
-      try { localStorage.setItem(`rdk-device-profile:${created?.connection?.id || host}`, JSON.stringify({ profile, transport })); } catch {}
+      try {
+        localStorage.setItem(
+          `rdk-device-profile:${created?.connection?.id || host}`,
+          JSON.stringify({ profile, transport }),
+        );
+      } catch {
+        // Preference caching only; a blocked/full localStorage must not fail the add.
+      }
       $('station-device-host').value = '';
       await stationDeviceManagerLoad();
     } catch (error) {

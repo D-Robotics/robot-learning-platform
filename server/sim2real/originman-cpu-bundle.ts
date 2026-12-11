@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { deflateRaw, deflateRawSync } from 'node:zlib';
+import { deflateRaw } from 'node:zlib';
 import { SingleFlight } from './concurrency-control.js';
 
 const deflateRawAsync = promisify(deflateRaw);
@@ -114,8 +114,19 @@ export interface ZipEntryInput {
   compress?: boolean;
 }
 
-/** Deterministic single-stream ZIP builder (no external dependency). */
-export function buildZipArchive(entries: readonly ZipEntryInput[]): Buffer {
+interface PreparedZipEntry {
+  entry: ZipEntryInput;
+  deflated: Buffer | null;
+}
+
+/**
+ * Deterministic single-stream ZIP assembler (no external dependency).
+ *
+ * There is exactly one layout implementation: callers supply entries whose
+ * deflate step has already run, so the synchronous and asynchronous paths can
+ * never drift apart in headers, ordering or checksums.
+ */
+function assembleZipArchive(prepared: readonly PreparedZipEntry[]): Buffer {
   const localParts: Buffer[] = [];
   const centralParts: Buffer[] = [];
   let offset = 0;
@@ -123,13 +134,12 @@ export function buildZipArchive(entries: readonly ZipEntryInput[]): Buffer {
   const dosTime = 0;
   const dosDate = ((2026 - 1980) << 9) | (11 << 5) | 30;
 
-  for (const entry of entries) {
+  for (const { entry, deflated } of prepared) {
     const nameBytes = Buffer.from(entry.name, 'utf8');
     const uncompressed = entry.data;
     const sum = crc32(uncompressed);
-    const deflated = entry.compress === false ? null : deflateRawSync(uncompressed);
     const useDeflate = deflated !== null && deflated.length < uncompressed.length;
-    const payload = useDeflate ? deflated : uncompressed;
+    const payload = useDeflate && deflated !== null ? deflated : uncompressed;
     const method = useDeflate ? 8 : 0;
     const mode = entry.mode ?? 0o100644;
 
@@ -175,8 +185,8 @@ export function buildZipArchive(entries: readonly ZipEntryInput[]): Buffer {
   end.writeUInt32LE(0x06054b50, 0);
   end.writeUInt16LE(0, 4);
   end.writeUInt16LE(0, 6);
-  end.writeUInt16LE(entries.length, 8);
-  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt16LE(prepared.length, 8);
+  end.writeUInt16LE(prepared.length, 10);
   end.writeUInt32LE(centralDir.length, 12);
   end.writeUInt32LE(offset, 16);
   end.writeUInt16LE(0, 20);
@@ -186,75 +196,12 @@ export function buildZipArchive(entries: readonly ZipEntryInput[]): Buffer {
 /** Non-blocking deterministic ZIP builder that offloads zlib deflation to libuv threads. */
 export async function buildZipArchiveAsync(entries: readonly ZipEntryInput[]): Promise<Buffer> {
   const prepared = await Promise.all(
-    entries.map(async (entry) => {
-      const uncompressed = entry.data;
-      const deflated = entry.compress === false ? null : await deflateRawAsync(uncompressed);
-      return { entry, deflated };
-    }),
+    entries.map(async (entry) => ({
+      entry,
+      deflated: entry.compress === false ? null : await deflateRawAsync(entry.data),
+    })),
   );
-  const localParts: Buffer[] = [];
-  const centralParts: Buffer[] = [];
-  let offset = 0;
-  const dosTime = 0;
-  const dosDate = ((2026 - 1980) << 9) | (11 << 5) | 30;
-
-  for (const { entry, deflated } of prepared) {
-    const nameBytes = Buffer.from(entry.name, 'utf8');
-    const uncompressed = entry.data;
-    const sum = crc32(uncompressed);
-    const useDeflate = deflated !== null && deflated.length < uncompressed.length;
-    const payload = useDeflate ? deflated : uncompressed;
-    const method = useDeflate ? 8 : 0;
-    const mode = entry.mode ?? 0o100644;
-
-    const local = Buffer.alloc(30);
-    local.writeUInt32LE(0x04034b50, 0);
-    local.writeUInt16LE(20, 4);
-    local.writeUInt16LE(0x0800, 6);
-    local.writeUInt16LE(method, 8);
-    local.writeUInt16LE(dosTime, 10);
-    local.writeUInt16LE(dosDate, 12);
-    local.writeUInt32LE(sum, 14);
-    local.writeUInt32LE(payload.length, 18);
-    local.writeUInt32LE(uncompressed.length, 22);
-    local.writeUInt16LE(nameBytes.length, 26);
-    local.writeUInt16LE(0, 28);
-    localParts.push(local, nameBytes, payload);
-
-    const central = Buffer.alloc(46);
-    central.writeUInt32LE(0x02014b50, 0);
-    central.writeUInt16LE((3 << 8) | 20, 4);
-    central.writeUInt16LE(20, 6);
-    central.writeUInt16LE(0x0800, 8);
-    central.writeUInt16LE(method, 10);
-    central.writeUInt16LE(dosTime, 12);
-    central.writeUInt16LE(dosDate, 14);
-    central.writeUInt32LE(sum, 16);
-    central.writeUInt32LE(payload.length, 20);
-    central.writeUInt32LE(uncompressed.length, 24);
-    central.writeUInt16LE(nameBytes.length, 28);
-    central.writeUInt16LE(0, 30);
-    central.writeUInt16LE(0, 32);
-    central.writeUInt16LE(0, 34);
-    central.writeUInt16LE(0, 36);
-    central.writeUInt32LE((mode << 16) >>> 0, 38);
-    central.writeUInt32LE(offset, 42);
-    centralParts.push(central, nameBytes);
-
-    offset += local.length + nameBytes.length + payload.length;
-  }
-
-  const centralDir = Buffer.concat(centralParts);
-  const end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(0, 4);
-  end.writeUInt16LE(0, 6);
-  end.writeUInt16LE(entries.length, 8);
-  end.writeUInt16LE(entries.length, 10);
-  end.writeUInt32LE(centralDir.length, 12);
-  end.writeUInt32LE(offset, 16);
-  end.writeUInt16LE(0, 20);
-  return Buffer.concat([...localParts, centralDir, end]);
+  return assembleZipArchive(prepared);
 }
 
 function makeNpyHeader(descr: string, shapeTuple: string): Buffer {
@@ -291,8 +238,10 @@ function encodeInt32ScalarNpy(value: number): Buffer {
   return Buffer.concat([makeNpyHeader('<i4', '(1,)'), body]);
 }
 
-export function encodeReferenceNpz(trajectory: OriginmanReferenceTrajectory): Buffer {
-  return buildZipArchive([
+export async function encodeReferenceNpz(
+  trajectory: OriginmanReferenceTrajectory,
+): Promise<Buffer> {
+  return buildZipArchiveAsync([
     { name: 'joint_pos.npy', data: encodeFloat32MatrixNpy(trajectory.joint_pos), compress: false },
     { name: 'joint_vel.npy', data: encodeFloat32MatrixNpy(trajectory.joint_vel), compress: false },
     { name: 'fps.npy', data: encodeInt32ScalarNpy(trajectory.fps), compress: false },
@@ -518,7 +467,7 @@ async function buildOriginmanX5CpuBundleInternal(
       ? composition.bpm
       : 100;
 
-  const refNpzBytes = encodeReferenceNpz(trajectory);
+  const refNpzBytes = await encodeReferenceNpz(trajectory);
   const refNpzSha256 = sha256Hex(refNpzBytes);
   const referenceJsonBytes = Buffer.from(JSON.stringify(trajectory) + '\n', 'utf8');
   const jointMapBytes = loadJointMapBytes();

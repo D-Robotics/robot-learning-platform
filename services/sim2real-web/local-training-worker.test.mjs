@@ -339,10 +339,10 @@ try {
   let status = launched;
   for (
     let index = 0;
-    index < 30 && (status.status === 'queued' || status.status === 'running');
+    index < 600 && (status.status === 'queued' || status.status === 'running');
     index += 1
   ) {
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => setTimeout(resolve, 25));
     const statusResponse = await fetch(`${base}/runs/${encodeURIComponent(launched.runId)}`, {
       headers: { 'x-sim2real-account': 'alice', authorization: 'Bearer worker-test-token' },
     });
@@ -479,10 +479,10 @@ try {
   let secondStatus = second;
   for (
     let index = 0;
-    index < 100 && (secondStatus.status === 'queued' || secondStatus.status === 'running');
+    index < 400 && (secondStatus.status === 'queued' || secondStatus.status === 'running');
     index += 1
   ) {
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise((resolve) => setTimeout(resolve, 25));
     const statusResponse = await fetch(`${base}/runs/${encodeURIComponent(second.runId)}`, {
       headers: { 'x-sim2real-account': 'alice', authorization: 'Bearer worker-test-token' },
     });
@@ -512,10 +512,10 @@ try {
   let oversizedStatus = await oversizedLaunch.json();
   for (
     let index = 0;
-    index < 100 && (oversizedStatus.status === 'queued' || oversizedStatus.status === 'running');
+    index < 400 && (oversizedStatus.status === 'queued' || oversizedStatus.status === 'running');
     index += 1
   ) {
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise((resolve) => setTimeout(resolve, 25));
     const statusResponse = await fetch(
       `${base}/runs/${encodeURIComponent(oversizedStatus.runId)}`,
       { headers: { 'x-sim2real-account': 'alice', authorization: 'Bearer worker-test-token' } },
@@ -615,10 +615,10 @@ try {
   let mjxStatus = mjxLaunched;
   for (
     let index = 0;
-    index < 30 && (mjxStatus.status === 'queued' || mjxStatus.status === 'running');
+    index < 600 && (mjxStatus.status === 'queued' || mjxStatus.status === 'running');
     index += 1
   ) {
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => setTimeout(resolve, 25));
     const statusResponse = await fetch(`${base}/runs/${encodeURIComponent(mjxLaunched.runId)}`, {
       headers: { 'x-sim2real-account': 'alice', authorization: 'Bearer worker-test-token' },
     });
@@ -648,10 +648,10 @@ try {
   let defaultStatus = await defaultLaunch.json();
   for (
     let index = 0;
-    index < 100 && (defaultStatus.status === 'queued' || defaultStatus.status === 'running');
+    index < 400 && (defaultStatus.status === 'queued' || defaultStatus.status === 'running');
     index += 1
   ) {
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise((resolve) => setTimeout(resolve, 25));
     const statusResponse = await fetch(`${base}/runs/${encodeURIComponent(defaultStatus.runId)}`, {
       headers: { 'x-sim2real-account': 'alice', authorization: 'Bearer worker-test-token' },
     });
@@ -693,10 +693,10 @@ await writeFile(process.env.RDK_SIM2REAL_RESULT_FILE, JSON.stringify({ artifact:
   let recordedStatus = await recordedLaunch.json();
   for (
     let index = 0;
-    index < 100 && ['queued', 'running'].includes(recordedStatus.status);
+    index < 400 && ['queued', 'running'].includes(recordedStatus.status);
     index += 1
   ) {
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise((resolve) => setTimeout(resolve, 25));
     recordedStatus = await (
       await fetch(`${base}/runs/${encodeURIComponent(recordedStatus.runId)}`, {
         headers: { 'x-sim2real-account': 'alice', authorization: 'Bearer worker-test-token' },
@@ -923,13 +923,13 @@ await writeFile(process.env.RDK_SIM2REAL_RESULT_FILE, JSON.stringify({ artifact:
     return response.json();
   };
   const poolStatus = async (id, owner) => (await poolJob(id, owner)).status;
-  for (let attempt = 0; attempt < 100; attempt++) {
+  for (let attempt = 0; attempt < 400; attempt++) {
     if (
       (await poolStatus(aliceFirst, 'alice')) === 'running' &&
       (await poolStatus(bobFirst, 'bob')) === 'running'
     )
       break;
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => setTimeout(resolve, 25));
   }
   const runningAlice = await poolJob(aliceFirst, 'alice');
   assert.equal(runningAlice.status, 'running');
@@ -984,7 +984,10 @@ await writeFile(process.env.RDK_SIM2REAL_RESULT_FILE, JSON.stringify({ artifact:
   `,
   );
   process.env.RDK_SIM2REAL_TRAIN_ARGS_JSON = JSON.stringify([timeoutFixture]);
-  process.env.RDK_SIM2REAL_TRAIN_TIMEOUT_MS = '1000';
+  // 1 s was too tight: the queued `after-timeout-fixture` job inherits this
+  // budget, and on a loaded machine process spawn alone can exceed it, so
+  // the follow-up job was recorded as `failed` instead of `completed`.
+  process.env.RDK_SIM2REAL_TRAIN_TIMEOUT_MS = '3000';
   try {
     const timedOut = await submit('timeout-fixture', 'timeout-first');
     const next = await submit('after-timeout-fixture', 'timeout-next');

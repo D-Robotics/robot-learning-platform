@@ -249,21 +249,30 @@ function createDanceGoals({ callerAuth, prefix, storageDirectory, defaultPort, f
       contextId: args.contextId,
       directory: journalDirectory,
     });
-  const records = (owner) => {
-    if (!fs.existsSync(drafts)) return [];
-    return fs
-      .readdirSync(drafts)
-      .filter((file) => /^[a-f0-9]{64}\.json$/.test(file))
-      .flatMap((file) => {
-        try {
-          const item = JSON.parse(fs.readFileSync(path.join(drafts, file), 'utf8'));
-          return owner === undefined || item.principal.accountId === owner ? [item] : [];
-        } catch (error) {
-          console.warn('[dance-goals] unreadable draft', file, error.code ?? 'invalid');
-          return [];
-        }
-      })
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  // Non-blocking directory scan: this runs on every list/detail request, so the
+  // synchronous variant stalled the whole event loop on network filesystems.
+  const records = async (owner) => {
+    let files;
+    try {
+      files = await fs.promises.readdir(drafts);
+    } catch (error) {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    }
+    const loaded = await Promise.all(
+      files
+        .filter((file) => /^[a-f0-9]{64}\.json$/.test(file))
+        .map(async (file) => {
+          try {
+            const item = JSON.parse(await fs.promises.readFile(path.join(drafts, file), 'utf8'));
+            return owner === undefined || item.principal.accountId === owner ? [item] : [];
+          } catch (error) {
+            console.warn('[dance-goals] unreadable draft', file, error.code ?? 'invalid');
+            return [];
+          }
+        }),
+    );
+    return loaded.flat().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   };
   const snapshot = (record) => {
     const {
@@ -389,7 +398,7 @@ function createDanceGoals({ callerAuth, prefix, storageDirectory, defaultPort, f
             return res.status(400).json({ ok: false, message: error.message });
           }
           if (req.socket.localPort) listeningPort = req.socket.localPort;
-          const existing = records(principal.accountId);
+          const existing = await records(principal.accountId);
           let record = existing.find((item) => item.args.contextId === args.contextId);
           const fingerprint = samePlanKey(args);
           if (record && fingerprint !== record.fingerprint)
@@ -399,15 +408,18 @@ function createDanceGoals({ callerAuth, prefix, storageDirectory, defaultPort, f
           );
           const reused = Boolean(record);
           if (!record) {
-            fs.mkdirSync(drafts, { recursive: true, mode: 0o700 });
+            await fs.promises.mkdir(drafts, { recursive: true, mode: 0o700 });
             record = { principal, args, fingerprint, createdAt: new Date().toISOString() };
             const file = path.join(drafts, keyFor(principal.accountId, args.contextId) + '.json');
             const temporary = file + '.' + randomUUID();
             try {
-              fs.writeFileSync(temporary, JSON.stringify(record), { flag: 'wx', mode: 0o600 });
-              fs.linkSync(temporary, file);
+              await fs.promises.writeFile(temporary, JSON.stringify(record), {
+                flag: 'wx',
+                mode: 0o600,
+              });
+              await fs.promises.link(temporary, file);
             } finally {
-              fs.rmSync(temporary, { force: true });
+              await fs.promises.rm(temporary, { force: true });
             }
           }
           start(record);
@@ -422,9 +434,7 @@ function createDanceGoals({ callerAuth, prefix, storageDirectory, defaultPort, f
           if (owner === null) return;
           res.json({
             ok: true,
-            goals: records(owner ?? 'local-dev')
-              .slice(0, 15)
-              .map(snapshot),
+            goals: (await records(owner ?? 'local-dev')).slice(0, 15).map(snapshot),
           });
         }),
       );
@@ -436,7 +446,9 @@ function createDanceGoals({ callerAuth, prefix, storageDirectory, defaultPort, f
           if (owner === null) return;
           const record =
             safeId.test(req.params.id) &&
-            records(owner ?? 'local-dev').find((item) => item.args.contextId === req.params.id);
+            (await records(owner ?? 'local-dev')).find(
+              (item) => item.args.contextId === req.params.id,
+            );
           if (!record)
             return res.status(404).json({ ok: false, message: '当前账号找不到这组自动迭代。' });
           return res.json({ ok: true, goal: snapshot(record) });
@@ -450,7 +462,9 @@ function createDanceGoals({ callerAuth, prefix, storageDirectory, defaultPort, f
           if (owner === null) return;
           const record =
             safeId.test(req.params.id) &&
-            records(owner ?? 'local-dev').find((item) => item.args.contextId === req.params.id);
+            (await records(owner ?? 'local-dev')).find(
+              (item) => item.args.contextId === req.params.id,
+            );
           if (!record)
             return res.status(404).json({ ok: false, message: '当前账号找不到这组自动迭代。' });
           const { afterRunId, automatic } = req.body ?? {};
@@ -473,8 +487,8 @@ function createDanceGoals({ callerAuth, prefix, storageDirectory, defaultPort, f
       );
       if (!recoveryScheduled) {
         recoveryScheduled = true;
-        const recover = () => {
-          for (const record of records()) {
+        const recover = async () => {
+          for (const record of await records()) {
             try {
               start(record);
             } catch {
@@ -485,7 +499,7 @@ function createDanceGoals({ callerAuth, prefix, storageDirectory, defaultPort, f
           }
         };
         // The HTTP listener may still be binding when the router is constructed.
-        setTimeout(recover, 4000).unref();
+        setTimeout(() => void recover(), 4000).unref();
       }
     },
   };
