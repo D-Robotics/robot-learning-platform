@@ -147,7 +147,9 @@ describe('Studio bridge without curl uses bounded Python stdlib requests', () =>
     expect(executions[0]).toMatchObject({ code: 0, stderr: '' });
   });
 
-  it('streams >160 KiB /v1/station/policy/upload bodies via stdin without E2BIG and honors upload timeout', async () => {
+  it('stages >160 KiB /v1/station/policy/upload bodies in small commands (no E2BIG) and honors upload timeout', async () => {
+    // The staged final call removes its own temporary files.
+    symlinkSync('/bin/rm', join(commandPath, 'rm'));
     const bigPayload = JSON.stringify({
       filename: 'originman-big.onnx',
       contentBase64: 'A'.repeat(180 * 1024),
@@ -168,9 +170,56 @@ describe('Studio bridge without curl uses bounded Python stdlib requests', () =>
       }),
     ).resolves.toEqual({ ok: true, bytes: bigPayload.length });
     expect(received).toBe(bigPayload);
-    expect(executions[0]).toMatchObject({ code: 0, stderr: '' });
-    expect(executions[0].command).toContain('--max-time 150');
-    expect(executions[0].command).toContain('"timeoutSec":150');
+    // The Studio host runs each command as ONE `sh -c` argument, and Linux
+    // refuses a single argument above 131072 bytes. Staging keeps every call
+    // far below that, so the upload can no longer fail with E2BIG.
+    expect(executions.length).toBeGreaterThan(1);
+    for (const execution of executions) {
+      expect(execution).toMatchObject({ code: 0, stderr: '' });
+      expect(Buffer.byteLength(execution.command)).toBeLessThan(64 * 1024);
+      expect(execution.command).not.toContain('A'.repeat(64));
+    }
+    const final = executions[executions.length - 1];
+    expect(final.command).toContain('--max-time 150');
+    expect(final.command).toContain('"timeoutSec":150');
+    const stageBase = /\/tmp\/(rdk-bridge-[0-9a-f]{24})\.b64/.exec(executions[0].command)?.[1];
+    expect(stageBase).toBeTruthy();
+    expect(executions[0].command).toContain('set -C; : > ');
+    expect(existsSync(`/tmp/${stageBase}.b64`)).toBe(false);
+    expect(existsSync(`/tmp/${stageBase}.body`)).toBe(false);
+  });
+
+  it('sends nothing and removes the partial file when a staging step fails', async () => {
+    symlinkSync('/bin/rm', join(commandPath, 'rm'));
+    let agentCalls = 0;
+    requestHandler = (_request, response) => {
+      agentCalls += 1;
+      response.end(JSON.stringify({ ok: true }));
+    };
+    const passthrough = vi.mocked(globalThis.fetch).getMockImplementation()!;
+    vi.mocked(globalThis.fetch).mockImplementation(async (url, init) => {
+      const command = JSON.parse(String(init?.body)).command as string;
+      // The second chunk onward is refused the way a Studio host refuses a
+      // failed exec.
+      if (command.includes("printf '%s'") && !command.includes('set -C')) {
+        return new Response(JSON.stringify({ output: '' }), { status: 500 });
+      }
+      return passthrough(url, init);
+    });
+    await expect(
+      stationAgentFetch('/v1/station/policy/upload', {
+        ...bridgeOptions,
+        method: 'POST',
+        body: JSON.stringify({ contentBase64: 'B'.repeat(80 * 1024) }),
+        timeoutMs: 150_000,
+      }),
+    ).resolves.toBeNull();
+    expect(agentCalls).toBe(0);
+    const cleanup = executions.find((execution) => execution.command.startsWith('rm -f '));
+    expect(cleanup).toMatchObject({ code: 0 });
+    const stageBase = /\/tmp\/(rdk-bridge-[0-9a-f]{24})\.b64/.exec(executions[0].command)?.[1];
+    expect(stageBase).toBeTruthy();
+    expect(existsSync(`/tmp/${stageBase}.b64`)).toBe(false);
   });
 
   it('preserves a 409 JSON safety refusal instead of treating HTTPError as transport failure', async () => {
