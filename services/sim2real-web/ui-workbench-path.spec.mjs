@@ -281,10 +281,46 @@ await page.waitForURL(
   (url) => url.searchParams.get('robot') === 'originman' && url.hash === '#simulate',
 );
 await page.locator('#studio-originman-dance').waitFor({ state: 'visible' });
+// The studio offers four deliberate entry modes, asserted by their own markers
+// so an added or removed entry fails here instead of passing on a stale count.
+const studioMobile = await page.evaluate(() => {
+  const viewportWidth = window.innerWidth;
+  const describe = (element) =>
+    `${element.tagName.toLowerCase()}${element.id ? `#${element.id}` : ''}.${String(
+      element.className?.baseVal ?? element.className ?? '',
+    ).slice(0, 48)}`;
+  const past = [...document.querySelectorAll('body *')].filter((element) => {
+    const box = element.getBoundingClientRect();
+    return (box.width > 0 || box.height > 0) && box.right > viewportWidth + 1;
+  });
+  return {
+    entries: [...document.querySelectorAll('#studio-originman-dance .studio-originman-link')].map(
+      (link) =>
+        `${link.getAttribute('data-studio-reference-mode')}:${link.getAttribute('data-studio-reference-focus')}`,
+    ),
+    scrollWidth: document.documentElement.scrollWidth,
+    viewportWidth,
+    // Deepest elements past the viewport: what actually makes the page wide.
+    overflowers: past
+      .filter(
+        (element) =>
+          ![...element.children].some(
+            (child) => child.getBoundingClientRect().right > viewportWidth + 1,
+          ),
+      )
+      .slice(0, 5)
+      .map(
+        (element) =>
+          `${describe(element)} right=${Math.round(element.getBoundingClientRect().right)}`,
+      ),
+  };
+});
 record(
   'the mobile consolidated OriginMan studio renders without horizontal overflow',
-  (await page.locator('#studio-originman-dance .studio-originman-link').count()) === 3 &&
-    (await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)),
+  JSON.stringify(studioMobile.entries) ===
+    JSON.stringify(['blocks:nl', 'preset:null', 'blocks:null', 'upload:null']) &&
+    studioMobile.scrollWidth <= studioMobile.viewportWidth + 1,
+  `entries=${JSON.stringify(studioMobile.entries)} scrollWidth=${studioMobile.scrollWidth} viewport=${studioMobile.viewportWidth} past=${studioMobile.overflowers.join(' | ')}`,
 );
 
 record(
