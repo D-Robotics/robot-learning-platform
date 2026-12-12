@@ -3912,6 +3912,7 @@ paths:
           application/json: { schema: { type: object } }
       responses:
         "200": { description: Compute resource updated. }
+        "403": { description: The id belongs to the server-administered shared GPU pool (SIM2REAL_SHARED_RESOURCE_MANAGED). }
         "404": { $ref: "#/components/responses/NotFound" }
     delete:
       tags: [workspace]
@@ -3919,6 +3920,7 @@ paths:
       operationId: deleteComputeResource
       responses:
         "200": { description: Compute resource removed. }
+        "403": { description: The id belongs to the server-administered shared GPU pool (SIM2REAL_SHARED_RESOURCE_MANAGED). }
         "404": { $ref: "#/components/responses/NotFound" }
   /api/v1/duck/training/preflight:
     post:

@@ -407,6 +407,15 @@ export function registerSim2RealComputeRoutes(
     wrapAsync(async (request, response) => {
       const owner = requestOwner(request, response, auth);
       if (owner === null) return;
+      if (String(request.params.id).startsWith('c1a55-')) {
+        sendApiError(
+          response,
+          403,
+          'SIM2REAL_SHARED_RESOURCE_MANAGED',
+          '共享 GPU 由平台管理员维护，不能在此删除。',
+        );
+        return;
+      }
       const deleted = await deleteSim2RealComputeResource(String(request.params.id), owner);
       if (!deleted) {
         response.status(404).json({ ok: false, error: 'SIM2REAL_COMPUTE_RESOURCE_NOT_FOUND' });

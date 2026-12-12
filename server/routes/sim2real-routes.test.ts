@@ -3845,6 +3845,21 @@ describe('Sim2Real HTTP routes', () => {
         body: { name: 'Changed' },
       });
       expect(patch.statusCode).toBe(403);
+      expect(patch.body).toMatchObject({ code: 'SIM2REAL_SHARED_RESOURCE_MANAGED' });
+      for (const sharedId of [legacy, shared[1].id]) {
+        const removed = await invoke(router, 'delete', '/api/sim2real/compute-resources/:id', {
+          headers: bob,
+          params: { id: sharedId },
+        });
+        expect(removed.statusCode).toBe(403);
+        expect(removed.body).toMatchObject({ code: 'SIM2REAL_SHARED_RESOURCE_MANAGED' });
+      }
+      const after = await list(bob);
+      expect(after.statusCode).toBe(200);
+      expect(after.body.computeResources.map((item: { id: string }) => item.id)).toEqual([
+        legacy,
+        shared[1].id,
+      ]);
     } finally {
       probe.mockRestore();
       vi.unstubAllEnvs();
