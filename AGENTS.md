@@ -33,6 +33,7 @@ D-Robotics RDK 设备（X5 / S600 等）× MicroDuck 机器人的学习工作台
 | 生产部署、探针、备份、恢复 | [`docs/production-operations.md`](./docs/production-operations.md)、[`docs/operations.md`](./docs/operations.md) |
 | 公开发布还差什么 | [`docs/release-checklist.md`](./docs/release-checklist.md)、[`docs/quality-scorecard.md`](./docs/quality-scorecard.md) |
 | 工作台 UI 规则与门禁 | `services/sim2real-web/ui-layout-invariants.mjs`（唯一真源）、`ui-ia.spec.mjs`、[`docs/ui-screen-reader-checklist.md`](./docs/ui-screen-reader-checklist.md) |
+| 界面多语言（试点） | [`docs/ui-i18n.md`](./docs/ui-i18n.md)、`services/sim2real-web/i18n.spec.mjs` |
 | 引擎与训练 | [`docs/task-pack-training.md`](./docs/task-pack-training.md)、[`docs/engine-evidence-2026-09-20.md`](./docs/engine-evidence-2026-09-20.md)、[`docs/gpu-runner.md`](./docs/gpu-runner.md) |
 | 板端与硬件 | [`docs/host-station.md`](./docs/host-station.md)、[`docs/arm-drive.md`](./docs/arm-drive.md)、[`docs/hardware-adapters.md`](./docs/hardware-adapters.md)、[`docs/actuator-drive.md`](./docs/actuator-drive.md) |
 | 接入新机型 / 机型目录 | [`docs/robot-packs.md`](./docs/robot-packs.md)、[`docs/hardware-adapters.md`](./docs/hardware-adapters.md)、`robots/` |
@@ -64,6 +65,7 @@ npm run verify              # 完整门禁链（很重，发布前跑）
 | 工作台 UI / 视图 / 导航 | `services/sim2real-web/public/{index.html,app.js,app.css,tokens.css}` | 服务端路由内联样式 |
 | 颜色 / 字号 / 断点 | `public/tokens.css`（唯一真源） | app.css 里的字面量（棘轮归零，新增即红） |
 | UI 门禁 / 棘轮预算 | `services/sim2real-web/ui-layout-invariants.mjs` 及各 `ui-*.spec.mjs` | 绕过门禁直接改样式 |
+| 界面文案 / 多语言 | 视图里的 `t()` 与 `public/i18n/<lang>/<view>.js`（见 [`docs/ui-i18n.md`](./docs/ui-i18n.md)） | 已迁移视图里的硬编码中文（`i18n.spec.mjs` 会拦） |
 | HTTP 接口 / 台账 | `server/routes/sim2real-routes.ts`、`server/sim2real/` | 前端直连存储 |
 | 训练引擎 | `engines/<engine>/` + `scripts/verify-<engine>.mjs` | 工作台前端硬编码引擎逻辑 |
 | 新机型 / 机型目录 | `robots/<id>/pack.json`、`adapters/`、`tasks/`（见 [`docs/robot-packs.md`](./docs/robot-packs.md)） | 核心路由与前端里的机型分支 |

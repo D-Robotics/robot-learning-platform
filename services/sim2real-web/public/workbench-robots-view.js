@@ -35,6 +35,9 @@
 })(typeof globalThis !== 'undefined' ? globalThis : window, function () {
   'use strict';
 
+  /** The global the sibling scripts publish on (`SimI18n` is read through it). */
+  const root = typeof globalThis !== 'undefined' ? globalThis : window;
+
   const SECTION_SELECTOR = '[data-view-section="robots"]';
   /** app.js path (without its `/api` prefix) of the read-only discovery catalog. */
   const CATALOG_ENDPOINT = '/v1/duck/catalog/packs';
@@ -170,10 +173,25 @@
     return typeof value === 'string' ? value.trim() : '';
   }
 
+  /**
+   * Looks a message up by its Chinese source. Without the i18n runtime (its
+   * script failed to load) the source is shown as written, placeholders filled.
+   */
+  function t(source, params) {
+    const i18n = root.SimI18n;
+    if (i18n && typeof i18n.t === 'function') return i18n.t(source, params);
+    if (!params) return source;
+    return source.replace(/\{(\w+)\}/g, (whole, name) =>
+      Object.hasOwn(params, name) ? String(params[name]) : whole,
+    );
+  }
+
   /** Value of a string lookup table for `value`, or `''` when `value` is not a known key. */
   function known(table, value) {
     const key = text(value);
-    return key && Object.hasOwn(table, key) ? table[key] : '';
+    if (!key || !Object.hasOwn(table, key)) return '';
+    const found = table[key];
+    return typeof found === 'string' ? t(found) : found;
   }
 
   function stringList(value) {
@@ -190,12 +208,12 @@
     const label = known(VERIFICATION_LABELS, level);
     if (label) return label;
     const key = text(level);
-    return key ? `未知等级（${key}）` : '未知等级（未填写）';
+    return key ? t('未知等级（{key}）', { key }) : t('未知等级（未填写）');
   }
 
   function verificationNote(level) {
     const note = known(VERIFICATION_NOTES, level);
-    return note || '服务端返回了平台不认识的验证等级，按不可信处理。';
+    return note || t('服务端返回了平台不认识的验证等级，按不可信处理。');
   }
 
   function verificationBadge(level) {
@@ -214,13 +232,17 @@
     const label = known(FORM_LABELS, form);
     if (label) return label;
     const key = text(form);
-    return key ? `未收录形态（${key}）` : '未标注形态';
+    return key ? t('未收录形态（{key}）', { key }) : t('未标注形态');
   }
 
   /** Only an explicit `true` counts as available; a missing flag is "not provided". */
   function capabilitiesOf(robot) {
     const raw = robot && typeof robot === 'object' && robot.capabilities ? robot.capabilities : {};
-    return CAPABILITY_LABELS.map(([key, label]) => ({ key, label, available: raw[key] === true }));
+    return CAPABILITY_LABELS.map(([key, label]) => ({
+      key,
+      label: t(label),
+      available: raw[key] === true,
+    }));
   }
 
   /**
@@ -260,34 +282,44 @@
       taskId: '',
       engine: '',
       note: value
-        ? text(value.reason) || '服务端没有说明该机型的训练入口。'
-        : '服务端没有提供该机型的训练入口。',
+        ? text(value.reason) || t('服务端没有说明该机型的训练入口。')
+        : t('服务端没有提供该机型的训练入口。'),
     };
   }
 
   function simulationText(robot) {
-    if (!robot.simulation) return '未声明仿真模型';
+    if (!robot.simulation) return t('未声明仿真模型');
     const source =
       known(MODEL_SOURCE_LABELS, robot.simulation.modelSource) ||
-      `未收录的模型来源（${robot.simulation.modelSource || '未填写'}）`;
+      t('未收录的模型来源（{source}）', {
+        source: robot.simulation.modelSource || t('未填写'),
+      });
     const state =
       known(MODEL_STATE_LABELS, robot.simulation.modelState) ||
-      `未知状态（${robot.simulation.modelState || '未填写'}）`;
+      t('未知状态（{state}）', { state: robot.simulation.modelState || t('未填写') });
     return `${source} · ${state}`;
   }
 
   function countsText(robot) {
-    return `契约 ${robot.adapters.length} · 任务 ${robot.tasks.length} · 引擎 ${robot.engines.length} · 基线成绩 ${robot.baselineCount} 条`;
+    return t(
+      '契约 {adaptersLength} · 任务 {tasksLength} · 引擎 {enginesLength} · 基线成绩 {baselineCount} 条',
+      {
+        adaptersLength: robot.adapters.length,
+        tasksLength: robot.tasks.length,
+        enginesLength: robot.engines.length,
+        baselineCount: robot.baselineCount,
+      },
+    );
   }
 
   function normalizeRobot(entry, warnings, robotTraining) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
-      warnings.push('已忽略一条不是对象的机型条目。');
+      warnings.push(t('已忽略一条不是对象的机型条目。'));
       return null;
     }
     const id = text(entry.id);
     if (!id) {
-      warnings.push('已忽略一条缺少 id 的机型条目。');
+      warnings.push(t('已忽略一条缺少 id 的机型条目。'));
       return null;
     }
     const trainingMap =
@@ -296,7 +328,7 @@
         : {};
     let mock = entry.mock;
     if (typeof mock !== 'boolean') {
-      warnings.push(`${id}：mock 标记不是布尔值，按 Mock（非真机数据）处理。`);
+      warnings.push(t('{id}：mock 标记不是布尔值，按 Mock（非真机数据）处理。', { id }));
       mock = true;
     }
     const simulation =
@@ -311,7 +343,7 @@
       displayName: text(entry.displayName) || id,
       form: text(entry.form),
       formLabel: formLabel(entry.form),
-      integration: known(INTEGRATION_LABELS, entry.integration) || '未标注接入层',
+      integration: known(INTEGRATION_LABELS, entry.integration) || t('未标注接入层'),
       layer: text(entry.layer),
       adapters: stringList(entry.adapters),
       profileId: text(entry.profileId),
@@ -361,15 +393,17 @@
       warnings,
     });
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-      return rejected('目录接口没有返回可解析的 JSON 对象。');
+      return rejected(t('目录接口没有返回可解析的 JSON 对象。'));
     }
     if (payload.ok !== true) {
       const message = text(payload.message) || text(payload.error);
       return rejected(
-        message ? `服务端返回错误：${message}` : '目录接口返回 ok=false，且没有说明原因。',
+        message
+          ? t('服务端返回错误：{message}', { message })
+          : t('目录接口返回 ok=false，且没有说明原因。'),
       );
     }
-    if (!Array.isArray(payload.robots)) return rejected('目录接口的返回里缺少 robots 列表。');
+    if (!Array.isArray(payload.robots)) return rejected(t('目录接口的返回里缺少 robots 列表。'));
 
     const robots = [];
     const seen = new Set();
@@ -377,7 +411,7 @@
       const robot = normalizeRobot(entry, warnings, payload.robotTraining);
       if (!robot) continue;
       if (seen.has(robot.id)) {
-        warnings.push(`${robot.id}：目录里出现了重复的机型 id，已忽略后一条。`);
+        warnings.push(t('{id}：目录里出现了重复的机型 id，已忽略后一条。', { id: robot.id }));
         continue;
       }
       seen.add(robot.id);
@@ -386,7 +420,9 @@
 
     const unclaimedKnown = Array.isArray(payload.adaptersWithoutRobotPack);
     if (!unclaimedKnown) {
-      warnings.push('返回里缺少 adaptersWithoutRobotPack 字段，无法判断是否还有未归入机型的契约。');
+      warnings.push(
+        t('返回里缺少 adaptersWithoutRobotPack 字段，无法判断是否还有未归入机型的契约。'),
+      );
     }
     for (const message of stringList(payload.warnings)) warnings.push(message);
 
@@ -438,22 +474,22 @@
   /** One sentence a screen reader announces once the catalog is on screen. */
   function summaryText(summary, shown, filtered) {
     const parts = [
-      `真机验证级 ${summary.hardware}`,
-      `契约验证级 ${summary.contract}`,
-      `模板级 ${summary.template}`,
+      t('真机验证级 {hardware}', { hardware: summary.hardware }),
+      t('契约验证级 {contract}', { contract: summary.contract }),
+      t('模板级 {template}', { template: summary.template }),
     ];
-    if (summary.unknown) parts.push(`未知等级 ${summary.unknown}`);
-    if (summary.mock) parts.push(`其中 Mock（非真机数据）${summary.mock} 台`);
+    if (summary.unknown) parts.push(t('未知等级 {unknown}', { unknown: summary.unknown }));
+    if (summary.mock) parts.push(t('其中 Mock（非真机数据）{mock} 台', { mock: summary.mock }));
     const head = filtered
-      ? `筛选后显示 ${shown} / ${summary.total} 台机器人`
-      : `共 ${summary.total} 台机器人`;
-    return `${head}：${parts.join(' · ')}。`;
+      ? t('筛选后显示 {shown} / {total} 台机器人', { shown, total: summary.total })
+      : t('共 {total} 台机器人', { total: summary.total });
+    return t('{summary}：{details}。', { summary: head, details: parts.join(' · ') });
   }
 
   function errorText(error) {
     const message = text(error && error.message) || text(error);
     const clipped = message.slice(0, 300);
-    return clipped || '未知错误（接口没有返回错误信息）。';
+    return clipped || t('未知错误（接口没有返回错误信息）。');
   }
 
   // ------------------------------------------------- scoreboard (pure)
@@ -495,31 +531,31 @@
     if (!name || value === null) return '';
     const knownMetric = known(ERROR_METRICS, name);
     if (!knownMetric) return `${name} ${value}`;
-    if (knownMetric.unit === 'percent') return `${knownMetric.label} ${percentText(value)}`;
-    return `${knownMetric.label} ${value.toFixed(knownMetric.decimals)} ${knownMetric.unit}`;
+    if (knownMetric.unit === 'percent') return `${t(knownMetric.label)} ${percentText(value)}`;
+    return `${t(knownMetric.label)} ${value.toFixed(knownMetric.decimals)} ${knownMetric.unit}`;
   }
 
   /** The Wilson lower bound when the server archived one, else the plain rate, else an honest gap. */
   function successText(row) {
     const low = finite(row && row.successRateCiLow);
-    if (low !== null) return `成功率下界 ${percentText(low)}`;
+    if (low !== null) return t('成功率下界 {value}', { value: percentText(low) });
     const rate = finite(row && row.successRate);
-    return rate !== null ? `成功率 ${percentText(rate)}` : '暂无成功率';
+    return rate !== null ? t('成功率 {value}', { value: percentText(rate) }) : t('暂无成功率');
   }
 
   function qualityOf(passed) {
     const key = passed === true ? 'passed' : passed === false ? 'failed' : 'unknown';
-    return { key, label: QUALITY_LABELS[key], badge: QUALITY_BADGES[key] };
+    return { key, label: t(QUALITY_LABELS[key]), badge: QUALITY_BADGES[key] };
   }
 
   function baselineOf(beatsBaseline) {
     const key = beatsBaseline === true ? 'beats' : beatsBaseline === false ? 'behind' : 'unknown';
-    return { key, label: BASELINE_LABELS[key] };
+    return { key, label: t(BASELINE_LABELS[key]) };
   }
 
   function runsText(evaluatedRuns) {
     const runs = count(evaluatedRuns);
-    return runs ? `${runs} 次评测运行` : '评测运行次数未知';
+    return runs ? t('{runs} 次评测运行', { runs }) : t('评测运行次数未知');
   }
 
   /**
@@ -529,17 +565,22 @@
    */
   function scoreboardRow(entry, position, context, warnings) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
-      warnings.push(`${context}：已忽略一条不是对象的机型成绩。`);
+      warnings.push(t('{context}：已忽略一条不是对象的机型成绩。', { context }));
       return null;
     }
     const robotId = text(entry.robotId);
     if (!robotId) {
-      warnings.push(`${context}：已忽略一条缺少 robotId 的机型成绩。`);
+      warnings.push(t('{context}：已忽略一条缺少 robotId 的机型成绩。', { context }));
       return null;
     }
     let mock = entry.mock;
     if (typeof mock !== 'boolean') {
-      warnings.push(`${context} / ${robotId}：mock 标记不是布尔值，按 Mock（仅验证流程）处理。`);
+      warnings.push(
+        t('{context} / {robotId}：mock 标记不是布尔值，按 Mock（仅验证流程）处理。', {
+          context,
+          robotId,
+        }),
+      );
       mock = true;
     }
     const metricName = text(entry.errorMetric && entry.errorMetric.name);
@@ -571,16 +612,16 @@
 
   function scoreboardTask(entry, warnings) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
-      warnings.push('已忽略一条不是对象的任务成绩。');
+      warnings.push(t('已忽略一条不是对象的任务成绩。'));
       return null;
     }
     const taskId = text(entry.taskId);
     if (!taskId) {
-      warnings.push('已忽略一条缺少 taskId 的任务成绩。');
+      warnings.push(t('已忽略一条缺少 taskId 的任务成绩。'));
       return null;
     }
     if (!Array.isArray(entry.robots)) {
-      warnings.push(`${taskId}：返回里缺少 robots 列表，已忽略该任务。`);
+      warnings.push(t('{taskId}：返回里缺少 robots 列表，已忽略该任务。', { taskId }));
       return null;
     }
     const robots = [];
@@ -589,7 +630,7 @@
       if (normalized) robots.push(normalized);
     }
     if (!robots.length) {
-      warnings.push(`${taskId}：没有任何可显示的机型成绩，已忽略该任务。`);
+      warnings.push(t('{taskId}：没有任何可显示的机型成绩，已忽略该任务。', { taskId }));
       return null;
     }
     const metric = text(entry.rankingMetric);
@@ -599,7 +640,7 @@
       displayName: text(entry.taskDisplayName) || taskId,
       rankingMetricLabel:
         known(RANKING_METRIC_LABELS, metric) ||
-        (metric ? `未知指标（${metric}）` : '服务端未说明排名指标'),
+        (metric ? t('未知指标（{metric}）', { metric }) : t('服务端未说明排名指标')),
       rankingDirectionLabel: known(RANKING_DIRECTION_LABELS, direction),
       robots,
     };
@@ -622,16 +663,18 @@
       warnings,
     });
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-      return rejected('成绩单接口没有返回可解析的 JSON 对象。');
+      return rejected(t('成绩单接口没有返回可解析的 JSON 对象。'));
     }
     if (payload.ok !== true) {
       const message = text(payload.message) || text(payload.error);
       return rejected(
-        message ? `服务端返回错误：${message}` : '成绩单接口返回 ok=false，且没有说明原因。',
+        message
+          ? t('服务端返回错误：{message}', { message })
+          : t('成绩单接口返回 ok=false，且没有说明原因。'),
       );
     }
     if (!Array.isArray(payload.tasks)) {
-      return rejected('成绩单接口的返回里缺少 tasks 列表。');
+      return rejected(t('成绩单接口的返回里缺少 tasks 列表。'));
     }
     const tasks = [];
     for (const entry of payload.tasks) {
@@ -650,8 +693,13 @@
 
   /** `排名指标：成功率下界（越高越靠前）。`, worded from the task's own fields. */
   function rankingText(task) {
-    const direction = task.rankingDirectionLabel ? `（${task.rankingDirectionLabel}）` : '';
-    return `排名指标：${task.rankingMetricLabel}${direction}。`;
+    const direction = task.rankingDirectionLabel
+      ? t('（{label}）', { label: task.rankingDirectionLabel })
+      : '';
+    return t('排名指标：{rankingMetricLabel}{direction}。', {
+      rankingMetricLabel: task.rankingMetricLabel,
+      direction,
+    });
   }
 
   /** One sentence about how many of the account's runs the server could rank. */
@@ -659,14 +707,20 @@
     const considered = report ? report.runsConsidered : null;
     if (considered === null) return '';
     const without = report.runsWithoutEvaluation;
-    if (!without) return `本次读取检查了 ${considered} 次训练运行。`;
-    return `本次读取检查了 ${considered} 次训练运行，其中 ${without} 次没有评测证据、未计入排名。`;
+    if (!without) return t('本次读取检查了 {considered} 次训练运行。', { considered });
+    return t(
+      '本次读取检查了 {considered} 次训练运行，其中 {without} 次没有评测证据、未计入排名。',
+      { considered, without },
+    );
   }
 
   /** One sentence a screen reader announces once the scoreboard is on screen. */
   function scoreboardSummaryText(report) {
     const rows = report.tasks.reduce((sum, task) => sum + task.robots.length, 0);
-    return `标准任务成绩单：共 ${report.tasks.length} 个任务、${rows} 条机型成绩（同一机型可在多个任务中各占一行）。`;
+    return t(
+      '标准任务成绩单：共 {tasks} 个任务、{rows} 条机型成绩（同一机型可在多个任务中各占一行）。',
+      { tasks: report.tasks.length, rows },
+    );
   }
 
   /**
@@ -677,10 +731,12 @@
   function scoreboardReason(error) {
     const status = error && typeof error === 'object' ? Number(error.status) : 0;
     if (status === 404) {
-      return '当前服务端没有提供成绩单接口（HTTP 404），可能是部署版本早于该接口；升级服务后重试。';
+      return t(
+        '当前服务端没有提供成绩单接口（HTTP 404），可能是部署版本早于该接口；升级服务后重试。',
+      );
     }
-    const message = errorText(error);
-    return status > 0 && !/（HTTP \d+）$/.test(message) ? `${message}（HTTP ${status}）` : message;
+    const message = errorText(error).replace(/[(（]HTTP \d+[)）]$/, '');
+    return status > 0 ? t('{message}（HTTP {status}）', { message, status }) : message;
   }
 
   /** The request helper reports an anonymous or expired session as a 401 error. */
@@ -709,7 +765,7 @@
 
   function buildEvidence(doc, robot) {
     const block = el(doc, 'div', 'robot-catalog-evidence');
-    block.append(el(doc, 'p', 'robot-catalog-evidence-title', '归档的真机证据'));
+    block.append(el(doc, 'p', 'robot-catalog-evidence-title', t('归档的真机证据')));
     if (!robot.evidence.length) {
       // The pack claims the top level without listing a file: say so instead
       // of letting the badge stand on its own.
@@ -718,7 +774,7 @@
           doc,
           'p',
           'robot-catalog-evidence-missing',
-          '机型包声明为真机验证级，但目录没有返回任何证据文件。',
+          t('机型包声明为真机验证级，但目录没有返回任何证据文件。'),
         ),
       );
       return block;
@@ -735,29 +791,31 @@
 
   function buildDetails(doc, robot) {
     const details = el(doc, 'details', 'robot-catalog-detail');
-    details.append(el(doc, 'summary', '', '契约、任务与引擎'));
+    details.append(el(doc, 'summary', '', t('契约、任务与引擎')));
     const facts = el(doc, 'dl', 'robot-catalog-facts');
-    appendFact(doc, facts, '机型 ID', robot.id);
-    appendFact(doc, facts, '契约', robot.adapters.join('、') || '未声明契约');
-    appendFact(doc, facts, '任务', robot.tasks.join('、') || '未声明任务');
-    appendFact(doc, facts, '引擎', robot.engines.join('、') || '未声明引擎');
-    appendFact(doc, facts, '板卡 Profile', robot.profileId || '未声明');
-    appendFact(doc, facts, '仿真模型', simulationText(robot));
+    appendFact(doc, facts, t('机型 ID'), robot.id);
+    appendFact(doc, facts, t('契约'), robot.adapters.join(t('、')) || t('未声明契约'));
+    appendFact(doc, facts, t('任务'), robot.tasks.join(t('、')) || t('未声明任务'));
+    appendFact(doc, facts, t('引擎'), robot.engines.join(t('、')) || t('未声明引擎'));
+    appendFact(doc, facts, t('板卡 Profile'), robot.profileId || t('未声明'));
+    appendFact(doc, facts, t('仿真模型'), simulationText(robot));
     appendFact(
       doc,
       facts,
-      '查看器',
+      t('查看器'),
       known(VIEWER_LABELS, robot.viewer) ||
-        (robot.viewer ? `未收录的查看器（${robot.viewer}）` : '未声明'),
+        (robot.viewer ? t('未收录的查看器（{viewer}）', { viewer: robot.viewer }) : t('未声明')),
     );
     appendFact(
       doc,
       facts,
-      '板端运行时',
+      t('板端运行时'),
       known(BOARD_RUNTIME_LABELS, robot.boardRuntime) ||
-        (robot.boardRuntime ? `未收录的运行时（${robot.boardRuntime}）` : '未声明'),
+        (robot.boardRuntime
+          ? t('未收录的运行时（{boardRuntime}）', { boardRuntime: robot.boardRuntime })
+          : t('未声明')),
     );
-    if (robot.mcpToolset) appendFact(doc, facts, 'MCP 工具集', robot.mcpToolset);
+    if (robot.mcpToolset) appendFact(doc, facts, t('MCP 工具集'), robot.mcpToolset);
     details.append(facts);
     return details;
   }
@@ -779,25 +837,28 @@
     level.dataset.level = robot.verificationLevel || 'unknown';
     badges.append(level);
     if (robot.mock) {
-      const mock = el(doc, 'span', 'state-badge state-demo', MOCK_BADGE_LABEL);
-      mock.title = '机型包声明 mock=true：契约或数据为参考 / 演示性质，不代表真机行为。';
+      const mock = el(doc, 'span', 'state-badge state-demo', t(MOCK_BADGE_LABEL));
+      mock.title = t('机型包声明 mock=true：契约或数据为参考 / 演示性质，不代表真机行为。');
       badges.append(mock);
     }
     head.append(badges);
     card.append(head);
 
-    const layer = robot.layer ? `（${robot.layer}）` : '';
+    const layer = robot.layer ? t('（{layer}）', { layer: robot.layer }) : '';
     card.append(
       el(doc, 'p', 'robot-catalog-kind', `${robot.formLabel} · ${robot.integration}${layer}`),
     );
 
     const capabilities = el(doc, 'ul', 'robot-catalog-capabilities');
-    capabilities.setAttribute('aria-label', `平台对 ${robot.displayName} 提供的能力`);
+    capabilities.setAttribute(
+      'aria-label',
+      t('平台对 {displayName} 提供的能力', { displayName: robot.displayName }),
+    );
     for (const capability of robot.capabilities) {
       const chip = el(doc, 'li', 'robot-catalog-chip');
       chip.dataset.available = capability.available ? 'true' : 'false';
       chip.append(doc.createTextNode(capability.label));
-      if (!capability.available) chip.append(el(doc, 'small', '', '未提供'));
+      if (!capability.available) chip.append(el(doc, 'small', '', t('未提供')));
       capabilities.append(chip);
     }
     card.append(capabilities);
@@ -808,10 +869,13 @@
 
     const actions = el(doc, 'div', 'robot-catalog-card-actions');
     if (robot.training.offered) {
-      const train = el(doc, 'button', 'button button-primary button-small', TRAIN_BUTTON_LABEL);
+      const train = el(doc, 'button', 'button button-primary button-small', t(TRAIN_BUTTON_LABEL));
       train.type = 'button';
       train.dataset.robotTrain = robot.id;
-      train.setAttribute('aria-label', `开始训练 ${robot.displayName}`);
+      train.setAttribute(
+        'aria-label',
+        t('开始训练 {displayName}', { displayName: robot.displayName }),
+      );
       actions.append(train);
     }
     if (robot.viewerHref) {
@@ -819,10 +883,13 @@
         doc,
         'a',
         'button button-ghost button-small robot-catalog-viewer-link',
-        VIEWER_LINK_LABEL,
+        t(VIEWER_LINK_LABEL),
       );
       link.href = robot.viewerHref;
-      link.setAttribute('aria-label', `在 3D 查看器中回放 ${robot.displayName}`);
+      link.setAttribute(
+        'aria-label',
+        t('在 3D 查看器中回放 {displayName}', { displayName: robot.displayName }),
+      );
       actions.append(link);
     }
     if (actions.childElementCount) card.append(actions);
@@ -836,7 +903,7 @@
       note.hidden = true;
       card.append(note);
     } else {
-      card.append(el(doc, 'p', 'small-note', `训练入口：${robot.training.note}`));
+      card.append(el(doc, 'p', 'small-note', t('训练入口：{note}', { note: robot.training.note })));
     }
     return card;
   }
@@ -851,7 +918,7 @@
 
     const head = el(doc, 'div', 'robot-scoreboard-row-head');
     head.append(
-      el(doc, 'span', 'robot-scoreboard-rank', `第 ${row.rank} 名`),
+      el(doc, 'span', 'robot-scoreboard-rank', t('第 {rank} 名', { rank: row.rank })),
       el(doc, 'span', 'robot-scoreboard-robot', row.displayName),
     );
     const badges = el(doc, 'span', 'robot-catalog-badges');
@@ -859,9 +926,10 @@
     quality.dataset.quality = row.quality.key;
     badges.append(quality);
     if (row.mock) {
-      const mock = el(doc, 'span', 'state-badge state-demo', SCOREBOARD_MOCK_LABEL);
-      mock.title =
-        '该次评测运行由协议模拟 worker 完成（mock=true），只证明流程走通，不代表策略的训练效果。';
+      const mock = el(doc, 'span', 'state-badge state-demo', t(SCOREBOARD_MOCK_LABEL));
+      mock.title = t(
+        '该次评测运行由协议模拟 worker 完成（mock=true），只证明流程走通，不代表策略的训练效果。',
+      );
       badges.append(mock);
     }
     head.append(badges);
@@ -879,9 +947,9 @@
     if (facts.childElementCount) item.append(facts);
 
     const meta = [];
-    if (row.episodes) meta.push(`评测 ${row.episodes} 回合`);
-    if (row.engine) meta.push(`引擎 ${row.engine}`);
-    if (row.bestRunId) meta.push(`依据运行 ${row.bestRunId}`);
+    if (row.episodes) meta.push(t('评测 {episodes} 回合', { episodes: row.episodes }));
+    if (row.engine) meta.push(t('引擎 {engine}', { engine: row.engine }));
+    if (row.bestRunId) meta.push(t('依据运行 {bestRunId}', { bestRunId: row.bestRunId }));
     if (meta.length) item.append(el(doc, 'p', 'robot-scoreboard-meta', meta.join(' · ')));
     return item;
   }
@@ -900,13 +968,21 @@
     title.id = titleId;
     group.append(title);
 
-    const rule = el(doc, 'p', 'small-note', `${rankingText(task)} 任务 ID：`);
+    const rule = el(
+      doc,
+      'p',
+      'small-note',
+      t('{ranking} 任务 ID：', { ranking: rankingText(task) }),
+    );
     rule.append(el(doc, 'code', '', task.taskId));
     group.append(rule);
 
     const ranking = el(doc, 'ol', 'robot-scoreboard-ranking');
     ranking.setAttribute('role', 'list');
-    ranking.setAttribute('aria-label', `${task.displayName}的机型排名，第 1 名在最前`);
+    ranking.setAttribute(
+      'aria-label',
+      t('{displayName}的机型排名，第 1 名在最前', { displayName: task.displayName }),
+    );
     for (const row of task.robots) ranking.append(buildScoreboardRow(doc, row));
     group.append(ranking);
     return group;
@@ -928,6 +1004,7 @@
     'robot-catalog-toolbar',
     'robot-catalog-form',
     'robot-catalog-level',
+    'robot-catalog-lang',
     'robot-catalog-status',
     'robot-catalog-loading',
     'robot-catalog-list',
@@ -972,18 +1049,16 @@
     if (missing.length) {
       const status = section.querySelector('#robot-catalog-status');
       if (status) {
-        status.textContent = `机型目录的页面结构不完整，无法显示（缺少元素：${missing.join('、')}）。`;
+        status.textContent = t('机型目录的页面结构不完整，无法显示（缺少元素：{missing}）。', {
+          missing: missing.join(t('、')),
+        });
       }
       return null;
     }
 
     const formSelect = refs['robot-catalog-form'];
     const levelSelect = refs['robot-catalog-level'];
-    fillSelect(doc, formSelect, [[ALL, '全部形态'], ...Object.entries(FORM_LABELS)]);
-    fillSelect(doc, levelSelect, [
-      [ALL, '全部等级'],
-      ...Object.keys(VERIFICATION_RANK).map((level) => [level, VERIFICATION_LABELS[level]]),
-    ]);
+    const langSelect = refs['robot-catalog-lang'];
     setHidden(refs['robot-catalog-toolbar'], false);
     setFiltersEnabled(false);
 
@@ -1001,6 +1076,39 @@
     let startTraining =
       typeof settings.startTraining === 'function' ? settings.startTraining : null;
     let openTraining = typeof settings.openTraining === 'function' ? settings.openTraining : null;
+    const i18n = () => root.SimI18n;
+
+    /** Filter option labels come from the label tables, so they follow the UI language. */
+    function fillFilterSelects() {
+      fillSelect(doc, formSelect, [
+        [ALL, t('全部形态')],
+        ...Object.entries(FORM_LABELS).map(([form, label]) => [form, t(label)]),
+      ]);
+      fillSelect(doc, levelSelect, [
+        [ALL, t('全部等级')],
+        ...Object.keys(VERIFICATION_RANK).map((level) => [level, t(VERIFICATION_LABELS[level])]),
+      ]);
+      formSelect.value = filter.form;
+      levelSelect.value = filter.level;
+      langSelect.value = i18n() ? i18n().lang() : 'zh-CN';
+    }
+
+    /**
+     * Follows a change of the UI language. Labels derived from server data are
+     * worded when that data is normalised, so the data is read again rather
+     * than re-worded in place; `load` already ignores stale responses.
+     */
+    function applyLanguage() {
+      const runtime = i18n();
+      if (!runtime) return;
+      const lang = runtime.lang();
+      if (lang && lang !== 'zh-CN') section.setAttribute('lang', lang);
+      else section.removeAttribute('lang');
+      runtime.apply(section, doc);
+      fillFilterSelects();
+      if (phase !== 'idle') void load();
+      if (scoreboardPhase !== 'hidden') void loadScoreboard();
+    }
 
     /** Submits one run for a robot the catalog offered; the card reports the outcome. */
     async function startTrainingFor(button) {
@@ -1015,21 +1123,23 @@
         note.textContent = message;
       };
       if (!startTraining) {
-        report('工作台没有接通训练提交入口，无法从机型目录发起训练。');
+        report(t('工作台没有接通训练提交入口，无法从机型目录发起训练。'));
         return;
       }
       button.disabled = true;
-      report('正在提交训练…');
+      report(t('正在提交训练…'));
       try {
         const run = await startTraining({ robotId: robot.id, taskId: robot.training.taskId });
         if (openTraining) openTraining(run);
         else {
           report(
-            `已提交训练：${text(run && run.label) || text(run && run.id) || '运行记录已创建'}。到「证据与记录」查看进度。`,
+            t('已提交训练：{label}。到「证据与记录」查看进度。', {
+              label: text(run && run.label) || text(run && run.id) || t('运行记录已创建'),
+            }),
           );
         }
       } catch (error) {
-        report(`训练没有提交：${errorText(error)}`);
+        report(t('训练没有提交：{reason}', { reason: errorText(error) }));
       } finally {
         button.disabled = false;
       }
@@ -1053,19 +1163,22 @@
       if (phase !== 'ready') {
         status.textContent =
           phase === 'error'
-            ? '目录读取失败，暂无法判断哪些契约尚未归入机型。'
-            : '目录读取后，这里列出已登记但还没有机型包认领的契约。';
+            ? t('目录读取失败，暂无法判断哪些契约尚未归入机型。')
+            : t('目录读取后，这里列出已登记但还没有机型包认领的契约。');
         return;
       }
       if (!catalog.unclaimedKnown) {
-        status.textContent = '服务端的返回里没有 adaptersWithoutRobotPack 字段，无法判断。';
+        status.textContent = t('服务端的返回里没有 adaptersWithoutRobotPack 字段，无法判断。');
         return;
       }
       if (!catalog.unclaimed.length) {
-        status.textContent = '所有已登记的契约都已归入机型。';
+        status.textContent = t('所有已登记的契约都已归入机型。');
         return;
       }
-      status.textContent = `${catalog.unclaimed.length} 份契约已登记，但还没有机型包认领，所以不在上方的机型列表里：`;
+      status.textContent = t(
+        '{unclaimedLength} 份契约已登记，但还没有机型包认领，所以不在上方的机型列表里：',
+        { unclaimedLength: catalog.unclaimed.length },
+      );
       for (const id of catalog.unclaimed) list.append(el(doc, 'li', '', id));
     }
 
@@ -1093,22 +1206,31 @@
       setHidden(refs['robot-catalog-clear-filter'], !filtered);
       if (catalogEmpty) {
         refs['robot-catalog-empty-title'].textContent =
-          '服务端返回的机型目录为空：当前没有任何机型包。';
-        refs['robot-catalog-empty-note'].textContent =
-          '内置机型来自仓库的 robots/ 目录；第三方机型放在仓库外的包根目录，并通过环境变量 RDK_ROBOT_PACKS_DIR 指向它。确认已配置并重启服务后，点「重新读取」。';
-        refs['robot-catalog-status'].textContent =
-          '目录为空：服务端没有返回任何机型，页面不做任何补充。';
-        setBadge('目录为空', 'state-warn');
+          t('服务端返回的机型目录为空：当前没有任何机型包。');
+        refs['robot-catalog-empty-note'].textContent = t(
+          '内置机型来自仓库的 robots/ 目录；第三方机型放在仓库外的包根目录，并通过环境变量 RDK_ROBOT_PACKS_DIR 指向它。确认已配置并重启服务后，点「重新读取」。',
+        );
+        refs['robot-catalog-status'].textContent = t(
+          '目录为空：服务端没有返回任何机型，页面不做任何补充。',
+        );
+        setBadge(t('目录为空'), 'state-warn');
       } else {
         const summary = summarizeRobots(catalog.robots);
         if (noMatch) {
-          refs['robot-catalog-empty-title'].textContent = '没有符合当前筛选条件的机型。';
-          refs['robot-catalog-empty-note'].textContent =
-            `可以调整或清除筛选；目录本身共有 ${summary.total} 台机器人。`;
+          refs['robot-catalog-empty-title'].textContent = t('没有符合当前筛选条件的机型。');
+          refs['robot-catalog-empty-note'].textContent = t(
+            '可以调整或清除筛选；目录本身共有 {total} 台机器人。',
+            { total: summary.total },
+          );
         }
         refs['robot-catalog-status'].textContent = summaryText(summary, visible.length, filtered);
         setBadge(
-          filtered ? `${visible.length} / ${summary.total} 台` : `${summary.total} 台`,
+          filtered
+            ? t('{visibleLength} / {total} 台', {
+                visibleLength: visible.length,
+                total: summary.total,
+              })
+            : t('{total} 台', { total: summary.total }),
           'state-neutral',
         );
       }
@@ -1124,8 +1246,8 @@
       setHidden(refs['robot-catalog-warnings'], true);
       refs['robot-catalog-list'].replaceChildren();
       refs['robot-catalog-panel'].setAttribute('aria-busy', 'true');
-      refs['robot-catalog-status'].textContent = '正在从服务端读取机型目录…';
-      setBadge('读取中', 'state-running');
+      refs['robot-catalog-status'].textContent = t('正在从服务端读取机型目录…');
+      setBadge(t('读取中'), 'state-running');
       renderUnclaimed();
     }
 
@@ -1137,17 +1259,17 @@
       setHidden(refs['robot-catalog-warnings'], true);
       refs['robot-catalog-list'].replaceChildren();
       refs['robot-catalog-panel'].setAttribute('aria-busy', 'false');
-      refs['robot-catalog-error-message'].textContent = `没有拿到机型目录：${reason}`;
+      refs['robot-catalog-error-message'].textContent = t('没有拿到机型目录：{reason}', { reason });
       setHidden(refs['robot-catalog-error'], false);
-      refs['robot-catalog-status'].textContent = '机型目录读取失败，未显示任何机型。';
-      setBadge('读取失败', 'state-error');
+      refs['robot-catalog-status'].textContent = t('机型目录读取失败，未显示任何机型。');
+      setBadge(t('读取失败'), 'state-error');
       renderUnclaimed();
     }
 
     async function load() {
       const token = ++sequence;
       if (!fetchCatalog) {
-        renderError('工作台没有接通目录读取入口（catalog/packs 请求未注入）。');
+        renderError(t('工作台没有接通目录读取入口（catalog/packs 请求未注入）。'));
         return;
       }
       renderLoading();
@@ -1215,10 +1337,11 @@
       setHidden(refs['robot-scoreboard'], false);
       refs['robot-scoreboard'].setAttribute('aria-busy', 'false');
       // Rows from an earlier read are never kept next to a failure notice.
-      refs['robot-scoreboard-error-message'].textContent =
-        `没有拿到成绩单：${scoreboardReason(error)}`;
+      refs['robot-scoreboard-error-message'].textContent = t('没有拿到成绩单：{reason}', {
+        reason: scoreboardReason(error),
+      });
       setHidden(refs['robot-scoreboard-error'], false);
-      setScoreboardStatus('成绩单读取失败，未显示任何排名。');
+      setScoreboardStatus(t('成绩单读取失败，未显示任何排名。'));
     }
 
     function renderScoreboard() {
@@ -1228,9 +1351,17 @@
       const coverage = coverageText(scoreboard);
       if (!scoreboard.tasks.length) {
         scoreboardPhase = 'empty';
-        refs['robot-scoreboard-empty-note'].textContent = SCOREBOARD_EMPTY_NOTE + coverage;
+        refs['robot-scoreboard-empty-note'].textContent = t('{note}{coverage}', {
+          note: t(SCOREBOARD_EMPTY_NOTE),
+          coverage,
+        });
         setHidden(refs['robot-scoreboard-empty'], false);
-        setScoreboardStatus(`成绩单为空：${SCOREBOARD_EMPTY_TITLE}${coverage}`);
+        setScoreboardStatus(
+          t('成绩单为空：{scoreboardEmptyTitle}{coverage}', {
+            scoreboardEmptyTitle: t(SCOREBOARD_EMPTY_TITLE),
+            coverage,
+          }),
+        );
       } else {
         scoreboardPhase = 'ready';
         const fragment = doc.createDocumentFragment();
@@ -1238,7 +1369,9 @@
           fragment.append(buildScoreboardTask(doc, task, index)),
         );
         refs['robot-scoreboard-tasks'].append(fragment);
-        setScoreboardStatus(scoreboardSummaryText(scoreboard) + coverage);
+        setScoreboardStatus(
+          t('{summary}{coverage}', { summary: scoreboardSummaryText(scoreboard), coverage }),
+        );
       }
       renderScoreboardWarnings();
     }
@@ -1261,7 +1394,7 @@
         clearScoreboard();
         setHidden(refs['robot-scoreboard-loading'], false);
         setHidden(refs['robot-scoreboard'], false);
-        setScoreboardStatus('正在读取标准任务成绩单…');
+        setScoreboardStatus(t('正在读取标准任务成绩单…'));
       }
       refs['robot-scoreboard'].setAttribute('aria-busy', 'true');
       let payload;
@@ -1281,8 +1414,22 @@
       renderScoreboard();
     }
 
+    if (i18n()) {
+      doc.addEventListener(i18n().CHANGE_EVENT, applyLanguage);
+      applyLanguage();
+    } else {
+      // Without the runtime the page cannot switch language; say so instead
+      // of offering a control that does nothing.
+      langSelect.disabled = true;
+      fillFilterSelects();
+    }
+
     section.addEventListener('change', (event) => {
       const target = event.target;
+      if (target === langSelect) {
+        if (i18n()) i18n().setLang(target.value);
+        return;
+      }
       if (target !== formSelect && target !== levelSelect) return;
       filter = normalizeFilter({ form: formSelect.value, level: levelSelect.value });
       formSelect.value = filter.form;

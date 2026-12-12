@@ -738,49 +738,55 @@
             aria-labelledby="flow-context-title"
           >
             <div class="studio-view-subbar studio-subview-back">
-              <button class="button button-ghost button-small" type="button" data-view-target="overview">← 返回总览</button>
+              <button class="button button-ghost button-small" type="button" data-view-target="overview" data-i18n="← 返回总览">← 返回总览</button>
               <div class="training-plans-actions">
-                <button class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="simulate">仿真与录制 ↗</button>
-                <button class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="records">证据与记录 ↗</button>
+                <button class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="simulate" data-i18n="仿真与录制 ↗">仿真与录制 ↗</button>
+                <button class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="records" data-i18n="证据与记录 ↗">证据与记录 ↗</button>
               </div>
             </div>
             <div class="records-layout records-single">
               <article class="panel robot-catalog-panel" id="robot-catalog-panel" aria-labelledby="robot-catalog-title" aria-busy="false">
                 <div class="panel-heading panel-heading-lean">
-                  <span><small>目录与训练入口</small><h2 id="robot-catalog-title">平台支持的机器人</h2></span>
-                  <span id="robot-catalog-state" class="state-badge state-neutral">未读取</span>
+                  <span><small data-i18n="目录与训练入口">目录与训练入口</small><h2 id="robot-catalog-title" data-i18n="平台支持的机器人">平台支持的机器人</h2></span>
+                  <span id="robot-catalog-state" class="state-badge state-neutral" data-i18n="未读取">未读取</span>
                 </div>
-                <p class="small-note">目录由服务端按机型包汇总；数据来自 <code>GET /api/v1/duck/catalog/packs</code>。训练入口同样由服务端判定（<code>robotTraining</code>）：只有平台能直接训练的机型才显示「开始训练」，其余机型写明训练从哪里开始。验证等级取自机型包的声明与归档证据，页面不自行推断：模板级（未验证）= 尚无任何预检或仿真核对；契约验证级 = 契约经板卡预检或仿真核对；真机验证级 = 有已归档的真机现场证据。</p>
-                <div class="robot-catalog-toolbar" id="robot-catalog-toolbar" role="group" aria-label="机型筛选" hidden>
-                  <label class="field-label robot-catalog-filter">形态
+                <p class="small-note" data-i18n="目录由服务端按机型包汇总；数据来自 <code>GET /api/v1/duck/catalog/packs</code>。训练入口同样由服务端判定（<code>robotTraining</code>）：只有平台能直接训练的机型才显示「开始训练」，其余机型写明训练从哪里开始。验证等级取自机型包的声明与归档证据，页面不自行推断：模板级（未验证）= 尚无任何预检或仿真核对；契约验证级 = 契约经板卡预检或仿真核对；真机验证级 = 有已归档的真机现场证据。">目录由服务端按机型包汇总；数据来自 <code>GET /api/v1/duck/catalog/packs</code>。训练入口同样由服务端判定（<code>robotTraining</code>）：只有平台能直接训练的机型才显示「开始训练」，其余机型写明训练从哪里开始。验证等级取自机型包的声明与归档证据，页面不自行推断：模板级（未验证）= 尚无任何预检或仿真核对；契约验证级 = 契约经板卡预检或仿真核对；真机验证级 = 有已归档的真机现场证据。</p>
+                <div class="robot-catalog-toolbar" id="robot-catalog-toolbar" role="group" aria-label="机型筛选" data-i18n-aria-label="机型筛选" hidden>
+                  <label class="field-label robot-catalog-filter"><span data-i18n="形态">形态</span>
                     <select id="robot-catalog-form"></select>
                   </label>
-                  <label class="field-label robot-catalog-filter">验证等级
+                  <label class="field-label robot-catalog-filter"><span data-i18n="验证等级">验证等级</span>
                     <select id="robot-catalog-level"></select>
                   </label>
-                  <button class="button button-ghost button-small" id="robot-catalog-reload" type="button" data-robot-catalog-reload>重新读取</button>
+                  <label class="field-label robot-catalog-filter"><span data-i18n="语言">语言</span>
+                    <select id="robot-catalog-lang" data-i18n-locked>
+                      <option value="zh-CN">中文</option>
+                      <option value="en">English</option>
+                    </select>
+                  </label>
+                  <button class="button button-ghost button-small" id="robot-catalog-reload" type="button" data-robot-catalog-reload data-i18n="重新读取">重新读取</button>
                 </div>
-                <p class="small-note" id="robot-catalog-status" role="status" aria-live="polite">机型目录尚未读取，因此这里没有显示任何机型。正常情况下进入本页会自动读取；若一直停在这句话，说明目录脚本没有载入，请刷新页面。</p>
-                <p class="robot-catalog-loading" id="robot-catalog-loading" hidden>正在从服务端读取机型包目录，读取完成后在此列出机型。</p>
+                <p class="small-note" id="robot-catalog-status" role="status" aria-live="polite" data-i18n="机型目录尚未读取，因此这里没有显示任何机型。正常情况下进入本页会自动读取；若一直停在这句话，说明目录脚本没有载入，请刷新页面。">机型目录尚未读取，因此这里没有显示任何机型。正常情况下进入本页会自动读取；若一直停在这句话，说明目录脚本没有载入，请刷新页面。</p>
+                <p class="robot-catalog-loading" id="robot-catalog-loading" data-i18n="正在从服务端读取机型包目录，读取完成后在此列出机型。" hidden>正在从服务端读取机型包目录，读取完成后在此列出机型。</p>
                 <div class="robot-catalog-empty" id="robot-catalog-empty" hidden>
                   <p id="robot-catalog-empty-title"></p>
                   <p class="small-note" id="robot-catalog-empty-note"></p>
-                  <button class="button button-ghost button-small" id="robot-catalog-clear-filter" type="button" hidden>清除筛选</button>
+                  <button class="button button-ghost button-small" id="robot-catalog-clear-filter" type="button" data-i18n="清除筛选" hidden>清除筛选</button>
                 </div>
                 <div class="robot-catalog-error" id="robot-catalog-error" role="alert" hidden>
-                  <strong>机型目录读取失败</strong>
+                  <strong data-i18n="机型目录读取失败">机型目录读取失败</strong>
                   <p id="robot-catalog-error-message"></p>
-                  <p>在读取成功之前，这里不会显示任何机型，也不会用示例数据代替。下一步：确认服务在线（<code>/healthz</code>）后点「重试」；如果刚新增机型包或修改了 <code>RDK_ROBOT_PACKS_DIR</code>，请先重启服务再重试。</p>
-                  <button class="button button-ghost button-small" type="button" data-robot-catalog-reload>重试</button>
+                  <p data-i18n="在读取成功之前，这里不会显示任何机型，也不会用示例数据代替。下一步：确认服务在线（<code>/healthz</code>）后点「重试」；如果刚新增机型包或修改了 <code>RDK_ROBOT_PACKS_DIR</code>，请先重启服务再重试。">在读取成功之前，这里不会显示任何机型，也不会用示例数据代替。下一步：确认服务在线（<code>/healthz</code>）后点「重试」；如果刚新增机型包或修改了 <code>RDK_ROBOT_PACKS_DIR</code>，请先重启服务再重试。</p>
+                  <button class="button button-ghost button-small" type="button" data-robot-catalog-reload data-i18n="重试">重试</button>
                 </div>
                 <div class="robot-catalog-warnings" id="robot-catalog-warnings" hidden>
-                  <p class="small-note">服务端提示（目录仍可用，但以下问题被如实返回）</p>
+                  <p class="small-note" data-i18n="服务端提示（目录仍可用，但以下问题被如实返回）">服务端提示（目录仍可用，但以下问题被如实返回）</p>
                   <ul id="robot-catalog-warning-list"></ul>
                 </div>
-                <ul class="robot-catalog-list" id="robot-catalog-list" aria-label="机型列表"></ul>
+                <ul class="robot-catalog-list" id="robot-catalog-list" aria-label="机型列表" data-i18n-aria-label="机型列表"></ul>
                 <section class="sim-context-panel robot-catalog-unclaimed" aria-labelledby="robot-unclaimed-title">
-                  <h3 id="robot-unclaimed-title" class="robot-catalog-subheading">尚未归入机型的契约</h3>
-                  <p class="small-note" id="robot-unclaimed-status">目录读取后，这里列出已登记但还没有机型包认领的契约。</p>
+                  <h3 id="robot-unclaimed-title" class="robot-catalog-subheading" data-i18n="尚未归入机型的契约">尚未归入机型的契约</h3>
+                  <p class="small-note" id="robot-unclaimed-status" data-i18n="目录读取后，这里列出已登记但还没有机型包认领的契约。">目录读取后，这里列出已登记但还没有机型包认领的契约。</p>
                   <ul class="robot-catalog-id-list" id="robot-unclaimed-list"></ul>
                 </section>
                 <!-- 标准任务成绩单：GET /api/v1/duck/tasks/scoreboard（按账号、只读）。每个任务是一个
@@ -788,22 +794,22 @@
                      未接通读取入口或匿名（401）时不显示、不报错；读取中 / 为空 / 读取失败三种状态
                      是下面的静态标记，由 workbench-robots-view.js 切换 hidden 并填充排名。 -->
                 <section class="sim-context-panel robot-scoreboard" id="robot-scoreboard" aria-labelledby="robot-scoreboard-title" aria-busy="false" hidden>
-                  <h3 id="robot-scoreboard-title" class="robot-catalog-subheading">标准任务成绩单</h3>
-                  <p class="small-note">同一个标准任务下，每台机型按自己最好的一次评测运行排名。数据来自 <code>GET /api/v1/duck/tasks/scoreboard</code>（按当前账号统计，进入本页时读取）。真实训练运行排在 Mock 运行之前，质量门通过的运行排在其余之前，再比较成功率下界与任务误差（越小越好）。成功率下界取评测归档的置信下界（通用 MJCF 引擎为成功率的 95% Wilson 区间下界）。「基线」是该运行自带的对照评测（零动作或固定种子的基线策略），证据不足以区分时如实写「与基线无法区分」。成绩单读取的是训练运行自带的仿真评测证据，不含真机评测；页面不估算、不补全任何数字。</p>
+                  <h3 id="robot-scoreboard-title" class="robot-catalog-subheading" data-i18n="标准任务成绩单">标准任务成绩单</h3>
+                  <p class="small-note" data-i18n="同一个标准任务下，每台机型按自己最好的一次评测运行排名。数据来自 <code>GET /api/v1/duck/tasks/scoreboard</code>（按当前账号统计，进入本页时读取）。真实训练运行排在 Mock 运行之前，质量门通过的运行排在其余之前，再比较成功率下界与任务误差（越小越好）。成功率下界取评测归档的置信下界（通用 MJCF 引擎为成功率的 95% Wilson 区间下界）。「基线」是该运行自带的对照评测（零动作或固定种子的基线策略），证据不足以区分时如实写「与基线无法区分」。成绩单读取的是训练运行自带的仿真评测证据，不含真机评测；页面不估算、不补全任何数字。">同一个标准任务下，每台机型按自己最好的一次评测运行排名。数据来自 <code>GET /api/v1/duck/tasks/scoreboard</code>（按当前账号统计，进入本页时读取）。真实训练运行排在 Mock 运行之前，质量门通过的运行排在其余之前，再比较成功率下界与任务误差（越小越好）。成功率下界取评测归档的置信下界（通用 MJCF 引擎为成功率的 95% Wilson 区间下界）。「基线」是该运行自带的对照评测（零动作或固定种子的基线策略），证据不足以区分时如实写「与基线无法区分」。成绩单读取的是训练运行自带的仿真评测证据，不含真机评测；页面不估算、不补全任何数字。</p>
                   <p class="small-note" id="robot-scoreboard-status" role="status" aria-live="polite"></p>
-                  <p class="robot-catalog-loading" id="robot-scoreboard-loading" hidden>正在读取标准任务成绩单，读取完成后在此按任务列出排名。</p>
+                  <p class="robot-catalog-loading" id="robot-scoreboard-loading" data-i18n="正在读取标准任务成绩单，读取完成后在此按任务列出排名。" hidden>正在读取标准任务成绩单，读取完成后在此按任务列出排名。</p>
                   <div class="robot-catalog-empty" id="robot-scoreboard-empty" hidden>
-                    <p id="robot-scoreboard-empty-title">还没有带评测证据的训练运行。</p>
-                    <p class="small-note" id="robot-scoreboard-empty-note">训练运行完成并归档评测证据后，对应机型会出现在它所做任务的排名里；还没有评测证据的运行不计入。</p>
+                    <p id="robot-scoreboard-empty-title" data-i18n="还没有带评测证据的训练运行。">还没有带评测证据的训练运行。</p>
+                    <p class="small-note" id="robot-scoreboard-empty-note" data-i18n="训练运行完成并归档评测证据后，对应机型会出现在它所做任务的排名里；还没有评测证据的运行不计入。">训练运行完成并归档评测证据后，对应机型会出现在它所做任务的排名里；还没有评测证据的运行不计入。</p>
                   </div>
                   <div class="robot-catalog-error" id="robot-scoreboard-error" role="alert" hidden>
-                    <strong>成绩单读取失败</strong>
+                    <strong data-i18n="成绩单读取失败">成绩单读取失败</strong>
                     <p id="robot-scoreboard-error-message"></p>
-                    <p>在读取成功之前，这里不会显示任何排名，也不会用示例数据代替。下一步：确认服务在线（<code>/healthz</code>）后点「重试读取成绩单」。</p>
-                    <button class="button button-ghost button-small" type="button" data-robot-scoreboard-reload>重试读取成绩单</button>
+                    <p data-i18n="在读取成功之前，这里不会显示任何排名，也不会用示例数据代替。下一步：确认服务在线（<code>/healthz</code>）后点「重试读取成绩单」。">在读取成功之前，这里不会显示任何排名，也不会用示例数据代替。下一步：确认服务在线（<code>/healthz</code>）后点「重试读取成绩单」。</p>
+                    <button class="button button-ghost button-small" type="button" data-robot-scoreboard-reload data-i18n="重试读取成绩单">重试读取成绩单</button>
                   </div>
                   <div class="robot-catalog-warnings" id="robot-scoreboard-warnings" hidden>
-                    <p class="small-note">以下问题被如实返回（成绩单其余部分仍然可用）</p>
+                    <p class="small-note" data-i18n="以下问题被如实返回（成绩单其余部分仍然可用）">以下问题被如实返回（成绩单其余部分仍然可用）</p>
                     <ul id="robot-scoreboard-warning-list"></ul>
                   </div>
                   <div class="robot-scoreboard-tasks" id="robot-scoreboard-tasks"></div>
@@ -3155,7 +3161,9 @@
     <script defer src="./workbench-telemetry-view.js?v=1"></script>
     <script defer src="./workbench-station-view.js?v=1"></script>
     <script defer src="./workbench-records-view.js?v=1"></script>
-    <script defer src="./workbench-robots-view.js?v=1"></script>
+    <script defer src="./i18n.js?v=1"></script>
+    <script defer src="./i18n/en/robots-view.js?v=1"></script>
+    <script defer src="./workbench-robots-view.js?v=2"></script>
     <dialog class="doctor-dialog" id="preflight-doctor-dialog" aria-labelledby="preflight-doctor-title">
       <div class="doctor-dialog-shell">
         <header class="doctor-dialog-head">
