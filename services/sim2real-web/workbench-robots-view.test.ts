@@ -162,10 +162,12 @@ interface RobotsViewApi {
 
 const api = (globalThis as unknown as { SimRobotsView: RobotsViewApi }).SimRobotsView;
 const here = path.dirname(fileURLToPath(import.meta.url));
-const [html, source, appSource] = await Promise.all([
+const [html, source, appSource, i18nSource, i18nCatalogSource] = await Promise.all([
   readFile(path.join(here, 'public', 'index.html'), 'utf8'),
   readFile(path.join(here, 'public', 'workbench-robots-view.js'), 'utf8'),
   readFile(path.join(here, 'public', 'app.js'), 'utf8'),
+  readFile(path.join(here, 'public', 'i18n.js'), 'utf8'),
+  readFile(path.join(here, 'public', 'i18n', 'en', 'robots-view.js'), 'utf8'),
 ]);
 
 const openDoms: JSDOM[] = [];
@@ -311,6 +313,8 @@ async function openCatalog(
     fetchScoreboard?: () => Promise<unknown>;
     startTraining?: (input: { robotId: string; taskId: string }) => Promise<unknown>;
     openTraining?: (run: unknown) => void;
+    /** Loads the i18n runtime and its catalog into the page, then switches. */
+    language?: 'en';
   } = {},
 ) {
   const dom = new JSDOM(html, {
@@ -320,6 +324,14 @@ async function openCatalog(
   });
   openDoms.push(dom);
   const { window } = dom;
+  if (options.language) {
+    // The same order as the script tags: runtime, catalog, then the view.
+    window.eval(i18nSource);
+    window.eval(i18nCatalogSource);
+    (window as unknown as { SimI18n: { setLang(language: string): boolean } }).SimI18n.setLang(
+      options.language,
+    );
+  }
   window.eval(source);
   const view = (window as unknown as { SimRobotsView: RobotsViewApi }).SimRobotsView;
   const loader = vi.fn(fetchCatalog);
@@ -1643,8 +1655,10 @@ describe('workbench-robots-view scoreboard block', () => {
     expect(markup).toMatch(
       /<section[^>]*id="robot-scoreboard"[^>]*aria-labelledby="robot-scoreboard-title"[^>]*hidden>/,
     );
+    // The heading carries its message source: the i18n runtime keys on the
+    // authored Chinese text, so source and text must stay identical.
     expect(markup).toMatch(
-      /<h3 id="robot-scoreboard-title" class="robot-catalog-subheading">标准任务成绩单<\/h3>/,
+      /<h3 id="robot-scoreboard-title" class="robot-catalog-subheading" data-i18n="标准任务成绩单">标准任务成绩单<\/h3>/,
     );
     expect(markup).toMatch(/id="robot-scoreboard-status"[^>]*role="status"[^>]*aria-live="polite"/);
     expect(markup).toMatch(/id="robot-scoreboard-error"[^>]*role="alert"[^>]*hidden/);
@@ -1658,6 +1672,85 @@ describe('workbench-robots-view scoreboard block', () => {
     // path, auth gate, error mapping), exactly as it does for the catalog.
     expect(appSource).toMatch(
       /fetchCatalog: \(\) => request\(globalThis\.SimRobotsView\.CATALOG_ENDPOINT\),\n\s+fetchScoreboard: \(\) => request\(globalThis\.SimRobotsView\.SCOREBOARD_ENDPOINT\),/,
+    );
+  });
+});
+
+describe('workbench-robots-view in English (i18n pilot)', () => {
+  const i18nOf = (window: unknown) =>
+    (window as unknown as { SimI18n: { setLang(language: string): boolean } }).SimI18n;
+
+  it('words the model through the English catalog and keeps the choice', async () => {
+    const { window, view } = await openCatalog(undefined, { language: 'en', activate: false });
+    expect(view.verificationLabel('hardware-verified')).toBe('Hardware-verified');
+    expect(view.verificationLabel('mystery-level')).toBe('Unknown level (mystery-level)');
+    expect(view.formLabel('humanoid')).toBe('Humanoid');
+    expect(view.successText({ successRateCiLow: 0.9 })).toBe('Success-rate lower bound 90%');
+    expect(view.scoreboardReason(httpError('boom', 503))).toBe('boom (HTTP 503)');
+    expect(window.localStorage.getItem('rdk-sim2real-ui-lang')).toBe('en');
+  });
+
+  it('renders the markup, the card and the scoreboard in English, plurals included', async () => {
+    const { doc, byId, cards, text } = await openCatalog(
+      async () =>
+        payload([
+          robot({
+            id: 'humanoid-1',
+            displayName: 'Fixture Humanoid',
+            form: 'humanoid',
+            verificationLevel: 'contract-verified',
+            mock: false,
+          }),
+        ]),
+      { language: 'en', fetchScoreboard: async () => scorePayload() },
+    );
+    expect(doc.querySelector('[data-view-section="robots"]')?.getAttribute('lang')).toBe('en');
+    expect(text('robot-catalog-title')).toBe('Robots supported by the platform');
+    expect(text('robot-scoreboard-title')).toBe('Standard-task scoreboard');
+    expect(text('robot-catalog-state')).toBe('Robots: 1');
+    expect(byId('robot-catalog-form')?.querySelector('option')?.textContent).toBe('All forms');
+    expect((byId('robot-catalog-lang') as HTMLSelectElement).value).toBe('en');
+    const card = cards()[0]?.textContent ?? '';
+    for (const expected of [
+      'Humanoid',
+      'Contract-verified',
+      'Contracts',
+      'fixture-arm',
+      'No simulation model declared',
+      'Training entry: The server did not provide a training entry for this robot.',
+    ]) {
+      expect(card).toContain(expected);
+    }
+    const rows = [...doc.querySelectorAll('#robot-scoreboard .robot-scoreboard-row')].map(
+      (row) => row.textContent ?? '',
+    );
+    expect(rows[0]).toContain('Rank 1');
+    expect(rows[0]).toContain('Quality gate passed');
+    expect(rows[0]).toContain('Success-rate lower bound 93%');
+    expect(rows[0]).toContain('Final pose error 0.027 rad');
+    expect(rows[0]).toContain('Beats baseline');
+    expect(rows[0]).toContain('2 evaluated runs');
+    expect(rows[1]).toContain('Quality gate failed');
+    expect(rows[1]).toContain('Mock · flow check only');
+    expect(rows[1]).toContain('Indistinguishable from baseline');
+    expect(rows[1]).toContain('1 evaluated run');
+    expect(text('robot-scoreboard-status')).toContain(
+      'Standard-task scoreboard: tasks 1, robot scores 2 (one robot can hold a row in several tasks). Training runs checked: 4. Without evaluation evidence, not ranked: 1.',
+    );
+  });
+
+  it('follows a language switch at runtime and back, reading the data again', async () => {
+    const opened = await openCatalog(undefined, { language: 'en' });
+    expect(opened.text('robot-catalog-empty-title')).toBe(
+      'The server returned an empty robot catalog: there are no robot packs.',
+    );
+    i18nOf(opened.window).setLang('zh-CN');
+    await settle();
+    expect(opened.text('robot-catalog-title')).toBe('平台支持的机器人');
+    expect(opened.text('robot-catalog-state')).toBe('目录为空');
+    expect(opened.loader).toHaveBeenCalledTimes(2);
+    expect(opened.doc.querySelector('[data-view-section="robots"]')?.hasAttribute('lang')).toBe(
+      false,
     );
   });
 });

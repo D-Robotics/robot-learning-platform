@@ -26,6 +26,7 @@
 | [`robot-onboarding.md`](robot-onboarding.md) | 新机器人上手指南：RDK 板端机器人、已有 MJCF 模型（`npm run import:robot`）、模型库目录三条接入路径的命令、文件落点、验证与证据要求 |
 | [`robot-viewer.md`](robot-viewer.md) | 与机型无关的 3D 回放视图：按机型包声明的 MuJoCo 模型离线渲染，轨迹契约、限额与安全边界 |
 | [`invite-registration.md`](invite-registration.md) | 邀请码自助注册（默认关闭）：账号库、邀请签发 CLI、启用条件与安全边界 |
+| [`ui-i18n.md`](ui-i18n.md) | 界面多语言（试点）：消息目录运行时、迁移一个视图的步骤、防回退门禁与试点的实测成本 |
 | [`host-station.md`](host-station.md) | 上位机视图：心跳、板载相机流、白名单只读命令 |
 | [`standalone-adapters.md`](standalone-adapters.md) | 独立部署的认证与 adapter 边界 |
 | [`operations.md`](operations.md) | 生产环境变量、限流、CSP、日志与指标 |
