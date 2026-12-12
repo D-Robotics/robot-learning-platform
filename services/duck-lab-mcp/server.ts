@@ -198,6 +198,7 @@ export const TOOL_PARAM_HINTS: Record<string, ToolParamHint> = {
       verificationLevel: { type: 'string' },
     },
   },
+  rdk_scoreboard_get: { required: [], properties: { taskId: { type: 'string' } } },
   rdk_compute_resource_register: {
     required: ['name', 'runnerUrl'],
     properties: {

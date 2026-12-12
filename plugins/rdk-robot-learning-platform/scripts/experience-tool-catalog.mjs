@@ -301,6 +301,28 @@ export const ROBOT_TRAIN_TOOL = {
   annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
 };
 
+/** Same name as the platform's own `rdk_scoreboard_get`; the retained core does not ship it yet. */
+export const SCOREBOARD_TOOL = {
+  name: 'rdk_scoreboard_get',
+  title: '标准任务成绩单',
+  description:
+    '读取标准任务成绩单，回答“哪个机型在同一标准任务上做得最好”。平台按任务包的 kind 把运行归并为标准任务，每个机型取最好的一次已评测运行排名：真实运行在前，质量门通过在前、未判定次之、未通过在后，再比较成功率下界。数据只含训练运行留存的仿真评测证据，不含真机评测，仅限当前账号；没有评测证据的运行不参与排名，只计入 runsWithoutEvaluation。数值原样返回、不四舍五入：mock=true 是 Mock 运行；qualityPassed、beatsBaseline 为 null 表示证据不足以判定，不得说成通过或不通过。可传 taskId 只看一个标准任务（如 mjcf-pose-hold）。只读，不创建任何任务。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      taskId: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 80,
+        description:
+          '可选：标准任务 id（任务包的 kind，小写，如 mjcf-pose-hold）；省略时返回全部标准任务。',
+      },
+    },
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
+};
+
 export function parseBoardRunSummaryInput(input = {}) {
   let extracted = {};
   if (typeof input.summaryJson === 'string' && input.summaryJson.trim()) {
@@ -724,6 +746,7 @@ export const EXPERIENCE_TOOLS = [
   DEPLOYMENT_RECORD_BOARD_RUN_TOOL,
   ROBOTS_LIST_TOOL,
   ROBOT_TRAIN_TOOL,
+  SCOREBOARD_TOOL,
   DANCE_REPLAY_READ_TOOL,
   ...WORKSHOP_TOOLS,
   DEVELOPMENT_TARGET_TOOL,

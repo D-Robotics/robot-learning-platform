@@ -1,6 +1,6 @@
 # MCP 工具目录（由仓库契约生成）
 
-下表列出插件中对应平台核心能力的 63 个工具。平台核心的完整描述符见 [tool-catalog.json](tool-catalog.json)。
+下表列出插件中对应平台核心能力的 64 个工具。平台核心的完整描述符见 [tool-catalog.json](tool-catalog.json)。
 
 生成真源：目标仓库 `server/agent-runtime/dsh-capability-tools.ts`、`dsh-capability-handlers.ts`、`services/duck-lab-mcp/server.ts`。在 `RDK_ROBOT_LEARNING_PLATFORM_ROOT` 执行：
 
@@ -37,6 +37,7 @@ node --import tsx/esm scripts/update-platform-plugin-catalog.mjs --check
 | `rdk_lineage_get` | 读取运行、制品、评测或项目的血缘关系。只读操作。 | true | false | `runId: string`, `artifactId: string`, `evaluationId: string`, `projectId: string` |
 | `rdk_compute_resources_list` | 列出本地、远程和云端训练资源。只读操作。 | true | false | — |
 | `rdk_robots_list` | 列出平台可识别的机器人机型（机型目录、验证等级与能力）。只读操作。 | true | false | `adapterId: string`, `engine: string`, `form: string`, `verificationLevel: string` |
+| `rdk_scoreboard_get` | 读取标准任务成绩单：同一标准任务下各机型按其最好一次已评测运行排名，可传 taskId 只看一个标准任务。数据只含训练运行留存的仿真评测证据，不含真机评测，仅限当前账号；没有评测证据的运行不参与排名。数值原样返回、不四舍五入，Mock 运行标为 Mock，质量门与是否优于基线未判定时保持未判定。只读操作。 | true | false | `taskId: string` |
 | `rdk_compute_resource_register` | 为当前账号登记一台私有训练算力资源（本地或远程 GPU Worker，登记后配合 rdk_compute_resource_test 测通即可用于训练）。需要平台安全门控。 | false | false | `name*: string`, `runnerUrl*: string`, `runnerToken: string`, `source: string`, `maxConcurrentJobs: number` |
 | `rdk_compute_resource_update` | 更新当前账号已登记的训练资源地址或凭据。需要平台安全门控。 | false | false | `computeResourceId*: string`, `name: string`, `runnerUrl: string`, `runnerToken: string` |
 | `rdk_training_preflight` | 检查指定资源的训练环境。只读操作。 | true | false | `computeResourceId*: string`, `engine: string`, `taskId: string`, `device: string` |

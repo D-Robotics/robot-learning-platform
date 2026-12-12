@@ -44,6 +44,7 @@ import {
   ORIGINMAN_TELEOP_STATUS_TOOL,
   ROBOT_TRAIN_TOOL,
   ROBOTS_LIST_TOOL,
+  SCOREBOARD_TOOL,
   parseBoardRunSummaryInput,
 } from './experience-tool-catalog.mjs';
 
@@ -1348,6 +1349,94 @@ export async function handleOriginmanExperienceTool({
         : '平台没有返回运行记录，训练可能没有提交。',
       delivery:
         '用 studentReply 简短回复并结束本轮；只在用户明确要求等待或查看进度时再调用 rdk_training_status 或 rdk_run_logs，不要自行轮询。',
+    };
+  } else if (params.name === SCOREBOARD_TOOL.name) {
+    const requestedTaskId =
+      typeof input.taskId === 'string' && input.taskId.trim() ? input.taskId.trim() : '';
+    if (
+      Object.keys(input).some((key) => key !== 'taskId') ||
+      (input.taskId !== undefined && (!requestedTaskId || requestedTaskId.length > 80))
+    )
+      throw Error('只支持可选参数 taskId（标准任务 id，如 mjcf-pose-hold）。');
+    if (!upstream.readTaskScoreboard) throw Error('请先连接机器人学习平台，再读取标准任务成绩单。');
+    const value = await upstream.readTaskScoreboard(input, { signal });
+    const tasks = Array.isArray(value.tasks) ? value.tasks : [];
+    // Numbers are quoted exactly as the platform stored them. Nothing here rounds,
+    // converts, or decides anything the archived evidence left undecided.
+    const verbatim = (candidate) =>
+      typeof candidate === 'number' && Number.isFinite(candidate) ? String(candidate) : null;
+    const decided = (candidate, yes, no, unknown) =>
+      candidate === true ? yes : candidate === false ? no : unknown;
+    const nameOf = (robot) => robot?.robotDisplayName || robot?.robotId || '未知机型';
+    const rowText = (row) =>
+      [
+        typeof row?.rank === 'number' ? `第 ${row.rank} 名 ${nameOf(row)}` : null,
+        verbatim(row?.successRate) && `成功率 ${verbatim(row.successRate)}`,
+        verbatim(row?.successRateCiLow) && `下界 ${verbatim(row.successRateCiLow)}`,
+        decided(row?.mock, 'Mock 运行', '真实运行', '运行来源未知'),
+        decided(row?.qualityPassed, '质量门通过', '质量门未通过', '质量门未判定'),
+        decided(row?.beatsBaseline, '优于基线', '未优于基线', '是否优于基线未判定'),
+      ]
+        .filter(Boolean)
+        .join('，');
+    const DIRECTION_TEXT = { higher: '从高到低', lower: '从低到高' };
+    const orderText = (task) => {
+      const direction = Object.hasOwn(DIRECTION_TEXT, task?.rankingDirection)
+        ? DIRECTION_TEXT[task.rankingDirection]
+        : '';
+      return task?.rankingMetric === 'successRateCiLow' && task?.rankingDirection === 'higher'
+        ? '按成功率下界从高到低'
+        : `按 ${String(task?.rankingMetric ?? '未知指标')}${direction}`;
+    };
+    const taskText = (task) => {
+      const rows = Array.isArray(task?.robots) ? task.robots : [];
+      const listed = rows.slice(0, 5).map(rowText).join('；');
+      return `标准任务「${task?.taskDisplayName || task?.taskId || '未知任务'}」（${String(
+        task?.taskId ?? '',
+      )}，${orderText(task)}）：${
+        rows.length
+          ? `${listed}${rows.length > 5 ? `；其余 ${rows.length - 5} 个机型见 tasks` : ''}`
+          : '没有可排名的机型'
+      }`;
+    };
+    const count = (candidate) => (typeof candidate === 'number' ? String(candidate) : '未知');
+    const counts =
+      typeof value.runsConsidered === 'number' || typeof value.runsWithoutEvaluation === 'number'
+        ? `账号下共 ${count(value.runsConsidered)} 个运行，其中 ${count(
+            value.runsWithoutEvaluation,
+          )} 个没有评测证据、不参与排名。`
+        : '';
+    const leader = tasks[0]?.robots?.[0];
+    const headline =
+      typeof leader?.rank === 'number'
+        ? `「${tasks[0].taskDisplayName || tasks[0].taskId}」目前排第一的是第 ${
+            leader.rank
+          } 名 ${nameOf(leader)}${
+            verbatim(leader.successRateCiLow)
+              ? `（成功率下界 ${verbatim(leader.successRateCiLow)}）`
+              : ''
+          }${leader.mock === true ? '，但这是 Mock 运行' : ''}。`
+        : '';
+    const body = tasks.length
+      ? `${tasks.slice(0, 3).map(taskText).join('\n')}${
+          tasks.length > 3 ? `\n另有 ${tasks.length - 3} 个标准任务，见 tasks。` : ''
+        }`
+      : requestedTaskId
+        ? `当前账号没有「${requestedTaskId}」的标准任务成绩：该任务下还没有带评测证据的运行。`
+        : '当前账号暂无可排名的标准任务：还没有带评测证据的运行。';
+    payload = {
+      ...value,
+      motionAuthorized: false,
+      studentReply: [
+        headline,
+        body,
+        counts,
+        '成绩单只含训练运行留存的仿真评测证据，不含真机评测，且仅限当前账号；本次为只读查询，未创建任何训练。',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      delivery:
+        '先用一句话回答“哪个机型最好”（第 1 名机型及其成功率下界），数字原样引用，不四舍五入、不换算成百分比；Mock 运行、质量门未判定、是否优于基线未判定必须照实说明，不把仿真成绩说成真机表现。本轮为只读查询，不要自行发起训练。',
     };
   } else {
     return { handled: false, payload: undefined };

@@ -512,12 +512,34 @@ describe('duck-lab-mcp protocol surface', () => {
       result?: { tools?: Array<Record<string, unknown>> };
     };
     const tools = response.result?.tools ?? [];
-    // The embedded catalog (62 rdk_* tools) plus rdk_platform_status.
-    expect(tools).toHaveLength(63);
+    // The embedded catalog (63 rdk_* tools) plus rdk_platform_status.
+    expect(tools).toHaveLength(64);
     const byName = new Map(tools.map((tool) => [tool.name as string, tool]));
     expect(byName.get('rdk_robots_list')).toMatchObject({
       annotations: { readOnlyHint: true, destructiveHint: false },
     });
+    // Read-only evidence: the description must say what the scoreboard is and is not.
+    expect(byName.get('rdk_scoreboard_get')).toMatchObject({
+      annotations: { readOnlyHint: true, destructiveHint: false },
+      inputSchema: {
+        type: 'object',
+        properties: { taskId: { type: 'string' } },
+        additionalProperties: true,
+      },
+    });
+    const scoreboardDescription = String(byName.get('rdk_scoreboard_get')?.description);
+    expect(scoreboardDescription).toContain('只读操作');
+    for (const statement of [
+      '仿真评测证据',
+      '不含真机评测',
+      '当前账号',
+      '没有评测证据的运行不参与排名',
+      '不四舍五入',
+      'Mock',
+      '未判定',
+    ]) {
+      expect(scoreboardDescription, statement).toContain(statement);
+    }
     expect(byName.get('rdk_workspace_overview')).toMatchObject({
       annotations: { readOnlyHint: true, destructiveHint: false },
     });
@@ -640,6 +662,12 @@ describe('duck-lab-mcp protocol surface', () => {
       type: 'object',
       additionalProperties: true,
     });
+    // taskId is the only input and it is optional: omitting it returns every standard task.
+    expect(byName.get('rdk_scoreboard_get')?.inputSchema).toEqual({
+      type: 'object',
+      properties: { taskId: { type: 'string' } },
+      additionalProperties: true,
+    });
   });
 
   it('rejects idempotency keys that cannot travel as header values', async () => {
@@ -721,6 +749,43 @@ describe('duck-lab-mcp tools over the live platform', () => {
     expect((unknownTool as { error?: { code: number } }).error?.code).toBe(
       RPC_ERROR_CODES.INVALID_PARAMS,
     );
+  });
+
+  it('answers the standard-task scoreboard with exactly what the versioned route returns', async () => {
+    const base = await fixture();
+    const recorded = passThroughFetch();
+    const { call } = makeDispatcher(base, { fetch: recorded.fetch });
+    const scoreboard = (arguments_: Record<string, unknown>) =>
+      call('tools/call', {
+        name: 'rdk_scoreboard_get',
+        arguments: arguments_,
+      }) as Promise<{
+        result?: { structuredContent?: Record<string, unknown>; isError?: boolean };
+      }>;
+
+    // A run without evaluation evidence is counted, never ranked.
+    const submitted = await call('tools/call', {
+      name: 'rdk_training_submit',
+      arguments: { backend: 'local', idempotencyKey: 'scoreboard-unevaluated' },
+    });
+    expect((submitted as { result?: { isError?: boolean } }).result?.isError).toBeFalsy();
+
+    const all = await scoreboard({});
+    expect(all.result?.isError).toBeFalsy();
+    const expected = { total: 0, tasks: [], runsConsidered: 1, runsWithoutEvaluation: 1 };
+    expect(all.result?.structuredContent).toEqual(expected);
+    const route = await fetch(`${base}/api/v1/duck/tasks/scoreboard`);
+    expect(await route.json()).toMatchObject({ ok: true, ...expected });
+
+    const filtered = await scoreboard({ taskId: 'mjcf-pose-hold' });
+    expect(filtered.result?.isError).toBeFalsy();
+    expect(filtered.result?.structuredContent).toEqual(expected);
+
+    expect(recorded.urls).toContain(`${base}/api/v1/duck/tasks/scoreboard`);
+    expect(recorded.urls).toContain(`${base}/api/v1/duck/tasks/scoreboard?taskId=mjcf-pose-hold`);
+    for (const url of recorded.urls) {
+      expect(url.startsWith(`${base}/api/v1/duck/`)).toBe(true);
+    }
   });
 
   it('registers a compute resource via rdk_compute_resource_register and lists it without leaking the token', async () => {
