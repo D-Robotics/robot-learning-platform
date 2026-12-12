@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   DURATION_BUCKETS_SECONDS,
@@ -258,20 +258,33 @@ describe('route label normalization', () => {
   });
 
   it('collapses different ids of one route into a single label', async () => {
-    const { baseUrl, metrics } = await startInstrumentedApp();
-    await fetch(`${baseUrl}/api/runs/6f1c0a3e-1f0e-4a5b-9c8d-2b3f4a5c6d7e`);
-    await fetch(`${baseUrl}/api/runs/12345`);
-    await waitFor(() => metrics.requestCount() === 2);
-    expect(metrics.requestCount()).toBe(2);
-    expect(metrics.routeLabelCount()).toBe(1);
-    const output = metrics.renderPrometheus();
-    // A matched Express route contributes its own template (`:runId`), which is
-    // already bounded; the raw ids must never appear as label values.
-    expect(output).toContain(
-      'sim2real_http_requests_total{method="GET",route="/api/runs/:runId",status="200"} 2',
-    );
-    expect(output).not.toContain('6f1c0a3e-1f0e-4a5b-9c8d-2b3f4a5c6d7e');
-    expect(output).not.toContain('12345');
+    // Process gauges share the exposition with the request series and are
+    // arbitrary numbers. Pin the RSS reading of a CI run that failed here.
+    const baseline = process.memoryUsage();
+    const memoryUsage = vi
+      .spyOn(process, 'memoryUsage')
+      .mockReturnValue({ ...baseline, rss: 191_123_456 });
+    try {
+      const { baseUrl, metrics } = await startInstrumentedApp();
+      await fetch(`${baseUrl}/api/runs/6f1c0a3e-1f0e-4a5b-9c8d-2b3f4a5c6d7e`);
+      await fetch(`${baseUrl}/api/runs/12345`);
+      await waitFor(() => metrics.requestCount() === 2);
+      expect(metrics.requestCount()).toBe(2);
+      expect(metrics.routeLabelCount()).toBe(1);
+      const output = metrics.renderPrometheus();
+      // A matched Express route contributes its own template (`:runId`), which is
+      // already bounded; the raw ids must never appear as label values. Only the
+      // request series can carry a route label; the process gauges above are
+      // arbitrary numbers.
+      expect(output).toContain(
+        'sim2real_http_requests_total{method="GET",route="/api/runs/:runId",status="200"} 2',
+      );
+      const requestSeries = output.split('\n').filter((line) => line.startsWith('sim2real_http_'));
+      expect(requestSeries.join('\n')).not.toContain('6f1c0a3e-1f0e-4a5b-9c8d-2b3f4a5c6d7e');
+      expect(requestSeries.join('\n')).not.toContain('12345');
+    } finally {
+      memoryUsage.mockRestore();
+    }
   });
 
   it('caps label cardinality instead of tracking unbounded routes', () => {
