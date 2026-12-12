@@ -253,6 +253,24 @@ function lineOf(text, offset) {
   return text.slice(0, offset).split('\n').length;
 }
 
+/**
+ * A literal marked `i18n-protocol` in a comment on its own line is a value
+ * that leaves the UI or names something (a request field, a stored value, a
+ * key). It is never wrapped, and the gate asks nothing of it.
+ */
+export function protocolMarked(node, sourceFile) {
+  const text = sourceFile.text ?? sourceFile.getFullText();
+  const start = node.getStart(sourceFile);
+  const lineStart = text.lastIndexOf('\n', start - 1) + 1;
+  const lineEnd = text.indexOf('\n', node.end);
+  const line = text.slice(lineStart, lineEnd === -1 ? undefined : lineEnd);
+  const own = node.getText(sourceFile);
+  const at = line.indexOf(own);
+  return at === -1
+    ? line.includes('i18n-protocol')
+    : `${line.slice(0, at)}${line.slice(at + own.length)}`.includes('i18n-protocol');
+}
+
 // ------------------------------------------------------- markup built in code
 
 /** One tag of an HTML fragment: where it ends and which copy attributes it carries. */
@@ -609,7 +627,10 @@ export function transformScript(text, fileName, options = {}) {
       if (isPlainString(current)) {
         const text = literalEdit(current);
         if (text) inner.push({ start: current.getStart(sourceFile), end: current.end, text });
-      } else if (ts.isTemplateExpression(current)) {
+        return;
+      }
+      if (protocolMarked(current, sourceFile)) return;
+      if (ts.isTemplateExpression(current)) {
         const converted = templateEdit(current);
         if (converted)
           inner.push({
@@ -756,6 +777,7 @@ export function transformScript(text, fileName, options = {}) {
    */
   function literalEdit(node) {
     if (!CJK.test(node.text) || isMessageSource(node)) return null;
+    if (protocolMarked(node, sourceFile)) return null;
     const position = identifierPosition(node);
     if (position) return note(node, `${position}: left as written`);
     if (notCopy(node)) return note(node, `${notCopy(node)}: left as written`);
@@ -839,8 +861,11 @@ export function transformScript(text, fileName, options = {}) {
     const chinese = literals.filter((part) => CJK.test(part.text));
     if (chinese.length === 0) return null;
     for (const part of chinese) {
-      if (isMessageSource(part)) {
-        note(part, 'concatenation that mixes an already migrated message: needs a human');
+      if (isMessageSource(part) || protocolMarked(part, sourceFile)) {
+        note(
+          part,
+          'concatenation that mixes an already migrated or a protocol value: needs a human',
+        );
         return null;
       }
       const position = identifierPosition(part);
@@ -919,6 +944,7 @@ export function transformScript(text, fileName, options = {}) {
       if (text) edits.push({ start: node.getStart(sourceFile), end: node.end, text });
       return;
     }
+    if (protocolMarked(node, sourceFile)) return;
     if (ts.isTemplateExpression(node)) {
       const converted = templateEdit(node);
       if (converted) {

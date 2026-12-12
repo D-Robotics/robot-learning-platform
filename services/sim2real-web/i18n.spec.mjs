@@ -7,8 +7,8 @@
 //
 //   1. A migrated script keeps Chinese only as the source argument of its
 //      lookup calls, in identifier positions (object keys, comparisons, case
-//      labels, pattern arguments) or in an explicit `raw('…')` (text that is
-//      protocol, such as a prompt sent to a model).
+//      labels, pattern arguments), or on a line marked `i18n-protocol` (text
+//      that is a value rather than copy, such as a request field).
 //   2. A migrated page carries a `data-i18n` source for every Chinese text
 //      node and attribute, and the source rebuilds the authored markup
 //      exactly (`{1}`, `{2}` … stand for the element's children).
@@ -37,6 +37,7 @@ import {
   listPublicFiles,
   markupSources,
   parseMarkup,
+  protocolMarked,
   readCatalog,
   scriptBlockFor,
   scriptSources,
@@ -185,7 +186,8 @@ function hardcodedCopy(text, fileName, helpers) {
       const firstArgument = call !== null && call.arguments[0] === node;
       const index = call ? call.arguments.indexOf(node) : -1;
       const allowed =
-        (firstArgument && (helpers.has(callee) || callee === 'raw')) ||
+        protocolMarked(node, sourceFile) ||
+        (firstArgument && helpers.has(callee)) ||
         (ts.isPropertyAssignment(parent) && parent.name === node) ||
         ts.isComputedPropertyName(parent) ||
         (ts.isElementAccessExpression(parent) && parent.argumentExpression === node) ||
@@ -201,6 +203,7 @@ function hardcodedCopy(text, fileName, helpers) {
         offenders.push(`${fileName}:${line + 1} ${quoteJs(chinese).slice(0, 60)}`);
       }
     } else if (ts.isTemplateExpression(node)) {
+      if (protocolMarked(node, sourceFile)) return;
       const literal = node.head.text + node.templateSpans.map((span) => span.literal.text).join('');
       if (CJK.test(literal)) {
         const { line } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));

@@ -255,6 +255,30 @@ test('what is left to a human is said, not guessed', () => {
   );
 });
 
+test('a line marked i18n-protocol is a value, not copy: it is left alone', () => {
+  const before = [
+    'const body = {',
+    "  task: '节拍舞', // i18n-protocol: the task kind the server knows",
+    "  note: '给用户看的一句话',",
+    '};',
+    'const query = `kind=${id} 名称`; // i18n-protocol',
+    "const label = '节拍舞' + step + ' 步'; // i18n-protocol",
+  ].join('\n');
+  const result = dry(before);
+  assert.equal(
+    result.text,
+    [
+      'const body = {',
+      "  task: '节拍舞', // i18n-protocol: the task kind the server knows",
+      `  note: ${CLASSIC_HELPER}('给用户看的一句话'),`,
+      '};',
+      'const query = `kind=${id} 名称`; // i18n-protocol',
+      "const label = '节拍舞' + step + ' 步'; // i18n-protocol",
+    ].join('\n'),
+  );
+  assert.deepEqual(result.sources, ['给用户看的一句话']);
+});
+
 test('a value inside a conditional keeps its own message', () => {
   const before = "fullDims > MAX ? '前 ' + MAX + ' 维' : fullDims + ' 维'";
   const after = only(dry(before));
