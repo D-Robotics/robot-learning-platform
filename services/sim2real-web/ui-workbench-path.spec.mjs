@@ -355,6 +355,116 @@ await page.evaluate(() => {
   window.location.hash = '#overview';
 });
 await context.close();
+
+// ---- i18n pilot: the robot catalog view in English ----
+// The language is a stored preference, so it is set before the page loads,
+// the way a returning visitor gets it, and then switched back through the
+// control the view offers.
+const englishContext = await browser.newContext({
+  viewport: { width: 1440, height: 900 },
+  locale: 'zh-CN',
+  reducedMotion: 'reduce',
+});
+await englishContext.addInitScript(() => {
+  window.localStorage.setItem('rdk-sim2real-ui-lang', 'en');
+});
+const englishPage = await englishContext.newPage();
+const englishErrors = [];
+englishPage.on('pageerror', (error) =>
+  englishErrors.push(String(error?.message ?? error).slice(0, 200)),
+);
+await englishPage.goto(BASE, { waitUntil: 'domcontentloaded' });
+await englishPage.evaluate(() => {
+  window.location.hash = '#robots';
+});
+await englishPage
+  .waitForFunction(
+    () =>
+      document.querySelector('#robot-catalog-title')?.textContent ===
+      'Robots supported by the platform',
+    { timeout: 15_000 },
+  )
+  .catch(() => {});
+await englishPage
+  .waitForFunction(
+    () => document.querySelector('#robot-catalog-state')?.textContent !== 'Not loaded',
+    { timeout: 15_000 },
+  )
+  .catch(() => {});
+const english = await englishPage.evaluate(() => {
+  const cjk = /[\u3400-\u9fff]/;
+  const chrome = [
+    '#robot-catalog-title',
+    '#robot-catalog-toolbar',
+    '#robot-catalog-reload',
+    '#robot-scoreboard-title',
+  ];
+  return {
+    uiLang: document.documentElement.getAttribute('data-ui-lang'),
+    sectionLang: document.querySelector('[data-view-section="robots"]')?.getAttribute('lang'),
+    title: document.querySelector('#robot-catalog-title')?.textContent ?? '',
+    chromeStillChinese: chrome.filter((selector) => {
+      const node = document.querySelector(selector);
+      if (!node) return true;
+      // A `data-i18n-locked` subtree is untranslated on purpose (the name of
+      // each language in its own words).
+      const copy = node.cloneNode(true);
+      copy.querySelectorAll('[data-i18n-locked]').forEach((locked) => locked.remove());
+      return cjk.test(copy.textContent ?? '');
+    }),
+    langSelect: document.querySelector('#robot-catalog-lang')?.value ?? '',
+    scrollWidth: document.documentElement.scrollWidth,
+    viewport: window.innerWidth,
+  };
+});
+await englishPage.setViewportSize({ width: 390, height: 844 });
+await englishPage.waitForTimeout(500);
+const englishMobile = await englishPage.evaluate(() => ({
+  scrollWidth: document.documentElement.scrollWidth,
+  viewport: window.innerWidth,
+}));
+record(
+  'the robot catalog renders in English from the stored preference',
+  english.uiLang === 'en' &&
+    english.sectionLang === 'en' &&
+    english.langSelect === 'en' &&
+    english.title === 'Robots supported by the platform',
+  JSON.stringify(english),
+);
+record(
+  'the translated view carries no leftover Chinese in its chrome',
+  english.chromeStillChinese.length === 0,
+  english.chromeStillChinese.join(' | ') || 'none',
+);
+record(
+  'the English robot catalog does not overflow horizontally',
+  english.scrollWidth <= english.viewport + 1 &&
+    englishMobile.scrollWidth <= englishMobile.viewport + 1,
+  `wide=${english.scrollWidth}/${english.viewport} mobile=${englishMobile.scrollWidth}/${englishMobile.viewport}`,
+);
+await englishPage.setViewportSize({ width: 1440, height: 900 });
+await englishPage.selectOption('#robot-catalog-lang', 'zh-CN');
+await englishPage
+  .waitForFunction(
+    () => document.querySelector('#robot-catalog-title')?.textContent === '平台支持的机器人',
+    { timeout: 10_000 },
+  )
+  .catch(() => {});
+const backToChinese = await englishPage.evaluate(() => ({
+  title: document.querySelector('#robot-catalog-title')?.textContent ?? '',
+  stored: window.localStorage.getItem('rdk-sim2real-ui-lang'),
+}));
+record(
+  'switching back through the control restores Chinese and keeps the choice',
+  backToChinese.title === '平台支持的机器人' && backToChinese.stored === 'zh-CN',
+  JSON.stringify(backToChinese),
+);
+record(
+  'no uncaught script errors in the English view',
+  englishErrors.length === 0,
+  englishErrors.slice(0, 3).join(' | ') || 'none',
+);
+await englishContext.close();
 await browser.close();
 
 const failed = checks.filter((c) => !c.ok);
