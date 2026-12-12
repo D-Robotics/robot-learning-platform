@@ -22,7 +22,6 @@ import type {
   Sim2RealRunRecord,
   Sim2RealRunStatus,
   Sim2RealTelemetryRecord,
-  Sim2RealEvaluationStatus,
 } from '../../shared/sim2real.js';
 import { BUILTIN_MICRODUCK_MODEL, BUILTIN_ORIGINBOT_MODEL } from '../../shared/sim2real.js';
 import { platformSetting } from './platform-config.js';
@@ -36,7 +35,20 @@ import {
   type Sim2RealFeedbackRecord,
 } from './workspace-feedback.js';
 import { redactInternalError } from './http-helpers.js';
-import { validateRunForDeployment } from './release-evidence.js';
+import {
+  DATASET_STATUS_TRANSITIONS,
+  assertArtifactStatusTransition,
+  assertDatasetStatusTransition,
+  assertDeploymentApprovalEvidence,
+  assertDeploymentStatusTransition,
+  assertEvaluationStatusTransition,
+  artifactImmutableFingerprint,
+  assertDeploymentCreateLineage,
+  createLineageEntities,
+  normalizeArtifactCreate,
+  normalizeEvaluationCreate,
+  type LineageEntities,
+} from './ledger-invariants.js';
 import { isWebCloudDeployment, resolveDataDir } from './standalone-adapters.js';
 import {
   computeWorkerHealthPatch,
@@ -1199,6 +1211,22 @@ function ownerMatches(record: { owner?: string }, owner: string | undefined): bo
   return (record.owner ?? '') === (owner ?? '');
 }
 
+/**
+ * Project the tenant-visible slice of the ledger into the identity graph that
+ * the shared invariants consume. `ledger-invariants.ts` is the single source of
+ * truth for lineage/release-gate rules, so the file ledger and the PostgreSQL
+ * adapter cannot drift apart again.
+ */
+function lineageEntities(ledger: Sim2RealLedger, owner?: string): LineageEntities {
+  return createLineageEntities({
+    runs: ledger.runs.filter((item) => ownerMatches(item, owner)),
+    models: ledger.models.filter((item) => ownerMatches(item, owner)),
+    datasets: ledger.datasets.filter((item) => ownerMatches(item, owner)),
+    evaluations: ledger.evaluations.filter((item) => ownerMatches(item, owner)),
+    artifacts: ledger.artifacts.filter((item) => ownerMatches(item, owner)),
+  });
+}
+
 /** True when a new record would exceed the owner's quota or the ledger-wide ceiling. */
 function quotaReached(
   records: readonly { owner?: string }[],
@@ -1305,46 +1333,29 @@ function withoutComputeResourcePrivate(record: StoredComputeResource): Sim2RealC
   } as Sim2RealComputeResource;
 }
 
-const DEPLOYMENT_STATUS_TRANSITIONS: Readonly<
-  Record<Sim2RealDeploymentRecord['status'], readonly Sim2RealDeploymentRecord['status'][]>
-> = Object.freeze({
-  planned: ['planned', 'running', 'ready', 'blocked', 'failed', 'cancelled'],
-  running: ['running', 'ready', 'blocked', 'failed', 'cancelled'],
-  ready: ['ready', 'running', 'completed', 'blocked', 'cancelled'],
-  blocked: ['blocked', 'planned', 'running', 'failed', 'cancelled'],
-  failed: ['failed', 'planned', 'cancelled'],
-  completed: ['completed'],
-  cancelled: ['cancelled'],
-});
+const splitStorageWarned = new Set<string>();
 
-/** Dataset snapshots move forward through registration and readiness. */
-const DATASET_STATUS_TRANSITIONS: Readonly<
-  Record<Sim2RealDatasetStatus, readonly Sim2RealDatasetStatus[]>
-> = Object.freeze({
-  registered: ['registered', 'ready', 'revoked'],
-  ready: ['ready', 'revoked'],
-  revoked: ['revoked'],
-});
-
-/** Evaluation evidence is append-only once a terminal result is recorded. */
-const EVALUATION_STATUS_TRANSITIONS: Readonly<
-  Record<Sim2RealEvaluationStatus, readonly Sim2RealEvaluationStatus[]>
-> = Object.freeze({
-  pending: ['pending', 'running', 'failed', 'invalid'],
-  running: ['running', 'passed', 'failed', 'invalid'],
-  passed: ['passed'],
-  failed: ['failed'],
-  invalid: ['invalid'],
-});
-
-const ARTIFACT_STATUS_TRANSITIONS: Readonly<
-  Record<Sim2RealArtifactLifecycleStatus, readonly Sim2RealArtifactLifecycleStatus[]>
-> = Object.freeze({
-  draft: ['draft', 'validated', 'revoked'],
-  validated: ['validated', 'published', 'revoked'],
-  published: ['published', 'revoked'],
-  revoked: ['revoked'],
-});
+/**
+ * Telemetry chunks, the compute pool, lineage roll-ups and board-run records
+ * have no PostgreSQL projection yet: `db/postgres/003_control_plane_ledger.sql`
+ * only models models/projects/datasets/runs/artifacts/evaluations/deployments.
+ * While `RDK_SIM2REAL_STORAGE_BACKEND=postgres` these namespaces therefore keep
+ * writing the local JSON ledger, which silently splits control-plane data as
+ * soon as more than one instance runs.
+ *
+ * Failing closed here would break working single-instance deployments, so the
+ * half-migrated state is surfaced loudly instead of being silent. Tracked as
+ * follow-up work: add schema 004 + StoragePort methods, then delete this probe.
+ */
+function warnLocalOnlyNamespace(namespace: string): void {
+  if (configuredSim2RealStorageBackend() !== 'postgres') return;
+  if (splitStorageWarned.has(namespace)) return;
+  splitStorageWarned.add(namespace);
+  console.warn(
+    `[sim2real] ${namespace} 仍写入单机文件台账（PostgreSQL 后端暂无对应表）；` +
+      '多实例部署会出现控制面数据分裂，请仅在单实例下开启 postgres 后端。',
+  );
+}
 
 function copy<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -1725,13 +1736,8 @@ export async function updateSim2RealDatasetStatus(
     const index = ledger.datasets.findIndex((item) => item.id === id && ownerMatches(item, owner));
     if (index < 0) return { result: null };
     const current = ledger.datasets[index];
-    if ((current.status ?? 'ready') === 'revoked' && status !== 'revoked') {
-      throw new Sim2RealError('sim2real_dataset_not_mutable');
-    }
+    assertDatasetStatusTransition(current, status);
     const currentStatus = current.status ?? 'ready';
-    if (!DATASET_STATUS_TRANSITIONS[currentStatus]?.includes(status)) {
-      throw new Sim2RealError('sim2real_dataset_transition_invalid');
-    }
     if (status === currentStatus && current.status === status) {
       return { result: copy(withoutDatasetPrivate(current)) };
     }
@@ -1774,37 +1780,6 @@ export interface Sim2RealArtifactCreateOptions {
   requestFingerprint?: string;
 }
 
-function artifactImmutableFingerprint(
-  input: Omit<Sim2RealArtifactRecord, 'id' | 'createdAt' | 'updatedAt'>,
-): string {
-  // Status/timestamps are lifecycle metadata; the payload identity is the
-  // logical version, digest, and all lineage/compatibility fields.
-  return JSON.stringify({
-    artifactId: input.artifactId,
-    version: input.version,
-    name: input.name,
-    role: input.role,
-    kind: input.kind,
-    format: input.format,
-    runtime: input.runtime ?? null,
-    workload: input.workload ?? null,
-    threads: input.threads ?? null,
-    targetPlatforms: input.targetPlatforms ?? [],
-    toolchainTarget: input.toolchainTarget ?? null,
-    acceleratorArchitecture: input.acceleratorArchitecture ?? null,
-    runtimePackage: input.runtimePackage ?? null,
-    ref: input.ref,
-    sha256: input.sha256.toLowerCase(),
-    sizeBytes: input.sizeBytes ?? null,
-    modelId: input.modelId ?? null,
-    runId: input.runId ?? null,
-    datasetIds: [...(input.datasetIds ?? [])].sort(),
-    evaluationIds: [...(input.evaluationIds ?? [])].sort(),
-    contractId: input.contractId ?? null,
-    metadata: input.metadata ?? null,
-  });
-}
-
 function visibleModelInLedger(ledger: Sim2RealLedger, modelId: string, owner?: string): boolean {
   return (
     modelId === BUILTIN_MICRODUCK_MODEL.id ||
@@ -1841,99 +1816,11 @@ export async function createSim2RealArtifactWithResult(
   if (external) return external.createArtifact(input, owner, options);
   ensureWritable();
   return mutateLedger<Sim2RealArtifactCreateResult>((ledger) => {
-    const artifactId = String(input.artifactId ?? '').trim();
-    const version = String(input.version ?? '').trim();
-    if (!artifactId || !version || version.toLowerCase() === 'latest') {
-      throw artifactLineageError('artifactId/version is required and version=latest is forbidden');
-    }
-    if (!/^[a-zA-Z][a-zA-Z0-9._-]{0,127}$/.test(artifactId)) {
-      throw artifactLineageError('artifactId format is invalid');
-    }
-    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(version)) {
-      throw artifactLineageError('version format is invalid');
-    }
-    const datasetIds = [
-      ...new Set((input.datasetIds ?? []).map((id) => String(id).trim()).filter(Boolean)),
-    ];
-    const evaluationIds = [
-      ...new Set((input.evaluationIds ?? []).map((id) => String(id).trim()).filter(Boolean)),
-    ];
-    for (const datasetId of datasetIds) {
-      if (!ledger.datasets.some((item) => item.id === datasetId && ownerMatches(item, owner))) {
-        throw artifactLineageError(`dataset ${datasetId} does not belong to this account`);
-      }
-    }
-    for (const evaluationId of evaluationIds) {
-      if (
-        !ledger.evaluations.some((item) => item.id === evaluationId && ownerMatches(item, owner))
-      ) {
-        throw artifactLineageError(`evaluation ${evaluationId} does not belong to this account`);
-      }
-    }
-    let modelId = input.modelId?.trim() || undefined;
-    const runId = input.runId?.trim() || undefined;
-    if (runId) {
-      const run = ledger.runs.find((item) => item.id === runId && ownerMatches(item, owner));
-      if (!run) throw artifactLineageError(`run ${runId} does not belong to this account`);
-      if (modelId && modelId !== run.modelId) {
-        throw artifactLineageError('artifact modelId does not match run.modelId');
-      }
-      modelId = run.modelId;
-    }
-    if (modelId && !visibleModelInLedger(ledger, modelId, owner)) {
-      throw artifactLineageError(`model ${modelId} does not belong to this account`);
-    }
-    if (input.contractId && modelId) {
-      const model =
-        modelId === BUILTIN_MICRODUCK_MODEL.id
-          ? BUILTIN_MICRODUCK_MODEL
-          : modelId === BUILTIN_ORIGINBOT_MODEL.id
-            ? BUILTIN_ORIGINBOT_MODEL
-            : ledger.models.find((item) => item.id === modelId && ownerMatches(item, owner));
-      if (model && model.manifest.contract.id !== input.contractId) {
-        throw artifactLineageError('artifact contractId does not match model contract');
-      }
-    }
-    for (const evaluationId of evaluationIds) {
-      const evaluation = ledger.evaluations.find(
-        (item) => item.id === evaluationId && ownerMatches(item, owner),
-      );
-      if (
-        !evaluation ||
-        (modelId && evaluation.modelId !== modelId) ||
-        (runId && evaluation.runId !== runId) ||
-        (evaluation.status === 'passed' &&
-          (evaluation.attested !== true || evaluation.report?.replay?.attested !== true))
-      ) {
-        throw artifactLineageError(`evaluation ${evaluationId} does not match artifact lineage`);
-      }
-    }
-    const canonicalModel = modelId ? modelForRunLineage(ledger, modelId, owner) : null;
-    const canonicalContractId = canonicalModel?.manifest.contract.id;
-    // New registry rows always begin in draft. Publication is an explicit,
-    // auditable transition through updateSim2RealArtifactStatus; accepting a
-    // terminal status here would let an importer bypass validation entirely.
-    if (input.status !== undefined && input.status !== 'draft') {
-      throw artifactLineageError('new artifacts must start in draft status');
-    }
-    const normalized: Omit<Sim2RealArtifactRecord, 'id' | 'createdAt' | 'updatedAt'> = {
-      ...copy(input),
-      artifactId,
-      version,
-      ...(modelId ? { modelId } : {}),
-      ...(runId ? { runId } : {}),
-      datasetIds,
-      evaluationIds,
-      ...(input.contractId || !canonicalContractId ? {} : { contractId: canonicalContractId }),
-      sha256: String(input.sha256 ?? '').toLowerCase(),
-      status: 'draft',
-    };
-    if (!ARTIFACT_STATUS_TRANSITIONS[normalized.status]) {
-      throw new Sim2RealError('sim2real_artifact_lineage_invalid');
-    }
-    if (normalized.status === 'revoked') {
-      throw new Sim2RealError('sim2real_artifact_not_mutable');
-    }
+    const entities = lineageEntities(ledger, owner);
+    const normalized = normalizeArtifactCreate(input, entities);
+    const artifactId = normalized.artifactId;
+    const version = normalized.version;
+    const runId = normalized.runId;
     const idempotencyKey = String(options.idempotencyKey ?? '').trim();
     if (idempotencyKey) {
       const byKey = ledger.artifacts.find(
@@ -2048,35 +1935,7 @@ export async function updateSim2RealArtifactStatus(
     const index = ledger.artifacts.findIndex((item) => item.id === id && ownerMatches(item, owner));
     if (index < 0) return { result: null };
     const current = ledger.artifacts[index];
-    if (!ARTIFACT_STATUS_TRANSITIONS[current.status]?.includes(status)) {
-      if (current.status === 'revoked' && status !== 'revoked') {
-        throw new Sim2RealError('sim2real_artifact_not_mutable');
-      }
-      throw new Sim2RealError('sim2real_artifact_lineage_invalid');
-    }
-    if (current.status === 'revoked' && status !== 'revoked') {
-      throw new Sim2RealError('sim2real_artifact_not_mutable');
-    }
-    if (status === 'published' && !current.sha256) {
-      throw artifactLineageError('published artifacts require sha256');
-    }
-    if (status === 'published' && current.evaluationIds.length) {
-      for (const evaluationId of current.evaluationIds) {
-        const evaluation = ledger.evaluations.find(
-          (item) => item.id === evaluationId && ownerMatches(item, owner),
-        );
-        if (
-          !evaluation ||
-          evaluation.status !== 'passed' ||
-          evaluation.attested !== true ||
-          evaluation.report?.replay?.attested !== true ||
-          (current.modelId && evaluation.modelId !== current.modelId) ||
-          (current.runId && evaluation.runId !== current.runId)
-        ) {
-          throw artifactLineageError('published artifacts require passed, attested evaluations');
-        }
-      }
-    }
+    assertArtifactStatusTransition(current, status, lineageEntities(ledger, owner));
     if (status === current.status) return { result: copy(withoutArtifactPrivate(current)) };
     const now = new Date().toISOString();
     const updated: StoredArtifact = {
@@ -2174,117 +2033,10 @@ export async function createSim2RealEvaluationWithResult(
   if (external) return external.createEvaluation(input, owner, options);
   ensureWritable();
   return mutateLedger<Sim2RealEvaluationCreateResult>((ledger) => {
-    if (!EVALUATION_STATUS_TRANSITIONS[input.status]) {
-      throw new Sim2RealError('sim2real_evaluation_transition_invalid');
-    }
-    // Public registration is intentionally two-phase: a row starts pending,
-    // then a trusted evaluator advances it. The telemetry route may opt into
-    // an independently computed terminal result via the internal flag below.
-    if (!options.allowInitialTerminal && input.status !== 'pending') {
-      throw new Sim2RealError('sim2real_evaluation_transition_invalid');
-    }
-    if (!['platform', 'runner', 'import'].includes(input.source)) {
-      throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
-    }
-    if (input.source === 'import' && input.status === 'passed') {
-      throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
-    }
-    const run = ledger.runs.find((item) => item.id === input.runId && ownerMatches(item, owner));
-    if (!run || input.modelId !== run.modelId) {
-      throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
-    }
-    const requestedTelemetryRevision = String(input.telemetryRevision ?? '').trim();
-    if (requestedTelemetryRevision) {
-      if (!/^[a-f0-9]{64}$/i.test(requestedTelemetryRevision)) {
-        throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
-      }
-      // The evaluator and materializer are separate API operations for
-      // backwards compatibility, so bind a terminal record to the exact
-      // snapshot that the serialized evaluator observed. If ingest won the
-      // race in between, the run revision is cleared and this operation fails
-      // closed instead of publishing a result for an older snapshot.
-      if (run.telemetryRevision !== requestedTelemetryRevision) {
-        throw new Sim2RealError('sim2real_evaluation_stale');
-      }
-    } else if (
-      options.allowInitialTerminal &&
-      input.source === 'platform' &&
-      (input.status === 'passed' || input.status === 'failed') &&
-      run.telemetryRevision
-    ) {
-      // A platform terminal result for a run that already has a revision must
-      // carry that revision. This prevents a caller from bypassing the
-      // freshness binding by omitting the field.
-      throw new Sim2RealError('sim2real_evaluation_stale');
-    }
-    if (input.projectId && input.projectId !== run.projectId) {
-      throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
-    }
-    if (input.taskId && run.taskId && input.taskId !== run.taskId) {
-      throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
-    }
-    const model = modelForRunLineage(ledger, run.modelId, owner);
-    const canonicalContractId = model?.manifest.contract.id;
-    if (input.contractId && canonicalContractId && input.contractId !== canonicalContractId) {
-      throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
-    }
-    const datasetIds = [
-      ...new Set((input.datasetIds ?? []).map((id) => String(id).trim()).filter(Boolean)),
-    ];
-    for (const datasetId of datasetIds) {
-      const dataset = ledger.datasets.find(
-        (item) => item.id === datasetId && ownerMatches(item, owner),
-      );
-      if (!dataset || (dataset.status ?? 'ready') === 'revoked') {
-        throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
-      }
-      if (canonicalContractId && dataset.contractId && dataset.contractId !== canonicalContractId) {
-        throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
-      }
-    }
-    let artifact: StoredArtifact | undefined;
-    if (input.artifactId) {
-      artifact = ledger.artifacts.find(
-        (item) => item.id === input.artifactId && ownerMatches(item, owner),
-      );
-      if (
-        !artifact ||
-        artifact.status === 'revoked' ||
-        (artifact.modelId && artifact.modelId !== run.modelId) ||
-        (artifact.runId && artifact.runId !== run.id)
-      ) {
-        throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
-      }
-    }
-    if (input.seed !== undefined && (!Number.isSafeInteger(input.seed) || input.seed < 0)) {
-      throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
-    }
-    // `stale*` is server-owned metadata. Never accept it from a public body,
-    // even when an adapter forwards an object with extra properties.
-    const {
-      stale: _stale,
-      staleAt: _staleAt,
-      staleReason: _staleReason,
-      telemetryRevision: _telemetryRevision,
-      ...safeInput
-    } = copy(input) as Omit<Sim2RealEvaluationRecord, 'id' | 'createdAt' | 'updatedAt'>;
-    const normalized: Omit<Sim2RealEvaluationRecord, 'id' | 'createdAt' | 'updatedAt'> = {
-      ...safeInput,
-      runId: run.id,
-      modelId: run.modelId,
-      datasetIds,
-      ...(input.projectId || run.projectId ? { projectId: input.projectId ?? run.projectId } : {}),
-      ...(input.taskId || run.taskId ? { taskId: input.taskId ?? run.taskId } : {}),
-      ...(input.contractId || !canonicalContractId ? {} : { contractId: canonicalContractId }),
-      ...(requestedTelemetryRevision ? { telemetryRevision: requestedTelemetryRevision } : {}),
-      summary:
-        String(input.summary ?? '')
-          .trim()
-          .slice(0, 500) || '评测记录已登记。',
-    };
-    if (normalized.attested !== undefined && typeof normalized.attested !== 'boolean') {
-      throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
-    }
+    const normalized = normalizeEvaluationCreate(input, lineageEntities(ledger, owner), {
+      allowInitialTerminal: options.allowInitialTerminal,
+    });
+    const runId = normalized.runId;
     const idempotencyKey = String(options.idempotencyKey ?? '').trim();
     if (idempotencyKey) {
       const existing = ledger.evaluations.find(
@@ -2321,11 +2073,12 @@ export async function createSim2RealEvaluationWithResult(
       ...(options.requestFingerprint ? { _requestFingerprint: options.requestFingerprint } : {}),
     };
     const runs = ledger.runs.map((item) =>
-      item.id === run.id && ownerMatches(item, owner) ? { ...item, evaluationId: record.id } : item,
+      item.id === runId && ownerMatches(item, owner) ? { ...item, evaluationId: record.id } : item,
     );
-    const artifacts = artifact
+    const artifactId = normalized.artifactId;
+    const artifacts = artifactId
       ? ledger.artifacts.map((item) =>
-          item.id === artifact!.id && ownerMatches(item, owner)
+          item.id === artifactId && ownerMatches(item, owner)
             ? { ...item, evaluationIds: [...new Set([...(item.evaluationIds ?? []), record.id])] }
             : item,
         )
@@ -2375,21 +2128,10 @@ export async function updateSim2RealEvaluation(
     if (index < 0) return null;
     const current = ledger.evaluations[index];
     const nextStatus = patch.status ?? current.status;
-    if (!EVALUATION_STATUS_TRANSITIONS[current.status]?.includes(nextStatus)) {
-      throw new Sim2RealError('sim2real_evaluation_transition_invalid');
-    }
-    if (
-      current.status !== nextStatus &&
-      (current.status === 'passed' || current.status === 'failed' || current.status === 'invalid')
-    ) {
-      throw new Sim2RealError('sim2real_evaluation_transition_invalid');
-    }
-    // A passed result must come from a server-side evaluator (or a future
-    // signed runner adapter). The public PATCH route never sets `trusted`, so
-    // a caller cannot self-attest arbitrary report fields as release evidence.
-    if (nextStatus === 'passed' && options.trusted !== true) {
-      throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
-    }
+    // Forward-only, terminal-immutable, and `passed` requires a trusted
+    // server-side evaluator. Shared with the PostgreSQL adapter so the public
+    // PATCH route cannot self-attest release evidence on either backend.
+    assertEvaluationStatusTransition(current, nextStatus, { trusted: options.trusted });
     const now = new Date().toISOString();
     const updated: StoredEvaluation = {
       ...current,
@@ -2431,6 +2173,7 @@ export async function getSim2RealLineage(
   input: { runId?: string; artifactId?: string; evaluationId?: string; projectId?: string },
   owner?: string,
 ): Promise<Sim2RealLineage | null> {
+  warnLocalOnlyNamespace('lineage');
   const ledger = await readLedger();
   const ownedRuns = ledger.runs.filter((item) => ownerMatches(item, owner));
   const ownedArtifacts = ledger.artifacts.filter((item) => ownerMatches(item, owner));
@@ -2785,6 +2528,7 @@ export async function createSim2RealComputeResource(
   },
   owner?: string,
 ): Promise<Sim2RealComputeResource> {
+  warnLocalOnlyNamespace('compute-pool');
   ensureWritable();
   return serialized(async () => {
     const ledger = await readLedger();
@@ -2899,6 +2643,7 @@ export async function updateSim2RealComputeResource(
 }
 
 export async function deleteSim2RealComputeResource(id: string, owner?: string): Promise<boolean> {
+  warnLocalOnlyNamespace('compute-pool');
   ensureWritable();
   return serialized(async () => {
     const ledger = await readLedger();
@@ -3343,6 +3088,7 @@ export async function assertSim2RealActiveRunQuota(
   owner: string | undefined,
   maxActiveRuns: number,
 ): Promise<void> {
+  warnLocalOnlyNamespace('run-quota');
   const loaded = await readLedger();
   const expired = expireStaleActiveRunnerRuns(loaded);
   let ledger = expired.changed ? expired.ledger : loaded;
@@ -3832,6 +3578,7 @@ export async function evaluateSim2RealRun(
   evaluation: Sim2RealEvaluationSummary;
   telemetryRevision: string;
 } | null> {
+  warnLocalOnlyNamespace('run-evaluation');
   ensureWritable();
   return serialized(async () => {
     const ledger = await readLedger();
@@ -4001,6 +3748,7 @@ export async function appendSim2RealTelemetryWithResult(
   },
   owner?: string,
 ): Promise<Sim2RealTelemetryAppendResult> {
+  warnLocalOnlyNamespace('telemetry');
   ensureWritable();
   return serialized(async () => {
     const ledger = await readLedger();
@@ -4260,89 +4008,10 @@ export async function createSim2RealDeploymentWithResult(
   ensureWritable();
   return serialized(async () => {
     const ledger = await readLedger();
-    if (input.mode !== 'preflight' && (!input.runId || !input.artifactId || !input.evaluationId)) {
-      // A canary/live plan is a release record, not merely a device command.
-      // Require all three first-class lineage anchors so an old embedded-only
-      // run cannot bypass immutable artifact/evaluation provenance.
-      throw new Sim2RealError('sim2real_artifact_lineage_invalid');
-    }
-    if (input.artifactSha256) {
-      const run = ledger.runs.find((item) => item.id === input.runId && ownerMatches(item, owner));
-      if (
-        input.mode !== 'preflight' ||
-        !/^[a-f0-9]{64}$/.test(input.artifactSha256) ||
-        !run ||
-        run.modelId !== input.modelId ||
-        run.status !== 'completed' ||
-        run.mock === true ||
-        run.evaluation?.replay?.source === 'demo-fixture' ||
-        (!input.artifactId && run.artifact?.sha256 !== input.artifactSha256)
-      ) {
-        throw new Sim2RealError('sim2real_artifact_lineage_invalid');
-      }
-    }
-    if (input.artifactId) {
-      const artifact = ledger.artifacts.find(
-        (item) => item.id === input.artifactId && ownerMatches(item, owner),
-      );
-      if (
-        !artifact ||
-        (input.artifactSha256
-          ? artifact.status === 'revoked' ||
-            artifact.sha256 !== input.artifactSha256 ||
-            artifact.runId !== input.runId ||
-            artifact.modelId !== input.modelId ||
-            !['policy', 'compiled-policy'].includes(artifact.role)
-          : artifact.status !== 'published')
-      ) {
-        throw new Sim2RealError('sim2real_artifact_lineage_invalid');
-      }
-      if (
-        input.mode !== 'preflight' &&
-        (artifact.modelId !== input.modelId || artifact.runId !== input.runId)
-      ) {
-        throw new Sim2RealError('sim2real_artifact_lineage_invalid');
-      }
-      if (artifact.modelId && artifact.modelId !== input.modelId) {
-        throw new Sim2RealError('sim2real_artifact_lineage_invalid');
-      }
-      if (input.runId && artifact.runId && artifact.runId !== input.runId) {
-        throw new Sim2RealError('sim2real_artifact_lineage_invalid');
-      }
-    }
-    if (input.evaluationId) {
-      const evaluation = ledger.evaluations.find(
-        (item) => item.id === input.evaluationId && ownerMatches(item, owner),
-      );
-      const releaseRun = input.runId
-        ? ledger.runs.find((item) => item.id === input.runId && ownerMatches(item, owner))
-        : undefined;
-      if (
-        evaluation?.stale === true ||
-        (evaluation?.telemetryRevision &&
-          (!releaseRun ||
-            releaseRun.telemetryRevision !== evaluation.telemetryRevision ||
-            releaseRun.evaluationId !== evaluation.id))
-      ) {
-        throw new Sim2RealError('sim2real_evaluation_stale');
-      }
-      if (
-        !evaluation ||
-        evaluation.status !== 'passed' ||
-        (input.mode !== 'preflight' &&
-          (evaluation.attested !== true || evaluation.report?.replay?.attested !== true))
-      ) {
-        // Canary/live are release records: their evaluation must be board-attested.
-        // Preflight enables no actuators, so unattested evidence stays informational.
-        throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
-      }
-      if (evaluation.modelId !== input.modelId || evaluation.runId !== input.runId) {
-        throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
-      }
-      if (input.artifactId && evaluation.artifactId && evaluation.artifactId !== input.artifactId) {
-        throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
-      }
-    }
+    // Release-plan lineage (run + immutable artifact + attested evaluation,
+    // plus the embedded policy digest) is validated by the shared invariants
+    // module so the PostgreSQL adapter cannot relax it.
+    assertDeploymentCreateLineage(input, lineageEntities(ledger, owner));
     const idempotencyKey = String(options.idempotencyKey ?? '').trim();
     if (idempotencyKey) {
       const existing = ledger.deployments.find(
@@ -4441,6 +4110,7 @@ export async function recordSim2RealBoardRunDeployment(
   owner: string | undefined,
   options: { idempotencyKey?: string; requestFingerprint?: string } = {},
 ): Promise<Sim2RealDeploymentCreateResult> {
+  warnLocalOnlyNamespace('board-run');
   ensureWritable();
   return serialized(async () => {
     const ledger = await readLedger();
@@ -4593,57 +4263,12 @@ export async function decideSim2RealDeploymentApproval(
         throw new Sim2RealError('sim2real_deployment_transition_invalid');
       }
 
-      // Re-read the evidence graph at the approval boundary. A deployment
-      // plan can sit in pending for hours while a board agent appends newer
-      // telemetry, an evaluator revokes a result, or an artifact is
-      // withdrawn. The release gate stored on the plan is an audit snapshot;
-      // it is not an approval credential. Approval must bind to the current
-      // run/artifact/evaluation rows or fail closed.
-      const approvalRun = ledger.runs.find(
-        (item) => item.id === current.runId && ownerMatches(item, owner),
-      );
-      const approvalArtifact = ledger.artifacts.find(
-        (item) => item.id === current.artifactId && ownerMatches(item, owner),
-      );
-      const approvalEvaluation = ledger.evaluations.find(
-        (item) => item.id === current.evaluationId && ownerMatches(item, owner),
-      );
-      if (
-        approvalEvaluation?.stale === true ||
-        (approvalEvaluation?.telemetryRevision &&
-          (!approvalRun || approvalRun.telemetryRevision !== approvalEvaluation.telemetryRevision))
-      ) {
-        throw new Sim2RealError('sim2real_evaluation_stale');
-      }
-      if (
-        !approvalRun ||
-        !approvalArtifact ||
-        approvalArtifact.status !== 'published' ||
-        approvalArtifact.modelId !== current.modelId ||
-        approvalArtifact.runId !== approvalRun.id ||
-        !approvalEvaluation ||
-        approvalEvaluation.status !== 'passed' ||
-        approvalEvaluation.attested !== true ||
-        approvalEvaluation.report?.replay?.attested !== true ||
-        approvalEvaluation.modelId !== current.modelId ||
-        approvalEvaluation.runId !== approvalRun.id ||
-        approvalRun.evaluationId !== approvalEvaluation.id
-      ) {
-        throw new Sim2RealError('sim2real_deployment_transition_invalid');
-      }
-      const currentGateRun = approvalEvaluation.report
-        ? { ...approvalRun, evaluation: approvalEvaluation.report }
-        : approvalRun;
-      const currentGate = validateRunForDeployment({
-        mode: current.mode,
-        modelId: current.modelId,
-        run: currentGateRun,
-      });
-      if (!currentGate.passed) {
-        throw new Sim2RealError('sim2real_deployment_transition_invalid', {
-          detail: currentGate.errors.join('; '),
-        });
-      }
+      // Re-bind approval to the *current* evidence graph. A plan can sit
+      // pending for hours while telemetry advances, an evaluation is revoked,
+      // or an artifact is withdrawn. The stored `releaseGate` is an audit
+      // snapshot, not an approval credential. Shared invariants keep this
+      // identical in the file ledger and the PostgreSQL adapter.
+      assertDeploymentApprovalEvidence(current, lineageEntities(ledger, owner));
     }
     const now = new Date().toISOString();
     const normalizedActor = String(actor ?? owner ?? '')
@@ -4732,15 +4357,7 @@ export async function updateSim2RealDeployment(
     if (current.status === 'cancelled' && patch.status !== 'cancelled') {
       return copy(withoutDeploymentPrivate(current));
     }
-    const retryPreflight =
-      current.mode === 'preflight' && current.status === 'failed' && patch.status === 'running';
-    if (
-      patch.status &&
-      !retryPreflight &&
-      !DEPLOYMENT_STATUS_TRANSITIONS[current.status].includes(patch.status)
-    ) {
-      throw new Sim2RealError('sim2real_deployment_transition_invalid');
-    }
+    assertDeploymentStatusTransition(current, patch.status);
     // `ready` is the hand-off point at which an external board executor may
     // act. Preflight plans can become ready after their read-only probe; a
     // canary/live plan must first carry the explicit human approval recorded

@@ -15,7 +15,23 @@ function copyFile(src, dst) {
   );
 }
 
-const SKIP_DIR_NAMES = new Set(['_archive', '_template', 'node_modules', '.git', '__pycache__']);
+// Python virtualenvs are machine-specific build/runtime state: the production
+// deploy inherits them server-side (`RELEASES/.../dist-server/engines/.venv`)
+// and excludes them from the uploaded engine source package, so copying them
+// here only bloats `dist-server` by ~1 GB and drags pip internals into the
+// build output.
+const SKIP_DIR_NAMES = new Set([
+  '_archive',
+  '_template',
+  'node_modules',
+  '.git',
+  '__pycache__',
+  '.venv',
+  'venv',
+  'site-packages',
+  '.pytest_cache',
+  'calib_raw',
+]);
 
 const buildLock = path.resolve('.dist-server-assets.lock');
 const lockWaitMs = 60_000;

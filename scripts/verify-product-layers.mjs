@@ -20,6 +20,17 @@ export const MONOLITH_LINE_RATCHETS = Object.freeze({
   'server/routes/sim2real-routes.ts': 2850,
   'services/sim2real-web/public/app.js': 8400,
   'plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs': 3750,
+  /**
+   * Core aggregates that still mix several bounded contexts in one file.
+   * They are budgeted at their current size so they can only shrink: extract a
+   * domain module instead of appending to the monolith.
+   */
+  'server/sim2real/sim2real-store.ts': 4455,
+  'server/routes/sim2real-board-station-routes.ts': 3449,
+  'services/sim2real-web/server.ts': 2680,
+  'services/sim2real-web/local-training-worker.mjs': 3358,
+  'services/sim2real-web/public/run-detail-page.mjs': 3777,
+  'services/sim2real-web/board-agent-x5.py': 4648,
 });
 
 export const STRICT_CORE_MODULES = Object.freeze([

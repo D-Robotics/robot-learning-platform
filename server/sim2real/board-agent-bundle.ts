@@ -3,7 +3,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildZipArchive, type ZipEntryInput } from './originman-cpu-bundle.js';
+import { buildZipArchiveAsync, type ZipEntryInput } from './originman-cpu-bundle.js';
 
 export const ALLOWED_BOARD_AGENT_PROFILES = [
   'rdk-x5-originbot-real.json',
@@ -591,7 +591,8 @@ export async function buildBoardAgentBundle(
       { name: 'SHA256SUMS.txt', data: sha256SumsBytes, mode: 0o100644 },
       { name: 'manifest.json', data: manifestBytes, mode: 0o100644 },
     ];
-    const zipBytes = buildZipArchive(allEntries);
+    // Async assembler so bundling a board installer never blocks the event loop.
+    const zipBytes = await buildZipArchiveAsync(allEntries);
     const zipSha256 = sha256Hex(zipBytes);
     const filename = `rdk-board-agent-x5-${version}.zip`;
 
