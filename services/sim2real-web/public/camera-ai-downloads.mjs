@@ -1,5 +1,6 @@
 // RDK Camera AI is a separate plugin from RDK Robot Learning: this module only fills its own card
 // and stays independent of downloads-page.mjs, which the page loads under a versioned URL.
+import { t } from './i18n/camera-ai-downloads.i18n.mjs';
 const PUBLIC_ORIGIN = 'https://rdkstudio.d-robotics.cc';
 const DOWNLOADS_PATH = '/ducklab-mcp/plugins/';
 const MANIFEST_PATH = `${DOWNLOADS_PATH}rdk-camera-ai-downloads.json`;
@@ -71,9 +72,9 @@ export async function startCameraAiDownloads({
     try {
       if (!clipboard || typeof clipboard.writeText !== 'function') throw new Error('clipboard_unavailable');
       await clipboard.writeText(copy.dataset.sha ?? '');
-      copy.textContent = '已复制';
+      copy.textContent = t('已复制');
     } catch {
-      setStatus('当前浏览器不允许自动复制，请手动选中 SHA-256 复制。');
+      setStatus(t('当前浏览器不允许自动复制，请手动选中 SHA-256 复制。'));
     }
     setTimeout(() => {
       copy.textContent = original;
@@ -93,7 +94,7 @@ export async function startCameraAiDownloads({
     }
   }
   if (!model) {
-    setStatus('RDK Camera AI 的版本信息暂时读取不到，下载按钮仍指向最新发布版。');
+    setStatus(t('RDK Camera AI 的版本信息暂时读取不到，下载按钮仍指向最新发布版。'));
     return null;
   }
   field('version').textContent = `v${model.version}`;
