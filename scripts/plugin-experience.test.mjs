@@ -2304,13 +2304,14 @@ test('0.7.23 curates default tools/list to core surface, supports RDK_MCP_TOOLSE
       { env },
     );
 
-  // 1. Default curated surface: exactly 76 full-loop tools (robot catalog/train/compute-onboarding/preflight-doctor/iterate/eval/deploy/sim2real/X5/OriginMan full natural-language + teleop pipeline), zero arm/board-extra/advanced/legacy/studio/unavailable
+  // 1. Default curated surface: exactly 77 full-loop tools (robot catalog/train/scoreboard/compute-onboarding/preflight-doctor/iterate/eval/deploy/sim2real/X5/OriginMan full natural-language + teleop pipeline), zero arm/board-extra/advanced/legacy/studio/unavailable
   const defaultProxy = make({});
   const defaultCatalog = (await defaultProxy('tools/list')).tools;
   const defaultNames = new Set(defaultCatalog.map((t) => t.name));
-  assert.equal(defaultCatalog.length, 76);
+  assert.equal(defaultCatalog.length, 77);
   for (const requiredCore of [
     'rdk_preflight_doctor',
+    'rdk_scoreboard_get',
     'rdk_training_preflight',
     'rdk_compute_resource_register',
     'rdk_artifact_promote',
@@ -2353,20 +2354,20 @@ test('0.7.23 curates default tools/list to core surface, supports RDK_MCP_TOOLSE
   assert.deepEqual(pluginStatus.diagnostics.toolsets.active, ['core']);
   assert.deepEqual(pluginStatus.activeTools, [...defaultNames].sort());
 
-  // 2. Desktop Studio relay env automatically enables studio compute tools (76 -> 79)
+  // 2. Desktop Studio relay env automatically enables studio compute tools (77 -> 80)
   const studioProxy = make({
     RDK_LEARNING_STUDIO_HOST_ORIGIN: 'http://127.0.0.1:19999',
     RDK_LEARNING_STUDIO_HOST_TOKEN: 'studio-secret',
   });
   const studioNames = new Set((await studioProxy('tools/list')).tools.map((t) => t.name));
-  assert.equal(studioNames.size, 79);
+  assert.equal(studioNames.size, 80);
   for (const name of MCP_TOOLSETS.studio) assert.ok(studioNames.has(name));
 
-  // 3. Opt-in toolsets: arm (+4), board-extra (+6), hardware alias (+10), all (114 working, still excluding 9 unavailable)
+  // 3. Opt-in toolsets: arm (+4), board-extra (+6), hardware alias (+10), all (115 working, still excluding 9 unavailable)
   const armExtra = (await make({ RDK_MCP_TOOLSETS: 'arm,board-extra' })('tools/list')).tools;
-  assert.equal(armExtra.length, 76 + MCP_TOOLSETS.arm.length + MCP_TOOLSETS['board-extra'].length);
+  assert.equal(armExtra.length, 77 + MCP_TOOLSETS.arm.length + MCP_TOOLSETS['board-extra'].length);
   const allWorking = (await make({ RDK_MCP_TOOLSETS: 'all' })('tools/list')).tools;
-  assert.equal(allWorking.length, 114);
+  assert.equal(allWorking.length, 115);
   for (const broken of MCP_TOOLSETS.unavailable) {
     assert.equal(
       allWorking.some((t) => t.name === broken),
@@ -2375,7 +2376,7 @@ test('0.7.23 curates default tools/list to core surface, supports RDK_MCP_TOOLSE
     );
   }
   const fullRaw = (await make({ RDK_MCP_TOOLSETS: 'all,studio,unavailable' })('tools/list')).tools;
-  assert.equal(fullRaw.length, 122);
+  assert.equal(fullRaw.length, 123);
 
   // 3b. Studio folds any wire name longer than 64 characters into a hashed alias that
   // its own dispatcher then rejects, so every name must fit: listed and callable alike.
@@ -5804,11 +5805,11 @@ test('rdk_robots_list and rdk_robot_train follow the server training verdict', a
   assert.match(JSON.stringify(refused), /专属 Workshop/);
 });
 
-test('robot catalog tools fail closed when the platform connection is absent', async () => {
+test('robot catalog and scoreboard tools fail closed when the platform connection is absent', async () => {
   const { experienceProxy } =
     await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
   const proxy = experienceProxy({ request: async () => ({}) });
-  for (const name of ['rdk_robots_list', 'rdk_robot_train']) {
+  for (const name of ['rdk_robots_list', 'rdk_robot_train', 'rdk_scoreboard_get']) {
     const result = await proxy('tools/call', {
       name,
       arguments: name === 'rdk_robot_train' ? { robotId: 'pack-robot' } : {},
@@ -5816,4 +5817,186 @@ test('robot catalog tools fail closed when the platform connection is absent', a
     assert.equal(result.isError, true, name);
     assert.match(JSON.stringify(result), /请先连接机器人学习平台/, name);
   }
+});
+
+test('rdk_scoreboard_get reads the account scoreboard through the versioned route and reports it verbatim', async (t) => {
+  const { connectAuthenticatedCore } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/authenticated-core.mjs');
+  const { experienceProxy } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
+  const row = (rank, robotId, displayName, overrides) => ({
+    rank,
+    robotId,
+    robotDisplayName: displayName,
+    adapterId: `rdk-${robotId}`,
+    taskId: `${robotId}-pose-hold`,
+    taskDisplayName: `${displayName} 保持默认站姿`,
+    bestRunId: `run-${robotId}-${rank}`,
+    evaluatedRuns: 3,
+    engine: 'generic-mjcf-ppo',
+    mock: false,
+    status: 'completed',
+    qualityPassed: true,
+    successRate: 0.9135802469135802,
+    successRateCiLow: 0.8421052631578947,
+    episodes: 81,
+    baselineSuccessRate: 0.1111111111111111,
+    beatsBaseline: true,
+    errorMetric: { name: 'meanFinalPoseErrorRad', value: 0.047213 },
+    finishedAt: '2026-12-12T01:02:03.000Z',
+    ...overrides,
+  });
+  const robots = [
+    row(1, 'pack-a', 'Pack A'),
+    // A mock run with evidence that decides nothing: both verdicts must stay undecided.
+    row(2, 'pack-b', 'Pack B', {
+      mock: true,
+      qualityPassed: null,
+      baselineSuccessRate: 0.9135802469135802,
+      beatsBaseline: null,
+    }),
+    row(3, 'pack-c', 'Pack C', {
+      qualityPassed: false,
+      successRate: 0.2,
+      successRateCiLow: 0.1,
+      baselineSuccessRate: 0.4,
+      beatsBaseline: false,
+    }),
+  ];
+  const board = {
+    total: 1,
+    tasks: [
+      {
+        taskId: 'mjcf-pose-hold',
+        taskDisplayName: '保持默认姿态（通用 MJCF 引擎）',
+        taskPacks: ['pack-a-pose-hold', 'pack-b-pose-hold', 'pack-c-pose-hold'],
+        rankingMetric: 'successRateCiLow',
+        rankingDirection: 'higher',
+        robots,
+      },
+    ],
+    runsConsidered: 9,
+    runsWithoutEvaluation: 4,
+  };
+  const routes = {
+    '/tasks/scoreboard': board,
+    '/tasks/scoreboard?taskId=mjcf-pose-hold': board,
+    '/tasks/scoreboard?taskId=other-task': { ...board, total: 0, tasks: [] },
+  };
+  const calls = [];
+  let refusal = null;
+  let session = { authenticated: true, accountId: 'fixture-owner' };
+  const auth = {
+    audience: 'https://fixture.example',
+    status: async () => session,
+    cookie: async () => {
+      assert.equal(session.authenticated, true);
+      return 'session=fixture';
+    },
+  };
+  const upstream = await connectAuthenticatedCore({
+    authentication: auth,
+    fetchImpl: async (url, options) => {
+      assert.equal(options.method, 'GET');
+      assert.equal(options.headers.cookie, 'session=fixture');
+      const route = url.replace('https://fixture.example/api/v1/duck', '');
+      calls.push(route);
+      if (refusal) return Response.json(refusal, { status: refusal.httpStatus });
+      const response = routes[route];
+      return Response.json(
+        response ? { ok: true, ...response } : { ok: false, error: 'NOT_FOUND' },
+        { status: response ? 200 : 404 },
+      );
+    },
+    connect: () => ({
+      request: async (method) => (method === 'tools/list' ? { tools: [] } : {}),
+      close: async () => {},
+    }),
+  });
+  t.after(() => upstream.close());
+  const proxy = experienceProxy(upstream, { authentication: auth });
+  const call = (arguments_) =>
+    proxy('tools/call', { name: 'rdk_scoreboard_get', arguments: arguments_ });
+
+  const listed = await proxy('tools/list', {});
+  const tool = listed.tools.find((item) => item.name === 'rdk_scoreboard_get');
+  assert.equal(tool?.annotations?.readOnlyHint, true);
+  assert.equal(tool?.annotations?.destructiveHint, false);
+  assert.deepEqual(Object.keys(tool?.inputSchema?.properties ?? {}), ['taskId']);
+  assert.equal(tool?.inputSchema?.required, undefined);
+  assert.equal(tool?.inputSchema?.additionalProperties, false);
+
+  const all = await call({});
+  assert.equal(all.isError, undefined);
+  assert.deepEqual(calls, ['/tasks/scoreboard']);
+  // The structured answer is the platform's own read model, number for number.
+  assert.equal(all.structuredContent.ok, true);
+  assert.deepEqual(all.structuredContent.tasks, board.tasks);
+  assert.equal(all.structuredContent.total, 1);
+  assert.equal(all.structuredContent.runsConsidered, 9);
+  assert.equal(all.structuredContent.runsWithoutEvaluation, 4);
+  assert.equal(all.structuredContent.workspaceAccountId, 'fixture-owner');
+  assert.equal(all.structuredContent.motionAuthorized, false);
+  const reply = all.structuredContent.studentReply;
+  assert.match(reply, /mjcf-pose-hold/);
+  assert.match(reply, /第 1 名 Pack A/);
+  // Long floats are quoted verbatim; nothing is rounded or converted to a percentage.
+  assert.match(reply, /成功率 0\.9135802469135802/);
+  assert.doesNotMatch(reply, /\d%/);
+  assert.match(reply, /第 2 名 Pack B/);
+  assert.match(reply, /Mock 运行/);
+  assert.match(reply, /质量门未判定/);
+  assert.match(reply, /是否优于基线未判定/);
+  assert.match(reply, /第 3 名 Pack C/);
+  assert.match(reply, /真实运行/);
+  assert.match(reply, /质量门未通过/);
+  assert.match(reply, /未优于基线/);
+  assert.match(reply, /不含真机评测/);
+  assert.match(reply, /只读/);
+  assert.match(all.structuredContent.delivery, /不四舍五入/);
+
+  const filtered = await call({ taskId: 'mjcf-pose-hold' });
+  assert.equal(filtered.isError, undefined);
+  assert.equal(calls.at(-1), '/tasks/scoreboard?taskId=mjcf-pose-hold');
+  assert.deepEqual(filtered.structuredContent.tasks, board.tasks);
+
+  // A task with no evaluated run is an honest empty board, not an error and not a winner.
+  const unknownTask = await call({ taskId: 'other-task' });
+  assert.equal(unknownTask.isError, undefined);
+  assert.equal(unknownTask.structuredContent.total, 0);
+  assert.deepEqual(unknownTask.structuredContent.tasks, []);
+  assert.equal(unknownTask.structuredContent.runsWithoutEvaluation, 4);
+  assert.match(unknownTask.structuredContent.studentReply, /other-task/);
+  assert.doesNotMatch(unknownTask.structuredContent.studentReply, /第 \d+ 名/);
+
+  // Rejected input never reaches the platform.
+  for (const invalid of [{ nope: 1 }, { taskId: 7 }, { taskId: '   ' }]) {
+    const rejected = await call(invalid);
+    assert.equal(rejected.isError, true, JSON.stringify(invalid));
+    assert.match(JSON.stringify(rejected), /只支持可选参数 taskId/);
+  }
+  assert.equal(calls.length, 3);
+
+  // A platform refusal keeps its own code and status under the shared read-error wording.
+  refusal = {
+    ok: false,
+    error: 'SIM2REAL_STORAGE_READ_ONLY',
+    message: 'ledger is read-only',
+    httpStatus: 503,
+  };
+  const refused = await call({});
+  assert.equal(refused.isError, true);
+  assert.equal(refused.structuredContent.ok, false);
+  assert.equal(refused.structuredContent.error.platformCode, 'SIM2REAL_STORAGE_READ_ONLY');
+  assert.equal(refused.structuredContent.error.httpStatus, 503);
+  assert.equal(refused.structuredContent.tasks, undefined);
+
+  // A missing login is reported as such, never as an empty scoreboard.
+  refusal = null;
+  session = { authenticated: false, needsLogin: true, reason: '学习平台授权已失效，请重新授权。' };
+  const signedOut = await call({});
+  assert.equal(signedOut.isError, true);
+  assert.equal(signedOut.structuredContent.error.platformCode, 'LOGIN_REQUIRED');
+  assert.equal(signedOut.structuredContent.error.needsLogin, true);
+  assert.equal(signedOut.structuredContent.tasks, undefined);
 });
