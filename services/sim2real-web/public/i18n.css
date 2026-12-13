@@ -1,0 +1,36 @@
+/* Language switch that i18n.js mounts on every page. Token-driven so it
+   follows each page's theme; pages without tokens.css fall back to system
+   colours. Sits bottom-left: the bottom-right corner is taken by the agent
+   button, toasts and the emergency stop. */
+.i18n-switch {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  z-index: var(--z-sticky, 100);
+  padding: 8px 12px;
+  border: 1px solid var(--line, GrayText);
+  border-radius: 8px;
+  background: var(--panel-raised, Canvas);
+  color: var(--text, CanvasText);
+  font-family: var(--font-label, system-ui, sans-serif);
+  font-size: var(--fs-meta, 12px);
+  line-height: 1.2;
+  cursor: pointer;
+  box-shadow: var(--shadow, none);
+}
+
+.i18n-switch:hover {
+  border-color: var(--accent, AccentColor);
+  color: var(--accent, AccentColor);
+}
+
+.i18n-switch:focus-visible {
+  outline: 2px solid var(--accent-ring, AccentColor);
+  outline-offset: 2px;
+}
+
+@media print {
+  .i18n-switch {
+    display: none;
+  }
+}

@@ -76,6 +76,10 @@ jobs:
         env:
           RDK_SIM2REAL_BASE_URL: http://127.0.0.1:18102/
         run: node services/sim2real-web/ui-workbench-path.spec.mjs
+      - name: Run the page-language sweep
+        env:
+          RDK_SIM2REAL_BASE_URL: http://127.0.0.1:18102/
+        run: node services/sim2real-web/ui-i18n-pages.spec.mjs
       - name: Run the OriginMan release journey
         env:
           RDK_SIM2REAL_BASE_URL: http://127.0.0.1:18102/

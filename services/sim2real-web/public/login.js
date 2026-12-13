@@ -1,4 +1,15 @@
 (function () {
+  // Message lookup keyed by the Chinese source; see i18n.js. Without the
+  // runtime the source is shown as written, placeholders filled.
+  function t(source, params) {
+    const runtime = globalThis.SimI18n;
+    if (runtime && typeof runtime.t === 'function') return runtime.t(source, params);
+    return params
+      ? source.replace(/\{([A-Za-z_]\w*)\}/g, (whole, name) =>
+          Object.hasOwn(params, name) ? String(params[name]) : whole,
+      )
+      : source;
+  }
   var params = new URLSearchParams(window.location.search);
   var rawReturnTo = (params.get('returnTo') || '').trim();
   var mountPrefix = new URL('./', window.location.href).pathname.replace(/\/+$/, '');
@@ -45,11 +56,11 @@
   var RELAY_LOGIN_ENDPOINT = './api/sso/login';
   var DIRECT_LOGIN_ENDPOINT = './api/sim2real/auth/uc/session';
   var ROLE_LABELS = {
-    viewer: '只读',
-    editor: '编辑',
-    operator: '操作',
-    owner: '所有者',
-    admin: '管理员',
+    viewer: t('只读'),
+    editor: t('编辑'),
+    operator: t('操作'),
+    owner: t('所有者'),
+    admin: t('管理员'),
   };
   var registrationMode = 'off';
   // 发现请求（未发出时为 null）；登录提交会等它返回后再选择端点。
@@ -77,7 +88,7 @@
     error.style.display = 'block';
     button.disabled = false;
     button.removeAttribute('aria-busy');
-    button.textContent = '登 录';
+    button.textContent = t('登 录');
   }
 
   function postJson(url, payload) {
@@ -144,7 +155,7 @@
         // 本部署同时接受邀请注册的账号，登录说明随之更新。
         var subtitle = document.querySelector('.sub');
         if (subtitle)
-          subtitle.textContent = '使用账号密码或企业 SSO 登录，继续你的机器人学习工作区。';
+          subtitle.textContent = t('使用账号密码或企业 SSO 登录，继续你的机器人学习工作区。');
       })
       .catch(function () {
         // 发现失败：注册入口保持隐藏。
@@ -188,7 +199,7 @@
           registerSubmit.disabled = false;
           registerSubmit.removeAttribute('aria-busy');
           if (!result.ok || !result.body || result.body.ok !== true) {
-            showError((result.body && result.body.message) || '注册未完成，请检查填写内容后重试。');
+            showError((result.body && result.body.message) || t('注册未完成，请检查填写内容后重试。'));
             return;
           }
           var user = result.body.user || {};
@@ -201,8 +212,8 @@
           }
           showRegistration(false);
           registerStatus.textContent = roleLabel
-            ? '注册成功（角色：' + roleLabel + '）。请使用刚设置的密码登录。'
-            : '注册成功。请使用刚设置的密码登录。';
+            ? t('注册成功（角色：{roleLabel}）。请使用刚设置的密码登录。', { roleLabel })
+            : t('注册成功。请使用刚设置的密码登录。');
           registerStatus.hidden = false;
           // 用户名已回填，焦点直接落在密码框，便于紧接着登录。
           if (document.getElementById('password')) document.getElementById('password').focus();
@@ -210,7 +221,7 @@
         .catch(function () {
           registerSubmit.disabled = false;
           registerSubmit.removeAttribute('aria-busy');
-          showError('注册服务暂时不可用，请稍后重试。');
+          showError(t('注册服务暂时不可用，请稍后重试。'));
         });
     });
   }
@@ -229,7 +240,7 @@
     spinner.setAttribute('aria-hidden', 'true');
     var srText = document.createElement('span');
     srText.className = 'sr-only';
-    srText.textContent = '正在登录…';
+    srText.textContent = t('正在登录…');
     button.append(spinner, srText);
     loginRequest(
       String(document.getElementById('userName')?.value || '').trim(),
@@ -240,10 +251,10 @@
           window.location.assign(returnTo);
           return;
         }
-        showError((result.body && result.body.message) || '账号或密码不正确，请检查后重试。');
+        showError((result.body && result.body.message) || t('账号或密码不正确，请检查后重试。'));
       })
       .catch(function () {
-        showError('登录服务暂时不可用，请稍后重试。');
+        showError(t('登录服务暂时不可用，请稍后重试。'));
       });
   });
 })();

@@ -3,6 +3,7 @@
  * Uses pure createElement/textContent (zero innerHTML template interpolation).
  */
 
+import { t } from './i18n/originman-creative-decks.i18n.mjs';
 export function el(doc, tag, props = {}, ...children) {
   const node = doc.createElement(tag);
   for (const [k, v] of Object.entries(props || {})) {
@@ -93,12 +94,12 @@ export function ensureOriginmanWebGL(win, doc) {
         resolve(win.OriginmanWebGL);
       } else {
         script.remove();
-        reject(new Error('三维渲染模块未就绪'));
+        reject(new Error(t('三维渲染模块未就绪')));
       }
     };
     script.onerror = () => {
       script.remove();
-      reject(new Error('无法加载三维渲染脚本 originman-webgl.js'));
+      reject(new Error(t('无法加载三维渲染脚本 originman-webgl.js')));
     };
     doc.head.append(script);
   }).catch((err) => {

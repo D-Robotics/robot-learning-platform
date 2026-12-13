@@ -1,3 +1,4 @@
+import { t } from './i18n/workshop-entry-page.i18n.mjs';
 export function showWorkshopEntry(document, url) {
   const { searchParams } = new URL(url);
   const computeResourceId = searchParams.get('computeResourceId');
@@ -28,8 +29,8 @@ export function showWorkshopEntry(document, url) {
       }
       if (filterCount) {
         filterCount.textContent = q
-          ? `匹配 ${visible} / ${sections.length} 支教学动作`
-          : `共 ${sections.length} 支教学动作`;
+          ? t('匹配 {visible} / {sectionsLength} 支教学动作', { visible, sectionsLength: sections.length })
+          : t('共 {sectionsLength} 支教学动作', { sectionsLength: sections.length });
       }
     };
     filterInput.addEventListener('input', applyFilter);
@@ -52,7 +53,7 @@ export function showWorkshopEntry(document, url) {
       const motion = chip.dataset.workshopMotion;
       if (!motion) return;
       for (const item of chips) item.classList.toggle('is-active', item === chip);
-      if (titleNode) titleNode.textContent = `${chip.dataset.workshopTitle || chip.textContent} · OriginMan 仿真回放`;
+      if (titleNode) titleNode.textContent = t('{value} · OriginMan 仿真回放', { value: chip.dataset.workshopTitle || chip.textContent });
       if (captionNode && chip.dataset.workshopMeta) captionNode.textContent = chip.dataset.workshopMeta;
       video.src = `./originman-dance-references/${encodeURIComponent(motion)}/replay.mp4`;
       error.hidden = true;

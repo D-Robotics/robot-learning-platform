@@ -359,14 +359,18 @@ await context.close();
 // ---- i18n pilot: the robot catalog view in English ----
 // The language is a stored preference, so it is set before the page loads,
 // the way a returning visitor gets it, and then switched back through the
-// control the view offers.
+// control the page offers.
 const englishContext = await browser.newContext({
   viewport: { width: 1440, height: 900 },
   locale: 'zh-CN',
   reducedMotion: 'reduce',
 });
+// The init script runs again on every load, the one after switching included:
+// it seeds the preference once and leaves the visitor's later choice alone.
 await englishContext.addInitScript(() => {
-  window.localStorage.setItem('rdk-sim2real-ui-lang', 'en');
+  if (window.localStorage.getItem('rdk-sim2real-ui-lang') === null) {
+    window.localStorage.setItem('rdk-sim2real-ui-lang', 'en');
+  }
 });
 const englishPage = await englishContext.newPage();
 const englishErrors = [];
@@ -401,7 +405,7 @@ const english = await englishPage.evaluate(() => {
   ];
   return {
     uiLang: document.documentElement.getAttribute('data-ui-lang'),
-    sectionLang: document.querySelector('[data-view-section="robots"]')?.getAttribute('lang'),
+    pageLang: document.documentElement.getAttribute('lang'),
     title: document.querySelector('#robot-catalog-title')?.textContent ?? '',
     chromeStillChinese: chrome.filter((selector) => {
       const node = document.querySelector(selector);
@@ -412,7 +416,6 @@ const english = await englishPage.evaluate(() => {
       copy.querySelectorAll('[data-i18n-locked]').forEach((locked) => locked.remove());
       return cjk.test(copy.textContent ?? '');
     }),
-    langSelect: document.querySelector('#robot-catalog-lang')?.value ?? '',
     scrollWidth: document.documentElement.scrollWidth,
     viewport: window.innerWidth,
   };
@@ -426,8 +429,7 @@ const englishMobile = await englishPage.evaluate(() => ({
 record(
   'the robot catalog renders in English from the stored preference',
   english.uiLang === 'en' &&
-    english.sectionLang === 'en' &&
-    english.langSelect === 'en' &&
+    english.pageLang === 'en' &&
     english.title === 'Robots supported by the platform',
   JSON.stringify(english),
 );
@@ -443,7 +445,11 @@ record(
   `wide=${english.scrollWidth}/${english.viewport} mobile=${englishMobile.scrollWidth}/${englishMobile.viewport}`,
 );
 await englishPage.setViewportSize({ width: 1440, height: 900 });
-await englishPage.selectOption('#robot-catalog-lang', 'zh-CN');
+// The page-wide switch reads the page again in the other language.
+await Promise.all([
+  englishPage.waitForNavigation({ waitUntil: 'domcontentloaded' }),
+  englishPage.click('[data-i18n-switch]'),
+]);
 await englishPage
   .waitForFunction(
     () => document.querySelector('#robot-catalog-title')?.textContent === '平台支持的机器人',

@@ -44,26 +44,26 @@
   /** app.js path (without its `/api` prefix) of the standard-task scoreboard. */
   const SCOREBOARD_ENDPOINT = '/v1/duck/tasks/scoreboard';
   const VIEWER_PAGE = 'robot-viewer.html';
-  const VIEWER_LINK_LABEL = '3D 回放';
-  const TRAIN_BUTTON_LABEL = '开始训练';
+  const VIEWER_LINK_LABEL = t('3D 回放');
+  const TRAIN_BUTTON_LABEL = t('开始训练');
   /** The only `robotTraining` entry the platform trains from this view. */
   const TRAINING_OFFERED_ENTRY = 'robot-pack';
   const ALL = 'all';
-  const MOCK_BADGE_LABEL = 'Mock · 非真机数据';
+  const MOCK_BADGE_LABEL = t('Mock · 非真机数据');
 
   // The wording is deliberately narrower than "verified": `template` says in
   // its own label that nothing was verified, and the higher levels name exactly
   // what was verified (the contract, or the real machine).
   const VERIFICATION_LABELS = Object.freeze({
-    template: '模板级（未验证）',
-    'contract-verified': '契约验证级',
-    'hardware-verified': '真机验证级',
+    template: t('模板级（未验证）'),
+    'contract-verified': t('契约验证级'),
+    'hardware-verified': t('真机验证级'),
   });
 
   const VERIFICATION_NOTES = Object.freeze({
-    template: '机型包声明的集成还没有经过任何板卡预检或仿真核对；硬件是否在位不影响该等级。',
-    'contract-verified': '契约经板卡预检或仿真核对；尚无归档的真机现场证据。',
-    'hardware-verified': '有已归档的真机现场证据，证据文件列在卡片上。',
+    template: t('机型包声明的集成还没有经过任何板卡预检或仿真核对；硬件是否在位不影响该等级。'),
+    'contract-verified': t('契约经板卡预检或仿真核对；尚无归档的真机现场证据。'),
+    'hardware-verified': t('有已归档的真机现场证据，证据文件列在卡片上。'),
   });
 
   const VERIFICATION_BADGES = Object.freeze({
@@ -79,49 +79,49 @@
   });
 
   const FORM_LABELS = Object.freeze({
-    wheeled: '轮式',
-    legged: '腿式',
-    arm: '机械臂',
-    humanoid: '人形',
-    other: '其他',
+    wheeled: t('轮式'),
+    legged: t('腿式'),
+    arm: t('机械臂'),
+    humanoid: t('人形'),
+    other: t('其他'),
   });
 
   const CAPABILITY_LABELS = Object.freeze([
-    ['train', '训练'],
-    ['evaluate', '评测'],
-    ['board', '上板'],
-    ['viewer', '查看器'],
-    ['simulationModel', '仿真模型'],
+    ['train', t('训练')],
+    ['evaluate', t('评测')],
+    ['board', t('上板')],
+    ['viewer', t('查看器')],
+    ['simulationModel', t('仿真模型')],
   ]);
 
-  const INTEGRATION_LABELS = Object.freeze({ core: '核心层', extension: '扩展层' });
+  const INTEGRATION_LABELS = Object.freeze({ core: t('核心层'), extension: t('扩展层') });
 
   const MODEL_SOURCE_LABELS = Object.freeze({
-    pack: '包内模型',
-    repo: '仓库内模型',
-    external: '部署主机上的外部模型',
-    upstream: '上游工作区模型',
+    pack: t('包内模型'),
+    repo: t('仓库内模型'),
+    external: t('部署主机上的外部模型'),
+    upstream: t('上游工作区模型'),
   });
 
   const MODEL_STATE_LABELS = Object.freeze({
-    available: '可用',
-    missing: '当前不可用',
-    upstream: '未随平台分发，需从上游获取',
+    available: t('可用'),
+    missing: t('当前不可用'),
+    upstream: t('未随平台分发，需从上游获取'),
   });
 
   const BOARD_RUNTIME_LABELS = Object.freeze({
-    twist: '速度指令（twist）',
-    'joint-position-offset': '关节位置偏移',
+    twist: t('速度指令（twist）'),
+    'joint-position-offset': t('关节位置偏移'),
     'arm-sdk': 'arm_sdk',
-    extension: '扩展层提供',
-    none: '无板端运行时',
+    extension: t('扩展层提供'),
+    none: t('无板端运行时'),
   });
 
   const VIEWER_LABELS = Object.freeze({
     'mujoco-mjcf': 'MuJoCo MJCF',
-    'upstream-wasm': '上游 WASM 沙箱',
-    custom: '自定义查看器',
-    none: '无查看器',
+    'upstream-wasm': t('上游 WASM 沙箱'),
+    custom: t('自定义查看器'),
+    none: t('无查看器'),
   });
 
   // ---- standard-task scoreboard wording ----
@@ -129,9 +129,9 @@
   // `unknown` is a first-class verdict, never promoted to a pass or a fail.
 
   const QUALITY_LABELS = Object.freeze({
-    passed: '质量门通过',
-    failed: '质量门未通过',
-    unknown: '质量门结论未知',
+    passed: t('质量门通过'),
+    failed: t('质量门未通过'),
+    unknown: t('质量门结论未知'),
   });
 
   const QUALITY_BADGES = Object.freeze({
@@ -141,9 +141,9 @@
   });
 
   const BASELINE_LABELS = Object.freeze({
-    beats: '优于基线',
-    behind: '未超过基线',
-    unknown: '与基线无法区分',
+    beats: t('优于基线'),
+    behind: t('未超过基线'),
+    unknown: t('与基线无法区分'),
   });
 
   /**
@@ -151,21 +151,21 @@
    * has not recorded is still shown, by its raw name and raw value.
    */
   const ERROR_METRICS = Object.freeze({
-    meanFinalPoseErrorRad: { label: '末态姿态误差', unit: 'rad', decimals: 3 },
-    trackingRmseRad: { label: '跟踪误差', unit: 'rad', decimals: 3 },
-    fallRate: { label: '跌倒率', unit: 'percent', decimals: 0 },
-    collisionRate: { label: '碰撞率', unit: 'percent', decimals: 0 },
+    meanFinalPoseErrorRad: { label: t('末态姿态误差'), unit: 'rad', decimals: 3 },
+    trackingRmseRad: { label: t('跟踪误差'), unit: 'rad', decimals: 3 },
+    fallRate: { label: t('跌倒率'), unit: 'percent', decimals: 0 },
+    collisionRate: { label: t('碰撞率'), unit: 'percent', decimals: 0 },
   });
 
-  const RANKING_METRIC_LABELS = Object.freeze({ successRateCiLow: '成功率下界' });
-  const RANKING_DIRECTION_LABELS = Object.freeze({ higher: '越高越靠前', lower: '越低越靠前' });
+  const RANKING_METRIC_LABELS = Object.freeze({ successRateCiLow: t('成功率下界') });
+  const RANKING_DIRECTION_LABELS = Object.freeze({ higher: t('越高越靠前'), lower: t('越低越靠前') });
 
   /** A run by the protocol-mock worker proves the flow, not the policy. */
-  const SCOREBOARD_MOCK_LABEL = 'Mock · 仅验证流程';
+  const SCOREBOARD_MOCK_LABEL = t('Mock · 仅验证流程');
 
-  const SCOREBOARD_EMPTY_TITLE = '还没有带评测证据的训练运行。';
+  const SCOREBOARD_EMPTY_TITLE = t('还没有带评测证据的训练运行。');
   const SCOREBOARD_EMPTY_NOTE =
-    '训练运行完成并归档评测证据后，对应机型会出现在它所做任务的排名里；还没有评测证据的运行不计入。';
+    t('训练运行完成并归档评测证据后，对应机型会出现在它所做任务的排名里；还没有评测证据的运行不计入。');
 
   // ------------------------------------------------------------------ pure
 
@@ -1004,7 +1004,6 @@
     'robot-catalog-toolbar',
     'robot-catalog-form',
     'robot-catalog-level',
-    'robot-catalog-lang',
     'robot-catalog-status',
     'robot-catalog-loading',
     'robot-catalog-list',
@@ -1058,7 +1057,6 @@
 
     const formSelect = refs['robot-catalog-form'];
     const levelSelect = refs['robot-catalog-level'];
-    const langSelect = refs['robot-catalog-lang'];
     setHidden(refs['robot-catalog-toolbar'], false);
     setFiltersEnabled(false);
 
@@ -1090,7 +1088,6 @@
       ]);
       formSelect.value = filter.form;
       levelSelect.value = filter.level;
-      langSelect.value = i18n() ? i18n().lang() : 'zh-CN';
     }
 
     /**
@@ -1101,9 +1098,6 @@
     function applyLanguage() {
       const runtime = i18n();
       if (!runtime) return;
-      const lang = runtime.lang();
-      if (lang && lang !== 'zh-CN') section.setAttribute('lang', lang);
-      else section.removeAttribute('lang');
       runtime.apply(section, doc);
       fillFilterSelects();
       if (phase !== 'idle') void load();
@@ -1418,18 +1412,11 @@
       doc.addEventListener(i18n().CHANGE_EVENT, applyLanguage);
       applyLanguage();
     } else {
-      // Without the runtime the page cannot switch language; say so instead
-      // of offering a control that does nothing.
-      langSelect.disabled = true;
       fillFilterSelects();
     }
 
     section.addEventListener('change', (event) => {
       const target = event.target;
-      if (target === langSelect) {
-        if (i18n()) i18n().setLang(target.value);
-        return;
-      }
       if (target !== formSelect && target !== levelSelect) return;
       filter = normalizeFilter({ form: formSelect.value, level: levelSelect.value });
       formSelect.value = filter.form;

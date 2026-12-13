@@ -162,13 +162,18 @@ interface RobotsViewApi {
 
 const api = (globalThis as unknown as { SimRobotsView: RobotsViewApi }).SimRobotsView;
 const here = path.dirname(fileURLToPath(import.meta.url));
-const [html, source, appSource, i18nSource, i18nCatalogSource] = await Promise.all([
+const [html, source, appSource, i18nSource] = await Promise.all([
   readFile(path.join(here, 'public', 'index.html'), 'utf8'),
   readFile(path.join(here, 'public', 'workbench-robots-view.js'), 'utf8'),
   readFile(path.join(here, 'public', 'app.js'), 'utf8'),
   readFile(path.join(here, 'public', 'i18n.js'), 'utf8'),
-  readFile(path.join(here, 'public', 'i18n', 'en', 'robots-view.js'), 'utf8'),
 ]);
+// The catalogs the page loads, in the page's order.
+const i18nCatalogSources = await Promise.all(
+  [...html.matchAll(/<script defer src="\.\/(i18n\/[^"?]+)(?:\?[^"]*)?"><\/script>/g)].map(
+    (match) => readFile(path.join(here, 'public', match[1]), 'utf8'),
+  ),
+);
 
 const openDoms: JSDOM[] = [];
 afterEach(() => {
@@ -327,7 +332,7 @@ async function openCatalog(
   if (options.language) {
     // The same order as the script tags: runtime, catalog, then the view.
     window.eval(i18nSource);
-    window.eval(i18nCatalogSource);
+    for (const catalog of i18nCatalogSources) window.eval(catalog);
     (window as unknown as { SimI18n: { setLang(language: string): boolean } }).SimI18n.setLang(
       options.language,
     );
@@ -1704,12 +1709,12 @@ describe('workbench-robots-view in English (i18n pilot)', () => {
         ]),
       { language: 'en', fetchScoreboard: async () => scorePayload() },
     );
-    expect(doc.querySelector('[data-view-section="robots"]')?.getAttribute('lang')).toBe('en');
+    // The runtime mirrors the language on <html lang> for assistive technology.
+    expect(doc.documentElement.getAttribute('lang')).toBe('en');
     expect(text('robot-catalog-title')).toBe('Robots supported by the platform');
     expect(text('robot-scoreboard-title')).toBe('Standard-task scoreboard');
     expect(text('robot-catalog-state')).toBe('Robots: 1');
     expect(byId('robot-catalog-form')?.querySelector('option')?.textContent).toBe('All forms');
-    expect((byId('robot-catalog-lang') as HTMLSelectElement).value).toBe('en');
     const card = cards()[0]?.textContent ?? '';
     for (const expected of [
       'Humanoid',
@@ -1749,8 +1754,6 @@ describe('workbench-robots-view in English (i18n pilot)', () => {
     expect(opened.text('robot-catalog-title')).toBe('平台支持的机器人');
     expect(opened.text('robot-catalog-state')).toBe('目录为空');
     expect(opened.loader).toHaveBeenCalledTimes(2);
-    expect(opened.doc.querySelector('[data-view-section="robots"]')?.hasAttribute('lang')).toBe(
-      false,
-    );
+    expect(opened.doc.documentElement.getAttribute('lang')).toBe('zh-CN');
   });
 });

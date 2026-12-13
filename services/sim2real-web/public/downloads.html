@@ -3,108 +3,113 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>插件下载 · RDK Robot Learning</title>
+    <title data-i18n="插件下载 · RDK Robot Learning">插件下载 · RDK Robot Learning</title>
     <script src="./theme-boot.js?v=2"></script>
     <link rel="stylesheet" href="./tokens.css?v=4" />
     <link rel="stylesheet" href="./experiment.css?v=studio-2" />
     <link rel="stylesheet" href="./downloads.css?v=3" />
+    <!-- i18n:scripts:start (regenerate with: npm run i18n -- html <page>) -->
+    <script defer src="./i18n.js?v=2"></script>
+    <script defer src="./i18n/downloads.html.i18n.js?v=1"></script>
+    <script defer src="./i18n/theme-boot.i18n.js?v=1"></script>
+    <!-- i18n:scripts:end -->
     <script type="module" src="./downloads-page.mjs?v=5"></script>
     <script type="module" src="./camera-ai-downloads.mjs?v=1"></script>
   </head>
   <body>
-    <a class="skip-link" href="#downloads-main">跳到插件下载内容</a>
+    <a data-i18n="跳到插件下载内容" class="skip-link" href="#downloads-main">跳到插件下载内容</a>
     <header class="experiment-header">
       <a class="experiment-brand" href="./"><span class="experiment-brand-mark" aria-hidden="true">D</span>RDK Robot Learning</a>
-      <span class="experiment-header-crumb">插件下载</span>
-      <nav class="page-subnav" aria-label="快捷导航">
-        <a href="./#overview">总览</a>
-        <a href="./workshop.html?course=dance&amp;start=1">课堂</a>
-        <a href="./?robot=originman#train/configure">训练</a>
-        <a href="./?robot=originman#evaluate">评测</a>
+      <span data-i18n="插件下载" class="experiment-header-crumb">插件下载</span>
+      <nav class="page-subnav" aria-label="快捷导航" data-i18n-aria-label="快捷导航">
+        <a data-i18n="总览" href="./#overview">总览</a>
+        <a data-i18n="课堂" href="./workshop.html?course=dance&amp;start=1">课堂</a>
+        <a data-i18n="训练" href="./?robot=originman#train/configure">训练</a>
+        <a data-i18n="评测" href="./?robot=originman#evaluate">评测</a>
       </nav>
-      <button class="page-theme-toggle" type="button" data-theme-toggle aria-label="切换明暗主题" title="切换明暗主题">◐</button>
+      <button class="page-theme-toggle" type="button" data-theme-toggle aria-label="切换明暗主题" data-i18n-aria-label="切换明暗主题" title="切换明暗主题" data-i18n-title="切换明暗主题">◐</button>
     </header>
 
     <main id="downloads-main" class="downloads-layout">
       <div class="downloads-intro">
-        <p class="eyebrow">RDK Studio 插件</p>
-        <h1>下载 RDK Robot Learning 插件</h1>
-        <p class="downloads-lead">在 RDK Studio 的对话里进入 OriginMan 舞蹈 Workshop、发起训练、查看评测与回放。安装包自带运行时，本机不需要安装 Node 或 Python，也不需要执行 npm install。</p>
+        <p data-i18n="RDK Studio 插件" class="eyebrow">RDK Studio 插件</p>
+        <h1 data-i18n="下载 RDK Robot Learning 插件">下载 RDK Robot Learning 插件</h1>
+        <p data-i18n="在 RDK Studio 的对话里进入 OriginMan 舞蹈 Workshop、发起训练、查看评测与回放。安装包自带运行时，本机不需要安装 Node 或 Python，也不需要执行 npm install。" class="downloads-lead">在 RDK Studio 的对话里进入 OriginMan 舞蹈 Workshop、发起训练、查看评测与回放。安装包自带运行时，本机不需要安装 Node 或 Python，也不需要执行 npm install。</p>
       </div>
 
       <section class="downloads-card downloads-card-primary" aria-labelledby="downloads-universal-title" data-package="universal">
         <div class="downloads-card-head">
-          <h2 id="downloads-universal-title">Studio 通用包</h2>
+          <h2 data-i18n="Studio 通用包" id="downloads-universal-title">Studio 通用包</h2>
         </div>
-        <p>内置 Apple 芯片 Mac 和 Windows x64 的 Node 运行时。</p>
-        <p class="downloads-platform"><strong>适用机型</strong>：Apple 芯片 Mac 和 Windows x64。</p>
+        <p data-i18n="内置 Apple 芯片 Mac 和 Windows x64 的 Node 运行时。">内置 Apple 芯片 Mac 和 Windows x64 的 Node 运行时。</p>
+        <p data-i18n="{1}：Apple 芯片 Mac 和 Windows x64。" class="downloads-platform"><strong data-i18n="适用机型">适用机型</strong>：Apple 芯片 Mac 和 Windows x64。</p>
         <p class="downloads-env-hint" id="downloads-env-hint" role="status" hidden></p>
         <dl class="downloads-meta">
-          <div><dt>版本</dt><dd data-field="version">读取中</dd></div>
-          <div><dt>大小</dt><dd data-field="size"></dd></div>
+          <div><dt data-i18n="版本">版本</dt><dd data-i18n="读取中" data-field="version">读取中</dd></div>
+          <div><dt data-i18n="大小">大小</dt><dd data-field="size"></dd></div>
         </dl>
         <div class="downloads-actions">
-          <a class="downloads-button" data-field="url" href="https://rdkstudio.d-robotics.cc/ducklab-mcp/plugins/rdk-robot-learning-platform-studio-universal-latest.zip" download>下载 Studio 通用包</a>
-          <button class="downloads-copy" type="button" data-copy hidden>复制 SHA-256</button>
+          <a data-i18n="下载 Studio 通用包" class="downloads-button" data-field="url" href="https://rdkstudio.d-robotics.cc/ducklab-mcp/plugins/rdk-robot-learning-platform-studio-universal-latest.zip" download>下载 Studio 通用包</a>
+          <button data-i18n="复制 SHA-256" class="downloads-copy" type="button" data-copy hidden>复制 SHA-256</button>
         </div>
         <p class="downloads-sha"><span>SHA-256</span><code data-field="sha256"></code></p>
         <ol class="downloads-steps">
-          <li>解压 ZIP，得到 <code>rdk-robot-learning-platform</code> 目录。</li>
-          <li>打开 RDK Studio，在扩展中心选择「添加 → 从目录导入插件」，选中该目录并启用；升级时勾选覆盖安装。</li>
-          <li>在扩展中心的 MCP 页对「rdk-robot-learning-platform」点击「测试连接」，成功后新建对话说「开始 OriginMan Workshop」。首次访问账号数据时按页面提示登录。</li>
+          <li data-i18n="解压 ZIP，得到 {1} 目录。">解压 ZIP，得到 <code>rdk-robot-learning-platform</code> 目录。</li>
+          <li data-i18n="打开 RDK Studio，在扩展中心选择「添加 → 从目录导入插件」，选中该目录并启用；升级时勾选覆盖安装。">打开 RDK Studio，在扩展中心选择「添加 → 从目录导入插件」，选中该目录并启用；升级时勾选覆盖安装。</li>
+          <li data-i18n="在扩展中心的 MCP 页对「rdk-robot-learning-platform」点击「测试连接」，成功后新建对话说「开始 OriginMan Workshop」。首次访问账号数据时按页面提示登录。">在扩展中心的 MCP 页对「rdk-robot-learning-platform」点击「测试连接」，成功后新建对话说「开始 OriginMan Workshop」。首次访问账号数据时按页面提示登录。</li>
         </ol>
-        <p class="downloads-muted">如果连接测试失败或 MCP 列表没有该连接，请完全退出 Studio 后运行包内的 <code>setup-studio-windows.cmd</code> 或 <code>setup-studio-macos.command</code>。安装器会准备运行时并登记连接。重新打开 Studio 后再测试连接。</p>
+        <p data-i18n="如果连接测试失败或 MCP 列表没有该连接，请完全退出 Studio 后运行包内的 {1} 或 {2}。安装器会准备运行时并登记连接。重新打开 Studio 后再测试连接。" class="downloads-muted">如果连接测试失败或 MCP 列表没有该连接，请完全退出 Studio 后运行包内的 <code>setup-studio-windows.cmd</code> 或 <code>setup-studio-macos.command</code>。安装器会准备运行时并登记连接。重新打开 Studio 后再测试连接。</p>
       </section>
 
       <details class="downloads-details" id="downloads-history" hidden>
-        <summary>历史版本</summary>
-        <p class="downloads-muted">一般只需最新版。插件版本低于平台最低支持版本时，对话中会出现升级提示。</p>
+        <summary data-i18n="历史版本">历史版本</summary>
+        <p data-i18n="一般只需最新版。插件版本低于平台最低支持版本时，对话中会出现升级提示。" class="downloads-muted">一般只需最新版。插件版本低于平台最低支持版本时，对话中会出现升级提示。</p>
         <ul class="downloads-history-list" id="downloads-history-list"></ul>
       </details>
 
       <section class="downloads-card downloads-requirements" aria-labelledby="downloads-requirements-title">
-        <h2 id="downloads-requirements-title">运行要求</h2>
+        <h2 data-i18n="运行要求" id="downloads-requirements-title">运行要求</h2>
         <ul>
-          <li>Studio 通用包内置 Windows x64 和 Apple 芯片 Mac 的 Node 24.15.0。</li>
-          <li>需要访问 <code>rdkstudio.d-robotics.cc</code>。首次登录在浏览器完成一次授权，14 天内免登录。</li>
-          <li>支持 macOS 与 Windows，不支持 Linux。训练与评测在平台的 GPU Worker 上运行，本机不需要 Python。</li>
-          <li>下载后可以校验文件：<code>shasum -a 256 &lt;文件名&gt;</code>，输出应与上面列出的 SHA-256 一致。</li>
+          <li data-i18n="Studio 通用包内置 Windows x64 和 Apple 芯片 Mac 的 Node 24.15.0。">Studio 通用包内置 Windows x64 和 Apple 芯片 Mac 的 Node 24.15.0。</li>
+          <li data-i18n="需要访问 {1}。首次登录在浏览器完成一次授权，14 天内免登录。">需要访问 <code>rdkstudio.d-robotics.cc</code>。首次登录在浏览器完成一次授权，14 天内免登录。</li>
+          <li data-i18n="支持 macOS 与 Windows，不支持 Linux。训练与评测在平台的 GPU Worker 上运行，本机不需要 Python。">支持 macOS 与 Windows，不支持 Linux。训练与评测在平台的 GPU Worker 上运行，本机不需要 Python。</li>
+          <li data-i18n="下载后可以校验文件：{1}，输出应与上面列出的 SHA-256 一致。">下载后可以校验文件：<code data-i18n="shasum -a 256 &lt;文件名&gt;">shasum -a 256 &lt;文件名&gt;</code>，输出应与上面列出的 SHA-256 一致。</li>
         </ul>
       </section>
 
       <section class="downloads-plugin" aria-labelledby="downloads-camera-title">
         <div class="downloads-plugin-head">
-          <p class="eyebrow">RDK Studio 插件</p>
+          <p data-i18n="RDK Studio 插件" class="eyebrow">RDK Studio 插件</p>
           <h2 id="downloads-camera-title">RDK Camera AI</h2>
-          <p class="downloads-lead">相机点亮、采流诊断、ISP 调参与 180 分钟视觉 Pipeline Workshop（X5 + IMX415）。它与 RDK Robot Learning 是两个相互独立的插件，按需分别安装。</p>
+          <p data-i18n="相机点亮、采流诊断、ISP 调参与 180 分钟视觉 Pipeline Workshop（X5 + IMX415）。它与 RDK Robot Learning 是两个相互独立的插件，按需分别安装。" class="downloads-lead">相机点亮、采流诊断、ISP 调参与 180 分钟视觉 Pipeline Workshop（X5 + IMX415）。它与 RDK Robot Learning 是两个相互独立的插件，按需分别安装。</p>
         </div>
 
         <section class="downloads-card" aria-labelledby="downloads-camera-package-title" data-camera-ai>
           <div class="downloads-card-head">
-            <h3 id="downloads-camera-package-title">Studio 插件包</h3>
+            <h3 data-i18n="Studio 插件包" id="downloads-camera-package-title">Studio 插件包</h3>
           </div>
-          <p>解压后从扩展中心导入。在 Studio 新对话里说「开启视觉 Workshop」即可打开课堂工作台。</p>
+          <p data-i18n="解压后从扩展中心导入。在 Studio 新对话里说「开启视觉 Workshop」即可打开课堂工作台。">解压后从扩展中心导入。在 Studio 新对话里说「开启视觉 Workshop」即可打开课堂工作台。</p>
           <dl class="downloads-meta">
-            <div><dt>版本</dt><dd data-camera-field="version">读取中</dd></div>
-            <div><dt>大小</dt><dd data-camera-field="size"></dd></div>
+            <div><dt data-i18n="版本">版本</dt><dd data-i18n="读取中" data-camera-field="version">读取中</dd></div>
+            <div><dt data-i18n="大小">大小</dt><dd data-camera-field="size"></dd></div>
           </dl>
           <div class="downloads-actions">
-            <a class="downloads-button" data-camera-field="url" href="https://rdkstudio.d-robotics.cc/ducklab-mcp/plugins/rdk-camera-ai-latest.zip" download>下载 RDK Camera AI</a>
-            <button class="downloads-copy" type="button" data-camera-copy hidden>复制 SHA-256</button>
+            <a data-i18n="下载 RDK Camera AI" class="downloads-button" data-camera-field="url" href="https://rdkstudio.d-robotics.cc/ducklab-mcp/plugins/rdk-camera-ai-latest.zip" download>下载 RDK Camera AI</a>
+            <button data-i18n="复制 SHA-256" class="downloads-copy" type="button" data-camera-copy hidden>复制 SHA-256</button>
           </div>
           <p class="downloads-sha"><span>SHA-256</span><code data-camera-field="sha256"></code></p>
           <ol class="downloads-steps">
-            <li>解压 ZIP，得到 <code>rdk-camera-workshop</code> 目录。</li>
-            <li>打开 RDK Studio，在扩展中心选择「添加 → 从目录导入插件」，选中该目录并启用；升级时勾选覆盖安装。</li>
-            <li>新建对话并发送「开启视觉 Workshop」。选中助手给出的开课选项并提交，在安全确认卡上点确认，再用本机浏览器打开助手返回的课堂链接。开课不需要连接板卡或相机。</li>
+            <li data-i18n="解压 ZIP，得到 {1} 目录。">解压 ZIP，得到 <code>rdk-camera-workshop</code> 目录。</li>
+            <li data-i18n="打开 RDK Studio，在扩展中心选择「添加 → 从目录导入插件」，选中该目录并启用；升级时勾选覆盖安装。">打开 RDK Studio，在扩展中心选择「添加 → 从目录导入插件」，选中该目录并启用；升级时勾选覆盖安装。</li>
+            <li data-i18n="新建对话并发送「开启视觉 Workshop」。选中助手给出的开课选项并提交，在安全确认卡上点确认，再用本机浏览器打开助手返回的课堂链接。开课不需要连接板卡或相机。">新建对话并发送「开启视觉 Workshop」。选中助手给出的开课选项并提交，在安全确认卡上点确认，再用本机浏览器打开助手返回的课堂链接。开课不需要连接板卡或相机。</li>
           </ol>
-          <p class="downloads-muted">本机需要 Node.js 22 或更高版本。示例图与 ISP 练习免接相机；点亮、实拍和真机调参需要连接 X5 与 d-obs 相机服务，仅训练路径需要 RoboGO 账号。</p>
+          <p data-i18n="本机需要 Node.js 22 或更高版本。示例图与 ISP 练习免接相机；点亮、实拍和真机调参需要连接 X5 与 d-obs 相机服务，仅训练路径需要 RoboGO 账号。" class="downloads-muted">本机需要 Node.js 22 或更高版本。示例图与 ISP 练习免接相机；点亮、实拍和真机调参需要连接 X5 与 d-obs 相机服务，仅训练路径需要 RoboGO 账号。</p>
         </section>
 
-        <p class="downloads-status" data-camera-status role="status">正在读取版本信息</p>
+        <p data-i18n="正在读取版本信息" class="downloads-status" data-camera-status role="status">正在读取版本信息</p>
       </section>
 
-      <p class="downloads-status" id="downloads-status" role="status">正在读取版本信息</p>
+      <p data-i18n="正在读取版本信息" class="downloads-status" id="downloads-status" role="status">正在读取版本信息</p>
     </main>
   </body>
 </html>
