@@ -2,11 +2,11 @@
   "schemaVersion": 1,
   "name": "learning-experience-extension",
   "version": "0.4.2",
-  "identitySha256": "0f26bb552710b799229c94f6838bd317ce5abe6d3cc1bd7a56a76d4ade93f17d",
+  "identitySha256": "c264021c1487b2d1e279773c8a443bbb40aae2731f8b84b3502cc982c6e9413b",
   "files": {
     "references/experience-profile-microduck.json": "4475ca96aeaebf56881054613ee7a44b6c86aa3b571e61745928f0f428752c6f",
     "references/experience-profile.json": "eae9289480fcd7fd8799bf7c09abd5ce0c17650d6a7ba689f09902bcb912daa7",
-    "scripts/experience-mcp.mjs": "3bfb6918202ca891c0c186020ba8de005e83257441e359daa9d399487fec0c60",
+    "scripts/experience-mcp.mjs": "5c190ddabd9518c2bfb78d20a26272849d0ff6074891d724162061bfb37bb838",
     "scripts/experience.mjs": "cc66d31e44f4fb09286e840896288d7225afbe0c41b6a2b71c97d219cef08e8f",
     "scripts/experiment-context.mjs": "59bd3dc740d3229c6c8a1567f3275bc8bfa1a9af8b40a616a7fc1027bd25ce87",
     "scripts/workflow-inspection.mjs": "fcc0ae25513cf3c71a2a6b29cc14e9d3aa246ae79aa206037c72e8cb2b6642a8",

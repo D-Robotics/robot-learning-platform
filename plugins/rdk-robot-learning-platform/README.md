@@ -1,8 +1,10 @@
-# RDK Robot Learning 插件（Qoder / Studio） 1.1.7
+# RDK Robot Learning 插件（Qoder / Studio） 1.1.8
 
 **RDK Studio 下载通用 ZIP，解压后从扩展中心导入插件目录。** Windows x64 和 Apple 芯片 Mac 使用随包运行时。导入后在 MCP 页测试连接，再开新对话说「开始 OriginMan Workshop」。基础 ZIP 供 Qoder 和手工配置 MCP 的宿主使用，需先运行对应的 setup。详见 [Studio 安装与首次检查](references/workshop-first-run.md)。
 
 自建算力请看 [Worker 接入协议](references/runner-contract.md)，包括 `GET /healthz` 和 `POST /train`。
+
+1.1.8 新增标准任务成绩单工具 `rdk_scoreboard_get`，回答“哪个机型在同一标准任务上做得最好”。平台按任务包的 `kind` 归并运行，每个机型取最好的一次已评测运行排名；可传 `taskId` 只看一个标准任务。数字原样来自训练运行留存的仿真评测证据：不含真机评测、仅限当前账号，没有评测证据的运行不参与排名；Mock 运行标为 Mock，质量门或是否优于基线未判定时照实显示未判定。只读，不创建任何任务。
 
 1.1.7 补上机型目录工具：`rdk_robots_list` 列出平台支持的机器人及各自的训练入口；`rdk_robot_train({robotId})` 为机型包机器人直接发起训练（平台按任务包推导起步模型，默认标准档位，只有 `training.entry=robot-pack` 的机型可从这里发起，其余会返回真实入口）。工作台机型目录同步提供「开始训练」。
 
