@@ -170,8 +170,8 @@ const [html, source, appSource, i18nSource] = await Promise.all([
 ]);
 // The catalogs the page loads, in the page's order.
 const i18nCatalogSources = await Promise.all(
-  [...html.matchAll(/<script defer src="\.\/(i18n\/[^"?]+)(?:\?[^"]*)?"><\/script>/g)].map((match) =>
-    readFile(path.join(here, 'public', match[1]), 'utf8'),
+  [...html.matchAll(/<script defer src="\.\/(i18n\/[^"?]+)(?:\?[^"]*)?"><\/script>/g)].map(
+    (match) => readFile(path.join(here, 'public', match[1]), 'utf8'),
   ),
 );
 
