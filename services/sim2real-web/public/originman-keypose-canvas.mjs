@@ -7,6 +7,7 @@
  * auto-balance hip/ankle angles, and compile multi-keyframe 50 Hz trajectories.
  */
 
+import { t } from './i18n/originman-keypose-canvas.i18n.mjs';
 import {
   clamp,
   computeOriginmanFK,
@@ -34,10 +35,10 @@ export function mountKeyposeCanvas(canvas, { onPoseChange = () => {} } = {}) {
 
   function getHandles(fk) {
     return [
-      { id: 'l_hand', label: '左手', pt: project(fk.frames.l_hand.pos), color: '#38bdf8' },
-      { id: 'r_hand', label: '右手', pt: project(fk.frames.r_hand.pos), color: '#f97316' },
-      { id: 'torso', label: '躯干重心', pt: project(fk.frames.root.pos), color: '#22c55e' },
-      { id: 'r_foot', label: '右脚抬腿', pt: project(fk.feet[1]), color: '#a855f7' },
+      { id: 'l_hand', label: t('左手'), pt: project(fk.frames.l_hand.pos), color: '#38bdf8' },
+      { id: 'r_hand', label: t('右手'), pt: project(fk.frames.r_hand.pos), color: '#f97316' },
+      { id: 'torso', label: t('躯干重心'), pt: project(fk.frames.root.pos), color: '#22c55e' },
+      { id: 'r_foot', label: t('右脚抬腿'), pt: project(fk.feet[1]), color: '#a855f7' },
     ];
   }
 
@@ -142,10 +143,10 @@ export function mountKeyposeCanvas(canvas, { onPoseChange = () => {} } = {}) {
     const marginCm = (fk.comMarginM * 100).toFixed(1);
     const label =
       fk.stability === 'safe'
-        ? `CoM 稳态 · 余量 +${marginCm} cm`
+        ? t('CoM 稳态 · 余量 +{marginCm} cm', { marginCm })
         : fk.stability === 'warn'
-          ? `CoM 临界预警 · 余量 ${marginCm} cm`
-          : `CoM 偏出脚掌！${marginCm} cm（建议一键物理找平）`;
+          ? t('CoM 临界预警 · 余量 {marginCm} cm', { marginCm })
+          : t('CoM 偏出脚掌！{marginCm} cm（建议一键物理找平）', { marginCm });
     ctx.fillText(label, 12, h - 10);
     return fk;
   }

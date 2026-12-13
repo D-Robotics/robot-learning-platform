@@ -1,4 +1,15 @@
 /* Pure, DOM-free recorded-data logic shared by the Run inspector and tests. */
+// Message lookup keyed by the Chinese source; see i18n.js. Without the
+// runtime the source is shown as written, placeholders filled.
+function uiText(source, params) {
+  const runtime = globalThis.SimI18n;
+  if (runtime && typeof runtime.t === 'function') return runtime.t(source, params);
+  return params
+    ? source.replace(/\{([A-Za-z_]\w*)\}/g, (whole, name) =>
+        Object.hasOwn(params, name) ? String(params[name]) : whole,
+    )
+    : source;
+}
 (function (root) {
   'use strict';
 
@@ -115,8 +126,8 @@
     for (const sample of frames) {
       const append = (kind, label) =>
         result.push({ elapsed: sample.t - frames[0].t, t: sample.t, kind, label });
-      if (sample.fall === true) append('fall', '跌倒');
-      if (sample.done === true) append('done', 'episode 完成');
+      if (sample.fall === true) append('fall', uiText('跌倒'));
+      if (sample.done === true) append('done', uiText('episode 完成'));
       if (typeof sample.event?.kind === 'string') {
         append(
           sample.event.kind,

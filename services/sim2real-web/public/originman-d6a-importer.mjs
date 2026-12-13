@@ -9,6 +9,7 @@
  * balance softening for residual RL shield training.
  */
 
+import { t as tr } from './i18n/originman-d6a-importer.i18n.mjs';
 import {
   clamp,
   compileOriginmanTrajectory,
@@ -199,7 +200,7 @@ export function isSqliteBuffer(input) {
 export function readSqliteActionGroup(input) {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
   if (!isSqliteBuffer(bytes)) {
-    throw new Error('文件不是有效的 SQLite3 (.d6a) 数据库格式。');
+    throw new Error(tr('文件不是有效的 SQLite3 (.d6a) 数据库格式。'));
   }
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let pageSize = dv.getUint16(16, false);
@@ -222,7 +223,7 @@ export function readSqliteActionGroup(input) {
     tables.find((t) => /^actiongroup$/i.test(t.name)) ||
     tables.find((t) => /servo\d+/i.test(t.sql)) ||
     tables[0];
-  if (!target) throw new Error('SQLite 数据库中未找到 ActionGroup 动作表。');
+  if (!target) throw new Error(tr('SQLite 数据库中未找到 ActionGroup 动作表。'));
 
   const columns = parseCreateTableColumns(target.sql);
   const rawRows = readTableBTree(bytes, pageSize, usableSize, target.rootPage);
@@ -383,9 +384,9 @@ function poseToServos(pose = {}) {
 export const ORIGINMAN_SAMPLE_D6A_PACKS = Object.freeze([
   {
     id: 'new-year-salute',
-    name: '抱拳拜年（经典 .d6a）',
+    name: tr('抱拳拜年（经典 .d6a）'),
     filename: 'originman_baoquan_salute.d6a',
-    description: '传统开环抱拳拜年动作，含鞠躬重心前倾风险，适合体验物理焕新 + RL 护盾。',
+    description: tr('传统开环抱拳拜年动作，含鞠躬重心前倾风险，适合体验物理焕新 + RL 护盾。'),
     keyframes: [
       { timeMs: 360, servos: poseToServos({}) },
       {
@@ -441,9 +442,9 @@ export const ORIGINMAN_SAMPLE_D6A_PACKS = Object.freeze([
   },
   {
     id: 'kungfu-punch',
-    name: '武术冲拳（易歪开环 .d6a）',
+    name: tr('武术冲拳（易歪开环 .d6a）'),
     filename: 'originman_kungfu_punch.d6a',
-    description: '高重心侧身冲拳老动作，原版在桌面容易侧歪，物理焕新后自动补偿髋踝平衡。',
+    description: tr('高重心侧身冲拳老动作，原版在桌面容易侧歪，物理焕新后自动补偿髋踝平衡。'),
     keyframes: [
       { timeMs: 320, servos: poseToServos({}) },
       {
@@ -487,9 +488,9 @@ export const ORIGINMAN_SAMPLE_D6A_PACKS = Object.freeze([
   },
   {
     id: 'wave-welcome',
-    name: '展台招手迎宾（.d6a）',
+    name: tr('展台招手迎宾（.d6a）'),
     filename: 'originman_wave_welcome.d6a',
-    description: '高举右臂左右招手并配合歪头眼神，适合展台互动与头身协同演示。',
+    description: tr('高举右臂左右招手并配合歪头眼神，适合展台互动与头身协同演示。'),
     keyframes: [
       { timeMs: 320, servos: poseToServos({}) },
       {
@@ -577,7 +578,7 @@ function recordToJointFrame(record) {
 
 function parseJsonOrCsvActionGroup(text) {
   const trimmed = String(text || '').trim();
-  if (!trimmed) throw new Error('动作文件内容为空。');
+  if (!trimmed) throw new Error(tr('动作文件内容为空。'));
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
     const parsed = JSON.parse(trimmed);
     const list = Array.isArray(parsed)
@@ -587,11 +588,11 @@ function parseJsonOrCsvActionGroup(text) {
         : Array.isArray(parsed.ActionGroup)
           ? parsed.ActionGroup
           : [];
-    if (!list.length) throw new Error('JSON 动作组未包含有效关键帧数组。');
+    if (!list.length) throw new Error(tr('JSON 动作组未包含有效关键帧数组。'));
     return list;
   }
   const lines = trimmed.split(/\r?\n/).filter(Boolean);
-  if (lines.length < 2) throw new Error('CSV 动作组至少需要表头和一行数据。');
+  if (lines.length < 2) throw new Error(tr('CSV 动作组至少需要表头和一行数据。'));
   const headers = lines[0].split(',').map((h) => h.trim());
   return lines.slice(1).map((line) => {
     const cols = line.split(',').map((c) => Number(c.trim()));
@@ -625,10 +626,10 @@ export function importD6aActionGroup(
     format = 'text';
     records = parseJsonOrCsvActionGroup(input);
   } else {
-    throw new Error('不支持的 .d6a 输入格式。');
+    throw new Error(tr('不支持的 .d6a 输入格式。'));
   }
 
-  if (!records.length) throw new Error('未在动作组中解析到关键帧。');
+  if (!records.length) throw new Error(tr('未在动作组中解析到关键帧。'));
 
   const keyframes = records.map((rec) => {
     const timeKey = Object.keys(rec).find((k) => /^(time|timems|duration_ms)$/i.test(k));

@@ -8,6 +8,7 @@
  * - 50 Hz trajectory capture, replay scrubbing, JSONL export, and validated 50 Hz reference export
  */
 
+import { t as tr } from './i18n/originman-sim-engine.i18n.mjs';
 import {
   clamp,
   compileOriginmanTrajectory,
@@ -24,15 +25,15 @@ import {
 export const MAX_RECORDED_FRAMES = 5000;
 
 export const ORIGINMAN_DRIVE_ACTIONS = Object.freeze({
-  'walk-forward': { label: '前进', key: 'W', linearSpeed: 0.24, yawRate: 0 },
-  'walk-backward': { label: '后退', key: 'S', linearSpeed: -0.16, yawRate: 0 },
-  'turn-left': { label: '左转', key: 'A', linearSpeed: 0, yawRate: 1.05 },
-  'turn-right': { label: '右转', key: 'D', linearSpeed: 0, yawRate: -1.05 },
+  'walk-forward': { label: tr('前进'), key: 'W', linearSpeed: 0.24, yawRate: 0 },
+  'walk-backward': { label: tr('后退'), key: 'S', linearSpeed: -0.16, yawRate: 0 },
+  'turn-left': { label: tr('左转'), key: 'A', linearSpeed: 0, yawRate: 1.05 },
+  'turn-right': { label: tr('右转'), key: 'D', linearSpeed: 0, yawRate: -1.05 },
 });
 
 export const ORIGINMAN_GESTURE_ACTIONS = Object.freeze({
   'wave-left': {
-    label: '左手挥手',
+    label: tr('左手挥手'),
     key: 'Q',
     duration: 1.7,
     pose: { l_sho_pitch: -0.42, l_sho_roll: -1.35, l_el: -0.45, l_hand: 0.28, head_pan: -0.25 },
@@ -40,7 +41,7 @@ export const ORIGINMAN_GESTURE_ACTIONS = Object.freeze({
     waveAmp: 0.42,
   },
   'wave-right': {
-    label: '右手挥手',
+    label: tr('右手挥手'),
     key: 'E',
     duration: 1.7,
     pose: { r_sho_pitch: -0.42, r_sho_roll: 1.35, r_el: 0.45, r_hand: -0.28, head_pan: 0.25 },
@@ -48,19 +49,19 @@ export const ORIGINMAN_GESTURE_ACTIONS = Object.freeze({
     waveAmp: 0.42,
   },
   'look-left': {
-    label: '左看',
+    label: tr('左看'),
     key: 'J',
     duration: 1.1,
     pose: { head_pan: -0.78, head_tilt: -0.08 },
   },
   'look-right': {
-    label: '右看',
+    label: tr('右看'),
     key: 'L',
     duration: 1.1,
     pose: { head_pan: 0.78, head_tilt: -0.08 },
   },
   nod: {
-    label: '点头',
+    label: tr('点头'),
     key: 'N',
     duration: 1.0,
     pose: { head_tilt: 0.36 },
@@ -68,7 +69,7 @@ export const ORIGINMAN_GESTURE_ACTIONS = Object.freeze({
     waveAmp: 0.14,
   },
   cheer: {
-    label: '双手欢呼',
+    label: tr('双手欢呼'),
     key: 'H',
     duration: 1.8,
     pose: {
@@ -88,7 +89,7 @@ export const ORIGINMAN_GESTURE_ACTIONS = Object.freeze({
     },
   },
   squat: {
-    label: '深蹲起立',
+    label: tr('深蹲起立'),
     key: 'K',
     duration: 1.6,
     pose: {
@@ -105,7 +106,7 @@ export const ORIGINMAN_GESTURE_ACTIONS = Object.freeze({
     },
   },
   bow: {
-    label: '鞠躬致意',
+    label: tr('鞠躬致意'),
     key: 'B',
     duration: 1.7,
     pose: {
@@ -469,7 +470,7 @@ export function createOriginmanSandboxEngine() {
 
   function exportReferenceTrajectory() {
     if (recordedRows.length < 2) {
-      throw new Error('请先录制至少 1 秒动作后再导出 50 Hz 参考轨迹。');
+      throw new Error(tr('请先录制至少 1 秒动作后再导出 50 Hz 参考轨迹。'));
     }
     const rawFrames = recordedRows.map((row) => [...row.joints]);
     return compileOriginmanTrajectory(rawFrames, { fps: ORIGINMAN_FPS }).trajectory;
