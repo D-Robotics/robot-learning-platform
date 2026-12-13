@@ -159,6 +159,163 @@ describe('DSH capability handlers', () => {
     await expect(handlers.rdk_robots_list({}, exec)).rejects.toThrow('机型目录读取失败');
   });
 
+  it('reads the standard-task scoreboard exactly as the platform ranked it', async () => {
+    const robots = [
+      {
+        rank: 1,
+        robotId: 'pack-a',
+        robotDisplayName: 'Pack A',
+        adapterId: 'rdk-pack-a',
+        taskId: 'pack-a-pose-hold',
+        taskDisplayName: 'Pack A 保持默认站姿',
+        bestRunId: 'run-a-7',
+        evaluatedRuns: 3,
+        engine: 'generic-mjcf-ppo',
+        mock: false,
+        status: 'completed',
+        qualityPassed: true,
+        successRate: 0.9135802469135802,
+        successRateCiLow: 0.8421052631578947,
+        episodes: 81,
+        baselineSuccessRate: 0.1111111111111111,
+        beatsBaseline: true,
+        errorMetric: { name: 'meanFinalPoseErrorRad', value: 0.047213 },
+        finishedAt: '2026-12-12T01:02:03.000Z',
+      },
+      {
+        rank: 2,
+        robotId: 'pack-b',
+        robotDisplayName: 'Pack B',
+        adapterId: 'rdk-pack-b',
+        taskId: 'pack-b-pose-hold',
+        taskDisplayName: 'Pack B 保持默认站姿',
+        bestRunId: 'run-b-2',
+        evaluatedRuns: 1,
+        engine: 'generic-mjcf-ppo',
+        mock: true,
+        status: 'completed',
+        qualityPassed: null,
+        successRate: 0.9135802469135802,
+        successRateCiLow: 0.8421052631578947,
+        episodes: 81,
+        baselineSuccessRate: 0.9135802469135802,
+        beatsBaseline: null,
+        errorMetric: { name: 'meanFinalPoseErrorRad', value: 0.047213 },
+        finishedAt: '2026-12-11T01:02:03.000Z',
+      },
+    ];
+    const scoreboard = {
+      ok: true,
+      total: 1,
+      tasks: [
+        {
+          taskId: 'mjcf-pose-hold',
+          taskDisplayName: '保持默认姿态（通用 MJCF 引擎）',
+          taskPacks: ['pack-a-pose-hold', 'pack-b-pose-hold'],
+          rankingMetric: 'successRateCiLow',
+          rankingDirection: 'higher',
+          robots,
+        },
+      ],
+      runsConsidered: 9,
+      runsWithoutEvaluation: 4,
+    };
+    const { fetchImpl, calls } = fakeLoopback([
+      () => ({ status: 200, body: scoreboard }),
+      () => ({ status: 200, body: scoreboard }),
+      () => ({
+        status: 200,
+        body: { ok: true, total: 0, tasks: [], runsConsidered: 2, runsWithoutEvaluation: 2 },
+      }),
+      () => ({ status: 403, body: { error: 'SIM2REAL_FORBIDDEN' } }),
+      () => ({ status: 401, body: { message: 'login required' } }),
+      // No route code and no route message: the status table and the tool's own wording apply.
+      () => ({ status: 503, body: {} }),
+      () => ({
+        status: 503,
+        body: { code: 'SIM2REAL_STORAGE_READ_ONLY', message: 'ledger is read-only' },
+      }),
+    ]);
+    const handlers = createDshCapabilityHandlers({ fetchImpl });
+    const exec = { signal: new AbortController().signal } as never;
+
+    const all = (await handlers.rdk_scoreboard_get({}, exec)) as {
+      total: number;
+      tasks: Array<{ robots: unknown[] }>;
+      runsConsidered: number;
+      runsWithoutEvaluation: number;
+    };
+    expect(all).toEqual({
+      total: 1,
+      tasks: scoreboard.tasks,
+      runsConsidered: 9,
+      runsWithoutEvaluation: 4,
+    });
+    expect(calls.at(-1)?.method).toBe('GET');
+    expect(calls.at(-1)?.path).toBe('/api/sim2real/tasks/scoreboard');
+
+    // Nothing is rounded, relabelled or decided on the platform's behalf: the
+    // long floats survive verbatim, the mock run stays flagged as mock, and an
+    // undecided quality gate / baseline verdict stays null.
+    expect(all.tasks[0].robots).toEqual(robots);
+    const serialized = JSON.stringify(all);
+    expect(serialized).toContain('0.9135802469135802');
+    expect(serialized).toContain('"mock":true');
+    expect(serialized).toContain('"qualityPassed":null');
+    expect(serialized).toContain('"beatsBaseline":null');
+
+    // The task filter travels as the route's own query parameter.
+    await handlers.rdk_scoreboard_get({ taskId: 'mjcf-pose-hold' }, exec);
+    expect(calls.at(-1)?.path).toBe('/api/sim2real/tasks/scoreboard?taskId=mjcf-pose-hold');
+
+    // A task nobody evaluated is an empty board, not an error.
+    await expect(handlers.rdk_scoreboard_get({ taskId: 'no-such-task' }, exec)).resolves.toEqual({
+      total: 0,
+      tasks: [],
+      runsConsidered: 2,
+      runsWithoutEvaluation: 2,
+    });
+
+    // Upstream failures map through the same table as the neighbouring read tools.
+    await expect(handlers.rdk_scoreboard_get({}, exec)).rejects.toMatchObject({
+      code: 'SIM2REAL_FORBIDDEN',
+      httpStatus: 403,
+      message: '标准任务成绩单读取失败',
+    });
+    await expect(handlers.rdk_scoreboard_get({}, exec)).rejects.toMatchObject({
+      code: 'AUTH_REQUIRED',
+      httpStatus: 401,
+      message: 'login required',
+      recovery: expect.stringContaining('rdk_auth_login'),
+    });
+    await expect(handlers.rdk_scoreboard_get({}, exec)).rejects.toMatchObject({
+      code: 'DSH_CAPABILITY_FAILED',
+      httpStatus: 503,
+      message: '标准任务成绩单读取失败',
+      recovery: expect.stringContaining('rdk_platform_status'),
+    });
+    await expect(handlers.rdk_scoreboard_get({}, exec)).rejects.toMatchObject({
+      code: 'SIM2REAL_STORAGE_READ_ONLY',
+      httpStatus: 503,
+      message: 'ledger is read-only',
+    });
+  });
+
+  it('adds the evidence discipline to the briefing when the scoreboard tool is bound', () => {
+    const briefing = capabilityBriefing({ rdk_scoreboard_get: async () => ({}) });
+    expect(briefing).toContain('rdk_scoreboard_get');
+    // Numbers stay verbatim, a mock run stays labelled and an undecided verdict stays undecided.
+    expect(briefing).toContain('不四舍五入');
+    expect(briefing).toContain('Mock');
+    expect(briefing).toContain('未判定');
+    expect(briefing).toContain('不含真机评测');
+    // The scoreboard is read-only, so it never joins the gated list.
+    expect(briefing).toContain('其余 1 个均为只读');
+    expect(
+      capabilityBriefing({ rdk_workspace_overview: async () => ({ ok: true }) }),
+    ).not.toContain('rdk_scoreboard_get');
+  });
+
   it('reads the canonical golden path with owner-scoped filters', async () => {
     const { fetchImpl, calls } = fakeLoopback([
       () => ({

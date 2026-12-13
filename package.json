@@ -1,6 +1,6 @@
 {
   "name": "@d-robotics/robot-learning-platform",
-  "version": "1.1.7",
+  "version": "1.1.8",
   "private": false,
   "description": "RDK-X5 × MicroDuck robot learning platform for browser simulation, RL training, model artifacts, Sim2Real evaluation, and deployment.",
   "homepage": "https://github.com/D-Robotics/robot-learning-platform#readme",

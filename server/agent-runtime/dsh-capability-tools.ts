@@ -30,6 +30,11 @@ const names: Array<[string, string, boolean]> = [
   ['rdk_compute_resources_list', '列出本地、远程和云端训练资源', true],
   ['rdk_robots_list', '列出平台可识别的机器人机型（机型目录、验证等级与能力）', true],
   [
+    'rdk_scoreboard_get',
+    '读取标准任务成绩单：同一标准任务下各机型按其最好一次已评测运行排名，可传 taskId 只看一个标准任务。数据只含训练运行留存的仿真评测证据，不含真机评测，仅限当前账号；没有评测证据的运行不参与排名。数值原样返回、不四舍五入，Mock 运行标为 Mock，质量门与是否优于基线未判定时保持未判定',
+    true,
+  ],
+  [
     'rdk_compute_resource_register',
     '为当前账号登记一台私有训练算力资源（本地或远程 GPU Worker，登记后配合 rdk_compute_resource_test 测通即可用于训练）',
     false,
@@ -135,6 +140,14 @@ export function capabilityBriefing(handlers: DshCapabilityHandlers = {}): string
   if (catalog.some((item) => item.id === 'rdk_web_search')) {
     lines.push(
       '- rdk_web_search 返回的是全网第三方信息：引用时必须注明「来自网络检索、非官方结论」，与官方文档冲突时以官方文档为准。',
+    );
+  }
+  // The scoreboard is only as trustworthy as the model's retelling of it: a
+  // rounded rate or a null verdict read as a pass would be evidence the
+  // platform never produced.
+  if (catalog.some((item) => item.id === 'rdk_scoreboard_get')) {
+    lines.push(
+      '- 转述 rdk_scoreboard_get 的标准任务成绩单时必须忠于证据：数值原样引用，不四舍五入、不换算、不补造；mock=true 的运行必须标明是 Mock；qualityPassed、beatsBaseline 为 null 时如实说「未判定」，不得说成通过或不通过；成绩单只含训练运行留存的仿真评测证据，不含真机评测，且仅限当前账号。',
     );
   }
   return lines.join('\n');
