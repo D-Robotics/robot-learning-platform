@@ -1,3 +1,14 @@
+// Message lookup keyed by the Chinese source; see i18n.js. Without the
+// runtime the source is shown as written, placeholders filled.
+function uiText(source, params) {
+  const runtime = globalThis.SimI18n;
+  if (runtime && typeof runtime.t === 'function') return runtime.t(source, params);
+  return params
+    ? source.replace(/\{([A-Za-z_]\w*)\}/g, (whole, name) =>
+        Object.hasOwn(params, name) ? String(params[name]) : whole,
+    )
+    : source;
+}
 (() => {
   'use strict';
 
@@ -159,11 +170,11 @@
     const exportButton = $('stop');
     const status = $('status-badge');
     if (runButton) {
-      runButton.textContent = running ? 'Ⅱ 暂停' : '▶ 继续';
+      runButton.textContent = running ? uiText('Ⅱ 暂停') : uiText('▶ 继续');
       runButton.setAttribute('aria-pressed', String(running));
     }
     if (recordButton) {
-      recordButton.textContent = recording ? '■ 停止录制' : '● 开始录制';
+      recordButton.textContent = recording ? uiText('■ 停止录制') : uiText('● 开始录制');
       recordButton.classList.toggle('recording', recording);
       recordButton.setAttribute('aria-pressed', String(recording));
       recordButton.disabled = !sessionId;
@@ -173,11 +184,11 @@
       const reached = latestState && distanceToGoal(latestState) <= GOAL_EPSILON;
       const collision = Boolean(latestState?.collision);
       const outcome = collision ? 'collision' : reached ? 'goal' : '';
-      status.textContent = outcome === 'collision' ? '● 发生碰撞' : outcome === 'goal' ? '● 已到达目标' : running ? (recording ? '● 录制中' : '● 运行中') : '● 已暂停';
+      status.textContent = outcome === 'collision' ? uiText('● 发生碰撞') : outcome === 'goal' ? uiText('● 已到达目标') : running ? (recording ? uiText('● 录制中') : uiText('● 运行中')) : uiText('● 已暂停');
       status.classList.toggle('paused', !running && !outcome);
       status.classList.toggle('warn', outcome === 'collision');
       if (outcome && outcome !== lastOutcome) {
-        setEvent(outcome === 'collision' ? '检测到碰撞，已记录为终止状态。' : '已到达目标点，当前距离小于 0.12 m。', outcome === 'collision' ? 'warn' : 'ok');
+        setEvent(outcome === 'collision' ? uiText('检测到碰撞，已记录为终止状态。') : uiText('已到达目标点，当前距离小于 0.12 m。'), outcome === 'collision' ? 'warn' : 'ok');
       }
       lastOutcome = outcome;
     }
@@ -246,7 +257,7 @@
       const point = worldToMap(position.x + Math.cos(angle) * distance, position.y + Math.sin(angle) * distance, width, height);
       mapContext.fillRect(point.x - 1, point.y - 1, 2, 2);
     });
-    if ($('map-readout')) $('map-readout').textContent = `目标 ${distanceToGoal(state).toFixed(2)} m`;
+    if ($('map-readout')) $('map-readout').textContent = uiText('目标 {distance} m', { distance: distanceToGoal(state).toFixed(2) });
   }
 
   function drawLidar(state) {
@@ -299,9 +310,9 @@
       const minimum = finiteScan.length ? Math.min(...finiteScan).toFixed(2) : '—';
       $('scan-readout').textContent = `${scan.length} beams · min ${minimum} m`;
     }
-    if ($('depth-readout')) $('depth-readout').textContent = depth?.available ? '可用' : '不可用';
+    if ($('depth-readout')) $('depth-readout').textContent = depth?.available ? uiText('可用') : uiText('不可用');
     if ($('progress-bar')) $('progress-bar').style.width = `${(progress * 100).toFixed(1)}%`;
-    if ($('progress-label')) $('progress-label').textContent = `目标完成度 ${Math.round(progress * 100)}%`;
+    if ($('progress-label')) $('progress-label').textContent = uiText('目标完成度 {percent}%', { percent: Math.round(progress * 100) });
     if ($('sim-time')) $('sim-time').textContent = `t = ${finite(state?.time).toFixed(2)} s`;
     updateGoalReadout();
     updateTransport();
@@ -452,7 +463,7 @@
     const image = $('depth-view');
     image.src = nextUrl;
     if (previousUrl) URL.revokeObjectURL(previousUrl);
-    if ($('depth-readout-mini')) $('depth-readout-mini').textContent = '实时 · mono8';
+    if ($('depth-readout-mini')) $('depth-readout-mini').textContent = uiText('实时 · mono8');
   }
 
   async function render(state, { forceFrame = false } = {}) {
@@ -475,7 +486,7 @@
       const now = Date.now();
       if (now - imageErrorAt > 2000) {
         imageErrorAt = now;
-        setEvent(`MuJoCo 画面暂时不可用：${error.message}`, 'warn');
+        setEvent(uiText('MuJoCo 画面暂时不可用：{message}', { message: error.message }), 'warn');
       }
     }
   }
@@ -508,8 +519,8 @@
       }
       await render(state);
     } catch (error) {
-      setConnection(false, 'MuJoCo 连接异常');
-      setEvent(`MuJoCo 服务暂时不可用：${error.message}`, 'warn');
+      setConnection(false, uiText('MuJoCo 连接异常'));
+      setEvent(uiText('MuJoCo 服务暂时不可用：{message}', { message: error.message }), 'warn');
     } finally {
       loopBusy = false;
       if (sessionId && document.visibilityState !== 'hidden') {
@@ -518,7 +529,7 @@
     }
   }
 
-  function setGoal(nextGoal, message = '目标点已更新。') {
+  function setGoal(nextGoal, message = uiText('目标点已更新。')) {
     goal = {
       x: clamp(finite(nextGoal.x), -3.5, 3.5),
       y: clamp(finite(nextGoal.y), -3.5, 3.5),
@@ -558,9 +569,9 @@
     };
     drawMap(mockState);
     if ($('map-readout')) {
-      $('map-readout').textContent = `回放 t=${finite(frame.t).toFixed(2)} s`;
+      $('map-readout').textContent = uiText('回放 t={time} s', { time: finite(frame.t).toFixed(2) });
     }
-    setEvent(`回放帧 ${replayTrace.positions.length}：position (${x.toFixed(2)}, ${y.toFixed(2)})`, 'ok');
+    setEvent(uiText('回放帧 {frame}：position ({x}, {y})', { frame: replayTrace.positions.length, x: x.toFixed(2), y: y.toFixed(2) }), 'ok');
   }
 
   // Policy trial runs entirely inside this page (microduck pattern): the
@@ -585,11 +596,11 @@
       // at <base>/vendor/ — same origin, no CDN.
       script.src = new URL('../vendor/onnxruntime-web/dist/ort.min.js', document.baseURI).toString();
       script.onload = resolve;
-      script.onerror = () => reject(new Error('ONNX 运行时脚本加载失败'));
+      script.onerror = () => reject(new Error(uiText('ONNX 运行时脚本加载失败')));
       document.head.appendChild(script);
     });
     const ort = window?.ort;
-    if (!ort) throw new Error('ONNX 运行时未正确暴露 window.ort');
+    if (!ort) throw new Error(uiText('ONNX 运行时未正确暴露 window.ort'));
     ort.env.wasm.wasmPaths = new URL('../vendor/onnxruntime-web/dist/', document.baseURI).toString();
     ort.env.wasm.numThreads = 1;
     ortRuntime = ort;
@@ -598,7 +609,7 @@
 
   async function startPolicyRun(options = {}) {
     if (policySession) {
-      setEvent('策略试跑已在进行中。', 'warn');
+      setEvent(uiText('策略试跑已在进行中。'), 'warn');
       return;
     }
     const backend = options.backend === 'board' ? 'board' : 'wasm';
@@ -607,18 +618,18 @@
     // Board mode serves actions from the board's already-loaded model, so no
     // run artifact (and no browser ONNX runtime) is needed — only the API root.
     if (backend !== 'board' && !runId) {
-      setEvent('父页面未提供 runId，无法试跑策略。', 'warn');
-      postPolicyStatus('failed', '缺少 runId。');
+      setEvent(uiText('父页面未提供 runId，无法试跑策略。'), 'warn');
+      postPolicyStatus('failed', uiText('缺少 runId。'));
       return;
     }
     if (!apiRoot) {
-      setEvent('父页面未提供 apiRoot，无法试跑策略。', 'warn');
-      postPolicyStatus('failed', '缺少 apiRoot。');
+      setEvent(uiText('父页面未提供 apiRoot，无法试跑策略。'), 'warn');
+      postPolicyStatus('failed', uiText('缺少 apiRoot。'));
       return;
     }
     if (!sessionId) {
-      setEvent('MuJoCo 会话不可用，策略试跑中止。', 'warn');
-      postPolicyStatus('failed', 'MuJoCo 会话不可用。');
+      setEvent(uiText('MuJoCo 会话不可用，策略试跑中止。'), 'warn');
+      postPolicyStatus('failed', uiText('MuJoCo 会话不可用。'));
       return;
     }
     const trial = policySession = {
@@ -631,13 +642,13 @@
       simulationId: sessionId,
       controller: new AbortController(),
     };
-    setEvent(`策略试跑开始：${backend === 'board' ? '板端推理' : `run ${runId.slice(0, 8)}`}（最多 ${policySession.maxSteps} 步）。`, 'ok');
+    setEvent(uiText('策略试跑开始：{source}（最多 {maxSteps} 步）。', { source: backend === 'board' ? uiText('板端推理') : `run ${runId.slice(0, 8)}`, maxSteps: policySession.maxSteps }), 'ok');
     if (backend === 'board') {
-      postPolicyStatus('running', '板端推理模式：物理由本仿真器计算，动作逐 tick 请求板端已加载模型。');
+      postPolicyStatus('running', uiText('板端推理模式：物理由本仿真器计算，动作逐 tick 请求板端已加载模型。'));
       runPolicyStep(trial);
       return;
     }
-    postPolicyStatus('loading', '正在加载浏览器 ONNX 运行时…');
+    postPolicyStatus('loading', uiText('正在加载浏览器 ONNX 运行时…'));
     try {
       const ort = await loadOrt();
       if (!currentPolicyTrial(trial)) return;
@@ -646,23 +657,23 @@
         { credentials: 'same-origin', cache: 'no-store', signal: trial.controller.signal, headers: { accept: 'application/octet-stream' } },
       );
       if (!currentPolicyTrial(trial)) return;
-      if (!response.ok) throw new Error(`策略字节获取失败（HTTP ${response.status}）`);
+      if (!response.ok) throw new Error(uiText('策略字节获取失败（HTTP {status}）', { status: response.status }));
       const bytes = await response.arrayBuffer();
       if (!currentPolicyTrial(trial)) return;
-      if (!bytes.byteLength) throw new Error('策略字节为空');
-      postPolicyStatus('loading', '正在编译 ONNX 模型（首次约数秒）…');
+      if (!bytes.byteLength) throw new Error(uiText('策略字节为空'));
+      postPolicyStatus('loading', uiText('正在编译 ONNX 模型（首次约数秒）…'));
       const compiled = await ort.InferenceSession.create(bytes, {
         executionProviders: ['wasm'],
         graphOptimizationLevel: 'all',
       });
       if (!currentPolicyTrial(trial)) { await compiled.release?.(); return; }
       trial.session = compiled;
-      postPolicyStatus('running', `模型已编译，开始推理（${trial.maxSteps} 步上限）。`);
+      postPolicyStatus('running', uiText('模型已编译，开始推理（{maxSteps} 步上限）。', { maxSteps: trial.maxSteps }));
       runPolicyStep(trial);
     } catch (error) {
       if (!currentPolicyTrial(trial)) return;
       const message = error instanceof Error ? error.message : String(error);
-      setEvent(`策略试跑启动失败：${message}`, 'warn');
+      setEvent(uiText('策略试跑启动失败：{message}', { message }), 'warn');
       postPolicyStatus('failed', message);
       policySession = null;
     }
@@ -676,7 +687,9 @@
     if (!currentPolicyTrial(trial) || (trial.backend !== 'board' && !trial.session)) return;
     if (trial.steps >= trial.maxSteps) {
       const reached = latestState && distanceToGoal(latestState) <= GOAL_EPSILON;
-      const message = `策略试跑结束：${trial.steps} 步${reached ? '，到达目标点。' : '，达到步数上限。'}`;
+      const message = reached
+        ? uiText('策略试跑结束：{steps} 步，到达目标点。', { steps: trial.steps })
+        : uiText('策略试跑结束：{steps} 步，达到步数上限。', { steps: trial.steps });
       setEvent(message, reached ? 'ok' : 'warn');
       postPolicyStatus('finished', message);
       policySession = null;
@@ -703,7 +716,7 @@
         const payload = await res.json().catch(() => null);
         if (!currentPolicyTrial(trial)) return;
         if (!res.ok || !payload?.ok) {
-          throw new Error(payload?.error ? `板端推理被拒绝：${payload.error}` : `板端推理失败（HTTP ${res.status}）`);
+          throw new Error(payload?.error ? uiText('板端推理被拒绝：{error}', { error: payload.error }) : uiText('板端推理失败（HTTP {status}）', { status: res.status }));
         }
         action = [finite(payload.actions?.[0]?.[0]), finite(payload.actions?.[0]?.[1])];
       } else {
@@ -737,7 +750,9 @@
       if (!currentPolicyTrial(trial)) return;
       if (distanceToGoal(next) <= GOAL_EPSILON || next?.collision) {
         const collided = Boolean(next?.collision);
-        const message = `策略试跑结束：${trial.steps} 步，${collided ? '发生碰撞。' : '到达目标点。'}`;
+        const message = collided
+          ? uiText('策略试跑结束：{steps} 步，发生碰撞。', { steps: trial.steps })
+          : uiText('策略试跑结束：{steps} 步，到达目标点。', { steps: trial.steps });
         setEvent(message, collided ? 'warn' : 'ok');
         postPolicyStatus('finished', message);
         policySession = null;
@@ -746,7 +761,7 @@
     } catch (error) {
       if (!currentPolicyTrial(trial)) return;
       const message = error instanceof Error ? error.message : String(error);
-      setEvent(`策略试跑失败：${message}`, 'warn');
+      setEvent(uiText('策略试跑失败：{message}', { message }), 'warn');
       postPolicyStatus('failed', message);
       policySession = null;
       return;
@@ -771,14 +786,14 @@
       if (policySession) {
         policySession.controller.abort();
         policySession = null;
-        setEvent('策略试跑已手动停止。', 'warn');
-        postPolicyStatus('stopped', '策略试跑已手动停止。');
+        setEvent(uiText('策略试跑已手动停止。'), 'warn');
+        postPolicyStatus('stopped', uiText('策略试跑已手动停止。'));
       }
       return;
     }
     if (data.type === 'rdk-replay-clear') {
       replayTrace = null;
-      setEvent('回放轨迹已清除，恢复实时地图。', 'ok');
+      setEvent(uiText('回放轨迹已清除，恢复实时地图。'), 'ok');
       if (latestState) drawMap(latestState);
     }
   });
@@ -792,7 +807,7 @@
 
   $('run').addEventListener('click', () => {
     running = !running;
-    setEvent(running ? '仿真继续运行。' : '仿真已暂停。', running ? 'ok' : 'warn');
+    setEvent(running ? uiText('仿真继续运行。') : uiText('仿真已暂停。'), running ? 'ok' : 'warn');
     updateTransport();
   });
 
@@ -801,11 +816,11 @@
     try {
       const state = await api(`sessions/${sessionId}/reset`, { method: 'POST' });
       running = true;
-      clearRecording('仿真已重置，录制缓存已清空。');
+      clearRecording(uiText('仿真已重置，录制缓存已清空。'));
       goalStartDistance = Math.max(distanceToGoal(state), GOAL_EPSILON);
       await render(state, { forceFrame: true });
     } catch (error) {
-      setEvent(`重置失败：${error.message}`, 'warn');
+      setEvent(uiText('重置失败：{message}', { message: error.message }), 'warn');
     }
   });
 
@@ -814,10 +829,10 @@
     if (!recording) {
       rows = [];
       recording = true;
-      setEvent('开始录制 OriginBot 8D→2D 契约数据。', 'ok');
+      setEvent(uiText('开始录制 OriginBot 8D→2D 契约数据。'), 'ok');
     } else {
       recording = false;
-      setEvent(`录制已停止，共 ${rows.length} 个样本；可导出 JSONL。`, 'ok');
+      setEvent(uiText('录制已停止，共 {rowsLength} 个样本；可导出 JSONL。', { rowsLength: rows.length }), 'ok');
     }
     updateTransport();
   });
@@ -834,13 +849,13 @@
     anchor.download = 'originbot-mujoco.jsonl';
     anchor.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 0);
-    setEvent(`已导出 ${rows.length} 个 JSONL 样本。`, 'ok');
+    setEvent(uiText('已导出 {rowsLength} 个 JSONL 样本。', { rowsLength: rows.length }), 'ok');
   });
 
   $('task-select').addEventListener('change', (event) => {
-    const cruise = event.target.value.includes('巡航');
-    setGoal(cruise ? { x: -1.1, y: 1 } : { x: 1.5, y: 0.8 }, cruise ? '已切换到定点巡航示例。' : '已切换到目标导航。');
-    clearRecording('任务已切换，录制缓存已清空。');
+    const cruise = event.target.selectedIndex === 1; // the waypoint-cruise sample: its index decides, not its (translated) label
+    setGoal(cruise ? { x: -1.1, y: 1 } : { x: 1.5, y: 0.8 }, cruise ? uiText('已切换到定点巡航示例。') : uiText('已切换到目标导航。'));
+    clearRecording(uiText('任务已切换，录制缓存已清空。'));
   });
 
   canvas.addEventListener('click', (event) => {
@@ -851,7 +866,7 @@
         x: ((event.clientX - rect.left) * canvas.width / rect.width - canvas.width / 2) / 180,
         y: (canvas.height / 2 - (event.clientY - rect.top) * canvas.height / rect.height) / 180,
       },
-      '已设置新的目标点。',
+      uiText('已设置新的目标点。'),
     );
   });
 
@@ -879,7 +894,7 @@
 
   updateGoalReadout();
   updateTransport();
-  setEvent('正在创建 OriginBot MuJoCo 会话……');
+  setEvent(uiText('正在创建 OriginBot MuJoCo 会话……'));
   api('sessions', {
     method: 'POST',
     body: JSON.stringify({
@@ -901,18 +916,18 @@
         return;
       }
       sessionId = state.id;
-      setConnection(true, 'MuJoCo 已连接');
+      setConnection(true, uiText('MuJoCo 已连接'));
       latestState = state;
       goalStartDistance = Math.max(distanceToGoal(state), GOAL_EPSILON);
       updateTransport();
       await render(state, { forceFrame: true });
-      setEvent('MuJoCo 会话已就绪，点击场景可设置目标点。', 'ok');
+      setEvent(uiText('MuJoCo 会话已就绪，点击场景可设置目标点。'), 'ok');
       loop();
     })
     .catch((error) => {
-      setConnection(false, 'MuJoCo 不可用');
+      setConnection(false, uiText('MuJoCo 不可用'));
       updateTransport();
-      setEvent(`MuJoCo 服务不可用：${error.message}`, 'warn');
+      setEvent(uiText('MuJoCo 服务不可用：{message}', { message: error.message }), 'warn');
     });
 
   const backLink = $('sim-back-workbench');

@@ -1,0 +1,52 @@
+// English messages for `originbot-sim/index.html`, keyed by the Chinese source; see i18n.js.
+// Keys are refreshed with `npm run i18n -- dump <file>`; translations are written here.
+(function (root) {
+  'use strict';
+  const messages = {
+    'OriginBot · 目标导航仿真': 'OriginBot · Goal navigation simulation',
+    'OriginBot 目标导航仿真': 'OriginBot goal navigation simulation',
+    '验证策略的运动效果，观察传感器反馈，再导出可复现的轨迹。': 'Check how the policy moves, watch the sensor feedback, then export a reproducible trajectory.',
+    '20 Hz 控制': '20 Hz control',
+    '← 返回工作台': '← Back to the workbench',
+    '连接 MuJoCo…': 'Connecting to MuJoCo…',
+    '目标导航工作区': 'Goal navigation workspace',
+    '点击场景放置目标；策略会自动驾驶到目标点。': 'Click the scene to place a goal; the policy drives there on its own.',
+    'OriginBot 仿真场景；点击场景设置目标点': 'OriginBot simulation scene; click the scene to set a goal',
+    '点击设置目标点': 'Click to set a goal',
+    '传感器视图': 'Sensor views',
+    '导航地图': 'Navigation map',
+    '世界坐标 · 俯视': 'World coordinates · top view',
+    'OriginBot 俯视导航地图': 'OriginBot top-view navigation map',
+    '等待扫描': 'Waiting for a scan',
+    'OriginBot 激光雷达扫描': 'OriginBot LiDAR scan',
+    '等待帧': 'Waiting for a frame',
+    '深度相机预览': 'Depth camera preview',
+    '仿真控制': 'Simulation controls',
+    'Ⅱ 暂停': 'Ⅱ Pause',
+    '↺ 重置': '↺ Reset',
+    '● 开始录制': '● Start recording',
+    '↓ 导出 JSONL': '↓ Export JSONL',
+    '当前动作任务': 'Current motion task',
+    '目标导航': 'Goal navigation',
+    '定点巡航（示例）': 'Waypoint cruise (sample)',
+    '选择任务后，仿真器会自动生成对应的控制轨迹。': 'Once a task is chosen, the simulator generates the matching control trajectory automatically.',
+    '当前目标点': 'Current goal',
+    '实时状态': 'Live status',
+    '线速度': 'Linear velocity',
+    '角速度': 'Angular velocity',
+    '距离目标': 'Distance to goal',
+    '录制样本': 'Recorded samples',
+    '激光扫描': 'LiDAR scan',
+    '深度帧': 'Depth frames',
+    '等待中': 'Waiting',
+    '目标完成度 0%': 'Goal progress 0%',
+    '操作反馈': 'Activity',
+    '调试数据': 'Debug data',
+    '展开查看实时契约': 'Expand to see the live contract',
+    '观测 / sensors': 'Observation / sensors',
+    '动作 / cmd_vel': 'Action / cmd_vel',
+    '仿真数据用于策略预览与回放；真实设备部署前仍需通过板端证据门禁。': 'Simulation data is for policy preview and replay; deploying to a real device still requires passing the board evidence gate.',
+  };
+  if (typeof module === 'object' && module.exports) module.exports = messages;
+  if (root.SimI18n) root.SimI18n.register('en', messages);
+})(typeof globalThis !== 'undefined' ? globalThis : window);

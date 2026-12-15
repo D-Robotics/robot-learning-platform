@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>MicroDuck 仿真资源未挂载 · RDK Robot Learning</title>
+    <title data-i18n="MicroDuck 仿真资源未挂载 · RDK Robot Learning">MicroDuck 仿真资源未挂载 · RDK Robot Learning</title>
     <link rel="icon" type="image/svg+xml" href="__RDK_SIM2REAL_BASE_PATH__/favicon.svg" />
     <script src="__RDK_SIM2REAL_BASE_PATH__/theme-boot.js?v=2"></script>
     <link rel="stylesheet" href="__RDK_SIM2REAL_BASE_PATH__/tokens.css?v=4" />
@@ -21,14 +21,18 @@
     </style>
   </head>
   <body>
-    <button class="page-theme-toggle" type="button" data-theme-toggle aria-label="切换明暗主题" title="切换明暗主题">◐</button>
+    <button class="page-theme-toggle" type="button" data-theme-toggle aria-label="切换明暗主题" data-i18n-aria-label="切换明暗主题" title="切换明暗主题" data-i18n-title="切换明暗主题">◐</button>
     <main>
-      <h1>MicroDuck 仿真资源尚未挂载</h1>
-      <p>Sim2Real 服务已正常运行，但浏览器版 MicroDuck 是一个独立发布的静态资源包，当前服务器还没有配置它。</p>
-      <p class="note">管理员：将上游 release 解压到 <code>RDK_SIM2REAL_MICRODUCK_ROOT</code> 指定目录，或配置经过校验的 <code>RDK_SIM2REAL_MICRODUCK_URL</code>，然后重启服务。</p>
-      <p>在仿真资源就绪前，你仍可以在工作台中登记模型、校验契约、运行无 CUDA Mock 流程和查看部署预检计划。</p>
+      <h1 data-i18n="MicroDuck 仿真资源尚未挂载">MicroDuck 仿真资源尚未挂载</h1>
+      <p data-i18n="Sim2Real 服务已正常运行，但浏览器版 MicroDuck 是一个独立发布的静态资源包，当前服务器还没有配置它。">Sim2Real 服务已正常运行，但浏览器版 MicroDuck 是一个独立发布的静态资源包，当前服务器还没有配置它。</p>
+      <p data-i18n="管理员：将上游 release 解压到 {1} 指定目录，或配置经过校验的 {2}，然后重启服务。" class="note">管理员：将上游 release 解压到 <code>RDK_SIM2REAL_MICRODUCK_ROOT</code> 指定目录，或配置经过校验的 <code>RDK_SIM2REAL_MICRODUCK_URL</code>，然后重启服务。</p>
+      <p data-i18n="在仿真资源就绪前，你仍可以在工作台中登记模型、校验契约、运行无 CUDA Mock 流程和查看部署预检计划。">在仿真资源就绪前，你仍可以在工作台中登记模型、校验契约、运行无 CUDA Mock 流程和查看部署预检计划。</p>
       <!-- Resolved with the configured mount prefix so nested /mujoco/microduck/* paths stay valid. -->
-      <a href="__RDK_SIM2REAL_BASE_PATH__/#simulate">返回 Sim2Real 工作台</a>
+      <a data-i18n="返回 Sim2Real 工作台" href="__RDK_SIM2REAL_BASE_PATH__/#simulate">返回 Sim2Real 工作台</a>
     </main>
+  <!-- i18n:scripts:start (regenerate with: npm run i18n -- html <page>) -->
+  <script defer src="./i18n.js?v=2"></script>
+  <script defer src="./i18n/microduck-unavailable.html.i18n.js?v=1"></script>
+  <!-- i18n:scripts:end -->
   </body>
 </html>
