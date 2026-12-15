@@ -5,6 +5,7 @@
  *    spotlight vs comedic stumbling policies.
  */
 
+import { t } from './i18n/originman-stage-arena.i18n.mjs';
 import {
   clamp,
   computeOriginmanFK,
@@ -19,29 +20,29 @@ import { synthesizeViralRetargetPreset } from './originman-pose-capture.mjs';
 export const DUEL_PRESETS = Object.freeze([
   {
     id: 'pd-vs-rl-push',
-    label: '抗推 1v1：基础 PD vs RL 残差护盾',
+    label: t('抗推 1v1：基础 PD vs RL 残差护盾'),
     kind: 'push',
-    leftName: '左台 · 基础 PD',
-    rightName: '右台 · RL 残差护盾',
+    leftName: t('左台 · 基础 PD'),
+    rightName: t('右台 · RL 残差护盾'),
     leftProfile: 'baseline-pd',
     rightProfile: 'rl-shield',
   },
   {
     id: 'ice-duel-push',
-    label: '冰面暗箭 1v1：A 组 PD vs B 组 RL',
+    label: t('冰面暗箭 1v1：A 组 PD vs B 组 RL'),
     kind: 'push',
-    leftName: 'A 组 · 常规站姿',
-    rightName: 'B 组 · 冰面抗扰 RL',
+    leftName: t('A 组 · 常规站姿'),
+    rightName: t('B 组 · 冰面抗扰 RL'),
     leftProfile: 'baseline-pd',
     rightProfile: 'rl-shield',
     chaos: { frictionScale: 0.26, payloadKg: 0.25, earthquakeAmpDeg: 1.8 },
   },
   {
     id: 'dance-pk',
-    label: '斗舞 1v1：原始开环 vs 柔化 RL 跟跳',
+    label: t('斗舞 1v1：原始开环 vs 柔化 RL 跟跳'),
     kind: 'dance',
-    leftName: '左台 · 原始开环轨迹',
-    rightName: '右台 · 物理柔化 + RL',
+    leftName: t('左台 · 原始开环轨迹'),
+    rightName: t('右台 · 物理柔化 + RL'),
   },
 ]);
 
@@ -96,14 +97,14 @@ export function createDuelEngine(presetId = 'pd-vs-rl-push') {
       const b = rightSim.step(dt);
       const verdict =
         a.fallen && !b.fallen
-          ? `${preset.rightName} 完胜！（对手已跌倒）`
+          ? t('{rightName} 完胜！（对手已跌倒）', { rightName: preset.rightName })
           : b.fallen && !a.fallen
-            ? `${preset.leftName} 胜出！`
+            ? t('{leftName} 胜出！', { leftName: preset.leftName })
             : a.fallen && b.fallen
-              ? '双双翻车，平局！'
+              ? t('双双翻车，平局！')
               : b.peakTiltDeg + 1 < a.peakTiltDeg
-                ? `${preset.rightName} 领先（峰值倾角低 ${(a.peakTiltDeg - b.peakTiltDeg).toFixed(1)}°）`
-                : '势均力敌 · 点击施加同步冲击！';
+                ? t('{rightName} 领先（峰值倾角低 {degrees}°）', { rightName: preset.rightName, degrees: (a.peakTiltDeg - b.peakTiltDeg).toFixed(1) })
+                : t('势均力敌 · 点击施加同步冲击！');
       return {
         mode: 'duel',
         preset,
@@ -148,7 +149,7 @@ export function createDuelEngine(presetId = 'pd-vs-rl-push') {
     return {
       mode: 'duel',
       preset,
-      verdict: `${preset.rightName} 重心余量更稳（倾角 ${rightTiltDeg}° vs ${leftTiltDeg}°）`,
+      verdict: t('{rightName} 重心余量更稳（倾角 {rightTiltDeg}° vs {leftTiltDeg}°）', { rightName: preset.rightName, rightTiltDeg, leftTiltDeg }),
       actors: [
         {
           label: preset.leftName,
@@ -192,16 +193,16 @@ export function createDuelEngine(presetId = 'pd-vs-rl-push') {
 }
 
 const DEFAULT_SQUAD_ROSTER = [
-  { group: '1 组 · C位王牌', stability: 0.98, phaseJitter: 0.0, fallAtSec: null },
-  { group: '2 组 · 稳健跟跳', stability: 0.93, phaseJitter: 0.06, fallAtSec: null },
-  { group: '3 组 · 精准卡拍', stability: 0.9, phaseJitter: -0.05, fallAtSec: null },
-  { group: '4 组 · 轻度抖腿', stability: 0.74, phaseJitter: 0.14, fallAtSec: null },
-  { group: '5 组 · 极限救场', stability: 0.65, phaseJitter: -0.18, fallAtSec: null },
-  { group: '6 组 · 喜剧翻车王', stability: 0.32, phaseJitter: 0.28, fallAtSec: 3.2 },
-  { group: '7 组 · 丝滑长训', stability: 0.94, phaseJitter: 0.04, fallAtSec: null },
-  { group: '8 组 · 过拟合选手', stability: 0.42, phaseJitter: -0.32, fallAtSec: 4.6 },
-  { group: '9 组 · 节奏大师', stability: 0.91, phaseJitter: -0.03, fallAtSec: null },
-  { group: '10 组 · 躺平摸鱼', stability: 0.25, phaseJitter: 0.4, fallAtSec: 2.1 },
+  { group: t('1 组 · C位王牌'), stability: 0.98, phaseJitter: 0.0, fallAtSec: null },
+  { group: t('2 组 · 稳健跟跳'), stability: 0.93, phaseJitter: 0.06, fallAtSec: null },
+  { group: t('3 组 · 精准卡拍'), stability: 0.9, phaseJitter: -0.05, fallAtSec: null },
+  { group: t('4 组 · 轻度抖腿'), stability: 0.74, phaseJitter: 0.14, fallAtSec: null },
+  { group: t('5 组 · 极限救场'), stability: 0.65, phaseJitter: -0.18, fallAtSec: null },
+  { group: t('6 组 · 喜剧翻车王'), stability: 0.32, phaseJitter: 0.28, fallAtSec: 3.2 },
+  { group: t('7 组 · 丝滑长训'), stability: 0.94, phaseJitter: 0.04, fallAtSec: null },
+  { group: t('8 组 · 过拟合选手'), stability: 0.42, phaseJitter: -0.32, fallAtSec: 4.6 },
+  { group: t('9 组 · 节奏大师'), stability: 0.91, phaseJitter: -0.03, fallAtSec: null },
+  { group: t('10 组 · 躺平摸鱼'), stability: 0.25, phaseJitter: 0.4, fallAtSec: 2.1 },
 ];
 
 /**
@@ -302,7 +303,7 @@ export function createSquadShowcaseEngine({ count = 6, formation = 'chevron', bp
       count: squadCount,
       standingCount,
       elapsed: Number(elapsed.toFixed(2)),
-      summary: `全班齐舞 · ${standingCount}/${squadCount} 台稳站（C 位：${roster[0].group}）`,
+      summary: t('全班齐舞 · {standingCount}/{squadCount} 台稳站（C 位：{center}）', { standingCount, squadCount, center: roster[0].group }),
       actors,
     };
   }

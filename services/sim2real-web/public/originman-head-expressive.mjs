@@ -8,19 +8,20 @@
  * module exports an aligned sidecar track.
  */
 
+import { t } from './i18n/originman-head-expressive.i18n.mjs';
 import { clamp, ORIGINMAN_FPS } from './originman-kinematics.mjs';
 
 export const HEAD_PAN_LIMIT = 1.05;
 export const HEAD_TILT_LIMIT = 0.5;
 
 export const HEAD_MODES = Object.freeze([
-  { id: 'off', label: '锁定归中' },
-  { id: 'beat-nod', label: '节拍点头' },
-  { id: 'arm-follow', label: '跟随摆臂' },
-  { id: 'pointer-track', label: '盯紧鼠标' },
-  { id: 'face-track', label: '镜头追踪' },
-  { id: 'push-react', label: '受推戏精' },
-  { id: 'manual', label: '手动微调' },
+  { id: 'off', label: t('锁定归中') },
+  { id: 'beat-nod', label: t('节拍点头') },
+  { id: 'arm-follow', label: t('跟随摆臂') },
+  { id: 'pointer-track', label: t('盯紧鼠标') },
+  { id: 'face-track', label: t('镜头追踪') },
+  { id: 'push-react', label: t('受推戏精') },
+  { id: 'manual', label: t('手动微调') },
 ]);
 
 const MOOD_COLORS = Object.freeze({
@@ -131,28 +132,28 @@ export function createHeadExpressiveController(initial = {}) {
       targetPan = 0;
       targetTilt = 0;
       nextMood = 'calm';
-      label = '头部锁定';
+      label = t('头部锁定');
     } else if (mode === 'manual') {
       targetPan = manualPan;
       targetTilt = manualTilt;
       nextMood = 'curious';
-      label = '手动视角';
+      label = t('手动视角');
     } else if (mode === 'pointer-track') {
       targetPan = clamp(-pointerX * 0.92, -HEAD_PAN_LIMIT, HEAD_PAN_LIMIT);
       targetTilt = clamp(pointerY * 0.42, -HEAD_TILT_LIMIT, HEAD_TILT_LIMIT);
       nextMood = 'curious';
-      label = '盯紧鼠标';
+      label = t('盯紧鼠标');
     } else if (mode === 'face-track') {
       if (faceConfidence > 0.15) {
         targetPan = clamp(-faceX * 0.88, -HEAD_PAN_LIMIT, HEAD_PAN_LIMIT);
         targetTilt = clamp(faceY * 0.38, -HEAD_TILT_LIMIT, HEAD_TILT_LIMIT);
         nextMood = 'curious';
-        label = '已锁定镜头人物';
+        label = t('已锁定镜头人物');
       } else {
         targetPan = Math.sin(time * 0.8) * 0.25;
         targetTilt = -0.05;
         nextMood = 'calm';
-        label = '搜寻镜头人物';
+        label = t('搜寻镜头人物');
       }
     } else if (mode === 'arm-follow') {
       const lShoPitch = Number(joints?.[12] ?? joints?.l_sho_pitch ?? 0);
@@ -166,30 +167,30 @@ export function createHeadExpressiveController(initial = {}) {
       targetPan = bias;
       targetTilt = elevation;
       nextMood = 'groove';
-      label = leftActivity >= rightActivity ? '目光跟随左臂' : '目光跟随右臂';
+      label = leftActivity >= rightActivity ? t('目光跟随左臂') : t('目光跟随右臂');
     } else if (mode === 'push-react') {
       if (reactionTimer > 0) {
         const pulse = Math.sin((reactionTimer / 0.72) * Math.PI);
         targetPan = clamp(reactionDir * 0.78 * pulse, -HEAD_PAN_LIMIT, HEAD_PAN_LIMIT);
         targetTilt = clamp(-0.26 * pulse, -HEAD_TILT_LIMIT, HEAD_TILT_LIMIT);
         nextMood = 'startled';
-        label = '慌张歪头救场！';
+        label = t('慌张歪头救场！');
       } else if (smugTimer > 0) {
         const nod = Math.sin(((0.95 - smugTimer) / 0.95) * Math.PI * 2);
         targetPan = 0.14 * Math.sin((0.95 - smugTimer) * 5);
         targetTilt = clamp(-0.18 + 0.16 * nod, -HEAD_TILT_LIMIT, HEAD_TILT_LIMIT);
         nextMood = 'smug';
-        label = '稳住！傲娇回正';
+        label = t('稳住！傲娇回正');
       } else if (Math.abs(tiltDeg) > 6) {
         targetPan = clamp(-Math.sign(tiltDeg) * 0.45, -HEAD_PAN_LIMIT, HEAD_PAN_LIMIT);
         targetTilt = -0.14;
         nextMood = 'startled';
-        label = '感知倾角调整';
+        label = t('感知倾角调整');
       } else {
         targetPan = Math.sin(time * 1.1) * 0.12;
         targetTilt = Math.sin(time * 2.2) * 0.04;
         nextMood = 'calm';
-        label = '警戒待机';
+        label = t('警戒待机');
       }
     } else {
       // beat-nod (default)
@@ -201,7 +202,7 @@ export function createHeadExpressiveController(initial = {}) {
       targetPan = clamp(sway, -HEAD_PAN_LIMIT, HEAD_PAN_LIMIT);
       targetTilt = clamp(nod, -HEAD_TILT_LIMIT, HEAD_TILT_LIMIT);
       nextMood = 'groove';
-      label = `节拍卡点 · ${Math.round(bpm)} BPM`;
+      label = t('节拍卡点 · {bpm} BPM', { bpm: Math.round(bpm) });
     }
 
     // Push panic overrides beat/arm when actively struck in live sim
@@ -210,7 +211,7 @@ export function createHeadExpressiveController(initial = {}) {
       targetPan = clamp(reactionDir * 0.8 * pulse, -HEAD_PAN_LIMIT, HEAD_PAN_LIMIT);
       targetTilt = clamp(-0.24 * pulse, -HEAD_TILT_LIMIT, HEAD_TILT_LIMIT);
       nextMood = 'startled';
-      label = '受到侧推 · 慌张歪头';
+      label = t('受到侧推 · 慌张歪头');
     }
 
     // Critically damped spring filter for smooth natural servo motion

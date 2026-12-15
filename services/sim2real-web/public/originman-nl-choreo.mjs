@@ -6,6 +6,7 @@
  * page, and Node unit tests with zero external LLM API key dependency.
  */
 
+import { t } from './i18n/originman-nl-choreo.i18n.mjs';
 const FPS = 50;
 const MIN_BPM = 80;
 const MAX_BPM = 140;
@@ -21,23 +22,23 @@ const HANDOFF_TTL_MS = 30 * 60 * 1000;
 export const ORIGINMAN_SAFETY_TIERS = {
   tier1: {
     id: 'tier1',
-    shortLabel: '真机稳',
-    badgeLabel: 'T1 真机首秀推荐',
-    hint: '双脚稳站、上肢与礼仪为主，Sim2Real 真机落地成功率最高。',
+    shortLabel: t('真机稳'),
+    badgeLabel: t('T1 真机首秀推荐'),
+    hint: t('双脚稳站、上肢与礼仪为主，Sim2Real 真机落地成功率最高。'),
     rank: 1,
   },
   tier2: {
     id: 'tier2',
-    shortLabel: '扶机',
-    badgeLabel: 'T2 扶机进阶',
-    hint: '包含踏步、小步转身、下蹲或重心转移，上机建议先用 --safe 扶机渐进验证。',
+    shortLabel: t('扶机'),
+    badgeLabel: t('T2 扶机进阶'),
+    hint: t('包含踏步、小步转身、下蹲或重心转移，上机建议先用 --safe 扶机渐进验证。'),
     rank: 2,
   },
   tier3: {
     id: 'tier3',
-    shortLabel: '高难',
-    badgeLabel: 'T3 高难实验',
-    hint: '含单腿踢腿、快速移步、低姿下地或超长曲目，真机跌倒风险高，建议先充分仿真验证。',
+    shortLabel: t('高难'),
+    badgeLabel: t('T3 高难实验'),
+    hint: t('含单腿踢腿、快速移步、低姿下地或超长曲目，真机跌倒风险高，建议先充分仿真验证。'),
     rank: 3,
   },
 };
@@ -100,98 +101,100 @@ export function maxSafetyTierOfBlocks(blocks = []) {
 
 /**
  * Semantic concept dictionary mapping Chinese/English user phrases to ranked
- * OriginMan catalog motion IDs + fallback keyword patterns.
+ * OriginMan catalog motion IDs + fallback keyword patterns. The keywords are
+ * looked up inside motion names and ids exactly as the catalog sends them, so
+ * they are patterns rather than copy (`i18n-protocol`).
  */
 const ACTION_CONCEPTS = [
   {
     key: 'wave',
-    label: '打招呼挥手',
+    label: t('打招呼挥手'),
     re: /打招呼|挥手|招手|问好|迎宾|开场问候|你好|hello|wave|greet/i,
     ids: ['wave', 'huibi', 'go_hand_up1', 'example-arms'],
-    keywords: ['挥动', '打招呼', '挥臂', '抬手', '摆臂'],
+    keywords: ['挥动', '打招呼', '挥臂', '抬手', '摆臂'], // i18n-protocol
   },
   {
     key: 'bow',
-    label: '鞠躬致谢',
+    label: t('鞠躬致谢'),
     re: /鞠躬|致谢|谢幕|拜年|拱手|抱拳|敬礼|收势|行礼|结束礼|bow|salute/i,
     ids: ['bow', 'lift_down', 'toulan_b', 'wave'],
-    keywords: ['鞠躬', '收势', '提起', '放下'],
+    keywords: ['鞠躬', '收势', '提起', '放下'], // i18n-protocol
   },
   {
     key: 'raise',
-    label: '双臂高举欢呼',
+    label: t('双臂高举欢呼'),
     re: /欢呼|高举|托举|举手|庆祝|喜庆|加油|展开|亮相|cheer|raise|overhead/i,
     ids: ['toulan_0', 'toulan_a', 'lift_up', 'lift_down', 'go_hand_up1'],
-    keywords: ['高举', '托举', '抬手', '提起'],
+    keywords: ['高举', '托举', '抬手', '提起'], // i18n-protocol
   },
   {
     key: 'sweep',
-    label: '挥臂横扫',
+    label: t('挥臂横扫'),
     re: /挥臂|横扫|摆臂|甩手|摇摆|舞动|节拍|律动|sweep|arms|swing/i,
     ids: ['huibi', 'example-arms', 'toulan_b', 'lift_down', 'go_hand_up1'],
-    keywords: ['挥臂', '摆臂', '横扫', '推'],
+    keywords: ['挥臂', '摆臂', '横扫', '推'], // i18n-protocol
   },
   {
     key: 'push',
-    label: '双臂前推',
+    label: t('双臂前推'),
     re: /前推|推掌|伸手|递出|推出|抓|push|reach|grab/i,
     ids: ['toulan_b', 'grab_stand_right', 'grab_stand_left', 'go_hand_up1'],
-    keywords: ['前推', '前伸', '抬手'],
+    keywords: ['前推', '前伸', '抬手'], // i18n-protocol
   },
   {
     key: 'kungfu',
-    label: '功夫出拳',
+    label: t('功夫出拳'),
     re: /功夫|武术|寸拳|出拳|冲拳|上勾拳|咏春|拳法|套路|punch|kungfu|fist/i,
     ids: ['wing_chun', 'right_uppercut', 'left_uppercut', 'huibi', 'toulan_b'],
-    keywords: ['拳', '咏春', '冲', '挥臂'],
+    keywords: ['拳', '咏春', '冲', '挥臂'], // i18n-protocol
   },
   {
     key: 'step',
-    label: '原地踏步',
+    label: t('原地踏步'),
     re: /踏步|走步|步伐|律动步|前进|后退|迈步|step|march|walk/i,
     ids: ['stepping', 'go_forward_one_small_step', 'back_one_step', 'go_forward_end'],
-    keywords: ['踏步', '小步', '后退一步'],
+    keywords: ['踏步', '小步', '后退一步'], // i18n-protocol
   },
   {
     key: 'twist',
-    label: '扭髋摇摆',
+    label: t('扭髋摇摆'),
     re: /扭腰|扭髋|扭动|摇摆|扭一扭|twist|groove|sway/i,
     ids: ['twist', 'huibi', 'stepping'],
-    keywords: ['扭转', '挥臂', '踏步'],
+    keywords: ['扭转', '挥臂', '踏步'], // i18n-protocol
   },
   {
     key: 'squat',
-    label: '轻深蹲起身',
+    label: t('轻深蹲起身'),
     re: /深蹲|下蹲|蹲起|屈膝|俯身|squat|crouch|dip/i,
     ids: ['squat-down-sim', 'squat-up-sim', 'put_down2', 'bow'],
-    keywords: ['下蹲', '起身', '弯腰'],
+    keywords: ['下蹲', '起身', '弯腰'], // i18n-protocol
   },
   {
     key: 'turn',
-    label: '小步转身',
+    label: t('小步转身'),
     re: /转身|左转|右转|横移|侧移|turn|shift/i,
     ids: ['turn_left_small_step_a', 'turn_right_small_step_a', 'left_move_10', 'right_move_10'],
-    keywords: ['小步转身', '横移', '转身'],
+    keywords: ['小步转身', '横移', '转身'], // i18n-protocol
   },
   {
     key: 'kick',
-    label: '前踢腿',
+    label: t('前踢腿'),
     re: /踢腿|前踢|射门|踢球|金鸡独立|kick|shot/i,
     ids: ['right_kick', 'left_kick', 'right_shot-sim', 'left_shot-sim'],
-    keywords: ['前踢', '踢'],
+    keywords: ['前踢', '踢'], // i18n-protocol
   },
   {
     key: 'stand',
-    label: '站姿定格',
+    label: t('站姿定格'),
     re: /立正|定格|暂停|静止|站稳|pose|hold|stand/i,
     ids: ['stand_slow', 'stand', 'toulan_a'],
-    keywords: ['站立', '定格'],
+    keywords: ['站立', '定格'], // i18n-protocol
   },
 ];
 
 const THEME_RECIPES = [
   {
-    name: '喜庆迎宾 / 拜年首秀',
+    name: t('喜庆迎宾 / 拜年首秀'),
     re: /迎宾|拜年|喜庆|春节|新年|问候|接待|首秀|演示|展示|稳站|开场|hello|welcome|greeting/i,
     bpm: 96,
     transitionSeconds: 0.54,
@@ -199,7 +202,7 @@ const THEME_RECIPES = [
     fallbackIds: ['wave', 'toulan_0', 'huibi', 'lift_down', 'bow'],
   },
   {
-    name: '功夫武术套路',
+    name: t('功夫武术套路'),
     re: /武术|功夫|咏春|拳|太极|英雄|帅气|酷|kungfu|martial|punch/i,
     bpm: 104,
     transitionSeconds: 0.52,
@@ -207,7 +210,7 @@ const THEME_RECIPES = [
     fallbackIds: ['wing_chun', 'right_uppercut', 'left_uppercut', 'huibi', 'bow'],
   },
   {
-    name: '活力节拍律动舞',
+    name: t('活力节拍律动舞'),
     re: /活力|节奏|节拍|律动|动感|蹦迪|街舞|劲舞|跳舞|燃|嗨|dance|groovy|energetic/i,
     bpm: 108,
     transitionSeconds: 0.5,
@@ -215,7 +218,7 @@ const THEME_RECIPES = [
     fallbackIds: ['wave', 'huibi', 'stepping', 'twist', 'toulan_0', 'bow'],
   },
   {
-    name: '舒缓热身 / 稳态伸展',
+    name: t('舒缓热身 / 稳态伸展'),
     re: /舒缓|轻柔|慢|热身|伸展|放松|优雅|温柔|稳一点|gentle|slow|calm|stretch/i,
     bpm: 88,
     transitionSeconds: 0.64,
@@ -376,10 +379,10 @@ export function compileNaturalLanguageDance(
   const raw = String(prompt ?? '').trim();
   const motions = Array.isArray(catalog?.motions) ? catalog.motions : [];
   if (!raw) {
-    return { ok: false, error: '请输入想要编排或修改的舞蹈描述，例如「15 秒真机首秀迎宾舞」。' };
+    return { ok: false, error: t('请输入想要编排或修改的舞蹈描述，例如「15 秒真机首秀迎宾舞」。') };
   }
   if (!motions.length) {
-    return { ok: false, error: '动作库尚未加载完成，请稍后再试。' };
+    return { ok: false, error: t('动作库尚未加载完成，请稍后再试。') };
   }
 
   const byId = new Map(motions.map((m) => [m.id, m]));
@@ -413,6 +416,8 @@ export function compileNaturalLanguageDance(
     let blocks = normalizedDraftBlocks.map((b) => ({ ...b }));
     const explicitBpm = parseExplicitBpm(raw);
     const explicitTrans = parseExplicitTransition(raw);
+    // Tracked as state: the change log is shown in the UI language, so it is never searched for a word.
+    let transitionLengthened = false;
 
     if (explicitBpm !== null) {
       changes.push(`BPM ${bpm} → ${explicitBpm}`);
@@ -420,30 +425,31 @@ export function compileNaturalLanguageDance(
     } else if (/放慢|慢一点|慢些|降速|更稳|稳一点|稳态|柔和|稳妥/.test(raw)) {
       const nextBpm = clamp(Math.round(bpm * 0.9), MIN_BPM, MAX_BPM);
       if (nextBpm !== bpm) {
-        changes.push(`节奏放慢：BPM ${bpm} → ${nextBpm}`);
+        changes.push(t('节奏放慢：BPM {bpm} → {nextBpm}', { bpm, nextBpm }));
         bpm = nextBpm;
       }
       if (explicitTrans === null) {
         const nextTrans = clamp(roundStep(Math.max(transitionSeconds + 0.16, 0.56)), MIN_TRANSITION, 1.2);
         if (nextTrans > transitionSeconds) {
-          changes.push(`过渡加长：${transitionSeconds.toFixed(2)}s → ${nextTrans.toFixed(2)}s（减少舵机阶跃冲击）`);
+          changes.push(t('过渡加长：{from}s → {to}s（减少舵机阶跃冲击）', { from: transitionSeconds.toFixed(2), to: nextTrans.toFixed(2) }));
           transitionSeconds = nextTrans;
+          transitionLengthened = true;
         }
       }
     } else if (/加快|快一点|快些|提速|紧凑|更有活力|更燃/.test(raw)) {
       const nextBpm = clamp(Math.round(bpm * 1.1), MIN_BPM, MAX_BPM);
       if (nextBpm !== bpm) {
-        changes.push(`节奏提速：BPM ${bpm} → ${nextBpm}`);
+        changes.push(t('节奏提速：BPM {bpm} → {nextBpm}', { bpm, nextBpm }));
         bpm = nextBpm;
       }
     }
 
     if (explicitTrans !== null && explicitTrans !== transitionSeconds) {
-      changes.push(`过渡时间 ${transitionSeconds.toFixed(2)}s → ${explicitTrans.toFixed(2)}s`);
+      changes.push(t('过渡时间 {from}s → {to}s', { from: transitionSeconds.toFixed(2), to: explicitTrans.toFixed(2) }));
       transitionSeconds = explicitTrans;
-    } else if (/过渡拉长|拉长过渡|更丝滑|过渡长一点/.test(raw) && !changes.some((c) => c.includes('过渡'))) {
+    } else if (/过渡拉长|拉长过渡|更丝滑|过渡长一点/.test(raw) && !transitionLengthened) {
       const nextTrans = clamp(roundStep(transitionSeconds + 0.2), MIN_TRANSITION, 1.2);
-      changes.push(`过渡加长：${transitionSeconds.toFixed(2)}s → ${nextTrans.toFixed(2)}s`);
+      changes.push(t('过渡加长：{from}s → {to}s', { from: transitionSeconds.toFixed(2), to: nextTrans.toFixed(2) }));
       transitionSeconds = nextTrans;
     }
 
@@ -457,7 +463,7 @@ export function compileNaturalLanguageDance(
         const tier = classifyOriginmanSafetyTier(entry.motion);
         if (tier.id === 'tier3' && safeFallback && safeFallback.id !== entry.id) {
           changes.push(
-            `第 ${idx + 1} 段高难动作「${entry.motion.displayName}」→ 真机稳态「${safeFallback.displayName}」`,
+            t('第 {index} 段高难动作「{name}」→ 真机稳态「{fallback}」', { index: idx + 1, name: entry.motion.displayName, fallback: safeFallback.displayName }),
           );
           return { id: safeFallback.id, motion: safeFallback, repeats: entry.repeats };
         }
@@ -475,9 +481,9 @@ export function compileNaturalLanguageDance(
         if (candidate) {
           const prevName = blocks[idx].motion.displayName;
           blocks[idx] = { id: candidate.id, motion: candidate, repeats: blocks[idx].repeats };
-          changes.push(`第 ${idx + 1} 段「${prevName}」→「${candidate.displayName}」`);
+          changes.push(t('第 {index} 段「{prevName}」→「{name}」', { index: idx + 1, prevName, name: candidate.displayName }));
         } else {
-          warnings.push(`未在当前动作库找到与「${replaceMatch[1]}」匹配的可用动作，保留原段落。`);
+          warnings.push(t('未在当前动作库找到与「{query}」匹配的可用动作，保留原段落。', { query: replaceMatch[1] }));
         }
       }
     }
@@ -487,7 +493,7 @@ export function compileNaturalLanguageDance(
       const idx = targetIdx1 === -1 ? blocks.length - 1 : targetIdx1 - 1;
       if (idx >= 0 && idx < blocks.length && blocks.length > 1) {
         const [removed] = blocks.splice(idx, 1);
-        changes.push(`移除第 ${idx + 1} 段「${removed.motion.displayName}」`);
+        changes.push(t('移除第 {index} 段「{name}」', { index: idx + 1, name: removed.motion.displayName }));
       }
     }
 
@@ -504,7 +510,7 @@ export function compileNaturalLanguageDance(
         ? clamp(Number(repMatch[1]), 1, MAX_REPEATS)
         : clamp(blocks[idx].repeats + 1, 1, MAX_REPEATS);
       if (nextRep !== blocks[idx].repeats) {
-        changes.push(`第 ${idx + 1} 段「${blocks[idx].motion.displayName}」重复 ${blocks[idx].repeats} → ${nextRep} 次`);
+        changes.push(t('第 {index} 段「{name}」重复 {repeats} → {nextRep} 次', { index: idx + 1, name: blocks[idx].motion.displayName, repeats: blocks[idx].repeats, nextRep }));
         blocks[idx].repeats = nextRep;
       }
     }
@@ -515,7 +521,7 @@ export function compileNaturalLanguageDance(
       const candidate = findDirectMotionMatch(prependMatch[1], motions, { safeForRealRobot });
       if (candidate && blocks.length < MAX_BLOCKS) {
         blocks.unshift({ id: candidate.id, motion: candidate, repeats: 1 });
-        changes.push(`开头加入「${candidate.displayName}」`);
+        changes.push(t('开头加入「{displayName}」', { displayName: candidate.displayName }));
       }
     }
 
@@ -525,7 +531,7 @@ export function compileNaturalLanguageDance(
       const candidate = findDirectMotionMatch(appendMatch[1], motions, { safeForRealRobot });
       if (candidate && blocks.length < MAX_BLOCKS) {
         blocks.push({ id: candidate.id, motion: candidate, repeats: 1 });
-        changes.push(`结尾加入「${candidate.displayName}」`);
+        changes.push(t('结尾加入「{displayName}」', { displayName: candidate.displayName }));
       }
     }
 
@@ -536,13 +542,13 @@ export function compileNaturalLanguageDance(
         const candidate = findDirectMotionMatch(genericAdd[1], motions, { safeForRealRobot });
         if (candidate && blocks.length < MAX_BLOCKS) {
           blocks.push({ id: candidate.id, motion: candidate, repeats: 1 });
-          changes.push(`新增片段「${candidate.displayName}」`);
+          changes.push(t('新增片段「{displayName}」', { displayName: candidate.displayName }));
         }
       }
     }
 
     if (safeForRealRobot && transitionSeconds < SAFE_MIN_TRANSITION) {
-      changes.push(`真机稳态护栏：过渡时间保底 ${SAFE_MIN_TRANSITION.toFixed(2)}s`);
+      changes.push(t('真机稳态护栏：过渡时间保底 {seconds}s', { seconds: SAFE_MIN_TRANSITION.toFixed(2) }));
       transitionSeconds = SAFE_MIN_TRANSITION;
     }
 
@@ -551,12 +557,12 @@ export function compileNaturalLanguageDance(
       const dyn = motions.find((m) => !m.poseOnly && (!safeForRealRobot || classifyOriginmanSafetyTier(m).rank <= 2)) ?? motions.find((m) => !m.poseOnly);
       if (dyn) {
         blocks.unshift({ id: dyn.id, motion: dyn, repeats: 1 });
-        changes.push(`自动补充动态动作「${dyn.displayName}」（避免全定格不可训练）`);
+        changes.push(t('自动补充动态动作「{displayName}」（避免全定格不可训练）', { displayName: dyn.displayName }));
       }
     }
 
     if (!changes.length) {
-      changes.push('已按真机稳态参数复核当前编排（可通过「把第 2 段换成挥手」「放慢更稳」「结尾加鞠躬」继续精细微调）。');
+      changes.push(t('已按真机稳态参数复核当前编排（可通过「把第 2 段换成挥手」「放慢更稳」「结尾加鞠躬」继续精细微调）。'));
     }
 
     const estimatedSeconds = estimateDurationSeconds(blocks, transitionSeconds);
@@ -573,7 +579,7 @@ export function compileNaturalLanguageDance(
       maxTier,
       changes,
       warnings,
-      summary: `已基于当前编排完成微调（共 ${blocks.length} 段，约 ${estimatedSeconds.toFixed(1)} 秒，BPM ${bpm}，过渡 ${transitionSeconds.toFixed(2)}s · ${maxTier.badgeLabel}）。`,
+      summary: t('已基于当前编排完成微调（共 {blocks} 段，约 {seconds} 秒，BPM {bpm}，过渡 {transition}s · {badgeLabel}）。', { blocks: blocks.length, seconds: estimatedSeconds.toFixed(1), bpm, transition: transitionSeconds.toFixed(2), badgeLabel: maxTier.badgeLabel }),
     };
   }
 
@@ -599,7 +605,7 @@ export function compileNaturalLanguageDance(
     const match = concept.re.exec(raw);
     if (match) {
       if (concept.key === 'kick' && safeForRealRobot) {
-        warnings.push('已开启「真机稳态优先」，自动避开了高摔倒风险的踢腿/单腿动作；如需仿真实验可取消勾选后重试。');
+        warnings.push(t('已开启「真机稳态优先」，自动避开了高摔倒风险的踢腿/单腿动作；如需仿真实验可取消勾选后重试。'));
         continue;
       }
       mentionedConcepts.push({ index: match.index, concept });
@@ -672,12 +678,12 @@ export function compileNaturalLanguageDance(
   }
 
   const maxTier = maxSafetyTierOfBlocks(picked);
-  changes.push(`主题识别：${theme.name}`);
+  changes.push(t('主题识别：{name}', { name: theme.name }));
   changes.push(
-    `动作编排：${picked.map((b) => `${b.motion.displayName}${b.repeats > 1 ? `×${b.repeats}` : ''}`).join(' → ')}`,
+    t('动作编排：{sequence}', { sequence: picked.map((b) => `${b.motion.displayName}${b.repeats > 1 ? `×${b.repeats}` : ''}`).join(' → ') }),
   );
   if (safeForRealRobot) {
-    changes.push(`真机稳态护栏：仅选用 T1/T2 动作，最短过渡 ${transitionSeconds.toFixed(2)}s`);
+    changes.push(t('真机稳态护栏：仅选用 T1/T2 动作，最短过渡 {seconds}s', { seconds: transitionSeconds.toFixed(2) }));
   }
 
   return {
@@ -692,7 +698,7 @@ export function compileNaturalLanguageDance(
     maxTier,
     changes,
     warnings,
-    summary: `已根据自然语言生成「${theme.name}」（共 ${picked.length} 段，约 ${est.toFixed(1)} 秒，BPM ${bpm}，过渡 ${transitionSeconds.toFixed(2)}s · ${maxTier.badgeLabel}）。`,
+    summary: t('已根据自然语言生成「{name}」（共 {blocks} 段，约 {seconds} 秒，BPM {bpm}，过渡 {transition}s · {badgeLabel}）。', { name: theme.name, blocks: picked.length, seconds: est.toFixed(1), bpm, transition: transitionSeconds.toFixed(2), badgeLabel: maxTier.badgeLabel }),
   };
 }
 
@@ -743,33 +749,34 @@ export function buildStabilizedRefinement(sourceComposition, diagnosis = {}, cat
   // If the source was an opaque uploaded trajectory or source-exact preset without block breakdown,
   // build a safe Tier-1 reference sequence so the user immediately has an editable, deployable base.
   if (!rawBlocks.length && motions.length) {
-    const fallback = compileNaturalLanguageDance('15秒真机首秀迎宾舞', catalog, null, {
+    // The instruction is read by the Chinese parser below, so it stays as written.
+    const fallback = compileNaturalLanguageDance('15秒真机首秀迎宾舞', catalog, null, { // i18n-protocol
       safeForRealRobot: true,
     });
     if (fallback.ok) {
       rawBlocks = fallback.resolvedBlocks;
       bpm = fallback.bpm;
       transitionSeconds = Math.max(fallback.transitionSeconds, 0.6);
-      changes.push('原轨迹为非积木整段轨迹，已自动切至可编辑的真机稳态首秀基础编排，可继续用自然语言微调。');
+      changes.push(t('原轨迹为非积木整段轨迹，已自动切至可编辑的真机稳态首秀基础编排，可继续用自然语言微调。'));
     }
   }
 
   if (!rawBlocks.length) {
     return {
       ok: false,
-      error: '当前动作库为空，无法生成稳态优化方案。',
+      error: t('当前动作库为空，无法生成稳态优化方案。'),
     };
   }
 
   // Step 1: Slow tempo & extend transition to reduce joint acceleration & UART step lag
   const nextBpm = clamp(Math.round(bpm * 0.88), MIN_BPM, MAX_BPM);
   if (nextBpm !== bpm) {
-    changes.push(`降低节奏：BPM ${bpm} → ${nextBpm}`);
+    changes.push(t('降低节奏：BPM {bpm} → {nextBpm}', { bpm, nextBpm }));
     bpm = nextBpm;
   }
   const nextTrans = clamp(roundStep(Math.max(transitionSeconds + 0.2, 0.6)), MIN_TRANSITION, 1.2);
   if (nextTrans !== transitionSeconds) {
-    changes.push(`拉长动作过渡：${transitionSeconds.toFixed(2)}s → ${nextTrans.toFixed(2)}s（缓和重心切换）`);
+    changes.push(t('拉长动作过渡：{from}s → {to}s（缓和重心切换）', { from: transitionSeconds.toFixed(2), to: nextTrans.toFixed(2) }));
     transitionSeconds = nextTrans;
   }
 
@@ -798,23 +805,23 @@ export function buildStabilizedRefinement(sourceComposition, diagnosis = {}, cat
     const isTier3 = tier.id === 'tier3' && safeReplacement && safeReplacement.id !== entry.id;
     if (isTier3 || isFailedHighDynamic) {
       changes.push(
-        `第 ${idx + 1} 段「${entry.motion.displayName}」（${isFailedHighDynamic ? '命中失稳区间' : '高难动作'}）→ 替换为真机稳态「${safeReplacement.displayName}」`,
+        t('第 {index} 段「{name}」（{reason}）→ 替换为真机稳态「{fallback}」', { index: idx + 1, name: entry.motion.displayName, reason: isFailedHighDynamic ? t('命中失稳区间') : t('高难动作'), fallback: safeReplacement.displayName }),
       );
       return { id: safeReplacement.id, motion: safeReplacement, repeats: 1 };
     }
     if (idx === failSegIdx && entry.repeats > 1) {
-      changes.push(`第 ${idx + 1} 段「${entry.motion.displayName}」重复次数 ${entry.repeats} → 1`);
+      changes.push(t('第 {index} 段「{name}」重复次数 {repeats} → 1', { index: idx + 1, name: entry.motion.displayName, repeats: entry.repeats }));
       return { ...entry, repeats: 1 };
     }
     return entry;
   });
 
-  const sourceTag = diagnosis?.source === 'board' ? '真机实测' : '仿真评测';
+  const sourceTag = diagnosis?.source === 'board' ? t('真机实测') : t('仿真评测');
   const reasonParts = [];
-  if (diagnosis?.stopReason) reasonParts.push(`停止原因：${diagnosis.stopReason}`);
-  if (Number.isFinite(failFrame) && failFrame >= 0) reasonParts.push(`失稳位置：第 ${failFrame} 帧`);
+  if (diagnosis?.stopReason) reasonParts.push(t('停止原因：{stopReason}', { stopReason: diagnosis.stopReason }));
+  if (Number.isFinite(failFrame) && failFrame >= 0) reasonParts.push(t('失稳位置：第 {failFrame} 帧', { failFrame }));
   if (Number.isFinite(Number(diagnosis?.tiltPeakDeg))) {
-    reasonParts.push(`峰值倾角 ${Number(diagnosis.tiltPeakDeg).toFixed(1)}°`);
+    reasonParts.push(t('峰值倾角 {degrees}°', { degrees: Number(diagnosis.tiltPeakDeg).toFixed(1) }));
   }
 
   const estimatedSeconds = estimateDurationSeconds(blocks, transitionSeconds);
@@ -830,9 +837,9 @@ export function buildStabilizedRefinement(sourceComposition, diagnosis = {}, cat
     maxTier,
     changes,
     diagnosisSummary:
-      `${sourceTag}反馈优化` +
-      (reasonParts.length ? `（${reasonParts.join('，')}）` : '') +
-      `：已生成稳态优化版编排（${blocks.length} 段 · 约 ${estimatedSeconds.toFixed(1)} 秒 · ${maxTier.badgeLabel}）。`,
+      t('{sourceTag}反馈优化', { sourceTag }) +
+      (reasonParts.length ? t('（{reasons}）', { reasons: reasonParts.join(t('，')) }) : '') +
+      t('：已生成稳态优化版编排（{blocks} 段 · 约 {seconds} 秒 · {badgeLabel}）。', { blocks: blocks.length, seconds: estimatedSeconds.toFixed(1), badgeLabel: maxTier.badgeLabel }),
   };
 }
 
