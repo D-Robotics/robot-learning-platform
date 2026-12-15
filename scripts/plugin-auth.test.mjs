@@ -887,9 +887,8 @@ test('plugin auth accepts user-center rdk_sim2real_uc_session cookies in private
 });
 
 test('every producer leaves the same error fields once a failure is enriched', async () => {
-  const { enrichToolError } = await import(
-    '../plugins/rdk-robot-learning-platform/scripts/plugin-errors.mjs'
-  );
+  const { enrichToolError } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/plugin-errors.mjs');
   const failed = (structuredContent) => ({
     isError: true,
     structuredContent,

@@ -2,6 +2,14 @@
 
 本仓库的显著变更按版本倒序记录。验证结果以对应 PR 和发布回执为准。
 
+## 1.1.9 — 2026-12-15
+
+- 修复：Qoder 宿主装不到现行插件。自 1.1.2 起发布脚本以 `--studio-universal-only` 只上传 Studio 通用包，Qoder 自升级依赖的基础包因此停在 1.1.1；通用包自带的 Qoder 安装器把内置 Node 运行时打进导入包，超出体积预算后失败。现在基础包随每个版本发布（该开关更名为 `--skip-darwin-arm64`，旧名仍可用，只跳过 Apple 芯片专用包）；导入包不再包含 `mcp/runtime`；安装器由随包运行时启动时，把它复制到用户级运行时缓存并在 `.mcp.json` 中引用缓存路径，原位升级替换插件目录后启动命令仍然有效；升级脚本只选用能在目录替换后继续存在的 Node，并拒绝安装早于平台公布版本的包。
+- 下载页：新增「Qoder、Codex 与其他 MCP 宿主（基础包）」折叠区，带版本、大小、SHA-256 与三步安装说明；清单没有基础包时保持折叠隐藏。
+- 插件：工具失败结果统一字段。插件自有工具、保留的核心工具与 DSH 能力包装此前返回三种错误结构；现在 `error` 与顶层都带 `code`、`platformCode`、`message`、`httpStatus`、`category`、`recovery`、`needsLogin`、`retryable`、`nextAction`，提示文字里不再重复方括号内部码。`rdk_preflight_doctor` 加入 Studio 只读白名单。
+- 下载清单 `*-downloads.json` 由发布脚本生成的 Nginx 配置加上 `Cache-Control: no-cache`，中间缓存不再可能返回旧版本清单。
+- 工作台：全部页面声明 SVG 网站图标；`Permissions-Policy` 去掉 Chromium 已不识别的 `ambient-light-sensor` 与 `battery`。
+
 ## 1.1.8 — 2026-12-12
 
 - 修复：删除平台共享算力（「课堂共享 GPU」「MicroDuck CPU 快检」等由服务器配置的资源池条目）时，接口此前返回 `404 SIM2REAL_COMPUTE_RESOURCE_NOT_FOUND`，工作台只显示「GPU 资源操作失败」。共享算力不存于账号台账，账号本就不能删除；现在接口返回 `403 SIM2REAL_SHARED_RESOURCE_MANAGED` 并说明由平台管理员维护，工作台对共享算力不再显示「编辑」「删除」，只保留「重新检查」并标注「平台共享（管理员维护）」。

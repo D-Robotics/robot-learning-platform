@@ -144,9 +144,12 @@ test('a release without the Apple-silicon package still ships the base archive a
     [base, universal],
   );
   assert.deepEqual(
-    collectPublishArtifacts({ distDir: dir, pluginName: PLUGIN, version, universalOnly: true }).files.map(
-      (file) => file.filename,
-    ),
+    collectPublishArtifacts({
+      distDir: dir,
+      pluginName: PLUGIN,
+      version,
+      universalOnly: true,
+    }).files.map((file) => file.filename),
     [base, universal],
   );
   const downloadsRelease = buildDownloadsRelease(artifacts, { publicBase: PUBLIC_BASE });
@@ -182,11 +185,15 @@ test('a release without the Apple-silicon package still ships the base archive a
     publicBase: PUBLIC_BASE,
   });
   assert.doesNotMatch(script, /Unexpected existing base download target/);
-  assert.match(script, /ln -sfn [^\n]*rdk-robot-learning-platform-1\.1\.2\.zip' '[^\n]*rdk-robot-learning-platform-latest\.zip'/);
+  assert.match(
+    script,
+    /ln -sfn [^\n]*rdk-robot-learning-platform-1\.1\.2\.zip' '[^\n]*rdk-robot-learning-platform-latest\.zip'/,
+  );
 
   fs.rmSync(path.join(dir, base));
   assert.throws(
-    () => collectPublishArtifacts({ distDir: dir, pluginName: PLUGIN, version, skipDarwinArm64: true }),
+    () =>
+      collectPublishArtifacts({ distDir: dir, pluginName: PLUGIN, version, skipDarwinArm64: true }),
     /Missing packaged plugin archive/,
   );
 });

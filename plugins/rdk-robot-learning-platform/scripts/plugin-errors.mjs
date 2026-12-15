@@ -224,7 +224,8 @@ export function enrichToolError(result, name) {
   // producer raised it. The bracketed code some producers prefix to the message repeats `code`.
   const bracketed = /^\[([A-Z][A-Z0-9_]+)\]\s+/.exec(error.message);
   const prefixed =
-    bracketed && (bracketed[1] === nested.code || bracketed[1] === code || bracketed[1] === error.platformCode);
+    bracketed &&
+    (bracketed[1] === nested.code || bracketed[1] === code || bracketed[1] === error.platformCode);
   const normalized = {
     ...error,
     code: nested.code ?? error.platformCode,
@@ -238,7 +239,9 @@ export function enrichToolError(result, name) {
     ...data,
     ok: false,
     message: data?.message ?? normalized.message,
-    ...(normalized.httpStatus !== undefined && { httpStatus: data?.httpStatus ?? normalized.httpStatus }),
+    ...(normalized.httpStatus !== undefined && {
+      httpStatus: data?.httpStatus ?? normalized.httpStatus,
+    }),
     needsLogin: data?.needsLogin ?? normalized.needsLogin,
     recovery: data?.recovery && typeof data.recovery === 'object' ? data.recovery : error.recovery,
     error: { ...nested, ...error, ...normalized },

@@ -42,7 +42,9 @@ try {
   const relocateRuntime =
     ['other', 'qoder'].includes(options['--host']) &&
     path.resolve(process.execPath) === path.resolve(bundledRuntimeBinary(root));
-  const nodePath = relocateRuntime ? (installBundledRuntime({ root }) ?? process.execPath) : process.execPath;
+  const nodePath = relocateRuntime
+    ? (installBundledRuntime({ root }) ?? process.execPath)
+    : process.execPath;
   const configured = configurePlugin({
     root,
     nodePath,

@@ -41,7 +41,8 @@ test('Qoder import leaves out the bundled runtime so a universal package fits th
       JSON.stringify({ name: 'rdk-robot-learning-platform', version: '0.5.0' }),
     );
     fs.writeFileSync(path.join(root, '.mcp.json'), '{}');
-    for (const name of ['scripts', 'mcp/runtime']) fs.mkdirSync(path.join(root, name), { recursive: true });
+    for (const name of ['scripts', 'mcp/runtime'])
+      fs.mkdirSync(path.join(root, name), { recursive: true });
     fs.writeFileSync(path.join(root, 'scripts/experience-mcp.mjs'), 'export {};');
     fs.writeFileSync(path.join(root, 'mcp/bundle.mjs'), 'export {};');
     fs.writeFileSync(path.join(root, 'mcp/runtime/node'), Buffer.alloc(17 * 1024 * 1024));
@@ -59,17 +60,17 @@ test('setup --host qoder started by the bundled runtime records a Node outside t
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'qoder-setup-'));
   try {
     const root = path.join(work, 'rdk-robot-learning-platform');
-    fs.cpSync(
-      new URL('../plugins/rdk-robot-learning-platform/', import.meta.url),
-      root,
-      { recursive: true },
-    );
+    fs.cpSync(new URL('../plugins/rdk-robot-learning-platform/', import.meta.url), root, {
+      recursive: true,
+    });
     const binary = process.platform === 'win32' ? 'node.exe' : 'node';
     const bundled = path.join(root, 'mcp', 'runtime', binary);
     fs.mkdirSync(path.dirname(bundled), { recursive: true });
     fs.copyFileSync(process.execPath, bundled);
     // The cache location is derived per platform; give this runner a target so the test is not macOS-only.
-    const downloads = JSON.parse(fs.readFileSync(path.join(root, 'runtime-downloads.json'), 'utf8'));
+    const downloads = JSON.parse(
+      fs.readFileSync(path.join(root, 'runtime-downloads.json'), 'utf8'),
+    );
     downloads.targets[`${process.platform}-${process.arch}`] = {
       folder: 'node-test',
       binary: `bin/${binary}`,
@@ -101,7 +102,11 @@ test('setup --host qoder started by the bundled runtime records a Node outside t
     assert.equal(fs.statSync(expectedNode).isFile(), true);
     const listing = spawnSync(
       process.env.PYTHON || 'python3',
-      ['-c', 'import zipfile,sys;print("\\n".join(zipfile.ZipFile(sys.argv[1]).namelist()))', report.qoderImport.archive],
+      [
+        '-c',
+        'import zipfile,sys;print("\\n".join(zipfile.ZipFile(sys.argv[1]).namelist()))',
+        report.qoderImport.archive,
+      ],
       { encoding: 'utf8' },
     );
     assert.equal(listing.status, 0, listing.stderr);

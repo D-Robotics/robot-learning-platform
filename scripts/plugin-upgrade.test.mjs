@@ -506,8 +506,10 @@ test('resolveSetupNode only keeps a Node that outlives the replaced plugin direc
         path.join(pluginRoot, '.mcp.json'),
         JSON.stringify({ mcpServers: { 'rdk-robot-learning-platform': { command } } }),
       );
-    const answers = (...accepted) => (executable) =>
-      accepted.includes(executable) ? { status: 0, stdout: '24.15.0\n' } : { status: 1 };
+    const answers =
+      (...accepted) =>
+      (executable) =>
+        accepted.includes(executable) ? { status: 0, stdout: '24.15.0\n' } : { status: 1 };
     const env = { RDK_PLUGIN_RUNTIME_CACHE: path.join(work, 'cache', 'runtimes') };
 
     configure(inside);
@@ -517,10 +519,10 @@ test('resolveSetupNode only keeps a Node that outlives the replaced plugin direc
     );
 
     configure(outside);
-    assert.deepEqual(
-      resolveSetupNode({ pluginRoot, candidate, run: answers(outside), env }),
-      { node: outside, source: 'configured' },
-    );
+    assert.deepEqual(resolveSetupNode({ pluginRoot, candidate, run: answers(outside), env }), {
+      node: outside,
+      source: 'configured',
+    });
 
     configure(path.join(work, 'missing'));
     const relocated = path.join(
@@ -544,10 +546,10 @@ test('resolveSetupNode only keeps a Node that outlives the replaced plugin direc
     );
     assert.equal(fs.readFileSync(relocated, 'utf8'), '#!/bin/sh\nexit 0\n');
 
-    assert.deepEqual(
-      resolveSetupNode({ pluginRoot, candidate, run: answers(), env }),
-      { node: process.execPath, source: 'fallback' },
-    );
+    assert.deepEqual(resolveSetupNode({ pluginRoot, candidate, run: answers(), env }), {
+      node: process.execPath,
+      source: 'fallback',
+    });
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }

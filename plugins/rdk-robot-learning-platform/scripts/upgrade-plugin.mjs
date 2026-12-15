@@ -298,16 +298,17 @@ export function resolveSetupNode({
   run = spawnSync,
   env = process.env,
 }) {
-  const replaced = [pluginRoot, targetRoot].filter(Boolean).map((dir) => path.resolve(dir) + path.sep);
+  const replaced = [pluginRoot, targetRoot]
+    .filter(Boolean)
+    .map((dir) => path.resolve(dir) + path.sep);
   const survives = (file) =>
     typeof file === 'string' &&
     path.isAbsolute(file) &&
     !replaced.some((dir) => path.resolve(file).startsWith(dir));
   let configured;
   try {
-    configured = JSON.parse(fs.readFileSync(path.join(pluginRoot, '.mcp.json'), 'utf8')).mcpServers?.[
-      PLUGIN_NAME
-    ]?.command;
+    configured = JSON.parse(fs.readFileSync(path.join(pluginRoot, '.mcp.json'), 'utf8'))
+      .mcpServers?.[PLUGIN_NAME]?.command;
   } catch {
     /* no readable configuration */
   }

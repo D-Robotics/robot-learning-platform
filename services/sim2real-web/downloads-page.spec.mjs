@@ -72,7 +72,10 @@ test('the download page leads with the universal package and offers the base pac
   assert.equal(base.hidden, false);
   assert.equal(base.querySelector('[data-field="size"]').textContent, '1.1 MB');
   assert.equal(base.querySelector('[data-field="sha256"]').textContent, sha('c'));
-  assert.equal(base.querySelector('[data-field="url"]').href, `${BASE}rdk-robot-learning-platform-1.0.0.zip`);
+  assert.equal(
+    base.querySelector('[data-field="url"]').href,
+    `${BASE}rdk-robot-learning-platform-1.0.0.zip`,
+  );
   assert.equal(base.querySelector('[data-copy]').hidden, false);
   assert.equal(document.querySelectorAll('[data-package]').length, 2);
   assert.equal(document.getElementById('downloads-status').textContent, '');
@@ -118,7 +121,12 @@ test('the base package stays folded away when the newest release lists none', as
   const document = page();
   const universalOnly = {
     ...release('1.1.8'),
-    files: [{ role: 'studio-universal', ...file('rdk-robot-learning-platform-1.1.8-studio-universal.zip', 74021177, sha('d')) }],
+    files: [
+      {
+        role: 'studio-universal',
+        ...file('rdk-robot-learning-platform-1.1.8-studio-universal.zip', 74021177, sha('d')),
+      },
+    ],
   };
   const model = await startDownloadsPage({
     document,
@@ -128,7 +136,10 @@ test('the base package stays folded away when the newest release lists none', as
   assert.equal(model.latest.version, '1.1.8');
   assert.equal(model.latest.files.base, null);
   assert.equal(document.getElementById('downloads-base').hidden, true);
-  assert.equal(document.querySelector('[data-package="universal"] [data-field="version"]').textContent, 'v1.1.8');
+  assert.equal(
+    document.querySelector('[data-package="universal"] [data-field="version"]').textContent,
+    'v1.1.8',
+  );
 });
 
 test('files outside the public download host are never linked', () => {
