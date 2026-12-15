@@ -10,6 +10,17 @@
 // synchronous, and driven only by locally imported raw samples — a persisted
 // replay summary alone never fabricates a curve.
 
+// Message lookup keyed by the Chinese source; see i18n.js. Without the
+// runtime the source is shown as written, placeholders filled.
+function uiText(source, params) {
+  const runtime = globalThis.SimI18n;
+  if (runtime && typeof runtime.t === 'function') return runtime.t(source, params);
+  return params
+    ? source.replace(/\{([A-Za-z_]\w*)\}/g, (whole, name) =>
+        Object.hasOwn(params, name) ? String(params[name]) : whole,
+    )
+    : source;
+}
 const TELEMETRY_REWARD_CANVAS_W = 720;
 const TELEMETRY_REWARD_CANVAS_H = 200;
 const TELEMETRY_HEATMAP_CANVAS_W = 720;
@@ -65,13 +76,13 @@ function drawTelemetryRewardTimeline(samples, playheadIndex) {
   const tSpan = tLast - tFirst || 1;
   const rewarded = samples.filter((sample) => typeof sample.reward === 'number');
   if (!rewarded.length) {
-    drawCanvasPlaceholder(ctx, width, height, '该遥测不含 reward 字段，无法绘制奖励曲线');
-    setText('telemetry-reward-note', '当前样本没有 reward 数值，仅能绘制观测 / 动作热力图。');
+    drawCanvasPlaceholder(ctx, width, height, uiText('该遥测不含 reward 字段，无法绘制奖励曲线'));
+    setText('telemetry-reward-note', uiText('当前样本没有 reward 数值，仅能绘制观测 / 动作热力图。'));
     return;
   }
   setText(
     'telemetry-reward-note',
-    '奖励为逐帧原始值；跌倒 / 完成标记取自样本 done / fall 字段。',
+    uiText('奖励为逐帧原始值；跌倒 / 完成标记取自样本 done / fall 字段。'),
   );
   // Bucket-average down to at most one point per pixel column.
   const maxPoints = Math.max(2, Math.floor(plotWidth / 2));
@@ -192,7 +203,7 @@ function drawTelemetryHeatmap(samples, key, canvasId, captionId, playheadIndex) 
   const vectors = samples.map((sample) => (Array.isArray(sample[key]) ? sample[key] : null));
   const withVectors = vectors.filter(Boolean);
   if (!withVectors.length) {
-    drawCanvasPlaceholder(ctx, width, height, '该遥测不含 ' + key + ' 字段');
+    drawCanvasPlaceholder(ctx, width, height, uiText('该遥测不含 {key} 字段', { key }));
     setText(captionId, '—');
     return null;
   }
@@ -253,7 +264,13 @@ function drawTelemetryHeatmap(samples, key, canvasId, captionId, playheadIndex) 
     ctx.lineWidth = 1.5;
     ctx.strokeRect(x + 0.5, plotTop + 0.5, Math.max(1.5, cellWidth), plotHeight);
   }
-  const dimsLabel = (fullDims > HEATMAP_MAX_ROWS ? '前 ' + HEATMAP_MAX_ROWS + ' 维' : fullDims + ' 维') + ' × ' + samples.length + ' 帧';
+  const dimsLabel = uiText('{dims} × {value} 帧', {
+    dims:
+      fullDims > HEATMAP_MAX_ROWS
+        ? uiText('前 {heatmapMaxRows} 维', { heatmapMaxRows: HEATMAP_MAX_ROWS })
+        : uiText('{value} 维', { value: fullDims }),
+    value: samples.length,
+  });
   setText(captionId, dimsLabel);
   return { absMax, truncated: fullDims > HEATMAP_MAX_ROWS };
 }
@@ -366,18 +383,18 @@ function drawTelemetryEpisodes(samples) {
   }
   ctx.fillStyle = CANVAS_TEXT_COLOR;
   ctx.textAlign = 'center';
-  ctx.fillText('短', plotLeft + 8, height - 6);
-  ctx.fillText('长', plotRight - 8, height - 6);
+  ctx.fillText(uiText('短'), plotLeft + 8, height - 6);
+  ctx.fillText(uiText('长'), plotRight - 8, height - 6);
   ctx.textAlign = 'left';
   setText(
     'telemetry-episodes-caption',
-    `episode 长度分布 · ${episodes.length} 段${closed ? '' : ' · 最后一段未闭合'}${outliers ? ` · ${outliers} 段离群` : ''}`,
+    uiText('episode 长度分布 · {episodesLength} 段{value}{value2}', { episodesLength: episodes.length, value: closed ? '' : uiText(' · 最后一段未闭合'), value2: outliers ? uiText(' · {outliers} 段离群', { outliers }) : '' }),
   );
   setText(
     'telemetry-episodes-note',
     thresholds
-      ? `episode 以 done/fall 事件切分；红点为离群 episode（与中位数 ${thresholds.median} 帧相差超过 3×MAD=${thresholds.mad} 帧）。`
-      : 'episode 以 done/fall 事件切分；各段长度一致或样本过少，未做离群判定。',
+      ? uiText('episode 以 done/fall 事件切分；红点为离群 episode（与中位数 {median} 帧相差超过 3×MAD={mad} 帧）。', { median: thresholds.median, mad: thresholds.mad })
+      : uiText('episode 以 done/fall 事件切分；各段长度一致或样本过少，未做离群判定。'),
   );
 }
 
@@ -410,7 +427,7 @@ function renderTelemetryScrub() {
   const frame = samples[Math.min(state.replay.index, max)];
   setText(
     'telemetry-scrub-position',
-    `${formatTelemetrySeconds(frame ? frame.t : 0)} · 帧 ${Math.min(state.replay.index + 1, samples.length)} / ${samples.length}`,
+    uiText('{value} · 帧 {value2} / {samplesLength}', { value: formatTelemetrySeconds(frame ? frame.t : 0), value2: Math.min(state.replay.index + 1, samples.length), samplesLength: samples.length }),
   );
 }
 
@@ -454,8 +471,8 @@ function renderTelemetryVisuals() {
     playheadIndex,
   );
   const ranges = [];
-  if (obsInfo) ranges.push('观测 ±' + obsInfo.absMax.toFixed(2));
-  if (actionInfo) ranges.push('动作 ±' + actionInfo.absMax.toFixed(2));
+  if (obsInfo) ranges.push(uiText('观测 ±{value}', { value: obsInfo.absMax.toFixed(2) }));
+  if (actionInfo) ranges.push(uiText('动作 ±{value}', { value: actionInfo.absMax.toFixed(2) }));
   setText('telemetry-heatmap-range', ranges.length ? ranges.join(' · ') : '—');
   drawTelemetryEpisodes(samples);
   renderTelemetryScrub();
@@ -482,23 +499,23 @@ function renderTelemetryEvidence() {
       : null;
   const renderStats = (summary, evaluation) => {
     const stats = [
-      ['样本数', summary.sampleCount],
-      ['时长', formatTelemetrySeconds(summary.durationSeconds)],
-      ['采样率', formatTelemetryRate(summary.sampleRateHz)],
-      ['完成事件', summary.doneCount],
-      ['跌倒事件', summary.fallCount],
+      [uiText('样本数'), summary.sampleCount],
+      [uiText('时长'), formatTelemetrySeconds(summary.durationSeconds)],
+      [uiText('采样率'), formatTelemetryRate(summary.sampleRateHz)],
+      [uiText('完成事件'), summary.doneCount],
+      [uiText('跌倒事件'), summary.fallCount],
       [
-        '平均奖励',
+        uiText('平均奖励'),
         Number.isFinite(Number(summary.rewardMean))
           ? formatMetricNumber(Number(summary.rewardMean), 3)
           : '—',
       ],
-      ...(evaluation?.actionMae != null ? [['动作 MAE', evaluation.actionMae.toFixed(4)]] : []),
+      ...(evaluation?.actionMae != null ? [[uiText('动作 MAE'), evaluation.actionMae.toFixed(4)]] : []),
       ...(evaluation?.observationMae != null
-        ? [['观测 MAE', evaluation.observationMae.toFixed(4)]]
+        ? [[uiText('观测 MAE'), evaluation.observationMae.toFixed(4)]]
         : []),
       ...(evaluation?.replay?.droppedCount > 0
-        ? [['丢弃样本', evaluation.replay.droppedCount]]
+        ? [[uiText('丢弃样本'), evaluation.replay.droppedCount]]
         : []),
     ];
     root.innerHTML = stats
@@ -507,7 +524,7 @@ function renderTelemetryEvidence() {
           '<div class="telemetry-stat"><span>' +
           escapeHtml(label) +
           '</span><strong class="' +
-          (label === '跌倒事件' && Number(value) > 0 ? 'is-warn' : '') +
+          (label === uiText('跌倒事件') && Number(value) > 0 ? 'is-warn' : '') +
           '">' +
           escapeHtml(value) +
           '</strong></div>',
@@ -526,35 +543,35 @@ function renderTelemetryEvidence() {
     stateBadge.className =
       'state-badge ' + (demoEvidence ? 'state-demo' : attestedReplay ? 'state-success' : 'state-partial');
     stateBadge.textContent = demoEvidence
-      ? '演示样例 · 已评测'
+      ? uiText('演示样例 · 已评测')
       : attestedReplay
-        ? '已评测 · 摘要已保存 · 来源已验证'
-        : '已评测 · 摘要已保存 · 来源未验证';
+        ? uiText('已评测 · 摘要已保存 · 来源已验证')
+        : uiText('已评测 · 摘要已保存 · 来源未验证');
     renderStats(replay, persistedEvaluation);
     renderTimeline(replay);
     renderTelemetryVisuals();
     clear.disabled = true;
-    clear.title = '当前只恢复服务端评测摘要，没有本地原始证据可清除';
+    clear.title = uiText('当前只恢复服务端评测摘要，没有本地原始证据可清除');
     if (publish) {
       publish.disabled = true;
-      publish.textContent = '已绑定当前 Run · 导入原始 JSONL 后可重评';
-      publish.title = '刷新后仅恢复评测摘要；如需重新评测，请重新导入原始 JSONL';
+      publish.textContent = uiText('已绑定当前 Run · 导入原始 JSONL 后可重评');
+      publish.title = uiText('刷新后仅恢复评测摘要；如需重新评测，请重新导入原始 JSONL');
     }
     setText(
       'telemetry-source-note',
       demoEvidence
-        ? '已恢复演示 Run 的评测摘要；原始 JSONL 未载入，不代表真实 X5 遥测。'
+        ? uiText('已恢复演示 Run 的评测摘要；原始 JSONL 未载入，不代表真实 X5 遥测。')
         : attestedReplay
-          ? '已恢复受信评测摘要；原始 JSONL 未载入。导入文件可重新检查时序。'
-          : '已恢复当前 Run 的评测摘要；原始 JSONL 未载入，上传方 source 未验证，不能证明真实 X5 遥测。',
+          ? uiText('已恢复受信评测摘要；原始 JSONL 未载入。导入文件可重新检查时序。')
+          : uiText('已恢复当前 Run 的评测摘要；原始 JSONL 未载入，上传方 source 未验证，不能证明真实 X5 遥测。'),
     );
     return;
   }
   if (!evidence) {
     stateBadge.className = 'state-badge state-neutral';
-    stateBadge.textContent = '尚未导入';
+    stateBadge.textContent = uiText('尚未导入');
     root.innerHTML =
-      '<div class="empty-state telemetry-empty"><strong>还没有评测证据</strong><span>导入 JSONL 或先运行仿真，系统会生成可回放的 Sim2Real 摘要。</span><div class="telemetry-empty-actions"><button type="button" class="button button-primary button-small" data-telemetry-empty-action="import">导入遥测 JSONL</button><button type="button" class="button button-ghost button-small" data-telemetry-empty-action="simulate">去仿真录制 →</button></div></div>';
+      '<div class="empty-state telemetry-empty"><strong>' + uiText('还没有评测证据') + '</strong><span>' + uiText('导入 JSONL 或先运行仿真，系统会生成可回放的 Sim2Real 摘要。') + '</span><div class="telemetry-empty-actions"><button type="button" class="button button-primary button-small" data-telemetry-empty-action="import">' + uiText('导入遥测 JSONL') + '</button><button type="button" class="button button-ghost button-small" data-telemetry-empty-action="simulate">' + uiText('去仿真录制 →') + '</button></div></div>';
     root.querySelector('[data-telemetry-empty-action="import"]')?.addEventListener('click', () => $('telemetry-file-input')?.click());
     root.querySelector('[data-telemetry-empty-action="simulate"]')?.addEventListener('click', () => setView('simulate'));
     timeline.hidden = true;
@@ -562,11 +579,11 @@ function renderTelemetryEvidence() {
     clear.disabled = true;
     if (publish) {
       publish.disabled = true;
-      publish.textContent = '保存为独立示教 Run 并评测';
-      publish.title = '先导入遥测证据';
+      publish.textContent = uiText('保存为独立示教 Run 并评测');
+      publish.title = uiText('先导入遥测证据');
     }
-    clear.title = '当前没有本地遥测证据';
-    setText('telemetry-source-note', '只显示聚合统计，不替代正式评测报告。');
+    clear.title = uiText('当前没有本地遥测证据');
+    setText('telemetry-source-note', uiText('只显示聚合统计，不替代正式评测报告。'));
     return;
   }
   const summary = evidence.summary;
@@ -584,42 +601,42 @@ function renderTelemetryEvidence() {
         : 'state-success');
   stateBadge.textContent = evaluation
     ? demoEvidence
-      ? '演示样例 · 已评测'
+      ? uiText('演示样例 · 已评测')
       : unverifiedEvidence
-        ? '已上传 · 来源未验证'
-      : '已上传 · 已评测'
+        ? uiText('已上传 · 来源未验证')
+      : uiText('已上传 · 已评测')
     : demoEvidence
-      ? '演示样例'
+      ? uiText('演示样例')
       : unverifiedEvidence
-        ? '已导入 · 来源未验证'
+        ? uiText('已导入 · 来源未验证')
       : evidence.skipped
-        ? '已导入 · 有跳过'
-        : '已导入';
+        ? uiText('已导入 · 有跳过')
+        : uiText('已导入');
   setText(
     'telemetry-source-note',
     demoEvidence
-      ? '这是合成演示证据，仅用于验证上传与评测流程，不代表真实 X5 遥测。'
+      ? uiText('这是合成演示证据，仅用于验证上传与评测流程，不代表真实 X5 遥测。')
       : unverifiedEvidence
-        ? 'source 由上传方声明，当前来源未验证；证据可回放和复核，但不能证明真实 X5 遥测或推进发布。'
-      : '只显示聚合统计，不替代正式评测报告。',
+        ? uiText('source 由上传方声明，当前来源未验证；证据可回放和复核，但不能证明真实 X5 遥测或推进发布。')
+      : uiText('只显示聚合统计，不替代正式评测报告。'),
   );
   renderStats(summary, evaluation);
   renderTimeline(summary);
   renderTelemetryVisuals();
   clear.disabled = false;
-  clear.title = '清除当前页面的本地遥测证据';
+  clear.title = uiText('清除当前页面的本地遥测证据');
   if (publish) {
     publish.disabled = state.publishingTelemetry || !selectedModel() || Boolean(evidence.runId);
     publish.textContent = state.publishingTelemetry
-      ? '上传中…'
+      ? uiText('上传中…')
       : demoEvidence
-        ? '上传演示样例并评测（不解锁发布）'
-        : evidence.runId ? '已加载历史 Run · 可直接回放' : '保存为独立示教 Run 并评测';
+        ? uiText('上传演示样例并评测（不解锁发布）')
+        : evidence.runId ? uiText('已加载历史 Run · 可直接回放') : uiText('保存为独立示教 Run 并评测');
     publish.title = demoEvidence
-      ? '演示样例可以写入回放，但始终不会解锁真实评测或发布'
+      ? uiText('演示样例可以写入回放，但始终不会解锁真实评测或发布')
       : unverifiedEvidence
-        ? '将当前遥测分块写入独立示教 Run，并生成可回放摘要；来源仍需受信适配器验证'
-        : '将当前遥测分块写入独立示教 Run，并生成回放评测摘要';
+        ? uiText('将当前遥测分块写入独立示教 Run，并生成可回放摘要；来源仍需受信适配器验证')
+        : uiText('将当前遥测分块写入独立示教 Run，并生成回放评测摘要');
   }
 }
 
@@ -654,7 +671,7 @@ function renderReplayPlayer() {
   seek.disabled = !loaded || !state.replay.frames.length;
   play.disabled = !loaded || !state.replay.frames.length;
   stop.disabled = !loaded || !state.replay.frames.length;
-  play.textContent = state.replay.timer ? '❚❚ 暂停' : '▶ 播放';
+  play.textContent = state.replay.timer ? uiText('❚❚ 暂停') : uiText('▶ 播放');
   play.classList.toggle('button-primary', loaded);
   play.classList.toggle('button-ghost', !loaded);
   const load = $('replay-load-button');
@@ -662,11 +679,11 @@ function renderReplayPlayer() {
   load?.classList.toggle('button-ghost', loaded);
   if (load) load.disabled = Boolean(state.replay.loading);
   const frame = state.replay.frames[state.replay.index];
-  setText('replay-frame-label', `${state.replay.frames.length ? state.replay.index + 1 : 0} / ${state.replay.frames.length} 帧`);
+  setText('replay-frame-label', uiText('{value} / {framesLength} 帧', { value: state.replay.frames.length ? state.replay.index + 1 : 0, framesLength: state.replay.frames.length }));
   setText('replay-time-label', frame ? formatTelemetrySeconds(frame.t) : '0.00s');
-  setText('replay-status', loaded ? `已加载 ${state.replay.frames.length} 帧`
-    : state.replay.message || (runs.length ? '选择运行并加载回放' : '暂无可回放运行'));
-  setText('replay-frame-detail', frame ? `当前帧 ${state.replay.index + 1} · observation ${frame.observation?.length || 0}D · action ${frame.action?.length || 0}D` : '加载后可拖动时间轴；回放帧会同步发送到嵌入仿真器。');
+  setText('replay-status', loaded ? uiText('已加载 {framesLength} 帧', { framesLength: state.replay.frames.length })
+    : state.replay.message || (runs.length ? uiText('选择运行并加载回放') : uiText('暂无可回放运行')));
+  setText('replay-frame-detail', frame ? uiText('当前帧 {value} · observation {value2}D · action {value3}D', { value: state.replay.index + 1, value2: frame.observation?.length || 0, value3: frame.action?.length || 0 }) : uiText('加载后可拖动时间轴；回放帧会同步发送到嵌入仿真器。'));
   renderReplayCameraFrame(frame);
 }
 
@@ -728,7 +745,7 @@ function renderReplayCameraFrame(frame) {
   const camera = sourceIndex >= 0 ? frames[sourceIndex]?.cameraFrame : null;
   if (!camera) {
     figure.hidden = true;
-    note.textContent = frames.some((sample) => sample.cameraFrame) ? '此时尚未记录相机帧；不会提前显示未来画面。' : '该运行没有对齐的相机帧（向量观测回放）。';
+    note.textContent = frames.some((sample) => sample.cameraFrame) ? uiText('此时尚未记录相机帧；不会提前显示未来画面。') : uiText('该运行没有对齐的相机帧（向量观测回放）。');
     return;
   }
   figure.hidden = false;
@@ -738,7 +755,7 @@ function renderReplayCameraFrame(frame) {
   canvas.style.aspectRatio = `${width} / ${height}`;
   const context = canvas.getContext('2d');
   if (!context) {
-    note.textContent = '当前浏览器无法绘制相机帧。';
+    note.textContent = uiText('当前浏览器无法绘制相机帧。');
     return;
   }
   try {
@@ -759,19 +776,19 @@ function renderReplayCameraFrame(frame) {
     context.putImageData(image, 0, 0);
     const shape = `${width}×${height} · ${channels === 1 ? 'mono8' : camera.encoding}`;
     if (sourceIndex === state.replay.index) {
-      note.textContent = `相机帧 ${shape} · 第 ${sourceIndex + 1} 帧（本采样点）`;
+      note.textContent = uiText('相机帧 {shape} · 第 {value} 帧（本采样点）', { shape, value: sourceIndex + 1 });
     } else {
       const sourceTime = replayFrameTime(frames[sourceIndex], sourceIndex);
       const hereTime = replayFrameTime(frame, state.replay.index);
       const delta = Math.abs(hereTime - sourceTime);
-      note.textContent = `相机帧 ${shape} · 最近帧 t=${formatTelemetrySeconds(sourceTime)}（与当前位置相差 ${delta.toFixed(2)}s，非本采样点）`;
+      note.textContent = uiText('相机帧 {shape} · 最近帧 t={value}（与当前位置相差 {value2}s，非本采样点）', { shape, value: formatTelemetrySeconds(sourceTime), value2: delta.toFixed(2) });
     }
   } catch {
     // A frame that fails to decode is reported as unusable instead of leaving
     // the previous frame on screen as if it belonged to this sample.
     context.clearRect(0, 0, width, height);
     figure.hidden = true;
-    note.textContent = '相机帧数据无法解码，已隐藏以免误读。';
+    note.textContent = uiText('相机帧数据无法解码，已隐藏以免误读。');
   }
 }
 
@@ -813,7 +830,7 @@ function mountReplayVideo(runId, runMetrics, runTaskId) {
   download.removeAttribute('href');
   video.removeAttribute('src');
   const scenePrefix = ACTION_TASKS[runTaskId]?.scene
-    ? `该任务的训练场景（${ACTION_TASKS[runTaskId].scene}）在训练引擎侧运行；`
+    ? uiText('该任务的训练场景（{value}）在训练引擎侧运行；', { value: ACTION_TASKS[runTaskId].scene })
     : '';
   const meta = runMetrics?.replayVideo;
   if (!runId || !state.replay.frames.some((frame) => frame.cameraFrame)) {
@@ -822,19 +839,19 @@ function mountReplayVideo(runId, runMetrics, runTaskId) {
   }
   block.hidden = false;
   renderButton.disabled = false;
-  renderButton.textContent = '导出视频（ffmpeg）';
+  renderButton.textContent = uiText('导出视频（ffmpeg）');
   if (note) {
     note.textContent =
       scenePrefix +
-      '回放画面来自已验收的板端相机帧，不是新证据；播放进度与统一时间轴联动。';
+      uiText('回放画面来自已验收的板端相机帧，不是新证据；播放进度与统一时间轴联动。');
   }
   if (meta && typeof meta.sha256 === 'string' && /^[a-f0-9]{64}$/.test(meta.sha256)) {
     mountReplayVideoSource(runId, meta);
   } else {
-    caption.textContent = '尚未导出';
+    caption.textContent = uiText('尚未导出');
     if (note) {
       note.textContent +=
-        '满足条件后可在此导出 MP4（单来源且全部 attested 的运行）。';
+        uiText('满足条件后可在此导出 MP4（单来源且全部 attested 的运行）。');
     }
   }
 }
@@ -849,7 +866,7 @@ function mountReplayVideoSource(runId, meta) {
   replayVideo.runId = runId;
   replayVideo.available = true;
   replayVideo.durationSeconds = Number(meta.durationSeconds) || 0;
-  caption.textContent = `${Number(meta.frameCount) || 0} 帧 · ${formatMetricNumber(Number(meta.fps) || 0, 2)} fps · ${formatMetricNumber(replayVideo.durationSeconds, 2)}s`;
+  caption.textContent = uiText('{value} 帧 · {value2} fps · {value3}s', { value: Number(meta.frameCount) || 0, value2: formatMetricNumber(Number(meta.fps) || 0, 2), value3: formatMetricNumber(replayVideo.durationSeconds, 2) });
   if (download) {
     download.hidden = false;
     download.href = url;
@@ -891,14 +908,14 @@ function syncReplayVideoToFrame() {
 async function renderReplayVideo() {
   const runId = state.replay.runId;
   if (!runId || !state.replay.loaded || !state.replay.frames.some((frame) => frame.cameraFrame)) {
-    showToast('先加载一个带相机帧的运行', 'error');
+    showToast(uiText('先加载一个带相机帧的运行'), 'error');
     return;
   }
   const generation = replayLoadGeneration;
   const scope = replayContextKey();
   const current = () => generation === replayLoadGeneration && scope === replayContextKey() && state.replay.runId === runId && state.replay.loaded && runsForCurrentModel().some((run) => run.id === runId);
   const button = $('replay-video-render');
-  if (button) { button.disabled = true; button.textContent = '编码中…'; }
+  if (button) { button.disabled = true; button.textContent = uiText('编码中…'); }
   try {
     const payload = await request(
       '/sim2real/runs/' + encodeURIComponent(runId) + '/replay-video',
@@ -908,17 +925,17 @@ async function renderReplayVideo() {
     if (payload?.video) {
       mountReplayVideoSource(runId, payload.video);
       syncReplayVideoToFrame();
-      showToast(`视频已导出：${payload.video.frameCount} 帧 · ${formatMetricNumber(Number(payload.video.fps) || 0, 2)} fps`, 'success');
+      showToast(uiText('视频已导出：{frameCount} 帧 · {value} fps', { frameCount: payload.video.frameCount, value: formatMetricNumber(Number(payload.video.fps) || 0, 2) }), 'success');
     }
     const caption = $('replay-video-caption');
-    if (caption) caption.textContent = '已导出';
+    if (caption) caption.textContent = uiText('已导出');
   } catch (error) {
     if (!current()) return;
-    showToast(error instanceof Error ? error.message : '视频导出失败', 'error');
+    showToast(error instanceof Error ? error.message : uiText('视频导出失败'), 'error');
     const caption = $('replay-video-caption');
-    if (caption) caption.textContent = '导出失败（见提示）';
+    if (caption) caption.textContent = uiText('导出失败（见提示）');
   } finally {
-    if (current() && button) { button.disabled = false; button.textContent = '导出视频（ffmpeg）'; }
+    if (current() && button) { button.disabled = false; button.textContent = uiText('导出视频（ffmpeg）'); }
   }
 }
 
@@ -971,7 +988,7 @@ function openRunReplay(runId) {
   if (run?.metrics?.originmanDance?.video) {
     openRecordDetails({ ...run, recordType: 'run' });
     const load = Array.from($('run-detail-body')?.querySelectorAll('button') ?? []).find(
-      (button) => button.textContent === '加载本次回放',
+      (button) => button.textContent === uiText('加载本次回放'),
     );
     load?.click();
     return;
@@ -988,23 +1005,23 @@ function openRunReplay(runId) {
 }
 
 async function loadRunReplay(runId = String($('replay-run-select')?.value || '').trim()) {
-  if (!runId) { showToast('请选择包含遥测的运行记录', 'error'); return; }
+  if (!runId) { showToast(uiText('请选择包含遥测的运行记录'), 'error'); return; }
   ensureReplayScope();
   if (!runsForCurrentModel().some((run) => run.id === runId)) {
-    showToast('当前工作区找不到这次运行。请检查所选模型和项目。', 'normal');
+    showToast(uiText('当前工作区找不到这次运行。请检查所选模型和项目。'), 'normal');
     return;
   }
   if (state.replay.runId !== runId) invalidateReplayEvidence();
   state.replay.requestedRunId = runId;
   state.replay.runId = runId;
   state.replay.loading = true;
-  state.replay.message = '正在读取本次运行的回放…';
+  state.replay.message = uiText('正在读取本次运行的回放…');
   renderReplayPlayer();
   const generation = replayLoadGeneration + 1;
   try {
     const loaded = await fetchAndMountReplay(runId, { interactive: true });
     if (!loaded && generation === replayLoadGeneration) {
-      state.replay.message = '未能加载本次运行的回放。若该任务有遥测，可重试加载。';
+      state.replay.message = uiText('未能加载本次运行的回放。若该任务有遥测，可重试加载。');
     }
   } finally {
     if (generation === replayLoadGeneration) {
@@ -1046,13 +1063,13 @@ async function fetchAndMountReplay(runId, { interactive = false, mountInspector 
         const ref = payload?.referenceReplay;
         if (ref) {
           const rmseText = Number.isFinite(ref.trackingRmseRad) ? ` · RMSE ${ref.trackingRmseRad.toFixed(4)} rad` : '';
-          const tiltText = Number.isFinite(ref.maxTiltDeg) ? ` · 最大倾角 ${ref.maxTiltDeg.toFixed(1)}°` : '';
+          const tiltText = Number.isFinite(ref.maxTiltDeg) ? uiText(' · 最大倾角 {value}°', { value: ref.maxTiltDeg.toFixed(1) }) : '';
           showToast(
-            `参考跟跳已完成 ${ref.framesEvaluated ?? '—'}/${ref.framesExpected ?? '—'} 帧${rmseText}${tiltText}（请打开任务报告查看仿真回放与曲线）`,
+            uiText('参考跟跳已完成 {value}/{value2} 帧{rmseText}{tiltText}（请打开任务报告查看仿真回放与曲线）', { value: ref.framesEvaluated ?? '—', value2: ref.framesExpected ?? '—', rmseText, tiltText }),
             'normal',
           );
         } else {
-          showToast('该运行没有原始遥测帧', 'normal');
+          showToast(uiText('该运行没有原始遥测帧'), 'normal');
         }
       }
       return false;
@@ -1082,11 +1099,11 @@ async function fetchAndMountReplay(runId, { interactive = false, mountInspector 
         if (current()) mountReplayVideo(runId, null);
       }
     })();
-    if (interactive) showToast(`已加载 ${frames.length} 帧，可开始回放`, 'success');
-    else if (mountInspector) showToast(`评测回放已自动挂载：${frames.length} 帧（${runId.slice(0, 8)}）`, 'normal');
+    if (interactive) showToast(uiText('已加载 {framesLength} 帧，可开始回放', { framesLength: frames.length }), 'success');
+    else if (mountInspector) showToast(uiText('评测回放已自动挂载：{framesLength} 帧（{value}）', { framesLength: frames.length, value: runId.slice(0, 8) }), 'normal');
     return true;
   } catch (error) {
-    if (current() && interactive) showToast(error instanceof Error ? error.message : '回放加载失败', 'error');
+    if (current() && interactive) showToast(error instanceof Error ? error.message : uiText('回放加载失败'), 'error');
     return false;
   }
 }
@@ -1104,7 +1121,7 @@ function setPolicyTrialStatus(text) {
   if (status) status.textContent = text;
   const button = $('policy-trial-button');
   const stopButton = $('policy-trial-stop');
-  if (button) { button.disabled = policyTrial.running; button.textContent = policyTrial.running ? '试跑中…' : '🚀 策略试跑（浏览器推理）'; }
+  if (button) { button.disabled = policyTrial.running; button.textContent = policyTrial.running ? uiText('试跑中…') : uiText('🚀 策略试跑（浏览器推理）'); }
   if (stopButton) stopButton.disabled = !policyTrial.running;
 }
 
@@ -1118,14 +1135,14 @@ window.addEventListener('message', (event) => {
   if (!policyTrial.running && ['loading', 'running'].includes(data.phase)) return;
   if (data.phase === 'running') {
     policyTrial.running = true;
-    setPolicyTrialStatus(message || '策略试跑进行中：浏览器 wasm 推理驱动仿真器。');
+    setPolicyTrialStatus(message || uiText('策略试跑进行中：浏览器 wasm 推理驱动仿真器。'));
   } else if (data.phase === 'finished' || data.phase === 'failed' || data.phase === 'stopped') {
     policyTrial.running = false;
-    setPolicyTrialStatus(message || '策略试跑已结束。');
-    if (data.phase === 'failed') showToast(message || '策略试跑失败', 'error');
-    else if (data.phase === 'finished') showToast(message || '策略试跑结束', 'normal');
+    setPolicyTrialStatus(message || uiText('策略试跑已结束。'));
+    if (data.phase === 'failed') showToast(message || uiText('策略试跑失败'), 'error');
+    else if (data.phase === 'finished') showToast(message || uiText('策略试跑结束'), 'normal');
   } else if (data.phase === 'loading') {
-    setPolicyTrialStatus(message || '正在准备浏览器推理…');
+    setPolicyTrialStatus(message || uiText('正在准备浏览器推理…'));
   }
 });
 
@@ -1133,17 +1150,17 @@ function startPolicyTrial() {
   if (policyTrial.running) return;
   const boardBackend = $('policy-trial-board')?.checked === true;
   const runId = state.replay.runId || String($('replay-run-select')?.value || '').trim();
-  if (!boardBackend && !runId) { showToast('请先加载一个已完成运行的回放，再试跑策略（板端推理模式无需回放）', 'error'); return; }
+  if (!boardBackend && !runId) { showToast(uiText('请先加载一个已完成运行的回放，再试跑策略（板端推理模式无需回放）'), 'error'); return; }
   const iframe = $('simulator-frame');
-  if (!iframe?.contentWindow) { showToast('嵌入仿真器不可用', 'error'); return; }
+  if (!iframe?.contentWindow) { showToast(uiText('嵌入仿真器不可用'), 'error'); return; }
   setView('simulate');
   policyTrial.runId = boardBackend ? 'board' : runId;
   policyTrial.running = true;
-  setPolicyTrialStatus(boardBackend ? '正在启动板端推理…' : '正在启动浏览器推理…');
+  setPolicyTrialStatus(boardBackend ? uiText('正在启动板端推理…') : uiText('正在启动浏览器推理…'));
   policyTrial.timer = setTimeout(() => {
     policyTrial.timer = null; policyTrial.running = false;
-    setPolicyTrialStatus('仿真器未确认启动，请等待仿真器加载后重试。');
-    showToast('策略试跑启动超时：请在仿真页等待加载后重试', 'error');
+    setPolicyTrialStatus(uiText('仿真器未确认启动，请等待仿真器加载后重试。'));
+    showToast(uiText('策略试跑启动超时：请在仿真页等待加载后重试'), 'error');
   }, 15_000);
   try {
     iframe.contentWindow.postMessage(
@@ -1160,8 +1177,8 @@ function startPolicyTrial() {
     if (policyTrial.timer) clearTimeout(policyTrial.timer);
     policyTrial.timer = null;
     policyTrial.running = false;
-    const message = error instanceof Error ? error.message : '策略试跑启动失败';
-    setPolicyTrialStatus('试跑失败：' + message);
+    const message = error instanceof Error ? error.message : uiText('策略试跑启动失败');
+    setPolicyTrialStatus(uiText('试跑失败：{message}', { message }));
     showToast(message, 'error');
   }
 }
@@ -1172,7 +1189,7 @@ function stopPolicyTrial() {
   try { iframe?.contentWindow?.postMessage({ type: 'rdk-policy-stop' }, '*'); } catch { /* cross-origin iframe may reject */ }
   if (policyTrial.timer) clearTimeout(policyTrial.timer);
   policyTrial.timer = null; policyTrial.running = false;
-  setPolicyTrialStatus('已请求停止策略试跑。');
+  setPolicyTrialStatus(uiText('已请求停止策略试跑。'));
 }
 
 function evaluationIntakeError(message) {
@@ -1209,7 +1226,7 @@ async function importTelemetryFile(event) {
       await readImportTextWithinLimit(
         file,
         SimTelemetryCore.MAX_TELEMETRY_IMPORT_BYTES,
-        '遥测文件',
+        uiText('遥测文件'),
       ),
     );
     if (generation !== replayLoadGeneration || scope !== replayContextKey()) return;
@@ -1219,15 +1236,15 @@ async function importTelemetryFile(event) {
     renderAll();
     inspectLocalTelemetry(state.telemetry);
     revealEvaluationTelemetry();
-    const skippedHint = evidence.skipped ? `，跳过 ${evidence.skipped} 条无效行` : '';
+    const skippedHint = evidence.skipped ? uiText('，跳过 {skipped} 条无效行', { skipped: evidence.skipped }) : '';
     showToast(
-      '已导入 ' + evidence.summary.sampleCount + ' 帧遥测' + skippedHint + '，可用于本地回放检查',
+      uiText('已导入 {sampleCount} 帧遥测{skippedHint}，可用于本地回放检查', { sampleCount: evidence.summary.sampleCount, skippedHint }),
       'success',
     );
   } catch (error) {
     if (generation !== replayLoadGeneration || scope !== replayContextKey()) return;
-    const message = error instanceof Error ? error.message : '遥测文件无法解析';
-    evaluationIntakeError(message + '。请选择包含有效采样帧的 JSONL 后重试。');
+    const message = error instanceof Error ? error.message : uiText('遥测文件无法解析');
+    evaluationIntakeError(uiText('{message}。请选择包含有效采样帧的 JSONL 后重试。', { message }));
     showToast(message, 'error');
   } finally {
     input.value = '';
@@ -1239,7 +1256,7 @@ async function loadDemoTelemetry() {
   const generation = ++replayLoadGeneration;
   const scope = replayContextKey();
   if (state.productId !== 'microduck') {
-    showToast('合成演示证据对应 MicroDuck，请先切换产品线', 'error');
+    showToast(uiText('合成演示证据对应 MicroDuck，请先切换产品线'), 'error');
     return;
   }
   try {
@@ -1247,7 +1264,7 @@ async function loadDemoTelemetry() {
       credentials: 'same-origin',
       cache: 'no-store',
     });
-    if (!response.ok) throw new Error('演示证据文件不可用（HTTP ' + response.status + '）');
+    if (!response.ok) throw new Error(uiText('演示证据文件不可用（HTTP {status}）', { status: response.status }));
     const evidence = parseTelemetryText(await response.text());
     if (generation !== replayLoadGeneration || scope !== replayContextKey()) return;
     evidence.fileName = 'microduck-telemetry-sample.jsonl';
@@ -1257,48 +1274,48 @@ async function loadDemoTelemetry() {
     renderAll();
     inspectLocalTelemetry(state.telemetry);
     revealEvaluationTelemetry();
-    showToast('已载入合成演示证据；它不会代表真实 X5 遥测', 'normal');
+    showToast(uiText('已载入合成演示证据；它不会代表真实 X5 遥测'), 'normal');
   } catch (error) {
     if (generation !== replayLoadGeneration || scope !== replayContextKey()) return;
-    evaluationIntakeError('暂时无法载入示例，请重试。');
-    showToast(error instanceof Error ? error.message : '演示证据加载失败', 'error');
+    evaluationIntakeError(uiText('暂时无法载入示例，请重试。'));
+    showToast(error instanceof Error ? error.message : uiText('演示证据加载失败'), 'error');
   }
 }
 
 async function publishTelemetry() {
   const evidence = currentTelemetry();
   if (!evidence) {
-    showToast('请先导入一段遥测 JSONL', 'error');
+    showToast(uiText('请先导入一段遥测 JSONL'), 'error');
     return;
   }
   const model = selectedModel();
-  if (!model) { showToast('请先选择模型', 'error'); return; }
+  if (!model) { showToast(uiText('请先选择模型'), 'error'); return; }
   if (evidence.samples?.some((sample) => sample.cameraFrame)) {
-    showToast('导入相机帧可在本地预览；保存相机证据需要板端受信上传，请改用板端采集链路。', 'error');
+    showToast(uiText('导入相机帧可在本地预览；保存相机证据需要板端受信上传，请改用板端采集链路。'), 'error');
     return;
   }
   let run = evidence.uploadRunId ? runsForCurrentModel().find((item) => item.id === evidence.uploadRunId) : null;
   const contract = model?.manifest?.contract;
   if (!contract) {
     showRecoverableError(
-      '遥测无法绑定到该 Run',
-      '当前 Run 的模型契约不可用，无法安全绑定遥测。',
-      '查看运行详情',
+      uiText('遥测无法绑定到该 Run'),
+      uiText('当前 Run 的模型契约不可用，无法安全绑定遥测。'),
+      uiText('查看运行详情'),
       () => setView('train'),
     );
     return;
   }
   if (evidence.contractId && evidence.contractId !== contract.id) {
-    showToast('遥测契约与当前 Run 不一致，请切换产品或选择对应 Run', 'error');
+    showToast(uiText('遥测契约与当前 Run 不一致，请切换产品或选择对应 Run'), 'error');
     return;
   }
   for (const [index, sample] of (evidence.samples || []).entries()) {
     if (sample.observation && sample.observation.length !== contract.observationSize) {
-      showToast(`第 ${index + 1} 帧 observation 维度不匹配（应为 ${contract.observationSize}）`, 'error');
+      showToast(uiText('第 {value} 帧 observation 维度不匹配（应为 {observationSize}）', { value: index + 1, observationSize: contract.observationSize }), 'error');
       return;
     }
     if (sample.action && sample.action.length !== contract.actionSize) {
-      showToast(`第 ${index + 1} 帧 action 维度不匹配（应为 ${contract.actionSize}）`, 'error');
+      showToast(uiText('第 {value} 帧 action 维度不匹配（应为 {actionSize}）', { value: index + 1, actionSize: contract.actionSize }), 'error');
       return;
     }
   }
@@ -1307,9 +1324,9 @@ async function publishTelemetry() {
   renderReplayPlayer();
   try {
     if (!run) {
-      const saved = await request('/sim2real/runs', { method: 'POST', body: JSON.stringify({ modelId: model.id, backend: 'contract', taskId: state.taskId, requestedVia: 'workbench', ...(state.projectId ? { projectId: state.projectId } : {}), label: `示教来源 · ${evidence.fileName || evidence.source}`, idempotencyKey: evidence.uploadKey || (evidence.uploadKey = globalThis.crypto?.randomUUID?.() || `demonstration-${Date.now()}`) }) });
+      const saved = await request('/sim2real/runs', { method: 'POST', body: JSON.stringify({ modelId: model.id, backend: 'contract', taskId: state.taskId, requestedVia: 'workbench', ...(state.projectId ? { projectId: state.projectId } : {}), label: `示教来源 · ${evidence.fileName || evidence.source}`, idempotencyKey: evidence.uploadKey || (evidence.uploadKey = globalThis.crypto?.randomUUID?.() || `demonstration-${Date.now()}`) }) }); // i18n-protocol: run label stored by the server
       run = saved.run;
-      if (!run?.id) throw new Error('未能创建独立示教 Run');
+      if (!run?.id) throw new Error(uiText('未能创建独立示教 Run'));
       evidence.uploadRunId = run.id;
     }
     const samples = evidence.samples || [];
@@ -1352,7 +1369,7 @@ async function publishTelemetry() {
         chunkBytes = baseBytes - 2;
       }
       if (!chunk.length && chunkBytes + sampleBytes > maxChunkBytes) {
-        throw new Error('单帧遥测过大，无法放入安全请求分片');
+        throw new Error(uiText('单帧遥测过大，无法放入安全请求分片'));
       }
       chunk.push(sample);
       chunkBytes += sampleBytes + (chunk.length > 1 ? 1 : 0);
@@ -1378,14 +1395,14 @@ async function publishTelemetry() {
     const evaluation = evaluated?.evaluation;
     const detail = evidence.source === 'demo-fixture'
       ? evaluation?.replay?.sampleCount
-        ? `已上传 ${evaluation.replay.sampleCount} 帧演示样例并完成协议评测；不代表真实指标`
-        : '已上传演示样例并完成协议评测；不代表真实指标'
+        ? uiText('已上传 {sampleCount} 帧演示样例并完成协议评测；不代表真实指标', { sampleCount: evaluation.replay.sampleCount })
+        : uiText('已上传演示样例并完成协议评测；不代表真实指标')
       : evaluation?.replay?.sampleCount
-        ? `已上传 ${evaluation.replay.sampleCount} 帧并完成评测`
-        : '已上传遥测并完成评测';
+        ? uiText('已上传 {sampleCount} 帧并完成评测', { sampleCount: evaluation.replay.sampleCount })
+        : uiText('已上传遥测并完成评测');
     showToast(detail, 'success');
   } catch (error) {
-    showToast(error instanceof Error ? error.message : '遥测上传或评测失败', 'error');
+    showToast(error instanceof Error ? error.message : uiText('遥测上传或评测失败'), 'error');
   } finally {
     state.publishingTelemetry = false;
     renderAll();
@@ -1401,7 +1418,7 @@ function clearTelemetry() {
     $('evaluation-empty-import')?.focus({ preventScroll: true });
     empty.scrollIntoView({ block: 'nearest' });
   }
-  showToast('已清除本地遥测证据');
+  showToast(uiText('已清除本地遥测证据'));
 }
 
 function renderEvaluation() {
@@ -1436,13 +1453,13 @@ function renderEvaluation() {
   }
   $('evaluation-empty')?.toggleAttribute('hidden', !dashboardEmpty);
   $('evaluation-empty-demo')?.toggleAttribute('hidden', state.productId !== 'microduck');
-  setText('evaluation-empty-title', runs.length ? '还没有可查看的评测结果' : '还没有评测记录');
+  setText('evaluation-empty-title', runs.length ? uiText('还没有可查看的评测结果') : uiText('还没有评测记录'));
   setText('evaluation-empty-description', runs.length
-    ? '查看当前运行的进度，或导入已有轨迹。'
+    ? uiText('查看当前运行的进度，或导入已有轨迹。')
     : state.productId === 'microduck'
-      ? '导入已有轨迹，或先用示例熟悉回放。'
-      : '导入已有轨迹，或先配置一次训练。');
-  setText('evaluation-empty-run', runs.length ? '查看训练记录' : '去配置训练');
+      ? uiText('导入已有轨迹，或先用示例熟悉回放。')
+      : uiText('导入已有轨迹，或先配置一次训练。'));
+  setText('evaluation-empty-run', runs.length ? uiText('查看训练记录') : uiText('去配置训练'));
   renderRunComparison(runs);
   const metrics = latestMetrics;
   const status = String(latest?.status || '').toLowerCase();
@@ -1451,27 +1468,27 @@ function renderEvaluation() {
   const evaluationExists = hasRealEvaluation(evidence, latest);
   const releaseGradeEvidence = hasReleaseGradeEvidence(evidence, latest);
   const unverifiedEvidence = evaluationExists && !releaseGradeEvidence;
-  let statusLabel = '尚未产生评测结果';
+  let statusLabel = uiText('尚未产生评测结果');
   if (mockRun && ['completed', 'ready'].includes(status)) {
-    statusLabel = dashboardEmpty ? '已有协议演示 · 等待真实评测' : '协议演示完成';
+    statusLabel = dashboardEmpty ? uiText('已有协议演示 · 等待真实评测') : uiText('协议演示完成');
   }
-  else if (demoEvidence && status === 'completed') statusLabel = '演示评测完成';
-  else if (unverifiedEvidence) statusLabel = '评测已保存 · 来源未验证';
-  else if (status === 'completed') statusLabel = '评测已完成';
-  else if (status === 'running') statusLabel = '评测进行中';
-  else if (status === 'failed') statusLabel = '评测失败';
-  else if (latest) statusLabel = '等待评测结果';
-  else if (evidence) statusLabel = demoEvidence ? '已载入合成演示证据' : '已载入遥测证据';
+  else if (demoEvidence && status === 'completed') statusLabel = uiText('演示评测完成');
+  else if (unverifiedEvidence) statusLabel = uiText('评测已保存 · 来源未验证');
+  else if (status === 'completed') statusLabel = uiText('评测已完成');
+  else if (status === 'running') statusLabel = uiText('评测进行中');
+  else if (status === 'failed') statusLabel = uiText('评测失败');
+  else if (latest) statusLabel = uiText('等待评测结果');
+  else if (evidence) statusLabel = demoEvidence ? uiText('已载入合成演示证据') : uiText('已载入遥测证据');
   setText('eval-run-status', statusLabel);
   setText(
     'eval-run-name',
     latest
-      ? (displayRunSummary(latest) || latest.modelId || '最新运行') + ' · ' + (latest.backend || 'unknown')
+      ? (displayRunSummary(latest) || latest.modelId || uiText('最新运行')) + ' · ' + (latest.backend || 'unknown')
       : evidence
-        ? evidence.fileName + ' · 本地聚合，可继续绑定到正式 Run'
+        ? uiText('{value} · 本地聚合，可继续绑定到正式 Run', { value: evidence.fileName })
         : dashboardEmpty
-          ? '导入遥测或完成一次训练后，这里会展开完整评测面板。'
-          : '训练完成后，这里会显示最新一次运行的仿真/真机指标。',
+          ? uiText('导入遥测或完成一次训练后，这里会展开完整评测面板。')
+          : uiText('训练完成后，这里会显示最新一次运行的仿真/真机指标。'),
   );
   const quality = $('eval-run-quality');
   if (quality) {
@@ -1495,44 +1512,46 @@ function renderEvaluation() {
       ' evaluation-quality';
     quality.textContent = gateReported
       ? gate.passed
-        ? '质量门通过 · Qualified'
-        : '质量门未通过 · Unqualified'
+        ? uiText('质量门通过 · Qualified')
+        : uiText('质量门未通过 · Unqualified')
       : mockRun
-        ? 'Mock 协议演示 · 非真实 RL'
+        ? uiText('Mock 协议演示 · 非真实 RL')
         : demoEvidence
-          ? '合成证据 · 非真实遥测'
-          : '来源未验证 · 不能证明 X5';
+          ? uiText('合成证据 · 非真实遥测')
+          : uiText('来源未验证 · 不能证明 X5');
     quality.title = gateReported
       ? gate.passed
-        ? '任务包质量门（成功率/碰撞率等判据）判定通过，评测结论可用于发布证据链。'
-        : '任务包质量门判定未通过：' +
-          (Array.isArray(gate.errors) && gate.errors.length ? gate.errors.join('；') : '未返回具体原因。')
+        ? uiText('任务包质量门（成功率/碰撞率等判据）判定通过，评测结论可用于发布证据链。')
+        : uiText('任务包质量门判定未通过：{value}', { value: (Array.isArray(gate.errors) && gate.errors.length ? gate.errors.join('；') : uiText('未返回具体原因。')) })
       : mockRun
-        ? '该运行只验证训练协议和台账，不生成可部署模型或真实 RL 指标。'
+        ? uiText('该运行只验证训练协议和台账，不生成可部署模型或真实 RL 指标。')
         : demoEvidence
-          ? '该遥测由页面内置合成样例生成，不代表真实 X5。'
-          : '该回放的 source 由上传方声明，尚未经过受信适配器验证，不能作为 X5 真实性证明。';
+          ? uiText('该遥测由页面内置合成样例生成，不代表真实 X5。')
+          : uiText('该回放的 source 由上传方声明，尚未经过受信适配器验证，不能作为 X5 真实性证明。');
     // An unqualified verdict is exactly the kind of "AI 出错时" moment the
     // banner must not flatten into "评测已完成" — downgrade the status label
     // so the operator sees the failure, not just the badge.
-    if (gateFailed && (statusLabel === '评测已完成' || statusLabel === '等待评测结果')) {
-      statusLabel = '评测完成 · 质量门未通过';
+    if (
+      gateFailed &&
+      (statusLabel === uiText('评测已完成') || statusLabel === uiText('等待评测结果'))
+    ) {
+      statusLabel = uiText('评测完成 · 质量门未通过');
       setText('eval-run-status', statusLabel);
     }
   }
   setText(
     'eval-metrics-note',
     mockRun
-      ? 'Mock 只回写契约状态；性能指标留空，避免把协议回执误读成真实 PPO 或 X5 实测结果。'
+      ? uiText('Mock 只回写契约状态；性能指标留空，避免把协议回执误读成真实 PPO 或 X5 实测结果。')
       : demoEvidence
-      ? '以下遥测来自页面内置合成样例；即使完成协议评测，也不代表真实仿真成功率或 X5 实测结果。'
+      ? uiText('以下遥测来自页面内置合成样例；即使完成协议评测，也不代表真实仿真成功率或 X5 实测结果。')
       : unverifiedEvidence
-        ? '评测摘要可以查看和回放，但 source 由上传方声明、当前未验证；需要真实 worker 指标或显式 attested replay 才能推进发布。'
-      : '真实成功率、跌倒率和延迟需要训练 worker 或 X5 Agent 回写指标；平台不会用默认值冒充评测结果。',
+        ? uiText('评测摘要可以查看和回放，但 source 由上传方声明、当前未验证；需要真实 worker 指标或显式 attested replay 才能推进发布。')
+      : uiText('真实成功率、跌倒率和延迟需要训练 worker 或 X5 Agent 回写指标；平台不会用默认值冒充评测结果。'),
   );
   setText(
     'eval-contract',
-    metrics.contractValid === true ? '通过' : metrics.contractValid === false ? '失败' : '—',
+    metrics.contractValid === true ? uiText('通过') : metrics.contractValid === false ? uiText('失败') : '—',
   );
   const performanceMetrics = demoEvidence || mockRun ? {} : metrics;
   const success = metricPercent(performanceMetrics.successRate);
@@ -1551,7 +1570,7 @@ function renderEvaluation() {
     'eval-latency-label',
     typeof performanceMetrics.controlLatencyMs === 'number'
       ? controlLatencyLabel(performanceMetrics)
-      : '控制延迟',
+      : uiText('控制延迟'),
   );
 
   // Pair only the same policy bytes and task; a host trainer is not a real board.
@@ -1564,7 +1583,7 @@ function renderEvaluation() {
   // current telemetry evaluation reports sample/error aggregates only;
   // Run.metrics.successRate still belongs to the training evaluation.
   const realPercent = null;
-  setText('eval-comparison-note', boardRun ? `同一策略 SHA-256 ${digest(boardRun).slice(0, 12)} · ${simulatorRun.id} ↔ ${boardRun.id}；板端回放受信，但缺少明确真机成功率测量，真机指标留空。` : simulatorRun ? `仿真 Run ${simulatorRun.id}；缺少同一策略 SHA-256、模型与任务的受信板端 Run，以及明确真机成功率测量。` : '需要同一策略 SHA-256、模型与任务的仿真和受信板端 Run，以及明确真机成功率测量。可在结果对比中选择两条轨迹逐帧检查。');
+  setText('eval-comparison-note', boardRun ? uiText('同一策略 SHA-256 {value} · {id} ↔ {id2}；板端回放受信，但缺少明确真机成功率测量，真机指标留空。', { value: digest(boardRun).slice(0, 12), id: simulatorRun.id, id2: boardRun.id }) : simulatorRun ? uiText('仿真 Run {id}；缺少同一策略 SHA-256、模型与任务的受信板端 Run，以及明确真机成功率测量。', { id: simulatorRun.id }) : uiText('需要同一策略 SHA-256、模型与任务的仿真和受信板端 Run，以及明确真机成功率测量。可在结果对比中选择两条轨迹逐帧检查。'));
   for (const [barId, labelId, value] of [
     ['eval-sim-bar', 'eval-sim-label', simPercent],
     ['eval-real-bar', 'eval-real-label', realPercent],
@@ -1605,12 +1624,13 @@ function renderEvaluation() {
 // spot a trend without mistaking a receipt for real robot performance. The
 // operator picks the metric and how many runs to compare; runs with live
 // progress points are overlaid on one reward-curve canvas.
+// Labels are read through getters: this script loads before the i18n runtime.
 const RUN_COMPARE_METRICS = {
-  successRate: { label: '成功率', format: (value) => { const v = metricPercent(value); return v == null ? '—' : `${v}%`; }, },
-  reward: { label: '平均奖励', format: (value) => formatMetricNumber(value, 2) },
-  fallRate: { label: '跌倒率', format: (value) => { const v = metricPercent(value); return v == null ? '—' : `${v}%`; } },
-  episodeLength: { label: '平均步数', format: (value) => formatMetricNumber(value, 1) },
-  iterations: { label: '迭代数', format: (value) => formatMetricNumber(value, 0) },
+  successRate: { get label() { return uiText('成功率'); }, format: (value) => { const v = metricPercent(value); return v == null ? '—' : `${v}%`; }, },
+  reward: { get label() { return uiText('平均奖励'); }, format: (value) => formatMetricNumber(value, 2) },
+  fallRate: { get label() { return uiText('跌倒率'); }, format: (value) => { const v = metricPercent(value); return v == null ? '—' : `${v}%`; } },
+  episodeLength: { get label() { return uiText('平均步数'); }, format: (value) => formatMetricNumber(value, 1) },
+  iterations: { get label() { return uiText('迭代数'); }, format: (value) => formatMetricNumber(value, 0) },
 };
 const RUN_COMPARE_COLORS = ['#55ddb0', '#60a5fa', '#f0b429', '#e879a6', '#a78bfa', '#34d399', '#7dd3fc', '#fca5a5'];
 const RUN_COMPARE_CANVAS_W = 720;
@@ -1697,19 +1717,19 @@ function renderRunComparison(runs) {
   if (!root) return;
   const { metric, count } = runCompareState();
   const recent = (runs || []).slice(0, count);
-  setText('run-comparison-caption', recent.length ? `最近 ${recent.length} 次` : '暂无数据');
+  setText('run-comparison-caption', recent.length ? uiText('最近 {recentLength} 次', { recentLength: recent.length }) : uiText('暂无数据'));
   drawRunCompareChart(recent.map((run, index) => ({ ...run, indexLabel: index + 1 })));
   drawRunParCoords(recent.map((run, index) => ({ ...run, indexLabel: index + 1 })));
   renderRunParamDiff(recent);
   if (!recent.length) {
-    root.innerHTML = '<div class="empty-inline">完成一次训练或评测后，这里会显示可比较的指标。</div>';
+    root.innerHTML = '<div class="empty-inline">' + uiText('完成一次训练或评测后，这里会显示可比较的指标。') + '</div>';
     return;
   }
   const metrics = [
     { key: metric, label: RUN_COMPARE_METRICS[metric].label, format: RUN_COMPARE_METRICS[metric].format },
-    { key: 'successRate', label: '成功率', format: (value) => { const v = metricPercent(value); return v == null ? '—' : `${v}%`; } },
-    { key: 'fallRate', label: '跌倒率', format: (value) => { const v = metricPercent(value); return v == null ? '—' : `${v}%`; } },
-    { key: 'reward', label: '平均奖励', format: (value) => formatMetricNumber(value, 2) },
+    { key: 'successRate', label: uiText('成功率'), format: (value) => { const v = metricPercent(value); return v == null ? '—' : `${v}%`; } },
+    { key: 'fallRate', label: uiText('跌倒率'), format: (value) => { const v = metricPercent(value); return v == null ? '—' : `${v}%`; } },
+    { key: 'reward', label: uiText('平均奖励'), format: (value) => formatMetricNumber(value, 2) },
   ].filter((entry, index, all) => all.findIndex((other) => other.key === entry.key) === index);
   const values = Object.fromEntries(metrics.map((metric) => [metric.key, recent.map((run) => finiteNumber(run?.metrics?.[metric.key])).filter((value) => value !== null)]));
   root.innerHTML = recent.map((run, index) => {
@@ -1728,7 +1748,7 @@ function renderRunComparison(runs) {
     const mock = run.mock === true || run.evaluation?.replay?.source === 'demo-fixture';
     const title = run.summary || run.taskId || run.backend || `Run ${index + 1}`; // escape-audit:allow index + 1 is a number
     const legendColor = RUN_COMPARE_COLORS[index % RUN_COMPARE_COLORS.length];
-    return `<div class="run-compare-row"><div class="run-compare-name"><strong><i class="run-compare-swatch" style="background:${legendColor}"></i>${escapeHtml(title)}</strong><small>${escapeHtml(formatDate(run.createdAt))} · ${escapeHtml(statusLabel(run.status))}${mock ? ' · 演示' : ''}</small></div><div class="run-compare-metrics">${metricsHtml}</div></div>`; // escape-audit:allow metricsHtml is built above from escaped values only; legendColor is a fixed palette constant
+    return `<div class="run-compare-row"><div class="run-compare-name"><strong><i class="run-compare-swatch" style="background:${legendColor}"></i>${escapeHtml(title)}</strong><small>${escapeHtml(formatDate(run.createdAt))} · ${escapeHtml(statusLabel(run.status))}${mock ? uiText(' · 演示') : ''}</small></div><div class="run-compare-metrics">${metricsHtml}</div></div>`; // escape-audit:allow metricsHtml is built above from escaped values only; legendColor is a fixed palette constant
   }).join('');
 }
 
@@ -1739,10 +1759,10 @@ function renderRunComparison(runs) {
 const RUN_PARCOORDS_CANVAS_W = 720;
 const RUN_PARCOORDS_CANVAS_H = 220;
 const RUN_PARCOORDS_METRICS = [
-  { key: 'reward', label: '平均奖励', higherIsBetter: true },
-  { key: 'successRate', label: '成功率', higherIsBetter: true },
-  { key: 'fallRate', label: '跌倒率', higherIsBetter: false },
-  { key: 'episodeLength', label: '平均步数', higherIsBetter: true },
+  { key: 'reward', get label() { return uiText('平均奖励'); }, higherIsBetter: true },
+  { key: 'successRate', get label() { return uiText('成功率'); }, higherIsBetter: true },
+  { key: 'fallRate', get label() { return uiText('跌倒率'); }, higherIsBetter: false },
+  { key: 'episodeLength', get label() { return uiText('平均步数'); }, higherIsBetter: true },
 ];
 
 function drawRunParCoords(runs) {
@@ -1819,13 +1839,13 @@ function drawRunParCoords(runs) {
 // differs across the compared runs, one column per run (recent first).
 // Values come from run.training and run.metrics.engine — nothing is invented.
 const RUN_DIFF_PARAMS = [
-  { label: '引擎', pick: (run) => run?.metrics?.engine ?? run?.training?.engine ?? '' },
-  { label: '算法', pick: (run) => run?.training?.algorithm ?? '' },
-  { label: '档位', pick: (run) => run?.training?.profile ?? '' },
-  { label: '环境数', pick: (run) => (run?.training?.numEnvs != null ? String(run.training.numEnvs) : '') },
-  { label: '迭代上限', pick: (run) => (run?.training?.maxIterations != null ? String(run.training.maxIterations) : '') },
-  { label: '后端', pick: (run) => run?.backend ?? '' },
-  { label: '任务', pick: (run) => run?.taskId ?? '' },
+  { get label() { return uiText('引擎'); }, pick: (run) => run?.metrics?.engine ?? run?.training?.engine ?? '' },
+  { get label() { return uiText('算法'); }, pick: (run) => run?.training?.algorithm ?? '' },
+  { get label() { return uiText('档位'); }, pick: (run) => run?.training?.profile ?? '' },
+  { get label() { return uiText('环境数'); }, pick: (run) => (run?.training?.numEnvs != null ? String(run.training.numEnvs) : '') },
+  { get label() { return uiText('迭代上限'); }, pick: (run) => (run?.training?.maxIterations != null ? String(run.training.maxIterations) : '') },
+  { get label() { return uiText('后端'); }, pick: (run) => run?.backend ?? '' },
+  { get label() { return uiText('任务'); }, pick: (run) => run?.taskId ?? '' },
 ];
 
 function renderRunParamDiff(runs) {
@@ -1840,9 +1860,9 @@ function renderRunParamDiff(runs) {
   // One column per run, recent first; #n matches the curve-chart legend and
   // the run list below, so three views share one numbering.
   header.innerHTML =
-    '<th>参数</th>' +
+    '<th>' + uiText('参数') + '</th>' +
     runs
-      .map((run, index) => `<th>#${escapeHtml(String(index + 1))}${index === 0 ? ' · 最近' : ''}</th>`)
+      .map((run, index) => `<th>#${escapeHtml(String(index + 1))}${index === 0 ? uiText(' · 最近') : ''}</th>`)
       .join('');
   const rows = RUN_DIFF_PARAMS.map((param) => {
     const values = runs.map((run) => String(param.pick(run) ?? ''));
@@ -1854,10 +1874,10 @@ function renderRunParamDiff(runs) {
   wrap.hidden = rows.length === 0;
   if (!rows.length) {
     body.innerHTML = '';
-    setText('run-diff-note', '各次运行的训练参数全部一致，没有可对比的差异。');
+    setText('run-diff-note', uiText('各次运行的训练参数全部一致，没有可对比的差异。'));
     return;
   }
-  setText('run-diff-note', '只列出各次运行之间实际不同的训练参数；#n 对应上方曲线图例与运行列表顺序。');
+  setText('run-diff-note', uiText('只列出各次运行之间实际不同的训练参数；#n 对应上方曲线图例与运行列表顺序。'));
   body.innerHTML = rows
     .map((row) => {
       const cells = row.values

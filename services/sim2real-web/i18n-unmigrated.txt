@@ -1,9 +1,1 @@
-capability-workbench.js
-originman-live-studio.mjs
-originman-live-teleop.mjs
-originman-live-training-3d.mjs
-telemetry-core.js
-visualization-enhancements.js
-workbench-promotion-view.js
-workbench-station-view.js
-workbench-telemetry-view.js
+

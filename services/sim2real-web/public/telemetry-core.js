@@ -9,6 +9,17 @@
  * Everything here must stay DOM-free and dependency-free: app.js keeps thin
  * delegation wrappers with the same names, so call sites never change.
  */
+// Message lookup keyed by the Chinese source; see i18n.js. Without the
+// runtime the source is shown as written, placeholders filled.
+function uiText(source, params) {
+  const runtime = globalThis.SimI18n;
+  if (runtime && typeof runtime.t === 'function') return runtime.t(source, params);
+  return params
+    ? source.replace(/\{([A-Za-z_]\w*)\}/g, (whole, name) =>
+        Object.hasOwn(params, name) ? String(params[name]) : whole,
+    )
+    : source;
+}
 (function (root, factory) {
   'use strict';
   const api = factory();
@@ -45,10 +56,26 @@
   // to its presentation surface, and degrade an unknown/missing/non-string
   // value to the neutral "insufficient-evidence" verdict instead of inventing a
   // success state. `recognized` lets the UI state the degradation explicitly.
+  // Labels are read through getters: this script loads before the i18n runtime.
   const RETRAINING_VERDICTS = Object.freeze({
-    'retrain-recommended': { label: '建议重训', className: 'is-retrain-recommended' },
-    healthy: { label: '板端行为健康', className: 'is-healthy' },
-    'insufficient-evidence': { label: '证据不足（待补）', className: 'is-insufficient-evidence' },
+    'retrain-recommended': {
+      get label() {
+        return uiText('建议重训');
+      },
+      className: 'is-retrain-recommended',
+    },
+    healthy: {
+      get label() {
+        return uiText('板端行为健康');
+      },
+      className: 'is-healthy',
+    },
+    'insufficient-evidence': {
+      get label() {
+        return uiText('证据不足（待补）');
+      },
+      className: 'is-insufficient-evidence',
+    },
   });
 
   function retrainingVerdict(verdict) {
@@ -343,19 +370,19 @@
   function parseTelemetryText(text) {
     const sourceText = String(text || '');
     if (exceedsUtf8ByteLimit(sourceText, MAX_TELEMETRY_IMPORT_BYTES)) {
-      throw new Error(`遥测文件超过 ${MAX_TELEMETRY_IMPORT_BYTES} 字节上限，请先分段导入`);
+      throw new Error(uiText('遥测文件超过 {maxTelemetryImportBytes} 字节上限，请先分段导入', { maxTelemetryImportBytes: MAX_TELEMETRY_IMPORT_BYTES }));
     }
     const lines = sourceText
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter(Boolean);
-    if (!lines.length) throw new Error('遥测文件为空');
+    if (!lines.length) throw new Error(uiText('遥测文件为空'));
     const values = [];
     let skipped = 0;
     let header = null;
     const appendValues = (items) => {
       if (values.length + items.length > MAX_TELEMETRY_IMPORT_SAMPLES) {
-        throw new Error(`遥测文件超过 ${MAX_TELEMETRY_IMPORT_SAMPLES} 帧上限，请先分段导入`);
+        throw new Error(uiText('遥测文件超过 {maxTelemetryImportSamples} 帧上限，请先分段导入', { maxTelemetryImportSamples: MAX_TELEMETRY_IMPORT_SAMPLES }));
       }
       values.push(...items);
     };
@@ -383,7 +410,7 @@
       appendValues([parsed]);
     }
     const samples = values.map(normalizeTelemetrySample).filter(Boolean);
-    if (!samples.length) throw new Error('没有找到带 t/time 时间戳的有效遥测样本');
+    if (!samples.length) throw new Error(uiText('没有找到带 t/time 时间戳的有效遥测样本'));
     const controlSamples = samples.filter((sample) => !sample.event);
     const timelineSamples = controlSamples.length ? controlSamples : samples;
     const firstTimestamp = timelineSamples[0].t;
@@ -465,12 +492,12 @@
     const isBattery = Number.isFinite(batteryVoltage);
     const displayVoltage = isBattery ? batteryVoltage : Number(power.voltage);
     const hasVoltage = Number.isFinite(displayVoltage);
-    const owner = status?.profile?.displayName || status?.adapterId || '设备';
+    const owner = status?.profile?.displayName || status?.adapterId || uiText('设备');
     let powerSubText;
-    if (isBattery) powerSubText = `${owner} 电池`;
-    else if (hasVoltage) powerSubText = `${owner} 电源电压`;
-    else if (Number.isFinite(power.current)) powerSubText = `电流 ${Number(power.current).toFixed(1)}A`;
-    else powerSubText = '无电源监控';
+    if (isBattery) powerSubText = uiText('{owner} 电池', { owner });
+    else if (hasVoltage) powerSubText = uiText('{owner} 电源电压', { owner });
+    else if (Number.isFinite(power.current)) powerSubText = uiText('电流 {value}A', { value: Number(power.current).toFixed(1) });
+    else powerSubText = uiText('无电源监控');
     return {
       telemetry,
       isBattery,
@@ -493,16 +520,16 @@
     const originbotProduct = profile?.id === 'originbot';
     const displayName = profile?.displayName;
     return {
-      title: browserAvailable ? `浏览器 ${displayName}` : `${displayName} 仿真适配器`,
+      title: browserAvailable ? uiText('浏览器 {displayName}', { displayName }) : uiText('{displayName} 仿真适配器', { displayName }),
       detail: browserAvailable
         ? microduckProduct
-          ? '固定官方参考策略'
-          : `${displayName} 浏览器仿真适配器`
+          ? uiText('固定官方参考策略')
+          : uiText('{displayName} 浏览器仿真适配器', { displayName })
         : microduckProduct
-          ? '等待挂载经过审核的静态 bundle'
+          ? uiText('等待挂载经过审核的静态 bundle')
           : originbotProduct
-            ? 'OriginBot 使用外部仿真/遥测适配器'
-            : '当前产品线等待仿真适配器',
+            ? uiText('OriginBot 使用外部仿真/遥测适配器')
+            : uiText('当前产品线等待仿真适配器'),
     };
   }
 
@@ -560,43 +587,43 @@
   function statusLabel(status) {
     return (
       {
-        queued: '排队中',
-        running: '运行中',
-        pending: '待处理',
-        waiting: '等待中',
-        idle: '空闲',
-        completed: '已完成',
-        succeeded: '已成功',
-        success: '成功',
-        ready: '可运行',
-        available: '可用',
-        planned: '已计划',
-        blocked: '已阻断',
-        failed: '失败',
-        cancelled: '已取消',
-        registered: '已登记',
-        demo: '演示样例',
-        mock: '模拟',
-        simulated: '模拟',
-        real: '真实',
-        restricted: '受限',
-        reversible: '可回滚',
-        partial: '部分就绪',
-        connected: '已连接',
-        disconnected: '未连接',
-        offline: '离线',
-        online: '在线',
-        unknown: '未知',
-        compatible: '兼容',
-        incompatible: '不兼容',
-        'requires-conversion': '需要转换',
-        'needs-validation': '待验证',
-        healthy: '健康',
-        degraded: '降级',
-        stopped: '已停止',
-        loading: '加载中',
-        login_required: '需要登录',
-      }[String(status || '').toLowerCase()] || String(status || '未知')
+        queued: uiText('排队中'),
+        running: uiText('运行中'),
+        pending: uiText('待处理'),
+        waiting: uiText('等待中'),
+        idle: uiText('空闲'),
+        completed: uiText('已完成'),
+        succeeded: uiText('已成功'),
+        success: uiText('成功'),
+        ready: uiText('可运行'),
+        available: uiText('可用'),
+        planned: uiText('已计划'),
+        blocked: uiText('已阻断'),
+        failed: uiText('失败'),
+        cancelled: uiText('已取消'),
+        registered: uiText('已登记'),
+        demo: uiText('演示样例'),
+        mock: uiText('模拟'),
+        simulated: uiText('模拟'),
+        real: uiText('真实'),
+        restricted: uiText('受限'),
+        reversible: uiText('可回滚'),
+        partial: uiText('部分就绪'),
+        connected: uiText('已连接'),
+        disconnected: uiText('未连接'),
+        offline: uiText('离线'),
+        online: uiText('在线'),
+        unknown: uiText('未知'),
+        compatible: uiText('兼容'),
+        incompatible: uiText('不兼容'),
+        'requires-conversion': uiText('需要转换'),
+        'needs-validation': uiText('待验证'),
+        healthy: uiText('健康'),
+        degraded: uiText('降级'),
+        stopped: uiText('已停止'),
+        loading: uiText('加载中'),
+        login_required: uiText('需要登录'),
+      }[String(status || '').toLowerCase()] || String(status || uiText('未知'))
     );
   }
 
