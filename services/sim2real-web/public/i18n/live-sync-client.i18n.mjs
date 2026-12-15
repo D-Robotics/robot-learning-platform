@@ -1,0 +1,50 @@
+// English messages for `live-sync-client.mjs`, keyed by the Chinese source; see i18n.js.
+// Keys are refreshed with `npm run i18n -- dump <file>`; translations are written here.
+import { t } from './t.mjs';
+
+const messages = {
+    '新训练任务已启动：{label}': 'New training task started: {label}',
+    '训练已完成：{label}': 'Training completed: {label}',
+    '训练状态更新（{status}）：{label}': 'Training status update ({status}): {label}',
+    '已完成推包只读自检': 'Read-only self-check of the package push completed',
+    '已完成 18 路舵机被动标定': 'Passive calibration of 18 servo channels completed',
+    '已启动真机运行（{mode}）': 'Real-robot run started ({mode})',
+    '已执行真机急停': 'Real robot emergency stop executed',
+    '已确认处于静止空闲': 'Confirmed idle and stationary',
+    '板卡状态已更新': 'Board status updated',
+    '训练算力': 'Training compute resource',
+    '已接入新开发机算力': 'New development machine compute resource connected',
+    '算力配置已更新': 'Compute resource configuration updated',
+    '已移除算力资源': 'Compute resource removed',
+    '算力探活在线': 'Compute resource heartbeat online',
+    '算力探活已刷新': 'Compute resource heartbeat refreshed',
+    '算力状态已更新': 'Compute resource status updated',
+    '自定义参考动作': 'Custom reference motion',
+    '已导入自定义动作：{name}{framesNote}': 'Custom motion imported: {name}{framesNote}',
+    '（{frames} 帧）': ' ({frames} frames)',
+    '新部署记录已入账：{deviceId}': 'New deployment recorded: {deviceId}',
+    '通过': 'Passed',
+    '阻断': 'Blocked',
+    '建议优化': 'Optimization suggested',
+    '全链路就绪': 'Full chain ready',
+    '存在阻断项': 'Blocking items present',
+    '可运行 · 含优化建议': 'Runnable · with optimization suggestions',
+    '最新插件 {latest}（最低兼容 {minVer}） · 已启用 {caps} 项联动能力': 'Latest plugin {latest} (minimum compatible {minVer}) · {caps} linked capabilities enabled',
+    '检查项': 'Check item',
+    '修复建议：{fixAction}': 'Suggested fix: {fixAction}',
+    '推荐算力：{computeName}': 'Recommended compute resource: {computeName}',
+    '在线板卡：{deviceName}': 'Online board: {deviceName}',
+    '最优可上机 Run：{latestDeployableRunLabel}': 'Best deployable Run: {latestDeployableRunLabel}',
+    'Studio 实时跟随 · 开': 'Studio live follow · On',
+    'Studio 实时跟随 · 关': 'Studio live follow · Off',
+    'Studio 实时同步 · {title}': 'Studio live sync · {title}',
+    '立即查看': 'View now',
+    '关闭实时联动提示': 'Dismiss live link notice',
+    '正在并行体检账号、插件契约、平台台账、GPU 算力与 RDK X5 通道…': 'Checking account, plugin contract, platform ledger, GPU compute resource, and RDK X5 channel in parallel…',
+    '请先登录学习平台账号，再运行全链路体检。': 'Sign in to your learning platform account before running the full-chain health check.',
+    '全链路体检暂不可用，请稍后重试。': 'The full-chain health check is temporarily unavailable. Please retry later.',
+    '网络请求失败，无法完成全链路体检。': 'Network request failed; the full-chain health check could not be completed.',
+};
+if (globalThis.SimI18n) globalThis.SimI18n.register('en', messages);
+
+export { t };

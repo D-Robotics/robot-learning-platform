@@ -27,7 +27,7 @@ const cssIa = cssApp;
 const experimentPage = fs.readFileSync(path.join(here, 'public/experiment.html'), 'utf8');
 assert.match(experimentPage, /id="experiment-main"/);
 assert.match(experimentPage, /id="experiment-video"[^>]*controls/);
-assert.match(experimentPage, /<summary>技术详情<\/summary>/);
+assert.match(experimentPage, /<summary(?: data-i18n="[^"]*")?>技术详情<\/summary>/);
 assert.match(experimentPage, /src="\.\/experiment-page.mjs"/);
 assert.doesNotMatch(experimentPage, /\son\w+\s*=|javascript:/i);
 
