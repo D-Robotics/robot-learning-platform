@@ -36,11 +36,11 @@ function normalizeFile(raw) {
 
 function normalizeRelease(raw) {
   if (!raw || typeof raw.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(raw.version)) return null;
-  const files = { universal: null };
+  const files = { universal: null, base: null };
   for (const entry of Array.isArray(raw.files) ? raw.files : []) {
-    if (entry?.role !== 'studio-universal') continue;
-    files.universal = normalizeFile(entry);
-    if (files.universal) break;
+    // The base package serves Qoder, Codex and other MCP hosts; older releases list only the universal one.
+    if (entry?.role === 'studio-universal' && !files.universal) files.universal = normalizeFile(entry);
+    if (entry?.role === 'base' && !files.base) files.base = normalizeFile(entry);
   }
   if (!files.universal) return null;
   return {
@@ -211,6 +211,8 @@ export async function startDownloadsPage({
   const model = await loadManifest(fetchImpl, manifestUrl);
   if (model) {
     renderPackages(doc, model.latest);
+    const base = doc.getElementById('downloads-base');
+    if (base) base.hidden = !model.latest.files.base;
     renderHistory(doc, model.history);
     setStatus('');
   } else {

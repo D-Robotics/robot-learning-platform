@@ -1122,7 +1122,7 @@ assert.match(
   'workbench brand must stay distinct from the RDK Studio main shell',
 );
 
-// ---- plugin download page: the Studio universal package only, usable before the manifest loads ----
+// ---- plugin download page: the Studio universal package first, the base package folded below for other MCP hosts ----
 const downloadsPage = fs.readFileSync(path.join(here, 'public/downloads.html'), 'utf8');
 assert.match(
   downloadsPage,
@@ -1136,8 +1136,13 @@ assert.doesNotMatch(
 );
 assert.deepEqual(
   [...downloadsPage.matchAll(/data-package="([^"]+)"/g)].map((match) => match[1]),
-  ['universal'],
-  'the download page offers only the Studio universal package',
+  ['universal', 'base'],
+  'the download page leads with the Studio universal package and lists the base package second',
+);
+assert.match(
+  downloadsPage,
+  /<section[^>]*data-package="universal"[\s\S]*?<\/section>\s*<details[^>]*data-package="base"[^>]*hidden/,
+  'the base package stays folded under the universal package until the manifest lists it',
 );
 const downloadsCard =
   downloadsPage.match(/<section[^>]*data-package="universal"[\s\S]*?<\/section>/)?.[0] ?? '';
@@ -1152,8 +1157,13 @@ assert.match(downloadsCard, /data-field="sha256"/);
 assert.match(downloadsPage, /开始 OriginMan Workshop/, 'install steps use the entry Studio routes');
 assert.doesNotMatch(
   downloadsPage,
-  /基础包|Apple 芯片专用包|setup-qoder-/,
-  'the retired package forms are not offered on the download page',
+  /Apple 芯片专用包/,
+  'the retired Apple-silicon-only package is not offered on the download page',
+);
+assert.match(
+  downloadsPage,
+  /setup-qoder-macos\.command/,
+  'the folded base package section explains the Qoder installer',
 );
 assert.match(
   downloadsPage,

@@ -50,7 +50,7 @@ function page() {
   return dom.window.document;
 }
 
-test('the download page shows only the universal package, including in release history', async () => {
+test('the download page leads with the universal package and offers the base package for other MCP hosts', async () => {
   const document = page();
   const model = await startDownloadsPage({
     document,
@@ -68,7 +68,16 @@ test('the download page shows only the universal package, including in release h
     `${BASE}rdk-robot-learning-platform-1.0.0-studio-universal.zip`,
   );
   assert.equal(card('universal').querySelector('[data-copy]').hidden, false);
-  assert.equal(document.querySelectorAll('[data-package]').length, 1);
+  const base = card('base');
+  assert.equal(base.hidden, false);
+  assert.equal(base.querySelector('[data-field="size"]').textContent, '1.1 MB');
+  assert.equal(base.querySelector('[data-field="sha256"]').textContent, sha('c'));
+  assert.equal(
+    base.querySelector('[data-field="url"]').href,
+    `${BASE}rdk-robot-learning-platform-1.0.0.zip`,
+  );
+  assert.equal(base.querySelector('[data-copy]').hidden, false);
+  assert.equal(document.querySelectorAll('[data-package]').length, 2);
   assert.equal(document.getElementById('downloads-status').textContent, '');
 
   const history = document.getElementById('downloads-history');
@@ -101,9 +110,35 @@ test('a failed manifest request keeps the latest-zip links and says so', async (
   );
   assert.equal(universal.querySelector('[data-copy]').hidden, true);
   assert.equal(document.getElementById('downloads-history').hidden, true);
+  assert.equal(document.getElementById('downloads-base').hidden, true);
   assert.match(
     document.getElementById('downloads-status').textContent,
     /版本信息暂时读取不到，下载按钮仍指向最新发布版/,
+  );
+});
+
+test('the base package stays folded away when the newest release lists none', async () => {
+  const document = page();
+  const universalOnly = {
+    ...release('1.1.8'),
+    files: [
+      {
+        role: 'studio-universal',
+        ...file('rdk-robot-learning-platform-1.1.8-studio-universal.zip', 74021177, sha('d')),
+      },
+    ],
+  };
+  const model = await startDownloadsPage({
+    document,
+    fetch: respond({ ...manifest, releases: [universalOnly] }),
+    navigator: plainNavigator,
+  });
+  assert.equal(model.latest.version, '1.1.8');
+  assert.equal(model.latest.files.base, null);
+  assert.equal(document.getElementById('downloads-base').hidden, true);
+  assert.equal(
+    document.querySelector('[data-package="universal"] [data-field="version"]').textContent,
+    'v1.1.8',
   );
 });
 
