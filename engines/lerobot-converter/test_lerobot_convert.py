@@ -962,6 +962,61 @@ class VideoRoundTripTest(unittest.TestCase):
                     "cameraFrame must survive export -> import byte-for-byte",
                 )
 
+    def _two_episode_videos(self, workdir):
+        width, height = 8, 6
+        frames = [mono_frame(width, height, i * 40) for i in range(4)]
+        rows = [
+            {"type": "step", "observation": [float(i)], "action": [0.5],
+             "done": i in (1, 3),
+             "cameraFrame": camera_field("mono8", width, height, frames[i])}
+            for i in range(4)
+        ]
+        source = os.path.join(workdir, "traj.jsonl")
+        root = pathlib.Path(workdir, "ds")
+        write_jsonl(source, rows)
+        lerobot_convert.run_export([source], str(root), chunks_size=1)
+        clips = sorted(root.glob("videos/chunk-*/*/episode_*.mp4"))
+        self.assertEqual(len(clips), 2)
+        return root, clips, frames, {"channels": 1, "width": width, "height": height}
+
+    def test_video_lengths_cannot_cancel_across_episodes(self):
+        # 2+2 rows vs 1+3 frames: never borrow the first frame of episode 1.
+        with tempfile.TemporaryDirectory(prefix="lc-vidsplit-") as workdir:
+            root, clips, frames, spec = self._two_episode_videos(workdir)
+            back = pathlib.Path(workdir, "back.jsonl")
+            lerobot_convert.encode_video(clips[0], frames[:1], spec, 10)
+            lerobot_convert.encode_video(clips[1], frames[1:], spec, 10)
+            with self.assertRaisesRegex(ValueError, "episode 0.*frames=1.*rows=2"):
+                lerobot_convert.run_import(str(root), str(back), with_video=True)
+            self.assertFalse(back.exists())
+
+    def test_video_shards_can_cross_episode_boundaries(self):
+        # The same 1+3 split is valid for shards with no episode IDs.
+        with tempfile.TemporaryDirectory(prefix="lc-vidshards-") as workdir:
+            root, clips, frames, spec = self._two_episode_videos(workdir)
+            back = pathlib.Path(workdir, "back.jsonl")
+            for path, shard in zip(clips, (frames[:1], frames[1:])):
+                target = path.rename(path.with_name("file-000.mp4"))
+                lerobot_convert.encode_video(target, shard, spec, 10)
+            lerobot_convert.run_import(str(root), str(back), with_video=True)
+            steps = [json.loads(line) for line in back.read_text().splitlines()[1:]]
+            self.assertEqual([step["done"] for step in steps], [False, True, False, True])
+            actual = [base64.b64decode(step["cameraFrame"]["data"]) for step in steps]
+            self.assertEqual(actual, frames)
+
+    def test_video_episode_ids_must_match(self):
+        cases = (("episode_000002.mp4", "missing.*episode 1"),
+                 ("episode_000000.mp4", "duplicate.*episode 0"),
+                 ("file-000.mp4", "mixed"))
+        for name, error in cases:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as workdir:
+                root, clips, _, _ = self._two_episode_videos(workdir)
+                back = pathlib.Path(workdir, "back.jsonl")
+                clips[1].rename(clips[1].with_name(name))
+                with self.assertRaisesRegex(ValueError, error):
+                    lerobot_convert.run_import(str(root), str(back), with_video=True)
+                self.assertFalse(back.exists())
+
     def test_video_frame_count_mismatch_fails_closed(self):
         width, height = 8, 6
         frame = mono_frame(width, height, 7)
