@@ -46,7 +46,7 @@ const messages = {
     '关键帧摆 Pose · {label}': 'Keyframe posing · {label}',
     '关键帧摆 Pose · 当前编辑姿态': 'Keyframe posing · currently edited pose',
     'OriginMan 动作创作方式切换': 'Switch the OriginMan motion creation method',
-    'OriginMan 动作创作工坊': 'OriginMan Motion Creation Studio',
+    'OriginMan 动作创作工坊': 'OriginMan motion creation workshop',
     '4 种可真机落地的 50 Hz 动作创作方式：产出的标准关节轨迹均可一键送入 RTX 5090 强化学习训练并导出 RDK X5 部署包。': 'Four ways to create 50 Hz motions that deploy to the real robot: every standard joint trajectory produced can be sent to RTX 5090 reinforcement-learning training in one click and exported as an RDK X5 deployment package.',
     '锁定归中（18 维契约）': 'locked centered (18-dim contract)',
     '幽灵叠影：蓝透明 = 找平前原 Pose · 实体 = 平衡修正后': 'Ghost overlay: translucent blue = pose before leveling · solid = after balance correction',

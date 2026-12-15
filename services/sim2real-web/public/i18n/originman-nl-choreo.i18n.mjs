@@ -4,7 +4,7 @@ import { t } from './t.mjs';
 
 const messages = {
     '真机稳': 'Real-robot safe',
-    'T1 真机首秀推荐': 'T1 · Recommended for the real-robot debut',
+    'T1 真机首秀推荐': 'T1 · Recommended for a real-robot debut',
     '双脚稳站、上肢与礼仪为主，Sim2Real 真机落地成功率最高。': 'Both feet stay planted, mostly upper-body and courtesy gestures; the highest Sim2Real success rate on the real robot.',
     '扶机': 'Hand-steadied',
     'T2 扶机进阶': 'T2 · Advanced, hand-steadied',

@@ -9,7 +9,7 @@
     '总览': 'Overview',
     '仿真': 'Simulation',
     '评测': 'Evaluation',
-    '设备': 'Devices',
+    '设备': 'Device',
     '← 返回平台': '← Back to the platform',
     '切换明暗主题': 'Switch light or dark theme',
     '真实里程计与仿真参考轨迹并排核对。真机状态每秒刷新（切至后台自动暂停）；本页只读取数据。': 'Compare the real odometry with the simulated reference trajectory side by side. The real-robot status refreshes every second (it pauses automatically in a background tab); this page only reads data.',

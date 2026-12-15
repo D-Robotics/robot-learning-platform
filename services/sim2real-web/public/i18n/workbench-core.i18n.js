@@ -3,15 +3,15 @@
 (function (root) {
   'use strict';
   const messages = {
-    '未记录': 'Not recorded',
+    '未记录': 'not recorded',
     '已切换到全部项目': 'Switched to all projects',
-    'API 路径不存在。': 'API path does not exist.',
+    'API 路径不存在。': 'The API path does not exist.',
     '请求失败（$1）。': 'Request failed ($1).',
-    '当前页面是 file:// 预览，Agent 任务需要通过 npm run dev:sim2real 启动服务后访问。': 'This page is a file:// preview. Agent tasks require the service started via npm run dev:sim2real.',
-    '网络连接失败，请检查服务是否在线。': 'Network connection failed. Please check that the service is online.',
-    '网络连接失败，请检查网络。': 'Network connection failed. Please check your network.',
+    '当前页面是 file:// 预览，Agent 任务需要通过 npm run dev:sim2real 启动服务后访问。': 'This page is a file:// preview; Agent tasks need the service started with npm run dev:sim2real.',
+    '网络连接失败，请检查服务是否在线。': 'Network connection failed; check that the service is online.',
+    '网络连接失败，请检查网络。': 'Network connection failed; check your network.',
     '请先登录后再继续。': 'Sign in before continuing.',
-    '请求超时，请检查设备或服务连接。': 'Request timed out. Please check the device or service connection.',
+    '请求超时，请检查设备或服务连接。': 'The request timed out; check the device or service connection.',
     '未返回血缘记录。': 'No lineage records returned.',
     '项目：{name}': 'Project: {name}',
     '未绑定项目': 'No project bound',

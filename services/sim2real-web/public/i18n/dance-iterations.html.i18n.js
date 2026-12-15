@@ -15,7 +15,7 @@
     '切换明暗主题': 'Switch light or dark theme',
     '自动迭代': 'Auto-iteration',
     '正在读取本组 Run': 'Reading the Runs of this group',
-    '算力': 'Compute resource',
+    '算力': 'Compute',
     '目标': 'Goal',
     '通过舞蹈仿真质量门': 'Pass the dance simulation quality gate',
     '本组授权训练预算': 'Authorized training budget of this group',

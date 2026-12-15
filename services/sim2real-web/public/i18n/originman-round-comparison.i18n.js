@@ -3,7 +3,7 @@
 (function (root) {
   'use strict';
   const messages = {
-    '持平': 'Unchanged',
+    '持平': 'Flat',
     '改善': 'Improved',
     '退化': 'Regressed',
     '请先在新分组完成另一轮训练；原实验仍保留。': 'Finish another round of training in a new group first; the original experiment is kept.',
@@ -26,12 +26,12 @@
     '排队中': 'Queued',
     '失败': 'Failed',
     '受阻': 'Blocked',
-    '已取消': 'Cancelled',
+    '已取消': 'Canceled',
     '待核对': 'Not checked yet',
     '{steps}{status}；训练 {training}；评测 {evaluation}{evaluationStatus}；策略 {policy}': '{steps}{status}; training {training}; evaluation {evaluation}{evaluationStatus}; policy {policy}',
     ' 步 · ': ' steps · ',
     '尚未创建': 'not created yet',
-    '未选择': 'not selected',
+    '未选择': 'Not selected',
     '未记录': 'not recorded',
     '训练 Run：{training}；评测 Run：{evaluation}；策略 SHA256：{policy}': 'Training Run: {training}; evaluation Run: {evaluation}; policy SHA256: {policy}',
     '原训练': 'Original training',

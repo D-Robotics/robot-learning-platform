@@ -78,7 +78,7 @@ const messages = {
     '链接缺少有效的机型标识。': 'The link has no valid robot id.',
     '正在读取机型包…': 'Reading the robot pack…',
     '正在核对该机型的仿真模型与轨迹。': 'Checking the simulation model and trajectories of this robot.',
-    '暂时无法连接学习平台。': 'The learning platform cannot be reached for now.',
+    '暂时无法连接学习平台。': 'Cannot connect to the learning platform right now.',
     '登录已失效，请用原账号重新登录。': 'The sign-in has expired; sign in again with the original account.',
     '当前账号没有权限查看此机型。': 'The current account is not allowed to view this robot.',
     '机型或轨迹不存在，或机型包未通过校验。': 'The robot or trajectory does not exist, or the robot pack failed validation.',
