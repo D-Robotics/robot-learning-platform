@@ -279,7 +279,6 @@
     '形态': 'Form',
     '验证等级': 'Verification level',
     '语言': 'Language',
-    '': '(locked subtree marker)',
     '中文': '中文 (Chinese)',
     '重新读取': 'Reload',
     '机型目录尚未读取，因此这里没有显示任何机型。正常情况下进入本页会自动读取；若一直停在这句话，说明目录脚本没有载入，请刷新页面。': 'The robot catalog has not been read, so no robot is shown here. Entering this page normally reads it automatically; if this sentence stays, the catalog script did not load. Refresh the page.',

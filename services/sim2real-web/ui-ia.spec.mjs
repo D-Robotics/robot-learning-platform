@@ -49,8 +49,14 @@ const invariantSummary = assertStyleInvariants(path.join(here, 'public'));
 const liveGuards = assertGuardsAreLive(path.join(here, 'public'), os.tmpdir());
 const markupSummary = assertMarkupInvariants(html);
 
-assert.match(html, /<option(?: data-i18n="[^"]*")? value="dance" selected>舞蹈编排 · PPO（默认）<\/option>/);
-assert.match(html, /<option(?: data-i18n="[^"]*")? value="originman">OriginMan · 人形机器人<\/option>/);
+assert.match(
+  html,
+  /<option(?: data-i18n="[^"]*")? value="dance" selected>舞蹈编排 · PPO（默认）<\/option>/,
+);
+assert.match(
+  html,
+  /<option(?: data-i18n="[^"]*")? value="originman">OriginMan · 人形机器人<\/option>/,
+);
 assert.match(html, /id="originman-reference-workbench"/);
 assert.match(html, /<option(?: data-i18n="[^"]*")? value="preset" selected>预置舞蹈<\/option>/);
 assert.match(html, /<option(?: data-i18n="[^"]*")? value="blocks">动作组自由编排<\/option>/);
@@ -164,7 +170,7 @@ assert.match(
 );
 assert.match(
   app,
-  /readImportTextWithinLimit\(\s*file,\s*MAX_MANIFEST_IMPORT_BYTES,\s*'manifest 文件',\s*'请精简 JSON 后再导入'/,
+  /readImportTextWithinLimit\(\s*file,\s*MAX_MANIFEST_IMPORT_BYTES,\s*(?:uiText\(\s*)?'manifest 文件'(?:\s*\))?,\s*(?:uiText\(\s*)?'请精简 JSON 后再导入'(?:\s*\))?,?\s*\)?/,
   'manifest file imports must be bounded before JSON.parse',
 );
 assert.match(
@@ -245,7 +251,9 @@ assert.equal(
   'sidebar nav: workspace (overview + robot catalog) + build strategy + delivery + evidence center + admin-only platform config',
 );
 const navLabels = [
-  ...html.matchAll(/class="nav-item(?:\s[^"]*)?"[\s\S]*?<strong(?: data-i18n="[^"]*")?>([^<]+)<\/strong>/g),
+  ...html.matchAll(
+    /class="nav-item(?:\s[^"]*)?"[\s\S]*?<strong(?: data-i18n="[^"]*")?>([^<]+)<\/strong>/g,
+  ),
 ].map((m) => m[1]);
 assert.deepEqual(
   navLabels,
