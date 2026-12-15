@@ -6,7 +6,6 @@ dance-iterations.mjs
 dance-reference-links.mjs
 experiment-view.mjs
 experiment.html
-index.html
 live-sync-client.mjs
 microduck-unavailable.html
 onboarding.js
