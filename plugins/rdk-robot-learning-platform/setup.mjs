@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { configurePlugin, LEARNING_CONNECTION_NAME } from './configure.mjs';
+import { bundledRuntimeBinary, installBundledRuntime } from './scripts/node-runtime.mjs';
 import { installStudioConnection, detectStudioApp } from './scripts/install-host.mjs';
 
 import { installStudioLoginPatch } from './scripts/studio-login-patch.mjs';
@@ -36,8 +37,15 @@ try {
     (!inheritStudioLogin || ['other', 'qoder'].includes(options['--host']))
   )
     throw Error('只有 Studio 支持显式启用 --studio-login inherit。');
+  // Qoder records an absolute Node path. When the bundled runtime started this script, move it to the
+  // user-level cache first: an in-place upgrade replaces the plugin directory and would delete it.
+  const relocateRuntime =
+    ['other', 'qoder'].includes(options['--host']) &&
+    path.resolve(process.execPath) === path.resolve(bundledRuntimeBinary(root));
+  const nodePath = relocateRuntime ? (installBundledRuntime({ root }) ?? process.execPath) : process.execPath;
   const configured = configurePlugin({
     root,
+    nodePath,
     platformUrl: options['--platform-url'],
     courseResourceId: options['--resource-id'],
     inheritStudioLogin,

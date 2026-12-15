@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { installBundledRuntime, isCompatibleNode } from './node-runtime.mjs';
 
 const PLUGIN_NAME = 'rdk-robot-learning-platform';
 const DEFAULT_PLATFORM_URL = 'https://rdkstudio.d-robotics.cc/robotics-learning';
@@ -286,6 +287,40 @@ export function syncQoderInstalledRegistry(
   return { from: previousVersion, to: version, installPath: installedRoot, registryPath };
 }
 
+/** Node for the post-upgrade setup run; it must outlive the plugin directories this upgrade replaces. */
+export function resolveSetupNode({
+  pluginRoot,
+  targetRoot,
+  candidate,
+  platform = process.platform,
+  arch = process.arch,
+  execPath = process.execPath,
+  run = spawnSync,
+  env = process.env,
+}) {
+  const replaced = [pluginRoot, targetRoot].filter(Boolean).map((dir) => path.resolve(dir) + path.sep);
+  const survives = (file) =>
+    typeof file === 'string' &&
+    path.isAbsolute(file) &&
+    !replaced.some((dir) => path.resolve(file).startsWith(dir));
+  let configured;
+  try {
+    configured = JSON.parse(fs.readFileSync(path.join(pluginRoot, '.mcp.json'), 'utf8')).mcpServers?.[
+      PLUGIN_NAME
+    ]?.command;
+  } catch {
+    /* no readable configuration */
+  }
+  if (survives(configured) && isCompatibleNode(configured, { run }))
+    return { node: configured, source: 'configured' };
+  if (survives(execPath) && isCompatibleNode(execPath, { run }))
+    return { node: execPath, source: 'running' };
+  const bundled = installBundledRuntime({ root: candidate, platform, arch, env, run });
+  if (survives(bundled) && isCompatibleNode(bundled, { run }))
+    return { node: bundled, source: 'bundled' };
+  return { node: execPath, source: 'fallback' };
+}
+
 export async function applyPluginUpgrade({
   pluginRoot,
   baseUrl = DEFAULT_PLATFORM_URL,
@@ -367,6 +402,12 @@ export async function applyPluginUpgrade({
     );
     if (candidateManifest.name !== PLUGIN_NAME) {
       throw Error('下载包插件名称不匹配，已取消升级。');
+    }
+    if (candidateManifest.version !== check.latestVersion) {
+      // A stale -latest.zip behind a newer healthz would otherwise "upgrade" to an older release.
+      throw Error(
+        `升级包版本与平台公布的最新版本不一致（下载到 ${candidateManifest.version}，平台公布 ${check.latestVersion}）；未修改本地插件。`,
+      );
     }
     const verifiedFiles = verifyExtractedInventory(candidate);
 
@@ -455,11 +496,18 @@ export async function applyPluginUpgrade({
           baseUrl,
           ...(studioDataDir ? ['--studio-data-dir', studioDataDir] : []),
         ];
-        const child = spawnSync(process.execPath, setupArgs, { encoding: 'utf8', timeout: 45_000 });
+        const setupNode = resolveSetupNode({
+          pluginRoot: resolvedRoot,
+          targetRoot,
+          candidate,
+          platform,
+          run: runCommand,
+        });
+        const child = spawnSync(setupNode.node, setupArgs, { encoding: 'utf8', timeout: 45_000 });
         if (child.status !== 0) {
           throw Error((child.stderr || child.stdout || '').trim() || `setup exit ${child.status}`);
         }
-        setupResult = { status: child.status, stdout: child.stdout.trim() };
+        setupResult = { status: child.status, stdout: child.stdout.trim(), node: setupNode };
       }
     } catch (setupError) {
       // Roll back to previous working plugin directory if post-swap verification fails.

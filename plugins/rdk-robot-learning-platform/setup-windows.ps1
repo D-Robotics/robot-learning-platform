@@ -26,6 +26,7 @@ if ($env:NVM_SYMLINK) { $nodeCandidates += (Join-Path $env:NVM_SYMLINK 'node.exe
 if ($env:ProgramFiles) { $nodeCandidates += (Join-Path $env:ProgramFiles 'nodejs\node.exe') }
 if ($env:LOCALAPPDATA) { $nodeCandidates += (Join-Path $env:LOCALAPPDATA 'Programs\nodejs\node.exe') }
 $nodeCandidates += (Join-Path $HOME '.volta\bin\node.exe')
+$nodeCandidates += (Join-Path $root 'mcp\runtime\node.exe')
 $node = $null
 foreach ($candidate in ($nodeCandidates | Select-Object -Unique)) {
   if (Test-CompatibleNode $candidate) { $node = $candidate; break }

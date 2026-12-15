@@ -885,3 +885,88 @@ test('plugin auth accepts user-center rdk_sim2real_uc_session cookies in private
   assert.equal(status.accountId, 'uc-alice');
   assert.equal(await restarted.cookie(), ucCookie);
 });
+
+test('every producer leaves the same error fields once a failure is enriched', async () => {
+  const { enrichToolError } = await import(
+    '../plugins/rdk-robot-learning-platform/scripts/plugin-errors.mjs'
+  );
+  const failed = (structuredContent) => ({
+    isError: true,
+    structuredContent,
+    content: [{ type: 'text', text: JSON.stringify(structuredContent) }],
+  });
+  const pluginTool = enrichToolError(
+    failed({
+      ok: false,
+      error: {
+        message: '授权已到期',
+        platformCode: 'LOGIN_REQUIRED',
+        httpStatus: 401,
+        needsLogin: true,
+        nextAction: '重新授权',
+      },
+      recovery: '重新授权',
+    }),
+    'rdk_robots_list',
+  );
+  const retainedCore = enrichToolError(
+    failed({
+      ok: false,
+      error: 'LOGIN_REQUIRED',
+      message: '授权已到期',
+      httpStatus: 401,
+      needsLogin: true,
+      retryable: false,
+      nextAction: '重新授权',
+      recovery: '重新授权',
+    }),
+    'rdk_compute_resources_list',
+  );
+  const capabilityWrapper = enrichToolError(
+    failed({
+      schemaVersion: 'duck-lab.tool-error.v1',
+      ok: false,
+      error: {
+        code: 'DSH_CAPABILITY_REJECTED',
+        platformCode: 'LOGIN_REQUIRED',
+        httpStatus: 401,
+        message: '[DSH_CAPABILITY_REJECTED] 授权已到期',
+        recovery: '重新授权',
+        retry: 'read-after-recovery',
+      },
+    }),
+    'rdk_projects_list',
+  );
+  const cases = [
+    ['plugin tool', pluginTool],
+    ['retained core', retainedCore],
+    ['capability wrapper', capabilityWrapper],
+  ];
+  for (const [producer, result] of cases) {
+    const payload = result.structuredContent;
+    assert.equal(payload.ok, false, producer);
+    assert.equal(payload.message, '授权已到期', producer);
+    assert.equal(payload.httpStatus, 401, producer);
+    assert.equal(payload.needsLogin, true, producer);
+    assert.equal(payload.error.platformCode, 'LOGIN_REQUIRED', producer);
+    assert.equal(typeof payload.error.code, 'string', producer);
+    assert.equal(payload.error.message, '授权已到期', producer);
+    assert.equal(payload.error.httpStatus, 401, producer);
+    assert.equal(payload.error.category, 'authentication', producer);
+    assert.equal(payload.error.needsLogin, true, producer);
+    assert.equal(payload.error.retryable, false, producer);
+    assert.ok(payload.error.nextAction.trim().length > 0, producer);
+    assert.equal(typeof payload.error.recovery, 'string', producer);
+    assert.equal(JSON.parse(result.content[0].text).error.message, '授权已到期', producer);
+  }
+  assert.equal(capabilityWrapper.structuredContent.error.code, 'DSH_CAPABILITY_REJECTED');
+  assert.equal(capabilityWrapper.structuredContent.schemaVersion, 'duck-lab.tool-error.v1');
+  assert.equal(pluginTool.structuredContent.error.code, 'LOGIN_REQUIRED');
+  assert.equal(pluginTool.structuredContent.error.nextAction, '重新授权');
+  assert.equal(retainedCore.structuredContent.error.nextAction, '重新授权');
+  assert.equal(
+    capabilityWrapper.structuredContent.error.nextAction,
+    capabilityWrapper.structuredContent.error.recovery,
+  );
+  enrichToolError({ isError: false, structuredContent: { ok: true } }, 'rdk_runs_list');
+});
