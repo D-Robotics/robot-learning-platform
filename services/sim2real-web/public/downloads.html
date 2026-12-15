@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title data-i18n="插件下载 · RDK Robot Learning">插件下载 · RDK Robot Learning</title>
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <script src="./theme-boot.js?v=2"></script>
     <link rel="stylesheet" href="./tokens.css?v=4" />
     <link rel="stylesheet" href="./experiment.css?v=studio-2" />
@@ -60,6 +61,26 @@
         </ol>
         <p data-i18n="如果连接测试失败或 MCP 列表没有该连接，请完全退出 Studio 后运行包内的 {1} 或 {2}。安装器会准备运行时并登记连接。重新打开 Studio 后再测试连接。" class="downloads-muted">如果连接测试失败或 MCP 列表没有该连接，请完全退出 Studio 后运行包内的 <code>setup-studio-windows.cmd</code> 或 <code>setup-studio-macos.command</code>。安装器会准备运行时并登记连接。重新打开 Studio 后再测试连接。</p>
       </section>
+
+      <details class="downloads-details" id="downloads-base" data-package="base" hidden>
+        <summary data-i18n="Qoder、Codex 与其他 MCP 宿主（基础包）">Qoder、Codex 与其他 MCP 宿主（基础包）</summary>
+        <p data-i18n="基础包不含运行时，所以体积小。安装器会使用本机符合要求的 Node，找不到时下载经过校验的 Node。RDK Studio 请使用上方的通用包。" class="downloads-muted">基础包不含运行时，所以体积小。安装器会使用本机符合要求的 Node，找不到时下载经过校验的 Node。RDK Studio 请使用上方的通用包。</p>
+        <dl class="downloads-meta">
+          <div><dt data-i18n="版本">版本</dt><dd data-i18n="读取中" data-field="version">读取中</dd></div>
+          <div><dt data-i18n="大小">大小</dt><dd data-field="size"></dd></div>
+        </dl>
+        <div class="downloads-actions">
+          <a data-i18n="下载基础包" class="downloads-button" data-field="url" href="https://rdkstudio.d-robotics.cc/robotics-learning/plugins/rdk-robot-learning-platform-latest.zip" download>下载基础包</a>
+          <button data-i18n="复制 SHA-256" class="downloads-copy" type="button" data-copy hidden>复制 SHA-256</button>
+        </div>
+        <p class="downloads-sha"><span>SHA-256</span><code data-field="sha256"></code></p>
+        <ol class="downloads-steps">
+          <li data-i18n="解压 ZIP 并保留隐藏文件。macOS 双击 {1}，Windows 双击 {2}。">解压 ZIP 并保留隐藏文件。macOS 双击 <code>setup-qoder-macos.command</code>，Windows 双击 <code>setup-qoder-windows.cmd</code>。</li>
+          <li data-i18n="在 Qoder 桌面端选择「扩展 → 已安装 → 添加 → 上传 Plugin」，上传安装器生成的「Qoder本机导入包.zip」。">在 Qoder 桌面端选择「扩展 → 已安装 → 添加 → 上传 Plugin」，上传安装器生成的「Qoder本机导入包.zip」。</li>
+          <li data-i18n="上传后重启 Qoder 或刷新插件连接，再新建对话说「带我开始机器人学习」。首次访问账号数据时按页面提示登录。">上传后重启 Qoder 或刷新插件连接，再新建对话说「带我开始机器人学习」。首次访问账号数据时按页面提示登录。</li>
+        </ol>
+        <p data-i18n="上方的通用包也可以用于 Qoder：解压后运行同样的安装器即可。" class="downloads-muted">上方的通用包也可以用于 Qoder：解压后运行同样的安装器即可。</p>
+      </details>
 
       <details class="downloads-details" id="downloads-history" hidden>
         <summary data-i18n="历史版本">历史版本</summary>

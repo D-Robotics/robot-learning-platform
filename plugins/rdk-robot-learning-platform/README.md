@@ -1,8 +1,10 @@
-# RDK Robot Learning 插件（Qoder / Studio） 1.1.8
+# RDK Robot Learning 插件（Qoder / Studio） 1.1.9
 
 **RDK Studio 下载通用 ZIP，解压后从扩展中心导入插件目录。** Windows x64 和 Apple 芯片 Mac 使用随包运行时。导入后在 MCP 页测试连接，再开新对话说「开始 OriginMan Workshop」。基础 ZIP 供 Qoder 和手工配置 MCP 的宿主使用，需先运行对应的 setup。详见 [Studio 安装与首次检查](references/workshop-first-run.md)。
 
 自建算力请看 [Worker 接入协议](references/runner-contract.md)，包括 `GET /healthz` 和 `POST /train`。
+
+1.1.9 恢复 Qoder 宿主的安装与升级通道。此前从 1.1.2 起发布只上传 Studio 通用包，Qoder 自升级依赖的基础包停在 1.1.1；通用包自带的 Qoder 安装器又因把内置 Node 运行时打进导入包而超出体积预算。现在基础包随每个版本发布，导入包不再包含运行时，安装器把随包运行时复制到用户级缓存后在 `.mcp.json` 里引用它，原位升级不会删掉被引用的可执行文件；升级前核对下载到的包与平台公布的最新版本一致。另：各来源的工具错误结果带齐同一组字段（`code`、`platformCode`、`message`、`httpStatus`、`category`、`recovery`、`needsLogin`、`retryable`、`nextAction`），`rdk_preflight_doctor` 列为只读工具。
 
 1.1.8 新增标准任务成绩单工具 `rdk_scoreboard_get`，回答“哪个机型在同一标准任务上做得最好”。平台按任务包的 `kind` 归并运行，每个机型取最好的一次已评测运行排名；可传 `taskId` 只看一个标准任务。数字原样来自训练运行留存的仿真评测证据：不含真机评测、仅限当前账号，没有评测证据的运行不参与排名；Mock 运行标为 Mock，质量门或是否优于基线未判定时照实显示未判定。只读，不创建任何任务。
 
@@ -98,7 +100,7 @@
 
 这是 **通用机器人学习插件**，在 Studio、Qoder 和支持 MCP 的宿主里连接同一套学习平台。可以按机型和任务做仿真、录制、强化学习、模仿学习、评测、回放与部署预检。OriginMan 舞蹈和受扰恢复是可选任务。机型、引擎和设备能力以当前平台的可用适配器为准。
 
-Qoder 用户请先读 references/qoder-first-run.md，运行 setup-qoder-macos.command 或 setup-qoder-windows.cmd，仅配置本插件，不改 Studio，并生成Qoder本机导入包.zip。桌面请上传这个本机包，不要上传未配置的原ZIP。新机器人说：先离线，请逐题引导我输入。
+Qoder 用户请先读 references/qoder-first-run.md。下载页的 Studio 通用包与基础包均可用于 Qoder：运行 setup-qoder-macos.command 或 setup-qoder-windows.cmd，仅配置本插件，不改 Studio，并生成Qoder本机导入包.zip。桌面请上传这个本机包，不要上传未配置的原ZIP。新机器人说：先离线，请逐题引导我输入。
 
 Studio 用户：解压到最终目录后，Windows 双击 setup-windows.cmd，macOS 双击 setup-macos.command。
 安装器自动准备兼容 Node、校验下载摘要、生成配置，并接入已初始化的 Studio。

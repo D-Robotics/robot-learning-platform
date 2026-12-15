@@ -96,9 +96,7 @@ export const storageRequestContextMiddleware: RequestHandler = (request, _respon
  * MicroDuck surface. These headers are cheap and cannot break a WASM bundle. */
 const PERMISSIONS_POLICY = [
   'accelerometer=()',
-  'ambient-light-sensor=()',
   'autoplay=(self)',
-  'battery=()',
   'camera=()',
   'display-capture=()',
   'encrypted-media=()',

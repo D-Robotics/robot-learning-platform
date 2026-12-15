@@ -219,11 +219,32 @@ export function enrichToolError(result, name) {
     },
     name,
   );
+  // Every producer leaves a different envelope (plugin tools, the retained core, DSH capability
+  // wrappers). Readers get one shape: the same fields on `error` and on the top level, whichever
+  // producer raised it. The bracketed code some producers prefix to the message repeats `code`.
+  const bracketed = /^\[([A-Z][A-Z0-9_]+)\]\s+/.exec(error.message);
+  const prefixed =
+    bracketed &&
+    (bracketed[1] === nested.code || bracketed[1] === code || bracketed[1] === error.platformCode);
+  const normalized = {
+    ...error,
+    code: nested.code ?? error.platformCode,
+    ...(prefixed ? { message: error.message.slice(bracketed[0].length) } : {}),
+    httpStatus: error.httpStatus,
+    needsLogin: nested.needsLogin ?? data?.needsLogin ?? error.category === 'authentication',
+    retryable: nested.retryable ?? data?.retryable ?? false,
+    nextAction: nested.nextAction ?? data?.nextAction ?? error.recovery,
+  };
   const payload = {
     ...data,
     ok: false,
+    message: data?.message ?? normalized.message,
+    ...(normalized.httpStatus !== undefined && {
+      httpStatus: data?.httpStatus ?? normalized.httpStatus,
+    }),
+    needsLogin: data?.needsLogin ?? normalized.needsLogin,
     recovery: data?.recovery && typeof data.recovery === 'object' ? data.recovery : error.recovery,
-    error: { ...nested, ...error },
+    error: { ...nested, ...error, ...normalized },
   };
   return {
     ...result,
