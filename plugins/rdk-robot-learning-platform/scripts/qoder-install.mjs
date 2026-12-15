@@ -54,6 +54,8 @@ export function createQoderImportZip(root) {
   const visit = (directory, relative = '') => {
     for (const name of fs.readdirSync(directory).sort()) {
       if (!relative && !directories.has(name) && !rootFiles.has(name)) continue;
+      // The MCP command names a Node outside this copy (absolute path), so the bundled runtime never ships.
+      if (relative === 'mcp' && name === 'runtime') continue;
       if (name === '.DS_Store') continue;
       const file = path.join(directory, name),
         rel = relative ? relative + '/' + name : name;

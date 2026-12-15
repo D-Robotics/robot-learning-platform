@@ -42,6 +42,13 @@
     '下载 RDK Camera AI': 'Download RDK Camera AI',
     '新建对话并发送「开启视觉 Workshop」。选中助手给出的开课选项并提交，在安全确认卡上点确认，再用本机浏览器打开助手返回的课堂链接。开课不需要连接板卡或相机。': 'Start a new conversation and send "开启视觉 Workshop". Pick the course option the assistant offers and submit it, confirm on the safety card, then open the classroom link the assistant returns in your local browser. No board or camera needs to be connected to start.',
     '本机需要 Node.js 22 或更高版本。示例图与 ISP 练习免接相机；点亮、实拍和真机调参需要连接 X5 与 d-obs 相机服务，仅训练路径需要 RoboGO 账号。': 'This machine needs Node.js 22 or later. The sample images and ISP exercises need no camera; bring-up, live capture and tuning on hardware need an X5 and the d-obs camera service, and only the training path needs a RoboGO account.',
+    'Qoder、Codex 与其他 MCP 宿主（基础包）': 'Qoder, Codex and other MCP hosts (base package)',
+    '基础包不含运行时，所以体积小。安装器会使用本机符合要求的 Node，找不到时下载经过校验的 Node。RDK Studio 请使用上方的通用包。': 'The base package has no bundled runtime, which keeps it small. The installer uses a Node on this machine that meets the requirement, or downloads a verified one. In RDK Studio, use the universal package above.',
+    '下载基础包': 'Download the base package',
+    '解压 ZIP 并保留隐藏文件。macOS 双击 {1}，Windows 双击 {2}。': 'Unzip the archive and keep the hidden files. On macOS double-click {1}; on Windows double-click {2}.',
+    '在 Qoder 桌面端选择「扩展 → 已安装 → 添加 → 上传 Plugin」，上传安装器生成的「Qoder本机导入包.zip」。': 'In Qoder Desktop choose "Extensions → Installed → Add → Upload Plugin" and upload the "Qoder本机导入包.zip" the installer generated.',
+    '上传后重启 Qoder 或刷新插件连接，再新建对话说「带我开始机器人学习」。首次访问账号数据时按页面提示登录。': 'Then restart Qoder or refresh the plugin connection and start a new chat with "带我开始机器人学习". Sign in as the page prompts the first time account data is accessed.',
+    '上方的通用包也可以用于 Qoder：解压后运行同样的安装器即可。': 'The universal package above also works with Qoder: unzip it and run the same installer.',
     '正在读取版本信息': 'Reading version information',
   };
   if (typeof module === 'object' && module.exports) module.exports = messages;
