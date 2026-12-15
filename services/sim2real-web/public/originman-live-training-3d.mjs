@@ -17,6 +17,7 @@
  * - Graceful fallback to `OriginmanWebGL.createArticulated` for 20-DOF clips
  */
 
+import { t as tr } from './i18n/originman-live-training-3d.i18n.mjs';
 import {
   el,
   ensureOriginmanWebGL,
@@ -30,28 +31,28 @@ const PLAYBACK_SPEEDS = [0.25, 0.5, 1, 1.5, 2];
 const MAX_LOCAL_HISTORY = 12;
 
 const ORIGINMAN_BODY_LABELS = [
-  '世界',
-  '躯干',
-  '头偏航',
-  '头俯仰',
-  '左髋外展',
-  '左髋前摆',
-  '左膝',
-  '左踝俯仰',
-  '左足',
-  '右髋外展',
-  '右髋前摆',
-  '右膝',
-  '右踝俯仰',
-  '右足',
-  '左肩前摆',
-  '左肩外展',
-  '左肘',
-  '左手',
-  '右肩前摆',
-  '右肩外展',
-  '右肘',
-  '右手',
+  tr('世界'),
+  tr('躯干'),
+  tr('头偏航'),
+  tr('头俯仰'),
+  tr('左髋外展'),
+  tr('左髋前摆'),
+  tr('左膝'),
+  tr('左踝俯仰'),
+  tr('左足'),
+  tr('右髋外展'),
+  tr('右髋前摆'),
+  tr('右膝'),
+  tr('右踝俯仰'),
+  tr('右足'),
+  tr('左肩前摆'),
+  tr('左肩外展'),
+  tr('左肘'),
+  tr('左手'),
+  tr('右肩前摆'),
+  tr('右肩外展'),
+  tr('右肘'),
+  tr('右手'),
 ];
 
 function isOriginmanRun(run) {
@@ -230,20 +231,20 @@ export function mountOriginmanLiveTraining3D({
   // --- Build live 3D card ---
   const canvas = el(doc, 'canvas', {
     className: 'run-live-3d-canvas',
-    'aria-label': 'RL 训练实时 3D 仿真环境与机器人动作画布（拖动旋转、滚轮缩放）',
+    'aria-label': tr('RL 训练实时 3D 仿真环境与机器人动作画布（拖动旋转、滚轮缩放）'),
   });
   const emptyOverlay = el(doc, 'div', {
     className: 'run-live-3d-overlay',
-    text: '等待首轮 PPO 采样后自动加载原版 MuJoCo 仿真场景与实时动作…',
+    text: tr('等待首轮 PPO 采样后自动加载原版 MuJoCo 仿真场景与实时动作…'),
   });
   const hudPill = el(doc, 'div', {
     className: 'run-live-3d-hud',
-    text: '等待实时快照',
+    text: tr('等待实时快照'),
   });
   const freshPill = el(doc, 'div', {
     className: 'run-live-3d-fresh',
     hidden: true,
-    text: '● 刚刚同步新轮次',
+    text: tr('● 刚刚同步新轮次'),
   });
   const viewport = el(
     doc,
@@ -258,10 +259,10 @@ export function mountOriginmanLiveTraining3D({
   const playBtn = el(doc, 'button', {
     type: 'button',
     className: 'run-live-3d-btn',
-    text: '暂停',
+    text: tr('暂停'),
     onClick: () => {
       playing = !playing;
-      playBtn.textContent = playing ? '暂停' : '播放';
+      playBtn.textContent = playing ? tr('暂停') : tr('播放');
     },
   });
   const speedBtn = el(doc, 'button', {
@@ -278,7 +279,7 @@ export function mountOriginmanLiveTraining3D({
     type: 'button',
     className: 'run-live-3d-btn',
     'aria-pressed': 'true',
-    text: '👻 参考目标叠影',
+    text: tr('👻 参考目标叠影'),
     onClick: () => {
       showGhost = !showGhost;
       ghostBtn.setAttribute('aria-pressed', String(showGhost));
@@ -293,7 +294,7 @@ export function mountOriginmanLiveTraining3D({
     type: 'button',
     className: 'run-live-3d-btn',
     'aria-pressed': 'true',
-    text: '🔥 误差热力',
+    text: tr('🔥 误差热力'),
     onClick: () => {
       showHeatmap = !showHeatmap;
       heatmapBtn.setAttribute('aria-pressed', String(showHeatmap));
@@ -305,7 +306,7 @@ export function mountOriginmanLiveTraining3D({
     type: 'button',
     className: 'run-live-3d-btn',
     'aria-pressed': 'false',
-    text: '🔬 力学 X 光',
+    text: tr('🔬 力学 X 光'),
     onClick: () => {
       showXRay = !showXRay;
       xrayBtn.setAttribute('aria-pressed', String(showXRay));
@@ -314,10 +315,10 @@ export function mountOriginmanLiveTraining3D({
     },
   });
   const camBtns = [
-    ['quarter', '斜侧'],
-    ['front', '正面'],
-    ['side', '侧面'],
-    ['top', '俯视'],
+    ['quarter', tr('斜侧')],
+    ['front', tr('正面')],
+    ['side', tr('侧面')],
+    ['top', tr('俯视')],
   ].map(([preset, label]) =>
     el(doc, 'button', {
       type: 'button',
@@ -334,20 +335,20 @@ export function mountOriginmanLiveTraining3D({
     value: '0',
     disabled: true,
     className: 'run-live-3d-scrubber',
-    'aria-label': '实时动作快照帧进度',
+    'aria-label': tr('实时动作快照帧进度'),
     onInput: () => {
       const total = clipFrameCount();
       if (!total) return;
       playing = false;
-      playBtn.textContent = '播放';
+      playBtn.textContent = tr('播放');
       playCursor = Math.min(total - 1, Math.max(0, Number(scrubber.value) || 0));
       playTimeSec = frameTimeAt(Math.floor(playCursor));
       renderFrame(playCursor);
     },
   });
 
-  const diagFrameEl = el(doc, 'span', { text: '帧 0 / 0 · 0.00s' });
-  const diagLimbEl = el(doc, 'span', { text: '等待位姿误差分析…' });
+  const diagFrameEl = el(doc, 'span', { text: tr('帧 0 / 0 · 0.00s') });
+  const diagLimbEl = el(doc, 'span', { text: tr('等待位姿误差分析…') });
   const diagBar = el(
     doc,
     'div',
@@ -360,7 +361,7 @@ export function mountOriginmanLiveTraining3D({
   const roundStrip = el(doc, 'div', {
     className: 'run-live-3d-rounds',
     role: 'group',
-    'aria-label': '训练轮次 3D 演化对比',
+    'aria-label': tr('训练轮次 3D 演化对比'),
   });
   const evolutionBox = el(
     doc,
@@ -373,11 +374,11 @@ export function mountOriginmanLiveTraining3D({
   const statusNote = el(doc, 'p', {
     className: 'run-live-3d-note',
     role: 'status',
-    text: '直接复用原版 OriginMan MuJoCo 仿真模型与世界刚体位姿流（25 Hz），支持鼠标拖拽视角观察策略收敛。',
+    text: tr('直接复用原版 OriginMan MuJoCo 仿真模型与世界刚体位姿流（25 Hz），支持鼠标拖拽视角观察策略收敛。'),
   });
 
-  const headTitle = el(doc, 'strong', { text: '训练中实时 3D 策略动作' });
-  const headMeta = el(doc, 'span', { className: 'run-live-3d-meta', text: '准备中' });
+  const headTitle = el(doc, 'strong', { text: tr('训练中实时 3D 策略动作') });
+  const headMeta = el(doc, 'span', { className: 'run-live-3d-meta', text: tr('准备中') });
   const controlsRow = el(
     doc,
     'div',
@@ -434,10 +435,10 @@ export function mountOriginmanLiveTraining3D({
     if (unavailable) {
       diagBar.hidden = true;
       evolutionBox.hidden = true;
-      headMeta.textContent = '未开启';
+      headMeta.textContent = tr('未开启');
       statusNote.textContent =
         noteText ||
-        '当前远端 GPU Worker 暂未开启实时 3D 动作流（需升级 Worker 至 0.7.38+）；训练进度、曲线与日志正常同步。';
+        tr('当前远端 GPU Worker 暂未开启实时 3D 动作流（需升级 Worker 至 0.7.38+）；训练进度、曲线与日志正常同步。');
       if (pollTimer) {
         win.clearInterval(pollTimer);
         pollTimer = null;
@@ -541,7 +542,7 @@ export function mountOriginmanLiveTraining3D({
     if (shell.parentNode !== container) {
       container.replaceChildren(shell);
     }
-    headTitle.textContent = '训练中实时 3D 策略动作';
+    headTitle.textContent = tr('训练中实时 3D 策略动作');
     container.hidden = false;
     renderer?.syncSize?.();
   }
@@ -555,7 +556,7 @@ export function mountOriginmanLiveTraining3D({
       slot.replaceChildren(shell);
     }
     slot.hidden = false;
-    headTitle.textContent = '训练演进 3D 交互回放（原版 MuJoCo STL）';
+    headTitle.textContent = tr('训练演进 3D 交互回放（原版 MuJoCo STL）');
     renderer?.syncSize?.();
     renderEvolutionStrip();
     startLoop();
@@ -657,7 +658,7 @@ export function mountOriginmanLiveTraining3D({
     evolutionBox.hidden = false;
     const first = entries[0];
     const last = entries[entries.length - 1];
-    const deltaParts = [`演进对比（第 ${first.iteration} → ${last.iteration} 轮）`];
+    const deltaParts = [tr('演进对比（第 {iteration} → {iteration2} 轮）', { iteration: first.iteration, iteration2: last.iteration })];
     if (Number.isFinite(first.trackingRmseRad) && Number.isFinite(last.trackingRmseRad) && first.trackingRmseRad > 0) {
       const dropPct = ((first.trackingRmseRad - last.trackingRmseRad) / first.trackingRmseRad) * 100;
       const arrow = dropPct >= 0 ? `↓${dropPct.toFixed(0)}%` : `↑${Math.abs(dropPct).toFixed(0)}%`;
@@ -665,17 +666,17 @@ export function mountOriginmanLiveTraining3D({
     }
     if (Number.isFinite(first.meanReward) && Number.isFinite(last.meanReward)) {
       const diff = last.meanReward - first.meanReward;
-      deltaParts.push(`奖励 ${first.meanReward.toFixed(2)} → ${last.meanReward.toFixed(2)} (${diff >= 0 ? '+' : ''}${diff.toFixed(2)})`);
+      deltaParts.push(tr('奖励 {value} → {value2} ({value3}{value4})', { value: first.meanReward.toFixed(2), value2: last.meanReward.toFixed(2), value3: diff >= 0 ? '+' : '', value4: diff.toFixed(2) }));
     }
     deltaLine.textContent = deltaParts.join(' · ');
 
     const buttons = [];
     if (ACTIVE_STATUSES.has(currentStatus)) {
       const followLabel = pendingLatestClip
-        ? `⚡ 立即切到最新 (第 ${pendingLatestClip.iteration} 轮)`
+        ? tr('⚡ 立即切到最新 (第 {iteration} 轮)', { iteration: pendingLatestClip.iteration })
         : followLatest
-          ? `⚡ 自动追踪最新 (第 ${latestIteration} 轮)`
-          : `⚡ 回到最新 (第 ${latestIteration} 轮)`;
+          ? tr('⚡ 自动追踪最新 (第 {latestIteration} 轮)', { latestIteration })
+          : tr('⚡ 回到最新 (第 {latestIteration} 轮)', { latestIteration });
       buttons.push(
         el(doc, 'button', {
           type: 'button',
@@ -700,14 +701,14 @@ export function mountOriginmanLiveTraining3D({
         : Number.isFinite(item.meanReward)
           ? ` · ${item.meanReward.toFixed(1)}`
           : '';
-      const suffix = item.iteration === last.iteration && !ACTIVE_STATUSES.has(currentStatus) ? ' 终态' : '';
+      const suffix = item.iteration === last.iteration && !ACTIVE_STATUSES.has(currentStatus) ? tr(' 终态') : '';
       buttons.push(
         el(doc, 'button', {
           type: 'button',
           className: 'run-live-3d-round-btn',
           'aria-pressed': String(active),
           dataset: { live3dIteration: String(item.iteration) },
-          text: `第 ${item.iteration} 轮${metricHint}${suffix}`,
+          text: tr('第 {iteration} 轮{metricHint}{suffix}', { iteration: item.iteration, metricHint, suffix }),
           onClick: () => void selectIteration(item.iteration),
         }),
       );
@@ -781,7 +782,7 @@ export function mountOriginmanLiveTraining3D({
     try {
       webglApi = await ensureOriginmanWebGL(win, doc);
       if (disposed || !webglApi?.supported?.()) {
-        emptyOverlay.textContent = '当前浏览器不支持 WebGL2，无法渲染实时 3D 动作（训练与曲线不受影响）。';
+        emptyOverlay.textContent = tr('当前浏览器不支持 WebGL2，无法渲染实时 3D 动作（训练与曲线不受影响）。');
         return null;
       }
       if (targetKind === 'mujoco-stl') {
@@ -824,7 +825,7 @@ export function mountOriginmanLiveTraining3D({
       }
       return renderer;
     } catch {
-      emptyOverlay.textContent = '3D 渲染脚本暂未就绪，稍后刷新可查看实时动作。';
+      emptyOverlay.textContent = tr('3D 渲染脚本暂未就绪，稍后刷新可查看实时动作。');
       return null;
     }
   }
@@ -851,20 +852,20 @@ export function mountOriginmanLiveTraining3D({
     if (now - lastDiagMs < 110 && playing) return;
     lastDiagMs = now;
     diagBar.hidden = false;
-    diagFrameEl.textContent = `帧 ${idx + 1}/${total} · ${frameTimeSec.toFixed(2)}s / ${totalDurationSec.toFixed(2)}s`;
+    diagFrameEl.textContent = tr('帧 {value}/{total} · {value2}s / {value3}s', { value: idx + 1, total, value2: frameTimeSec.toFixed(2), value3: totalDurationSec.toFixed(2) });
     if (errorProfile) {
       if (errorProfile.topLimbs.length) {
         const list = errorProfile.topLimbs
           .map((item) => `${item.label} ${item.angDeg.toFixed(1)}°`)
           .join(' · ');
-        diagLimbEl.textContent = `逐刚体误差热力 · 最大偏差：${list}（均值 ${errorProfile.meanDeg.toFixed(1)}°）`;
+        diagLimbEl.textContent = tr('逐刚体误差热力 · 最大偏差：{list}（均值 {value}°）', { list, value: errorProfile.meanDeg.toFixed(1) });
       } else {
-        diagLimbEl.textContent = `逐刚体误差热力 · 全身紧密贴合目标（均值 ${errorProfile.meanDeg.toFixed(1)}°）`;
+        diagLimbEl.textContent = tr('逐刚体误差热力 · 全身紧密贴合目标（均值 {value}°）', { value: errorProfile.meanDeg.toFixed(1) });
       }
     } else if (Number.isFinite(clip?.trackingRmseRad)) {
-      diagLimbEl.textContent = `全程跟踪 RMSE ${clip.trackingRmseRad.toFixed(3)} rad · 峰值倾角 ${(clip.maxTiltDeg ?? 0).toFixed(1)}°`;
+      diagLimbEl.textContent = tr('全程跟踪 RMSE {value} rad · 峰值倾角 {value2}°', { value: clip.trackingRmseRad.toFixed(3), value2: (clip.maxTiltDeg ?? 0).toFixed(1) });
     } else {
-      diagLimbEl.textContent = `仿真频率 ${clip?.fps ?? 25} Hz · 鼠标拖拽可 360° 观察`;
+      diagLimbEl.textContent = tr('仿真频率 {value} Hz · 鼠标拖拽可 360° 观察', { value: clip?.fps ?? 25 });
     }
   }
 
@@ -1018,8 +1019,8 @@ export function mountOriginmanLiveTraining3D({
       pendingLatestClip = nextClip;
       showFreshPill(
         playing
-          ? `● 第 ${nextClip.iteration} 轮就绪 · 播完当前第 ${clip.iteration} 轮切换`
-          : `● 第 ${nextClip.iteration} 轮就绪 · 已暂停（点下方按钮随时切换）`,
+          ? tr('● 第 {iteration} 轮就绪 · 播完当前第 {iteration2} 轮切换', { iteration: nextClip.iteration, iteration2: clip.iteration })
+          : tr('● 第 {iteration} 轮就绪 · 已暂停（点下方按钮随时切换）', { iteration: nextClip.iteration }),
       );
       renderEvolutionStrip();
       return;
@@ -1051,15 +1052,15 @@ export function mountOriginmanLiveTraining3D({
 
     if (!readyRenderer) {
       emptyOverlay.hidden = false;
-      headMeta.textContent = '3D 渲染不可用';
+      headMeta.textContent = tr('3D 渲染不可用');
       renderEvolutionStrip();
       return;
     }
 
     if (isMujocoStream && rendererKind !== 'mujoco-stl') {
       emptyOverlay.hidden = false;
-      emptyOverlay.textContent = '已收到真实 MuJoCo 姿态流，正在等待仿真场景模型描述（live-preview-scene）…';
-      headMeta.textContent = '等待 MuJoCo 模型';
+      emptyOverlay.textContent = tr('已收到真实 MuJoCo 姿态流，正在等待仿真场景模型描述（live-preview-scene）…');
+      headMeta.textContent = tr('等待 MuJoCo 模型');
       return;
     }
 
@@ -1073,18 +1074,18 @@ export function mountOriginmanLiveTraining3D({
       playCursor = 0;
       playTimeSec = 0;
       if (!fromHistorySelect && ACTIVE_STATUSES.has(currentStatus)) {
-        showFreshPill(`● 已同步第 ${clip.iteration} 轮`, { autoHideMs: 2200 });
+        showFreshPill(tr('● 已同步第 {iteration} 轮', { iteration: clip.iteration }), { autoHideMs: 2200 });
       } else {
         showFreshPill('');
       }
     }
-    const parts = [`第 ${clip.iteration}/${clip.totalIterations} 轮`];
+    const parts = [tr('第 {iteration}/{totalIterations} 轮', { iteration: clip.iteration, totalIterations: clip.totalIterations })];
     if (Number.isFinite(clip.timesteps) && clip.timesteps > 0) {
-      parts.push(`${clip.timesteps.toLocaleString('zh-CN')} 步`);
+      parts.push(tr('{value} 步', { value: clip.timesteps.toLocaleString('zh-CN') }));
     }
-    if (Number.isFinite(clip.meanReward)) parts.push(`奖励 ${clip.meanReward.toFixed(2)}`);
+    if (Number.isFinite(clip.meanReward)) parts.push(tr('奖励 {value}', { value: clip.meanReward.toFixed(2) }));
     if (Number.isFinite(clip.trackingRmseRad)) parts.push(`RMSE ${clip.trackingRmseRad.toFixed(3)} rad`);
-    if (Number.isFinite(clip.maxTiltDeg)) parts.push(`峰值倾角 ${clip.maxTiltDeg.toFixed(1)}°`);
+    if (Number.isFinite(clip.maxTiltDeg)) parts.push(tr('峰值倾角 {value}°', { value: clip.maxTiltDeg.toFixed(1) }));
     hudPill.textContent = parts.join(' · ');
 
     const hasGhost = Boolean(decodedRefBodies || clip.frames?.[0]?.refJoints);
@@ -1092,28 +1093,28 @@ export function mountOriginmanLiveTraining3D({
     heatmapBtn.hidden = !hasGhost || rendererKind !== 'mujoco-stl';
     renderer?.setHeatmap?.(hasGhost && rendererKind === 'mujoco-stl' && showHeatmap);
     const modelTag =
-      rendererKind === 'mujoco-stl' ? '原版 MuJoCo STL 模型' : '轻量 20-DOF 预览';
+      rendererKind === 'mujoco-stl' ? tr('原版 MuJoCo STL 模型') : tr('轻量 20-DOF 预览');
     const durSec = clipDurationSec(clip);
     const refSec = Number.isFinite(clip.referenceDurationSec) ? clip.referenceDurationSec : null;
     const coverageTag =
       clip.terminatedEarly === true
         ? refSec !== null
-          ? ` · 提前倾倒 ${durSec.toFixed(1)}s/${refSec.toFixed(1)}s`
-          : ` · 提前倾倒 ${durSec.toFixed(1)}s`
+          ? tr(' · 提前倾倒 {value}s/{value2}s', { value: durSec.toFixed(1), value2: refSec.toFixed(1) })
+          : tr(' · 提前倾倒 {value}s', { value: durSec.toFixed(1) })
         : clip.fullEpisode === false && refSec !== null && refSec > durSec + 0.2
-          ? ` · 预览前 ${durSec.toFixed(1)}s / 总 ${refSec.toFixed(1)}s`
+          ? tr(' · 预览前 {value}s / 总 {value2}s', { value: durSec.toFixed(1), value2: refSec.toFixed(1) })
           : clip.fullEpisode === false && durSec > 0
-            ? ` · 片段 ${durSec.toFixed(1)}s`
+            ? tr(' · 片段 {value}s', { value: durSec.toFixed(1) })
             : durSec > 0
-              ? ` · 全程 ${durSec.toFixed(1)}s`
+              ? tr(' · 全程 {value}s', { value: durSec.toFixed(1) })
               : '';
-    headMeta.textContent = `${modelTag}${coverageTag} · ${total} 帧 @ ${clip.fps} Hz${hasGhost ? ' · 蓝全息为目标参考' : ''}`;
+    headMeta.textContent = tr('{modelTag}{coverageTag} · {total} 帧 @ {fps} Hz{value}', { modelTag, coverageTag, total, fps: clip.fps, value: hasGhost ? tr(' · 蓝全息为目标参考') : '' });
     statusNote.textContent =
       rendererKind === 'mujoco-stl'
         ? hasGhost
-          ? '直接使用原版 OriginMan 21-STL 机器人与真实 MuJoCo 位姿；每轮完整播完后再无缝切换最新轮次，蓝全息叠影为目标动作，橙红热力标示高误差关节，也可点击轮次条随时切换对比。'
-          : '直接使用原版 OriginMan 21-STL 机器人与真实 MuJoCo 位姿；每轮完整播完后再无缝切换最新轮次，可鼠标拖拽 360° 观察。'
-        : '当前环境未挂载 MuJoCo STL 场景资产，已自动降级为 20-DOF 关节预览。';
+          ? tr('直接使用原版 OriginMan 21-STL 机器人与真实 MuJoCo 位姿；每轮完整播完后再无缝切换最新轮次，蓝全息叠影为目标动作，橙红热力标示高误差关节，也可点击轮次条随时切换对比。')
+          : tr('直接使用原版 OriginMan 21-STL 机器人与真实 MuJoCo 位姿；每轮完整播完后再无缝切换最新轮次，可鼠标拖拽 360° 观察。')
+        : tr('当前环境未挂载 MuJoCo STL 场景资产，已自动降级为 20-DOF 关节预览。');
     renderEvolutionStrip();
     if (readyRenderer) renderFrame(playCursor);
   }
@@ -1147,17 +1148,17 @@ export function mountOriginmanLiveTraining3D({
         if (data.reason === 'worker-upgrade-required' || data.reason === 'job-missing') {
           setWorkerUnavailableUI(
             true,
-            '当前远端 Worker 暂未开启实时 3D 动作流（需升级 Worker 至 0.7.38+；训练进度、曲线与日志正常同步）。',
+            tr('当前远端 Worker 暂未开启实时 3D 动作流（需升级 Worker 至 0.7.38+；训练进度、曲线与日志正常同步）。'),
           );
           return false;
         }
         const msg =
           data.reason === 'waiting-relay-push'
-            ? '等待中继训练端上报最新 MuJoCo 3D 策略动作快照…'
-            : '正在执行首轮 PPO 采样，完成后自动加载原版 MuJoCo 仿真模型展示实时动作…';
+            ? tr('等待中继训练端上报最新 MuJoCo 3D 策略动作快照…')
+            : tr('正在执行首轮 PPO 采样，完成后自动加载原版 MuJoCo 仿真模型展示实时动作…');
         emptyOverlay.hidden = false;
         emptyOverlay.textContent = msg;
-        headMeta.textContent = '等待采样';
+        headMeta.textContent = tr('等待采样');
       }
       return false;
     } catch {
@@ -1237,7 +1238,7 @@ export function mountOriginmanLiveTraining3D({
     diagBar.hidden = true;
     setWorkerUnavailableUI(false);
     statusNote.textContent =
-      '直接复用原版 OriginMan MuJoCo 仿真模型与世界刚体位姿流（25 Hz），支持鼠标拖拽视角观察策略收敛。';
+      tr('直接复用原版 OriginMan MuJoCo 仿真模型与世界刚体位姿流（25 Hz），支持鼠标拖拽视角观察策略收敛。');
   }
 
   function updateRun({ run, runId } = {}) {
@@ -1266,8 +1267,8 @@ export function mountOriginmanLiveTraining3D({
       if (run.status === 'queued' || run.status === 'ready') {
         if (!clip) {
           emptyOverlay.hidden = false;
-          emptyOverlay.textContent = '排队等待算力分配，启动首轮 PPO 采样后自动加载原版 MuJoCo 模型呈现实时动作…';
-          headMeta.textContent = '排队中';
+          emptyOverlay.textContent = tr('排队等待算力分配，启动首轮 PPO 采样后自动加载原版 MuJoCo 模型呈现实时动作…');
+          headMeta.textContent = tr('排队中');
         }
       }
       syncPolling();

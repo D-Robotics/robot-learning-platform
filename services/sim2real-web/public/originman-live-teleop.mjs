@@ -10,6 +10,7 @@
  * - Floating first-person camera PiP powered by `/api/sim2real/board-station/camera.mjpeg`
  */
 
+import { t } from './i18n/originman-live-teleop.i18n.mjs';
 import { resolveAppUrl } from './originman-creative-decks.mjs';
 
 const HEARTBEAT_INTERVAL_MS = 90;
@@ -17,38 +18,38 @@ const STATUS_POLL_INTERVAL_MS = 600;
 const GESTURE_LEASE_WINDOW_MS = 1800;
 
 const DIRECTION_LABELS = Object.freeze({
-  'walk-forward': '前进',
-  'walk-backward': '后退',
-  'turn-left': '左转',
-  'turn-right': '右转',
+  'walk-forward': t('前进'),
+  'walk-backward': t('后退'),
+  'turn-left': t('左转'),
+  'turn-right': t('右转'),
 });
 
 const GESTURE_LABELS = Object.freeze({
-  'wave-left': '左手挥手',
-  'wave-right': '右手挥手',
-  'look-left': '左看',
-  'look-right': '右看',
-  nod: '点头',
-  cheer: '双手欢呼',
-  squat: '深蹲起立',
-  bow: '鞠躬致意',
-  stand: '回站姿',
+  'wave-left': t('左手挥手'),
+  'wave-right': t('右手挥手'),
+  'look-left': t('左看'),
+  'look-right': t('右看'),
+  nod: t('点头'),
+  cheer: t('双手欢呼'),
+  squat: t('深蹲起立'),
+  bow: t('鞠躬致意'),
+  stand: t('回站姿'),
 });
 
 const BACKEND_LABELS = Object.freeze({
-  ros2_cmdvel_action: 'ROS2 /cmd_vel + 动作组',
-  hiwonder_action_group: 'Hiwonder .d6a 动作组',
-  'local-mock-originman': '本地模拟板端 (Mock)',
-  dry_run: '板端零致动演练 (Dry-Run)',
-  offline: '离线',
+  ros2_cmdvel_action: t('ROS2 /cmd_vel + 动作组'),
+  hiwonder_action_group: t('Hiwonder .d6a 动作组'),
+  'local-mock-originman': t('本地模拟板端 (Mock)'),
+  dry_run: t('板端零致动演练 (Dry-Run)'),
+  offline: t('离线'),
 });
 
 const STOP_REASON_LABELS = Object.freeze({
-  'operator-stop': '松手停止',
-  'heartbeat-timeout': '350ms 心跳超时急停',
-  'operator-emergency-stop': '紧急停止',
-  'agent-shutdown': '板端退出',
-  'board-agent-unreachable': '板端不可达',
+  'operator-stop': t('松手停止'),
+  'heartbeat-timeout': t('350ms 心跳超时急停'),
+  'operator-emergency-stop': t('紧急停止'),
+  'agent-shutdown': t('板端退出'),
+  'board-agent-unreachable': t('板端不可达'),
 });
 
 function resolveStationUrl(path, win) {
@@ -133,7 +134,7 @@ export function createOriginmanLiveTeleopClient({
 
   async function apiJson(path, options = {}) {
     if (typeof fetchImpl !== 'function') {
-      throw new Error('当前环境缺少 fetch 实现');
+      throw new Error(t('当前环境缺少 fetch 实现'));
     }
     const url = resolveStationUrl(path, win);
     const t0 = Date.now();
@@ -213,7 +214,7 @@ export function createOriginmanLiveTeleopClient({
           backend: 'offline',
           cameraAvailable: false,
         };
-        lastError = '无法读取板端遥操状态';
+        lastError = t('无法读取板端遥操状态');
         emit();
         return snapshot();
       }
@@ -240,7 +241,7 @@ export function createOriginmanLiveTeleopClient({
       if (!deviceId && data.device?.id) {
         deviceId = String(data.device.id);
       }
-      lastError = reachable ? null : String(data.message || data.error || '板端离线');
+      lastError = reachable ? null : String(data.message || data.error || t('板端离线'));
     } catch (err) {
       stationState = {
         ...stationState,
@@ -248,7 +249,7 @@ export function createOriginmanLiveTeleopClient({
         backend: 'offline',
         cameraAvailable: false,
       };
-      lastError = err instanceof Error ? err.message : '板端探测失败';
+      lastError = err instanceof Error ? err.message : t('板端探测失败');
     }
     emit();
     return snapshot();
@@ -284,7 +285,7 @@ export function createOriginmanLiveTeleopClient({
 
   async function connectDevice(connectionId) {
     const id = String(connectionId || '').trim();
-    if (!id) return { ok: false, error: '未选择设备连接' };
+    if (!id) return { ok: false, error: t('未选择设备连接') };
     try {
       const { ok, data } = await apiJson(
         `api/sim2real/device-connections/${encodeURIComponent(id)}/connect`,
@@ -294,7 +295,7 @@ export function createOriginmanLiveTeleopClient({
         },
       );
       if (!ok || data?.ok === false) {
-        lastError = String(data?.message || data?.error || '连接设备失败');
+        lastError = String(data?.message || data?.error || t('连接设备失败'));
         emit();
         return { ok: false, error: lastError };
       }
@@ -305,7 +306,7 @@ export function createOriginmanLiveTeleopClient({
       await probe();
       return { ok: true, data };
     } catch (err) {
-      lastError = err instanceof Error ? err.message : '连接设备请求失败';
+      lastError = err instanceof Error ? err.message : t('连接设备请求失败');
       emit();
       return { ok: false, error: lastError };
     }
@@ -339,7 +340,7 @@ export function createOriginmanLiveTeleopClient({
         },
       );
       if (!ok || data?.ok !== true) {
-        const error = String(data?.message || data?.error || '板端环境操作失败');
+        const error = String(data?.message || data?.error || t('板端环境操作失败'));
         lastError = error;
         emit();
         return { ok: false, error };
@@ -351,7 +352,7 @@ export function createOriginmanLiveTeleopClient({
       await probe();
       return { ok: true, data };
     } catch (err) {
-      const error = err instanceof Error ? err.message : '板端环境请求失败';
+      const error = err instanceof Error ? err.message : t('板端环境请求失败');
       lastError = error;
       emit();
       return { ok: false, error };
@@ -360,7 +361,7 @@ export function createOriginmanLiveTeleopClient({
 
   async function deployAgent(connectionId) {
     const id = String(connectionId || '').trim();
-    if (!id) return { ok: false, error: '未选择设备连接' };
+    if (!id) return { ok: false, error: t('未选择设备连接') };
     try {
       const { ok, data } = await apiJson(
         `api/sim2real/device-connections/${encodeURIComponent(id)}/deploy-agent`,
@@ -370,7 +371,7 @@ export function createOriginmanLiveTeleopClient({
         },
       );
       if (!ok || data?.ok !== true) {
-        const error = String(data?.message || data?.error || '安装/升级板端 Agent 失败');
+        const error = String(data?.message || data?.error || t('安装/升级板端 Agent 失败'));
         lastError = error;
         emit();
         return {
@@ -384,7 +385,7 @@ export function createOriginmanLiveTeleopClient({
       await probeEnv();
       return { ok: true, data };
     } catch (err) {
-      const error = err instanceof Error ? err.message : '安装/升级板端 Agent 请求失败';
+      const error = err instanceof Error ? err.message : t('安装/升级板端 Agent 请求失败');
       lastError = error;
       emit();
       return { ok: false, error, oneLineCommand: '' };
@@ -403,7 +404,7 @@ export function createOriginmanLiveTeleopClient({
         }),
       });
       if (!ok || data?.ok !== true) {
-        lastError = String(data?.message || data?.error || '切换板端联动开关失败');
+        lastError = String(data?.message || data?.error || t('切换板端联动开关失败'));
         emit();
         return { ok: false, error: lastError };
       }
@@ -415,7 +416,7 @@ export function createOriginmanLiveTeleopClient({
         message: String(data.message || ''),
       };
     } catch (err) {
-      lastError = err instanceof Error ? err.message : '切换板端开关请求失败';
+      lastError = err instanceof Error ? err.message : t('切换板端开关请求失败');
       emit();
       return { ok: false, error: lastError };
     }
@@ -430,7 +431,7 @@ export function createOriginmanLiveTeleopClient({
       }),
     });
     if (!ok || !data?.ok) {
-      lastError = String(data?.message || data?.error || '切换平台遥操开关失败');
+      lastError = String(data?.message || data?.error || t('切换平台遥操开关失败'));
       emit();
       return { ok: false, error: lastError };
     }
@@ -445,7 +446,7 @@ export function createOriginmanLiveTeleopClient({
 
   async function sendCommand(payload, { keepalive = false, bypassDisconnect = false } = {}) {
     if (simulatedDisconnect && !bypassDisconnect) {
-      throw new Error('模拟断连：已截断心跳与控制包');
+      throw new Error(t('模拟断连：已截断心跳与控制包'));
     }
     const { ok, status, data } = await apiJson(
       withDevice('api/sim2real/board-station/originman-teleop'),
@@ -509,7 +510,7 @@ export function createOriginmanLiveTeleopClient({
       } catch (err) {
         if (lease === activeLease && version === opVersion) {
           handleLinkLost(
-            err instanceof Error ? err.message : '心跳中断，板端 350ms 看门狗将自动急停',
+            err instanceof Error ? err.message : t('心跳中断，板端 350ms 看门狗将自动急停'),
           );
         }
       }
@@ -555,7 +556,7 @@ export function createOriginmanLiveTeleopClient({
     if (!linked || version !== opVersion || disposed) return null;
     const res = await sendCommand({ operation: 'acquire' });
     if (typeof res?.lease !== 'string') {
-      throw new Error('板端未返回有效租约');
+      throw new Error(t('板端未返回有效租约'));
     }
     if (!linked || version !== opVersion || disposed) {
       void sendCommand({ operation: 'stop', lease: res.lease }, { keepalive: true }).catch(() => {});
@@ -595,7 +596,7 @@ export function createOriginmanLiveTeleopClient({
       return true;
     } catch (err) {
       if (version === opVersion) {
-        handleLinkLost(err instanceof Error ? err.message : '移动指令发送失败');
+        handleLinkLost(err instanceof Error ? err.message : t('移动指令发送失败'));
       }
       return false;
     }
@@ -622,7 +623,7 @@ export function createOriginmanLiveTeleopClient({
       return true;
     } catch (err) {
       if (version === opVersion) {
-        handleLinkLost(err instanceof Error ? err.message : '动作指令发送失败');
+        handleLinkLost(err instanceof Error ? err.message : t('动作指令发送失败'));
       }
       return false;
     }
@@ -644,11 +645,11 @@ export function createOriginmanLiveTeleopClient({
       if (data && typeof data === 'object' && 'ttlMs' in data) {
         ingestBoardTeleop(data);
       }
-      lastError = ok ? null : String(data?.message || data?.error || '急停响应异常');
+      lastError = ok ? null : String(data?.message || data?.error || t('急停响应异常'));
       emit();
       return { ok: Boolean(ok), data };
     } catch (err) {
-      lastError = err instanceof Error ? err.message : '急停请求未送达板端，请使用物理断电';
+      lastError = err instanceof Error ? err.message : t('急停请求未送达板端，请使用物理断电');
       emit();
       return { ok: false, error: lastError };
     }
@@ -657,17 +658,17 @@ export function createOriginmanLiveTeleopClient({
   async function enable() {
     const state = await probe();
     if (!state.reachable) {
-      lastError = '未检测到在线板端 agent，无法开启联动。';
+      lastError = t('未检测到在线板端 agent，无法开启联动。');
       emit();
       return { ok: false, error: lastError };
     }
     if (!state.platformEnabled) {
-      lastError = '请先勾选安全确认并开启「平台联动开关」。';
+      lastError = t('请先勾选安全确认并开启「平台联动开关」。');
       emit();
       return { ok: false, error: lastError };
     }
     if (!state.boardEnabled) {
-      lastError = '板端未开启 RDK_SIM2REAL_BOARD_AGENT_ENABLE_ORIGINMAN_TELEOP=1。';
+      lastError = t('板端未开启 RDK_SIM2REAL_BOARD_AGENT_ENABLE_ORIGINMAN_TELEOP=1。');
       emit();
       return { ok: false, error: lastError };
     }
@@ -763,21 +764,21 @@ export function mountOriginmanLiveTeleopDock({
   const badgeEl = el(doc, 'span', {
     className: 'originman-teleop-badge',
     dataset: { state: 'offline' },
-    text: '未连接板端',
+    text: t('未连接板端'),
   });
   const backendMetaEl = el(doc, 'span', {
     className: 'originman-teleop-meta',
-    text: '等待探测板端…',
+    text: t('等待探测板端…'),
   });
   const deviceSelect = el(doc, 'select', {
     className: 'originman-teleop-select',
-    'aria-label': '选择联动的 OriginMan 设备',
+    'aria-label': t('选择联动的 OriginMan 设备'),
     hidden: true,
   });
   const connectDeviceBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    text: '🔌 一键连接设备',
+    text: t('🔌 一键连接设备'),
     hidden: true,
     onClick: async () => {
       const candidate =
@@ -786,48 +787,48 @@ export function mountOriginmanLiveTeleopDock({
         savedConnections[0];
       if (!candidate) return;
       connectDeviceBtn.disabled = true;
-      connectDeviceBtn.textContent = '正在连接…';
+      connectDeviceBtn.textContent = t('正在连接…');
       try {
         const res = await client.connectDevice(candidate.id);
         if (res.ok) {
-          onFeedback(`已连接设备「${candidate.label || candidate.host || candidate.id}」，正在读取遥操状态。`);
+          onFeedback(t('已连接设备「{value}」，正在读取遥操状态。', { value: candidate.label || candidate.host || candidate.id }));
           await refreshAll();
         } else {
-          onFeedback(res.error || '设备连接失败，请到「真机」页面核对设备状态。');
+          onFeedback(res.error || t('设备连接失败，请到「真机」页面核对设备状态。'));
         }
       } finally {
         connectDeviceBtn.disabled = false;
-        connectDeviceBtn.textContent = '🔌 一键连接设备';
+        connectDeviceBtn.textContent = t('🔌 一键连接设备');
       }
     },
   });
   const deployAgentBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    text: '⬆️ 装/升 Agent',
+    text: t('⬆️ 装/升 Agent'),
     hidden: true,
     onClick: async () => {
       const candidate =
         savedConnections.find((c) => c.id === deviceSelect.value) || savedConnections[0];
       if (!candidate) return;
       deployAgentBtn.disabled = true;
-      deployAgentBtn.textContent = '部署中…';
-      onFeedback(`正在通过 SSH 为「${candidate.label || candidate.host || candidate.id}」安装/升级板端 Agent…`);
+      deployAgentBtn.textContent = t('部署中…');
+      onFeedback(t('正在通过 SSH 为「{value}」安装/升级板端 Agent…', { value: candidate.label || candidate.host || candidate.id }));
       try {
         const res = await client.deployAgent(candidate.id);
         if (res.ok) {
-          onFeedback('板端 Agent 已更新并重启连接（已内置免 onnxruntime 纯 NumPy 50Hz 推理）。');
+          onFeedback(t('板端 Agent 已更新并重启连接（已内置免 onnxruntime 纯 NumPy 50Hz 推理）。'));
           await refreshAll();
         } else {
           onFeedback(
             res.oneLineCommand
-              ? `${res.error}（本地命令：${res.oneLineCommand}）`
-              : res.error || '板端 Agent 部署失败，请到「真机」设备管理核对。',
+              ? t('{error}（本地命令：{oneLineCommand}）', { error: res.error, oneLineCommand: res.oneLineCommand })
+              : res.error || t('板端 Agent 部署失败，请到「真机」设备管理核对。'),
           );
         }
       } finally {
         deployAgentBtn.disabled = false;
-        deployAgentBtn.textContent = '⬆️ 装/升 Agent';
+        deployAgentBtn.textContent = t('⬆️ 装/升 Agent');
       }
     },
   });
@@ -843,7 +844,7 @@ export function mountOriginmanLiveTeleopDock({
   const openDeployBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    text: '➕ 设备管理',
+    text: t('➕ 设备管理'),
     hidden: true,
     onClick: () => {
       const navTarget = doc.querySelector('[data-view-target="deploy"], a[href="#deploy"]');
@@ -857,17 +858,17 @@ export function mountOriginmanLiveTeleopDock({
   const refreshBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    text: '刷新板端',
+    text: t('刷新板端'),
     onClick: () => void refreshAll(),
   });
   const confirmCheckbox = el(doc, 'input', {
     type: 'checkbox',
-    'aria-label': '确认机器人在视野内、场地清空且可随时断电',
+    'aria-label': t('确认机器人在视野内、场地清空且可随时断电'),
   });
   const enablePlatformBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    text: '开启平台联动开关',
+    text: t('开启平台联动开关'),
     disabled: true,
     onClick: async () => {
       const state = client.getState();
@@ -879,7 +880,7 @@ export function mountOriginmanLiveTeleopDock({
         if (!state.platformEnabled) {
           const pRes = await client.setPlatformSwitch(true, { confirm: true });
           if (!pRes.ok) {
-            onFeedback(pRes.error || '未能开启平台联动开关。');
+            onFeedback(pRes.error || t('未能开启平台联动开关。'));
             return;
           }
         }
@@ -887,7 +888,7 @@ export function mountOriginmanLiveTeleopDock({
           const bRes = await client.setBoardSwitch(true, { confirm: true });
           if (!bRes.ok) {
             onFeedback(
-              `平台开关已开启，但板端开关切换未完成：${bRes.error || '请确认板端 agent 已升级'}`,
+              t('平台开关已开启，但板端开关切换未完成：{value}', { value: bRes.error || t('请确认板端 agent 已升级') }),
             );
             await client.probe();
             return;
@@ -895,10 +896,10 @@ export function mountOriginmanLiveTeleopDock({
           needsBoardRestartWait = Boolean(bRes.restarted);
         }
         if (needsBoardRestartWait) {
-          onFeedback('平台与板端联动开关已写入，正在等待板端 agent 重启生效（约 2 秒）…');
+          onFeedback(t('平台与板端联动开关已写入，正在等待板端 agent 重启生效（约 2 秒）…'));
           await new Promise((resolve) => setTimeout(resolve, 2200));
         } else {
-          onFeedback('联动安全开关已就绪；点击「🎮 开启真机联动」即可开始游戏式操控。');
+          onFeedback(t('联动安全开关已就绪；点击「🎮 开启真机联动」即可开始游戏式操控。'));
         }
         await client.probe();
       } finally {
@@ -918,7 +919,7 @@ export function mountOriginmanLiveTeleopDock({
       'label',
       { className: 'originman-teleop-confirm' },
       confirmCheckbox,
-      el(doc, 'span', { text: '已确认机器人在视野内、场地清空且可随时断电' }),
+      el(doc, 'span', { text: t('已确认机器人在视野内、场地清空且可随时断电') }),
     ),
     enablePlatformBtn,
   );
@@ -927,27 +928,27 @@ export function mountOriginmanLiveTeleopDock({
     type: 'button',
     className: 'button button-primary button-small',
     'aria-pressed': 'false',
-    text: '🎮 开启真机联动',
+    text: t('🎮 开启真机联动'),
     disabled: true,
     onClick: async () => {
       linkToggleBtn.disabled = true;
       try {
         if (client.isLinked()) {
           await client.disable();
-          onFeedback('已关闭真机联动，3D 界面恢复纯仿真模式。');
+          onFeedback(t('已关闭真机联动，3D 界面恢复纯仿真模式。'));
         } else {
           const res = await client.enable();
           if (res.ok) {
             onFeedback(
               res.state?.mock
-                ? '已连接本地模拟板端（Mock）：现在按 WASD 与动作键即可测试 90ms 心跳 + 350ms 断连急停！'
-                : '真机联动已开启：按住 WASD 驱动板端步态，Q/E/J/L/N/H/K/B 触发动作，按 Esc 随时急停！',
+                ? t('已连接本地模拟板端（Mock）：现在按 WASD 与动作键即可测试 90ms 心跳 + 350ms 断连急停！')
+                : t('真机联动已开启：按住 WASD 驱动板端步态，Q/E/J/L/N/H/K/B 触发动作，按 Esc 随时急停！'),
             );
             if (res.state?.cameraAvailable && !cameraPipVisible) {
               setCameraPipVisible(true);
             }
           } else {
-            onFeedback(res.error || '无法开启真机联动。');
+            onFeedback(res.error || t('无法开启真机联动。'));
           }
         }
       } finally {
@@ -960,7 +961,7 @@ export function mountOriginmanLiveTeleopDock({
     type: 'button',
     className: 'button button-ghost button-small',
     'aria-pressed': 'false',
-    text: '📷 第一人称画中画',
+    text: t('📷 第一人称画中画'),
     disabled: true,
     onClick: () => setCameraPipVisible(!cameraPipVisible),
   });
@@ -969,7 +970,7 @@ export function mountOriginmanLiveTeleopDock({
     type: 'button',
     className: 'button button-ghost button-small',
     hidden: true,
-    text: '⚡ 模拟断连',
+    text: t('⚡ 模拟断连'),
     // Preserve canvas focus so clicking during a held WASD key drops heartbeats
     // instead of triggering canvas blur -> clean stop first.
     onPointerdown: (event) => event.preventDefault(),
@@ -977,13 +978,13 @@ export function mountOriginmanLiveTeleopDock({
       const cur = client.getState();
       if (cur.simulatedDisconnect) {
         client.setSimulatedDisconnect(false);
-        onFeedback('已恢复联动通信，重新按键即可继续操控。');
+        onFeedback(t('已恢复联动通信，重新按键即可继续操控。'));
       } else {
         client.setSimulatedDisconnect(true);
         onFeedback(
           cur.leaseActive
-            ? '已模拟断连（截断心跳包），等待板端 350ms 看门狗触发自动急停…'
-            : '已开启模拟断连；按住 WASD 时点击可演练 350ms 心跳超时自动急停。',
+            ? t('已模拟断连（截断心跳包），等待板端 350ms 看门狗触发自动急停…')
+            : t('已开启模拟断连；按住 WASD 时点击可演练 350ms 心跳超时自动急停。'),
         );
       }
     },
@@ -992,14 +993,14 @@ export function mountOriginmanLiveTeleopDock({
   const estopBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-small originman-teleop-estop',
-    text: '🛑 急停 (Esc)',
+    text: t('🛑 急停 (Esc)'),
     onClick: () => void triggerEmergencyStop(),
   });
 
   const readoutEl = el(doc, 'p', {
     className: 'originman-teleop-readout',
     role: 'status',
-    text: '暂未检测到在线板卡。可通过「一键连接设备」或「设备管理」接入 OriginMan，也可直接在插件对话中一键连接。',
+    text: t('暂未检测到在线板卡。可通过「一键连接设备」或「设备管理」接入 OriginMan，也可直接在插件对话中一键连接。'),
   });
 
   // --- First-person Camera PiP Overlay (mounts inside 3D viewport) ---
@@ -1010,29 +1011,29 @@ export function mountOriginmanLiveTeleopDock({
   const pipExpandBtn = el(doc, 'button', {
     type: 'button',
     className: 'originman-cam-pip-btn',
-    'aria-label': '切换画中画大小',
-    text: '放大',
+    'aria-label': t('切换画中画大小'),
+    text: t('放大'),
     onClick: () => {
       cameraPipExpanded = !cameraPipExpanded;
       pipEl.classList.toggle('is-expanded', cameraPipExpanded);
-      pipExpandBtn.textContent = cameraPipExpanded ? '缩小' : '放大';
+      pipExpandBtn.textContent = cameraPipExpanded ? t('缩小') : t('放大');
     },
   });
   const pipCloseBtn = el(doc, 'button', {
     type: 'button',
     className: 'originman-cam-pip-btn',
-    'aria-label': '关闭机载相机画中画',
+    'aria-label': t('关闭机载相机画中画'),
     text: '×',
     onClick: () => setCameraPipVisible(false),
   });
   const pipImg = el(doc, 'img', {
     className: 'originman-cam-pip-img',
-    alt: 'OriginMan 机载摄像头第一人称实时画面',
+    alt: t('OriginMan 机载摄像头第一人称实时画面'),
   });
   const pipFallback = el(doc, 'div', {
     className: 'originman-cam-pip-fallback',
     hidden: true,
-    text: '相机流未就绪，请检查板端摄像头或板端 agent。',
+    text: t('相机流未就绪，请检查板端摄像头或板端 agent。'),
   });
   pipImg.addEventListener('load', () => {
     cameraStreamError = false;
@@ -1045,13 +1046,13 @@ export function mountOriginmanLiveTeleopDock({
     cameraStreamError = true;
     pipFallback.hidden = false;
     pipImg.hidden = true;
-    pipStatusEl.textContent = '相机未就绪';
+    pipStatusEl.textContent = t('相机未就绪');
   });
 
   const pipEl = el(
     doc,
     'div',
-    { className: 'originman-cam-pip', hidden: true, 'aria-label': '机载摄像头第一人称画中画' },
+    { className: 'originman-cam-pip', hidden: true, 'aria-label': t('机载摄像头第一人称画中画') },
     el(
       doc,
       'div',
@@ -1069,7 +1070,7 @@ export function mountOriginmanLiveTeleopDock({
     const state = client.getState();
     cameraPipVisible = Boolean(visible);
     camToggleBtn.setAttribute('aria-pressed', String(cameraPipVisible));
-    camToggleBtn.textContent = cameraPipVisible ? '📷 隐藏画中画' : '📷 第一人称画中画';
+    camToggleBtn.textContent = cameraPipVisible ? t('📷 隐藏画中画') : t('📷 第一人称画中画');
     if (!cameraPipVisible) {
       pipEl.hidden = true;
       // Clear src immediately so the browser closes the MJPEG HTTP stream and
@@ -1081,7 +1082,7 @@ export function mountOriginmanLiveTeleopDock({
     pipEl.hidden = false;
     pipFallback.hidden = true;
     pipImg.hidden = false;
-    pipStatusEl.textContent = state.mock ? 'MOCK · FPV' : '连接相机…';
+    pipStatusEl.textContent = state.mock ? 'MOCK · FPV' : t('连接相机…');
     if (state.cameraUrl) {
       const sep = state.cameraUrl.includes('?') ? '&' : '?';
       pipImg.src = `${state.cameraUrl}${sep}_t=${Date.now()}`;
@@ -1089,7 +1090,7 @@ export function mountOriginmanLiveTeleopDock({
       cameraStreamError = true;
       pipFallback.hidden = false;
       pipImg.hidden = true;
-      pipStatusEl.textContent = '相机不可用';
+      pipStatusEl.textContent = t('相机不可用');
     }
   }
 
@@ -1098,7 +1099,7 @@ export function mountOriginmanLiveTeleopDock({
     window: win,
     onChange: (state) => renderState(state),
     onLost: (reason) => {
-      onFeedback(`真机联动中断：${reason}（板端 350ms 看门狗已自动回站姿）`);
+      onFeedback(t('真机联动中断：{reason}（板端 350ms 看门狗已自动回站姿）', { reason }));
       renderState(client.getState());
     },
   });
@@ -1112,39 +1113,39 @@ export function mountOriginmanLiveTeleopDock({
     const res = await client.emergencyStop();
     onFeedback(
       res.ok
-        ? '🛑 已发送紧急停止：真机归零回站姿，3D 仿真同步静止。'
-        : `🛑 急停提示：${res.error || '请检查板端连接或使用物理断电。'}`,
+        ? t('🛑 已发送紧急停止：真机归零回站姿，3D 仿真同步静止。')
+        : t('🛑 急停提示：{value}', { value: res.error || t('请检查板端连接或使用物理断电。') }),
     );
   }
 
   function renderState(state) {
     const teleop = state.teleop || {};
-    const backendLabel = BACKEND_LABELS[state.backend] || state.backend || '未知';
+    const backendLabel = BACKEND_LABELS[state.backend] || state.backend || t('未知');
     const rttText = state.lastRttMs !== null ? ` · RTT ${state.lastRttMs}ms` : '';
 
     if (!state.reachable) {
       badgeEl.dataset.state = 'offline';
-      badgeEl.textContent = '板端离线';
-      backendMetaEl.textContent = '未检测到在线板端 agent';
+      badgeEl.textContent = t('板端离线');
+      backendMetaEl.textContent = t('未检测到在线板端 agent');
     } else if (state.linked && state.simulatedDisconnect) {
       badgeEl.dataset.state = 'warn';
-      badgeEl.textContent = '模拟断连中';
-      backendMetaEl.textContent = `${backendLabel} · 等待 350ms 看门狗`;
+      badgeEl.textContent = t('模拟断连中');
+      backendMetaEl.textContent = t('{backendLabel} · 等待 350ms 看门狗', { backendLabel });
     } else if (state.linked) {
       badgeEl.dataset.state = state.mock || state.dryRun ? 'mock' : 'live';
-      badgeEl.textContent = state.mock || state.dryRun ? '模拟联动中' : '真机联动中';
+      badgeEl.textContent = state.mock || state.dryRun ? t('模拟联动中') : t('真机联动中');
       backendMetaEl.textContent = `${backendLabel}${rttText}`;
     } else if (!state.platformEnabled) {
       badgeEl.dataset.state = 'gated';
-      badgeEl.textContent = '平台开关未开';
-      backendMetaEl.textContent = `${backendLabel} · 需先安全确认`;
+      badgeEl.textContent = t('平台开关未开');
+      backendMetaEl.textContent = t('{backendLabel} · 需先安全确认', { backendLabel });
     } else if (!state.boardEnabled) {
       badgeEl.dataset.state = 'gated';
-      badgeEl.textContent = '板端开关未开';
-      backendMetaEl.textContent = `${backendLabel} · 需板端启用开关`;
+      badgeEl.textContent = t('板端开关未开');
+      backendMetaEl.textContent = t('{backendLabel} · 需板端启用开关', { backendLabel });
     } else {
       badgeEl.dataset.state = 'ready';
-      badgeEl.textContent = state.mock ? '模拟板端就绪' : '真机就绪';
+      badgeEl.textContent = state.mock ? t('模拟板端就绪') : t('真机就绪');
       backendMetaEl.textContent = `${backendLabel}${rttText}`;
     }
 
@@ -1153,10 +1154,10 @@ export function mountOriginmanLiveTeleopDock({
     if (needsSwitch) {
       enablePlatformBtn.textContent =
         !state.platformEnabled && !state.boardEnabled
-          ? '一键开启平台 + 板端开关'
+          ? t('一键开启平台 + 板端开关')
           : !state.platformEnabled
-            ? '开启平台联动开关'
-            : '开启板端联动开关（自动生效）';
+            ? t('开启平台联动开关')
+            : t('开启板端联动开关（自动生效）');
       enablePlatformBtn.disabled = !confirmCheckbox.checked;
     }
     const hasOfflineConnection =
@@ -1170,7 +1171,7 @@ export function mountOriginmanLiveTeleopDock({
       envActionsEl.replaceChildren();
       if (env.agentUpgradeRequired === true) {
         envBarEl.dataset.tone = 'warn';
-        envTextEl.textContent = '板端 Agent 版本较旧，升级后解锁免装依赖推理与在线体检';
+        envTextEl.textContent = t('板端 Agent 版本较旧，升级后解锁免装依赖推理与在线体检');
         const matchConn =
           savedConnections.find((c) => c.id === state.deviceId) || savedConnections[0];
         if (matchConn) {
@@ -1178,16 +1179,16 @@ export function mountOriginmanLiveTeleopDock({
             el(doc, 'button', {
               type: 'button',
               className: 'button button-ghost button-small',
-              text: '⬆️ 一键升级 Agent',
+              text: t('⬆️ 一键升级 Agent'),
               onClick: async (ev) => {
                 ev.currentTarget.disabled = true;
                 const res = await client.deployAgent(matchConn.id);
                 onFeedback(
                   res.ok
-                    ? '板端 Agent 已升级并重新连接。'
+                    ? t('板端 Agent 已升级并重新连接。')
                     : res.oneLineCommand
-                      ? `${res.error}（本地命令：${res.oneLineCommand}）`
-                      : res.error || '升级失败。',
+                      ? t('{error}（本地命令：{oneLineCommand}）', { error: res.error, oneLineCommand: res.oneLineCommand })
+                      : res.error || t('升级失败。'),
                 );
                 await refreshAll();
               },
@@ -1198,10 +1199,10 @@ export function mountOriginmanLiveTeleopDock({
       } else {
         const engineLabel =
           env.inferenceMode === 'onnxruntime' || env.onnxruntime
-            ? `ONNXRuntime ${env.onnxruntime || '就绪'}`
+            ? `ONNXRuntime ${env.onnxruntime || t('就绪')}`
             : env.inferenceMode === 'numpy-mlp-fallback' || env.zeroExtraDepsReady
-              ? '零额外依赖就绪（纯 NumPy 50Hz）'
-              : '缺少 numpy';
+              ? t('零额外依赖就绪（纯 NumPy 50Hz）')
+              : t('缺少 numpy');
         const serviceStopped = env.originmanServiceActive === false;
         const missingCv2 =
           Array.isArray(env.cameraDevices) &&
@@ -1209,20 +1210,20 @@ export function mountOriginmanLiveTeleopDock({
           env.cv2Available === false;
         envBarEl.dataset.tone = serviceStopped ? 'warn' : 'ok';
         envTextEl.textContent = serviceStopped
-          ? `${engineLabel} · originman.service 已停止（ROS2 遥操需启动）`
-          : `${engineLabel} · 遥操环境就绪`;
+          ? t('{engineLabel} · originman.service 已停止（ROS2 遥操需启动）', { engineLabel })
+          : t('{engineLabel} · 遥操环境就绪', { engineLabel });
         if (serviceStopped) {
           envActionsEl.append(
             el(doc, 'button', {
               type: 'button',
               className: 'button button-ghost button-small',
-              text: '▶ 一键启动 originman.service',
+              text: t('▶ 一键启动 originman.service'),
               onClick: async (ev) => {
                 ev.currentTarget.disabled = true;
-                onFeedback('正在启动板端 originman.service 以恢复 ROS2 遥操…');
+                onFeedback(t('正在启动板端 originman.service 以恢复 ROS2 遥操…'));
                 const res = await client.prepareEnv({ startOriginmanService: true });
                 onFeedback(
-                  res.ok ? 'originman.service 已启动，ROS2 遥操已就绪。' : res.error || '启动失败。',
+                  res.ok ? t('originman.service 已启动，ROS2 遥操已就绪。') : res.error || t('启动失败。'),
                 );
               },
             }),
@@ -1233,13 +1234,13 @@ export function mountOriginmanLiveTeleopDock({
             el(doc, 'button', {
               type: 'button',
               className: 'button button-ghost button-small',
-              text: '📦 安装画中画 (cv2)',
+              text: t('📦 安装画中画 (cv2)'),
               onClick: async (ev) => {
                 ev.currentTarget.disabled = true;
-                onFeedback('正在板端安装 opencv-python-headless（仅画中画需要）…');
+                onFeedback(t('正在板端安装 opencv-python-headless（仅画中画需要）…'));
                 const res = await client.prepareEnv({ installOpencv: true });
                 onFeedback(
-                  res.ok ? '已安装画中画依赖 (cv2)，现在可开启第一人称画中画。' : res.error || '安装失败。',
+                  res.ok ? t('已安装画中画依赖 (cv2)，现在可开启第一人称画中画。') : res.error || t('安装失败。'),
                 );
               },
             }),
@@ -1252,34 +1253,34 @@ export function mountOriginmanLiveTeleopDock({
     }
     linkToggleBtn.disabled =
       !state.reachable || (!state.linked && (!state.platformEnabled || !state.boardEnabled));
-    linkToggleBtn.textContent = state.linked ? '🔌 关闭真机联动' : '🎮 开启真机联动';
+    linkToggleBtn.textContent = state.linked ? t('🔌 关闭真机联动') : t('🎮 开启真机联动');
     linkToggleBtn.setAttribute('aria-pressed', String(state.linked));
 
     camToggleBtn.disabled = !state.reachable && !cameraPipVisible;
     cutToggleBtn.hidden = !state.linked;
-    cutToggleBtn.textContent = state.simulatedDisconnect ? '恢复联动连接' : '⚡ 模拟断连';
+    cutToggleBtn.textContent = state.simulatedDisconnect ? t('恢复联动连接') : t('⚡ 模拟断连');
 
     if (!state.reachable) {
       readoutEl.textContent =
         state.lastError ||
-        '暂未检测到在线板卡。可通过上方「一键连接设备」或「设备管理」直接接入 OriginMan（支持 RDK Studio 桌面桥接与网页 SSH），无需手工敲命令。';
+        t('暂未检测到在线板卡。可通过上方「一键连接设备」或「设备管理」直接接入 OriginMan（支持 RDK Studio 桌面桥接与网页 SSH），无需手工敲命令。');
     } else {
       const currentCmd =
         DIRECTION_LABELS[teleop.direction || state.desiredDirection] ||
         GESTURE_LABELS[teleop.activeGesture || state.activeGesture] ||
-        '空闲站立';
-      const stopReason = STOP_REASON_LABELS[teleop.lastStopReason] || '待命';
+        t('空闲站立');
+      const stopReason = STOP_REASON_LABELS[teleop.lastStopReason] || t('待命');
       const started = Number(teleop.started ?? 0);
       const gestures = Number(teleop.gesturesExecuted ?? 0);
       const stopped = Number(teleop.stopped ?? 0);
       const timeouts = Number(teleop.timeouts ?? 0);
       readoutEl.textContent =
-        `指令：${currentCmd} · 移动 ${started} · 动作 ${gestures} · 停止 ${stopped} · 超时 ${timeouts} · 状态：${stopReason}` +
+        t('指令：{currentCmd} · 移动 {started} · 动作 {gestures} · 停止 {stopped} · 超时 {timeouts} · 状态：{stopReason}', { currentCmd, started, gestures, stopped, timeouts, stopReason }) +
         (state.lastError ? `（${state.lastError}）` : '');
     }
 
     if (cameraPipVisible && !state.reachable && !cameraStreamError) {
-      pipStatusEl.textContent = '板端离线';
+      pipStatusEl.textContent = t('板端离线');
     }
   }
 
@@ -1294,11 +1295,11 @@ export function mountOriginmanLiveTeleopDock({
       devices.length > 0
         ? devices.map((dev) => ({
             id: dev.id,
-            label: `${dev.name || dev.id} (${dev.status === 'connected' ? '在线' : dev.status || '已注册'})`,
+            label: `${dev.name || dev.id} (${dev.status === 'connected' ? t('在线') : dev.status || t('已注册')})`,
           }))
         : connections.map((conn) => ({
             id: conn.id,
-            label: `${conn.label || conn.host || conn.id} (${conn.tunnelActive ? '已连隧道' : '未连接'})`,
+            label: `${conn.label || conn.host || conn.id} (${conn.tunnelActive ? t('已连隧道') : t('未连接')})`,
           }));
     if (pickerItems.length > 0) {
       deviceSelect.hidden = false;
@@ -1333,7 +1334,7 @@ export function mountOriginmanLiveTeleopDock({
       doc,
       'div',
       { className: 'originman-teleop-head' },
-      el(doc, 'h4', { text: '🎮 真机游戏联动（Mode A）' }),
+      el(doc, 'h4', { text: t('🎮 真机游戏联动（Mode A）') }),
       badgeEl,
     ),
     el(

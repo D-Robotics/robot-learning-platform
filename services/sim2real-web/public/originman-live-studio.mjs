@@ -9,6 +9,7 @@
  * - In-stage replay scrubber, JSONL export, 50 Hz reference export, and one-click training handoff
  */
 
+import { t as tr } from './i18n/originman-live-studio.i18n.mjs';
 import {
   el,
   ensureOriginmanWebGL,
@@ -98,25 +99,25 @@ export function mountOriginmanLiveStudio({
   const canvas = el(doc, 'canvas', {
     className: 'originman-sim-canvas',
     tabIndex: 0,
-    'aria-label': 'OriginMan 3D 实时仿真画布（点击后可用 WASD 与动作快捷键操控）',
+    'aria-label': tr('OriginMan 3D 实时仿真画布（点击后可用 WASD 与动作快捷键操控）'),
   });
   const stageFallback = el(doc, 'p', {
     className: 'originman-creative-fallback',
     hidden: true,
-    text: '正在初始化 OriginMan 3D 仿真舞台…',
+    text: tr('正在初始化 OriginMan 3D 仿真舞台…'),
   });
   const hudPill = el(doc, 'div', {
     className: 'originman-sim-hud-pill',
-    text: '站立稳态 · 50 Hz',
+    text: tr('站立稳态 · 50 Hz'),
   });
   const recPill = el(doc, 'div', {
     className: 'originman-sim-rec-pill',
     hidden: true,
-    text: '● REC 0.0s · 0 帧',
+    text: tr('● REC 0.0s · 0 帧'),
   });
   const keyHint = el(doc, 'div', {
     className: 'originman-sim-key-hint',
-    text: 'WASD 走/组合转向 · Q/E 挥手 · J/L/N 头部 · H/K/B 动作 · 方向键 四向侧推 · R 录制',
+    text: tr('WASD 走/组合转向 · Q/E 挥手 · J/L/N 头部 · H/K/B 动作 · 方向键 四向侧推 · R 录制'),
   });
   const viewport = el(
     doc,
@@ -150,36 +151,36 @@ export function mountOriginmanLiveStudio({
   // --- Header controls ---
   const statusBadge = el(doc, 'span', {
     className: 'originman-sim-status-badge',
-    text: '运行中 · 原版 21-STL',
+    text: tr('运行中 · 原版 21-STL'),
   });
   const stabilityBadge = el(doc, 'span', {
     className: 'originman-sim-stability',
     dataset: { stability: 'safe' },
-    text: '稳态安全',
+    text: tr('稳态安全'),
   });
   const demoBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-primary button-small',
-    text: '✨ 一键组合演练',
-    onClick: () => (autoDemo ? stopAutoDemo('已手动停止组合演练。') : startAutoDemo()),
+    text: tr('✨ 一键组合演练'),
+    onClick: () => (autoDemo ? stopAutoDemo(tr('已手动停止组合演练。')) : startAutoDemo()),
   });
   const backendBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    text: '检测 MuJoCo 物理引擎…',
+    text: tr('检测 MuJoCo 物理引擎…'),
     disabled: true,
     onClick: () => void toggleBackendMode(),
   });
   const pauseBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    text: '暂停',
+    text: tr('暂停'),
     onClick: () => setRunning(!running),
   });
   const resetBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    text: '重置站姿',
+    text: tr('重置站姿'),
     onClick: () => resetSimulation(),
   });
 
@@ -188,7 +189,7 @@ export function mountOriginmanLiveStudio({
     type: 'button',
     className: 'button button-ghost button-small',
     'aria-pressed': 'true',
-    text: '🎯 镜头跟随',
+    text: tr('🎯 镜头跟随'),
     onClick: () => {
       followCam = !followCam;
       followBtn.setAttribute('aria-pressed', String(followCam));
@@ -199,7 +200,7 @@ export function mountOriginmanLiveStudio({
     type: 'button',
     className: 'button button-ghost button-small',
     'aria-pressed': 'false',
-    text: '🔬 力学 X 光',
+    text: tr('🔬 力学 X 光'),
     onClick: () => {
       xrayEnabled = !xrayEnabled;
       xrayBtn.setAttribute('aria-pressed', String(xrayEnabled));
@@ -207,10 +208,10 @@ export function mountOriginmanLiveStudio({
     },
   });
   const camButtons = [
-    ['quarter', '斜侧'],
-    ['front', '正面'],
-    ['side', '侧面'],
-    ['top', '俯视'],
+    ['quarter', tr('斜侧')],
+    ['front', tr('正面')],
+    ['side', tr('侧面')],
+    ['top', tr('俯视')],
   ].map(([preset, label]) =>
     el(doc, 'button', {
       type: 'button',
@@ -223,7 +224,7 @@ export function mountOriginmanLiveStudio({
   const telemetryLine = el(doc, 'div', {
     className: 'originman-creative-telemetry',
     role: 'status',
-    text: '位置 X 0.0 cm / Y 0.0 cm · 朝向 0.0° · 倾角 0.0° · CoM 余量 --',
+    text: tr('位置 X 0.0 cm / Y 0.0 cm · 朝向 0.0° · 倾角 0.0° · CoM 余量 --'),
   });
 
   // --- Recording & Replay Bar ---
@@ -231,24 +232,24 @@ export function mountOriginmanLiveStudio({
     type: 'button',
     className: 'button button-primary button-small',
     'aria-pressed': 'false',
-    text: '● 开始录制 (R)',
+    text: tr('● 开始录制 (R)'),
     onClick: () => toggleRecording(),
   });
   const recordCounter = el(doc, 'span', {
     className: 'originman-sim-rec-count',
-    text: '尚未录制 · 支持边录边操控',
+    text: tr('尚未录制 · 支持边录边操控'),
   });
   const reviewToggleBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    text: '▶ 回放录制',
+    text: tr('▶ 回放录制'),
     disabled: true,
     onClick: () => toggleReviewMode(),
   });
   const reviewSpeedSelect = el(
     doc,
     'select',
-    { 'aria-label': '回放倍速', disabled: true },
+    { 'aria-label': tr('回放倍速'), disabled: true },
     [
       ['0.5', '0.5×'],
       ['1', '1.0×'],
@@ -261,7 +262,7 @@ export function mountOriginmanLiveStudio({
   const clearRecBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    text: '清空',
+    text: tr('清空'),
     disabled: true,
     onClick: () => clearRecording(),
   });
@@ -272,7 +273,7 @@ export function mountOriginmanLiveStudio({
     value: '0',
     disabled: true,
     className: 'originman-creative-scrubber',
-    'aria-label': '录制轨迹回放时间轴',
+    'aria-label': tr('录制轨迹回放时间轴'),
     onInput: () => {
       const rows = activeRecordingRows();
       if (!rows.length) return;
@@ -286,28 +287,28 @@ export function mountOriginmanLiveStudio({
   const exportJsonlBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    text: '导出 JSONL',
+    text: tr('导出 JSONL'),
     disabled: true,
     onClick: () => exportJsonl(),
   });
   const exportRefBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    text: '导出 50Hz 参考轨迹',
+    text: tr('导出 50Hz 参考轨迹'),
     disabled: true,
     onClick: () => exportReference(),
   });
   const sendTrainBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-primary button-small',
-    text: '送入跟跳训练 →',
+    text: tr('送入跟跳训练 →'),
     disabled: true,
     onClick: () => void sendRecordingToTraining(),
   });
   const feedbackLine = el(doc, 'p', {
     className: 'small-note',
     role: 'status',
-    text: '录制期间 WASD 移动转向、挥手点头与抗扰侧推均可实时操作，无需锁定。',
+    text: tr('录制期间 WASD 移动转向、挥手点头与抗扰侧推均可实时操作，无需锁定。'),
   });
 
   // --- Tactile Drive D-Pad ---
@@ -340,7 +341,7 @@ export function mountOriginmanLiveStudio({
   const dpadGrid = el(
     doc,
     'div',
-    { className: 'originman-sim-dpad', role: 'group', 'aria-label': 'WASD 移动与转向操控' },
+    { className: 'originman-sim-dpad', role: 'group', 'aria-label': tr('WASD 移动与转向操控') },
     el(doc, 'span', { className: 'originman-sim-dpad-spacer', 'aria-hidden': 'true' }),
     makeDriveButton('walk-forward'),
     el(doc, 'span', { className: 'originman-sim-dpad-spacer', 'aria-hidden': 'true' }),
@@ -368,7 +369,7 @@ export function mountOriginmanLiveStudio({
     max: '9',
     step: '0.5',
     value: String(pushForceN),
-    'aria-label': '抗扰推力强度',
+    'aria-label': tr('抗扰推力强度'),
     onInput: () => {
       pushForceN = Number(forceSlider.value) || 5.5;
       forceValueEl.textContent = `${pushForceN.toFixed(1)} N`;
@@ -381,25 +382,25 @@ export function mountOriginmanLiveStudio({
     el(doc, 'button', {
       type: 'button',
       className: 'button button-ghost button-small',
-      text: '← 左侧推',
+      text: tr('← 左侧推'),
       onClick: () => triggerPush(90),
     }),
     el(doc, 'button', {
       type: 'button',
       className: 'button button-ghost button-small',
-      text: '→ 右侧推',
+      text: tr('→ 右侧推'),
       onClick: () => triggerPush(-90),
     }),
     el(doc, 'button', {
       type: 'button',
       className: 'button button-ghost button-small',
-      text: '↑ 前推',
+      text: tr('↑ 前推'),
       onClick: () => triggerPush(0),
     }),
     el(doc, 'button', {
       type: 'button',
       className: 'button button-ghost button-small',
-      text: '↓ 后推',
+      text: tr('↓ 后推'),
       onClick: () => triggerPush(180),
     }),
   );
@@ -448,7 +449,7 @@ export function mountOriginmanLiveStudio({
     if (!autoDemo) return;
     const shouldStopRec = autoDemo.startedRecording && engine.isRecording();
     autoDemo = null;
-    demoBtn.textContent = '✨ 一键组合演练';
+    demoBtn.textContent = tr('✨ 一键组合演练');
     if (backendMode === 'sandbox') {
       if (typeof engine.setDriveCommand === 'function') engine.setDriveCommand({ linear: 0, yaw: 0 });
       else engine.setDrive(null);
@@ -460,21 +461,21 @@ export function mountOriginmanLiveStudio({
 
   function startAutoDemo() {
     if (backendMode === 'mujoco') {
-      feedbackLine.textContent = '一键组合演练仅在 20-DOF 原版 21-STL 沙箱模式运行；切回沙箱即可一键录演。';
+      feedbackLine.textContent = tr('一键组合演练仅在 20-DOF 原版 21-STL 沙箱模式运行；切回沙箱即可一键录演。');
       return false;
     }
     exitReviewMode();
     heldDriveKeys.clear();
     if (engine.getState().fallen) engine.reset();
     running = true;
-    pauseBtn.textContent = '暂停';
+    pauseBtn.textContent = tr('暂停');
     let startedRecording = false;
     if (!engine.isRecording()) {
       engine.startRecording({ clearExisting: engine.getRecording().length >= 4500 });
       startedRecording = true;
     }
     autoDemo = { elapsedSec: 0, phase: 0, startedRecording };
-    demoBtn.textContent = '■ 停止演练';
+    demoBtn.textContent = tr('■ 停止演练');
     if (typeof engine.setDriveCommand === 'function') {
       engine.setDriveCommand({ linear: 1, yaw: 0.45 });
     } else {
@@ -482,7 +483,7 @@ export function mountOriginmanLiveStudio({
     }
     engine.triggerGesture('wave-right');
     feedbackLine.textContent =
-      '✨ 正在执行 4.6 秒组合演练（弯道行走 + 挥手 + 欢呼 + 抗扰侧推恢复）并同步 50 Hz 录制…';
+      tr('✨ 正在执行 4.6 秒组合演练（弯道行走 + 挥手 + 欢呼 + 抗扰侧推恢复）并同步 50 Hz 录制…');
     syncControls();
     return true;
   }
@@ -507,7 +508,7 @@ export function mountOriginmanLiveStudio({
     } else if (t >= 4.6) {
       const totalFrames = engine.getRecording().length;
       stopAutoDemo(
-        `✨ 组合演练完成！已保留 ${totalFrames} 帧 (${(totalFrames / ORIGINMAN_FPS).toFixed(1)}s) 50 Hz 轨迹，可直接回放、导出或一键送训。`,
+        tr('✨ 组合演练完成！已保留 {totalFrames} 帧 ({value}s) 50 Hz 轨迹，可直接回放、导出或一键送训。', { totalFrames, value: (totalFrames / ORIGINMAN_FPS).toFixed(1) }),
       );
     }
   }
@@ -518,10 +519,10 @@ export function mountOriginmanLiveStudio({
       const mjSupported = ['wave-left', 'wave-right', 'look-left', 'look-right', 'nod'];
       if (mjSupported.includes(id)) {
         void mujocoClient?.triggerMotion(id).catch((err) => {
-          feedbackLine.textContent = `MuJoCo 动作提示：${err.message}`;
+          feedbackLine.textContent = tr('MuJoCo 动作提示：{message}', { message: err.message });
         });
       } else {
-        feedbackLine.textContent = `「${ORIGINMAN_GESTURE_ACTIONS[id]?.label || id}」为 20-DOF 沙箱专属动作，切换回沙箱模式可体验。`;
+        feedbackLine.textContent = tr('「{value}」为 20-DOF 沙箱专属动作，切换回沙箱模式可体验。', { value: ORIGINMAN_GESTURE_ACTIONS[id]?.label || id });
       }
       if (teleopDock.isLinked()) {
         void teleopDock.triggerGesture(id);
@@ -532,7 +533,7 @@ export function mountOriginmanLiveStudio({
     if (teleopDock.isLinked()) {
       void teleopDock.triggerGesture(id);
     }
-    feedbackLine.textContent = `正在执行：${ORIGINMAN_GESTURE_ACTIONS[id]?.label || id}${engine.isRecording() ? '（已实时写入录制）' : ''}`;
+    feedbackLine.textContent = tr('正在执行：{value}{value2}', { value: ORIGINMAN_GESTURE_ACTIONS[id]?.label || id, value2: engine.isRecording() ? tr('（已实时写入录制）') : '' });
   }
 
   function triggerPush(angleDeg, projectile = false) {
@@ -553,17 +554,17 @@ export function mountOriginmanLiveStudio({
     }
     if (backendMode === 'mujoco') {
       void mujocoClient?.applyPush({ forceN: pushForceN, angleDeg }).catch((err) => {
-        feedbackLine.textContent = `推力执行提示：${err.message}`;
+        feedbackLine.textContent = tr('推力执行提示：{message}', { message: err.message });
       });
     } else {
       engine.applyPush({ forceN: pushForceN, angleDeg });
     }
-    feedbackLine.textContent = `施加 ${pushForceN.toFixed(1)} N 外部侧推（${angleDeg}°）${isCurrentlyRecording() ? ' · 恢复过程已写入录制' : ''}`;
+    feedbackLine.textContent = tr('施加 {value} N 外部侧推（{angleDeg}°）{value2}', { value: pushForceN.toFixed(1), angleDeg, value2: isCurrentlyRecording() ? tr(' · 恢复过程已写入录制') : '' });
   }
 
   function setRunning(next) {
     running = Boolean(next);
-    pauseBtn.textContent = running ? '暂停' : '继续';
+    pauseBtn.textContent = running ? tr('暂停') : tr('继续');
     if (backendMode === 'mujoco') mujocoClient?.setRunning(running);
     syncControls();
   }
@@ -580,8 +581,8 @@ export function mountOriginmanLiveStudio({
       applySandboxFrame(frame);
     }
     running = true;
-    pauseBtn.textContent = '暂停';
-    feedbackLine.textContent = '已重置到标准站姿（已有录制保留在下方时间轴）。';
+    pauseBtn.textContent = tr('暂停');
+    feedbackLine.textContent = tr('已重置到标准站姿（已有录制保留在下方时间轴）。');
     syncControls();
   }
 
@@ -598,8 +599,8 @@ export function mountOriginmanLiveStudio({
     }
     const rec = isCurrentlyRecording();
     feedbackLine.textContent = rec
-      ? '● 正在 50 Hz 实时录制：请自由使用 WASD 移动转向、挥手/点头或侧推！'
-      : `录制已停止，共保留 ${activeRecordingRows().length} 帧（${(activeRecordingRows().length / ORIGINMAN_FPS).toFixed(1)}s），可拖动时间轴回放或导出。`;
+      ? tr('● 正在 50 Hz 实时录制：请自由使用 WASD 移动转向、挥手/点头或侧推！')
+      : tr('录制已停止，共保留 {value} 帧（{value2}s），可拖动时间轴回放或导出。', { value: activeRecordingRows().length, value2: (activeRecordingRows().length / ORIGINMAN_FPS).toFixed(1) });
     syncControls();
   }
 
@@ -611,7 +612,7 @@ export function mountOriginmanLiveStudio({
     engine.clearRecording();
     scrubber.max = '0';
     scrubber.value = '0';
-    feedbackLine.textContent = '已清空当前录制缓冲。';
+    feedbackLine.textContent = tr('已清空当前录制缓冲。');
     syncControls();
   }
 
@@ -648,44 +649,44 @@ export function mountOriginmanLiveStudio({
         : engine.exportJsonl();
     const blob = new Blob([text + '\n'], { type: 'application/x-ndjson' });
     triggerDownloadBlob(doc, blob, `originman-sim-${rows.length}f-50hz.jsonl`);
-    feedbackLine.textContent = `已导出 ${rows.length} 帧 50 Hz 交互仿真 JSONL 轨迹。`;
+    feedbackLine.textContent = tr('已导出 {rowsLength} 帧 50 Hz 交互仿真 JSONL 轨迹。', { rowsLength: rows.length });
   }
 
   function exportReference() {
     if (backendMode === 'mujoco') {
       feedbackLine.textContent =
-        'MuJoCo 物理模式录制请使用「导出 JSONL」；切回 20-DOF 沙箱模式可导出 50 Hz 关节参考轨迹。';
+        tr('MuJoCo 物理模式录制请使用「导出 JSONL」；切回 20-DOF 沙箱模式可导出 50 Hz 关节参考轨迹。');
       return;
     }
     try {
       const traj = engine.exportReferenceTrajectory();
       triggerDownloadJson(doc, traj, `originman-recorded-reference-${traj.joint_pos.length}f.json`);
-      feedbackLine.textContent = `已导出标准 50 Hz 参考轨迹 JSON（${traj.joint_pos.length} 帧，头部通道已按训练契约归零）。`;
+      feedbackLine.textContent = tr('已导出标准 50 Hz 参考轨迹 JSON（{joint_posLength} 帧，头部通道已按训练契约归零）。', { joint_posLength: traj.joint_pos.length });
     } catch (err) {
-      feedbackLine.textContent = err instanceof Error ? err.message : '参考轨迹导出失败。';
+      feedbackLine.textContent = err instanceof Error ? err.message : tr('参考轨迹导出失败。');
     }
   }
 
   async function sendRecordingToTraining() {
     if (backendMode === 'mujoco') {
       feedbackLine.textContent =
-        'MuJoCo 物理模式录制仅记录 3D 刚体位姿，请先切回 20-DOF 沙箱录制关节参考轨迹再送训。';
+        tr('MuJoCo 物理模式录制仅记录 3D 刚体位姿，请先切回 20-DOF 沙箱录制关节参考轨迹再送训。');
       return;
     }
     try {
       const traj = engine.exportReferenceTrajectory();
-      const label = `实时操控录制 · ${(traj.joint_pos.length / ORIGINMAN_FPS).toFixed(1)}s`;
+      const label = tr('实时操控录制 · {value}s', { value: (traj.joint_pos.length / ORIGINMAN_FPS).toFixed(1) });
       const handler = onSendToTraining || win.__rdkImportOriginmanTrajectory;
       if (typeof handler === 'function') {
-        feedbackLine.textContent = `正在把「${label}」（${traj.joint_pos.length} 帧 @50Hz）送入参考轨迹跟跳训练…`;
+        feedbackLine.textContent = tr('正在把「{label}」（{joint_posLength} 帧 @50Hz）送入参考轨迹跟跳训练…', { label, joint_posLength: traj.joint_pos.length });
         await handler(traj, label, { source: 'live-sim-studio' });
-        feedbackLine.textContent = `已导入「${label}」至参考轨迹跟跳工作台！`;
+        feedbackLine.textContent = tr('已导入「{label}」至参考轨迹跟跳工作台！', { label });
       } else {
         triggerDownloadJson(doc, traj, `originman-recorded-reference-${traj.joint_pos.length}f.json`);
-        feedbackLine.textContent = '已下载标准 50 Hz 参考轨迹 JSON，可在「训练配置 → 导入参考轨迹」中导入。';
+        feedbackLine.textContent = tr('已下载标准 50 Hz 参考轨迹 JSON，可在「训练配置 → 导入参考轨迹」中导入。');
       }
     } catch (err) {
-      feedbackLine.textContent = err instanceof Error ? err.message : '送训失败，请先录制至少 1 秒有效动作。';
+      feedbackLine.textContent = err instanceof Error ? err.message : tr('送训失败，请先录制至少 1 秒有效动作。');
     }
   }
 
@@ -694,22 +695,22 @@ export function mountOriginmanLiveStudio({
     const rec = isCurrentlyRecording();
     const hasRows = rows.length > 0;
     recordBtn.setAttribute('aria-pressed', String(rec));
-    recordBtn.textContent = rec ? '■ 停止录制 (R)' : hasRows ? '● 继续录制 (R)' : '● 开始录制 (R)';
+    recordBtn.textContent = rec ? tr('■ 停止录制 (R)') : hasRows ? tr('● 继续录制 (R)') : tr('● 开始录制 (R)');
     recordCounter.textContent = rec
-      ? `正在录制 · ${rows.length} 帧 (${(rows.length / ORIGINMAN_FPS).toFixed(1)}s)`
+      ? tr('正在录制 · {rowsLength} 帧 ({value}s)', { rowsLength: rows.length, value: (rows.length / ORIGINMAN_FPS).toFixed(1) })
       : hasRows
-        ? `已录制 ${rows.length} 帧 (${(rows.length / ORIGINMAN_FPS).toFixed(1)}s · 50 Hz)`
-        : '尚未录制 · 支持边录边操控';
+        ? tr('已录制 {rowsLength} 帧 ({value}s · 50 Hz)', { rowsLength: rows.length, value: (rows.length / ORIGINMAN_FPS).toFixed(1) })
+        : tr('尚未录制 · 支持边录边操控');
     recPill.hidden = !rec;
     if (rec) {
-      recPill.textContent = `● REC ${(rows.length / ORIGINMAN_FPS).toFixed(1)}s · ${rows.length} 帧`;
+      recPill.textContent = tr('● REC {value}s · {rowsLength} 帧', { value: (rows.length / ORIGINMAN_FPS).toFixed(1), rowsLength: rows.length });
     }
     reviewToggleBtn.disabled = !hasRows || backendMode === 'mujoco';
     reviewToggleBtn.textContent = !reviewMode
-      ? '▶ 回放录制'
+      ? tr('▶ 回放录制')
       : reviewPlaying
-        ? '⏸ 暂停回放'
-        : '↩ 返回实时';
+        ? tr('⏸ 暂停回放')
+        : tr('↩ 返回实时');
     reviewSpeedSelect.disabled = !hasRows || backendMode === 'mujoco';
     clearRecBtn.disabled = !hasRows && !rec;
     scrubber.disabled = !hasRows || backendMode === 'mujoco';
@@ -720,24 +721,24 @@ export function mountOriginmanLiveStudio({
     exportRefBtn.disabled = !canExportRef;
     sendTrainBtn.disabled = !canExportRef;
     exportRefBtn.title =
-      backendMode === 'mujoco' ? '切回 20-DOF 沙箱模式后可导出 50 Hz 参考轨迹 JSON' : '';
+      backendMode === 'mujoco' ? tr('切回 20-DOF 沙箱模式后可导出 50 Hz 参考轨迹 JSON') : '';
     sendTrainBtn.title =
-      backendMode === 'mujoco' ? '切回 20-DOF 沙箱模式后可一键送入参考轨迹跟跳训练' : '';
+      backendMode === 'mujoco' ? tr('切回 20-DOF 沙箱模式后可一键送入参考轨迹跟跳训练') : '';
     const modelLabel =
       backendMode === 'mujoco'
-        ? 'MuJoCo 物理'
+        ? tr('MuJoCo 物理')
         : rendererType === 'sandbox-stl'
-          ? '原版 21-STL'
-          : '20-DOF 沙箱';
+          ? tr('原版 21-STL')
+          : tr('20-DOF 沙箱');
     statusBadge.textContent = reviewMode
-      ? `回放检视 · 帧 ${reviewIndex + 1}/${rows.length}`
+      ? tr('回放检视 · 帧 {value}/{rowsLength}', { value: reviewIndex + 1, rowsLength: rows.length })
       : autoDemo
-        ? `组合演练录制中 · ${modelLabel}`
+        ? tr('组合演练录制中 · {modelLabel}', { modelLabel })
         : rec
-          ? `录制中 · ${modelLabel}`
+          ? tr('录制中 · {modelLabel}', { modelLabel })
           : !running
-            ? '已暂停'
-            : `运行中 · ${modelLabel}`;
+            ? tr('已暂停')
+            : tr('运行中 · {modelLabel}', { modelLabel });
   }
 
   // --- Renderer lifecycle ---
@@ -793,7 +794,7 @@ export function mountOriginmanLiveStudio({
       webglApi = api;
       if (disposed || !webglApi?.supported?.()) {
         stageFallback.hidden = false;
-        stageFallback.textContent = '当前浏览器未开启 WebGL2，操控状态与 50 Hz 轨迹录制仍可正常使用。';
+        stageFallback.textContent = tr('当前浏览器未开启 WebGL2，操控状态与 50 Hz 轨迹录制仍可正常使用。');
         return;
       }
       if (sceneAsset && webglApi.create) {
@@ -814,7 +815,7 @@ export function mountOriginmanLiveStudio({
       syncControls();
     } catch {
       stageFallback.hidden = false;
-      stageFallback.textContent = '3D 画布暂未就绪，仍可运行 50 Hz 操控与轨迹导出。';
+      stageFallback.textContent = tr('3D 画布暂未就绪，仍可运行 50 Hz 操控与轨迹导出。');
     } finally {
       rendererInitializing = false;
     }
@@ -825,15 +826,15 @@ export function mountOriginmanLiveStudio({
       await mujocoClient?.disconnect();
       mujocoClient = null;
       backendMode = 'sandbox';
-      backendBtn.textContent = '切换 MuJoCo 物理引擎';
+      backendBtn.textContent = tr('切换 MuJoCo 物理引擎');
       await initArticulatedRenderer();
-      feedbackLine.textContent = '已切回 60fps 浏览器 20-DOF 实时交互沙箱。';
+      feedbackLine.textContent = tr('已切回 60fps 浏览器 20-DOF 实时交互沙箱。');
       syncControls();
       return;
     }
     if (!mujocoAvailable) return;
     backendBtn.disabled = true;
-    backendBtn.textContent = '正在连接 MuJoCo…';
+    backendBtn.textContent = tr('正在连接 MuJoCo…');
     try {
       webglApi = await ensureOriginmanWebGL(win, doc);
       mujocoClient = createMujocoSessionClient({
@@ -860,22 +861,22 @@ export function mountOriginmanLiveStudio({
           const yawDeg = Number(state.yawDegrees || 0).toFixed(1);
           const xCm = (100 * Number(state.qpos?.[0] || 0)).toFixed(1);
           const yCm = (100 * Number(state.qpos?.[1] || 0)).toFixed(1);
-          hudPill.textContent = `${state.fallen ? '已跌倒' : 'MuJoCo 50Hz'} · ${t}s · 倾角 ${tilt}°`;
-          telemetryLine.textContent = `MuJoCo 物理 · 位置 X ${xCm} cm / Y ${yCm} cm · 朝向 ${yawDeg}° · 倾角 ${tilt}°`;
+          hudPill.textContent = tr('{value} · {t}s · 倾角 {tilt}°', { value: state.fallen ? tr('已跌倒') : 'MuJoCo 50Hz', t, tilt });
+          telemetryLine.textContent = tr('MuJoCo 物理 · 位置 X {xCm} cm / Y {yCm} cm · 朝向 {yawDeg}° · 倾角 {tilt}°', { xCm, yCm, yawDeg, tilt });
           syncControls();
         },
         onError: (msg) => {
-          feedbackLine.textContent = `MuJoCo 会话中断（${msg}），已自动回退 20-DOF 沙箱。`;
+          feedbackLine.textContent = tr('MuJoCo 会话中断（{msg}），已自动回退 20-DOF 沙箱。', { msg });
           void toggleBackendMode();
         },
       });
       await mujocoClient.connect();
       backendMode = 'mujoco';
-      backendBtn.textContent = '切回 20-DOF 沙箱';
-      feedbackLine.textContent = '已连接服务端 MuJoCo 50 Hz 物理引擎（支持边录边操控）。';
+      backendBtn.textContent = tr('切回 20-DOF 沙箱');
+      feedbackLine.textContent = tr('已连接服务端 MuJoCo 50 Hz 物理引擎（支持边录边操控）。');
     } catch (err) {
-      feedbackLine.textContent = `无法连接 MuJoCo（${err instanceof Error ? err.message : '请检查配置'}），继续使用 20-DOF 沙箱。`;
-      backendBtn.textContent = '切换 MuJoCo 物理引擎';
+      feedbackLine.textContent = tr('无法连接 MuJoCo（{value}），继续使用 20-DOF 沙箱。', { value: err instanceof Error ? err.message : tr('请检查配置') });
+      backendBtn.textContent = tr('切换 MuJoCo 物理引擎');
     } finally {
       backendBtn.disabled = !mujocoAvailable;
       syncControls();
@@ -908,21 +909,21 @@ export function mountOriginmanLiveStudio({
     if (now - lastHudMs >= 80) {
       lastHudMs = now;
       const modeText = frame.fallen
-        ? '已跌倒 · 请重置'
+        ? tr('已跌倒 · 请重置')
         : frame.activeGesture
           ? ORIGINMAN_GESTURE_ACTIONS[frame.activeGesture]?.label || frame.activeGesture
           : frame.activeDrive
             ? ORIGINMAN_DRIVE_ACTIONS[frame.activeDrive]?.label || frame.activeDrive
-            : '站立稳态';
-      hudPill.textContent = `${modeText} · ${frame.time.toFixed(1)}s · 倾角 ${frame.tiltDegrees.toFixed(1)}°`;
+            : tr('站立稳态');
+      hudPill.textContent = tr('{modeText} · {value}s · 倾角 {value2}°', { modeText, value: frame.time.toFixed(1), value2: frame.tiltDegrees.toFixed(1) });
       telemetryLine.textContent =
-        `位置 X ${(frame.rootPos[0] * 100).toFixed(1)} cm / Y ${(frame.rootPos[1] * 100).toFixed(1)} cm · ` +
-        `朝向 ${frame.yawDegrees.toFixed(1)}° · 倾角 ${frame.tiltDegrees.toFixed(1)}° · ` +
-        `CoM 余量 ${frame.comMarginCm.toFixed(1)} cm · 50 Hz`;
+        tr('位置 X {value} cm / Y {value2} cm · ', { value: (frame.rootPos[0] * 100).toFixed(1), value2: (frame.rootPos[1] * 100).toFixed(1) }) +
+        tr('朝向 {value}° · 倾角 {value2}° · ', { value: frame.yawDegrees.toFixed(1), value2: frame.tiltDegrees.toFixed(1) }) +
+        tr('CoM 余量 {value} cm · 50 Hz', { value: frame.comMarginCm.toFixed(1) });
       const stab = frame.fallen ? 'tip' : frame.stability || 'safe';
       stabilityBadge.dataset.stability = stab;
       stabilityBadge.textContent =
-        stab === 'tip' ? '失衡跌倒' : stab === 'warn' ? '边缘预警' : '稳态安全';
+        stab === 'tip' ? tr('失衡跌倒') : stab === 'warn' ? tr('边缘预警') : tr('稳态安全');
       if (frame.recording) syncControls();
     }
   }
@@ -952,10 +953,10 @@ export function mountOriginmanLiveStudio({
       });
     }
     scrubber.value = String(reviewIndex);
-    hudPill.textContent = `回放 · ${row.tNext.toFixed(2)}s · 帧 ${reviewIndex + 1}/${rows.length}`;
+    hudPill.textContent = tr('回放 · {value}s · 帧 {value2}/{rowsLength}', { value: row.tNext.toFixed(2), value2: reviewIndex + 1, rowsLength: rows.length });
     telemetryLine.textContent =
-      `回放检视 · 位置 X ${(row.rootPos[0] * 100).toFixed(1)} cm / Y ${(row.rootPos[1] * 100).toFixed(1)} cm · ` +
-      `倾角 ${(row.metrics?.tiltDegrees ?? 0).toFixed(1)}° · 动作：${row.interactiveMotion || '站立'}`;
+      tr('回放检视 · 位置 X {value} cm / Y {value2} cm · ', { value: (row.rootPos[0] * 100).toFixed(1), value2: (row.rootPos[1] * 100).toFixed(1) }) +
+      tr('倾角 {value}° · 动作：{value2}', { value: (row.metrics?.tiltDegrees ?? 0).toFixed(1), value2: row.interactiveMotion || tr('站立') });
   }
 
   // --- Keyboard controls (scoped to studio shell so clicking buttons never drops WASD) ---
@@ -1029,10 +1030,10 @@ export function mountOriginmanLiveStudio({
         doc,
         'div',
         {},
-        el(doc, 'h3', { text: 'OriginMan 3D 实时仿真操控与轨迹录制' }),
+        el(doc, 'h3', { text: tr('OriginMan 3D 实时仿真操控与轨迹录制') }),
         el(doc, 'p', {
           className: 'small-note',
-          text: '键盘 WASD / 按键面板实时操控步行转向、头臂动作与抗扰侧推；支持边操控边 50 Hz 录制、时间轴回放及一键送入跟跳训练。',
+          text: tr('键盘 WASD / 按键面板实时操控步行转向、头臂动作与抗扰侧推；支持边操控边 50 Hz 录制、时间轴回放及一键送入跟跳训练。'),
         }),
       ),
       el(
@@ -1068,26 +1069,26 @@ export function mountOriginmanLiveStudio({
           doc,
           'div',
           { className: 'originman-sim-control-card' },
-          el(doc, 'h4', { text: '移动与转向（按住生效）' }),
+          el(doc, 'h4', { text: tr('移动与转向（按住生效）') }),
           dpadGrid,
         ),
         el(
           doc,
           'div',
           { className: 'originman-sim-control-card' },
-          el(doc, 'h4', { text: '全身与头部快捷动作（录制中可用）' }),
+          el(doc, 'h4', { text: tr('全身与头部快捷动作（录制中可用）') }),
           el(doc, 'div', { className: 'originman-preset-chips' }, gestureButtons),
         ),
         el(
           doc,
           'div',
           { className: 'originman-sim-control-card' },
-          el(doc, 'h4', { text: '外力扰动测试（连 MuJoCo 引擎获真实物理）' }),
+          el(doc, 'h4', { text: tr('外力扰动测试（连 MuJoCo 引擎获真实物理）') }),
           el(
             doc,
             'label',
             { className: 'originman-slider-field' },
-            el(doc, 'span', { text: '侧推力度' }),
+            el(doc, 'span', { text: tr('侧推力度') }),
             forceSlider,
             forceValueEl,
           ),
@@ -1164,11 +1165,11 @@ export function mountOriginmanLiveStudio({
     mujocoAvailable = res.mujocoAvailable;
     backendBtn.disabled = !mujocoAvailable;
     backendBtn.textContent = mujocoAvailable
-      ? '切换 MuJoCo 物理引擎'
-      : '20-DOF 浏览器沙箱（本地直跑）';
+      ? tr('切换 MuJoCo 物理引擎')
+      : tr('20-DOF 浏览器沙箱（本地直跑）');
     backendBtn.title = mujocoAvailable
-      ? '服务端已配置 MuJoCo 物理仿真，点击一键切换'
-      : '服务端未配置 RDK_ORIGINMAN_SIM_PYTHON/SCENE_PATH，当前使用 60fps 本地 20-DOF 沙箱';
+      ? tr('服务端已配置 MuJoCo 物理仿真，点击一键切换')
+      : tr('服务端未配置 RDK_ORIGINMAN_SIM_PYTHON/SCENE_PATH，当前使用 60fps 本地 20-DOF 沙箱');
   });
   syncControls();
   rafId = win.requestAnimationFrame(loop);
