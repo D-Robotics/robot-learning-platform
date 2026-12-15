@@ -1,6 +1,5 @@
 agent-chat.js
 app.js
-capability-workbench.js
 dance-iterations.html
 dance-iterations.mjs
 dance-reference-links.mjs
@@ -20,9 +19,6 @@ originman-creative-panels.mjs
 originman-dance-references/index.html
 originman-experience.js
 originman-head-expressive.mjs
-originman-live-studio.mjs
-originman-live-teleop.mjs
-originman-live-training-3d.mjs
 originman-motion-editor.mjs
 originman-motion-playback.mjs
 originman-nl-choreo.mjs
@@ -39,14 +35,9 @@ robot-viewer.mjs
 run-detail-page.mjs
 run-detail.html
 run-inspector.js
-telemetry-core.js
 training-plans.js
-visualization-enhancements.js
 workbench-catalog.js
 workbench-core.js
-workbench-promotion-view.js
 workbench-records-view.js
-workbench-station-view.js
-workbench-telemetry-view.js
 workshop-page.mjs
 workshop.html

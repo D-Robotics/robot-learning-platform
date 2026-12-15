@@ -7,6 +7,17 @@
  * It is deliberately a classic script so the standalone file:// demo keeps
  * working.
  */
+// Message lookup keyed by the Chinese source; see i18n.js. Without the
+// runtime the source is shown as written, placeholders filled.
+function uiText(source, params) {
+  const runtime = globalThis.SimI18n;
+  if (runtime && typeof runtime.t === 'function') return runtime.t(source, params);
+  return params
+    ? source.replace(/\{([A-Za-z_]\w*)\}/g, (whole, name) =>
+        Object.hasOwn(params, name) ? String(params[name]) : whole,
+    )
+    : source;
+}
 (function visualizationEnhancements() {
   'use strict';
 
@@ -122,7 +133,7 @@
     if (!canvas || !samples.length || canvas.dataset.visualizationInteraction === 'reward') return;
     canvas.dataset.visualizationInteraction = 'reward';
     canvas.tabIndex = 0;
-    canvas.title = '悬停查看逐帧值；使用左右方向键移动统一时间轴';
+    canvas.title = uiText('悬停查看逐帧值；使用左右方向键移动统一时间轴');
     canvas.addEventListener('pointermove', (event) => {
       const selected = sampleAtPointer(canvas, event, telemetrySamples());
       if (!selected) return;
@@ -130,7 +141,7 @@
       showTooltip(
         canvas,
         event,
-        `<strong>帧 ${selected.index + 1}</strong><span>时间 ${escapeHtml(formatSeconds(sample.t))}</span><span>奖励 ${escapeHtml(formatNumber(sample.reward))}</span><span>${sample.fall ? '跌倒' : sample.done ? '完成' : '进行中'}</span>`,
+        `<strong>${uiText('帧 {value}', { value: selected.index + 1 })}</strong><span>${uiText('时间 {value}', { value: escapeHtml(formatSeconds(sample.t)) })}</span><span>${uiText('奖励 {value}', { value: escapeHtml(formatNumber(sample.reward)) })}</span><span>${sample.fall ? uiText('跌倒') : sample.done ? uiText('完成') : uiText('进行中')}</span>`,
       );
     });
     canvas.addEventListener('pointerleave', () => hideTooltip(canvas));
@@ -151,7 +162,7 @@
     if (!canvas || !samples.length || canvas.dataset.visualizationInteraction === field) return;
     canvas.dataset.visualizationInteraction = field;
     canvas.tabIndex = 0;
-    canvas.title = '悬停查看维度值';
+    canvas.title = uiText('悬停查看维度值');
     canvas.addEventListener('pointermove', (event) => {
       const selected = sampleAtPointer(canvas, event, telemetrySamples());
       const vector = selected?.sample?.[field];
@@ -162,7 +173,7 @@
       showTooltip(
         canvas,
         event,
-        `<strong>${escapeHtml(field)} · 维度 ${dim}</strong><span>帧 ${selected.index + 1} · ${escapeHtml(formatSeconds(selected.sample.t))}</span><span>值 ${escapeHtml(formatNumber(vector[dim]))}</span>`,
+        `<strong>${escapeHtml(field)} ${uiText('· 维度 {value}', { value: dim })}</strong><span>${uiText('帧 {value} · {value2}', { value: selected.index + 1, value2: escapeHtml(formatSeconds(selected.sample.t)) })}</span><span>${uiText('值 {value}', { value: escapeHtml(formatNumber(vector[dim])) })}</span>`,
       );
     });
     canvas.addEventListener('pointerleave', () => hideTooltip(canvas));
@@ -216,8 +227,8 @@
   function bindExportActions() {
     const visuals = node('telemetry-visuals');
     addActionBar(visuals, [{
-      label: '下载遥测 CSV',
-      title: '导出当前页面已导入的原始遥测，不上传数据',
+      label: uiText('下载遥测 CSV'),
+      title: uiText('导出当前页面已导入的原始遥测，不上传数据'),
       onClick: () => {
         const csv = telemetryCsv();
         if (csv) download('rdk-telemetry.csv', csv, 'text/csv;charset=utf-8');
@@ -225,8 +236,8 @@
     }]);
     const compare = node('run-comparison-chart');
     addActionBar(compare, [{
-      label: '下载 Run CSV',
-      title: '导出当前 Run 对比表',
+      label: uiText('下载 Run CSV'),
+      title: uiText('导出当前 Run 对比表'),
       onClick: () => {
         const csv = runComparisonCsv();
         if (csv) download('rdk-run-comparison.csv', csv, 'text/csv;charset=utf-8');
