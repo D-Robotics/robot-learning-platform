@@ -1,4 +1,4 @@
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import {
   closeSync,
   constants as fsConstants,
@@ -14,7 +14,9 @@ import {
 } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
+import { platformSetting } from './platform-config.js';
 import { Sim2RealError } from './sim2real-errors.js';
 
 /**
@@ -108,6 +110,23 @@ interface TunnelState {
   localPort: number;
   startedAt: number;
   lastExit?: { code: number | null; signal: NodeJS.Signals | null };
+  boardModel?: string;
+  boardPlatform?: string;
+}
+
+function inferBoardPlatform(boardModel?: string, profile?: string): string | undefined {
+  const model = String(boardModel ?? '').trim();
+  if (/\bRDK\s*X5\b/i.test(model)) return 'rdk-x5';
+  if (/\bRDK\s*S100\b/i.test(model)) return 'rdk-s100';
+  if (/\bRDK\s*S600\b/i.test(model)) return 'rdk-s600';
+  if (/\bRDK\s*X3\b/i.test(model)) return 'rdk-x3';
+  const prof = String(profile ?? '')
+    .trim()
+    .toLowerCase();
+  if (prof.startsWith('rdk-x5-')) return 'rdk-x5';
+  if (prof.startsWith('rdk-s100-')) return 'rdk-s100';
+  if (prof.startsWith('rdk-s600-')) return 'rdk-s600';
+  return undefined;
 }
 
 type DeviceConnectionTunnelResult = { url: string; probe: TunnelProbeResult } | { error: string };
@@ -150,12 +169,27 @@ function normalizePort(value: unknown, fallback: number, min: number, max: numbe
   return Number.isSafeInteger(port) && port >= min && port <= max ? port : fallback;
 }
 
+const SSH_PROBE_TTL_MS = 60_000;
+let sshAvailabilityCache: { pathEnv: string; available: boolean; checkedAt: number } | null = null;
+
 function isSshAvailable(): boolean {
+  const pathEnv = process.env.PATH ?? '';
+  const now = Date.now();
+  if (
+    sshAvailabilityCache &&
+    sshAvailabilityCache.pathEnv === pathEnv &&
+    now - sshAvailabilityCache.checkedAt < SSH_PROBE_TTL_MS
+  ) {
+    return sshAvailabilityCache.available;
+  }
   // Bounded probe: a broken PATH entry (or a hung ssh shim) must never
   // wedge the request. 2s is far above a real `ssh -V` and far below the
-  // HTTP layer's patience.
+  // HTTP layer's patience. Cache briefly per PATH so concurrent connections do
+  // not block the Node event loop with repeated synchronous spawns.
   const probe = spawnSync('ssh', ['-V'], { stdio: 'ignore', timeout: 2000 });
-  return probe.status === 0 || probe.error === undefined;
+  const available = probe.status === 0 || probe.error === undefined;
+  sshAvailabilityCache = { pathEnv, available, checkedAt: now };
+  return available;
 }
 
 function storageUnavailable(detail: string, cause?: unknown): Sim2RealError {
@@ -432,6 +466,26 @@ export function listDeviceConnections(owner?: string): DeviceConnectionRecord[] 
     .map(({ ownerKey: _ownerKey, ...publicRecord }) => publicRecord);
 }
 
+/** Live tunnel status and probed board identity for a saved SSH connection. */
+export function deviceConnectionMetadata(
+  id: string,
+  owner?: string,
+  profile?: string,
+): { tunnelActive: boolean; boardPlatform?: string; boardModel?: string } {
+  const state = tunnels.get(tunnelKey(id, owner));
+  const tunnelActive = Boolean(
+    state && state.process.exitCode === null && state.process.signalCode === null,
+  );
+  const boardModel = tunnelActive ? state?.boardModel : undefined;
+  const boardPlatform =
+    (tunnelActive ? state?.boardPlatform : undefined) ?? inferBoardPlatform(boardModel, profile);
+  return {
+    tunnelActive,
+    ...(boardPlatform ? { boardPlatform } : {}),
+    ...(boardModel ? { boardModel } : {}),
+  };
+}
+
 /** The loopback agent URL of a connection, if its tunnel is up. */
 export function deviceConnectionAgentUrl(id: string, owner?: string): string | null {
   const { matches } = ownerScope(owner);
@@ -454,7 +508,7 @@ export interface TunnelProbeResult {
  * token configured for the loopback proxy.
  */
 async function probeAgent(localPort: number): Promise<TunnelProbeResult> {
-  const token = String(process.env.RDK_SIM2REAL_BOARD_AGENT_TOKEN ?? '').trim();
+  const token = String(platformSetting('RDK_SIM2REAL_BOARD_AGENT_TOKEN') ?? '').trim();
   try {
     const response = await fetch(`http://127.0.0.1:${localPort}/healthz`, {
       headers: {
@@ -616,20 +670,24 @@ async function openDeviceConnectionTunnelInternal(
   });
 
   // Wait until ssh either establishes the forward (process keeps running) or
-  // exits. ExitOnForwardFailure turns a failed forward into a quick exit.
+  // closes. Listening on `close` instead of `exit` ensures buffered stderr
+  // flushes before we build the diagnostic message.
   const exited = await new Promise<null | { code: number | null; signal: NodeJS.Signals | null }>(
     (resolve) => {
       const timer = setTimeout(() => resolve(null), TUNNEL_SSH_CONNECT_TIMEOUT_SEC * 1000 + 1500);
-      const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
+      const onClose = (code: number | null, signal: NodeJS.Signals | null) => {
         clearTimeout(timer);
         resolve({ code, signal });
       };
-      child.once('exit', onExit);
+      child.once('close', onClose);
     },
   );
   if (exited) {
     if (tunnels.get(key)?.process === child) tunnels.delete(key);
-    const reason = stderrTail.trim() || `ssh 退出（code=${exited.code}）`;
+    const fallbackReason = exited.signal
+      ? `ssh 被信号终止（signal=${exited.signal}）`
+      : `ssh 退出（code=${exited.code}）`;
+    const reason = stderrTail.trim() || fallbackReason;
     return { error: `SSH 连接失败：${reason}` };
   }
 
@@ -637,6 +695,13 @@ async function openDeviceConnectionTunnelInternal(
   if (!probe.ok) {
     await closeDeviceConnectionTunnel(id, owner);
     return { error: probe.message };
+  }
+  const liveState = tunnels.get(key);
+  if (liveState) {
+    const probedModel = probe.agentInfo?.boardModel;
+    if (probedModel) liveState.boardModel = probedModel;
+    const probedPlatform = inferBoardPlatform(probedModel, record.profile);
+    if (probedPlatform) liveState.boardPlatform = probedPlatform;
   }
 
   // Persist the healthy state so the UI can show it after refresh.  Read the
@@ -827,6 +892,204 @@ export async function markConnectionCheck(
     };
     writeConnections(next);
   });
+}
+
+const ALLOWED_DEPLOY_PROFILES = new Set([
+  'rdk-x5-originbot-real.json',
+  'rdk-x5-microduck-leg.json',
+  'rdk-s100-generic-drive.json',
+]);
+
+export interface BoardAgentDeployStepResult {
+  step: 'install-units' | 'deploy-bundle' | 'enable-service';
+  ok: boolean;
+  output: string;
+}
+
+export type BoardAgentDeployRunner = (
+  scriptPath: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+) => Promise<{ ok: boolean; output: string }>;
+
+export interface BoardAgentDeployOptions {
+  profile?: string;
+  enable?: boolean;
+  reconnect?: boolean;
+  runner?: BoardAgentDeployRunner;
+}
+
+export type BoardAgentDeployResult =
+  | {
+      ok: true;
+      deployed: true;
+      restarted: true;
+      profile: string;
+      steps: BoardAgentDeployStepResult[];
+      output: string;
+      tunnelUrl: string | null;
+      probe: TunnelProbeResult | null;
+    }
+  | {
+      error: string;
+      detail?: string;
+      steps?: BoardAgentDeployStepResult[];
+    };
+
+const deployingAgents = new Map<string, Promise<BoardAgentDeployResult>>();
+
+function resolveDeployScriptPaths(): { installScript: string; deployScript: string } | null {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [path.resolve(here, '../..'), process.cwd()];
+  for (const root of candidates) {
+    const installScript = path.join(root, 'scripts', 'install-x5-board-agent.sh');
+    const deployScript = path.join(root, 'scripts', 'deploy-x5-board-agent.sh');
+    if (existsSync(installScript) && existsSync(deployScript)) {
+      return { installScript, deployScript };
+    }
+  }
+  return null;
+}
+
+function defaultDeployRunner(
+  scriptPath: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+): Promise<{ ok: boolean; output: string }> {
+  return new Promise((resolve) => {
+    execFile(
+      'bash',
+      [scriptPath, ...args],
+      { env, timeout: 90_000, maxBuffer: 512 * 1024 },
+      (error, stdout, stderr) => {
+        const combined = `${stdout || ''}\n${stderr || ''}`.trim().slice(-1200);
+        if (error) {
+          resolve({
+            ok: false,
+            output: combined || (error instanceof Error ? error.message : String(error)),
+          });
+          return;
+        }
+        resolve({ ok: true, output: combined });
+      },
+    );
+  });
+}
+
+/**
+ * One-click SSH install + atomic bundle update + service enable for a saved
+ * board connection, using the reviewed install/deploy scripts directly with
+ * zero shell interpolation.
+ */
+export function deployBoardAgentOverSsh(
+  id: string,
+  owner?: string,
+  options: BoardAgentDeployOptions = {},
+): Promise<BoardAgentDeployResult> {
+  const key = tunnelKey(id, owner);
+  const pending = deployingAgents.get(key);
+  if (pending) return pending;
+  const op = deployBoardAgentOverSshInternal(id, owner, options);
+  deployingAgents.set(key, op);
+  const clear = () => {
+    if (deployingAgents.get(key) === op) deployingAgents.delete(key);
+  };
+  void op.then(clear, clear);
+  return op;
+}
+
+async function deployBoardAgentOverSshInternal(
+  id: string,
+  owner?: string,
+  options: BoardAgentDeployOptions = {},
+): Promise<BoardAgentDeployResult> {
+  const { matches } = ownerScope(owner);
+  const record = readConnections().find((item) => item.id === id && matches(item));
+  if (!record) return { error: 'NOT_FOUND' };
+  const profile = String(options.profile || 'rdk-x5-originbot-real.json').trim();
+  if (!ALLOWED_DEPLOY_PROFILES.has(profile)) {
+    return {
+      error: 'INVALID_PROFILE',
+      detail: `不支持的板端 Profile：${profile}`,
+    };
+  }
+  const scripts = resolveDeployScriptPaths();
+  if (!scripts) {
+    return {
+      error: 'DEPLOY_ASSETS_MISSING',
+      detail: '服务端未找到板端安装脚本（scripts/install-x5-board-agent.sh）。',
+    };
+  }
+  const runner = options.runner ?? defaultDeployRunner;
+  if (!options.runner && !isSshAvailable()) {
+    return { error: 'SSH_UNAVAILABLE' };
+  }
+
+  const target = `${record.username}@${record.host}`;
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    RDK_X5_SSH_TARGET: target,
+    RDK_X5_SSH_PORT: String(record.port),
+    RDK_X5_SSH_NONINTERACTIVE: '1',
+    RDK_X5_PROFILE_NAME: profile,
+  };
+
+  await closeDeviceConnectionTunnel(id, owner);
+
+  const steps: BoardAgentDeployStepResult[] = [];
+  const plan: Array<{
+    step: BoardAgentDeployStepResult['step'];
+    script: string;
+    args: string[];
+  }> = [
+    { step: 'install-units', script: scripts.installScript, args: [] },
+    { step: 'deploy-bundle', script: scripts.deployScript, args: [] },
+  ];
+  if (options.enable !== false) {
+    plan.push({ step: 'enable-service', script: scripts.installScript, args: ['--enable'] });
+  }
+
+  for (const item of plan) {
+    const res = await runner(item.script, item.args, env);
+    steps.push({ step: item.step, ok: res.ok, output: res.output });
+    if (!res.ok) {
+      const msg = `板端 Agent 安装/升级在 ${item.step} 失败：${res.output || 'SSH 执行返回非零状态'}`;
+      await markConnectionCheck(id, false, msg, owner);
+      return { error: 'DEPLOY_FAILED', detail: msg, steps };
+    }
+  }
+
+  let tunnelUrl: string | null = null;
+  let probe: TunnelProbeResult | null = null;
+  if (options.reconnect !== false) {
+    const connected = await openDeviceConnectionTunnel(id, owner);
+    if ('error' in connected) {
+      await markConnectionCheck(id, false, connected.error, owner);
+      return {
+        error: 'DEPLOY_RECONNECT_FAILED',
+        detail: `板端 Agent 已更新，但重新建立隧道探测失败：${connected.error}`,
+        steps,
+      };
+    }
+    tunnelUrl = connected.url;
+    probe = connected.probe;
+  } else {
+    await markConnectionCheck(id, true, '板端 Agent 已更新并重启。', owner);
+  }
+
+  return {
+    ok: true,
+    deployed: true,
+    restarted: true,
+    profile,
+    steps,
+    output: steps
+      .map((s) => `[${s.step}] ${s.output || 'ok'}`)
+      .join('\n')
+      .slice(-1600),
+    tunnelUrl,
+    probe,
+  };
 }
 
 process.once('exit', () => {

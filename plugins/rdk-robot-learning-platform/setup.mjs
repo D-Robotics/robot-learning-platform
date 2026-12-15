@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 import path from 'node:path';
 import fs from 'node:fs';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { configurePlugin, LEARNING_CONNECTION_NAME } from './configure.mjs';
+import { bundledRuntimeBinary, installBundledRuntime } from './scripts/node-runtime.mjs';
 import { installStudioConnection, detectStudioApp } from './scripts/install-host.mjs';
 
 import { installStudioLoginPatch } from './scripts/studio-login-patch.mjs';
@@ -35,18 +37,30 @@ try {
     (!inheritStudioLogin || ['other', 'qoder'].includes(options['--host']))
   )
     throw Error('只有 Studio 支持显式启用 --studio-login inherit。');
+  // Qoder records an absolute Node path. When the bundled runtime started this script, move it to the
+  // user-level cache first: an in-place upgrade replaces the plugin directory and would delete it.
+  const relocateRuntime =
+    ['other', 'qoder'].includes(options['--host']) &&
+    path.resolve(process.execPath) === path.resolve(bundledRuntimeBinary(root));
+  const nodePath = relocateRuntime
+    ? (installBundledRuntime({ root }) ?? process.execPath)
+    : process.execPath;
   const configured = configurePlugin({
     root,
+    nodePath,
     platformUrl: options['--platform-url'],
     courseResourceId: options['--resource-id'],
     inheritStudioLogin,
+    studioPermissions: !options['--host'] || options['--host'] === 'studio',
   });
+  const pluginVersion = JSON.parse(fs.readFileSync(path.join(root, 'plugin.json'), 'utf8')).version;
   const installed = ['other', 'qoder'].includes(options['--host'])
     ? { installed: false, needsHostImport: true }
     : installStudioConnection(configured.manifest.mcpServers[LEARNING_CONNECTION_NAME], {
         directory: options['--studio-data-dir'],
         connectionName: options['--connection-name'],
         pluginRoot: root,
+        pluginVersion,
         configuredEnv: [
           ...(options['--platform-url'] ? ['RDK_SIM2REAL_MCP_BASE_URL'] : []),
           ...(options['--resource-id'] ? ['RDK_WORKSHOP_COMPUTE_RESOURCE_ID'] : []),
@@ -70,7 +84,25 @@ try {
     options['--host'] === 'qoder'
       ? (await import('./scripts/qoder-install.mjs')).createQoderImportZip(root)
       : null;
-  const pluginVersion = JSON.parse(fs.readFileSync(path.join(root, 'plugin.json'), 'utf8')).version;
+  let qoderUpgrade = null;
+  if (qoderImport) {
+    try {
+      const registry = path.join(os.homedir(), '.qoder', 'plugins', 'installed_plugins_v2.json');
+      if (fs.existsSync(registry)) {
+        const stat = fs.lstatSync(registry);
+        if (!stat.isSymbolicLink() && stat.isFile() && stat.size <= 2 * 1024 * 1024) {
+          const parsed = JSON.parse(fs.readFileSync(registry, 'utf8'));
+          const existingVersion =
+            parsed?.plugins?.['rdk-robot-learning-platform@local']?.[0]?.version;
+          if (typeof existingVersion === 'string' && existingVersion !== pluginVersion) {
+            qoderUpgrade = { existingQoderVersion: existingVersion, restartRequired: true };
+          }
+        }
+      }
+    } catch {
+      /* best-effort upgrade hint */
+    }
+  }
   const installationState =
     installed.installed && !installed.wasDisabled
       ? 'installed'
@@ -97,6 +129,7 @@ try {
       ...installed,
       credentialsStored: false,
       ...(qoderImport ? { qoderImport } : {}),
+      ...(qoderUpgrade ? { qoderUpgrade } : {}),
       ...(loginInheritance ? { loginInheritance } : {}),
     }),
   );
@@ -107,10 +140,15 @@ try {
       (installed.name ?? '等待宿主导入') +
       '。新建对话核对实际版本；本地引导无需登录，平台任务另行核对账号。',
   );
-  if (qoderImport)
+  if (qoderImport) {
     console.log(
       'Qoder桌面：扩展→已安装→添加→上传Plugin，选择刚生成的“Qoder本机导入包.zip”。这是本机配置副本，不要转发；共享请使用原始发行ZIP。',
     );
+    if (qoderUpgrade?.existingQoderVersion)
+      console.log(
+        `检测到 Qoder 当前安装版本为 ${qoderUpgrade.existingQoderVersion}，上传新版后请重启 Qoder 或刷新插件连接以释放旧版 MCP 进程。`,
+      );
+  }
   if (loginInheritance?.installed === false)
     console.log(
       'Studio自动登录接线尚未安装：' + loginInheritance.reason + ' 当前仍可使用浏览器授权。',
@@ -125,11 +163,15 @@ try {
     );
   else if (installed.wasDisabled)
     console.log('连接已配置。您此前禁用了这条连接，请在Studio设置中启用后继续。');
-  else if (installed.installed)
+  else if (installed.installed) {
+    if (installed.registryVersionSynced)
+      console.log(
+        `已同步 Studio 插件台账版本（${installed.registryVersionSynced.from ?? '未知'} -> ${installed.registryVersionSynced.to}）；如 Studio 正在运行，请在扩展中心重新启停一次插件或重启 Studio 释放旧版进程。`,
+      );
     console.log(
       '安装配置完成。在 Studio 说“打开机器人学习工作台”开始。需要访问平台数据时再说“连接学习平台”。',
     );
-  else
+  } else
     console.log(
       installed.reason ??
         '配置已生成。导入完整插件目录即可使用本地知识；需要平台数据时再按浏览器提示登录。',

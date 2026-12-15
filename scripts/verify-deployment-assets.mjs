@@ -187,6 +187,25 @@ assertUnit('services/sim2real-web/sim2real-local-worker.service', {
   ],
 });
 
+assertUnit('services/sim2real-web/ha/sim2real-web-standby.service', {
+  requiredUnit: [
+    /ConditionPathExists=.*\/opt\/sim2real-web\/standby-current\/dist-server\/services\/sim2real-web\/server\.js/,
+  ],
+  requiredService: [
+    /LimitNOFILE=65536/,
+    /RDK_SIM2REAL_PORT=18112/,
+    /RDK_SIM2REAL_STANDBY_MODE=1/,
+    /RDK_SIM2REAL_STORAGE_READ_ONLY=1/,
+    /RDK_SIM2REAL_STORAGE_LEASE=0/,
+    /ReadOnlyPaths=.*\/opt\/sim2real-web\/data/,
+  ],
+});
+const haUpstream = read('services/sim2real-web/ha/00-sim2real-upstream.conf');
+assert.match(haUpstream, /upstream\s+sim2real_web_app\s*\{/);
+assert.match(haUpstream, /server\s+127\.0\.0\.1:18102\b/);
+assert.match(haUpstream, /server\s+127\.0\.0\.1:18112\s+backup\b/);
+assert.match(haUpstream, /keepalive\s+64;/);
+
 const backupScript = read('scripts/sim2real-nightly-backup.sh');
 const assetCopyScript = read('scripts/copy-server-assets.mjs');
 assert.match(
@@ -229,7 +248,7 @@ assertUnit(backupUnitPath, {
     /RDK_SIM2REAL_RELEASE_ROOT/,
     /opt\/rdk-robot-learning-platform\/current\/dist-server\/scripts\/sim2real-nightly-backup\.sh/,
     /opt\/sim2real-web\/current\/dist-server\/scripts\/sim2real-nightly-backup\.sh/,
-    /ReadWritePaths=\/var\/lib\/rdk-robot-learning-platform\/sim2real \/opt\/sim2real-web\/data \/var\/backups\/rdk-sim2real/,
+    /ReadWritePaths=-\/var\/lib\/rdk-robot-learning-platform\/sim2real -\/opt\/sim2real-web\/data -\/var\/backups\/rdk-sim2real/,
   ],
 });
 assert.doesNotMatch(
@@ -332,6 +351,21 @@ assert.match(
   'build:assets must place the failure-case seed next to compiled route modules',
 );
 assert.match(
+  copyScript,
+  /copyTreeFiltered\(path\.join\('robots'\), path\.join\('dist-server', 'robots'\)\)/,
+  'build:assets must ship the robot packs the discovery catalog reads at runtime',
+);
+assert.match(
+  copyScript,
+  /path\.join\('docs', 'evidence'/,
+  'build:assets must ship the field evidence that robot packs cite for verification levels',
+);
+assert.match(
+  copyScript,
+  /robot-pack-render\.py/,
+  'build:assets must ship the offline renderer behind the robot-agnostic 3D viewer',
+);
+assert.match(
   read('server/routes/sim2real-routes.ts'),
   /path\.dirname\(fileURLToPath\(import\.meta\.url\)\)[\s\S]*failure-cases[\\/]goal-navigation-seed\.json/,
   'failure-case route must resolve its asset relative to the compiled module, not cwd',
@@ -353,13 +387,13 @@ const boardDrivePublisher = read('services/sim2real-web/board-drive-publisher.py
 const boardIpc = read('services/sim2real-web/board_ipc.py');
 const boardTelemetryUploader = read('services/sim2real-web/board-telemetry-uploader.py');
 const telemetryCore = read('services/sim2real-web/public/telemetry-core.js');
-const stationApp = read('services/sim2real-web/public/app.js');
+const stationApp = `${read('services/sim2real-web/public/app.js')}\n${read('services/sim2real-web/public/workbench-station-view.js')}`;
 const mujocoApp = read('services/mujoco-web/app.py');
 const mujocoStaticApp = read('services/mujoco-web/static/app.js');
 const mujocoModels = read('services/mujoco-web/models.py');
 const mujocoUnit = read('services/mujoco-web/mujoco-web.service');
 assert.match(originbotHtml, /MuJoCo 3D/);
-assert.match(originbotHtml, /<script\s+src="\.\/sim\.js\?v=13"/);
+assert.match(originbotHtml, /<script\s+src="\.\/sim\.js\?v=14"/);
 assert.match(originbotSim, /const API_ROOT = `\$\{mujocoBase\}\/api`/);
 assert.match(originbotSim, /source: 'originbot-sim'/);
 assert.match(originbotSim, /domain_randomization: domainRandomization/);
@@ -483,6 +517,24 @@ assert.equal(
   2,
   'gpu deployment must reject shell metacharacters in remote paths',
 );
+const unsafeGpuProfile = spawnSync(
+  process.execPath,
+  [
+    path.join(root, 'scripts/gpu-deploy.mjs'),
+    '--host',
+    'gpu.example',
+    '--user',
+    'robot',
+    '--profile',
+    'invalid;id',
+  ],
+  { encoding: 'utf8' },
+);
+assert.equal(
+  unsafeGpuProfile.status,
+  2,
+  'gpu deployment must reject unsupported profiles before SSH',
+);
 const deployX5 = path.join(root, 'scripts/deploy-x5-board-agent.sh');
 const shellSyntax = spawnSync('bash', ['-n', deployX5], { encoding: 'utf8' });
 assert.equal(shellSyntax.status, 0, 'X5 deployment script must pass bash -n');
@@ -595,6 +647,16 @@ assert.match(
 );
 assert.match(
   deployX5Source,
+  /files="[^"]*board_onnx_numpy\.py/,
+  'X5 rollback must include the zero-dependency NumPy ONNX fallback module',
+);
+assert.match(
+  deployX5Source,
+  /files="[^"]*board_camera_frame\.py/,
+  'X5 rollback must include board_camera_frame.py imported by board-telemetry-node.py',
+);
+assert.match(
+  deployX5Source,
   /systemctl stop rdk-board-agent\.service[\s\S]*mv -f "\$backup\/\$file"/,
   'X5 deployment rollback must stop the live agent before restoring files',
 );
@@ -642,6 +704,8 @@ assert.match(
 );
 const boardAgentUnit = read('services/sim2real-web/rdk-board-agent.service');
 assert.match(boardAgentUnit, /ReadWritePaths=.*\/var\/lib\/rdk-board-agent\/runtime/);
+assert.match(boardAgentUnit, /ReadWritePaths=.*\/root\/rdk-board-agent\/originman-bundles/);
+assert.match(boardAgentUnit, /ReadWritePaths=.*\/etc\/rdk-board-agent/);
 assert.match(boardAgentUnit, /PrivateTmp=true/);
 assert.match(boardAgentUnit, /UMask=0077/);
 assert.doesNotMatch(boardAgentUnit, /ReadWritePaths=.*(?:^|\s)\/tmp(?:\s|$)/);
@@ -728,12 +792,18 @@ const pythonFiles = [
   'services/mujoco-web/install-nginx-route.py',
   'services/sim2real-web/install-nginx-route.py',
   'services/sim2real-web/board_ipc.py',
+  'services/sim2real-web/board_camera_frame.py',
+  'services/sim2real-web/board_onnx_numpy.py',
+  'services/sim2real-web/board_originman_dance_cpu.py',
+  'services/sim2real-web/originman-act-onnx.py',
   'services/sim2real-web/board-agent-x5.py',
+  'services/sim2real-web/board_originman_teleop.py',
   'services/sim2real-web/board-drive-publisher.py',
   'services/sim2real-web/board-telemetry-node.py',
   'services/sim2real-web/board-policy-runtime.py',
   'services/sim2real-web/board-joint-policy-runtime.py',
   'services/sim2real-web/board-telemetry-uploader.py',
+  'services/sim2real-web/worker-bootstrap/install.py',
 ];
 const pythonProbe = spawnSync(
   'python3',

@@ -1,7 +1,58 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { workshopEntry } from '../plugins/rdk-robot-learning-platform/scripts/workshop-entry.mjs';
 import { experienceProxy } from '../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs';
+const pluginFile = (relative) =>
+  fs.readFileSync(
+    fileURLToPath(new URL(`../plugins/rdk-robot-learning-platform/${relative}`, import.meta.url)),
+    'utf8',
+  );
+const repositoryFile = (relative) =>
+  fs.readFileSync(fileURLToPath(new URL(`../${relative}`, import.meta.url)), 'utf8');
+
+// Studio only mounts the learning connector for an open request that names OriginMan,
+// and offers `mcp__rdk-robot-learning-platform__search` as the first-turn tool entry.
+test('learner guidance names the Workshop entry Studio routes and its per-server search', () => {
+  const entries = [
+    'README.md',
+    'skills/setup/SKILL.md',
+    'skills/experience-preparation/SKILL.md',
+    'scripts/workshop-entry.mjs',
+    'scripts/experience-mcp.mjs',
+  ];
+  for (const relative of entries) {
+    const text = pluginFile(relative);
+    assert.match(text, /开始 OriginMan Workshop/, relative);
+    assert.doesNotMatch(text, /带我(?:开启|开始) Workshop/, relative);
+  }
+  for (const relative of ['skills/setup/SKILL.md', 'scripts/experience-mcp.mjs']) {
+    const text = pluginFile(relative);
+    assert.ok(
+      text.indexOf('mcp__rdk-robot-learning-platform__search') >= 0 &&
+        text.indexOf('mcp__rdk-robot-learning-platform__search') <
+          text.indexOf('mcp__studio__discover_configured_tools'),
+      `${relative} must lead with the per-server search entry`,
+    );
+  }
+  for (const relative of [
+    'scripts/package-platform-plugin.mjs',
+    'services/sim2real-web/public/workshop-page.mjs',
+  ]) {
+    const text = repositoryFile(relative);
+    assert.match(text, /开始 OriginMan Workshop/, relative);
+    assert.doesNotMatch(text, /带我(?:开启|开始) Workshop/, relative);
+  }
+  assert.match(
+    pluginFile('skills/experience-preparation/SKILL.md'),
+    /rdk_workshop\(\{intent:"start"\}\)/,
+  );
+  assert.doesNotMatch(
+    pluginFile('skills/experience-preparation/SKILL.md'),
+    /rdk_workshop\(\{intent:"new"\}\)/,
+  );
+});
 const current = {
   contextId: 'ws-current',
   stage: 'training',
@@ -10,6 +61,14 @@ const current = {
 const status = {
   baseUrl: 'https://platform.test/learning',
   session: { authenticated: true, accountId: 'alice' },
+};
+const referenceWorker = {
+  id: 'chosen',
+  name: 'Classroom GPU',
+  source: 'server-runner',
+  status: 'online',
+  mock: false,
+  engines: ['originman-reference-ppo'],
 };
 test('short continue/results use shared current without scanning runs or writing submissions', async () => {
   for (const intent of ['continue', 'results']) {
@@ -32,7 +91,7 @@ test('short continue/results use shared current without scanning runs or writing
     assert.equal(result.contextId, current.contextId);
     assert.match(result.links.workshop, /context=ws-current$/);
     assert.equal(result.submission.training, false);
-    assert.match(result.studentReply, /查看训练进度/);
+    assert.match(result.studentReply, /查看历史实验/);
     assert.doesNotMatch(result.studentReply, /先看参考|选预算/);
     assert.match(result.delivery, /内置/);
   }
@@ -42,11 +101,8 @@ test('ambiguous history offers page selection and never guesses latest', async (
     remote: async () => ({ current: null, sessions: [{ contextId: 'one' }, { contextId: 'two' }] }),
   });
   assert.equal(result.contextId, null);
-  assert.equal(
-    result.links.workshop,
-    'https://platform.test/learning/workshop.html?course=recovery',
-  );
-  assert.match(result.studentReply, /选择/);
+  assert.equal(result.links.workshop, 'https://platform.test/learning/?robot=originman#records');
+  assert.match(result.studentReply, /打开运行记录/);
 });
 test('explicit selection belongs to the current authenticated platform; arbitrary args and unauthed calls stop', async () => {
   const ops = [];
@@ -57,7 +113,7 @@ test('explicit selection belongs to the current authenticated platform; arbitrar
     },
   });
   assert.equal(r.contextId, 'chosen');
-  assert.deepEqual(ops[1], ['select', { contextId: 'chosen' }]);
+  assert.deepEqual(ops, [['read', { contextId: 'chosen' }]]);
   await assert.rejects(
     workshopEntry({ timesteps: 500000 }, async () => status),
     /开始/,
@@ -82,18 +138,18 @@ test('native text-only host gets short actionable entry and preserves expert too
     workshopSession: async () => ({ current }),
   });
   const initialized = await p('initialize', { clientInfo: { name: 'Qoder', version: '0.5.3' } });
-  assert.match(initialized.instructions, /打开按钮工作台/);
+  assert.match(initialized.instructions, /打开舞蹈工作台/);
   assert.doesNotMatch(
     initialized.instructions,
     /用户只说Workshop\/彩排\/验证流程但没选预算，调用空参数/,
   );
   const tools = await p('tools/list');
   assert.ok(tools.tools.some((t) => t.name === 'expert_tool'));
-  assert.ok(tools.tools.some((t) => t.name === 'rdk_workshop'));
+  assert.equal(tools.tools.find((t) => t.name === 'rdk_workshop').annotations.readOnlyHint, true);
   const r = await p('tools/call', { name: 'rdk_workshop', arguments: { intent: 'continue' } });
   assert.notEqual(r.isError, true);
   assert.equal(r.structuredContent.contextId, 'ws-current');
-  assert.match(r.content[0].text, /workshop.html/);
+  assert.match(r.content[0].text, /experiment.html/);
   const compact = JSON.parse(r.content[0].text);
   assert.deepEqual(
     compact.qoderNavigation.steps.map((s) => s.tool),
@@ -101,7 +157,7 @@ test('native text-only host gets short actionable entry and preserves expert too
   );
   assert.equal(compact.qoderNavigation.steps[0].arguments.url, compact.links.workshop);
   assert.match(compact.qoderNavigation.steps[2].argumentsFrom, /pageId/);
-  assert.equal(compact.studentReply.split('\n').length, 2);
+  assert.match(compact.studentReply, /查看历史实验/);
 });
 
 test('account switch during a shared-current read fails closed before returning an experiment link', async () => {
@@ -121,92 +177,78 @@ test('account switch during a shared-current read fails closed before returning 
   );
 });
 
-test('new draft reuses selected course assets among multiple resources, after ownership and health checks', async () => {
-  const { readFile } = await import('node:fs/promises');
-  const manifest = JSON.parse(
-    await readFile(
-      new URL(
-        '../plugins/rdk-robot-learning-platform/references/originman-manifest.json',
-        import.meta.url,
-      ),
-      'utf8',
-    ),
-  );
-  const calls = [];
-  const invoke = async (
-    visible = true,
-    args = { intent: 'new', course: 'recovery', computeResourceId: 'chosen-resource' },
-    chosen = 'chosen-resource',
-  ) =>
-    workshopEntry(
-      args,
-      async (name, args) => {
-        calls.push({ name, args });
+test('new dance requests select a visible Worker without creating a recovery session', async () => {
+  const invoke = (computeResourceId) =>
+    workshopEntry({ intent: 'new', course: 'dance', computeResourceId }, async (name) => {
+      if (name === 'rdk_platform_status') return status;
+      if (name === 'rdk_compute_resources_list') return { computeResources: [referenceWorker] };
+      assert.fail('Unexpected mutation ' + name);
+    });
+  const result = await invoke('chosen');
+  const url = new URL(result.links.workshop);
+  assert.equal(url.searchParams.get('robot'), 'originman');
+  assert.equal(url.hash, '#simulate');
+  assert.equal(url.searchParams.get('computeResourceId'), 'chosen');
+  assert.equal(result.contextId, null);
+  assert.match(result.studentReply, /Classroom GPU/);
+  await assert.rejects(invoke('private'), /当前账号看不到/);
+});
+
+test('unusable Worker selections open the course without choosing another Worker', async () => {
+  for (const [capabilities, reason] of [
+    [{ engines: ['starter-ppo'] }, /未提供参考舞蹈训练引擎/],
+    [{ status: 'offline' }, /当前离线/],
+    [{ status: 'unknown', engines: [] }, /尚未通过连接和课程能力检查/],
+    [{ mock: undefined }, /尚未通过连接和课程能力检查/],
+    [{ mock: true }, /无法用于平台参考舞蹈训练/],
+    [{ source: 'local-agent' }, /无法用于平台参考舞蹈训练/],
+  ]) {
+    const calls = [];
+    const result = await workshopEntry(
+      { intent: 'new', computeResourceId: 'chosen' },
+      async (name) => {
+        calls.push(name);
         if (name === 'rdk_platform_status') return status;
-        if (name === 'rdk_model_validate') return { valid: true };
         if (name === 'rdk_compute_resources_list')
           return {
             computeResources: [
-              { id: 'other', name: 'OriginMan other' },
-              ...(visible ? [{ id: 'chosen-resource', name: 'OriginMan selected' }] : []),
+              { ...referenceWorker, ...capabilities },
+              { ...referenceWorker, id: 'other', classroomShared: true },
             ],
           };
-        if (name === 'rdk_compute_resource_test')
-          return { id: args.computeResourceId, connected: true, status: 'online', mock: false };
-        throw Error('Unexpected call ' + name);
-      },
-      {
-        readModels: async () => ({ models: [{ id: 'chosen-model', manifest }] }),
-        courseReadiness: async ({ computeResourceId }) => ({
-          computeResourceId,
-          trainingSubmitted: false,
-          report: {
-            schemaVersion: 1,
-            readyForSmokeTraining: true,
-            trainingPerformed: false,
-            device: 'cuda',
-            engine: 'originman-recovery-reflect',
-            taskId: 'originman-recovery',
-          },
-        }),
-        remote: async (op, input) => {
-          if (op === 'list')
-            return {
-              current: {
-                contextId: 'old',
-                stage: 'results',
-                modelId: 'chosen-model',
-                computeResourceId: 'chosen-resource',
-              },
-            };
-          assert.equal(op, 'create');
-          assert.deepEqual(input, {
-            modelId: 'chosen-model',
-            computeResourceId: chosen,
-          });
-          return { session: { contextId: 'new', stage: 'ready', ...input } };
-        },
+        assert.fail('Unexpected mutation ' + name);
       },
     );
-  assert.equal((await invoke()).contextId, 'new');
-  assert.ok(
-    calls.some(
-      (c) =>
-        c.name === 'rdk_compute_resource_test' && c.args.computeResourceId === 'chosen-resource',
-    ),
-  );
-  const changed = await invoke(
-    true,
-    { intent: 'new', course: 'recovery', computeResourceId: 'other' },
-    'other',
-  );
-  assert.equal(changed.session.computeResourceId, 'other');
-  assert.match(changed.studentReply, /OriginMan other/);
-  await assert.rejects(
-    invoke(true, { intent: 'continue', computeResourceId: 'other' }),
-    /新建实验/,
-  );
-  await assert.rejects(invoke(false), /当前账号不可见/);
+    assert.deepEqual(calls, [
+      'rdk_platform_status',
+      'rdk_compute_resources_list',
+      'rdk_platform_status',
+    ]);
+    assert.equal(result.stage, 'choose-compute');
+    assert.match(result.studentReply, reason);
+    assert.match(result.studentReply, /课堂共享 GPU/);
+    assert.doesNotMatch(result.studentReply, /本轮选择/);
+    assert.equal(new URL(result.links.workshop).searchParams.has('computeResourceId'), false);
+    assert.equal(result.studioNavigation.arguments.url, result.links.workshop);
+    assert.deepEqual(result.submission, { training: false, evaluation: false });
+  }
+});
+
+test('an account change invalidates a Workshop Worker preselection', async () => {
+  for (const engines of [['originman-reference-ppo'], ['starter-ppo']]) {
+    let statusReads = 0;
+    await assert.rejects(
+      workshopEntry({ intent: 'new', computeResourceId: 'chosen' }, async (name) => {
+        if (name === 'rdk_compute_resources_list')
+          return { computeResources: [{ ...referenceWorker, engines }] };
+        assert.equal(name, 'rdk_platform_status');
+        return statusReads++ === 0
+          ? status
+          : { ...status, session: { authenticated: true, accountId: 'bob' } };
+      }),
+      /账号或平台已变化/,
+    );
+  }
 });
 
 test('cold Workshop previews offline and only surfaces an already requested authorization', async () => {
@@ -217,8 +259,8 @@ test('cold Workshop previews offline and only surfaces an already requested auth
   const options = { authentication, remote: noCourse };
   const preview = await workshopEntry({}, noCourse, options);
   assert.equal(preview.stage, 'preview');
-  assert.match(preview.links.workshop, /workshop\.html\?course=dance&start=1$/);
-  assert.match(preview.studentReply, /8,192 步快检/);
+  assert.match(preview.links.workshop, /\/\?robot=originman#simulate$/);
+  assert.match(preview.studentReply, /「快检跟跳 · 8,192 步」.*本轮评测、回放和策略/);
   assert.equal(preview.submission.training, false);
   // A fresh 'new' preview intentionally reads no account data; authorization is
   // only requested when the learner resumes or actually starts practice.
@@ -263,7 +305,7 @@ test('starting Workshop opens a fresh preview even when the current experiment h
     );
     assert.equal(result.stage, stage);
     assert.equal(result.contextId, null);
-    assert.match(result.links.workshop, /workshop\.html\?course=dance&start=1$/);
+    assert.match(result.links.workshop, /\/\?robot=originman#simulate$/);
     assert.equal(result.submission.training, false);
   }
 });
@@ -323,7 +365,7 @@ test('new workshops select the correct page without calling a backend or allocat
       authentication: { audience: 'https://platform.test/learning' },
     },
   );
-  for (const course of ['dance', 'recovery']) {
+  for (const course of [undefined, 'dance']) {
     const result = (
       await proxy('tools/call', {
         name: 'rdk_workshop',
@@ -331,11 +373,20 @@ test('new workshops select the correct page without calling a backend or allocat
       })
     ).structuredContent;
     const url = new URL(result.links.workshop);
-    assert.equal(url.searchParams.get('course'), course);
+    assert.equal(url.searchParams.get('robot'), 'originman');
+    assert.equal(url.hash, '#simulate');
     assert.equal(result.studioNavigation.arguments.url, url.href);
     assert.deepEqual(result.submission, { training: false, evaluation: false });
-    assert.match(result.studentReply, course === 'dance' ? /8,192 步快检/ : /播放讲师参考/);
+    assert.match(result.studentReply, /快检跟跳 · 8,192 步/);
   }
+  const retired = await proxy('tools/call', {
+    name: 'rdk_workshop',
+    arguments: { intent: 'new', course: 'recovery' },
+  });
+  assert.equal(retired.isError, true);
+  assert.equal(retired.structuredContent.error.platformCode, 'ORIGINMAN_RECOVERY_RETIRED');
+  assert.equal(retired.structuredContent.error.retryAllowed, false);
+  assert.equal(retired.structuredContent.links, undefined);
 });
 
 test('Studio gets the right-pane action for starting or continuing without another question', async () => {
@@ -350,15 +401,15 @@ test('Studio gets the right-pane action for starting or continuing without anoth
     { authentication: { audience: status.baseUrl, status: async () => status.session } },
   );
   const initialized = await proxy('initialize', { clientInfo: { name: 'RDK Studio' } });
-  assert.match(initialized.instructions, /Studio.*先调用 studio_open_url.*右侧工作台/);
+  assert.match(initialized.instructions, /Studio.*只调用一次 studio_open_url/);
   for (const intent of ['new', 'continue']) {
     const result = await proxy('tools/call', {
       name: 'rdk_workshop',
       arguments: { intent },
     });
     const compact = JSON.parse(result.content[0].text);
-    assert.match(compact.delivery, /先调用 studio_open_url.*右侧工作台/);
-    assert.match(compact.delivery, /不再询问/);
+    assert.match(compact.delivery, /只调用一次 studio_open_url/);
+    assert.match(compact.delivery, /结束/);
     assert.equal(compact.studioNavigation.arguments.url, compact.links.workshop);
     assert.equal(compact.submission.training, false);
   }
@@ -427,4 +478,57 @@ test('recovery results resolve experiment ID to the verified training and evalua
     calls.filter(([name]) => name === 'rdk_training_status').map(([, args]) => args.runId),
     ['training-run', 'evaluation-run'],
   );
+});
+
+test('Workshop opens the exact authorized Run for either course and rejects course mismatches', async () => {
+  const canonical = '90a158b1-bfa6-4c55-a13f-3c988c424511';
+  const reads = [];
+  let taskId = 'originman-recovery';
+  const dispatch = experienceProxy(
+    {
+      async readTrainingRun(id, options) {
+        reads.push(id);
+        assert.equal(options.allowPrefix, true);
+        return {
+          id: canonical,
+          taskId,
+          artifact: { sha256: 'a'.repeat(64) },
+          status: 'completed',
+          ...(taskId === 'originman-reference-track' && { metrics: { originmanReference: {} } }),
+          workshopEvidenceIssue: 'worker-unavailable',
+        };
+      },
+      async request(method) {
+        throw Error('Unexpected upstream call ' + method);
+      },
+    },
+    { env: { RDK_SIM2REAL_MCP_BASE_URL: status.baseUrl } },
+  );
+  const call = (args) => dispatch('tools/call', { name: 'rdk_workshop', arguments: args });
+  const result = await call({ intent: 'continue', runId: canonical.slice(0, 8) });
+  assert.equal(result.structuredContent.course, 'recovery');
+  assert.equal(result.structuredContent.run.id, canonical);
+  assert.match(result.structuredContent.studentReply, /暂时连不上原训练的 Worker/);
+  assert.match(
+    result.structuredContent.studioNavigation.arguments.url,
+    new RegExp(canonical + '$'),
+  );
+  assert.equal(JSON.parse(result.content[0].text).run.id, canonical);
+  assert.equal(
+    (await call({ intent: 'results', course: 'dance', runId: canonical })).isError,
+    true,
+  );
+  assert.equal((await call({ intent: 'new', runId: canonical })).isError, true);
+  taskId = 'originman-dance';
+  const dance = await call({ intent: 'results', course: 'dance', runId: canonical });
+  assert.equal(dance.structuredContent.course, 'dance');
+  assert.equal(dance.structuredContent.run.id, canonical);
+  taskId = 'originman-reference-track';
+  const reference = await call({ intent: 'results', course: 'dance', runId: canonical });
+  assert.equal(reference.structuredContent.course, 'dance');
+  assert.match(
+    reference.structuredContent.studioNavigation.arguments.url,
+    /originman-reference-run\.html\?runId=/,
+  );
+  assert.deepEqual(reads, [canonical.slice(0, 8), canonical, canonical, canonical]);
 });

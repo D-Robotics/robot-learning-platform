@@ -11,9 +11,15 @@
  */
 
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import { access, constants } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import {
+  findCompatibleNodeOnHost,
+  quickstartCommand,
+  supportedNodeVersion,
+} from './lib/compatible-node.mjs';
 
 const REQUIRED = 'required';
 const OPTIONAL = 'optional';
@@ -44,23 +50,18 @@ function probePython(python) {
 // Keep the doctor aligned with package.json#engines.  A loose "major >= 20"
 // check is misleading here: jsdom/DSH require newer LTS floors and odd-numbered
 // releases such as Node 25 are intentionally unsupported.
-function supportedNodeVersion(version) {
-  const [major, minor, patch] = version.split('.').map((part) => Number(part));
-  if (![major, minor, patch].every(Number.isInteger)) return false;
-  if (major >= 26) return true;
-  if (major === 22) return minor > 22 || (minor === 22 && patch >= 2);
-  if (major === 24) return minor > 15 || (minor === 15 && patch >= 0);
-  return false;
-}
-
 const nodeVersion = process.versions.node;
 const nodeSupported = supportedNodeVersion(nodeVersion);
+const discoveredNode = nodeSupported ? null : findCompatibleNodeOnHost();
+const nodeHint = discoveredNode
+  ? `本机已有兼容 Node v${discoveredNode.version}（${discoveredNode.path}），可直接运行 ${quickstartCommand()} 或将该目录放到 PATH 前面`
+  : `直接运行 ${quickstartCommand()} 自动准备校验版 Node 24 LTS，或安装 Node 22.22.2+ / 24.15.0+`;
 record(
   'Node.js',
   REQUIRED,
   nodeSupported ? 'ok' : 'fail',
   process.version + (nodeSupported ? '' : ' (不满足 package.json 的 engines)'),
-  '安装 Node 22.22.2+、24.15.0+ 或 26+：brew install node@22 或使用 nvm',
+  nodeHint,
 );
 
 // --- npm dependencies -------------------------------------------------------
@@ -76,8 +77,14 @@ record(
 );
 
 // --- Python training stack --------------------------------------------------
+const venvPython = path.resolve(
+  '.venv',
+  process.platform === 'win32' ? 'Scripts' : 'bin',
+  process.platform === 'win32' ? 'python.exe' : 'python',
+);
 const pythonCandidates = [
   ...[process.env.RDK_STARTER_ENGINE_PYTHON].filter(Boolean),
+  ...(fs.existsSync(venvPython) ? [venvPython] : []),
   'python3',
   '/usr/bin/python3',
   '/opt/homebrew/bin/python3.12',

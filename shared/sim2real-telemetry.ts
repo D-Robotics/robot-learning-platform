@@ -1,3 +1,4 @@
+import type { OriginmanWorkshopResult } from './originman-workshop.js';
 import type { LatencyMeasurementStage } from './board-rehearsal.js';
 import type {
   ModelArtifactFormat,
@@ -21,7 +22,21 @@ export interface Sim2RealRunArtifactMetadata {
   deployable: boolean;
 }
 
+export interface SimulationReplayEvidence {
+  replay?: { sha256: string };
+  video?: {
+    file: 'dance-replay.mp4';
+    sha256: string;
+    sizeBytes: number;
+    policySha256: string;
+    fps?: number;
+    durationSeconds?: number;
+    sourceReplaySha256: string;
+  };
+}
+
 export interface Sim2RealRunMetrics {
+  originmanWorkshop?: OriginmanWorkshopResult;
   trainChunkMse?: number;
   validationChunkMse?: number;
   demonstrationSourceRunId?: string;
@@ -74,8 +89,10 @@ export interface Sim2RealRunMetrics {
   trainingDevice?: string;
   /** Device model reported by the worker for its selected runtime device. */
   trainingDeviceName?: string;
-  originmanDance?: {
+  originmanDance?: SimulationReplayEvidence & {
     qualityGatePassed?: boolean;
+    policySelection?: 'ppo' | 'reference-baseline';
+    referenceGuided?: boolean;
     sceneProvenance?: { sceneSha256?: string };
     evaluations: {
       bpm: number;
@@ -87,14 +104,62 @@ export interface Sim2RealRunMetrics {
         measurements: Record<string, number>;
       }[];
     }[];
-    replay?: { sha256: string };
-    video?: {
-      file: 'dance-replay.mp4';
-      sha256: string;
-      sizeBytes: number;
-      policySha256: string;
-      sourceReplaySha256: string;
+  };
+  originmanReference?: SimulationReplayEvidence & {
+    checkpointEvaluations?: number;
+    checkpointHistory?: Sim2RealCheckpointEvaluationPoint[];
+    selectedCheckpointSteps?: number;
+    trainingFramesObserved?: number;
+    framesExpected: number;
+    framesEvaluated: number;
+    completed?: boolean;
+    firstFailedFrame?: number | null;
+    failure?: {
+      nonFootContacts?: string[];
+      tilt?: { actualDeg: number; limitDeg: number };
+      height?: { actualM: number; limitM: number };
     };
+    trackingMaeRad: number;
+    trackingRmseRad?: number;
+    zeroResidualRmseRad?: number;
+    zeroResidualFramesEvaluated?: number;
+    referenceLeadFrames?: number;
+    uncompensatedRmseRad?: number;
+    policySelection?: 'ppo' | 'reference-baseline';
+    ppoTrackingRmseRad?: number;
+    ppoFramesEvaluated?: number;
+    ppoStabilityPassed?: boolean;
+    trajectorySha256?: string;
+    onnxMaxAbsError?: number;
+    sections?: {
+      id: string;
+      framesExpected: number;
+      framesEvaluated: number;
+      completed: boolean;
+      trackingRmseRad?: number;
+      maxTiltDeg?: number;
+      squatDescentM?: number;
+    }[];
+    maxTiltDeg: number;
+    finalYawDeg: number;
+    qualityGatePassed: boolean;
+    /** Delivered policy tracking RMSE improvement vs zero-residual baseline (%). */
+    improvementPct?: number;
+    /** Delivered policy tracking RMSE divided by zero-residual baseline RMSE. */
+    rmseRatio?: number;
+    /** Strict gain gate ratio ceiling (default 0.75 => >=25% RMSE reduction). */
+    rmseGateThreshold?: number;
+    /** True only when PPO passed quality gate and met strict gain ratio <= 0.75. */
+    meetsStrictGainGate?: boolean;
+    /** True when simulation gate passed but delivered policy gained <= 0.05% (baseline fallback or collapsed PPO). */
+    silentFailure?: boolean;
+    silentFailureReason?: string;
+    /** True only when quality gate passed, not a silent failure, and trained beyond quick-check budget. */
+    recommendedForBoard?: boolean;
+    referenceSha256: string;
+    sceneSha256: string;
+    stanceProfile?: 'source-neutral-v1';
+    calibrationSha256?: string;
   };
   /**
    * True only when the training backend actually ran on CUDA. A requested but
@@ -122,11 +187,24 @@ export interface Sim2RealRunMetrics {
  * still executing. The worker bounds the array (≤512 strictly-advancing
  * points), so persisting it on the run record is cheap and replay-safe.
  */
+export interface Sim2RealCheckpointEvaluationPoint {
+  steps: number;
+  trackingRmseRad: number;
+  maxTiltDeg?: number;
+  qualityGatePassed: boolean;
+}
+
 export interface Sim2RealRunProgressPoint {
   iteration: number;
   totalIterations: number;
   meanReward: number;
   recentSuccess: number;
+  episodeSamples?: number;
+  episodeCompleted?: number;
+  episodeTermination?: Record<
+    'contact' | 'tilt' | 'height' | 'travel' | 'nonfinite' | 'unknown',
+    number
+  >;
   elapsedSeconds?: number;
   at?: string;
 }
@@ -315,6 +393,22 @@ export interface Sim2RealTelemetrySample {
   controlHz?: number;
   /** Effective period corresponding to controlHz, in seconds. */
   controlPeriodSeconds?: number;
+  /** Frame-level joint tracking RMSE (rad) for reference-tracking evaluation rollouts. */
+  trackingRmseRad?: number;
+  /** Frame-level joint tracking MAE (rad) for reference-tracking evaluation rollouts. */
+  trackingMaeRad?: number;
+  /** Frame-level max absolute joint tracking error (rad). */
+  maxAbsErrRad?: number;
+  /** Frame-level torso tilt angle (degrees). */
+  tiltDeg?: number;
+  /** Frame-level torso yaw angle (degrees). */
+  yawDeg?: number;
+  /** Frame-level pelvis height (meters). */
+  heightM?: number;
+  /** Normalized choreography phase in [0, 1]. */
+  phase?: number;
+  /** Optional choreography section identifier covering this frame. */
+  sectionId?: string;
   /** Aligned camera frame for a vision policy; absent for vector-only runs. */
   cameraFrame?: Sim2RealTelemetryCameraFrame;
   /** Lifecycle event marker; event samples never carry observation/action. */

@@ -34,6 +34,7 @@ import {
   installDshCapabilityTools,
   type DshCapabilityHandlers,
 } from './dsh-capability-tools.js';
+import { platformSetting } from '../sim2real/platform-config.js';
 
 export type DshRuntimeOptions = {
   persistenceRoot: string;
@@ -257,7 +258,7 @@ export class DshImageFailure extends DshAgentFailure {
 const DEFAULT_DSH_TURN_TIMEOUT_MS = 110_000;
 
 function dshTurnTimeoutMs(): number {
-  const configured = Number(process.env.RDK_SIM2REAL_DSH_TURN_TIMEOUT_MS);
+  const configured = Number(platformSetting('RDK_SIM2REAL_DSH_TURN_TIMEOUT_MS'));
   if (!Number.isFinite(configured) || configured <= 0) return DEFAULT_DSH_TURN_TIMEOUT_MS;
   // Keep the agent timeout below the HTTP request timeout so the browser gets
   // a stable JSON error instead of a socket reset when a provider/tool stalls.

@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "id": "microduck",
+  "displayName": "MicroDuck 14 舵机腿式机器人",
+  "description": "RDK X5 驱动的 14 舵机腿式机器人，覆盖站立、行走、踢球与摔倒自恢复。",
+  "form": "legged",
+  "adapters": ["microduck-leg", "microduck-leg-history3"],
+  "profileId": "rdk-x5-microduck-leg",
+  "integration": { "kind": "core" },
+  "simulation": {
+    "engine": "mujoco",
+    "model": {
+      "source": "upstream",
+      "fetch": "microduck-rl 引擎从上游 microduck_rl 仓库加载 Mjlab-Velocity-Flat-MicroDuck 场景；本仓库不分发该模型。"
+    },
+    "controlHz": 50
+  },
+  "tasks": ["microduck-stand", "microduck-walk", "microduck-kick", "microduck-recover"],
+  "engines": ["microduck-rl"],
+  "viewer": { "kind": "upstream-wasm", "id": "microduck-browser-sandbox" },
+  "board": {
+    "runtime": "joint-position-offset",
+    "note": "真实关节名、home 位姿、控制器与跌倒保护需在装配好的 X5 上验收。"
+  },
+  "provenance": {
+    "kind": "template",
+    "mock": true,
+    "note": "适配包与硬件 profile 均为参考契约，尚无整机验证记录。"
+  },
+  "verification": { "level": "template", "evidence": [] }
+}

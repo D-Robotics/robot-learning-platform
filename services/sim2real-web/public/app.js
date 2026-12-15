@@ -1,5 +1,13 @@
-const CONTRACT_ID = 'microduck-policy-v1';
-const SIMULATOR_PATH = '/mujoco/microduck/';
+const {
+  CONTRACT_ID,
+  SIMULATOR_PATH,
+  PRODUCT_PROFILES,
+  MICRODUCK_CONTROLS,
+  ACTION_TASKS,
+  ORIGINBOT_TASK_IDS,
+  TASK_OPTION_GROUPS,
+  taskEngineRequirement,
+} = globalThis.RDK_WORKBENCH_CATALOG;
 // Keep manifest imports aligned with the server's 2 MiB JSON body limit. The
 // telemetry limit is owned by telemetry-core.js so the parser and file reader
 // cannot drift apart.
@@ -25,103 +33,6 @@ function appRelativePath(value) {
   if (BASE_PATH && (raw.startsWith('/mujoco/') || raw.startsWith('/originbot-sim/'))) return BASE_PATH + raw;
   return raw;
 }
-const PRODUCT_PROFILES = Object.freeze({
-  microduck: {
-    id: 'microduck',
-    displayName: 'MicroDuck',
-    projectName: 'MicroDuck · X5 Starter',
-    kitName: 'RDK X5 Starter Kit',
-    contractId: CONTRACT_ID,
-    simulatorPath: SIMULATOR_PATH,
-  },
-  originbot: {
-    id: 'originbot',
-    displayName: 'OriginBot',
-    projectName: 'OriginBot · X5 Mobile',
-    kitName: 'RDK X5 + OriginBot',
-    contractId: 'originbot-policy-v1',
-    simulatorPath: '/originbot-sim/',
-  },
-  originman: {
-    id: 'originman',
-    displayName: 'OriginMan',
-    projectName: 'OriginMan · 人形机器人',
-    kitName: 'OriginMan 人形机器人',
-    contractId: 'custom-policy-originman-dance-v2',
-    simulatorPath: '',
-  },
-  'rdk-duck': {
-    id: 'rdk-duck',
-    displayName: 'RDK Duck',
-    projectName: 'RDK Duck · X5 Product',
-    kitName: 'RDK X5 + 配件套件',
-    contractId: 'rdk-duck-policy-v1',
-    simulatorPath: '',
-  },
-  custom: {
-    id: 'custom',
-    displayName: '通用 RDK 设备',
-    projectName: '通用 RDK 设备 · 自定义契约',
-    kitName: '任意 RDK 板卡 + 差速底盘/自定义执行器',
-    contractId: 'custom-policy-v1',
-    simulatorPath: '',
-  },
-});
-
-// Keep the MicroDuck template aligned with the upstream physical-key map and
-// the overlay. These are runtime/UI bindings, not claims that every action
-// has a separate ONNX artifact.
-const MICRODUCK_CONTROLS = Object.freeze([
-  { id: 'move', label: '移动', keys: ['W', 'A', 'S', 'D', '↑', '↓', '←', '→'], description: 'W/A/S/D 或方向键：前进、后退、左转、右转。', source: 'keyboard' },
-  { id: 'kick-left', label: '左脚踢球', keys: ['Q'], description: '触发左脚踢球动作。', source: 'keyboard' },
-  { id: 'kick-right', label: '右脚踢球', keys: ['E'], description: '触发右脚踢球动作。', source: 'keyboard' },
-  { id: 'alternate-kick', label: '换脚踢球', keys: ['F'], description: '由仿真引擎自动选择下一只脚。', source: 'keyboard' },
-  { id: 'sit-toggle', label: '坐下 / 站起', keys: ['R'], description: '切换坐下与站立状态。', source: 'keyboard' },
-  { id: 'ground-pick', label: '拾取', keys: ['G'], description: '触发喙朝地面的拾取动作。', source: 'keyboard' },
-  { id: 'chase-camera', label: '跟随视角', keys: ['C'], description: '切换跟随镜头，不是相机硬件控制。', source: 'keyboard' },
-  { id: 'locomotion-mode', label: '移动模式', keys: ['M'], description: '在双足与滚轮模式之间切换。', source: 'keyboard' },
-  { id: 'quack', label: '叫一声', keys: ['B'], description: '平台覆盖层快捷键（上游桌面键盘未绑定）；移动端按钮和手柄也可触发。', source: 'ui' },
-  { id: 'reset', label: '重置仿真', keys: ['Space'], description: '重新开始当前仿真。', source: 'keyboard' },
-  { id: 'spawn-ball', label: '生成球', description: '通过移动端完整控制面板或仿真 API 触发。', source: 'ui' },
-]);
-
-const ACTION_TASKS = Object.freeze({
-  walk: { label: '行走', hint: '稳定步态与速度控制' },
-  turn: { label: '转向', hint: '左右转向与姿态保持' },
-  sit: { label: '坐下 / 站起', hint: '动作切换与自恢复' },
-  recover: { label: '自恢复', hint: '跌倒检测与起身策略' },
-  kick: { label: '踢球', hint: '目标交互与动作衔接' },
-  'balance-basketball': { label: '篮球平衡 · 循环策略', hint: '鸭子立于滚球，LSTM 从姿态历史推断球运动', scene: '滚球平衡' },
-  'balance-stilts': { label: '高跷平衡 · 循环策略', hint: '固定枢轴双杆高跷，质量随高度联动', scene: '双杆高跷' },
-  'balance-ball': { label: '球面平衡 · 循环策略', hint: '鸭子立于大号稳定球，惯性更大，隐藏球态的时间窗更长', scene: '大稳定球' },
-  'balance-ladder': { label: '梯面攀爬 · 循环策略', hint: '攀爬段代理：爬升率跟踪，梯档相位不可观测，节奏靠动作历史推断', scene: '垂直梯杆' },
-  'swing-pump': { label: '摆动旋转 · 循环策略', hint: '荡秋千：按指令方向泵动摆幅，泵动相位需从姿态历史推断', scene: '悬挂秋千' },
-  'football-single-goal-kick': { label: '足球：单鸭射门', hint: 'MuJoCo 单鸭追球并把球踢入球门', scene: '1 鸭 · 单球门' },
-  'football-2v2': { label: '足球：2v2', hint: '双鸭协作、对手脚本与共享进球奖励', scene: '4 鸭 · 双方各 2 · 双球门' },
-  'football-3v3': { label: '足球：3v3', hint: '三鸭协作、多智能体比赛与 GPU 并行训练', scene: '6 鸭 · 双方各 3 · 双球门 · GPU 并行' },
-  custom: { label: '自定义动作', hint: '使用自己的策略包' },
-  'goal-navigation': { label: '目标导航', hint: '基于 odom/IMU 的目标点导航' },
-  'visual-twist': { label: '视觉跟随', hint: '相机观测到线速度/角速度' },
-  'data-collection': { label: '数据采集', hint: '同步记录图像、状态和动作' },
-});
-
-const ORIGINBOT_TASK_IDS = Object.freeze(['goal-navigation', 'visual-twist', 'data-collection', 'custom']);
-
-// The selector mixes two kinds of entries: basic actions recordable in the
-// browser sandbox, and engine-side training scenes (recurrent balance/swing,
-// football) that never change the sandbox picture. Group them so an operator
-// sees that difference before selecting, not only in the fine-print note.
-const TASK_OPTION_GROUPS = Object.freeze([
-  { label: '基础动作', ids: ['walk', 'turn', 'sit', 'recover', 'kick'] },
-  { label: '循环策略 · 引擎侧场景', match: (id) => id.startsWith('balance-') || id.startsWith('swing-') },
-  { label: '足球 · 引擎侧场景', match: (id) => id.startsWith('football-') },
-]);
-
-function taskEngineRequirement(taskId) {
-  if (taskId.startsWith('football-')) return 'microduck-football';
-  if (taskId.startsWith('balance-') || taskId.startsWith('swing-')) return 'microduck-recurrent';
-  return '';
-}
 
 function readTaskPreference() {
   try {
@@ -141,11 +52,11 @@ function readProductPreference() {
     if (params.get('demo') === '1') return 'microduck';
     const requested = params.get('robot');
     if (Object.hasOwn(PRODUCT_PROFILES, requested)) return requested;
-    if (params.get('workshop') === 'originman') return 'originman';
-    const value = window.localStorage?.getItem('rdk-duck-lab-product');
-    return value && PRODUCT_PROFILES[value] ? value : 'microduck';
+    if (params.get('workshop') === 'originman' || window.location.hash.split('/')[0] === '#classroom') return 'originman';
+    const value = window.localStorage?.getItem('rdk-duck-lab-product-v2');
+    return value && PRODUCT_PROFILES[value] ? value : 'originman';
   } catch {
-    return 'microduck';
+    return 'originman';
   }
 }
 
@@ -223,7 +134,7 @@ function syncNotifyToggle() {
   if (!button) return;
   const granted =
     state.notifyEnabled && typeof Notification !== 'undefined' && Notification.permission === 'granted';
-  button.textContent = state.notifyEnabled ? '通知开' : '通知关';
+  button.textContent = state.notifyEnabled ? '系统通知 · 开' : '系统通知 · 关';
   // role="menuitemcheckbox" 只认 aria-checked；aria-pressed 在这个 role 上是
   // 无效属性，会让读屏报出两种互相矛盾的开关状态。（HTML 里已去掉，这里也
   // 必须去掉，否则 JS 每次同步都会把它加回来。）
@@ -340,9 +251,9 @@ function renderContextLive() {
     project
       ? projectDisplayName(project)
       : state.authRequired
-        ? '游客模式'
-        : state.projectsLoaded && state.projects?.length
-          ? '全部项目'
+        ? selectedProductProfile().displayName
+        : state.projectsLoaded
+          ? (state.projects?.length ? '全部项目' : selectedProductProfile().displayName)
           : '检查中',
   );
   const activeView = document.body.dataset.activeView || 'overview';
@@ -407,10 +318,16 @@ const state = {
   selectedComputeResourceId: '',
   computeResourceEditingId: '',
   activeDeployment: null,
+  deploymentSource: null,
+  deploymentIssue: null,
+  deploymentRequest: null,
   loading: false,
   serviceError: false,
   authRequired: false,
   authNoticeShown: false,
+  platformAdmin: false,
+  platformConfig: null,
+  platformConfigProbed: false,
   productId: readProductPreference(),
   taskId: readTaskPreference(),
   projectId: readProjectPreference(),
@@ -421,16 +338,19 @@ const state = {
   runLogs: { runId: null, cursor: 0, lines: [], inFlight: false, terminalDone: null },
   confirmActionResolve: null,
   recordsTab: 'all',
+  recordsStatus: 'all',
+  recordsLimit: 30,
   evalModule: 'run',
   deployModule: 'preflight',
   trainModule: (() => {
     try {
-      const value = window.localStorage?.getItem('rdk-lab-train-module');
-      return ['run', 'contract', 'config', 'resources'].includes(value) ? value : 'run';
+      const value = window.localStorage?.getItem('rdk-lab-train-module-v2');
+      return ['run', 'contract', 'config', 'resources'].includes(value) ? value : 'config';
     } catch {
-      return 'run';
+      return 'config';
     }
   })(),
+  guestBrowseReadonly: false,
   // Explicit preference (Amershi G13): the last training profile the operator
   // actually used, restored on load and visibly labeled as pre-selected —
   // never applied silently, always one click to change.
@@ -439,7 +359,7 @@ const state = {
     return ['smoke', 'low-vram', 'standard', 'high-vram'].includes(value) ? value : '';
   })(),
   recordsQuery: '',
-  selectedRecord: null,
+  submittedTraining: null,
   telemetry: null,
   replay: { runId: '', frames: [], index: 0, timer: null, speed: 1, loaded: false },
   publishingTelemetry: false,
@@ -532,776 +452,7 @@ function workspaceSummaryData() {
   };
 }
 
-function renderPlatformScorecard() {
-  const grid = $('platform-scorecard-grid');
-  const total = $('platform-score-total');
-  if (!grid || !total) return;
-  // Guests have no account-scoped evidence, so a numeric score would read as
-  // "the platform is broken". Show an explicit sign-in placeholder instead.
-  if (state.authRequired && !state.overview) {
-    total.textContent = '未评估';
-    grid.replaceChildren();
-    const item = document.createElement('article');
-    item.className = 'platform-score-item';
-    item.dataset.state = 'guest';
-    item.style.gridColumn = '1 / -1';
-    const title = document.createElement('strong');
-    title.textContent = '登录后评估';
-    const copy = document.createElement('span');
-    copy.textContent = '评分依据账号内的契约、训练、评测与发布证据；仿真试玩不受影响。';
-    item.append(title, copy);
-    grid.append(item);
-    const guestNote = $('platform-scorecard-note');
-    if (guestNote) guestNote.textContent = '登录后即可开始累计软件门槛评分。';
-    return;
-  }
-  const model = selectedModel();
-  const telemetry = currentTelemetry();
-  const runs = runsForCurrentModel();
-  const deployments = deploymentsForCurrentModel();
-  const latestRun = runs.slice().sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
-  const latestDeployment = deployments.slice().sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')))[0];
-  const local = state.overview?.integrations?.simulator?.local || {};
-  const robogo = state.overview?.integrations?.robogo || {};
-  const hasContract = Boolean(model?.manifest?.contract?.id);
-  const hasArtifact = Boolean(model?.manifest?.artifacts?.some((artifact) => artifact?.ref));
-  const contractState = hasContract && hasArtifact ? 'ready' : model ? 'partial' : 'blocked';
-  const trainingComplete = Boolean(
-    latestRun && ['completed', 'ready'].includes(String(latestRun.status || '').toLowerCase()),
-  );
-  const trainingConfigured = Boolean(
-    latestRun || local.available === true || robogo.state === 'ready',
-  );
-  const trainingState = trainingComplete ? 'ready' : trainingConfigured ? 'partial' : 'blocked';
-  const evaluationExists = Boolean(
-    telemetry?.summary || latestRun?.evaluation || latestRun?.taskEvaluation,
-  );
-  const evaluationState = hasReleaseGradeEvidence(telemetry, latestRun)
-    ? 'ready'
-    : evaluationExists
-      ? 'partial'
-      : 'blocked';
-  const deploymentVerified = Boolean(
-    latestDeployment?.verification || latestDeployment?.releaseGate,
-  );
-  // 「有发布证据」不等于「发布成功」：最新一次发布失败时按 partial 呈现，
-  // 不能让失败状态旁边出现打满的绿色进度条。
-  const deploymentFailed = String(latestDeployment?.status || '').toLowerCase() === 'failed';
-  const deploymentState = deploymentVerified && !deploymentFailed
-    ? 'ready'
-    : latestDeployment
-      ? 'partial'
-      : 'blocked';
-  const project = selectedProject();
-  const traceabilityState = project
-    ? (projectModelIds(project)?.size || projectDatasetIds(project)?.size || latestRun?.projectId === project.id)
-      ? 'ready'
-      : 'partial'
-    : state.projects?.length || state.datasets?.length || latestRun?.projectId
-      ? 'partial'
-      : 'blocked';
-  const checks = [
-    ['契约与制品', contractState, contractState === 'ready' ? '输入输出和受管引用已登记' : model ? '契约或制品引用还不完整' : '先登记 manifest'],
-    ['训练执行', trainingState, trainingComplete ? statusLabel(latestRun.status) : trainingConfigured ? '后端已配置，等待完成 Run' : '等待 runner'],
-    ['Sim2Real 评测', evaluationState, evaluationState === 'ready' ? '受信证据可用于发布' : evaluationExists ? '证据已保存 · 来源未验证' : '导入遥测或轨迹'],
-    ['设备发布', deploymentState, deploymentState === 'ready' ? statusLabel(latestDeployment.status) : deploymentFailed ? '最新一次发布未通过，修正后重新执行只读预检' : latestDeployment ? '预检计划已生成，等待结果' : '先做只读预检'],
-    ['项目可追溯', traceabilityState, traceabilityState === 'ready' ? '项目与数据已关联' : project ? '项目已创建，等待绑定资源' : '建立项目或数据集'],
-  ];
-  const points = checks.reduce((sum, item) => sum + (item[1] === 'ready' ? 2 : item[1] === 'partial' ? 1 : 0), 0);
-  total.textContent = (points / 2).toFixed(1);
-  grid.replaceChildren();
-  for (const [label, stateName, detail] of checks) {
-    const item = document.createElement('article');
-    item.className = `platform-score-item is-${stateName}`;
-    item.dataset.state = stateName;
-    const title = document.createElement('strong');
-    title.textContent = String(label);
-    const copy = document.createElement('span');
-    copy.textContent = String(detail);
-    const bar = document.createElement('i');
-    bar.style.setProperty('--score', stateName === 'ready' ? '100%' : stateName === 'partial' ? '58%' : '18%');
-    item.append(title, copy, bar);
-    grid.append(item);
-  }
-  const note = $('platform-scorecard-note');
-  if (note) note.textContent = points === 10
-    ? '软件闭环已具备完整证据；真实 X5 运动安全记录仍需现场验收。'
-    : '完成上面的下一步即可提高软件门槛；真实 X5 运动安全记录和签名制品会单独计入现场验收。';
-}
-
-function renderProjectWorkspace() {
-  const data = workspaceSummaryData();
-  const counts = data.counts || {};
-  const run = data.latestRun;
-  const deployment = data.latestDeployment;
-  const modelCount = Number(counts.models || 0);
-  setText('workspace-asset-count', `${modelCount} 个模型`);
-  setText('workspace-asset-meta', modelCount ? '含 manifest 与运行时契约' : '登记 manifest 后可追溯');
-  if (run) {
-    setText('workspace-latest-run', statusLabel(run.status));
-    setText('workspace-latest-run-meta', `${run.summary || run.taskId || run.backend || '最近一次运行'} · ${formatDate(run.createdAt)}`);
-  } else {
-    setText('workspace-latest-run', '暂无运行');
-    setText('workspace-latest-run-meta', '从仿真或训练开始');
-  }
-  const hasTelemetry = Boolean(currentTelemetry());
-  const datasetCount = data.datasets.length;
-  setText('workspace-dataset-count', hasTelemetry ? '已有遥测证据' : datasetCount ? `${datasetCount} 个数据集` : '等待遥测');
-  setText('workspace-dataset-meta', hasTelemetry ? `${currentTelemetry()?.summary?.sampleCount || 0} 帧 · 可进入评测` : datasetCount ? '可在评测中复用' : '导入证据后生成摘要');
-  if (deployment) {
-    setText('workspace-deploy-status', statusLabel(deployment.status));
-    setText('workspace-deploy-meta', `${deployment.targetPlatform || 'RDK X5'} · ${formatDate(deployment.updatedAt || deployment.createdAt)}`);
-  } else {
-    setText('workspace-deploy-status', '尚未部署');
-    setText('workspace-deploy-meta', counts.devices ? '目标板卡已登记，等待预检' : '登记目标板卡后开始');
-  }
-  const recentRoot = $('workspace-recent-list');
-  if (recentRoot) {
-    const project = selectedProject();
-    setText(
-      'workspace-recent-caption',
-      project ? `${projectDisplayName(project)} · 按项目筛选` : '按当前项目筛选',
-    );
-    const recent = [
-      ...(runsForCurrentModel() || []).map((item) => Object.assign({ kindLabel: '运行' }, item)),
-      ...(deploymentsForCurrentModel() || []).map((item) => Object.assign({ kindLabel: '部署' }, item)),
-    ].sort((a, b) => String(b.createdAt || b.updatedAt || '').localeCompare(String(a.createdAt || a.updatedAt || ''))).slice(0, 3);
-    recentRoot.replaceChildren();
-    if (!recent.length) {
-      recentRoot.innerHTML = project // escape-audit:allow both branches are fixed local literals
-        ? '<div class="empty-state project-empty"><strong>项目还没有活动</strong><span>先在训练页绑定模型，再开始仿真、强化学习训练或只读预检。</span><button type="button" class="button button-primary button-small" data-workspace-view="train">去准备模型 →</button></div>'
-        : '<span class="empty-inline">还没有活动。完成一次仿真、训练或预检后会显示在这里。</span>';
-    } else {
-      for (const item of recent) {
-        const row = document.createElement('button');
-        row.type = 'button';
-        row.className = 'workspace-recent-item';
-        row.dataset.workspaceView = item.kindLabel === '部署' ? 'deploy' : 'records';
-        row.innerHTML = `<span class="workspace-recent-dot ${stateClass(item.status)}"></span><span class="workspace-recent-copy"><strong>${escapeHtml(item.kindLabel)} · ${escapeHtml(item.summary || item.taskId || item.backend || item.mode || '状态更新')}</strong><small>${escapeHtml(statusLabel(item.status))} · ${escapeHtml(formatDate(item.createdAt || item.updatedAt))}</small></span><span aria-hidden="true">→</span>`;
-        recentRoot.append(row);
-      }
-    }
-  }
-  const saved = $('workspace-last-saved');
-  if (saved) saved.textContent = `最近同步 ${formatDate(state.workspaceSummary?.generatedAt || new Date().toISOString())}`;
-  renderDeploymentTimeline();
-  renderPromotionFlow();
-}
-
-function renderDeploymentTimeline() {
-  const root = $('deploy-timeline-list');
-  if (!root) return;
-  const model = selectedModel();
-  const device = selectedDevice();
-  const deployment = state.activeDeployment || deploymentsForCurrentModel().find((item) => item.modelId === model?.id && item.deviceId === device?.id);
-  const latest = latestRun();
-  const evidence = currentTelemetry();
-  const releaseGradeEvidence = hasReleaseGradeEvidence(evidence, latest);
-  const trainingState = releaseGradeEvidence
-    ? 'done'
-    : evidence || latest?.mock === true
-      ? 'attention'
-      : latest?.status === 'completed'
-        ? 'done'
-        : latest
-          ? 'attention'
-          : 'pending';
-  const trainingDetail = releaseGradeEvidence
-    ? '受信遥测已绑定当前工作区'
-    : evidence
-      ? '证据已导入 · 来源未验证'
-      : latest?.mock === true
-        ? '协议演示完成 · 不可作为真实评测'
-        : latest
-          ? statusLabel(latest.status)
-          : '需要一次训练或评测 Run';
-  const deviceState = device?.status === 'connected' || device?.status === 'ready' ? 'done' : device ? 'attention' : 'pending';
-  const deviceDetail = device ? `${device.name || device.id} · ${device.status || '待连接'}${device.status === 'connected' ? ' · 仍需验证 BoardAgent 心跳' : ''}` : '尚未选择目标设备';
-  const preflightState = deployment && ['ready', 'completed'].includes(String(deployment.status || '')) ? 'done' : deployment ? 'attention' : 'pending';
-  const approvalState = deployment?.approval?.status || 'pending';
-  const approvalDetail = deployment
-    ? approvalState === 'approved'
-      ? '人工审批已通过 · 等待受控 BoardAgent 执行'
-      : approvalState === 'rejected'
-        ? `人工审批已拒绝${deployment.approval?.note ? ' · ' + deployment.approval.note : ''}`
-        : '等待 owner/admin 人工审批；网页不会直接启动执行器'
-    : '需要先生成通过证据门的 Canary / Live 计划';
-  const approvalTimelineState = !deployment
-    ? 'pending'
-    : approvalState === 'approved'
-      ? 'done'
-      : approvalState === 'rejected'
-        ? 'attention'
-        : 'pending';
-  const entries = [
-    { label: '模型契约', detail: model ? `${modelLabel(model)} 已选定` : '尚未选择模型', state: model ? 'done' : 'pending' },
-    { label: '训练与评测', detail: trainingDetail, state: trainingState },
-    { label: '目标设备', detail: deviceDetail, state: deviceState },
-    { label: '只读预检', detail: deployment ? statusLabel(deployment.status) : '生成计划后执行；不会启动执行器', state: preflightState },
-    { label: 'Canary / Live', detail: approvalDetail, state: approvalTimelineState },
-  ];
-  root.replaceChildren();
-  for (const entry of entries) {
-    const item = document.createElement('li');
-    item.className = `deploy-timeline-item is-${entry.state}`;
-    item.innerHTML = `<span class="deploy-timeline-marker" aria-hidden="true">${entry.state === 'done' ? '✓' : entry.state === 'attention' ? '!' : '·'}</span><span><strong>${escapeHtml(entry.label)}</strong><small>${escapeHtml(entry.detail)}</small></span>`;
-    root.append(item);
-  }
-  const active = deployment ? statusLabel(deployment.status) : '等待预检';
-  setText('deploy-timeline-status', active);
-  setText('deploy-flow-caption', deployment ? `更新于 ${formatDate(deployment.updatedAt || deployment.createdAt)}` : '按证据推进');
-  $('deploy-recovery-note')?.toggleAttribute('hidden', !deployment || !['failed', 'blocked'].includes(String(deployment.status || '').toLowerCase()));
-}
-
-// ---- 模型晋级流：训练产物 → 候选 → 验证 → 发布 -----------------------------
-// The overview payload now carries first-class artifact and evaluation records.
-// This view turns that evidence chain into a visible product: each run that
-// produced a registry artifact renders as a chain link with its evaluation,
-// artifact lifecycle, and deployment consumption. Nothing here invents
-// evidence — every chip comes from a ledger record field.
-
-const ARTIFACT_STATUS_LABELS = {
-  draft: '候选',
-  validated: '已验证',
-  published: '已发布',
-  revoked: '已撤销',
-};
-
-function promotionRecordsForCurrentModel() {
-  const ids = currentModelIds();
-  const artifacts = (state.overview?.artifacts || []).filter(
-    (artifact) => ids.has(artifact.modelId) && projectIncludesRecord(artifact),
-  );
-  const evaluations = (state.overview?.evaluations || []).filter(
-    (evaluation) =>
-      ids.has(evaluation.modelId) &&
-      (!evaluation.artifactId || artifacts.some((artifact) => artifact.id === evaluation.artifactId)) &&
-      projectIncludesRecord(evaluation),
-  );
-  const deployments = deploymentsForCurrentModel().filter(
-    (deployment) => deployment.artifactId || deployment.evaluationId,
-  );
-  return { artifacts, evaluations, deployments };
-}
-
-// Latest-first run ordering, then link records that belong to the same run so
-// the chain reads top-down as one promotion story per training run.
-function promotionChainLinks() {
-  const { artifacts, evaluations, deployments } = promotionRecordsForCurrentModel();
-  const runs = [...runsForCurrentModel()].sort((a, b) =>
-    String(b.createdAt || '').localeCompare(String(a.createdAt || '')),
-  );
-  const links = [];
-  const artifactByRun = new Map();
-  for (const artifact of artifacts) {
-    if (artifact.runId && !artifactByRun.has(artifact.runId)) artifactByRun.set(artifact.runId, artifact);
-  }
-  const evaluationByRun = new Map();
-  const evaluationById = new Map(evaluations.map((evaluation) => [evaluation.id, evaluation]));
-  for (const evaluation of evaluations) {
-    if (evaluation.runId && !evaluationByRun.has(evaluation.runId)) evaluationByRun.set(evaluation.runId, evaluation);
-  }
-  const deploymentByArtifact = new Map();
-  const deploymentByEvaluation = new Map();
-  for (const deployment of deployments) {
-    if (deployment.artifactId && !deploymentByArtifact.has(deployment.artifactId)) {
-      deploymentByArtifact.set(deployment.artifactId, deployment);
-    }
-    if (deployment.evaluationId && !deploymentByEvaluation.has(deployment.evaluationId)) {
-      deploymentByEvaluation.set(deployment.evaluationId, deployment);
-    }
-  }
-  for (const run of runs) {
-    const artifact = artifactByRun.get(run.id) || null;
-    const evaluation =
-      evaluationByRun.get(run.id) ||
-      (artifact ? evaluationById.get(artifact.evaluationIds?.[0] || '') || null : null) ||
-      (run.evaluationId ? evaluationById.get(run.evaluationId) || null : null);
-    const deployment =
-      (artifact ? deploymentByArtifact.get(artifact.id) || null : null) ||
-      (evaluation ? deploymentByEvaluation.get(evaluation.id) || null : null);
-    if (!artifact && !evaluation && !deployment) continue;
-    links.push({ run, artifact, evaluation, deployment });
-  }
-  // Orphan records the run ledger cannot reach still deserve a visible slot.
-  const linkedArtifactIds = new Set(links.map((link) => link.artifact?.id).filter(Boolean));
-  for (const artifact of artifacts) {
-    if (linkedArtifactIds.has(artifact.id)) continue;
-    const evaluation = evaluationById.get(artifact.evaluationIds?.[0] || '') || null;
-    links.push({
-      run: null,
-      artifact,
-      evaluation,
-      deployment: deploymentByArtifact.get(artifact.id) || null,
-    });
-  }
-  return links.slice(0, 12);
-}
-
-function renderPromotionFlow() {
-  const root = $('promotion-chain');
-  if (!root) return;
-  const links = promotionChainLinks();
-  const { artifacts, evaluations, deployments } = promotionRecordsForCurrentModel();
-  renderPromotionStages(artifacts, evaluations, deployments);
-  root.replaceChildren();
-  if (!links.length) {
-    const empty = document.createElement('li');
-    empty.className = 'promotion-chain-empty';
-    empty.textContent =
-      '当前模型还没有可展示的晋级链：完成一次真实训练并发布制品后，这里会按 产物 → 评测 → 制品 → 部署 展示证据。';
-    root.append(empty);
-    return;
-  }
-  for (const link of links) root.append(promotionLinkItem(link));
-}
-
-function renderPromotionStages(artifacts, evaluations, deployments) {
-  const published = artifacts.filter((artifact) => artifact.status === 'published');
-  const validated = artifacts.filter((artifact) => artifact.status === 'validated');
-  const passed = evaluations.filter(
-    (evaluation) => evaluation.status === 'passed' && !evaluation.stale,
-  );
-  const hasDraft = artifacts.some((artifact) => artifact.status === 'draft');
-  const candidatesState = artifacts.length ? (hasDraft ? 'current' : 'ready') : 'locked';
-  const validatedState = validated.length || published.length ? 'ready' : passed.length ? 'current' : artifacts.length ? 'blocked' : 'locked';
-  const publishedState = published.length
-    ? 'ready'
-    : deployments.length
-      ? 'current'
-      : validated.length || passed.length
-        ? 'blocked'
-        : 'locked';
-  const stages = [
-    { key: 'candidates', state: candidatesState, detail: artifacts.length ? `${artifacts.length} 个制品候选` : '还没有注册制品' },
-    { key: 'validated', state: validatedState, detail: passed.length ? `${passed.length} 条评测通过` : validated.length ? `${validated.length} 个已验证` : '等待评测通过' },
-    { key: 'published', state: publishedState, detail: published.length ? `${published.length} 个已发布` : deployments.length ? '已有部署消费发布制品' : '等待发布' },
-  ];
-  for (const stage of stages) {
-    const node = document.querySelector('[data-promotion-stage="' + stage.key + '"]');
-    if (!node) continue;
-    node.classList.remove('is-ready', 'is-current', 'is-blocked', 'is-locked');
-    node.classList.add('is-' + stage.state);
-    const small = node.querySelector('small');
-    if (small) small.textContent = stage.detail;
-    const title = node.querySelector('strong')?.textContent?.trim() || stage.key;
-    node.setAttribute('aria-label', `${title}：${stage.detail}`);
-  }
-  const caption = $('promotion-flow-caption');
-  if (caption) {
-    caption.textContent = published.length
-      ? `${published.length} 个制品已发布 · 链路可见`
-      : artifacts.length
-        ? `${artifacts.length} 个制品在晋级流中`
-        : '训练产物 → 候选 → 验证 → 发布';
-  }
-}
-
-function promotionLinkItem(link) {
-  const { run, artifact, evaluation, deployment } = link;
-  const item = document.createElement('li');
-  item.className = 'promotion-item';
-  const chips = [];
-  const chip = (label, value) =>
-    value === undefined || value === null || value === '' ? null : `<dt>${escapeHtml(label)}</dt><dd><b>${escapeHtml(String(value))}</b></dd>`;
-  const parts = [];
-  if (artifact) {
-    item.classList.add('is-artifact', 'is-' + artifact.status);
-    parts.push(
-      '<span class="promotion-item-marker" aria-hidden="true">' + (artifact.status === 'published' ? '✓' : artifact.status === 'revoked' ? '×' : '◆') + '</span>' +
-      '<div class="promotion-item-main">' +
-      '<div class="promotion-item-title"><strong>' + escapeHtml(artifact.name || artifact.artifactId) + '</strong>' +
-      '<span>' + escapeHtml(ARTIFACT_STATUS_LABELS[artifact.status] || artifact.status) + '</span></div>' +
-      '<dl class="promotion-item-detail">' +
-      [chip('版本', artifact.version), chip('格式', artifact.format?.toUpperCase()), chip('角色', artifact.role), chip('运行时', artifact.runtime)].filter(Boolean).join('') +
-      '</dl></div>',
-    );
-    chips.push(['SHA-256', shortDigest(artifact.sha256)]);
-    if (artifact.sizeBytes) chips.push(['体积', formatBytes(artifact.sizeBytes)]);
-    if (artifact.publishedAt) chips.push(['发布于', formatDate(artifact.publishedAt)]);
-    if (artifact.revokedAt) chips.push(['撤销于', formatDate(artifact.revokedAt)]);
-  } else if (evaluation) {
-    item.classList.add('is-evaluation', 'is-' + evaluation.status);
-    parts.push(
-      '<span class="promotion-item-marker" aria-hidden="true">' + (evaluation.status === 'passed' ? '✓' : evaluation.status === 'failed' ? '×' : '·') + '</span>' +
-      '<div class="promotion-item-main">' +
-      '<div class="promotion-item-title"><strong>评测证据</strong><span>' + escapeHtml(evaluation.status === 'passed' ? '通过' : evaluation.status === 'failed' ? '失败' : evaluation.status) + (evaluation.attested ? ' · attested' : '') + '</span></div>' +
-      '</div>',
-    );
-  } else if (deployment) {
-    item.classList.add('is-deployment');
-    parts.push(
-      '<span class="promotion-item-marker">⇗</span>' +
-      '<div class="promotion-item-main"><div class="promotion-item-title"><strong>部署计划</strong><span>' + escapeHtml(deployment.mode) + ' · ' + escapeHtml(statusLabel(deployment.status)) + '</span></div></div>',
-    );
-  }
-  // Run provenance: every link shows which training run produced the evidence.
-  if (run) {
-    chips.unshift(['训练 Run', run.id], ['状态', statusLabel(run.status)]);
-    if (run.taskId) chips.splice(2, 0, ['任务', run.taskId]);
-    if (run.metrics?.engine) chips.splice(3, 0, ['引擎', run.metrics.engine]);
-  }
-  if (evaluation) {
-    chips.push(['评测', evaluation.id]);
-    if (evaluation.taskId) chips.push(['评测任务', evaluation.taskId]);
-    const gate = evaluation.taskEvaluation?.qualityGate;
-    if (gate) {
-      chips.push(['质量门', gate.passed === true ? '通过' : gate.passed === false ? '未通过' : '未报告']);
-    }
-    if (evaluation.stale) chips.push(['证据', '已被更新遥测取代']);
-  }
-  if (deployment) {
-    chips.push(['部署', deployment.id], ['模式', deployment.mode]);
-    if (deployment.releaseGate) {
-      chips.push(['发布闸门', deployment.releaseGate.passed ? '通过' : '未通过']);
-    }
-  }
-  const evidenceBlock = chips.length
-    ? '<div class="promotion-item-evidence"><dl class="promotion-item-detail">' +
-      chips
-        .map(([label, value]) =>
-          value === undefined || value === null || value === '' ? '' : `<dt>${escapeHtml(label)}</dt><dd><b>${escapeHtml(String(value))}</b></dd>`,
-        )
-        .join('') +
-      '</dl></div>'
-    : '';
-  const errorNote =
-    artifact?.status === 'revoked' && artifact.revocationReason
-      ? '<p class="promotion-item-error">撤销原因：' + escapeHtml(artifact.revocationReason) + '</p>'
-      : evaluation?.status === 'failed'
-        ? '<p class="promotion-item-error">评测未通过：' + escapeHtml(evaluation.summary || '无详细说明') + '</p>'
-        : '';
-  const actions = promotionActionButtons(artifact);
-  // escape-audit:allow every joined segment is literal HTML with escapeHtml() on record fields; actions markup is static.
-  item.innerHTML = parts.join('') + evidenceBlock + errorNote + actions;
-  // Detail dialog on the whole row mirrors the records-view behavior.
-  item.addEventListener('click', () => openPromotionDetail(link));
-  item.querySelectorAll('[data-promotion-action]').forEach((button) => {
-    button.addEventListener('click', (event) => {
-      event.stopPropagation();
-      handlePromotionAction(button.dataset.promotionAction, artifact, link);
-    });
-  });
-  if (link.run || link.artifact) appendLineageToggle(item, link);
-  return item;
-}
-
-// The lineage endpoint takes exactly one selector (runId / artifactId /
-// evaluationId / projectId). A promotion link prefers its producing run so the
-// graph covers every hop: datasets → run → artifacts → evaluations → deployments.
-function appendLineageToggle(item, link) {
-  const actions = item.querySelector('.promotion-item-actions');
-  const host = actions || item.querySelector('.promotion-item-main');
-  if (!host) return;
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'button button-ghost button-small';
-  button.dataset.lineageToggle = 'true';
-  button.textContent = '血缘';
-  if (actions) actions.append(button);
-  else host.after(button);
-  button.addEventListener('click', (event) => {
-    event.stopPropagation();
-    void togglePromotionLineage(item, link, button);
-  });
-}
-
-async function togglePromotionLineage(item, link, button) {
-  let panel = item.querySelector('.promotion-lineage');
-  if (panel && !panel.hidden) {
-    panel.hidden = true;
-    return;
-  }
-  if (!panel) {
-    panel = document.createElement('div');
-    panel.className = 'promotion-lineage';
-    panel.hidden = true;
-    item.append(panel);
-  }
-  if (!link.lineage) {
-    panel.replaceChildren(promotionLineageNote('正在读取证据血缘…'));
-    panel.hidden = false;
-    button.disabled = true;
-    try {
-      const selector = link.run
-        ? 'runId=' + encodeURIComponent(link.run.id)
-        : 'artifactId=' + encodeURIComponent(link.artifact.id);
-      const payload = await request('/sim2real/lineage?' + selector);
-      link.lineage = payload?.lineage || null;
-    } catch (error) {
-      panel.replaceChildren(
-        promotionLineageNote(
-          '血缘读取失败：' +
-            (error instanceof Error ? error.message : '服务暂不可用') +
-            '（可重试）',
-        ),
-      );
-      button.disabled = false;
-      return;
-    }
-    button.disabled = false;
-  }
-  panel.replaceChildren(...promotionLineageNodes(link.lineage, link));
-  panel.hidden = false;
-}
-
-function promotionLineageNote(text) {
-  const note = document.createElement('p');
-  note.className = 'promotion-chain-empty';
-  note.textContent = text;
-  return note;
-}
-
-// Renders the server's bidirectional evidence graph as compact text rows.
-// Built entirely with createElement/textContent so record fields can never
-// reach innerHTML.
-function promotionLineageNodes(lineage, link) {
-  if (!lineage) return [promotionLineageNote('该记录暂无可读血缘。')];
-  const rows = [];
-  const push = (label, text) => {
-    const row = document.createElement('p');
-    row.className = 'promotion-lineage-row';
-    const tag = document.createElement('span');
-    tag.textContent = label;
-    const value = document.createElement('b');
-    value.textContent = text;
-    row.append(tag, value);
-    rows.push(row);
-  };
-  const datasets = Array.isArray(lineage.datasets) ? lineage.datasets : [];
-  for (const dataset of datasets.slice(0, 4)) {
-    push('数据集', `${dataset.name || dataset.id}${dataset.version ? ' · ' + dataset.version : ''}`);
-  }
-  if (!datasets.length) push('数据集', '无');
-  const runs = Array.isArray(lineage.runs) ? lineage.runs : lineage.run ? [lineage.run] : [];
-  for (const run of runs.slice(0, 4)) {
-    if (link.run && run.id === link.run.id) continue;
-    push('关联 Run', `${run.id} · ${statusLabel(run.status)}`);
-  }
-  const artifacts = Array.isArray(lineage.artifacts) ? lineage.artifacts : [];
-  for (const artifact of artifacts.slice(0, 4)) {
-    push(
-      '制品',
-      `${artifact.name || artifact.artifactId} · ${ARTIFACT_STATUS_LABELS[artifact.status] || artifact.status}`,
-    );
-  }
-  const evaluations = Array.isArray(lineage.evaluations) ? lineage.evaluations : [];
-  for (const evaluation of evaluations.slice(0, 4)) {
-    push(
-      '评测',
-      `${evaluation.id} · ${evaluation.status}${evaluation.attested ? ' · attested' : ''}`,
-    );
-  }
-  const deployments = Array.isArray(lineage.deployments) ? lineage.deployments : [];
-  for (const deployment of deployments.slice(0, 4)) {
-    push(
-      '部署',
-      `${deployment.id} · ${deployment.mode} · ${statusLabel(deployment.status)}${
-        deployment.releaseGate ? ' · 闸门' + (deployment.releaseGate.passed ? '通过' : '未通过') : ''
-      }`,
-    );
-  }
-  const heading = document.createElement('p');
-  heading.className = 'promotion-lineage-heading';
-  heading.textContent = link.run
-    ? `证据血缘 · Run ${link.run.id}`
-    : `证据血缘 · 制品 ${link.artifact.id}`;
-  return [heading, ...rows];
-}
-
-function promotionActionButtons(artifact) {
-  if (!artifact) return '';
-  const actions = [];
-  if (artifact.status === 'draft' || artifact.status === 'validated') {
-    actions.push('<button class="button button-ghost button-small" type="button" data-promotion-action="validate">标记验证</button>');
-  }
-  if ((artifact.status === 'draft' || artifact.status === 'validated') && artifact.sha256) {
-    actions.push('<button class="button button-primary button-small" type="button" data-promotion-action="publish">发布制品</button>');
-  }
-  if (artifact.status === 'validated' && !artifact.sha256) {
-    actions.push('<span class="small-note">发布前需登记 sha256 内容摘要</span>');
-  }
-  if (artifact.status === 'published') {
-    actions.push('<button class="button button-ghost button-small" type="button" data-promotion-action="revoke">撤销发布</button>');
-  }
-  if (!actions.length) return '';
-  return '<div class="promotion-item-actions">' + actions.join('') + '</div>';
-}
-
-function shortDigest(value) {
-  const text = String(value || '');
-  if (!text) return null;
-  return text.length > 12 ? text.slice(0, 12) + '…' : text;
-}
-
-function formatBytes(value) {
-  const bytes = Number(value);
-  if (!Number.isFinite(bytes) || bytes < 0) return null;
-  if (bytes < 1024) return bytes + ' B';
-  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
-  return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
-}
-
-function openPromotionDetail(link) {
-  const record = link.artifact
-    ? Object.assign({}, link.artifact, {
-        recordType: 'artifact',
-        kind: 'artifact · ' + (link.artifact.role || link.artifact.format || 'model'),
-        summary: link.artifact.name || link.artifact.artifactId,
-        label: ARTIFACT_STATUS_LABELS[link.artifact.status] || link.artifact.status,
-      })
-    : link.evaluation
-      ? Object.assign({}, link.evaluation, {
-          recordType: 'evaluation',
-          kind: 'evaluation · ' + link.evaluation.status,
-          summary: link.evaluation.summary || link.evaluation.id,
-        })
-      : link.deployment;
-  if (record) openRecordDetails(record);
-}
-
-async function handlePromotionAction(action, artifact, link) {
-  if (!artifact || !action) return;
-  const labels = { validate: '验证', publish: '发布', revoke: '撤销' };
-  const label = labels[action] || action;
-  if (action === 'publish') {
-    const approved = await confirmAction({
-      title: '确认发布制品',
-      note: '发布后该制品可用于 Canary / Live 部署计划的发布闸门校验；发布记录会保留发布时间与操作者。',
-      approveLabel: '确认发布',
-      details: [
-        { label: '制品', value: artifact.name || artifact.artifactId },
-        { label: '版本', value: artifact.version },
-        { label: 'SHA-256', value: artifact.sha256 ? shortDigest(artifact.sha256) : '未登记（发布会被拒绝）' },
-      ],
-    });
-    if (!approved) return;
-  } else if (action === 'revoke') {
-    const approved = await confirmAction({
-      title: '确认撤销制品',
-      note: '撤销后该版本不再可用于新的部署计划；操作会写入审计记录。',
-      approveLabel: '确认撤销',
-      details: [
-        { label: '制品', value: artifact.name || artifact.artifactId },
-        { label: '版本', value: artifact.version },
-      ],
-    });
-    if (!approved) return;
-  }
-  try {
-    const payload = await request('/sim2real/artifacts/' + encodeURIComponent(artifact.id) + '/' + action, {
-      method: 'POST',
-      ...(action === 'revoke' ? { body: JSON.stringify({ reason: '操作员在晋级流面板撤销制品版本。' }) } : {}),
-    });
-    showToast(
-      payload?.artifact
-        ? `制品已${label}：${payload.artifact.name || payload.artifact.artifactId}（${ARTIFACT_STATUS_LABELS[payload.artifact.status] || payload.artifact.status}）`
-        : `制品已${label}`,
-      'success',
-    );
-    await loadOverview({ quiet: true });
-  } catch (error) {
-    if (!(error instanceof ApiError && error.status === 401))
-      showToast(error instanceof Error ? error.message : `制品${label}失败`, 'error');
-  }
-}
-
-// ---- Scoped polling: one mechanism for every periodic refresh -------------
-// A poll declares its cadence (nextDelay), the views it may run in, and
-// whether it fires immediately on view entry. The two global choke points —
-// setView and the visibilitychange handler — drive every poll through this
-// registry, so a new periodic refresh cannot re-implement (or forget) the
-// guards again.
-const scopedPolls = [];
-
-function createScopedPoll({ name, nextDelay, views = null, immediate = false, resume = 'arm', tick }) {
-  const poll = {
-    name,
-    views: views ? new Set(views) : null,
-    immediate,
-    resume,
-    tick,
-    nextDelayFn: typeof nextDelay === 'function' ? nextDelay : () => Number(nextDelay) || 0,
-    wanted: false,
-    timer: null,
-    inFlight: false,
-    enabled() {
-      return !poll.views || poll.views.has(document.body.dataset.activeView);
-    },
-    run() {
-      if (poll.inFlight) return;
-      // A hidden tab cannot inform anyone; skip the work and hold the chain.
-      // resumeScopedPolls re-arms it when the tab returns.
-      if (document.visibilityState !== 'visible') return;
-      poll.inFlight = true;
-      Promise.resolve()
-        .then(() => poll.tick())
-        .catch(() => {})
-        .finally(() => {
-          poll.inFlight = false;
-          poll.arm();
-        });
-    },
-    arm() {
-      if (poll.timer !== null || !poll.wanted) return;
-      if (document.visibilityState !== 'visible') return;
-      if (!poll.enabled()) return;
-      poll.timer = window.setTimeout(() => {
-        poll.timer = null;
-        poll.run();
-      }, poll.nextDelayFn());
-    },
-    refresh() {
-      if (poll.inFlight) return;
-      poll.run();
-    },
-    rearm() {
-      poll.wanted = true;
-      poll.stop();
-      poll.arm();
-    },
-    enter() {
-      poll.wanted = true;
-      poll.stop();
-      if (poll.immediate) poll.refresh();
-      else poll.arm();
-    },
-    leave() {
-      poll.wanted = false;
-      poll.stop();
-    },
-    stop() {
-      if (poll.timer !== null) {
-        window.clearTimeout(poll.timer);
-        poll.timer = null;
-      }
-    },
-  };
-  scopedPolls.push(poll);
-  return poll;
-}
-
-// View-scoped polls start/stop as the operator walks views; always-on polls
-// (no views scope) are managed by their owners via rearm().
-function syncScopedPolls() {
-  for (const poll of scopedPolls) {
-    if (!poll.views) continue;
-    if (poll.enabled()) poll.enter();
-    else poll.leave();
-  }
-}
-
-// Tab returned: held polls resume. resume:'refresh' polls tick immediately
-// (a returning operator wants current data, not a stale cycle); the rest
-// re-arm at their normal cadence.
-function resumeScopedPolls() {
-  for (const poll of scopedPolls) {
-    if (!poll.wanted || poll.timer !== null) continue;
-    if (poll.resume === 'refresh') poll.refresh();
-    else poll.arm();
-  }
-}
-
+// Platform scorecard, project workspace, promotion flow & scoped polling live in ./workbench-promotion-view.js.
 const runStatusFailures = new Map();
 let runStatusBackoffUntil = 0;
 // 僵尸运行熔断：一个 run 连续拉取详情失败达到阈值后，暂停对该 run 的
@@ -1382,33 +533,62 @@ const SSE_EVENT_NAMES = [
   'model.created',
   'project.created',
   'project.updated',
+  'compute.updated',
+  'board.updated',
+  'motion.updated',
 ];
 let sseSource = null;
 let sseRefreshQueued = false;
 let sseRefreshTimer = null;
 
 function sseThrottledRefresh() {
-  if (sseRefreshQueued) return;
+  if (sseRefreshQueued || state.authRequired) return;
   sseRefreshQueued = true;
   sseRefreshTimer = window.setTimeout(() => {
     sseRefreshQueued = false;
     sseRefreshTimer = null;
-    if (document.visibilityState !== 'visible') return;
+    if (document.visibilityState !== 'visible' || state.authRequired) return;
     void loadOverview({ quiet: true, silent: true }).catch(() => {});
   }, SSE_THROTTLE_MS);
 }
 
+function disconnectEventStream() {
+  if (sseRefreshTimer !== null) {
+    window.clearTimeout(sseRefreshTimer);
+    sseRefreshTimer = null;
+  }
+  sseRefreshQueued = false;
+  if (sseSource) {
+    try {
+      sseSource.close();
+    } catch {
+      // Ignore teardown errors on already-closed browser EventSource handles.
+    }
+    sseSource = null;
+  }
+}
+
 function connectEventStream() {
-  if (!window.EventSource) return;
+  if (!window.EventSource || state.authRequired || sseSource) return;
   try {
     const source = new EventSource(apiPath('/v1/duck/events'));
     sseSource = source;
     for (const name of SSE_EVENT_NAMES) {
-      source.addEventListener(name, sseThrottledRefresh);
+      source.addEventListener(name, (message) => {
+        sseThrottledRefresh();
+        try {
+          const parsed = message?.data ? JSON.parse(message.data) : null;
+          window.dispatchEvent(new CustomEvent('rdk:sse-event', { detail: { type: name, event: parsed } }));
+        } catch {
+          /* ignore malformed frames */
+        }
+      });
     }
+    source.addEventListener('open', () => {
+      window.dispatchEvent(new CustomEvent('rdk:sse-state', { detail: { state: 'connected' } }));
+    });
     source.addEventListener('error', () => {
-      // EventSource auto-reconnects; the poll chain remains the fallback
-      // while disconnected, so no user-facing handling is needed here.
+      window.dispatchEvent(new CustomEvent('rdk:sse-state', { detail: { state: 'reconnecting' } }));
     });
   } catch {
     sseSource = null;
@@ -1420,6 +600,11 @@ const $ = (id) => document.getElementById(id);
 function apiPath(path) {
   return BASE_PATH + '/api' + path;
 }
+window.__rdkWorkbenchBridge = {
+  apiPath,
+  setView: (view) => setView(view),
+  loadOverview: (opts) => loadOverview(opts),
+};
 
 function escapeHtml(value) {
   return SimTelemetryCore.escapeHtml(value);
@@ -1524,6 +709,7 @@ function setActionHint(id, stateName, message) {
 // View names for the polite screen-reader announcement on view switch.
 const VIEW_ANNOUNCEMENTS = {
   overview: '工作台',
+  robots: '机型目录',
   simulate: '仿真与录制',
   train: '强化学习训练',
   resources: 'GPU 与算力资源',
@@ -1548,8 +734,37 @@ function announce(text) {
   node.textContent = String(text || '');
 }
 
+const MAX_VISIBLE_TOASTS = 3;
 let lastToastKey = ''; let lastToastAt = 0;
-function showToast(message, tone = 'normal') {
+
+function inferToastGroup(message, explicitGroup) {
+  return SimWorkbenchCore.inferToastGroup(message, explicitGroup);
+}
+
+function appendToastNode(region, toast, durationMs, replaceGroup = '') {
+  if (replaceGroup) {
+    toast.dataset.toastGroup = replaceGroup;
+    region.querySelectorAll(`[data-toast-group="${replaceGroup}"]`).forEach((node) => node.remove());
+  }
+  while (region.children.length >= MAX_VISIBLE_TOASTS) {
+    region.firstElementChild?.remove();
+  }
+  region.append(toast);
+  const timer = window.setTimeout(() => toast.remove(), durationMs);
+  toast.dataset.toastTimer = String(timer);
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'toast-close';
+  close.setAttribute('aria-label', '关闭通知');
+  close.textContent = '×';
+  close.addEventListener('click', () => {
+    window.clearTimeout(timer);
+    toast.remove();
+  });
+  toast.append(close);
+}
+
+function showToast(message, tone = 'normal', options = {}) {
   const region = $('toast-region');
   if (!region) return;
   const toast = document.createElement('div');
@@ -1567,9 +782,12 @@ function showToast(message, tone = 'normal') {
     .replace(/NetworkError/gi, '网络连接失败，请检查网络。')
     .replace(/Unauthorized|Authentication required/gi, '请先登录后再继续。')
     .replace(/Timeout|timed out/gi, '请求超时，请检查设备或服务连接。');
-  toast.textContent = translated;
-  region.append(toast);
-  window.setTimeout(() => toast.remove(), 4800);
+  const body = document.createElement('span');
+  body.className = 'toast-body';
+  body.textContent = translated;
+  toast.append(body);
+  const group = inferToastGroup(translated, options && typeof options === 'object' ? options.group : '');
+  appendToastNode(region, toast, 4800, group);
 }
 
 // 统一错误恢复路径：发生了什么 → 影响 → 下一步动作。原始工程报错进
@@ -1580,15 +798,17 @@ function showRecoverableError(what, impact, actionLabel, onAction) {
   const toast = document.createElement('div');
   toast.className = 'toast toast-error toast-recoverable';
   toast.setAttribute('role', 'alert');
+  const content = document.createElement('div');
+  content.className = 'toast-body';
   const title = document.createElement('strong');
   title.textContent = String(what || '操作失败');
-  toast.append(title);
+  content.append(title);
   const impactText = String(impact || '').trim();
   if (impactText) {
-    const impact = document.createElement('span');
-    impact.className = 'toast-impact';
-    impact.textContent = impactText;
-    toast.append(impact);
+    const impactNode = document.createElement('span');
+    impactNode.className = 'toast-impact';
+    impactNode.textContent = impactText;
+    content.append(impactNode);
   }
   if (actionLabel && typeof onAction === 'function') {
     const action = document.createElement('button');
@@ -1599,27 +819,14 @@ function showRecoverableError(what, impact, actionLabel, onAction) {
       toast.remove();
       onAction();
     });
-    toast.append(action);
+    content.append(action);
   }
-  region.append(toast);
-  window.setTimeout(() => toast.remove(), 9000);
+  toast.append(content);
+  appendToastNode(region, toast, 9000);
 }
 
 function safeLoginUrl(value) {
-  const raw = String(value || '').trim();
-  if (!raw) return '/rdkstudio/';
-  try {
-    const parsed = new URL(raw, window.location.origin);
-    const sameOrigin = parsed.origin === window.location.origin;
-    if (parsed.username || parsed.password || (!sameOrigin && parsed.protocol !== 'https:')) {
-      return '/rdkstudio/';
-    }
-    return sameOrigin
-      ? parsed.pathname + parsed.search + parsed.hash
-      : parsed.toString();
-  } catch {
-    return '/rdkstudio/';
-  }
+  return SimWorkbenchCore.safeLoginUrl(value, window.location.origin);
 }
 
 /* SSO 登录后回到本工作台：把 IdP URL 里的 returnTo 指回当前页面，
@@ -1740,18 +947,51 @@ async function fetchPublicHealth() {
   return state.publicHealth;
 }
 
+function defaultLoginUrl() {
+  return BASE_PATH ? `${BASE_PATH}/login` : './login';
+}
+
 /* 登录入口 href 回填：publicHealth 晚于首个 401 门到达时修正默认跳转。 */
 function syncAuthGateLoginLinks() {
   if (!state.authRequired) return;
   const loginUrl = withLocalReturnTo(
-    safeLoginUrl(state.publicHealth?.ssoLoginUrl || '/rdkstudio/'),
+    safeLoginUrl(state.publicHealth?.ssoLoginUrl || defaultLoginUrl()),
   );
-  for (const node of [$('auth-login-button'), $('login-link'), $('auth-gate-banner-login')]) {
+  for (const node of [
+    $('auth-login-button'),
+    $('login-link'),
+    $('auth-gate-banner-login'),
+    $('reference-login-link'),
+  ]) {
     node?.setAttribute('href', loginUrl);
   }
 }
 
-// 已登录用户在“更多”菜单里看到当前账号与退出登录入口；游客看不到（顶栏
+function renderTopbarAccount(identity) {
+  const accountMenuWrap = $('account-menu-wrap');
+  const accountDivider = $('account-divider');
+  if (!accountMenuWrap) return;
+  const accountLabel = identity?.displayName || identity?.accountId || '';
+  accountMenuWrap.hidden = !accountLabel;
+  if (accountDivider) accountDivider.hidden = !accountLabel;
+  if (accountLabel) {
+    setText('account-avatar-initial', accountLabel.trim().charAt(0).toUpperCase() || '·');
+    setText('account-menu-name', accountLabel);
+    const idSummary =
+      identity?.email && identity?.accountId && identity.email !== identity.accountId
+        ? `${identity.email} · ID: ${identity.accountId}`
+        : identity?.accountId || identity?.email || '';
+    setText('account-menu-id', idSummary);
+    const avatar = $('account-avatar');
+    if (avatar) avatar.title = accountLabel;
+  }
+  const menu = $('account-menu');
+  if (menu) menu.hidden = true;
+  const avatarButton = $('account-avatar');
+  if (avatarButton) avatarButton.setAttribute('aria-expanded', 'false');
+}
+
+// 已登录用户在“更多”菜单与顶栏头像里看到当前账号与退出登录入口；游客看不到（顶栏
 // 已有登录按钮）。失败静默：会话接口不可达时菜单保持原样，不影响其他功能。
 async function refreshSessionMenu() {
   const accountItem = $('account-menu-item');
@@ -1768,26 +1008,51 @@ async function refreshSessionMenu() {
     if (!session?.authenticated || !session.logoutUrl) {
       accountItem.hidden = true;
       logoutLink.hidden = true;
+      if (!state.overview?.identity?.accountId && !state.overview?.identity?.displayName) {
+        renderTopbarAccount(null);
+      }
       return;
     }
     logoutLink.setAttribute('href', session.logoutUrl);
+    const label = session.displayName || session.accountId || '';
     if (accountName) {
-      accountName.textContent = session.displayName || session.accountId || '';
-      accountName.title = session.displayName || session.accountId || '';
+      accountName.textContent = label;
+      accountName.title = label;
     }
     accountItem.hidden = false;
     logoutLink.hidden = false;
+    renderTopbarAccount({
+      displayName: session.displayName || state.overview?.identity?.displayName,
+      accountId: session.accountId || state.overview?.identity?.accountId,
+      email: state.overview?.identity?.email,
+    });
   } catch {
     // 会话探测失败不阻塞工作台；菜单维持游客形态。
   }
 }
 
 function setAuthGate(payload) {
+  const enteringGuestMode = !state.authRequired;
   state.authRequired = true;
+  renderTopbarAccount(null);
+  pauseAuthScopedPolls();
+  disconnectEventStream();
+  document.body.classList.add('is-guest');
+  if (enteringGuestMode) {
+    clearPreflightSource();
+    stationDiscovery = null;
+    stationDiscoveryGeneration += 1;
+    state.station.ready = false;
+    state.station.offlineReason = '';
+    const devices = $('station-device-list');
+    devices?.replaceChildren();
+    devices?.setAttribute('hidden', '');
+    renderStationConnectionEntry();
+  }
   const loginUrl = withLocalReturnTo(safeLoginUrl(
     payload && typeof payload === 'object' && typeof payload.ssoLoginUrl === 'string'
       ? payload.ssoLoginUrl
-      : state.publicHealth?.ssoLoginUrl || '/rdkstudio/',
+      : state.publicHealth?.ssoLoginUrl || defaultLoginUrl(),
   ));
   const gate = $('auth-gate');
   const loginButton = $('auth-login-button');
@@ -1813,17 +1078,14 @@ function setAuthGate(payload) {
   renderContextLive();
   renderPlatformScorecard();
   renderResearchLoop();
+  renderOnboardChecklist();
+  originmanReferenceController?.syncAuth(false);
   if (!state.authNoticeShown) {
     state.authNoticeShown = true;
     // 区分「从未登录」与「登录已过期」：后者换个口径，提示重新登录即可恢复
     // 训练与部署，而不是把访客当成第一次来的游客。
     const hadIdentity = Boolean(state.overview?.identity?.accountId);
-    showToast(
-      hadIdentity
-        ? '登录已过期：仿真可直接试玩；重新登录后可继续训练与真机部署。'
-        : '当前为游客模式：仿真可直接试玩；训练记录与真机部署需要登录。',
-      'normal',
-    );
+    if (hadIdentity) showToast('登录已过期。重新登录后可继续训练与真机部署。', 'normal');
   }
 }
 
@@ -1890,6 +1152,7 @@ async function logoutAccount() {
 function clearAuthGate() {
   state.authRequired = false;
   state.authNoticeShown = false;
+  document.body.classList.remove('is-guest');
   $('auth-gate')?.setAttribute('hidden', '');
   $('login-link')?.setAttribute('hidden', '');
   const panel = $('auth-gate-panel');
@@ -1897,10 +1160,13 @@ function clearAuthGate() {
   if (panel) panel.hidden = true;
   if (toggle) {
     toggle.setAttribute('aria-expanded', 'false');
-    toggle.textContent = '登录 / 展开表单';
+    toggle.textContent = '展开登录表单';
   }
   setAuthLoginError('');
   syncServicePill();
+  syncScopedPolls();
+  connectEventStream();
+  originmanReferenceController?.syncAuth(true);
 }
 
 function syncServicePill() {
@@ -2002,6 +1268,7 @@ function renderWorkspaceNotices(items) {
     }
     row.append(icon, copy);
     const version = workspaceNoticeVersion(id);
+    if (version) row.dataset.platformVersion = version;
     if (version && state.noticeFirstVersion && state.noticeFirstVersion !== version) {
       row.classList.add('is-changed');
       title.textContent = '平台已更新到 ' + version;
@@ -2080,7 +1347,43 @@ function friendlyError(error, fallback = '操作失败') {
   return raw.replace(/contract\.jointCount must be a positive number/gi, '关节数量必须是大于 0 的数字').replace(/must be a positive number/gi, '必须是大于 0 的数字').replace(/is required/gi, '为必填项');
 }
 
+// The trusted-proxy adapter signs each mutating request per wall-clock second
+// and rejects a replayed signature as unauthenticated. Two submits to the same
+// endpoint inside one second therefore look like a login failure to the user;
+// space identical mutating requests just over one second apart instead. Only a
+// request that actually has to wait goes through an await, so a cold request
+// still starts its fetch synchronously like before.
+const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const lastMutationSentAt = new Map();
+const MUTATION_SPACING_MS = 1100;
+
+function mutationSlotDelay(path, method) {
+  const elapsed = Date.now() - (lastMutationSentAt.get(`${method} ${path}`) || 0);
+  return Math.max(0, MUTATION_SPACING_MS - elapsed);
+}
+
+function sleepBeforeMutation(delay, signal) {
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, delay);
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 async function request(path, options = {}) {
+  const method = String(options.method || 'GET').toUpperCase();
+  if (MUTATING_METHODS.has(method)) {
+    const delay = mutationSlotDelay(path, method);
+    if (delay > 0) await sleepBeforeMutation(delay, options.signal);
+    lastMutationSentAt.set(`${method} ${path}`, Date.now());
+  }
   const headers = Object.assign(
     options.body ? { 'content-type': 'application/json' } : {},
     options.headers || {},
@@ -2146,6 +1449,7 @@ function setLoading(value) {
 
 const WORKFLOW_VIEWS = [
   'overview',
+  'robots',
   'simulate',
   'train',
   'resources',
@@ -2153,6 +1457,7 @@ const WORKFLOW_VIEWS = [
   'deploy',
   'records',
   'station',
+  'admin',
 ];
 
 // The persistent chrome only names the two decisions needed for orientation:
@@ -2160,6 +1465,7 @@ const WORKFLOW_VIEWS = [
 // backend details remain available in the environment drawer below it.
 const VIEW_STAGE_LABELS = {
   overview: '工作台',
+  robots: '机型目录',
   simulate: '数据与仿真',
   train: '训练与策略',
   resources: '执行资源',
@@ -2173,15 +1479,16 @@ const VIEW_STAGE_LABELS = {
 // view with another node, but it always selects a distinct module, filter, or
 // evidence panel so the destination is visible and bookmarkable.
 const FLOW_CHILD_CONTEXTS = {
-  simulate: { kicker: '01 · 数据与仿真', title: '仿真与录制', description: '运行 MicroDuck 场景，录制可回放轨迹。' },
-  replays: { kicker: '01 · 数据与仿真', title: '轨迹与回放', description: '按运行筛选轨迹，并打开逐帧回放证据。', view: 'records', recordTab: 'run', focus: '#history-list' },
-  prepare: { kicker: '02 · 训练与策略', title: '模型与契约', description: '登记 Manifest，校验观测、动作和设备兼容性。', view: 'train', trainModule: 'contract', focus: '#contract-fold' },
-  configure: { kicker: '02 · 训练与策略', title: '训练配置', description: '配置训练参数和算力。OriginMan 可在此设置舞蹈目标。', view: 'train', trainModule: 'config', focus: '#train-module-config' },
+  simulate: { kicker: '01 · 数据与仿真', title: '仿真与录制', description: '运行仿真场景，录制可回放轨迹。' },
+  replays: { kicker: '01 · 数据与仿真', title: '轨迹与回放', description: '按运行与来源筛选录制轨迹和遥测，打开逐帧回放证据。', view: 'records', recordTab: 'run', focus: '#history-list' },
+  'run-history': { kicker: '证据与记录', title: '训练记录', description: '查找本轮运行，查看评测、回放和制品。', view: 'records', recordTab: 'run' },
+  prepare: { kicker: '02 · 训练与策略', title: '模型与契约', description: '登记模型配置（Manifest），校验观测、动作和设备兼容性。', view: 'train', trainModule: 'contract', focus: '#contract-fold' },
+  configure: { kicker: '02 · 训练与策略', title: '训练配置', description: '配置训练参数、算法与执行算力。', view: 'train', trainModule: 'config', focus: '#train-module-config' },
   submit: { kicker: '02 · 训练与策略', title: 'Run 与进度', description: '提交训练任务，查看实时曲线、状态和引擎日志。', view: 'train', trainModule: 'run', focus: '#train-module-run-model' },
-  'evaluation-run': { kicker: '03 · 评测与证据', title: '发起评测', description: '选择评测来源和目标，生成一份可追溯评测 Run。', view: 'evaluate', evalModule: 'run', focus: '#evaluation-run-panel' },
+  'evaluation-run': { kicker: '03 · 评测与证据', title: '发起评测', description: '查看训练结果，或导入轨迹检查遥测。', view: 'evaluate', evalModule: 'run', focus: '#evaluation-run-panel' },
   comparison: { kicker: '03 · 评测与证据', title: '结果对比', description: '比较最近 Run 的成功率、奖励和跌倒率趋势。', view: 'evaluate', evalModule: 'comparison', focus: '#evaluation-comparison-panel' },
   'evaluation-evidence': { kicker: '03 · 评测与证据', title: '全部证据', description: '查看轨迹、训练、评测、制品和部署记录，保留完整证据链。', view: 'records', recordTab: 'all', focus: '#history-list' },
-  devices: { kicker: '04 · 设备与发布', title: '设备管理', description: '登记设备、建立受控连接并查看设备能力。', view: 'station', stationModule: 'devices', focus: '#station-device-manager' },
+  devices: { kicker: '04 · 设备与发布', title: '设备管理', description: '从 RDK Studio 发现板卡，或使用板卡地址连接。', view: 'station', stationModule: 'devices', focus: '#station-device-manager' },
   preflight: { kicker: '04 · 设备与发布', title: '预检与发布', description: '生成并执行只读预检，确认制品可以进入目标板卡。', view: 'deploy', deployModule: 'preflight', focus: '#preflight-panel' },
   feedback: { kicker: '04 · 设备与发布', title: '运行反馈与回滚', description: '查看上线闸门、部署时间线和可回滚版本。', view: 'deploy', deployModule: 'feedback', focus: '#feedback-panel' },
 };
@@ -2189,9 +1496,10 @@ const FLOW_CHILD_CONTEXTS = {
 // 无侧栏子项的落地位置（从进度条、对象链或深链直接进入视图）复用的横幅文案。
 // 名称与侧边栏入口保持一致，避免同一视图出现多套叫法。
 const VIEW_BANNERS = {
+  robots: { kicker: '工作区', title: '机型目录', description: '平台支持的每一台机器人：形态、可用能力、验证等级与训练入口。等级来自机型包声明的归档证据，读取失败时如实说明，不用示例数据代替。' },
   simulate: { kicker: '01 · 数据与仿真', title: '仿真与录制', description: '先把动作任务跑通并录下可复用轨迹，训练、评测和部署都从这份证据继续。' },
   records: { kicker: '证据中心', title: '证据与记录', description: '轨迹、训练 Run、评测证据、模型制品和部署记录统一管理；点击一条记录可继续回放或查看详情。' },
-  resources: { kicker: '证据中心', title: '执行资源', description: '管理本机 Agent、远程 GPU 和云端算力；训练页只选资源，不混入训练配置。' },
+  resources: { kicker: '证据中心', title: '执行资源', description: '统一管理本机 Agent、远程 GPU 与云端算力，供训练任务调用。' },
   station: { kicker: '04 · 设备与发布', title: '设备控制台', description: '设备档案、实时遥测、安全控制、策略运行时与诊断集中在此。' },
 };
 
@@ -2208,7 +1516,7 @@ function parseHashLocation() {
   const raw = decodeURIComponent(window.location.hash.slice(1));
   const [view, child] = raw.split('/');
   return {
-    view: WORKFLOW_VIEWS.includes(view) ? view : 'overview',
+    view: (view === 'classroom' || WORKFLOW_VIEWS.includes(view)) ? view : 'overview',
     child: child && FLOW_CHILD_CONTEXTS[child] ? child : '',
   };
 }
@@ -2266,33 +1574,156 @@ function renderFlowBanner() {
   banner.hidden = false;
   setText('flow-context-kicker', ctx.kicker);
   setText('flow-context-title', ctx.title);
-  setText('flow-context-description', ctx.description);
+  const activeChild = document.body.dataset.flowChild || MODULE_FLOW_CHILD[view]?.[activeModuleOf(view)] || '';
+  const dynamicDescription = activeChild === 'simulate'
+    ? `运行 ${selectedProductProfile().displayName} 场景，录制可回放轨迹。`
+    : activeChild === 'configure'
+      ? (state.productId === 'originman'
+          ? '配置 OriginMan 舞蹈作品、训练参数与执行算力。'
+          : '配置训练档位、算法、引擎与执行算力，可选从历史检查点续训。')
+      : ctx.description;
+  setText('flow-context-description', dynamicDescription);
+}
+
+function syncSidebarSubitemHighlight() {
+  const view = document.body.dataset.activeView || 'overview';
+  const explicitChild = document.body.dataset.flowChild || '';
+  let activeChild = explicitChild && FLOW_CHILD_CONTEXTS[explicitChild] && (FLOW_CHILD_CONTEXTS[explicitChild].view || view) === view
+    ? explicitChild
+    : '';
+  if (!activeChild) {
+    if (view === 'simulate') activeChild = 'simulate';
+    else if (view === 'train') activeChild = MODULE_FLOW_CHILD.train[activeModuleOf('train')] || 'submit';
+    else if (view === 'evaluate') activeChild = MODULE_FLOW_CHILD.evaluate[activeModuleOf('evaluate')] || 'evaluation-run';
+    else if (view === 'deploy') activeChild = MODULE_FLOW_CHILD.deploy[activeModuleOf('deploy')] || 'preflight';
+    else if (view === 'station') activeChild = 'devices';
+  }
+  let activeGroup = null;
+  document.querySelectorAll('.sidebar .nav-subitem[data-flow-child]').forEach((control) => {
+    const isActive = Boolean(activeChild) && control.dataset.flowChild === activeChild;
+    control.classList.toggle('is-active', isActive);
+    if (isActive) {
+      control.setAttribute('aria-current', 'page');
+      activeGroup = control.closest('.sidebar-nav-group');
+      activeGroup?.setAttribute('open', '');
+    } else {
+      control.removeAttribute('aria-current');
+    }
+  });
+  document.querySelectorAll('.sidebar .sidebar-nav-group').forEach((group) => {
+    if (group !== activeGroup) group.removeAttribute('open');
+  });
+}
+
+// 机型目录开训的 Run 归属于平台为该机型推导的起步模型（custom 产品线）。训练
+// 进度卡按「产品 × 模型」取 Run，所以先把工作台切到这条 Run 的上下文，再打开
+// 与手动提交训练相同的进度卡。上下文重置与产品切换保持一致。
+async function openRobotPackTraining(run) {
+  if (!run?.id || !run.modelId) return;
+  state.productId = 'custom';
+  state.productSelectedByUser = true;
+  const project = selectedProject();
+  if (project?.modelIds?.length) state.projectId = '';
+  state.selectedModelId = run.modelId;
+  state.model = null;
+  state.compatibility = [];
+  clearPreflightSource();
+  state.telemetry = null;
+  stopReplay();
+  state.replay = { runId: '', frames: [], index: 0, timer: null, speed: 1, loaded: false };
+  state.overview = {
+    ...state.overview,
+    runs: [run, ...(state.overview?.runs || []).filter((item) => item.id !== run.id)],
+  };
+  // The starting model was created together with the run, so read it back before
+  // the progress card looks the run up by product × model.
+  await loadOverview({ quiet: true });
+  if (state.productId !== 'custom' || state.selectedModelId !== run.modelId) return;
+  state.submittedTraining = { id: run.id, scope: replayContextKey() };
+  saveWorkspaceContext();
+  try {
+    window.localStorage?.setItem('rdk-duck-lab-product-v2', 'custom');
+  } catch {
+    // Preference persistence is optional in file:// and privacy contexts.
+  }
+  renderAll();
+  setView('train');
+  showTrainStep('submit');
+  renderRunProgress();
+  $('run-progress-card')?.focus({ preventScroll: true });
 }
 
 function setView(view, { updateHash = true, scroll = true, focus = true } = {}) {
-  const wanted = WORKFLOW_VIEWS.includes(view) ? view : 'overview';
+  if (view === 'classroom') {
+    state.productId = 'originman';
+    view = 'simulate';
+  }
+  const wanted =
+    WORKFLOW_VIEWS.includes(view) && (view !== 'admin' || state.platformAdmin) ? view : 'overview';
   clearFlowChild();
   const changed = document.body.dataset.activeView !== wanted;
   document.body.dataset.activeView = wanted;
+  // Smart Train default: open Config unless a Run is currently active (or user is on Custom without a model).
+  if (wanted === 'train' && changed) {
+    const hasActiveRun = runsForCurrentModel().some((run) => isActiveRunStatus(run.status));
+    const defaultModule = hasActiveRun ? 'run' : (state.productId === 'custom' && !selectedModel() ? 'contract' : 'config');
+    setTrainModule(defaultModule, { persist: false });
+  }
   // Keep the compact project / stage breadcrumb in sync even before the next
   // data refresh; changing views is itself a state change the user needs to see.
   renderContextLive();
+  syncGuestViewGate();
   document.querySelectorAll('[data-view-section]').forEach((section) => {
     section.hidden = section.dataset.viewSection !== wanted;
   });
+  if (wanted === 'admin') {
+    if (state.platformConfig) renderPlatformConfig();
+    else void loadPlatformConfig();
+  }
+  // 机型目录懒加载：首次进入（以及上次读取失败后再次进入）才请求
+  // catalog/packs；逻辑全部在 workbench-robots-view.js。模块缺席时视图保留
+  // 静态的「未读取」说明，不抛错。带机型包的机型可从目录直接开训：提交与
+  // 打开进度都走 app.js 的既有入口，目录模块只负责按钮与结果说明。
+  if (wanted === 'robots' && globalThis.SimRobotsView) {
+    globalThis.SimRobotsView.activate({
+      fetchCatalog: () => request(globalThis.SimRobotsView.CATALOG_ENDPOINT),
+      fetchScoreboard: () => request(globalThis.SimRobotsView.SCOREBOARD_ENDPOINT),
+      startTraining: async ({ robotId }) => {
+        const payload = await request('/v1/duck/runs', {
+          method: 'POST',
+          body: JSON.stringify({
+            robotId,
+            requestedVia: 'workbench',
+            idempotencyKey: `robot-pack-${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`}`,
+          }),
+        });
+        return payload.run || {};
+      },
+      openTraining: (run) => {
+        openRobotPackTraining(run).catch((error) => {
+          showToast(error instanceof Error ? `训练已提交，但进度页没有打开：${error.message}` : '训练已提交，但进度页没有打开', 'error');
+        });
+      },
+    });
+  }
   // 子界面分割默认值：进入多模块视图而未指定子项时落到第一个模块，
   // 保证「一次只看到一个子项的内容」（D-002）。
   applySubinterfacePartition(wanted, document.body.dataset.flowChild || '');
+  const topnavOwner = ({ resources: 'train', records: 'evaluate', station: 'deploy' }[wanted]) || wanted;
   document.querySelectorAll('[data-view-target]').forEach((control) => {
-    const active = control.dataset.viewTarget === wanted;
+    const isTopnav = control.classList.contains('studio-nav-link');
+    const active = isTopnav
+      ? control.dataset.viewTarget === topnavOwner
+      : control.dataset.viewTarget === wanted;
     const isNavigationControl =
       control.classList.contains('nav-item') ||
-      control.classList.contains('module-item');
+      control.classList.contains('module-item') ||
+      isTopnav;
     control.classList.toggle('is-active', active && isNavigationControl);
     // Keep one canonical current-page announcement for screen readers. The
     // module cards and workflow strip still receive the visual active class,
     // but they are alternate entry points rather than additional pages.
-    if (control.classList.contains('nav-item')) {
+    if (control.classList.contains('nav-item') || isTopnav) {
       if (active) control.setAttribute('aria-current', 'page');
       else control.removeAttribute('aria-current');
     } else {
@@ -2316,7 +1747,15 @@ function setView(view, { updateHash = true, scroll = true, focus = true } = {}) 
       .querySelector('[data-view-section="deploy"]')
       ?.setAttribute('data-active-deploy-module', state.deployModule || 'preflight');
   }
+  syncSidebarSubitemHighlight();
   const locationState = parseHashLocation();
+  if (locationState.view === 'classroom' && wanted === 'simulate') {
+    window.history.replaceState(
+      { rdkView: wanted },
+      '',
+      window.location.pathname + window.location.search + '#' + wanted,
+    );
+  }
   const willPush = updateHash && locationState.view !== wanted;
   if (updateHash && locationState.child && !willPush) {
     // Same-view navigation keeps the current entry; strip its stale child
@@ -2363,9 +1802,33 @@ function setView(view, { updateHash = true, scroll = true, focus = true } = {}) 
   scheduleTruncationTitles();
 }
 
+function originmanCourseRun() {
+  if (state.authRequired) return;
+  return (state.overview?.runs || []).filter((run) =>
+    run.taskId === 'originman-reference-track' && projectIncludesRecord(run))
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
+}
+
+function originmanCourseEvaluated(run) {
+  const result = run?.metrics?.originmanReference;
+  const summary = run?.training?.originmanReferenceSummary;
+  const expectedStance = run?.training?.originmanReferenceComposition?.stanceProfile;
+  return Boolean(run?.status === 'completed' && run.mock === false &&
+    typeof result?.qualityGatePassed === 'boolean' && result.replay?.sha256 &&
+    summary?.trajectorySha256 && result.trajectorySha256 === summary.trajectorySha256 &&
+    (!expectedStance || result.stanceProfile === expectedStance));
+}
+
+function runHasCompletedEvaluation(run) {
+  return Boolean(run?.status === 'completed' && run.mock !== true && !isSyntheticEvidence(null, run) &&
+    (hasPersistedEvaluation(run) || typeof run.taskEvaluation?.qualityGate?.passed === 'boolean' ||
+      originmanCourseEvaluated(run)));
+}
+
 function setRecordsTab(tab) {
   const wanted = ['all', 'run', 'deploy', 'artifact', 'telemetry'].includes(tab) ? tab : 'all';
   state.recordsTab = wanted;
+  state.recordsLimit = 30;
   document.querySelectorAll('[data-record-tab]').forEach((control) => {
     const active = control.dataset.recordTab === wanted;
     control.classList.toggle('is-active', active);
@@ -2444,6 +1907,7 @@ function setFlowChild(child, { updateHash = true, focus = true } = {}) {
   // 子界面分割（D-002）：让视图只展示当前子项自己的面板。
   applySubinterfacePartition(document.body.dataset.activeView || 'overview', wanted);
   renderContextLive();
+  if ((document.body.dataset.activeView || context.view) === 'records') renderHistory();
   const active = [...document.querySelectorAll('[data-flow-child]')].find(
     (control) => control !== document.body && control.dataset.flowChild === wanted,
   );
@@ -2487,8 +1951,18 @@ function setTrainModule(module, { persist = true } = {}) {
     tab.tabIndex = active ? 0 : -1;
   });
   if (persist) {
-    try { window.localStorage?.setItem('rdk-lab-train-module', wanted); } catch { /* optional */ }
+    try { window.localStorage?.setItem('rdk-lab-train-module-v2', wanted); } catch { /* optional */ }
   }
+  // Keep the active train tabpanel (and any ancestor tabpanel hosting it) exposed in the accessibility tree.
+  section?.querySelectorAll('[role="tabpanel"][data-train-module]').forEach((panel) => {
+    const active =
+      panel.dataset.trainModule === wanted ||
+      Boolean(panel.querySelector(`[role="tabpanel"][data-train-module="${wanted}"]`));
+    if (active) panel.removeAttribute('aria-hidden');
+    else panel.setAttribute('aria-hidden', 'true');
+  });
+  syncSidebarSubitemHighlight();
+  renderFlowBanner();
 }
 
 function setStationModule(module) {
@@ -2505,6 +1979,12 @@ function setStationModule(module) {
     // roving tabindex：整组 tab 只占一个 Tab 停靠点，组内用方向键移动。
     tab.setAttribute('tabindex', active ? '0' : '-1');
   });
+  section?.querySelectorAll('[role="tabpanel"][data-station-module]').forEach((panel) => {
+    const active = panel.dataset.stationModule === wanted;
+    if (active) panel.removeAttribute('aria-hidden');
+    else panel.setAttribute('aria-hidden', 'true');
+  });
+  syncSidebarSubitemHighlight();
 }
 
 function modelLabel(model) {
@@ -2541,7 +2021,8 @@ function selectedProductProfile() {
 const STATION_PROFILE_BY_PRODUCT = Object.freeze({
   microduck: 'microduck-x5',
   originbot: 'originbot-x5',
-  'rdk-duck': 'custom',
+  originman: 'originman-x5',
+  'rdk-duck': 'rdk-duck-x5',
   custom: 'custom',
 });
 let stationProfileProductId = '';
@@ -2559,38 +2040,6 @@ function syncStationDeviceForm() {
     `当前产品：${product.displayName} · 默认档案已按产品线推荐，可按板端实际能力改选。`,
   );
 
-  const transportSelect = $('station-device-transport');
-  const bridge = transportSelect?.value === 'bridge';
-  const hostInput = $('station-device-host');
-  if (hostInput) {
-    hostInput.placeholder = bridge
-      ? 'Bridge 中的板卡 IP 或主机名'
-      : '例如 board-host.example.internal';
-  }
-  const add = $('station-device-add');
-  if (add) add.dataset.transportMode = bridge ? 'bridge' : 'ssh';
-  const hostField = $('station-device-host')?.closest('label');
-  if (hostField) hostField.hidden = bridge;
-  $('station-device-host')?.toggleAttribute('disabled', bridge);
-  document.querySelectorAll('[data-station-ssh-field]').forEach((field) => {
-    field.hidden = bridge;
-    field.querySelector('input')?.toggleAttribute('disabled', bridge);
-  });
-  const sshPath = $('station-device-ssh-path');
-  if (sshPath) sshPath.hidden = bridge;
-  const scriptButton = $('station-device-script-btn');
-  if (scriptButton) scriptButton.hidden = bridge;
-  const addButton = $('station-device-add-btn');
-  if (addButton) {
-    addButton.disabled = bridge;
-    addButton.textContent = bridge ? '请从下方已配对设备连接' : '添加设备与能力档案';
-  }
-  setText(
-    'station-device-transport-note',
-    bridge
-      ? 'Local Bridge 设备会出现在下方列表；无需填写地址或 SSH，直接点击设备卡片上的“连接”。'
-      : '服务器直连板卡时使用；密码只用于本次建档。',
-  );
 }
 
 function selectedProject() {
@@ -2661,18 +2110,19 @@ function renderProjectContext() {
   }
   if (select) {
     const current = state.projectId;
-    syncSelect(
-      select,
-      [
-        { value: '', textContent: '全部项目' },
-        ...(state.projects || []).map((item) => ({
-          value: String(item.id),
-          textContent: projectDisplayName(item),
-          title: item.description ? String(item.description) : '',
-        })),
-      ],
-      current && (state.projects || []).some((item) => String(item.id) === current) ? current : '',
-    );
+    const options = [
+      { value: '', textContent: '全部项目' },
+      ...(state.projects || []).map((item) => ({
+        value: String(item.id),
+        textContent: projectDisplayName(item),
+        title: item.description ? String(item.description) : '',
+      })),
+    ];
+    const selectedValue =
+      current && (state.projects || []).some((item) => String(item.id) === current) ? current : '';
+    syncSelect(select, options, selectedValue);
+    const topbarProject = $('topbar-project-select');
+    if (topbarProject) syncSelect(topbarProject, options, selectedValue);
   }
   const profile = selectedProductProfile();
   const header = project ? `${projectDisplayName(project)} · ${profile.displayName}` : profile.projectName;
@@ -2697,8 +2147,10 @@ function renderProjectContext() {
       ? `创建后会绑定当前模型“${modelLabel(model)}”；数据集可以在项目详情中继续关联。`
       : '当前还没有选中的模型；可以先创建空项目，再从训练页登记模型。';
   }
-  const create = $('project-create-button');
-  if (create) create.disabled = state.authRequired || state.serviceError || state.loading;
+  const createDisabled = state.authRequired || state.serviceError || state.loading;
+  for (const create of [$('project-create-button'), $('topbar-project-create')]) {
+    if (create) create.disabled = createDisabled;
+  }
 }
 
 function projectSlugFromName(value) {
@@ -2856,6 +2308,24 @@ function statusLabel(status) {
   return SimTelemetryCore.statusLabel(status);
 }
 
+function computeResourceLoad(resource) {
+  if (resource.status === 'offline') return '离线';
+  if (resource.status !== 'online') return '未测试';
+  if (!Number.isInteger(resource.activeJobs) || !Number.isInteger(resource.maxConcurrentJobs)) return '在线';
+  const queue = Number.isInteger(resource.queuedJobs) ? ` · 排队 ${resource.queuedJobs}` : '';
+  return `运行 ${resource.activeJobs}/${resource.maxConcurrentJobs}${queue}`;
+}
+
+function pickLeastBusyResource(resources) {
+  return resources
+    .filter((resource) => resource.status === 'online' && Number.isInteger(resource.activeJobs) &&
+      Number.isInteger(resource.maxConcurrentJobs))
+    .sort((left, right) =>
+      (right.maxConcurrentJobs - right.activeJobs) - (left.maxConcurrentJobs - left.activeJobs) ||
+      (left.queuedJobs ?? Infinity) - (right.queuedJobs ?? Infinity) ||
+      left.name.localeCompare(right.name, 'zh-CN', { numeric: true }))[0];
+}
+
 function renderSelects() {
   const allModels = state.overview?.models || [];
   const linkedModelIds = projectModelIds();
@@ -2869,8 +2339,11 @@ function renderSelects() {
   const modelSelect = $('model-select');
   const deviceSelect = $('device-select');
   const computeSelect = $('compute-resource-select');
-  if (!PRODUCT_PROFILES[state.productId]) state.productId = 'microduck';
+  if (!PRODUCT_PROFILES[state.productId]) state.productId = 'originman';
   if (productSelect) productSelect.value = state.productId;
+  const topbarProduct = $('topbar-product-select');
+  if (topbarProduct) topbarProduct.value = state.productId;
+  renderStudioHeroStage();
   if (taskSelect) {
     const taskIds = state.productId === 'originbot' ? ORIGINBOT_TASK_IDS : Object.keys(ACTION_TASKS).filter((id) => !ORIGINBOT_TASK_IDS.includes(id));
     if (!taskIds.includes(state.taskId)) state.taskId = state.productId === 'originbot' ? 'goal-navigation' : 'walk';
@@ -2920,12 +2393,13 @@ function renderSelects() {
     // more recently verified device exists is a stale registration the
     // operator replaced; it must not keep the default away from the live board.
     const selectionStale =
+      !state.deploymentSource &&
       selectedDevice?.status === 'disconnected' &&
       Boolean(newestCheckedAt) &&
       String(selectedDevice.lastCheckedAt ?? '') < String(newestCheckedAt);
     if (!devices.length) {
       selectStationDevice('');
-    } else if (!selectedDevice || selectionStale) {
+    } else if ((!selectedDevice && !state.deploymentSource) || selectionStale) {
       // Default to the most recently verified board so a newly attached
       // device outranks a stale registration that was never reconnected.
       const byRecency = [...devices].sort((a, b) =>
@@ -2934,30 +2408,57 @@ function renderSelects() {
         ),
       );
       selectStationDevice(byRecency[0]?.id || '');
+    } else if (!selectedDevice) {
+      selectStationDevice('');
     }
     syncSelect(
       deviceSelect,
       devices.length
-        ? devices.map((device) => ({ value: device.id, textContent: device.name || device.id }))
+        ? [
+            ...(state.deploymentSource ? [{ value: '', textContent: '请选择目标板卡' }] : []),
+            ...devices.map((device) => ({ value: device.id, textContent: device.name || device.id })),
+          ]
         : [{ value: '', textContent: '没有已登记的板卡' }],
       state.selectedDeviceId,
     );
   }
   if (computeSelect) {
     const resources = state.overview?.computeResources || [];
-    if (!resources.some((resource) => resource.id === state.selectedComputeResourceId)) state.selectedComputeResourceId = '';
+    if (
+      state.selectedComputeResourceId &&
+      state.selectedComputeResourceId !== 'auto' &&
+      !resources.some((resource) => resource.id === state.selectedComputeResourceId)
+    ) {
+      state.selectedComputeResourceId = '';
+    }
     const danceGoal = state.productId === 'originman' && trainingPlans?.hasDance();
-    const visibleResources = danceGoal ? resources.filter(supportsOriginmanDance) : resources;
+    const visibleResources = danceGoal ? resources.filter(canCheckOriginmanDance) : resources;
+    const onlineServerRunners = visibleResources.filter(
+      (resource) => resource.status === 'online' && resource.source !== 'local-agent',
+    );
+    const recommended = danceGoal && pickLeastBusyResource(visibleResources.filter(supportsOriginmanDance));
+    if (recommended && !state.selectedComputeResourceId) state.selectedComputeResourceId = recommended.id;
+    const autoOption =
+      onlineServerRunners.length >= 2
+        ? [{ value: 'auto', textContent: '自动分配最空闲算力（推荐 · 平台调度）' }]
+        : [];
+    const currentValue =
+      state.selectedComputeResourceId === 'auto' && autoOption.length
+        ? 'auto'
+        : visibleResources.some((resource) => resource.id === state.selectedComputeResourceId)
+          ? state.selectedComputeResourceId
+          : '';
     syncSelect(
       computeSelect,
       [
-        { value: '', textContent: danceGoal ? (visibleResources.length ? '请选择舞蹈训练资源' : '暂无支持舞蹈的资源') : 'AI 自动选择（推荐）', ai: !danceGoal },
+        { value: '', textContent: danceGoal ? (visibleResources.length ? '请选择舞蹈训练资源' : '暂无支持舞蹈的资源') : '使用已配置的本地 Worker' },
+        ...autoOption,
         ...visibleResources.map((resource) => ({
           value: resource.id,
-          textContent: `${resource.name} · ${resource.status === 'online' ? '在线' : resource.status === 'offline' ? '离线' : '未测试'}`,
+          textContent: `${resource.name}${resource === recommended ? '（推荐）' : ''} · ${computeResourceLoad(resource)}`,
         })),
       ],
-      visibleResources.some((resource) => resource.id === state.selectedComputeResourceId) ? state.selectedComputeResourceId : '',
+      currentValue,
     );
   }
   setText('model-count', models.length + ' 个 ' + selectedProductProfile().displayName + ' 模型');
@@ -2977,11 +2478,14 @@ function renderComputeResources() {
   for (const resource of resources) {
     const card = document.createElement('div'); card.className = 'compute-resource-card';
     const status = resource.status === 'online' ? '在线' : resource.status === 'offline' ? '离线' : '未测试';
-    card.innerHTML = `<div class="compute-resource-card-main"><strong></strong><span class="state-badge state-${resource.status === 'online' ? 'ok' : resource.status === 'offline' ? 'error' : 'neutral'}">${status}</span><small></small></div><div class="compute-resource-card-meta"></div><div class="compute-resource-card-actions"><button type="button" class="button button-ghost button-small" data-resource-action="test">重新检查</button><button type="button" class="button button-ghost button-small" data-resource-action="edit">编辑</button><button type="button" class="button button-ghost button-small" data-resource-action="delete">删除</button></div>`; // escape-audit:allow status is a local literal ternary (在线/离线/未测试)
+    const managed = resource.classroomShared === true;
+    card.innerHTML = `<div class="compute-resource-card-main"><strong></strong><span class="state-badge state-${resource.status === 'online' ? 'ok' : resource.status === 'offline' ? 'error' : 'neutral'}">${status}</span><small></small></div><div class="compute-resource-card-meta"></div><div class="compute-resource-card-actions"><button type="button" class="button button-ghost button-small" data-resource-action="test">重新检查</button>${managed ? '' : '<button type="button" class="button button-ghost button-small" data-resource-action="edit">编辑</button><button type="button" class="button button-ghost button-small" data-resource-action="delete">删除</button>'}</div>`; // escape-audit:allow status is a local literal ternary (在线/离线/未测试)
     card.querySelector('strong').textContent = resource.name;
     card.querySelector('small').textContent = resource.tokenConfigured ? '已配置访问令牌' : '未配置访问令牌';
-    const sourceLabel = resource.source === 'local-agent' ? '用户本地 Agent' : resource.source === 'robogo' ? 'RoboGo 云端' : '服务器 Runner';
-    card.querySelector('.compute-resource-card-meta').textContent = [sourceLabel, resource.gpuName, resource.cuda ? 'CUDA' : '', resource.runnerUrl, resource.message].filter(Boolean).join(' · ');
+    const sourceLabel = managed ? '平台共享（管理员维护）' : resource.source === 'local-agent' ? '用户本地 Agent' : resource.source === 'robogo' ? 'RoboGo 云端' : '服务器 Runner';
+    card.querySelector('.compute-resource-card-meta').textContent = [sourceLabel, resource.gpuName, resource.cuda ? 'CUDA' : '', resource.runnerUrl,
+      Number.isInteger(resource.activeJobs) ? computeResourceLoad(resource) : '',
+      ['online', 'offline'].includes(resource.status) && resource.message].filter(Boolean).join(' · ');
     card.querySelectorAll('[data-resource-action]').forEach((button) => button.addEventListener('click', () => handleComputeResourceAction(button.dataset.resourceAction, resource)));
     list.append(card);
   }
@@ -3122,10 +2626,11 @@ async function autoDetectLocalGpuAgent() {
   const resource = payload?.resource;
   $('compute-resource-name').value = resource?.name || '本机 GPU Agent';
   $('compute-resource-url').value = `${agentBase}/proxy/train`;
+  document.querySelector('.compute-resource-add')?.setAttribute('open', '');
   if (resource) {
-    setText('compute-resource-form-status', '已发现本机 Agent，点击“添加 GPU”完成接入。');
+    setText('compute-resource-form-status', '已发现本机 Agent，点击下方「添加 GPU」完成接入。');
   } else {
-    setText('compute-resource-form-status', '已发现 Agent，但本机 Worker 尚未连接；先启动 Local Worker，再点击“添加 GPU”。');
+    setText('compute-resource-form-status', '已发现 Agent，但本机 Worker 尚未连接；先启动 Local Worker，再点击下方「添加 GPU」。');
   }
 }
 
@@ -3180,19 +2685,12 @@ function renderIntegrations() {
   const local = integrations.simulator?.local || {};
   const storage = integrations.storage || {};
   const simulator = integrations.simulator || {};
-  const boardAgent = simulator.boardAgent || {};
   const profile = selectedProductProfile();
   const originbotProduct = profile.id === 'originbot';
   const model = selectedModel();
   const device = selectedDevice();
-  const targetDeployment =
-    state.activeDeployment ||
-    deploymentsForCurrentModel().find(
-      (item) => item.modelId === model?.id && item.deviceId === device?.id,
-    );
-  const targetReady = Boolean(
-    targetDeployment && ['ready', 'completed'].includes(String(targetDeployment.status || '')),
-  );
+  const targetPlan = preflightContext().plan;
+  const targetReady = targetPlan?.status === 'ready' && targetPlan.verification?.passed === true;
   const latest = latestRun();
   const currentEvidence = currentTelemetry();
   const latestRealEvidence = hasReleaseGradeEvidence(currentEvidence, latest);
@@ -3209,7 +2707,9 @@ function renderIntegrations() {
   const localAuthReady = local.available === true || selectedResourceReady;
   const localReachable = local.reachable === true;
   const localHealthy = local.healthy === true;
-  const localReady = selectedResourceReady || (localAuthReady && localReachable && localHealthy);
+  const localReady = selectedComputeResource
+    ? selectedResourceReady
+    : localAuthReady && localReachable && localHealthy;
   const overviewReady = Boolean(state.overview);
   // Logged-in users learn the simulator surface from the account-scoped
   // overview. A guest (401 on overview) instead reads the public healthz
@@ -3235,24 +2735,7 @@ function renderIntegrations() {
           : '检查中',
   );
   syncServicePill();
-  const accountMenuWrap = $('account-menu-wrap');
-  const accountDivider = $('account-divider');
-  if (accountMenuWrap && accountDivider) {
-    const accountLabel = identity?.displayName || identity?.accountId || '';
-    accountMenuWrap.hidden = !accountLabel;
-    accountDivider.hidden = !accountLabel;
-    if (accountLabel) {
-      setText('account-avatar-initial', accountLabel.trim().charAt(0).toUpperCase() || '·');
-      setText('account-menu-name', accountLabel);
-      setText('account-menu-id', identity?.email || identity?.accountId || '');
-      const avatar = $('account-avatar');
-      if (avatar) avatar.title = accountLabel;
-      const menu = $('account-menu');
-      if (menu) menu.hidden = true;
-      const avatarButton = $('account-avatar');
-      if (avatarButton) avatarButton.setAttribute('aria-expanded', 'false');
-    }
-  }
+  renderTopbarAccount(state.authRequired ? null : identity);
   // The header follows the selected project while retaining the robot profile
   // as a suffix, so operators can always tell which context a run belongs to.
   renderProjectContext();
@@ -3445,6 +2928,8 @@ function renderIntegrations() {
   );
   const actionHint = state.runSubmitting
     ? ['waiting', '正在提交运行请求…']
+    : guestWorkspace
+      ? ['waiting', '游客模式 · 登录后可发起训练、保存模型与查看运行进度。']
     : !overviewReady
       ? ['waiting', '正在读取模型、项目和训练后端状态…']
     : !model
@@ -3453,55 +2938,60 @@ function renderIntegrations() {
         ? ['blocked', '台账不可写；训练和登记操作已阻断，请先配置共享存储。']
         : !hasRunnablePath
           ? ['blocked', '没有可用的训练后端；先接入本地 Worker、GPU 资源或 RoboGo。']
-          : ['ready', '模型已就绪：可选择浏览器回放，或提交本地 / RoboGo 强化学习训练。'];
+          : ['ready', [
+            browserRunnable ? '浏览器回放' : '',
+            localReady ? '本地 Worker 训练' : '',
+            robogoReady ? 'RoboGo 训练' : '',
+          ].filter(Boolean).join('、') + '可用。'];
   setActionHint('run-action-hint', actionHint[0], actionHint[1]);
-  const deployHint = !overviewReady
-    ? '正在读取设备和 BoardAgent 状态…'
-    : !model
-    ? '先在训练页登记模型契约。'
-    : !device
-      ? '先到设备控制台登记并选择目标板卡。'
-      : !targetDeployment
-        ? '模型和板卡已选择；点击“生成预检计划”开始只读检查。'
-        : boardAgent.available !== true
-          ? `预检计划已生成，但当前 BoardAgent 不可用：${boardAgent.reason || '请在部署环境接入 agent'}`
-          : targetReady
-            ? '只读预检已通过；Canary / Live 仍需要人工批准和安全开关。'
-            : '预检计划已生成；点击“执行只读预检”查看兼容性结果。';
-  setActionHint(
-    'deploy-action-hint',
-    !overviewReady ? 'waiting' : targetReady ? 'ready' : !model || !device ? 'blocked' : 'waiting',
-    deployHint,
-  );
-  $('browser-run-button')?.toggleAttribute('disabled', state.runSubmitting || !model || !browserAvailable);
+  $('browser-run-button')?.toggleAttribute('disabled', state.runSubmitting || !browserRunnable);
   $('browser-run-button')?.setAttribute(
     'title',
-    !browserAvailable
-      ? '当前产品线尚未配置浏览器仿真适配器'
-      : !model
-        ? '请先选择模型'
-        : !model.builtin
-          ? '浏览器仿真只运行官方参考策略；登记模型请使用本地 worker 或 RoboGo'
-          : '',
+    guestWorkspace
+      ? '请先登录工作区后再发起训练与回放任务'
+      : !browserAvailable
+        ? '当前产品线尚未配置浏览器仿真适配器'
+        : !model
+          ? '请先选择模型'
+          : !model.builtin
+            ? '浏览器仿真只运行官方参考策略；登记模型请使用本地 worker 或 RoboGo'
+            : '',
   );
-  const detectButton = $('detect-button');
-  if (detectButton) {
-    const canDetect = Boolean(selectedDevice()) && boardAgent.available === true;
-    detectButton.disabled = !canDetect;
-    detectButton.title = canDetect
-      ? '通过受控 BoardAgent 读取板型'
-      : boardAgent.reason || '当前部署未接入 BoardAgent';
+  $('contract-run-button')?.setAttribute(
+    'title',
+    guestWorkspace ? '请先登录后校验模型契约' : !model ? '请先选择或登记模型版本' : '校验当前模型的观测、动作与设备契约',
+  );
+  $('robogo-run-button')?.setAttribute(
+    'title',
+    guestWorkspace ? '请先登录后使用云端算力训练' : !model ? '请先选择或登记模型版本' : '通过 RoboGo 提交训练任务',
+  );
+  renderBoard();
+  $('contract-run-button')?.toggleAttribute('disabled', state.runSubmitting || !model);
+  $('local-run-button')?.toggleAttribute('disabled', state.runSubmitting || !model || !storageReady || (!localConfigured && !selectedComputeResource));
+  const configSubmit = $('training-config-submit');
+  if (configSubmit) {
+    setText('training-config-context', state.productId === 'originman'
+      ? (guestWorkspace
+        ? '游客模式 · OriginMan 参考动作库编舞（可先 3D 预览，登录后提交训练）'
+        : 'OriginMan · 参考动作库编舞与跟跳训练（50 Hz · PPO）')
+      : guestWorkspace
+        ? `游客模式 · ${selectedProductProfile().displayName}（登录后可提交训练）`
+        : model
+          ? `${model.manifest?.displayName || model.id} · ${selectedTask().label}`
+          : '尚未选择模型');
+    configSubmit.textContent = state.runSubmitting ? '正在提交…' : '检查并提交训练';
+    const resource = localTrainingResource($('training-engine')?.value);
+    setText('training-config-submit-hint', guestWorkspace
+      ? '请先登录工作区后再提交训练任务。'
+      : !model ? '先选择模型或登记契约。'
+      : !storageReady ? '工作区存储尚不可写。'
+        : !(resource?.status === 'online' || localReady) ? '请选择可用的训练资源，或打开其他训练方式。'
+          : !resource && local.mock ? '当前算力为 Mock，仅验证流程，训练结束后没有回放。' : '');
+    configSubmit.disabled = state.runSubmitting || guestWorkspace || !model || !storageReady ||
+      !(resource ? resource.status === 'online' : localReady);
+    configSubmit.title = guestWorkspace ? '请先登录工作区后再提交训练' : '';
   }
-  const preflightButton = $('preflight-button');
-  if (preflightButton) {
-    preflightButton.disabled =
-      state.deploymentSubmitting || !targetDeployment || boardAgent.available !== true;
-    preflightButton.title =
-      boardAgent.reason || '先生成预检计划，并在部署环境接入 BoardAgent';
-  }
-  for (const id of ['contract-run-button', 'local-run-button', 'robogo-run-button']) {
-    $(id)?.toggleAttribute('disabled', state.runSubmitting || !model);
-  }
+  $('robogo-run-button')?.toggleAttribute('disabled', state.runSubmitting || !model || !storageReady || !robogoRunnerAvailable);
   const simulatorFrame = $('simulator-frame');
   const simulatorTitle = $('simulator-title');
   const simulatorLiveLabel = $('simulator-live-label');
@@ -3540,7 +3030,11 @@ function renderIntegrations() {
       : simulator.browser?.entryUrl
         ? configuredBrowserEntry || appRelativePath(SIMULATOR_PATH)
         : appRelativePath(SIMULATOR_PATH);
-  const microduckMissing = profile.id === 'microduck' && simulator.browser?.state === 'missing';
+  const microduckMissing = profile.id === 'microduck' && (
+    simulator.browser?.state === 'missing' ||
+    (state.authRequired && state.publicHealth?.microduck?.state === 'missing') ||
+    !browserAvailable
+  );
   if (simulatorFrame && simulatorFrame.getAttribute('src') !== browserEntry) {
     simulatorFrame.setAttribute('src', browserEntry);
   }
@@ -3991,7 +3485,8 @@ function renderActionLibrary() {
 
 function artifactPresentation(artifact) {
   const ref = String(artifact?.ref || '').trim();
-  if (ref === 'artifact://originman-dance/contract-placeholder' || ref === 'artifact://originman-recovery/contract')
+  if (['artifact://originman-dance/contract-placeholder', 'artifact://originman-reference/contract-placeholder',
+    'artifact://originman-recovery/contract'].includes(ref))
     return { key: 'partial', label: '契约占位', detail: '策略权重由实际训练生成，按 Run 查看', placeholder: true };
   if (!ref) return { key: 'blocked', label: '缺少引用', detail: '需要受管 artifact:// 引用' };
   if (!/^artifact:\/\/[^\s]+$/i.test(ref)) {
@@ -4008,1401 +3503,220 @@ function artifactPresentation(artifact) {
   return { key: 'registered', label: '已登记', detail: '源制品已纳入模型版本' };
 }
 
-function renderBoard() {
+function findPreflightRun(source = state.deploymentSource) {
+  return source && runsForCurrentModel().find((run) => run.id === source.runId);
+}
+
+function findPreflightArtifact(source = state.deploymentSource) {
+  if (!source?.artifactId) return null;
+  return (state.overview?.artifacts || []).find((item) =>
+    item.id === source.artifactId && item.runId === source.runId &&
+    item.modelId === source.modelId && item.sha256 === source.artifactSha256);
+}
+
+function canPreflightArtifact(run, artifact, registered = false) {
+  return run?.status === 'completed' && run.mock !== true &&
+    run.evaluation?.replay?.source !== 'demo-fixture' &&
+    /^[a-f0-9]{64}$/.test(artifact?.sha256 || '') &&
+    (!registered || (artifact.status !== 'revoked' && ['policy', 'compiled-policy'].includes(artifact.role)));
+}
+
+function preflightContext() {
+  const source = state.deploymentSource;
+  const model = selectedModel();
   const device = selectedDevice();
-  const summary = $('board-summary');
-  if (!summary) return;
-  if (!device) {
-    summary.innerHTML =
-      '<div class="empty-state board-empty"><strong>还没有目标板卡</strong><span>部署只会读取设备状态；先登记一块板卡，再生成只读预检计划。</span><button type="button" class="button button-ghost button-small" data-workspace-view="station">去设备管理登记 →</button></div>';
-    return;
-  }
-  const platform = device.boardPlatform || '待探测';
-  const reachable = device.sshReachability || device.status || 'unknown';
-  const deployment =
-    state.activeDeployment ||
-    deploymentsForCurrentModel().find(
-      (item) => item.modelId === selectedModel()?.id && item.deviceId === device.id,
-    );
-  // 预检状态的单一来源。以前 chip 只看 preflightReady 布尔值（status 是
-  // ready/completed 吗），正文却直接打印 deployment.status，于是"预检失败"
-  // 的设备会同时显示「待预检」和「当前预检状态：失败。」——同一张卡片上
-  // 两句话互相矛盾。现在 chip、样式和正文都从这一份映射里取。
-  const preflightState = (() => {
-    if (!device.boardPlatform) return { key: 'undetected', label: '待探测', stateClass: 'is-waiting' };
-    if (!deployment) return { key: 'unplanned', label: '待预检', stateClass: 'is-waiting' };
-    const status = String(deployment.status || '').toLowerCase();
-    if (['ready', 'completed'].includes(status)) return { key: 'passed', label: '预检通过', stateClass: 'is-ready' };
-    if (status === 'failed') return { key: 'failed', label: '预检失败', stateClass: 'is-failed' };
-    // blocked 是门禁的诚实阻断（如 requires-conversion），不是执行出错；
-    // 与 failed 分开呈现，避免把预期行为渲染成故障。
-    if (status === 'blocked') return { key: 'blocked', label: '预检阻断', stateClass: 'is-waiting' };
-    if (status === 'running') return { key: 'running', label: '预检中', stateClass: 'is-detected' };
-    if (['planned', 'pending', 'queued'].includes(status)) return { key: 'planned', label: '待执行预检', stateClass: 'is-detected' };
-    return { key: 'other', label: statusLabel(deployment.status), stateClass: 'is-detected' };
-  })();
-  const preflightReady = preflightState.key === 'passed';
-  const boardStateClass = preflightState.stateClass;
-  const deviceStatus = statusLabel(device.status || 'unknown');
-  const preflightLabel = preflightState.label;
-  // 预检卡上最具体的阻断原因：优先后端错误字段，其次被门禁挡住的步骤
-  // 详情（artifact/checksum 等），再退到兼容性结论。没有它，"未通过兼容性
-  // 检查"就是一句死胡同——用户不知道挂在哪一步、要去补什么。
-  const preflightDetail = (() => {
-    const steps = Array.isArray(deployment?.steps) ? deployment.steps : [];
-    const blocker = steps.find((item) => item && item.status === 'blocked');
-    return (
-      deployment?.lastError ||
-      deployment?.reason ||
-      blocker?.detail ||
-      (String(deployment?.compatibility?.status || '') === 'requires-conversion'
-        ? '源策略是 ONNX 中间表示，目标板卡需要编译后的运行时制品'
-        : '')
-    );
-  })();
-  const blockedReason = preflightReady
-    ? '只读预检已通过；执行动作仍由受控 BoardAgent 和人工批准保护。'
-    : preflightState.key === 'undetected'
-      ? '先点击“探测板型”，确认目标设备与契约匹配。'
-      : preflightState.key === 'unplanned'
-        ? '先生成预检计划，再执行只读检查。'
-        : preflightState.key === 'blocked'
-          ? `预检被门禁阻断（${preflightDetail || '发布门禁未放行'}）。补齐对应制品或证据后重新执行只读预检；平台不会伪造通过。`
-          : preflightState.key === 'failed'
-            ? `预检失败：${String(preflightDetail || '未通过兼容性检查').replace(/。+$/, '')}。修正后重新执行只读预检。`
-            : `当前预检状态：${preflightLabel}。`;
-  summary.innerHTML =
-    '<div class="board-summary-row"><strong>' +
-    escapeHtml(device.name || device.id) +
-    '</strong><span class="board-chip ' +
-    boardStateClass +
-    '">' +
-    escapeHtml(platform + ' · ' + preflightLabel) +
-    '</span></div><div class="board-details"><span>状态：' +
-    escapeHtml(deviceStatus) +
-    '</span><span>连接：' +
-    escapeHtml(device.connectionMode || 'ssh') +
-    '</span><span>可达性：' +
-    escapeHtml(statusLabel(reachable)) +
-    '</span></div><p class="board-block-reason" data-state="' +
-    (preflightReady ? 'ready' : 'blocked') +
-    '">' +
-    escapeHtml(blockedReason) +
-    '</p>';
+  const run = findPreflightRun(source);
+  const artifact = source?.artifactId ? findPreflightArtifact(source) : run?.artifact;
+  const sourceValid = !source || (run?.modelId === model?.id && source.modelId === model?.id &&
+    artifact?.sha256 === source.artifactSha256 && canPreflightArtifact(run, artifact, Boolean(source.artifactId)));
+  const agent = state.overview?.integrations?.simulator?.boardAgent;
+  const matches = (plan) => Boolean(plan && model && device &&
+    plan.mode === 'preflight' && plan.status !== 'cancelled' && plan.modelId === model.id &&
+    plan.deviceId === device.id && plan.targetPlatform === device.boardPlatform &&
+    (source ? plan.runId === source.runId && plan.artifactSha256 === source.artifactSha256 &&
+      (plan.artifactId || '') === (source.artifactId || '') : !plan.artifactSha256));
+  const deployments = deploymentsForCurrentModel();
+  const current = matches(state.activeDeployment) ? state.activeDeployment : null;
+  const stored = current && deployments.find((item) => item.id === current.id && matches(item) &&
+    String(item.updatedAt || '') > String(current.updatedAt || ''));
+  const plan = sourceValid ? stored || current || deployments.find(matches) : null;
+  const key = JSON.stringify([state.productId, state.projectId, model?.id, device?.id, device?.boardPlatform,
+    source?.runId, source?.artifactId, source?.artifactSha256]);
+  return { source, sourceValid, model, device, agent, plan, key, matches };
 }
 
-const RECORD_TYPE_LABELS = Object.freeze({
-  run: '训练运行',
-  deploy: '部署记录',
-  artifact: '模型制品',
-  telemetry: '遥测证据',
-});
-const RECORD_MODE_LABELS = Object.freeze({
-  local: '本地',
-  robogo: '云端',
-  preflight: '只读预检',
-  canary: '灰度发布',
-  live: '正式发布',
-  rollback: '回滚',
-  policy: '策略',
-  'compiled-policy': '编译制品',
-  source: '源制品',
-  checkpoint: '检查点',
-  import: '导入',
-  'saved replay': '保存回放',
-  'demo fixture': '演示样例',
-});
-
-// `record.kind` is a stable internal discriminator (for example
-// `deploy · preflight`), not suitable as the primary label for a Chinese
-// operator. Keep the discriminator searchable and in detail views, but use a
-// short translated label in the history list.
-function recordKindLabel(record) {
-  const type = RECORD_TYPE_LABELS[record?.recordType] || '记录';
-  const rawKind = String(record?.kind || '').trim();
-  const rawMode = rawKind.includes(' · ') ? rawKind.split(' · ').slice(1).join(' · ') : '';
-  const mode = RECORD_MODE_LABELS[rawMode] || rawMode;
-  return mode ? `${type} · ${mode}` : type;
-}
-
-function renderHistory() {
-  const root = $('history-list');
-  if (!root) return;
-  const query = state.recordsQuery.trim().toLowerCase();
-  const records = recordCollection()
-    .filter((record) => state.recordsTab === 'all' || record.recordType === state.recordsTab)
-    .filter((record) => {
-      if (!query) return true;
-      return [
-        record.kind,
-        recordKindLabel(record),
-        record.status,
-        record.summary,
-        record.modelId,
-        record.taskId,
-        record.taskId && ACTION_TASKS[record.taskId]?.label,
-        record.backend,
-        record.mode,
-        record.recordType === 'run' && record.metrics?.physicsBackend,
-        record.recordType === 'run' && record.metrics?.engine,
-      ]
-        .filter(Boolean)
-        .some((value) => String(value).toLowerCase().includes(query));
-    })
-    .slice(0, 30);
-  setText(
-    'records-count',
-    records.length + ' 条记录 · 仅当前产品 ' + selectedProductProfile().displayName,
-  );
-  root.replaceChildren();
-  if (!records.length) {
-    const hasBrowserSimulator = Boolean(selectedProductProfile().simulatorPath);
-    // 项目筛选会把未归属到本项目的账号级运行隐藏（projectIncludesRecord）。
-    // 这种「被筛选造成的空」必须如实说明，否则用户会误以为账号里真的
-    // 没有任何运行记录（D-002 同源的诚实性要求）。
-    const project = selectedProject();
-    const runsHiddenByProject = project
-      ? (state.overview?.runs || []).filter((run) => currentModelIds().has(run.modelId)).length
-      : 0;
-    const emptyHint = runsHiddenByProject
-      ? `当前项目「${projectDisplayName(project)}」下没有可归属的运行记录。该模型在账号内共有 ${runsHiddenByProject} 条运行，尚未关联到本项目；在项目设置里关联该模型后即可在此查看。`
-      : hasBrowserSimulator
-        ? '还没有运行记录。先校验契约或打开浏览器仿真。'
-        : '还没有运行记录。先登记模型契约，再发起本地或 GPU 训练。';
-    root.innerHTML = query
-      ? '<div class="empty-state records-empty"><strong>没有匹配的记录</strong><span>试试模型名、状态或后端，或清空筛选查看全部。</span><button type="button" class="button button-ghost button-small" data-empty-action="clear-search">清空搜索</button></div>'
-      : `<div class="empty-state records-empty"><strong>${escapeHtml(emptyHint)}</strong><span>每条记录都会关联当前任务、模型和时间，可从这里打开详情或进入下一步。</span><div class="records-empty-actions"><button type="button" class="button button-primary button-small" data-empty-action="simulate">打开仿真录制</button><button type="button" class="button button-ghost button-small" data-empty-action="train">去发起训练</button></div></div>`; // escape-audit:allow emptyHint has been escaped via escapeHtml above
-    root.querySelectorAll('[data-empty-action]').forEach((button) => button.addEventListener('click', () => {
-      const action = button.dataset.emptyAction;
-      if (action === 'clear-search') { const input = $('record-search'); if (input) input.value = ''; state.recordsQuery = ''; renderHistory(); return; }
-      setView(action === 'train' ? 'train' : 'simulate');
-    }));
-    return;
-  }
-  for (const record of records) {
-    const row = document.createElement('button');
-    row.type = 'button';
-    row.className = 'history-row history-row-button';
-    row.dataset.recordId = record.id;
-    row.dataset.recordType = record.recordType;
-    const status = String(record.status || 'unknown');
-    const mockRun = record.recordType === 'run' && record.mock === true;
-    const syntheticRun =
-      record.recordType === 'run' && record.evaluation?.replay?.source === 'demo-fixture';
-    const demoTelemetry = record.recordType === 'telemetry' && record.source === 'demo-fixture';
-    // Rows compare runs at a glance, so the chip uses the compact label;
-    // the full label stays in the detail dialog and metric cards.
-    const physicsChip =
-      record.recordType === 'run' && record.metrics?.physicsBackend
-        ? PHYSICS_BACKEND_SHORT[record.metrics.physicsBackend] ||
-          '物理 · ' + record.metrics.physicsBackend
-        : '';
-    const sceneChip =
-      record.recordType === 'run' && ENGINE_SCENE_SHORT[record.taskId]
-        ? ENGINE_SCENE_SHORT[record.taskId]
-        : '';
-    row.innerHTML =
-      '<span class="history-time">' +
-      escapeHtml(formatDate(record.createdAt)) +
-      '</span><span class="history-kind">' +
-      escapeHtml(
-        recordKindLabel(record),
-      ) +
-      '</span><span class="history-summary">' +
-      escapeHtml(record.summary || record.modelId || '') +
-      (physicsChip
-        ? '<span class="history-physics">' + escapeHtml(physicsChip) + '</span>'
-        : '') +
-      (sceneChip
-        ? '<span class="history-physics">' + escapeHtml(sceneChip) + '</span>'
-        : '') +
-      '</span><span class="history-status history-status-' +
-      escapeHtml(status) +
-      '">' +
-      escapeHtml(
-        mockRun ? '协议演示' : syntheticRun || demoTelemetry ? '演示样例' : statusLabel(status),
-      ) +
-      '</span>';
-    row.querySelector('.history-status')?.classList.toggle(
-      'history-status-demo',
-      mockRun || syntheticRun || demoTelemetry,
-    );
-    row.addEventListener('click', () => openRecordDetails(record));
-    root.append(row);
-  }
-}
-
-// Honest physics-backend labels: an engine self-reports which physics
-// actually trained the policy; the label must never overstate it.
-const PHYSICS_BACKEND_LABELS = {
-  mjx: 'MuJoCo MJX（接触动力学）',
-  'starter-kinematic': 'starter 运动学（无接触）',
-  mujoco: 'MuJoCo CPU',
-};
-
-// Compact form for the history rows: rows compare runs at a glance, so
-// the full label stays in the detail dialog and the metric cards.
-const PHYSICS_BACKEND_SHORT = {
-  mjx: '物理 · MJX',
-  'starter-kinematic': '物理 · 运动学',
-  mujoco: '物理 · MuJoCo',
-};
-
-// These tasks train in engine-side scenes the browser sandbox never renders;
-// the row chip keeps that visible at a glance. Absent for tasks whose scene
-// matches the sandbox (walk, kick, single-goal-kick, …).
-const ENGINE_SCENE_SHORT = {
-  'balance-basketball': '引擎场景 · 滚球',
-  'balance-stilts': '引擎场景 · 高跷',
-  'balance-ball': '引擎场景 · 球面',
-  'balance-ladder': '引擎场景 · 梯杆',
-  'swing-pump': '引擎场景 · 秋千',
-  'football-2v2': '引擎场景 · 4 鸭',
-  'football-3v3': '引擎场景 · 6 鸭',
-};
-
-// A latency figure only means something with its measurement stage attached: a
-// training-host forward pass and an on-board one differ by an order of
-// magnitude, and only the latter describes a control-loop budget. Runs written
-// before the stage was declared are labelled as undeclared rather than being
-// shown as if they had been measured on the board.
-const MEASUREMENT_STAGE_LABELS = {
-  'host-torch': '训练主机 PyTorch 前向',
-  'host-onnx': '训练主机 ONNX 前向',
-  'board-onnx': '板端 ONNX 前向',
-  'sim-step': '仿真步进耗时',
-};
-
-function controlLatencyLabel(metrics) {
-  const stage = metrics && metrics.measurementStage;
-  return '控制延迟（' + (MEASUREMENT_STAGE_LABELS[stage] || '测量阶段未声明') + '）';
-}
-
-// Human-readable metric cards for the run detail dialog. Every known metric
-// field gets a labeled card; anything the schema gains later still shows up in
-// the raw JSON block below instead of silently disappearing. A label may be a
-// function of the whole metrics object when it depends on another field.
-const RUN_METRIC_CARDS = [
-  ['contractValid', '契约状态', (value) => (value === true ? '通过' : value === false ? '失败' : '—')],
-  ['successRate', '成功率', (value) => formatRunPercent(value)],
-  ['evaluationEpisodes', '自动评测局数', (value) => formatMetricNumber(value, 0)],
-  ['meanReturn', '评测平均回报', (value) => formatMetricNumber(value, 3)],
-  ['fallRate', '跌倒率', (value) => formatMetricPercent(value)],
-  ['reward', '平均奖励', (value) => formatMetricNumber(value, 3)],
-  ['episodeLength', '平均步数', (value) => formatMetricNumber(value, 1)],
-  ['controlLatencyMs', controlLatencyLabel, (value) =>
-    typeof value === 'number' && Number.isFinite(value) ? value.toFixed(1) + 'ms' : '—'],
-  ['sourceCommit', '训练代码版本', (value) => (typeof value === 'string' ? value.slice(0, 10) : '—')],
-  [
-    'dependencyVersions',
-    '依赖版本',
-    (value) =>
-      value && typeof value === 'object'
-        ? Object.entries(value)
-            .map(([name, version]) => name + ' ' + version)
-            .join(' · ')
-        : '—',
-  ],
-  ['iterations', '迭代数', (value) => formatMetricNumber(value, 0)],
-  ['engine', '训练引擎', (value) => (typeof value === 'string' ? value : '—')],
-  [
-    'physicsBackend',
-    '物理后端',
-    (value) => (typeof value === 'string' ? PHYSICS_BACKEND_LABELS[value] || value : '—'),
-  ],
-  [
-    'cuda',
-    '训练设备',
-    (value) => (value === true ? 'GPU (CUDA)' : value === false ? 'CPU' : '—'),
-  ],
-  ['trainChunkMse', '示教训练动作 MSE', (value) => formatMetricNumber(value, 6)],
-  ['validationChunkMse', '示教验证动作 MSE', (value) => formatMetricNumber(value, 6)],
-  ['demonstrationSourceRunId', '原始示教 Run', (value) => String(value)],
-  ['demonstrationSha256', '示教数据 SHA-256', (value) => shortDigest(value)],
-  ['syntheticData', '输入来源', (value) => value === true ? '合成冒烟' : value === false ? '记录示教' : '—'],
-  ['observationSize', '观测维度', (value) => formatMetricNumber(value, 0)],
-  ['actionSize', '动作维度', (value) => formatMetricNumber(value, 0)],
-];
-
-function formatMetricPercent(value) {
-  return SimTelemetryCore.formatMetricPercent(value);
-}
-
-function formatRunPercent(value) {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
-  const percent = value >= 0 && value <= 1 ? value * 100 : value;
-  if (percent < 0 || percent > 100) return '—';
-  return Number.isInteger(percent) ? `${percent}%` : `${percent.toFixed(1)}%`;
-}
-
-function formatMetricNumber(value, digits) {
-  return SimTelemetryCore.formatMetricNumber(value, digits);
-}
-
-function renderRunMetricCards(record) {
-  const metrics = record.metrics || {};
-  const cards = RUN_METRIC_CARDS.filter(([key]) => metrics[key] != null).map(
-    ([key, label, format]) =>
-      '<div class="run-metric-card' +
-      (key === 'fallRate' && Number(metrics.fallRate) > 0.2 ? ' is-warn' : '') +
-      (key === 'contractValid' ? (metrics[key] === true ? ' is-ok' : ' is-error') : '') +
-      '"><span>' +
-      escapeHtml(typeof label === 'function' ? label(metrics) : label) +
-      '</span><strong>' +
-      escapeHtml(format(metrics[key])) +
-      '</strong></div>',
-  );
-  if (!cards.length) return '';
-  return (
-    '<div><strong class="run-detail-block-title">指标</strong><div class="run-metric-grid">' +
-    cards.join('') +
-    '</div></div>'
-  );
-}
-
-function renderRunMetricsRaw(record) {
-  const known = new Set(RUN_METRIC_CARDS.map(([key]) => key));
-  const extras = Object.entries(record.metrics || {}).filter(([key]) => !known.has(key));
-  if (!extras.length) return '';
-  return (
-    '<details class="run-metrics-raw"><summary>其他指标字段（' +
-    extras.length +
-    '）</summary><pre class="run-detail-code">' +
-    escapeHtml(JSON.stringify(Object.fromEntries(extras), null, 2)) +
-    '</pre></details>'
-  );
-}
-
-function openRecordDetails(record) {
-  const dialog = $('run-detail-dialog');
-  const body = $('run-detail-body');
-  if (!dialog || !body) return;
-  const isRun = record.recordType === 'run';
-  const isArtifact = record.recordType === 'artifact';
-  const isTelemetry = record.recordType === 'telemetry';
-  const isEvaluation = record.recordType === 'evaluation';
-  const mockRun = isRun && record.mock === true;
-  const syntheticRun = isRun && record.evaluation?.replay?.source === 'demo-fixture';
-  const demoTelemetry = isTelemetry && record.source === 'demo-fixture';
-  const fields = [
-    [
-      '记录类型',
-      isRun
-        ? '训练 / 仿真 Run'
-        : isArtifact
-          ? '模型制品'
-          : isTelemetry
-            ? '遥测证据'
-            : isEvaluation
-              ? '评测证据'
-              : '设备发布计划',
-    ],
-    [
-      '状态',
-      mockRun
-        ? '协议演示（非真实 RL）'
-        : syntheticRun || demoTelemetry
-          ? '演示样例（非真实遥测）'
-          : statusLabel(record.status),
-    ],
-    [
-      '后端 / 模式',
-      isRun
-        ? record.backend || '—'
-        : isArtifact
-          ? record.runtime || '—'
-          : isTelemetry
-            ? record.source || 'import'
-            : isEvaluation
-              ? record.source || 'platform'
-              : record.mode || '—',
-    ],
-    ...(isRun && record.taskId
-      ? [['动作任务', ACTION_TASKS[record.taskId]?.label || record.taskId]]
-      : []),
-    ...(record.projectId ? [['项目', projectLabelById(record.projectId)]] : []),
-    ['模型', record.modelId || '—'],
-    ['创建时间', formatDate(record.createdAt)],
-    ...(isRun && record.training?.profile ? [['训练档位', record.training.profile]] : []),
-    ...(isRun && record.training?.algorithm
-      ? [['算法', record.training.algorithm.toUpperCase()]]
-      : []),
-    ...(isRun && record.training?.engine
-      ? [['指定引擎', record.training.engine]]
-      : []),
-    ...(isRun && record.metrics?.engine ? [['训练引擎', record.metrics.engine]] : []),
-    ...(isRun && record.metrics?.physicsBackend
-      ? [['物理后端', PHYSICS_BACKEND_LABELS[record.metrics.physicsBackend] || record.metrics.physicsBackend]]
-      : []),
-    ...(isRun && record.training?.numEnvs ? [['并行环境', record.training.numEnvs]] : []),
-    ...(isRun && record.training?.maxIterations
-      ? [['最大迭代', record.training.maxIterations]]
-      : []),
-    ...(isArtifact && record.role ? [['制品角色', record.role]] : []),
-    ...(isArtifact ? [['制品状态', record.label || artifactPresentation(record).label]] : []),
-    ...(isArtifact && record.format ? [['格式', record.format]] : []),
-    ...(isTelemetry && record.telemetrySummary?.sampleCount != null
-      ? [['样本数', record.telemetrySummary.sampleCount]]
-      : []),
-    ...(isTelemetry && record.telemetrySummary?.durationSeconds != null
-      ? [['时长', formatTelemetrySeconds(record.telemetrySummary.durationSeconds)]]
-      : []),
-    ...(isEvaluation && record.runId ? [['训练 Run', record.runId]] : []),
-    ...(isEvaluation && record.attested === true ? [['服务器签证', 'attested']] : []),
-    ...(isEvaluation && record.stale ? [['证据时效', '已被更新遥测取代']] : []),
-    ...(!isRun && !isArtifact && record.deviceId ? [['目标设备', record.deviceId]] : []),
-  ];
-  setText(
-    'run-detail-title',
-    isRun
-      ? '运行详情'
-      : isArtifact
-        ? '制品详情'
-        : isTelemetry
-          ? '遥测证据详情'
-          : isEvaluation
-            ? '评测证据详情'
-            : '发布计划详情',
-  );
-  const detailStatus = $('run-detail-status');
-  if (detailStatus) {
-    const statusText = mockRun
-      ? '协议演示'
-      : syntheticRun || demoTelemetry
-        ? '演示样例'
-        : statusLabel(record.status);
-    detailStatus.className =
-      'state-badge ' +
-      (mockRun || syntheticRun || demoTelemetry ? 'state-demo' : stateClass(record.status));
-    detailStatus.textContent = statusText;
-    detailStatus.title = mockRun || syntheticRun || demoTelemetry
-      ? '该记录不能作为真实设备评测或发布依据。'
-      : '当前记录状态';
-  }
-  body.innerHTML =
-    '<div class="run-detail-grid">' +
-    fields
-      .map(
-        ([label, value]) =>
-          '<div class="run-detail-field"><span>' +
-          escapeHtml(label) +
-          '</span><strong>' +
-          escapeHtml(value) +
-          '</strong></div>',
-      )
-      .join('') +
-    '</div><div class="run-detail-summary">' +
-    escapeHtml(record.summary || '没有附加说明。') +
-    '</div>' +
-    (isRun && record.metrics && !syntheticRun
-      ? renderRunMetricCards(record) + renderRunMetricsRaw(record)
-      : '') +
-    (isRun && runProgressPoints(record).length
-      ? '<div class="run-detail-live-chart"><strong class="run-detail-block-title">训练曲线（引擎回报）</strong>' +
-        '<canvas id="run-detail-progress-canvas" width="720" height="200" aria-label="训练奖励与成功率曲线"></canvas>' +
-        '<p class="small-note">绿线为每轮均值奖励（左轴），蓝线为近期成功率（右轴）。数据点由 worker 从引擎 stdout 解析，仅来自本次运行。</p></div>'
-      : '') +
-    (isRun && record.checkpoint
-      ? '<div><strong class="run-detail-block-title">Checkpoint</strong><pre class="run-detail-code">' +
-        escapeHtml(JSON.stringify(record.checkpoint, null, 2)) +
-        '</pre></div>'
-      : '') +
-    (isRun && record.artifact
-      ? '<div><strong class="run-detail-block-title">平台导出制品</strong>' +
-        '<div class="run-artifact-summary"><span class="artifact-state is-ready">' +
-        escapeHtml(String(record.artifact.format || 'model').toUpperCase()) +
-        '</span><span>' +
-        escapeHtml(record.artifact.artifactRef || 'artifact:// 未提供') +
-        '</span>' +
-        (record.artifact.sizeBytes != null
-          ? '<span>' + escapeHtml(formatBytes(record.artifact.sizeBytes)) + '</span>'
-          : '') +
-        (record.artifact.sha256
-          ? '<span>SHA-256 ' + escapeHtml(shortDigest(record.artifact.sha256)) + '</span>'
-          : '') +
-        '<a class="button button-ghost button-small" href="' +
-        apiPath('/sim2real/runs/' + encodeURIComponent(record.id) + '/policy.onnx') +
-        '" download="policy.onnx">下载 ONNX</a></div></div>'
-      : '') +
-    (isArtifact
-      ? '<div><strong class="run-detail-block-title">制品元数据</strong><pre class="run-detail-code">' +
-        escapeHtml(
-          JSON.stringify(
-            {
-              ref: record.ref,
-              sha256: record.sha256,
-              sizeBytes: record.sizeBytes,
-              workload: record.workload,
-              threads: record.threads,
-            },
-            null,
-            2,
-          ),
-        ) +
-        '</pre></div>'
-      : '') +
-    (isTelemetry
-      ? '<div><strong class="run-detail-block-title">遥测摘要</strong><pre class="run-detail-code">' +
-        escapeHtml(JSON.stringify(record.telemetrySummary || {}, null, 2)) +
-        '</pre></div>'
-      : '') +
-    (isEvaluation
-      ? '<div><strong class="run-detail-block-title">评测证据</strong><pre class="run-detail-code">' +
-        escapeHtml(
-          JSON.stringify(
-            {
-              id: record.id,
-              runId: record.runId,
-              artifactId: record.artifactId,
-              status: record.status,
-              attested: record.attested,
-              stale: record.stale,
-              summary: record.summary,
-              report: record.report,
-              taskEvaluation: record.taskEvaluation,
-            },
-            null,
-            2,
-          ),
-        ) +
-        '</pre></div>'
-      : '') +
-    (mockRun
-      ? '<div class="run-progress-warning">Mock 仅验证协议与台账，不能部署到真实设备。</div>'
-      : syntheticRun || demoTelemetry
-        ? '<div class="run-progress-warning">合成样例仅验证导入与回放流程，不能作为真实 X5 评测或发布依据。</div>'
-      : '') +
-    (isRun && !mockRun && !syntheticRun
-      ? '<div class="run-board-sessions" id="run-board-sessions" data-run-id="' +
-        escapeHtml(record.id) +
-        '"><div class="run-retrain-heading">' +
-        '<strong class="run-detail-block-title">上板会话（板端运行证据）</strong>' +
-        '<button class="button button-ghost button-small" type="button" id="run-board-sessions-load">' +
-        '查看上板会话</button></div>' +
-        '<p class="run-retrain-hint">会话事件（起止 / 推理统计 / 停止原因）来自板端遥测标记；' +
-        '未 attested 的会话仅作审阅，不构成发布证据。</p>' +
-        '<div class="run-retrain-body" id="run-board-sessions-body" role="status" aria-live="polite">' +
-        '尚未读取。点击「查看上板会话」读取板端策略会话记录。</div></div>'
-      : '') +
-    (isRun && !mockRun && !syntheticRun && ['completed', 'ready'].includes(String(record.status))
-      ? '<div class="run-retrain-card" id="run-retrain-card" data-run-id="' +
-        escapeHtml(record.id) +
-        '"><div class="run-retrain-heading">' +
-        '<strong class="run-detail-block-title">重训建议（遥测飞轮 · 只读分析）</strong>' +
-        '<button class="button button-ghost button-small" type="button" id="run-retrain-load">' +
-        '查看重训建议</button></div>' +
-        '<p class="run-retrain-hint">只读分析：平台不会自动发起训练，也不会改动任何运行状态；' +
-        '阈值是建议性的重训参考，不是发布门。</p>' +
-        '<div class="run-retrain-body" id="run-retrain-body" role="status" aria-live="polite">' +
-        '尚未分析。点击「查看重训建议」读取板端遥测漂移信号。</div></div>'
-      : '');
-  const replayId = isRun ? record.id : (isTelemetry || isEvaluation) ? record.runId : '';
-  if (replayId) {
-    const inspect = document.createElement('button');
-    inspect.type = 'button'; inspect.className = 'button button-primary button-small'; inspect.textContent = '可视化回放 →';
-    inspect.addEventListener('click', () => { dialog.close(); setView('evaluate'); applyFlowChildDestination(FLOW_CHILD_CONTEXTS['evaluation-run']); setFlowChild('evaluation-run'); void fetchAndMountReplay(replayId, { interactive: true }); });
-    body.prepend(inspect);
-  }
-  if (typeof dialog.showModal === 'function') dialog.showModal();
-  else dialog.setAttribute('open', '');
-  const detailCanvas = $('run-detail-progress-canvas');
-  if (detailCanvas) drawRunProgressChart(detailCanvas, runProgressPoints(record));
-  if ($('run-retrain-card')) wireRunRetrainingAdvice(record);
-  if ($('run-board-sessions')) wireRunBoardSessions(record);
-  wireRunRecordFeedback(record);
-}
-
-// The verdict table and the measure formatter are pure logic, so they live in
-// telemetry-core.js (DOM-free, unit tested there). These wrappers keep the
-// advice panel's call sites unchanged.
-function retrainingVerdict(advice) {
-  return SimTelemetryCore.retrainingVerdict(advice?.verdict);
-}
-
-// Build plain nodes: every server string reaches the DOM through textContent,
-// never through an innerHTML template, so telemetry labels/evidence/summary
-// cannot execute markup.
-function retrainingElement(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined && text !== null) node.textContent = String(text);
-  return node;
-}
-
-// A measured signal may legitimately be incomparable (no reference
-// trajectory, no telemetry window). That is not zero and not "—": say it.
-function formatRetrainingMeasure(value) {
-  return SimTelemetryCore.formatRetrainingMeasure(value);
-}
-
-function renderRetrainingAdvice(body, advice, record) {
-  const verdict = retrainingVerdict(advice);
-  const boardSamples = Number(advice?.boardSamples);
-  const signals = Array.isArray(advice?.signals) ? advice.signals : [];
-
-  body.replaceChildren();
-
-  const head = retrainingElement('div', 'run-retrain-status');
-  head.append(retrainingElement('div', 'run-retrain-verdict ' + verdict.className, verdict.label));
-  head.append(
-    retrainingElement(
-      'span',
-      'run-retrain-meta',
-      '板端样本 ' +
-        (Number.isFinite(boardSamples) ? boardSamples : '未知') +
-        ' 条' +
-        (advice?.checkedAt ? ' · 分析于 ' + formatDate(advice.checkedAt) : ''),
-    ),
-  );
-  body.append(head);
-
-  if (!verdict.recognized) {
-    // Defensive: an unknown verdict is reported as "insufficient-evidence"
-    // rather than silently shown as healthy.
-    body.append(
-      retrainingElement('p', 'run-retrain-summary', '服务端返回了未知结论，已按“证据不足”呈现。'),
-    );
-  }
-
-  body.append(
-    retrainingElement('p', 'run-retrain-summary', String(advice?.summary ?? '服务端未提供摘要。')),
-  );
-
-  if (verdict.className === 'is-insufficient-evidence') {
-    body.append(
-      retrainingElement(
-        'p',
-        'run-retrain-advisory',
-        '证据不足是诚实结论，不是错误：先在板上跑一次策略会话并回传遥测，再评估是否需要重训。',
-      ),
-    );
-  }
-
-  const list = retrainingElement('div', 'run-retrain-signals');
-  if (!signals.length) {
-    list.append(retrainingElement('div', 'run-retrain-signal', '服务端未返回任何漂移信号。'));
-  }
-  signals.forEach((signal) => {
-    const breached = signal?.breached === true;
-    const row = retrainingElement(
-      'div',
-      'run-retrain-signal' + (breached ? ' is-breached' : ''),
-    );
-    row.append(
-      retrainingElement(
-        'span',
-        'run-retrain-signal-label',
-        String(signal?.label ?? signal?.id ?? '未命名信号'),
-      ),
-    );
-    const value = formatRetrainingMeasure(signal?.value);
-    const threshold = formatRetrainingMeasure(signal?.threshold);
-    row.append(
-      retrainingElement(
-        'strong',
-        'run-retrain-signal-value',
-        (value ?? '不可比/无数据') + ' / 阈值 ' + (threshold ?? '不可比/无数据'),
-      ),
-    );
-    if (breached) {
-      row.append(retrainingElement('span', 'run-retrain-signal-flag', '已越限（建议重训信号）'));
-    }
-    row.append(
-      retrainingElement(
-        'small',
-        'run-retrain-signal-evidence',
-        String(signal?.evidence ?? '无补充证据'),
-      ),
-    );
-    list.append(row);
-  });
-  body.append(list);
-
-  body.append(
-    retrainingElement(
-      'p',
-      'run-retrain-advisory',
-      '阈值是建议性的重训参考，不是发布门；发布判定仍由评测与发布证据独立决定。',
-    ),
-  );
-
-  if (advice?.suggestedTraining && typeof advice.suggestedTraining === 'object') {
-    const suggested = retrainingElement('div', 'run-retrain-suggested');
-    suggested.append(
-      retrainingElement('strong', 'run-detail-block-title', '建议的训练请求体（可调整档位）'),
-    );
-    suggested.append(
-      retrainingElement(
-        'p',
-        'run-retrain-readonly-note',
-        '需人工显式提交：平台不会自动发起训练。请求体按服务端建议预填；下方档位可改，提交前会再次确认。',
-      ),
-    );
-    // Malleable advice (Bakusevych #29): the suggested profile is a starting
-    // point, not a verdict. The operator can reshape it before the explicit
-    // submit; the JSON preview below reflects the current pick.
-    const profileRow = retrainingElement('div', 'run-retrain-profile-row');
-    const profileLabel = retrainingElement('label', 'run-retrain-profile-label', '训练档位');
-    profileLabel.setAttribute('for', 'run-retrain-profile');
-    const profileSelect = document.createElement('select');
-    profileSelect.id = 'run-retrain-profile';
-    profileSelect.className = 'run-retrain-profile-select';
-    profileSelect.setAttribute('aria-label', '选择重训档位');
-    const suggestedProfile = String(advice.suggestedTraining.training?.profile || 'standard');
-    const profileChoices = [
-      ['smoke', '冒烟 · 64 环境 / 5 轮'],
-      ['low-vram', '低显存 · 64 环境起步'],
-      ['standard', '标准 · 1024 环境'],
-      ['high-vram', '高显存 · 4096 环境'],
-    ];
-    for (const [value, text] of profileChoices) {
-      const option = document.createElement('option');
-      option.value = value;
-      option.textContent = text;
-      profileSelect.append(option);
-    }
-    profileSelect.value = profileChoices.some(([value]) => value === suggestedProfile)
-      ? suggestedProfile
-      : 'standard';
-    const adjustNote = retrainingElement(
-      'span',
-      'run-retrain-profile-note',
-      '已按建议预选；可改选更轻/更重的档位再提交。',
-    );
-    profileRow.append(profileLabel, profileSelect, adjustNote);
-    suggested.append(profileRow);
-    const preview = retrainingElement('pre', 'run-detail-code run-retrain-preview');
-    const renderPreview = () => {
-      let serialized = '';
-      try {
-        serialized =
-          JSON.stringify(
-            {
-              ...advice.suggestedTraining,
-              training: { ...advice.suggestedTraining.training, profile: profileSelect.value },
-            },
-            null,
-            2,
-          ) || '';
-      } catch {
-        serialized = '';
-      }
-      preview.textContent = serialized || '（无法序列化）';
-    };
-    profileSelect.addEventListener('change', renderPreview);
-    renderPreview();
-    suggested.append(preview);
-    body.append(suggested);
-
-    // The retrain action exists only for the affirmative verdict AND a usable
-    // request body. Rendering it wires a click listener; it never fires on its
-    // own, and every non-click path stays a GET.
-    if (advice?.verdict === 'retrain-recommended') {
-      const actions = retrainingElement('div', 'run-retrain-actions');
-      const submit = retrainingElement(
-        'button',
-        'button button-primary button-small',
-        '按当前档位发起重训',
-      );
-      submit.type = 'button';
-      submit.id = 'run-retrain-submit';
-      submit.addEventListener('click', () => {
-        void submitRetrainingFromAdvice(record, advice);
-      });
-      actions.append(submit);
-      const submitStatus = retrainingElement('span', 'run-retrain-submit-status', '');
-      submitStatus.id = 'run-retrain-submit-status';
-      submitStatus.setAttribute('role', 'status');
-      submitStatus.setAttribute('aria-live', 'polite');
-      actions.append(submitStatus);
-      body.append(actions);
-    }
-  }
-
-  body.append(
-    retrainingElement('p', 'run-retrain-note', String(advice?.note ?? '服务端未附加说明。')),
-  );
-
-  const feedbackMount = retrainingElement('div', 'run-retrain-feedback');
-  body.append(feedbackMount);
-  wireFeedbackControl(feedbackMount, {
-    surface: 'retraining-advice',
-    runId: record?.id,
-    contextLabel: '针对本次重训建议（阈值是建议性的，你的反馈会帮助校准它们）',
-  });
-}
-
-function renderRetrainingAdviceError(body, error, record) {
-  const payload = error instanceof ApiError ? error.payload : null;
-  const notFound =
-    (error instanceof ApiError && error.status === 404) ||
-    (payload && typeof payload === 'object' && payload.error === 'SIM2REAL_RUN_NOT_FOUND');
-  const box = retrainingElement('div', 'run-retrain-error' + (notFound ? ' is-not-found' : ''));
-  box.append(retrainingElement('strong', null, notFound ? '运行记录不存在' : '暂时无法获取重训建议'));
-  box.append(
-    retrainingElement(
-      'p',
-      null,
-      notFound
-        ? String(
-            (payload && typeof payload === 'object' && payload.message) ||
-              '运行记录不存在，或不属于当前账号——可能已被清理，请刷新记录列表后重试。',
-          )
-        : (error instanceof Error ? error.message : '未知错误') +
-            '。请稍后重试；本面板不会改动任何运行状态。',
-    ),
-  );
-  const retry = retrainingElement('button', 'button button-ghost button-small', '重试');
-  retry.type = 'button';
-  retry.id = 'run-retrain-retry';
-  retry.addEventListener('click', () => {
-    void loadRunRetrainingAdvice(record);
-  });
-  box.append(retry);
-  body.replaceChildren(box);
-}
-
-/**
- * Pull the read-only re-training analysis for one run. This is a plain
- * authenticated GET: opening the run detail or loading the advice never
- * submits anything. A training run may only be created by the explicit
- * operator action in submitRetrainingFromAdvice().
- */
-async function loadRunRetrainingAdvice(record) {
-  const card = $('run-retrain-card');
-  if (!card || card.dataset.runId !== record.id) return;
-  const body = card.querySelector('#run-retrain-body');
-  const button = card.querySelector('#run-retrain-load');
-  if (!body) return;
-  if (button) button.disabled = true;
-  body.replaceChildren(
-    retrainingElement('p', 'run-retrain-summary', '分析中：正在拉取板端遥测漂移信号…'),
-  );
-  try {
-    const payload = await request(
-      '/sim2real/runs/' + encodeURIComponent(record.id) + '/retraining-advice',
-    );
-    if (card.dataset.runId !== record.id) return;
-    const advice = payload?.advice;
-    if (!advice || typeof advice !== 'object') {
-      throw new ApiError('服务端返回缺少 advice 字段', 0, payload);
-    }
-    renderRetrainingAdvice(body, advice, record);
-  } catch (error) {
-    if (card.dataset.runId !== record.id) return;
-    renderRetrainingAdviceError(body, error, record);
-  } finally {
-    if (button) button.disabled = false;
-  }
-}
-
-// The request body shape is pure logic (telemetry-core.js); this wrapper only
-// supplies the per-submission idempotency key, matching the run-creation flow.
-function retrainingRequestBody(record, advice, modelId) {
-  return SimTelemetryCore.retrainingRequest({
-    record,
-    advice,
-    modelId,
-    idempotencyKey:
-      globalThis.crypto?.randomUUID?.() ||
-      `retrain-${Date.now()}-${Math.random().toString(16).slice(2)}`,
-  });
-}
-
-/**
- * The operator-confirmed re-training action. This is the ONLY code path in the
- * advice panel that writes: it runs after an explicit click, shows an honest
- * confirmation, and aborts on cancel or on a missing model id. Nothing here is
- * reachable from rendering, loading, or opening the run detail.
- */
-async function submitRetrainingFromAdvice(record, advice) {
-  const suggested = advice?.suggestedTraining;
-  if (!suggested || typeof suggested !== 'object') return;
-  const button = $('run-retrain-submit');
-  const status = $('run-retrain-submit-status');
-  const setStatus = (message) => {
-    if (status) status.textContent = message;
+function startRunPreflight(run, artifact, registered = false) {
+  if (!canPreflightArtifact(run, artifact, registered) || !findPreflightRun({ runId: run.id })) return;
+  state.selectedModelId = run.modelId;
+  state.model = null;
+  state.compatibility = [];
+  state.activeDeployment = null;
+  state.deploymentIssue = null;
+  state.deploymentSource = {
+    modelId: run.modelId,
+    runId: run.id,
+    runTitle: runRecordTitle(run),
+    artifactId: registered ? artifact.id : undefined,
+    artifactSha256: artifact.sha256,
+    artifactLabel: registered ? [artifact.name || artifact.artifactId, artifact.version].filter(Boolean).join(' · ')
+      : String(artifact.format || '策略').toUpperCase() + ' 策略',
   };
-  const modelId = record?.modelId || selectedModel()?.id;
-  if (!modelId) {
-    // Fail closed: never POST a body whose model is unknown.
-    setStatus('无法发起重训：缺少模型 ID。已中止，未提交任何请求；请先在训练页选择模型。');
-    return;
-  }
-  const taskId = suggested.taskId ?? record?.taskId;
-  // The operator may have reshaped the suggestion (Bakusevych #29): the
-  // profile select defaults to the server's suggestion but is editable, and
-  // this submit honors whatever it currently says.
-  const selectedProfile = String($('run-retrain-profile')?.value || '');
-  const profile = selectedProfile || suggested.training?.profile || 'standard';
-  const acknowledged = await confirmAction({
-    title: '按建议发起重训',
-    note:
-      '即将提交一次新的本地训练（任务 ' +
-      (taskId ?? '未指定') +
-      '，档位 ' +
-      profile +
-      (selectedProfile && selectedProfile !== suggested.training?.profile
-        ? '（你已调整，非原始建议）'
-        : '') +
-      '）。\n这是操作员的显式动作：会真实发起一次本地强化学习训练；分析本身不会自动发起任何训练。',
-    approveLabel: '显式提交重训',
-  });
-  if (!acknowledged) {
-    setStatus('已取消：未提交任何请求。');
-    return;
-  }
-  const idleLabel = button ? button.textContent : '按当前档位发起重训';
-  if (button) {
-    button.disabled = true;
-    button.textContent = '提交中…';
-  }
-  setStatus('正在提交重训请求…');
-  try {
-    const requestBody = retrainingRequestBody(record, advice, modelId);
-    if (selectedProfile) requestBody.training = { ...requestBody.training, profile: selectedProfile };
-    if (state.projectId) requestBody.projectId = state.projectId;
-    const payload = await request('/sim2real/runs', {
-      method: 'POST',
-      body: JSON.stringify(requestBody),
-    });
-    const run = payload?.run || {};
-    setStatus(
-      '已提交：训练任务 ' +
-        String(run.id ?? '（服务端未返回 id）') +
-        ' 已创建，可在「记录与版本」中跟踪。',
-    );
-    showToast('重训请求已记录（操作员显式提交）', 'success');
-    await loadOverview({ quiet: true });
-  } catch (error) {
-    setStatus(
-      '提交失败：' +
-        (error instanceof Error ? error.message : '未知错误') +
-        '。可点击按钮重试；本面板不会自动重发。',
-    );
-    if (!(error instanceof ApiError && error.status === 401)) {
-      showToast(error instanceof Error ? error.message : '重训提交失败', 'error');
-    }
-  } finally {
-    if (button) {
-      button.disabled = false;
-      button.textContent = idleLabel || '按当前档位发起重训';
-    }
-  }
+  $('run-detail-dialog')?.close();
+  setView('deploy');
+  applyFlowChildDestination(FLOW_CHILD_CONTEXTS.preflight);
+  setFlowChild('preflight', { focus: false });
+  saveWorkspaceContext();
+  renderAll();
+  $('preflight-panel')?.scrollIntoView({ block: 'start' });
+  $('deploy-preflight-title')?.focus({ preventScroll: true });
+  void loadModelDetails(run.modelId);
 }
 
-function wireRunRetrainingAdvice(record) {
-  const card = $('run-retrain-card');
-  if (!card) return;
-  card.querySelector('#run-retrain-load')?.addEventListener('click', () => {
-    void loadRunRetrainingAdvice(record);
-  });
-}
-
-// ---- board sessions (structured board-run evidence) ------------------------
-// The session list is a read-only GET like the retraining advice: opening the
-// dialog never fires a POST, and every server string reaches the DOM through
-// textContent (retrainingElement), never an innerHTML template.
-function formatBoardSessionTimestamp(stamp) {
-  if (!stamp) return '未知';
-  const parsed = new Date(stamp);
-  return Number.isNaN(parsed.getTime()) ? String(stamp) : formatDate(parsed.toISOString());
-}
-
-function boardSessionStopLabel(session) {
-  if (!session.stoppedAt) return '中断（未见停止事件，如进程被杀）';
-  const reason = String(session.stopReason || 'unknown');
-  if (reason.startsWith('fault:')) return '故障：' + reason.slice('fault:'.length);
-  if (reason === 'operator-stop') return '操作员停止';
-  if (reason === 'sigterm') return '进程终止（sigterm）';
-  if (reason === 'telemetry-stale') return '遥测陈旧保护停止';
-  return reason;
-}
-
-function renderBoardSessions(body, sessions) {
-  body.replaceChildren();
-  const list = Array.isArray(sessions) ? sessions : [];
-  if (!list.length) {
-    body.append(
-      retrainingElement(
-        'p',
-        'run-retrain-summary',
-        '该 run 暂无上板会话记录：没有回传任何板端策略会话事件。先在 station 页完成一次策略 start→stop 并回传遥测。',
-      ),
-    );
-    return;
+function preflightArtifactReason(compatibility) {
+  if (!compatibility) return '';
+  if (compatibility.deployable) return '该制品的声明与目标板型匹配。运行时仍须校验实际制品。';
+  if (compatibility.status === 'requires-conversion') return '此制品需要为目标板型编译。请登记编译后的版本，从该版本重新预检。';
+  if (!compatibility.reason || !/[\u3400-\u9fff]/.test(compatibility.reason)) {
+    return '当前制品的运行时或目标板型信息不满足部署条件。请核对制品登记和目标板型。';
   }
-  const count = retrainingElement('p', 'run-retrain-meta', '共 ' + list.length + ' 个会话');
-  body.append(count);
-  list.forEach((session, index) => {
-    const attested = session?.attested === true;
-    const card = retrainingElement('div', 'run-board-session' + (attested ? '' : ' is-review-only'));
-    const head = retrainingElement('div', 'run-board-session-head');
-    head.append(retrainingElement('strong', null, '会话 #' + (index + 1)));
-    head.append(
-      retrainingElement(
-        'span',
-        'run-board-session-attest' + (attested ? ' is-attested' : ''),
-        attested ? 'attested' : 'review-only',
-      ),
-    );
-    if (session?.mock === true) {
-      head.append(retrainingElement('span', 'run-board-session-attest is-mock', 'mock'));
-    }
-    card.append(head);
-    const fields = [
-      ['会话 ID', String(session?.sessionId ?? '未知')],
-      ['开始', formatBoardSessionTimestamp(session?.startedAt)],
-      ['结束', boardSessionStopLabel(session)],
-      ['推理次数', session?.inferenceCount != null ? String(session.inferenceCount) : '未知'],
-      [
-        '平均推理延迟',
-        session?.inferMs != null && Number.isFinite(Number(session.inferMs))
-          ? Number(session.inferMs).toFixed(2) + ' ms'
-          : '未知',
-      ],
-      [
-        '发布命令数',
-        session?.published != null ? String(session.published) : '未知',
-      ],
-      [
-        '持续时长',
-        session?.durationSec != null && Number.isFinite(Number(session.durationSec))
-          ? session.durationSec.toFixed(1) + ' s'
-          : '未知',
-      ],
-      [
-        '控制频率',
-        session?.controlHz != null ? String(session.controlHz) + ' Hz' : '未知',
-      ],
-      [
-        '设备',
-        String(session?.deviceId ?? '未知'),
-      ],
-    ];
-    const grid = retrainingElement('div', 'run-detail-grid');
-    fields.forEach(([label, value]) => {
-      const field = retrainingElement('div', 'run-detail-field');
-      field.append(retrainingElement('span', null, label));
-      field.append(retrainingElement('strong', null, value));
-      grid.append(field);
-    });
-    card.append(grid);
-    const model = session?.model;
-    if (model && typeof model === 'object') {
-      const sha = String(model.sha256 ?? '');
-      const modelLine = [
-        model.provider ? String(model.provider) : null,
-        model.inputDim != null && model.outputDim != null
-          ? model.inputDim + '→' + model.outputDim
-          : null,
-        model.bytes != null ? Math.max(1, Math.round(Number(model.bytes) / 1024)) + 'KB' : null,
-        sha ? sha.slice(0, 12) : null,
-      ]
-        .filter(Boolean)
-        .join(' · ');
-      card.append(
-        retrainingElement(
-          'p',
-          'run-board-session-model',
-          '模型指纹：' + (modelLine || '事件未携带模型信息'),
-        ),
-      );
-    }
-    body.append(card);
-  });
-  body.append(
-    retrainingElement(
-      'p',
-      'run-retrain-advisory',
-      '上板会话是只读证据回放：读取不触发任何板端动作；未 attested 的会话不满足发布闸门。',
-    ),
+  const emptyTargetMatch = /^(.+?)\s*当前只登记面向\s+的板端目标。?$/.exec(compatibility.reason.trim());
+  if (emptyTargetMatch) {
+    const product = emptyTargetMatch[1].trim();
+    const target = compatibility.platformId ? `（${compatibility.platformId}）` : '';
+    return product === 'OriginMan'
+      ? `${product} 暂未开启平台托管的自动上板目标${target}；参考跟跳策略请从 Run 详情导出 RDK X5 CPU 离线部署包并在板端先执行只读自检。`
+      : `${product} 暂未登记平台托管的板端目标${target}。`;
+  }
+  return compatibility.reason;
+}
+
+function renderBoard() {
+  const summary = $('board-summary');
+  const steps = $('deploy-checks');
+  if (!summary || !steps) return;
+  const { source, sourceValid, model, device, agent, plan, key } = preflightContext();
+  const issue = state.deploymentIssue?.key === key ? state.deploymentIssue.message : '';
+  const busy = state.deploymentSubmitting;
+  const platform = device?.boardPlatform;
+  const boardStep = plan?.steps?.find((step) => step.id === 'board-passport');
+  const boardPassed = plan?.status !== 'running' && plan?.verification?.passed === true &&
+    plan.verification.mock !== true;
+  const deviceConnected = device?.status === 'connected';
+  const anyDevice = Boolean(state.overview?.devices?.length);
+  const canWrite = Boolean(state.overview && !state.authRequired && state.overview.integrations?.storage?.writable !== false);
+  $('deploy-source').hidden = !source && !model;
+  setText('deploy-source-title', source ? '本次制品' : '默认模型制品');
+  setText('deploy-source-name', source ? source.runTitle + ' · ' + source.artifactLabel : model ? modelLabel(model) : '');
+  setText('deploy-source-identity', source ? 'Run ' + source.runId + ' · SHA-256 ' + source.artifactSha256
+    : '从运行详情进入预检可指定某个制品版本。');
+  $('deploy-open-run').textContent = source ? '返回运行详情' : '选择运行制品';
+  $('deploy-open-run').disabled = Boolean(source && !findPreflightRun(source));
+  $('device-select').disabled = busy || !anyDevice;
+  const guestBoard = state.authRequired && !state.overview;
+  const deviceText = guestBoard
+    ? '登录后可连接并预检目标板卡'
+    : !state.overview ? '正在读取板卡状态' : !device
+    ? anyDevice ? '请选择目标板卡' : '还没有目标板卡'
+    : deviceConnected ? '设备在线' : '未检测到实时连接';
+  summary.replaceChildren(retrainingElement('strong', '', deviceText));
+  if (guestBoard) {
+    summary.append(retrainingElement('p', 'small-note', '游客模式支持浏览器仿真与示例回放；连接真机和保存预检计划需先登录工作区。'));
+    const loginCta = retrainingElement('a', 'button button-primary button-small', '登录工作区');
+    loginCta.href = withLocalReturnTo(safeLoginUrl(state.publicHealth?.ssoLoginUrl || `${BASE_PATH}/login`));
+    summary.append(loginCta);
+  }
+  if (device) {
+    summary.append(retrainingElement('p', 'small-note',
+      [platform || '板型待探测', device.lastCheckedAt ? '最近检查 ' + formatDate(device.lastCheckedAt) : '尚无连接检查'].join(' · ')));
+  }
+  if ((!device && !anyDevice && state.overview) || (device && !deviceConnected)) {
+    const manage = retrainingElement('button', 'button button-ghost button-small', device ? '检查设备连接' : '去设备管理登记');
+    manage.type = 'button';
+    manage.dataset.workspaceView = 'station';
+    summary.append(manage);
+  }
+  const check = (label, status, detail, stateName) => {
+    const row = retrainingElement('li', 'deploy-check');
+    row.dataset.state = stateName;
+    const title = retrainingElement('div', 'deploy-check-heading');
+    title.append(retrainingElement('strong', '', label), retrainingElement('span', '', status));
+    row.append(title, retrainingElement('p', 'small-note', detail));
+    return row;
+  };
+  const boardBlocked = boardStep?.status === 'blocked' || boardStep?.status === 'failed';
+  const result = plan?.compatibility;
+  steps.replaceChildren(
+    check('目标设备', !device ? '待选择' : !platform ? '待探测' : deviceConnected ? '已识别' : '连接待确认',
+      !device ? '选择或登记用于这次预检的板卡。' : !platform ? '先探测板型，获取实际硬件目标。'
+        : deviceConnected ? '已读取板型和近期连接状态。' : '登记信息仍可用。执行预检时会重新尝试连接。',
+      deviceConnected && platform ? 'ready' : 'waiting'),
+    check('板端环境', busy === 'probe' || plan?.status === 'running' ? '检查中' : boardPassed ? '已通过'
+        : boardBlocked ? '受阻' : agent?.available === true ? '待执行' : '未就绪',
+      boardPassed ? '架构、Python、TROS 和磁盘检查通过 · ' + formatDate(plan.verification.checkedAt)
+        : boardBlocked ? boardStep.detail || plan.summary
+          : agent?.available !== true ? '板端检查通道不可用。请在设备管理确认连接与 BoardAgent。'
+            : '读取架构、Python、TROS 和可用磁盘。',
+      boardPassed ? 'ready' : boardBlocked ? 'blocked' : 'waiting'),
+    check('制品兼容性', !sourceValid ? '受阻' : !result ? '待检查' : result.deployable ? '匹配' : '受阻',
+      !sourceValid ? '原制品已变更或不可用。请返回运行详情重新选择。'
+        : preflightArtifactReason(result) || '生成计划后核对该制品与目标板型。',
+      !sourceValid || (result && !result.deployable) ? 'blocked' : result?.deployable ? 'ready' : 'waiting'),
   );
+  const hint = busy === 'plan' ? '正在生成预检计划…' : busy === 'probe' ? '正在执行板端只读检查…'
+    : busy === 'detect' ? '正在探测板型…'
+    : issue || (state.authRequired ? '请登录后选择设备并生成预检计划。'
+      : !state.overview ? '正在读取模型和设备状态…'
+      : !canWrite ? '工作区台账暂不可写，恢复后才能保存预检计划。'
+      : !sourceValid ? '返回原运行详情重新选择制品。'
+      : !model ? '先在训练页登记模型契约。'
+      : !device ? deviceText
+      : !platform ? '先探测板型，再生成预检计划。'
+      : boardPassed ? plan.summary
+      : boardBlocked ? '板端检查受阻，请查看上方原因后重试。'
+      : !plan ? '确认目标板卡后，生成预检计划。'
+      : agent?.available !== true ? '已生成计划，板端检查通道就绪后可执行。'
+      : '已生成计划，可以执行板端只读检查。');
+  setActionHint('deploy-action-hint', issue || !sourceValid || boardBlocked || result?.deployable === false
+    ? 'blocked' : boardPassed ? 'ready' : 'waiting', hint);
+  const detect = $('detect-button');
+  const create = $('plan-button');
+  const execute = $('preflight-button');
+  detect.disabled = Boolean(busy || !device || agent?.available !== true);
+  detect.title = guestBoard
+    ? '请先登录工作区并连接目标板卡'
+    : !device
+      ? '请先在设备管理中添加并选择目标板卡'
+      : agent?.available !== true
+        ? '板端检查通道暂不可用，请确认设备在线'
+        : '探测目标板卡的硬件型号与架构';
+  create.disabled = Boolean(busy || !canWrite || !model || !platform || !sourceValid || plan?.status === 'running');
+  create.title = guestBoard
+    ? '请先登录工作区后再生成预检计划'
+    : !model
+      ? '请先选择或登记模型版本'
+      : !platform
+        ? '请先选择并探测目标板卡型号'
+        : !canWrite
+          ? '当前工作区台账暂不可写'
+          : '生成当前模型与板卡的只读预检计划';
+  create.textContent = plan ? '② 重新生成计划' : '② 生成预检计划';
+  execute.disabled = Boolean(busy || !canWrite || !plan || ['running', 'completed'].includes(plan.status) || agent?.available !== true);
+  execute.title = guestBoard
+    ? '请先登录工作区并生成预检计划'
+    : !plan
+      ? '请先点击“② 生成预检计划”'
+      : agent?.available !== true
+        ? '板端检查通道暂不可用，请确认板卡在线'
+        : '执行只读硬件与环境预检（不会驱动电机）';
+  create.classList.toggle('button-primary', !plan);
+  create.classList.toggle('button-ghost', Boolean(plan));
+  execute.classList.toggle('button-primary', Boolean(plan));
+  execute.classList.toggle('button-ghost', !plan);
+  execute.textContent = boardPassed || boardBlocked ? '③ 重新执行板端检查' : '③ 执行只读预检';
 }
 
-function renderBoardSessionsError(body, error) {
-  const payload = error instanceof ApiError ? error.payload : null;
-  const notFound =
-    (error instanceof ApiError && error.status === 404) ||
-    (payload && typeof payload === 'object' && payload.error === 'SIM2REAL_RUN_NOT_FOUND');
-  const box = retrainingElement('div', 'run-retrain-error' + (notFound ? ' is-not-found' : ''));
-  box.append(retrainingElement('strong', null, notFound ? '运行记录不存在' : '暂时无法读取上板会话'));
-  box.append(
-    retrainingElement(
-      'p',
-      null,
-      notFound
-        ? String(
-            (payload && typeof payload === 'object' && payload.message) ||
-              '运行记录不存在，或不属于当前账号——可能已被清理，请刷新记录列表后重试。',
-          )
-        : (error instanceof Error ? error.message : '未知错误') +
-            '。请稍后重试；本面板不会改动任何运行状态。',
-    ),
-  );
-  const retry = retrainingElement('button', 'button button-ghost button-small', '重试');
-  retry.type = 'button';
-  retry.id = 'run-board-sessions-retry';
-  box.append(retry);
-  body.replaceChildren(box);
-}
-
-async function loadRunBoardSessions(record) {
-  const card = $('run-board-sessions');
-  if (!card || card.dataset.runId !== record.id) return;
-  const body = card.querySelector('#run-board-sessions-body');
-  const button = card.querySelector('#run-board-sessions-load');
-  if (!body) return;
-  if (button) button.disabled = true;
-  body.replaceChildren(
-    retrainingElement('p', 'run-retrain-summary', '读取中：正在拉取板端策略会话事件…'),
-  );
-  try {
-    const payload = await request(
-      '/sim2real/runs/' + encodeURIComponent(record.id) + '/board-sessions',
-    );
-    if (card.dataset.runId !== record.id) return;
-    const sessions = payload?.sessions;
-    if (!Array.isArray(sessions)) {
-      throw new ApiError('服务端返回缺少 sessions 数组', 0, payload);
-    }
-    renderBoardSessions(body, sessions);
-  } catch (error) {
-    if (card.dataset.runId !== record.id) return;
-    renderBoardSessionsError(body, error);
-    const retry = body.querySelector('#run-board-sessions-retry');
-    if (retry) {
-      retry.addEventListener('click', () => {
-        void loadRunBoardSessions(record);
-      });
-    }
-  } finally {
-    if (button) button.disabled = false;
-  }
-}
-
-function wireRunBoardSessions(record) {
-  const card = $('run-board-sessions');
-  if (!card) return;
-  card.querySelector('#run-board-sessions-load')?.addEventListener('click', () => {
-    void loadRunBoardSessions(record);
-  });
-}
-
-// ---- granular feedback (Amershi G15) ----------------------------------------
-// One shared control for every feedback surface: two closed verdicts plus an
-// optional bounded note. It posts exactly once per explicit click and reports
-// inline; feedback is operational telemetry and never unlocks or gates
-// anything, so failures degrade to an inline retry hint, never a modal.
-function feedbackElement(tag, className, text) {
-  return retrainingElement(tag, className, text);
-}
-
-const FEEDBACK_NOTE_LIMIT = 600;
-
-async function submitWorkspaceFeedback(surface, verdict, note, runId) {
-  return request('/sim2real/feedback', {
-    method: 'POST',
-    body: JSON.stringify({
-      surface,
-      verdict,
-      ...(note ? { note } : {}),
-      ...(runId ? { runId } : {}),
-    }),
-  });
-}
-
-/**
- * Append a feedback control into `mount`. `surface` and `runId` follow the
- * server's closed contract; verdicts are fixed ('accurate' | 'inaccurate').
- * All nodes are built via createElement/textContent — no innerHTML — so
- * nothing the user types can execute markup.
- */
-function wireFeedbackControl(mount, { surface, runId, contextLabel }) {
-  if (!mount || mount.dataset.feedbackWired === '1') return;
-  mount.dataset.feedbackWired = '1';
-
-  const box = feedbackElement('div', 'feedback-control');
-  box.append(feedbackElement('strong', 'feedback-control-title', '这条信息准确吗？'));
-  if (contextLabel) {
-    box.append(feedbackElement('small', 'feedback-control-context', String(contextLabel)));
-  }
-
-  const actions = feedbackElement('div', 'feedback-control-actions');
-  const note = document.createElement('textarea');
-  note.className = 'feedback-control-note';
-  note.rows = 2;
-  note.maxLength = FEEDBACK_NOTE_LIMIT;
-  note.setAttribute('aria-label', '补充说明（可选）');
-  note.placeholder = '可选：说明哪里不准确，最多 ' + FEEDBACK_NOTE_LIMIT + ' 字';
-  const status = feedbackElement('span', 'feedback-control-status', '');
-  status.setAttribute('role', 'status');
-  status.setAttribute('aria-live', 'polite');
-
-  const buttons = [
-    { verdict: 'accurate', label: '准确', className: 'feedback-vote-accurate' },
-    { verdict: 'inaccurate', label: '不准确', className: 'feedback-vote-inaccurate' },
-  ].map(({ verdict, label, className }) => {
-    const button = feedbackElement('button', 'button button-ghost button-small ' + className, label);
-    button.type = 'button';
-    button.addEventListener('click', () => {
-      const trimmed = (note.value || '').trim();
-      if (trimmed.length > FEEDBACK_NOTE_LIMIT) {
-        status.textContent = '备注超过 ' + FEEDBACK_NOTE_LIMIT + ' 字上限，请精简后重试。';
-        return;
-      }
-      for (const other of actions.querySelectorAll('button')) other.disabled = true;
-      button.textContent = '提交中…';
-      status.textContent = '';
-      void (async () => {
-        try {
-          await submitWorkspaceFeedback(surface, verdict, trimmed, runId);
-          status.textContent = verdict === 'accurate' ? '已记录：感谢确认。' : '已记录：感谢指出，会用于改进建议质量。';
-          note.value = '';
-          box.classList.add('is-submitted');
-          showToast('反馈已记录', 'success');
-        } catch (error) {
-          status.textContent =
-            '反馈暂未保存：' +
-            (error instanceof Error ? error.message : '未知错误') +
-            '。可再点一次重试。';
-          showToast('反馈提交失败', 'error');
-        } finally {
-          for (const other of actions.querySelectorAll('button')) other.disabled = false;
-          button.textContent = label;
-        }
-      })();
-    });
-    return button;
-  });
-
-  actions.append(...buttons, note, status);
-  box.append(actions);
-  mount.append(box);
-}
-
-/** Run-detail dialog: feedback anchored to this run record. */
-function wireRunRecordFeedback(record) {
-  const dialog = $('run-detail-dialog');
-  if (!dialog) return;
-  const body = $('run-detail-body');
-  if (!body) return;
-  let mount = document.getElementById('run-record-feedback');
-  if (!mount) {
-    mount = feedbackElement('div', 'run-record-feedback');
-    mount.id = 'run-record-feedback';
-    body.append(mount);
-  } else {
-    // Reopening a different record resets the wiring so the runId stays true.
-    mount.replaceChildren();
-    delete mount.dataset.feedbackWired;
-  }
-  wireFeedbackControl(mount, {
-    surface: 'run-record',
-    runId: record?.id,
-    contextLabel: '针对当前打开的运行记录',
-  });
-}
-
-// ---- feedback reliance summary (Bakusevych #38 / Amershi G17) ---------------
-// Closes the feedback loop visibly: after a verdict is recorded the user can
-// see what feedback added up to (counts + accuracy share per surface). The
-// panel is passive and owner-scoped; failures degrade to a retry button,
-// never to fabricated numbers.
-const FEEDBACK_SUMMARY_SURFACE_LABELS = {
-  'retraining-advice': '重训建议',
-  'agent-reply': 'Agent 回复',
-  'run-record': '运行记录',
-};
-
-function renderFeedbackSummary(mount, summary) {
-  mount.replaceChildren();
-  const total = Number(summary?.total) || 0;
-  if (!total) {
-    mount.append(
-      feedbackElement(
-        'p',
-        'feedback-summary-empty',
-        '还没有已记录的反馈。你在评测结果、运行记录和 Agent 回复下的「准确 / 不准确」会汇总到这里。',
-      ),
-    );
-    return;
-  }
-  const accurate = Number(summary?.accurate) || 0;
-  const share = Math.round((accurate / total) * 100);
-  const head = feedbackElement('div', 'feedback-summary-head');
-  head.append(
-    feedbackElement(
-      'strong',
-      'feedback-summary-title',
-      `近 ${String(summary?.windowDays || 30)} 天反馈汇总`,
-    ),
-    feedbackElement(
-      'span',
-      'feedback-summary-share' + (share >= 70 ? ' is-positive' : share <= 40 ? 'is-negative' : ''),
-      `${total} 条 · 准确 ${share}%`,
-    ),
-  );
-  mount.append(head);
-  const list = feedbackElement('div', 'feedback-summary-rows');
-  for (const row of Array.isArray(summary?.bySurface) ? summary.bySurface : []) {
-    const item = feedbackElement('div', 'feedback-summary-row');
-    const label =
-      FEEDBACK_SUMMARY_SURFACE_LABELS[row?.surface] || String(row?.surface || '其他');
-    item.append(feedbackElement('span', 'feedback-summary-row-label', label));
-    const accurateCount = Number(row?.accurate) || 0;
-    const totalCount = Number(row?.total) || 0;
-    const bar = feedbackElement('div', 'feedback-summary-bar');
-    const fill = document.createElement('i');
-    fill.style.width = totalCount ? `${Math.round((accurateCount / totalCount) * 100)}%` : '0%';
-    bar.append(fill);
-    item.append(bar);
-    item.append(
-      feedbackElement(
-        'span',
-        'feedback-summary-row-value',
-        `${accurateCount}/${totalCount} 准确`,
-      ),
-    );
-    list.append(item);
-  }
-  mount.append(list);
-  mount.append(
-    feedbackElement(
-      'p',
-      'feedback-summary-note',
-      '反馈仅用于改进建议质量（运营遥测），不参与发布或晋级闸门。',
-    ),
-  );
-}
-
-async function loadFeedbackSummary() {
-  const mount = $('feedback-summary');
-  if (!mount || mount.dataset.loading === '1') return;
-  mount.dataset.loading = '1';
-  try {
-    const payload = await request('/sim2real/feedback/summary');
-    renderFeedbackSummary(mount, payload?.summary);
-  } catch (error) {
-    mount.replaceChildren();
-    const retry = feedbackElement('button', 'button button-ghost button-small', '重新加载');
-    retry.type = 'button';
-    retry.addEventListener('click', () => {
-      delete mount.dataset.loading;
-      void loadFeedbackSummary();
-    });
-    mount.append(
-      feedbackElement(
-        'p',
-        'feedback-summary-error',
-        '反馈汇总暂不可用：' + (error instanceof Error ? error.message : '未知错误') + '。',
-      ),
-      retry,
-    );
-  } finally {
-    delete mount.dataset.loading;
-  }
-}
+// Records list, run detail dialog, retraining advisor, board-sessions audit,
+// and workspace feedback controls now live in workbench-records-view.js.
 
 // Lazy load on first expand: the summary is only worth a request when the
 // operator actually opens the panel; every later expand re-fetches so the
@@ -5572,6 +3886,11 @@ function hasPersistedEvaluation(run) {
   return SimTelemetryCore.hasPersistedEvaluation(run);
 }
 
+function canOpenRunReplay(run) {
+  return hasPersistedEvaluation(run) || currentTelemetry()?.publishedRunId === run.id ||
+    (run.status === 'completed' && run.backend === 'local' && run.mock === false);
+}
+
 function hasRealEvaluation(evidence, run) {
   return SimTelemetryCore.hasRealEvaluation(evidence, run);
 }
@@ -5585,1792 +3904,24 @@ function hasReleaseGradeEvidence(evidence, run) {
   return SimTelemetryCore.hasReleaseGradeEvidence(evidence, run);
 }
 
-// --- Telemetry visuals ------------------------------------------------------
-// Reward timeline + observation/action heatmaps, drawn on fixed-resolution
-// canvases that CSS scales to the panel width. Zero dependencies, fully
-// synchronous, and driven only by locally imported raw samples — a persisted
-// replay summary alone never fabricates a curve.
-
-const TELEMETRY_REWARD_CANVAS_W = 720;
-const TELEMETRY_REWARD_CANVAS_H = 200;
-const TELEMETRY_HEATMAP_CANVAS_W = 720;
-const TELEMETRY_HEATMAP_CANVAS_H = 240;
-const HEATMAP_MAX_COLUMNS = 360;
-const HEATMAP_MAX_ROWS = 48;
-
-const CANVAS_TEXT_STYLE = '9px ui-monospace, SFMono-Regular, Menlo, monospace';
-const CANVAS_TEXT_COLOR = 'rgba(85, 86, 79, 0.95)';
-
-function clearCanvas(canvas, width, height) {
-  if (!canvas || typeof canvas.getContext !== 'function') return null;
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
-  ctx.clearRect(0, 0, width, height);
-  return ctx;
-}
-
-function drawCanvasPlaceholder(ctx, width, height, message) {
-  ctx.fillStyle = CANVAS_TEXT_COLOR;
-  ctx.font = CANVAS_TEXT_STYLE;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(message, width / 2, height / 2);
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'alphabetic';
-}
-
-// The diverging heatmap scale lives in telemetry-core.js.
-function telemetryDivergingColor(value) {
-  return SimTelemetryCore.telemetryDivergingColor(value);
-}
-
-function drawTelemetryRewardTimeline(samples, playheadIndex) {
-  const ctx = clearCanvas(
-    $('telemetry-reward-canvas'),
-    TELEMETRY_REWARD_CANVAS_W,
-    TELEMETRY_REWARD_CANVAS_H,
-  );
-  if (!ctx) return;
-  const width = TELEMETRY_REWARD_CANVAS_W;
-  const height = TELEMETRY_REWARD_CANVAS_H;
-  const plotLeft = 38;
-  const plotRight = width - 10;
-  const plotTop = 12;
-  const plotBottom = height - 20;
-  const plotWidth = plotRight - plotLeft;
-  const plotHeight = plotBottom - plotTop;
-  const tFirst = samples[0].t;
-  const tLast = samples[samples.length - 1].t;
-  const tSpan = tLast - tFirst || 1;
-  const rewarded = samples.filter((sample) => typeof sample.reward === 'number');
-  if (!rewarded.length) {
-    drawCanvasPlaceholder(ctx, width, height, '该遥测不含 reward 字段，无法绘制奖励曲线');
-    setText('telemetry-reward-note', '当前样本没有 reward 数值，仅能绘制观测 / 动作热力图。');
-    return;
-  }
-  setText(
-    'telemetry-reward-note',
-    '奖励为逐帧原始值；跌倒 / 完成标记取自样本 done / fall 字段。',
-  );
-  // Bucket-average down to at most one point per pixel column.
-  const maxPoints = Math.max(2, Math.floor(plotWidth / 2));
-  const points = [];
-  if (rewarded.length <= maxPoints) {
-    for (const sample of rewarded) points.push([sample.t, sample.reward]);
-  } else {
-    for (let i = 0; i < maxPoints; i++) {
-      const start = Math.floor((i * rewarded.length) / maxPoints);
-      const end = Math.max(start + 1, Math.floor(((i + 1) * rewarded.length) / maxPoints));
-      let sum = 0;
-      let tSum = 0;
-      let count = 0;
-      for (let j = start; j < end && j < rewarded.length; j++) {
-        sum += rewarded[j].reward;
-        tSum += rewarded[j].t;
-        count += 1;
-      }
-      if (count) points.push([tSum / count, sum / count]);
-    }
-  }
-  let rewardMin = Math.min(0, ...points.map(([, reward]) => reward));
-  let rewardMax = Math.max(0, ...points.map(([, reward]) => reward));
-  if (rewardMin === rewardMax) {
-    rewardMax = rewardMin + 1;
-  } else {
-    const padding = (rewardMax - rewardMin) * 0.08;
-    rewardMin -= padding;
-    rewardMax += padding;
-  }
-  const xOf = (t) => plotLeft + ((t - tFirst) / tSpan) * plotWidth;
-  const yOf = (reward) =>
-    plotBottom - ((reward - rewardMin) / (rewardMax - rewardMin)) * plotHeight;
-  ctx.strokeStyle = 'rgba(28, 28, 26, 0.12)';
-  ctx.lineWidth = 1;
-  ctx.font = CANVAS_TEXT_STYLE;
-  ctx.fillStyle = CANVAS_TEXT_COLOR;
-  for (const reward of [rewardMin, 0, rewardMax]) {
-    if (reward <= rewardMin || reward >= rewardMax) continue;
-    const y = Math.round(yOf(reward)) + 0.5;
-    ctx.beginPath();
-    ctx.moveTo(plotLeft, y);
-    ctx.lineTo(plotRight, y);
-    ctx.stroke();
-    ctx.fillText(reward.toFixed(2), 4, y + 3);
-  }
-  ctx.fillText(rewardMin.toFixed(2), 4, plotBottom + 3);
-  ctx.fillText(rewardMax.toFixed(2), 4, plotTop + 3);
-  // done / fall event markers along the bottom edge.
-  for (const sample of samples) {
-    const x = xOf(sample.t);
-    if (sample.fall) {
-      ctx.fillStyle = 'rgba(220, 38, 38, 0.85)';
-      ctx.fillRect(x - 1, plotBottom - 7, 2, 7);
-    } else if (sample.done) {
-      ctx.fillStyle = 'rgba(70, 160, 98, 0.35)';
-      ctx.fillRect(x - 1, plotTop, 1, plotHeight);
-    }
-  }
-  ctx.beginPath();
-  points.forEach(([t, reward], index) => {
-    const x = xOf(t);
-    const y = yOf(reward);
-    if (index === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
-  });
-  const gradient = ctx.createLinearGradient(0, plotTop, 0, plotBottom);
-  gradient.addColorStop(0, 'rgba(240, 90, 26, 0.16)');
-  gradient.addColorStop(1, 'rgba(240, 90, 26, 0)');
-  ctx.lineTo(xOf(points[points.length - 1][0]), plotBottom);
-  ctx.lineTo(xOf(points[0][0]), plotBottom);
-  ctx.closePath();
-  ctx.fillStyle = gradient;
-  ctx.fill();
-  ctx.beginPath();
-  points.forEach(([t, reward], index) => {
-    const x = xOf(t);
-    const y = yOf(reward);
-    if (index === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
-  });
-  ctx.strokeStyle = 'rgba(240, 90, 26, 0.95)';
-  ctx.lineWidth = 1.6;
-  ctx.stroke();
-  ctx.fillStyle = CANVAS_TEXT_COLOR;
-  ctx.textAlign = 'center';
-  ctx.fillText(formatTelemetrySeconds(tFirst), plotLeft + 16, height - 6);
-  ctx.fillText(formatTelemetrySeconds(tLast), plotRight - 16, height - 6);
-  ctx.textAlign = 'left';
-  // Playhead from the unified scrub timeline: same x-scale as the curve.
-  if (Number.isInteger(playheadIndex) && playheadIndex >= 0 && playheadIndex < samples.length) {
-    const x = xOf(samples[playheadIndex].t);
-    ctx.strokeStyle = 'rgba(96, 165, 250, 0.95)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(x, plotTop);
-    ctx.lineTo(x, plotBottom);
-    ctx.stroke();
-    const reward = Number(samples[playheadIndex].reward);
-    if (Number.isFinite(reward)) {
-      ctx.fillStyle = 'rgba(96, 165, 250, 1)';
-      ctx.beginPath();
-      ctx.arc(x, yOf(reward), 3, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-}
-
-function drawTelemetryHeatmap(samples, key, canvasId, captionId, playheadIndex) {
-  const ctx = clearCanvas(
-    $(canvasId),
-    TELEMETRY_HEATMAP_CANVAS_W,
-    TELEMETRY_HEATMAP_CANVAS_H,
-  );
-  if (!ctx) return null;
-  const width = TELEMETRY_HEATMAP_CANVAS_W;
-  const height = TELEMETRY_HEATMAP_CANVAS_H;
-  const vectors = samples.map((sample) => (Array.isArray(sample[key]) ? sample[key] : null));
-  const withVectors = vectors.filter(Boolean);
-  if (!withVectors.length) {
-    drawCanvasPlaceholder(ctx, width, height, '该遥测不含 ' + key + ' 字段');
-    setText(captionId, '—');
-    return null;
-  }
-  const fullDims = withVectors.reduce((max, v) => Math.max(max, v.length), 0);
-  const dims = Math.min(fullDims, HEATMAP_MAX_ROWS);
-  const columns = Math.min(samples.length, HEATMAP_MAX_COLUMNS);
-  const plotLeft = 30;
-  const plotTop = 8;
-  const plotRight = width - 8;
-  const plotBottom = height - 16;
-  const plotWidth = plotRight - plotLeft;
-  const plotHeight = plotBottom - plotTop;
-  const cellWidth = plotWidth / columns;
-  const cellHeight = plotHeight / dims;
-  let absMax = 0;
-  for (let col = 0; col < columns; col++) {
-    const vector = vectors[Math.min(samples.length - 1, Math.floor((col * samples.length) / columns))];
-    if (!vector) continue;
-    for (let dim = 0; dim < dims; dim++) {
-      const value = Number(vector[dim]);
-      if (Number.isFinite(value)) absMax = Math.max(absMax, Math.abs(value));
-    }
-  }
-  if (absMax === 0) absMax = 1;
-  for (let col = 0; col < columns; col++) {
-    const vector = vectors[Math.min(samples.length - 1, Math.floor((col * samples.length) / columns))];
-    if (!vector) continue;
-    for (let dim = 0; dim < dims; dim++) {
-      const value = Number(vector[dim]);
-      if (!Number.isFinite(value)) continue;
-      ctx.fillStyle = telemetryDivergingColor(value / absMax);
-      ctx.fillRect(
-        plotLeft + col * cellWidth,
-        plotTop + dim * cellHeight,
-        Math.max(1, cellWidth),
-        Math.max(1, cellHeight),
-      );
-    }
-  }
-  ctx.font = CANVAS_TEXT_STYLE;
-  ctx.fillStyle = CANVAS_TEXT_COLOR;
-  const labelStep = dims > 16 ? 6 : 3;
-  for (let dim = 0; dim < dims; dim += labelStep) {
-    ctx.fillText(String(dim), 6, plotTop + dim * cellHeight + cellHeight);
-  }
-  const tFirst = samples[0].t;
-  const tLast = samples[samples.length - 1].t;
-  ctx.textAlign = 'center';
-  ctx.fillText(formatTelemetrySeconds(tFirst), plotLeft + 18, height - 4);
-  ctx.fillText(formatTelemetrySeconds(tLast), plotRight - 18, height - 4);
-  ctx.textAlign = 'left';
-  // Playhead from the unified scrub timeline: highlight the column that the
-  // current sample maps to, in the same downsampling grid the cells use.
-  if (Number.isInteger(playheadIndex) && playheadIndex >= 0 && playheadIndex < samples.length) {
-    const column = Math.min(columns - 1, Math.floor((playheadIndex * columns) / samples.length));
-    const x = plotLeft + column * cellWidth;
-    ctx.strokeStyle = 'rgba(96, 165, 250, 0.95)';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(x + 0.5, plotTop + 0.5, Math.max(1.5, cellWidth), plotHeight);
-  }
-  const dimsLabel = (fullDims > HEATMAP_MAX_ROWS ? '前 ' + HEATMAP_MAX_ROWS + ' 维' : fullDims + ' 维') + ' × ' + samples.length + ' 帧';
-  setText(captionId, dimsLabel);
-  return { absMax, truncated: fullDims > HEATMAP_MAX_ROWS };
-}
-
-// --- Episode health check ---------------------------------------------------
-// episode 长度分布 + 离群标记（对标 LeRobot visualize_dataset 的数据体检模式）。
-// episode 以 done/fall 事件切分；没有边界标记的样本算作单个未闭合 episode，
-// 如实标注而不是猜边界。离群 = |长度 - 中位数| > 3 × MAD（中位绝对偏差）。
-
-const TELEMETRY_EPISODES_CANVAS_W = 720;
-const TELEMETRY_EPISODES_CANVAS_H = 180;
-
-function telemetryEpisodeLengths(samples) {
-  if (!Array.isArray(samples) || !samples.length) return { episodes: [], closed: false };
-  const episodes = [];
-  let current = 0;
-  let closed = false;
-  for (const sample of samples) {
-    current += 1;
-    if (sample && (sample.done || sample.fall)) {
-      episodes.push(current);
-      current = 0;
-      closed = true;
-    }
-  }
-  if (current > 0) episodes.push(current);
-  return { episodes, closed };
-}
-
-function episodeOutlierThresholds(lengths) {
-  if (lengths.length < 3) return null;
-  const sorted = [...lengths].sort((a, b) => a - b);
-  const median = sorted[Math.floor(sorted.length / 2)];
-  const deviations = sorted.map((value) => Math.abs(value - median)).sort((a, b) => a - b);
-  const mad = deviations[Math.floor(deviations.length / 2)];
-  // A degenerate MAD (identical episodes) means no outlier is detectable.
-  if (!mad) return null;
-  return { median, mad, low: median - 3 * mad, high: median + 3 * mad };
-}
-
-function drawTelemetryEpisodes(samples) {
-  const block = $('telemetry-episodes-block');
-  const canvas = $('telemetry-episodes-canvas');
-  const ctx = block && canvas ? clearCanvas(canvas, TELEMETRY_EPISODES_CANVAS_W, TELEMETRY_EPISODES_CANVAS_H) : null;
-  if (!ctx) return;
-  const { episodes, closed } = telemetryEpisodeLengths(samples);
-  const width = TELEMETRY_EPISODES_CANVAS_W;
-  const height = TELEMETRY_EPISODES_CANVAS_H;
-  if (episodes.length < 2) {
-    block.hidden = true;
-    return;
-  }
-  block.hidden = false;
-  const plotLeft = 38;
-  const plotRight = width - 10;
-  const plotTop = 12;
-  const plotBottom = height - 22;
-  const plotWidth = plotRight - plotLeft;
-  const plotHeight = plotBottom - plotTop;
-  const lengthMax = Math.max(...episodes);
-  const thresholds = episodeOutlierThresholds(episodes);
-  // Histogram: episode lengths bucketed on the x axis, count on the y axis.
-  const bins = Math.min(24, Math.max(6, Math.ceil(Math.sqrt(episodes.length))));
-  const counts = new Array(bins).fill(0);
-  let outliers = 0;
-  for (const length of episodes) {
-    const bin = Math.min(bins - 1, Math.floor((length / (lengthMax || 1)) * bins));
-    counts[bin] += 1;
-    if (thresholds && (length < thresholds.low || length > thresholds.high)) outliers += 1;
-  }
-  const countMax = Math.max(...counts, 1);
-  const binWidth = plotWidth / bins;
-  ctx.font = CANVAS_TEXT_STYLE;
-  ctx.fillStyle = CANVAS_TEXT_COLOR;
-  for (const [value, y] of [
-    [countMax, plotTop],
-    [Math.round(countMax / 2), plotTop + plotHeight / 2],
-  ]) {
-    ctx.fillText(String(value), 4, y + 3);
-  }
-  ctx.strokeStyle = 'rgba(28, 28, 26, 0.12)';
-  ctx.lineWidth = 1;
-  for (let bin = 0; bin < bins; bin += 1) {
-    if (!counts[bin]) continue;
-    const barHeight = (counts[bin] / countMax) * plotHeight;
-    const x = plotLeft + bin * binWidth;
-    ctx.fillStyle = 'rgba(85, 221, 176, 0.55)';
-    ctx.fillRect(x + 1, plotBottom - barHeight, Math.max(1, binWidth - 2), barHeight);
-  }
-  // Outlier markers: each outlying episode plotted at its own length.
-  if (thresholds) {
-    ctx.fillStyle = 'rgba(220, 38, 38, 0.9)';
-    for (const length of episodes) {
-      if (length >= thresholds.low && length <= thresholds.high) continue;
-      const x = plotLeft + (length / (lengthMax || 1)) * plotWidth;
-      ctx.beginPath();
-      ctx.arc(x, plotBottom - 4, 2.5, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    if (thresholds.high < lengthMax) {
-      const x = plotLeft + (thresholds.high / (lengthMax || 1)) * plotWidth;
-      ctx.strokeStyle = 'rgba(220, 38, 38, 0.5)';
-      ctx.setLineDash([4, 3]);
-      ctx.beginPath();
-      ctx.moveTo(x, plotTop);
-      ctx.lineTo(x, plotBottom);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-  }
-  ctx.fillStyle = CANVAS_TEXT_COLOR;
-  ctx.textAlign = 'center';
-  ctx.fillText('短', plotLeft + 8, height - 6);
-  ctx.fillText('长', plotRight - 8, height - 6);
-  ctx.textAlign = 'left';
-  setText(
-    'telemetry-episodes-caption',
-    `episode 长度分布 · ${episodes.length} 段${closed ? '' : ' · 最后一段未闭合'}${outliers ? ` · ${outliers} 段离群` : ''}`,
-  );
-  setText(
-    'telemetry-episodes-note',
-    thresholds
-      ? `episode 以 done/fall 事件切分；红点为离群 episode（与中位数 ${thresholds.median} 帧相差超过 3×MAD=${thresholds.mad} 帧）。`
-      : 'episode 以 done/fall 事件切分；各段长度一致或样本过少，未做离群判定。',
-  );
-}
-
-// --- Unified scrub timeline -------------------------------------------------
-// 一条时间轴同步三个视图（reward 曲线 / 观测与动作热力图 / 相机帧与逐帧回放），
-// 对标 Rerun / LeRobot visualize_dataset 的同步 scrub 模式。位置状态来自
-// state.replay.index（与逐帧回放播放器共用同一位置源），这里只负责把三个
-// 画布和文案同步到同一帧。
-
-function telemetryScrubMax(samples) {
-  return Math.max(0, samples.length - 1);
-}
-
-function renderTelemetryScrub() {
-  const scrub = $('telemetry-scrub');
-  const input = $('telemetry-scrub-input');
-  if (!scrub || !input) return;
-  const evidence = currentTelemetry();
-  const samples = Array.isArray(evidence?.samples) ? evidence.samples : null;
-  if (!samples || !samples.length) {
-    scrub.hidden = true;
-    input.disabled = true;
-    return;
-  }
-  scrub.hidden = false;
-  const max = telemetryScrubMax(samples);
-  input.max = String(max);
-  input.value = String(Math.min(state.replay.index, max));
-  input.disabled = false;
-  const frame = samples[Math.min(state.replay.index, max)];
-  setText(
-    'telemetry-scrub-position',
-    `${formatTelemetrySeconds(frame ? frame.t : 0)} · 帧 ${Math.min(state.replay.index + 1, samples.length)} / ${samples.length}`,
-  );
-}
-
-function syncTelemetryVisualsToReplayIndex() {
-  const evidence = currentTelemetry();
-  const samples = Array.isArray(evidence?.samples) ? evidence.samples : null;
-  if (!samples || !samples.length) return;
-  const playheadIndex = Math.min(state.replay.index, samples.length - 1);
-  drawTelemetryRewardTimeline(samples, playheadIndex);
-  drawTelemetryHeatmap(samples, 'observation', 'telemetry-obs-heatmap', 'telemetry-obs-caption', playheadIndex);
-  drawTelemetryHeatmap(samples, 'action', 'telemetry-action-heatmap', 'telemetry-action-caption', playheadIndex);
-  renderTelemetryScrub();
-}
-
-function renderTelemetryVisuals() {
-  const visuals = $('telemetry-visuals');
-  if (!visuals) return;
-  const evidence = currentTelemetry();
-  const samples = Array.isArray(evidence?.samples) ? evidence.samples : null;
-  if (!samples || !samples.length) {
-    // No locally imported raw samples → no charts. A persisted replay summary
-    // is aggregate-only and must never be redrawn into a fake curve.
-    visuals.hidden = true;
-    return;
-  }
-  visuals.hidden = false;
-  const playheadIndex = samples.length ? Math.min(state.replay.index, samples.length - 1) : -1;
-  drawTelemetryRewardTimeline(samples, playheadIndex);
-  const obsInfo = drawTelemetryHeatmap(
-    samples,
-    'observation',
-    'telemetry-obs-heatmap',
-    'telemetry-obs-caption',
-    playheadIndex,
-  );
-  const actionInfo = drawTelemetryHeatmap(
-    samples,
-    'action',
-    'telemetry-action-heatmap',
-    'telemetry-action-caption',
-    playheadIndex,
-  );
-  const ranges = [];
-  if (obsInfo) ranges.push('观测 ±' + obsInfo.absMax.toFixed(2));
-  if (actionInfo) ranges.push('动作 ±' + actionInfo.absMax.toFixed(2));
-  setText('telemetry-heatmap-range', ranges.length ? ranges.join(' · ') : '—');
-  drawTelemetryEpisodes(samples);
-  renderTelemetryScrub();
-}
-
-function renderTelemetryEvidence() {
-  const root = $('telemetry-summary');
-  const stateBadge = $('telemetry-state');
-  const timeline = $('telemetry-timeline');
-  const clear = $('telemetry-clear-button');
-  const publish = $('telemetry-publish-button');
-  const demoButton = $('telemetry-demo-button');
-  if (demoButton) demoButton.hidden = state.productId !== 'microduck';
-  if (!root || !stateBadge || !timeline || !clear) return;
-  const evidence = currentTelemetry();
-  const latest = evidence?.runId ? runsForCurrentModel().find((run) => run.id === evidence.runId) : latestRun();
-  // Raw chunks intentionally stay in the server ledger and are not restored
-  // into browser memory on a refresh. Keep a persisted replay summary visible
-  // so the evidence card, CTA, and release gate tell the same story without
-  // implying that the original JSONL is still locally available.
-  const persistedEvaluation =
-    latest?.evaluation?.replay && Number(latest.evaluation.replay.sampleCount) > 0
-      ? latest.evaluation
-      : null;
-  const renderStats = (summary, evaluation) => {
-    const stats = [
-      ['样本数', summary.sampleCount],
-      ['时长', formatTelemetrySeconds(summary.durationSeconds)],
-      ['采样率', formatTelemetryRate(summary.sampleRateHz)],
-      ['完成事件', summary.doneCount],
-      ['跌倒事件', summary.fallCount],
-      [
-        '平均奖励',
-        Number.isFinite(Number(summary.rewardMean))
-          ? formatMetricNumber(Number(summary.rewardMean), 3)
-          : '—',
-      ],
-      ...(evaluation?.actionMae != null ? [['动作 MAE', evaluation.actionMae.toFixed(4)]] : []),
-      ...(evaluation?.observationMae != null
-        ? [['观测 MAE', evaluation.observationMae.toFixed(4)]]
-        : []),
-      ...(evaluation?.replay?.droppedCount > 0
-        ? [['丢弃样本', evaluation.replay.droppedCount]]
-        : []),
-    ];
-    root.innerHTML = stats
-      .map(
-        ([label, value]) =>
-          '<div class="telemetry-stat"><span>' +
-          escapeHtml(label) +
-          '</span><strong class="' +
-          (label === '跌倒事件' && Number(value) > 0 ? 'is-warn' : '') +
-          '">' +
-          escapeHtml(value) +
-          '</strong></div>',
-      )
-      .join('');
-  };
-  const renderTimeline = (summary) => {
-    timeline.hidden = false;
-    setText('telemetry-timeline-start', formatTelemetrySeconds(summary.firstTimestamp));
-    setText('telemetry-timeline-end', formatTelemetrySeconds(summary.lastTimestamp));
-  };
-  if (!evidence && persistedEvaluation) {
-    const replay = persistedEvaluation.replay;
-    const demoEvidence = replay.source === 'demo-fixture';
-    const attestedReplay = replay.attested === true;
-    stateBadge.className =
-      'state-badge ' + (demoEvidence ? 'state-demo' : attestedReplay ? 'state-success' : 'state-partial');
-    stateBadge.textContent = demoEvidence
-      ? '演示样例 · 已评测'
-      : attestedReplay
-        ? '已评测 · 摘要已保存 · 来源已验证'
-        : '已评测 · 摘要已保存 · 来源未验证';
-    renderStats(replay, persistedEvaluation);
-    renderTimeline(replay);
-    renderTelemetryVisuals();
-    clear.disabled = true;
-    clear.title = '当前只恢复服务端评测摘要，没有本地原始证据可清除';
-    if (publish) {
-      publish.disabled = true;
-      publish.textContent = '已绑定当前 Run · 导入原始 JSONL 后可重评';
-      publish.title = '刷新后仅恢复评测摘要；如需重新评测，请重新导入原始 JSONL';
-    }
-    setText(
-      'telemetry-source-note',
-      demoEvidence
-        ? '已恢复演示 Run 的评测摘要；原始 JSONL 未载入，不代表真实 X5 遥测。'
-        : attestedReplay
-          ? '已恢复受信评测摘要；原始 JSONL 未载入。导入文件可重新检查时序。'
-          : '已恢复当前 Run 的评测摘要；原始 JSONL 未载入，上传方 source 未验证，不能证明真实 X5 遥测。',
-    );
-    return;
-  }
-  if (!evidence) {
-    stateBadge.className = 'state-badge state-neutral';
-    stateBadge.textContent = '尚未导入';
-    root.innerHTML =
-      '<div class="empty-state telemetry-empty"><strong>还没有评测证据</strong><span>导入 JSONL 或先运行仿真，系统会生成可回放的 Sim2Real 摘要。</span><div class="telemetry-empty-actions"><button type="button" class="button button-primary button-small" data-telemetry-empty-action="import">导入遥测 JSONL</button><button type="button" class="button button-ghost button-small" data-telemetry-empty-action="simulate">去仿真录制 →</button></div></div>';
-    root.querySelector('[data-telemetry-empty-action="import"]')?.addEventListener('click', () => $('telemetry-file-input')?.click());
-    root.querySelector('[data-telemetry-empty-action="simulate"]')?.addEventListener('click', () => setView('simulate'));
-    timeline.hidden = true;
-    renderTelemetryVisuals();
-    clear.disabled = true;
-    if (publish) {
-      publish.disabled = true;
-      publish.textContent = '保存为独立示教 Run 并评测';
-      publish.title = '先导入遥测证据';
-    }
-    clear.title = '当前没有本地遥测证据';
-    setText('telemetry-source-note', '只显示聚合统计，不替代正式评测报告。');
-    return;
-  }
-  const summary = evidence.summary;
-  const evaluation =
-    latest?.evaluation && evidence.publishedRunId === latest.id ? latest.evaluation : null;
-  const demoEvidence = isSyntheticEvidence(evidence, latest);
-  const releaseGradeEvidence = hasReleaseGradeEvidence(evidence, latest);
-  const unverifiedEvidence = !demoEvidence && !releaseGradeEvidence;
-  stateBadge.className =
-    'state-badge ' +
-    (demoEvidence
-      ? 'state-demo'
-      : unverifiedEvidence || evidence.skipped
-        ? 'state-partial'
-        : 'state-success');
-  stateBadge.textContent = evaluation
-    ? demoEvidence
-      ? '演示样例 · 已评测'
-      : unverifiedEvidence
-        ? '已上传 · 来源未验证'
-      : '已上传 · 已评测'
-    : demoEvidence
-      ? '演示样例'
-      : unverifiedEvidence
-        ? '已导入 · 来源未验证'
-      : evidence.skipped
-        ? '已导入 · 有跳过'
-        : '已导入';
-  setText(
-    'telemetry-source-note',
-    demoEvidence
-      ? '这是合成演示证据，仅用于验证上传与评测流程，不代表真实 X5 遥测。'
-      : unverifiedEvidence
-        ? 'source 由上传方声明，当前来源未验证；证据可回放和复核，但不能证明真实 X5 遥测或推进发布。'
-      : '只显示聚合统计，不替代正式评测报告。',
-  );
-  renderStats(summary, evaluation);
-  renderTimeline(summary);
-  renderTelemetryVisuals();
-  clear.disabled = false;
-  clear.title = '清除当前页面的本地遥测证据';
-  if (publish) {
-    publish.disabled = state.publishingTelemetry || !selectedModel() || Boolean(evidence.runId);
-    publish.textContent = state.publishingTelemetry
-      ? '上传中…'
-      : demoEvidence
-        ? '上传演示样例并评测（不解锁发布）'
-        : evidence.runId ? '已加载历史 Run · 可直接回放' : '保存为独立示教 Run 并评测';
-    publish.title = demoEvidence
-      ? '演示样例可以写入回放，但始终不会解锁真实评测或发布'
-      : unverifiedEvidence
-        ? '将当前遥测分块写入独立示教 Run，并生成可回放摘要；来源仍需受信适配器验证'
-        : '将当前遥测分块写入独立示教 Run，并生成回放评测摘要';
-  }
-}
-
-function replayRuns() {
-  return [...runsForCurrentModel()].filter((run) => Number(run.evaluation?.replay?.sampleCount || 0) > 0 || run.status === 'completed').slice(0, 30);
-}
-
-function renderReplayPlayer() {
-  const select = $('replay-run-select');
-  const play = $('replay-play-button');
-  const stop = $('replay-stop-button');
-  const seek = $('replay-seek');
-  if (!select || !play || !stop || !seek) return;
-  const runs = replayRuns();
-  const current = state.replay.runId || runs[0]?.id || '';
-  syncSelect(
-    select,
-    runs.map((run) => ({ value: run.id, textContent: `${run.id.slice(0, 8)} · ${statusLabel(run.status)}` })),
-    runs.some((run) => run.id === current) ? current : '',
-  );
-  const loaded = state.replay.loaded && state.replay.runId === select.value;
-  seek.max = String(Math.max(0, state.replay.frames.length - 1));
-  seek.value = String(Math.min(state.replay.index, Math.max(0, state.replay.frames.length - 1)));
-  seek.disabled = !loaded || !state.replay.frames.length;
-  play.disabled = !loaded || !state.replay.frames.length;
-  stop.disabled = !loaded || !state.replay.frames.length;
-  play.textContent = state.replay.timer ? '❚❚ 暂停' : '▶ 播放';
-  const frame = state.replay.frames[state.replay.index];
-  setText('replay-frame-label', `${state.replay.frames.length ? state.replay.index + 1 : 0} / ${state.replay.frames.length} 帧`);
-  setText('replay-time-label', frame ? formatTelemetrySeconds(frame.t) : '0.00s');
-  setText('replay-status', loaded ? `已加载 ${state.replay.frames.length} 帧` : (runs.length ? '选择运行并加载回放' : '暂无可回放运行'));
-  setText('replay-frame-detail', frame ? `当前帧 ${state.replay.index + 1} · observation ${frame.observation?.length || 0}D · action ${frame.action?.length || 0}D` : '加载后可拖动时间轴；回放帧会同步发送到嵌入仿真器。');
-  renderReplayCameraFrame(frame);
-}
-
-// Indices of the replay frames that actually carry a camera frame.
-//
-// The board spools frames sparsely (one every `RDK_SIM2REAL_FRAME_STRIDE`
-// samples, ~1 Hz at the default) while samples arrive at control rate, so only a
-// fraction of the timeline has a frame of its own. Showing nothing for the rest
-// would make scrubbing look broken, so the nearest frame is shown instead - and
-// said to be the nearest one. Memoised because the index would otherwise be
-// rebuilt on every scrub tick.
-//
-// The run id is part of the key on purpose: `state.replay` is reset in place on a
-// few paths, so a reload of the SAME run can leave the array identity comparison
-// matching while the contents were emptied. Keying on the identity alone would
-// then serve a stale index and show nothing.
-let replayFrameIndex = { source: null, runId: '', indices: [] };
-function replayFrameIndices(frames) {
-  const runId = state.replay.runId;
-  if (replayFrameIndex.source === frames && replayFrameIndex.runId === runId) {
-    return replayFrameIndex.indices;
-  }
-  const indices = [];
-  for (let index = 0; index < frames.length; index += 1) {
-    if (frames[index]?.cameraFrame) indices.push(index);
-  }
-  replayFrameIndex = { source: frames, runId, indices };
-  return indices;
-}
-
-/** Frames carry their own decoded timestamp; this is the scrub position. */
-function replayFrameTime(frame, index) {
-  const value = Number(frame?.t);
-  return Number.isFinite(value) ? value : index;
-}
-
-/** Display only an image recorded at or before the current sample. */
-function nearestCameraFrameIndex(frames, index) {
-  const indices = replayFrameIndices(frames);
-  for (let cursor = indices.length - 1; cursor >= 0; cursor -= 1) if (indices[cursor] <= index) return indices[cursor];
-  return -1;
-}
-
-// Aligned camera frame for the current replay position.
-//
-// A frame is the only way to see what a vision policy actually observed, so it
-// is rendered from the payload itself and never synthesised. Nothing is guessed
-// about the layout either - the declared channels decide how the flat pixel list
-// is read. When the displayed frame is not the sample under the playhead, the
-// note says so and names the frame's own timestamp, because a nearby image read
-// as the current one would be a quiet factual error about what the policy saw.
-function renderReplayCameraFrame(frame) {
-  const figure = $('replay-camera');
-  const canvas = $('replay-camera-canvas');
-  const note = $('replay-camera-note');
-  if (!figure || !canvas || !note) return;
-  const frames = state.replay.frames;
-  const sourceIndex = frames.length ? nearestCameraFrameIndex(frames, state.replay.index) : -1;
-  const camera = sourceIndex >= 0 ? frames[sourceIndex]?.cameraFrame : null;
-  if (!camera) {
-    figure.hidden = true;
-    note.textContent = frames.some((sample) => sample.cameraFrame) ? '此时尚未记录相机帧；不会提前显示未来画面。' : '该运行没有对齐的相机帧（向量观测回放）。';
-    return;
-  }
-  figure.hidden = false;
-  const { width, height, channels } = camera;
-  canvas.width = width;
-  canvas.height = height;
-  canvas.style.aspectRatio = `${width} / ${height}`;
-  const context = canvas.getContext('2d');
-  if (!context) {
-    note.textContent = '当前浏览器无法绘制相机帧。';
-    return;
-  }
-  try {
-    const binary = atob(String(camera.data || ''));
-    if (binary.length !== width * height * channels) throw new Error('frame length');
-    const image = context.createImageData(width, height);
-    for (let pixel = 0; pixel < width * height; pixel += 1) {
-      const source = pixel * channels;
-      const target = pixel * 4;
-      const red = binary.charCodeAt(source);
-      const green = channels === 1 ? red : binary.charCodeAt(source + 1);
-      const blue = channels === 1 ? red : binary.charCodeAt(source + 2);
-      image.data[target] = camera.encoding === 'bgr8' ? blue : red;
-      image.data[target + 1] = green;
-      image.data[target + 2] = camera.encoding === 'bgr8' ? red : blue;
-      image.data[target + 3] = 255;
-    }
-    context.putImageData(image, 0, 0);
-    const shape = `${width}×${height} · ${channels === 1 ? 'mono8' : camera.encoding}`;
-    if (sourceIndex === state.replay.index) {
-      note.textContent = `相机帧 ${shape} · 第 ${sourceIndex + 1} 帧（本采样点）`;
-    } else {
-      const sourceTime = replayFrameTime(frames[sourceIndex], sourceIndex);
-      const hereTime = replayFrameTime(frame, state.replay.index);
-      const delta = Math.abs(hereTime - sourceTime);
-      note.textContent = `相机帧 ${shape} · 最近帧 t=${formatTelemetrySeconds(sourceTime)}（与当前位置相差 ${delta.toFixed(2)}s，非本采样点）`;
-    }
-  } catch {
-    // A frame that fails to decode is reported as unusable instead of leaving
-    // the previous frame on screen as if it belonged to this sample.
-    context.clearRect(0, 0, width, height);
-    figure.hidden = true;
-    note.textContent = '相机帧数据无法解码，已隐藏以免误读。';
-  }
-}
-
-function sendReplayFrame() {
-  const frame = state.replay.frames[state.replay.index];
-  if (!frame) return;
-  const iframe = $('simulator-frame');
-  try { iframe?.contentWindow?.postMessage({ type: 'rdk-replay-frame', frame, index: state.replay.index, runId: state.replay.runId }, '*'); } catch { /* cross-origin iframe may reject; controls still work */ }
-  renderReplayPlayer();
-  // Keep the unified telemetry canvases (reward curve / heatmaps) on the same
-  // frame as the replay player; they only redraw when local samples exist.
-  syncTelemetryVisualsToReplayIndex();
-  syncReplayVideoToFrame();
-  const inspector = $('run-inspector');
-  if (!inspectorSyncing && inspector?.seekRecordedFrame) {
-    inspectorSyncing = true;
-    try { inspector.seekRecordedFrame(state.replay.runId, frame.t); } finally { inspectorSyncing = false; }
-  }
-}
-
-// ---- replay MP4 video (server-rendered camera frame artifact) --------------
-// The video is a rendering of already-accepted board frames. The block tracks
-// the loaded run: mounting a run checks the run's metrics for a rendered
-// video, the export button POSTs the render (server ffmpeg), and playback
-// syncs to the unified timeline in one direction (scrub → video time). The
-// video's own controls stay usable; scrubbing it does not move the timeline.
-function mountReplayVideo(runId, runMetrics, runTaskId) {
-  const block = $('replay-video-block');
-  const video = $('replay-video-element');
-  const caption = $('replay-video-caption');
-  const renderButton = $('replay-video-render');
-  const download = $('replay-video-download');
-  const note = $('replay-video-note');
-  if (!block || !video || !caption || !renderButton) return;
-  replayVideo.runId = runId;
-  replayVideo.durationSeconds = 0;
-  replayVideo.available = false;
-  download.hidden = true;
-  download.removeAttribute('href');
-  video.removeAttribute('src');
-  const scenePrefix = ACTION_TASKS[runTaskId]?.scene
-    ? `该任务的训练场景（${ACTION_TASKS[runTaskId].scene}）在训练引擎侧运行；`
-    : '';
-  const meta = runMetrics?.replayVideo;
-  if (!runId || !state.replay.frames.some((frame) => frame.cameraFrame)) {
-    block.hidden = true;
-    return;
-  }
-  block.hidden = false;
-  renderButton.disabled = false;
-  renderButton.textContent = '导出视频（ffmpeg）';
-  if (note) {
-    note.textContent =
-      scenePrefix +
-      '回放画面来自已验收的板端相机帧，不是新证据；播放进度与统一时间轴联动。';
-  }
-  if (meta && typeof meta.sha256 === 'string' && /^[a-f0-9]{64}$/.test(meta.sha256)) {
-    mountReplayVideoSource(runId, meta);
-  } else {
-    caption.textContent = '尚未导出';
-    if (note) {
-      note.textContent +=
-        '满足条件后可在此导出 MP4（单来源且全部 attested 的运行）。';
-    }
-  }
-}
-
-function mountReplayVideoSource(runId, meta) {
-  const video = $('replay-video-element');
-  const caption = $('replay-video-caption');
-  const download = $('replay-video-download');
-  if (!video || !caption) return;
-  const url = apiPath('/sim2real/runs/' + encodeURIComponent(runId) + '/replay-video');
-  video.src = url;
-  replayVideo.runId = runId;
-  replayVideo.available = true;
-  replayVideo.durationSeconds = Number(meta.durationSeconds) || 0;
-  caption.textContent = `${Number(meta.frameCount) || 0} 帧 · ${formatMetricNumber(Number(meta.fps) || 0, 2)} fps · ${formatMetricNumber(replayVideo.durationSeconds, 2)}s`;
-  if (download) {
-    download.hidden = false;
-    download.href = url;
-    download.setAttribute('download', `replay-${String(runId).slice(0, 12)}.mp4`);
-  }
-  // The first playback needs the metadata to map timeline seconds onto the
-  // video; until then the sync just does nothing.
-  video.addEventListener('loadedmetadata', () => {
-    if (!Number.isFinite(replayVideo.durationSeconds) || replayVideo.durationSeconds <= 0) {
-      replayVideo.durationSeconds = Number.isFinite(video.duration) ? video.duration : 0;
-    }
-  }, { once: true });
-}
-
-const replayVideo = { runId: null, available: false, durationSeconds: 0 };
-
-/** Map the replay timeline onto the video's own clock and seek it. */
-function syncReplayVideoToFrame() {
-  if (!replayVideo.available) return;
-  const video = $('replay-video-element');
-  if (!video || !video.src) return;
-  const frames = state.replay.frames;
-  if (!frames.length) return;
-  const span = replayVideo.durationSeconds > 0 ? replayVideo.durationSeconds : Number(video.duration);
-  if (!Number.isFinite(span) || span <= 0) return;
-  const t = replayFrameTime(frames[state.replay.index], state.replay.index);
-  const firstCamera = frames.findIndex((frame) => frame.cameraFrame);
-  if (firstCamera < 0) return;
-  const first = replayFrameTime(frames[firstCamera], firstCamera);
-  video.hidden = t < first;
-  if (video.hidden) { video.pause(); return; }
-  const relative = Math.max(0, Math.min(span, t - first));
-  // Guard against seek feedback churn: only move when the delta is visible.
-  if (Math.abs(video.currentTime - relative) > 0.05) {
-    try { video.currentTime = relative; } catch { /* not seekable yet */ }
-  }
-}
-
-async function renderReplayVideo() {
-  const runId = state.replay.runId;
-  if (!runId || !state.replay.loaded || !state.replay.frames.some((frame) => frame.cameraFrame)) {
-    showToast('先加载一个带相机帧的运行', 'error');
-    return;
-  }
-  const generation = replayLoadGeneration;
-  const scope = replayContextKey();
-  const current = () => generation === replayLoadGeneration && scope === replayContextKey() && state.replay.runId === runId && state.replay.loaded && runsForCurrentModel().some((run) => run.id === runId);
-  const button = $('replay-video-render');
-  if (button) { button.disabled = true; button.textContent = '编码中…'; }
-  try {
-    const payload = await request(
-      '/sim2real/runs/' + encodeURIComponent(runId) + '/replay-video',
-      { method: 'POST' },
-    );
-    if (!current()) return;
-    if (payload?.video) {
-      mountReplayVideoSource(runId, payload.video);
-      syncReplayVideoToFrame();
-      showToast(`视频已导出：${payload.video.frameCount} 帧 · ${formatMetricNumber(Number(payload.video.fps) || 0, 2)} fps`, 'success');
-    }
-    const caption = $('replay-video-caption');
-    if (caption) caption.textContent = '已导出';
-  } catch (error) {
-    if (!current()) return;
-    showToast(error instanceof Error ? error.message : '视频导出失败', 'error');
-    const caption = $('replay-video-caption');
-    if (caption) caption.textContent = '导出失败（见提示）';
-  } finally {
-    if (current() && button) { button.disabled = false; button.textContent = '导出视频（ffmpeg）'; }
-  }
-}
-
-let replayLoadGeneration = 0;
-let inspectorSyncing = false;
-let replayScope = '';
-function replayContextKey() { return [state.productId, state.projectId, state.selectedModelId].join('|'); }
-function invalidateReplayEvidence() {
-  replayLoadGeneration += 1;
-  stopPolicyTrial();
-  stopReplay();
-  state.telemetry = null;
-  state.replay = { ...state.replay, runId: '', frames: [], loaded: false, index: 0, autoLoadedFor: '' };
-  mountReplayVideo('', null);
-  $('run-inspector')?.clear?.();
-  try { $('simulator-frame')?.contentWindow?.postMessage({ type: 'rdk-replay-clear' }, window.location.origin); } catch { /* frame may be unavailable */ }
-}
-function ensureReplayScope() {
-  const scope = replayContextKey();
-  if (replayScope && replayScope !== scope) invalidateReplayEvidence();
-  replayScope = scope;
-}
-
-function stopReplay() {
-  if (state.replay.timer) clearTimeout(state.replay.timer);
-  state.replay.timer = null;
-  renderReplayPlayer();
-}
-
-function toggleReplay() {
-  if (!state.replay.frames.length) return;
-  if (state.replay.timer) { stopReplay(); return; }
-  if (state.replay.index >= state.replay.frames.length - 1) state.replay.index = 0;
-  const advance = () => {
-    if (state.replay.index >= state.replay.frames.length - 1) { stopReplay(); return; }
-    const current = state.replay.frames[state.replay.index];
-    const next = state.replay.frames[state.replay.index + 1];
-    const delay = Math.max(1, (next.t - current.t) * 1000 / Number(state.replay.speed || 1));
-    state.replay.timer = setTimeout(() => { state.replay.index += 1; sendReplayFrame(); advance(); }, delay);
-    renderReplayPlayer();
-  };
-  advance();
-  sendReplayFrame();
-}
-
-async function loadRunReplay() {
-  const select = $('replay-run-select');
-  const runId = String(select?.value || '').trim();
-  if (!runId) { showToast('请选择包含遥测的运行记录', 'error'); return; }
-  await fetchAndMountReplay(runId, { interactive: true });
-}
-
-// Server-side completion already auto-attached the engine's evaluation
-// telemetry; this retry exists because the attach and the next poll race:
-// a 404/empty on the first attempt is expected and re-attempted a few times
-// with backoff, not surfaced as an error.
-async function autoLoadRunReplay(runId, { interactive = false } = {}) {
-  if (state.replay.autoLoadedFor === runId) return;
-  const scope = replayContextKey();
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const expectedGeneration = replayLoadGeneration + 1;
-    const loaded = await fetchAndMountReplay(runId, { interactive });
-    if (expectedGeneration !== replayLoadGeneration || scope !== replayContextKey()) return;
-    if (loaded) { state.replay.autoLoadedFor = runId; return; }
-    await new Promise((resolve) => setTimeout(resolve, 1500 * (attempt + 1)));
-    if (expectedGeneration !== replayLoadGeneration || scope !== replayContextKey()) return;
-  }
-}
-
-async function fetchAndMountReplay(runId, { interactive = false, mountInspector = true } = {}) {
-  const run = runsForCurrentModel().find((item) => item.id === runId);
-  if (!run) return false;
-  const generation = ++replayLoadGeneration;
-  const scope = replayContextKey();
-  const current = () => generation === replayLoadGeneration && scope === replayContextKey() && runsForCurrentModel().some((item) => item.id === runId);
-  try {
-    const payload = await request('/sim2real/runs/' + encodeURIComponent(runId) + '/replay');
-    if (!current()) return false;
-    const frames = (Array.isArray(payload?.frames) ? payload.frames : []).map((sample) => ({ ...sample, t: Number(sample.t ?? sample.time ?? 0) })).sort((a, b) => a.t - b.t);
-    if (!frames.length) {
-      if (interactive) showToast('该运行没有原始遥测帧', 'normal');
-      return false;
-    }
-    stopReplay();
-    state.replay = { ...state.replay, runId, frames, index: 0, loaded: true, timer: null, autoLoadedFor: runId };
-    const evidence = parseTelemetryText(frames.map((frame) => JSON.stringify(frame)).join('\n'));
-    // The same accepted raw frames drive camera, scalar plots and the heatmaps.
-    evidence.samples = frames;
-    evidence.runId = runId;
-    evidence.modelId = run.modelId;
-    evidence.projectId = run.projectId;
-    evidence.source = payload?.replay?.source || payload?.source || run?.evaluation?.replay?.source || 'import';
-    evidence.fileName = `Run ${runId}`;
-    state.telemetry = evidence;
-    renderTelemetryEvidence();
-    renderReplayPlayer();
-    sendReplayFrame();
-    if (mountInspector) { renderRunInspector(); void $('run-inspector')?.load?.(runId); }
-    // The replay payload carries frames, not run metrics; fetch the run row
-    // for the replay-video record (a previously rendered MP4 mounts directly).
-    void (async () => {
-      try {
-        const runPayload = await request('/sim2real/runs/' + encodeURIComponent(runId));
-        if (current()) { mountReplayVideo(runId, runPayload?.run?.metrics, runPayload?.run?.taskId); syncReplayVideoToFrame(); }
-      } catch {
-        if (current()) mountReplayVideo(runId, null);
-      }
-    })();
-    if (interactive) showToast(`已加载 ${frames.length} 帧，可开始回放`, 'success');
-    else if (mountInspector) showToast(`评测回放已自动挂载：${frames.length} 帧（${runId.slice(0, 8)}）`, 'normal');
-    return true;
-  } catch (error) {
-    if (current() && interactive) showToast(error instanceof Error ? error.message : '回放加载失败', 'error');
-    return false;
-  }
-}
-
-// ---- browser ONNX policy trial (drives the embedded simulator) ----
-// Mirrors the microduck pattern: the trained policy runs fully in-browser
-// with ONNX Runtime Web (vendored under /vendor/onnxruntime-web, no CDN).
-// postMessage cannot carry functions, so the iframe performs the inference
-// itself; this side only sends the clonable runId/apiRoot and relays the
-// status messages the simulator posts back.
-const policyTrial = { runId: '', running: false, timer: null };
-
-function setPolicyTrialStatus(text) {
-  const status = $('policy-trial-status');
-  if (status) status.textContent = text;
-  const button = $('policy-trial-button');
-  const stopButton = $('policy-trial-stop');
-  if (button) { button.disabled = policyTrial.running; button.textContent = policyTrial.running ? '试跑中…' : '🚀 策略试跑（浏览器推理）'; }
-  if (stopButton) stopButton.disabled = !policyTrial.running;
-}
-
-window.addEventListener('message', (event) => {
-  const data = event.data;
-  if (!data || typeof data !== 'object' || data.type !== 'rdk-policy-status') return;
-  const frame = $('simulator-frame');
-  if (event.source !== frame?.contentWindow || event.origin !== window.location.origin) return;
-  if (['running', 'finished', 'failed', 'stopped'].includes(data.phase) && policyTrial.timer) { clearTimeout(policyTrial.timer); policyTrial.timer = null; }
-  const message = String(data.message || '');
-  if (!policyTrial.running && ['loading', 'running'].includes(data.phase)) return;
-  if (data.phase === 'running') {
-    policyTrial.running = true;
-    setPolicyTrialStatus(message || '策略试跑进行中：浏览器 wasm 推理驱动仿真器。');
-  } else if (data.phase === 'finished' || data.phase === 'failed' || data.phase === 'stopped') {
-    policyTrial.running = false;
-    setPolicyTrialStatus(message || '策略试跑已结束。');
-    if (data.phase === 'failed') showToast(message || '策略试跑失败', 'error');
-    else if (data.phase === 'finished') showToast(message || '策略试跑结束', 'normal');
-  } else if (data.phase === 'loading') {
-    setPolicyTrialStatus(message || '正在准备浏览器推理…');
-  }
-});
-
-function startPolicyTrial() {
-  if (policyTrial.running) return;
-  const boardBackend = $('policy-trial-board')?.checked === true;
-  const runId = state.replay.runId || String($('replay-run-select')?.value || '').trim();
-  if (!boardBackend && !runId) { showToast('请先加载一个已完成运行的回放，再试跑策略（板端推理模式无需回放）', 'error'); return; }
-  const iframe = $('simulator-frame');
-  if (!iframe?.contentWindow) { showToast('嵌入仿真器不可用', 'error'); return; }
-  setView('simulate');
-  policyTrial.runId = boardBackend ? 'board' : runId;
-  policyTrial.running = true;
-  setPolicyTrialStatus(boardBackend ? '正在启动板端推理…' : '正在启动浏览器推理…');
-  policyTrial.timer = setTimeout(() => {
-    policyTrial.timer = null; policyTrial.running = false;
-    setPolicyTrialStatus('仿真器未确认启动，请等待仿真器加载后重试。');
-    showToast('策略试跑启动超时：请在仿真页等待加载后重试', 'error');
-  }, 15_000);
-  try {
-    iframe.contentWindow.postMessage(
-      {
-        type: 'rdk-policy-run',
-        runId,
-        apiRoot: apiPath('/sim2real'),
-        maxSteps: 600,
-        backend: boardBackend ? 'board' : 'wasm',
-      },
-      '*',
-    );
-  } catch (error) {
-    if (policyTrial.timer) clearTimeout(policyTrial.timer);
-    policyTrial.timer = null;
-    policyTrial.running = false;
-    const message = error instanceof Error ? error.message : '策略试跑启动失败';
-    setPolicyTrialStatus('试跑失败：' + message);
-    showToast(message, 'error');
-  }
-}
-
-function stopPolicyTrial() {
-  if (!policyTrial.running) return;
-  const iframe = $('simulator-frame');
-  try { iframe?.contentWindow?.postMessage({ type: 'rdk-policy-stop' }, '*'); } catch { /* cross-origin iframe may reject */ }
-  if (policyTrial.timer) clearTimeout(policyTrial.timer);
-  policyTrial.timer = null; policyTrial.running = false;
-  setPolicyTrialStatus('已请求停止策略试跑。');
-}
-
-async function importTelemetryFile(event) {
-  const input = event.target;
-  const file = input?.files?.[0];
-  if (!file) return;
-  const generation = ++replayLoadGeneration;
-  const scope = replayContextKey();
-  try {
-    const evidence = parseTelemetryText(
-      await readImportTextWithinLimit(
-        file,
-        SimTelemetryCore.MAX_TELEMETRY_IMPORT_BYTES,
-        '遥测文件',
-      ),
-    );
-    if (generation !== replayLoadGeneration || scope !== replayContextKey()) return;
-    evidence.fileName = file.name;
-    invalidateReplayEvidence();
-    state.telemetry = stampTelemetryContext(evidence);
-    renderAll();
-    inspectLocalTelemetry(state.telemetry);
-    const skippedHint = evidence.skipped ? `，跳过 ${evidence.skipped} 条无效行` : '';
-    showToast(
-      '已导入 ' + evidence.summary.sampleCount + ' 帧遥测' + skippedHint + '，可用于本地回放检查',
-      'success',
-    );
-  } catch (error) {
-    showToast(error instanceof Error ? error.message : '遥测文件无法解析', 'error');
-  } finally {
-    input.value = '';
-  }
-}
-
-async function loadDemoTelemetry() {
-  const generation = ++replayLoadGeneration;
-  const scope = replayContextKey();
-  if (state.productId !== 'microduck') {
-    showToast('合成演示证据对应 MicroDuck，请先切换产品线', 'error');
-    return;
-  }
-  try {
-    const response = await fetch('./demo/microduck-telemetry-sample.jsonl', {
-      credentials: 'same-origin',
-      cache: 'no-store',
-    });
-    if (!response.ok) throw new Error('演示证据文件不可用（HTTP ' + response.status + '）');
-    const evidence = parseTelemetryText(await response.text());
-    if (generation !== replayLoadGeneration || scope !== replayContextKey()) return;
-    evidence.fileName = 'microduck-telemetry-sample.jsonl';
-    evidence.source = 'demo-fixture';
-    invalidateReplayEvidence();
-    state.telemetry = stampTelemetryContext(evidence);
-    renderAll();
-    inspectLocalTelemetry(state.telemetry);
-    showToast('已载入合成演示证据；它不会代表真实 X5 遥测', 'normal');
-  } catch (error) {
-    showToast(error instanceof Error ? error.message : '演示证据加载失败', 'error');
-  }
-}
-
-async function publishTelemetry() {
-  const evidence = currentTelemetry();
-  if (!evidence) {
-    showToast('请先导入一段遥测 JSONL', 'error');
-    return;
-  }
-  const model = selectedModel();
-  if (!model) { showToast('请先选择模型', 'error'); return; }
-  if (evidence.samples?.some((sample) => sample.cameraFrame)) {
-    showToast('导入相机帧可在本地预览；保存相机证据需要板端受信上传，请改用板端采集链路。', 'error');
-    return;
-  }
-  let run = evidence.uploadRunId ? runsForCurrentModel().find((item) => item.id === evidence.uploadRunId) : null;
-  const contract = model?.manifest?.contract;
-  if (!contract) {
-    showRecoverableError(
-      '遥测无法绑定到该 Run',
-      '当前 Run 的模型契约不可用，无法安全绑定遥测。',
-      '查看运行详情',
-      () => setView('train'),
-    );
-    return;
-  }
-  if (evidence.contractId && evidence.contractId !== contract.id) {
-    showToast('遥测契约与当前 Run 不一致，请切换产品或选择对应 Run', 'error');
-    return;
-  }
-  for (const [index, sample] of (evidence.samples || []).entries()) {
-    if (sample.observation && sample.observation.length !== contract.observationSize) {
-      showToast(`第 ${index + 1} 帧 observation 维度不匹配（应为 ${contract.observationSize}）`, 'error');
-      return;
-    }
-    if (sample.action && sample.action.length !== contract.actionSize) {
-      showToast(`第 ${index + 1} 帧 action 维度不匹配（应为 ${contract.actionSize}）`, 'error');
-      return;
-    }
-  }
-  state.publishingTelemetry = true;
-  renderTelemetryEvidence();
-  renderReplayPlayer();
-  try {
-    if (!run) {
-      const saved = await request('/sim2real/runs', { method: 'POST', body: JSON.stringify({ modelId: model.id, backend: 'contract', taskId: state.taskId, ...(state.projectId ? { projectId: state.projectId } : {}), label: `示教来源 · ${evidence.fileName || evidence.source}`, idempotencyKey: evidence.uploadKey || (evidence.uploadKey = globalThis.crypto?.randomUUID?.() || `demonstration-${Date.now()}`) }) });
-      run = saved.run;
-      if (!run?.id) throw new Error('未能创建独立示教 Run');
-      evidence.uploadRunId = run.id;
-    }
-    const samples = evidence.samples || [];
-    // Keep a generous margin below Express/nginx's 2 MiB limit. A legal
-    // MicroDuck frame is large (61D observation + 14D action), so a fixed
-    // 5,000-frame chunk would exceed the gateway before reaching the route.
-    const maxChunkBytes = 900_000;
-    const maxChunkSamples = 5_000;
-    const requestId =
-      evidence.uploadKey ||
-      globalThis.crypto?.randomUUID?.() ||
-      `telemetry-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-    evidence.uploadKey = requestId;
-    evidence.modelId = run.modelId;
-    const acceptedSources = new Set(['board-agent', 'browser', 'import', 'demo-fixture']);
-    const source = evidence.source === 'browser-microduck' ? 'browser' : evidence.source;
-    const telemetrySource = acceptedSources.has(source) ? source : 'import';
-    const basePayload = {
-      // Preserve the source in the ledger so a refresh cannot turn synthetic
-      // presentation data into apparently real evidence. The source is
-      // provenance metadata, not a hardware attestation; release gates still
-      // require a real worker/BoardAgent result.
-      source: telemetrySource,
-      modelId: run.modelId,
-      contractId: evidence.contractId || contract.id,
-    };
-    const baseBytes = new TextEncoder().encode(JSON.stringify({ ...basePayload, sequence: 0, idempotencyKey: requestId + '-0', samples: [] })).length;
-    const chunks = [];
-    let chunk = [];
-    let chunkBytes = baseBytes - 2;
-    for (const sample of samples) {
-      const sampleBytes = new TextEncoder().encode(JSON.stringify(sample)).length;
-      const extra = sampleBytes + (chunk.length ? 1 : 0);
-      if (
-        chunk.length &&
-        (chunk.length >= maxChunkSamples || chunkBytes + extra > maxChunkBytes)
-      ) {
-        chunks.push(chunk);
-        chunk = [];
-        chunkBytes = baseBytes - 2;
-      }
-      if (!chunk.length && chunkBytes + sampleBytes > maxChunkBytes) {
-        throw new Error('单帧遥测过大，无法放入安全请求分片');
-      }
-      chunk.push(sample);
-      chunkBytes += sampleBytes + (chunk.length > 1 ? 1 : 0);
-    }
-    if (chunk.length) chunks.push(chunk);
-    for (const [sequence, chunk] of chunks.entries()) {
-      await request('/sim2real/runs/' + encodeURIComponent(run.id) + '/telemetry', {
-        method: 'POST',
-        body: JSON.stringify({
-          ...basePayload,
-          sequence,
-          idempotencyKey: requestId + '-' + sequence,
-          samples: chunk,
-        }),
-      });
-    }
-    const evaluated = await request('/sim2real/runs/' + encodeURIComponent(run.id) + '/evaluate', {
-      method: 'POST',
-      body: JSON.stringify({}),
-    });
-    evidence.publishedRunId = run.id;
-    await loadOverview({ quiet: true });
-    const evaluation = evaluated?.evaluation;
-    const detail = evidence.source === 'demo-fixture'
-      ? evaluation?.replay?.sampleCount
-        ? `已上传 ${evaluation.replay.sampleCount} 帧演示样例并完成协议评测；不代表真实指标`
-        : '已上传演示样例并完成协议评测；不代表真实指标'
-      : evaluation?.replay?.sampleCount
-        ? `已上传 ${evaluation.replay.sampleCount} 帧并完成评测`
-        : '已上传遥测并完成评测';
-    showToast(detail, 'success');
-  } catch (error) {
-    showToast(error instanceof Error ? error.message : '遥测上传或评测失败', 'error');
-  } finally {
-    state.publishingTelemetry = false;
-    renderAll();
-  }
-}
-
-function clearTelemetry() {
-  invalidateReplayEvidence();
-  renderAll();
-  showToast('已清除本地遥测证据');
-}
-
-function renderEvaluation() {
-  renderTelemetryEvidence();
-  const evidence = currentTelemetry();
-  const runs = [...runsForCurrentModel()].sort((a, b) =>
-    String(b.createdAt || '').localeCompare(String(a.createdAt || '')),
-  );
-  const latest = evidence?.runId ? runs.find((run) => run.id === evidence.runId) || null : runs[0] || null;
-  const latestMetrics = latest?.metrics || {};
-  const hasRunEvaluation = Boolean(
-    latest &&
-      latest.mock !== true &&
-      (latest.evaluation ||
-        latest.taskEvaluation ||
-        latestMetrics.successRate != null ||
-        latestMetrics.fallRate != null ||
-        latestMetrics.controlLatencyMs != null ||
-        latestMetrics.latencyMs != null),
-  );
-  const hasTelemetryEvidence = Boolean(
-    evidence &&
-      (evidence.summary ||
-        evidence.samples?.length ||
-        evidence.publishedRunId ||
-        evidence.evaluation),
-  );
-  // 空态优先：没有真实 Run 评测或遥测证据时，六个空面板各自用不同的
-  // 措辞说"没数据"（14 处空文案、9 个"—"、5/10 禁用按钮，一面 2000px 的
-  // 空脚手架墙）。尤其是 Mock Run：它只能证明协议和台账通了，不能让
-  // 页面重新显示一套没有指标的“结果”卡。收起全部空面板，换一张三步
-  // 引导卡；一旦有真实证据立刻恢复完整仪表盘。banner 与底部"下一步"条
-  // 保留——它们是状态提醒，不是空数据面板。
-  const evaluateView = document.querySelector('[data-view-section="evaluate"]');
-  const dashboardEmpty = !hasRunEvaluation && !hasTelemetryEvidence;
-  if (evaluateView) evaluateView.dataset.empty = dashboardEmpty ? 'true' : 'false';
-  const emptyGuide = $('evaluation-empty');
-  if (emptyGuide) emptyGuide.hidden = !dashboardEmpty;
-  if (dashboardEmpty) {
-    const qualityBadge = $('eval-run-quality');
-    if (qualityBadge) qualityBadge.hidden = true;
-  }
-  renderRunComparison(runs);
-  const metrics = latestMetrics;
-  const status = String(latest?.status || '').toLowerCase();
-  const mockRun = latest?.mock === true;
-  const demoEvidence = isSyntheticEvidence(evidence, latest);
-  const evaluationExists = hasRealEvaluation(evidence, latest);
-  const releaseGradeEvidence = hasReleaseGradeEvidence(evidence, latest);
-  const unverifiedEvidence = evaluationExists && !releaseGradeEvidence;
-  // 空态文案与引导卡保持一致（"等待第一次…"），不要回落到主分支的
-  // "尚未产生评测结果"——两句话在引导卡旁边各说各的会互相打架。
-  let statusLabel = dashboardEmpty
-    ? '等待第一次训练或遥测'
-    : '尚未产生评测结果';
-  if (mockRun && ['completed', 'ready'].includes(status)) {
-    statusLabel = dashboardEmpty ? '已有协议演示 · 等待真实评测' : '协议演示完成';
-  }
-  else if (demoEvidence && status === 'completed') statusLabel = '演示评测完成';
-  else if (unverifiedEvidence) statusLabel = '评测已保存 · 来源未验证';
-  else if (status === 'completed') statusLabel = '评测已完成';
-  else if (status === 'running') statusLabel = '评测进行中';
-  else if (status === 'failed') statusLabel = '评测失败';
-  else if (latest) statusLabel = '等待评测结果';
-  else if (evidence) statusLabel = demoEvidence ? '已载入合成演示证据' : '已载入遥测证据';
-  setText('eval-run-status', statusLabel);
-  setText(
-    'eval-run-name',
-    latest
-      ? (latest.summary || latest.modelId || '最新运行') + ' · ' + (latest.backend || 'unknown')
-      : evidence
-        ? evidence.fileName + ' · 本地聚合，可继续绑定到正式 Run'
-        : dashboardEmpty
-          ? '导入遥测或完成一次训练后，这里会展开完整评测面板。'
-          : '训练完成后，这里会显示最新一次运行的仿真/真机指标。',
-  );
-  const quality = $('eval-run-quality');
-  if (quality) {
-    // The task-pack gate verdict is the only qualified/unqualified claim the
-    // banner may make: it comes from the run's taskEvaluation.qualityGate
-    // (server-side), so a false verdict is never invented client-side.
-    const gate = !mockRun && !demoEvidence ? latest?.taskEvaluation?.qualityGate : null;
-    const gateReported = Boolean(gate && (gate.passed === true || gate.passed === false));
-    const gateFailed = gateReported && gate.passed === false;
-    const showQuality = mockRun || demoEvidence || unverifiedEvidence || gateReported;
-    quality.hidden = !showQuality;
-    quality.className =
-      'state-badge ' +
-      (gateReported
-        ? gate.passed
-          ? 'state-success'
-          : 'state-error'
-        : unverifiedEvidence && !mockRun && !demoEvidence
-          ? 'state-partial'
-          : 'state-demo') +
-      ' evaluation-quality';
-    quality.textContent = gateReported
-      ? gate.passed
-        ? '质量门通过 · Qualified'
-        : '质量门未通过 · Unqualified'
-      : mockRun
-        ? 'Mock 协议演示 · 非真实 RL'
-        : demoEvidence
-          ? '合成证据 · 非真实遥测'
-          : '来源未验证 · 不能证明 X5';
-    quality.title = gateReported
-      ? gate.passed
-        ? '任务包质量门（成功率/碰撞率等判据）判定通过，评测结论可用于发布证据链。'
-        : '任务包质量门判定未通过：' +
-          (Array.isArray(gate.errors) && gate.errors.length ? gate.errors.join('；') : '未返回具体原因。')
-      : mockRun
-        ? '该运行只验证训练协议和台账，不生成可部署模型或真实 RL 指标。'
-        : demoEvidence
-          ? '该遥测由页面内置合成样例生成，不代表真实 X5。'
-          : '该回放的 source 由上传方声明，尚未经过受信适配器验证，不能作为 X5 真实性证明。';
-    // An unqualified verdict is exactly the kind of "AI 出错时" moment the
-    // banner must not flatten into "评测已完成" — downgrade the status label
-    // so the operator sees the failure, not just the badge.
-    if (gateFailed && (statusLabel === '评测已完成' || statusLabel === '等待评测结果')) {
-      statusLabel = '评测完成 · 质量门未通过';
-      setText('eval-run-status', statusLabel);
-    }
-  }
-  setText(
-    'eval-metrics-note',
-    mockRun
-      ? 'Mock 只回写契约状态；性能指标留空，避免把协议回执误读成真实 PPO 或 X5 实测结果。'
-      : demoEvidence
-      ? '以下遥测来自页面内置合成样例；即使完成协议评测，也不代表真实仿真成功率或 X5 实测结果。'
-      : unverifiedEvidence
-        ? '评测摘要可以查看和回放，但 source 由上传方声明、当前未验证；需要真实 worker 指标或显式 attested replay 才能推进发布。'
-      : '真实成功率、跌倒率和延迟需要训练 worker 或 X5 Agent 回写指标；平台不会用默认值冒充评测结果。',
-  );
-  setText(
-    'eval-contract',
-    metrics.contractValid === true ? '通过' : metrics.contractValid === false ? '失败' : '—',
-  );
-  const performanceMetrics = demoEvidence || mockRun ? {} : metrics;
-  const success = metricPercent(performanceMetrics.successRate);
-  const fall = metricPercent(performanceMetrics.fallRate);
-  setText('eval-success', success === null ? '—' : success + '%');
-  setText('eval-fall', fall === null ? '—' : fall + '%');
-  setText(
-    'eval-latency',
-    typeof performanceMetrics.controlLatencyMs === 'number'
-      ? performanceMetrics.controlLatencyMs + 'ms'
-      : '—',
-  );
-  // The number is meaningless without its stage, so the caption travels with
-  // it: a host-side figure must never read as an on-board control budget.
-  setText(
-    'eval-latency-label',
-    typeof performanceMetrics.controlLatencyMs === 'number'
-      ? controlLatencyLabel(performanceMetrics)
-      : '控制延迟',
-  );
-
-  // Pair only the same policy bytes and task; a host trainer is not a real board.
-  const digest = (run) => /^[a-f0-9]{64}$/.test(run?.artifact?.sha256 || '') ? run.artifact.sha256 : null;
-  const eligible = runs.filter((run) => !run.mock && !isSyntheticEvidence(null, run));
-  const simulatorRun = eligible.find((run) => digest(run) && run.evaluation?.replay?.source !== 'board-agent' && metricPercent(run.metrics?.successRate) !== null && (run.backend === 'browser' || /mujoco|mjx|dm-control|mjlab|isaac/.test(String(run.metrics?.physicsBackend || ''))));
-  const boardRun = simulatorRun ? eligible.find((run) => run.id !== simulatorRun.id && run.modelId === simulatorRun.modelId && run.taskId === simulatorRun.taskId && digest(run) === digest(simulatorRun) && run.evaluation?.replay?.source === 'board-agent' && run.evaluation?.replay?.attested === true) : null;
-  const simPercent = simulatorRun ? metricPercent(simulatorRun.metrics.successRate) : null;
-  // Board replay attestation validates its source, not task success. The
-  // current telemetry evaluation reports sample/error aggregates only;
-  // Run.metrics.successRate still belongs to the training evaluation.
-  const realPercent = null;
-  setText('eval-comparison-note', boardRun ? `同一策略 SHA-256 ${digest(boardRun).slice(0, 12)} · ${simulatorRun.id} ↔ ${boardRun.id}；板端回放受信，但缺少明确真机成功率测量，真机指标留空。` : simulatorRun ? `仿真 Run ${simulatorRun.id}；缺少同一策略 SHA-256、模型与任务的受信板端 Run，以及明确真机成功率测量。` : '需要同一策略 SHA-256、模型与任务的仿真和受信板端 Run，以及明确真机成功率测量。可在结果对比中选择两条轨迹逐帧检查。');
-  for (const [barId, labelId, value] of [
-    ['eval-sim-bar', 'eval-sim-label', simPercent],
-    ['eval-real-bar', 'eval-real-label', realPercent],
-  ]) {
-    const bar = $(barId);
-    if (bar) bar.style.width = value === null ? '0%' : value + '%';
-    setText(labelId, value === null ? '—' : value + '%');
-  }
-  const mark = $('eval-status-mark');
-  if (mark) {
-    mark.textContent = mockRun || demoEvidence
-      ? '◇'
-      : unverifiedEvidence
-        ? '?'
-      : status === 'completed'
-        ? '✓'
-        : status === 'failed'
-          ? '!'
-          : evidence
-            ? '↗'
-            : '○';
-    mark.className =
-      'evaluation-status-mark ' +
-      ((mockRun || demoEvidence)
-        ? 'is-demo'
-        : unverifiedEvidence
-          ? 'is-partial'
-        : status === 'completed' || evidence
-          ? 'is-success'
-          : status === 'failed'
-            ? 'is-error'
-            : '');
-  }
-}
-
-// A compact, honest comparison view for the last few Runs. It deliberately
-// leaves missing metrics blank and marks protocol/demo runs, so operators can
-// spot a trend without mistaking a receipt for real robot performance. The
-// operator picks the metric and how many runs to compare; runs with live
-// progress points are overlaid on one reward-curve canvas.
-const RUN_COMPARE_METRICS = {
-  successRate: { label: '成功率', format: (value) => { const v = metricPercent(value); return v == null ? '—' : `${v}%`; }, },
-  reward: { label: '平均奖励', format: (value) => formatMetricNumber(value, 2) },
-  fallRate: { label: '跌倒率', format: (value) => { const v = metricPercent(value); return v == null ? '—' : `${v}%`; } },
-  episodeLength: { label: '平均步数', format: (value) => formatMetricNumber(value, 1) },
-  iterations: { label: '迭代数', format: (value) => formatMetricNumber(value, 0) },
-};
-const RUN_COMPARE_COLORS = ['#55ddb0', '#60a5fa', '#f0b429', '#e879a6', '#a78bfa', '#34d399', '#7dd3fc', '#fca5a5'];
-const RUN_COMPARE_CANVAS_W = 720;
-const RUN_COMPARE_CANVAS_H = 260;
-
-function runCompareState() {
-  const metricKey = String($('run-compare-metric')?.value || 'successRate');
-  const metric = RUN_COMPARE_METRICS[metricKey] ? metricKey : 'successRate';
-  const countRaw = Number($('run-compare-count')?.value || 5);
-  const count = [5, 10, 20].includes(countRaw) ? countRaw : 5;
-  return { metric, count };
-}
-
-function drawRunCompareChart(runs) {
-  const wrap = $('run-comparison-chart');
-  const canvas = $('run-compare-canvas');
-  if (!wrap || !canvas) return;
-  const series = runs
-    .map((run, index) => ({ run, points: runProgressPoints(run), color: RUN_COMPARE_COLORS[index % RUN_COMPARE_COLORS.length] }))
-    .filter((entry) => entry.points.length > 1);
-  wrap.hidden = !series.length;
-  if (!series.length) return;
-  const ctx = clearCanvas(canvas, RUN_COMPARE_CANVAS_W, RUN_COMPARE_CANVAS_H);
-  if (!ctx) return;
-  const width = RUN_COMPARE_CANVAS_W;
-  const height = RUN_COMPARE_CANVAS_H;
-  const plotLeft = 46;
-  const plotRight = width - 10;
-  const plotTop = 28;
-  const plotBottom = height - 20;
-  const plotWidth = plotRight - plotLeft;
-  const plotHeight = plotBottom - plotTop;
-  const iterationMax = Math.max(
-    ...series.flatMap((entry) => entry.points.map((point) => point.iteration)),
-  );
-  const rewards = series.flatMap((entry) => entry.points.map((point) => point.meanReward));
-  let rewardMin = Math.min(0, ...rewards);
-  let rewardMax = Math.max(0, ...rewards);
-  if (rewardMin === rewardMax) rewardMax = rewardMin + 1;
-  const rewardPad = (rewardMax - rewardMin) * 0.08;
-  rewardMin -= rewardPad;
-  rewardMax += rewardPad;
-  const xOf = (iteration) => plotLeft + (iteration / (iterationMax || 1)) * plotWidth;
-  const yOf = (reward) => plotBottom - ((reward - rewardMin) / (rewardMax - rewardMin)) * plotHeight;
-  ctx.font = CANVAS_TEXT_STYLE;
-  ctx.strokeStyle = 'rgba(28, 28, 26, 0.12)';
-  ctx.lineWidth = 1;
-  ctx.fillStyle = CANVAS_TEXT_COLOR;
-  ctx.textAlign = 'right';
-  for (const reward of [rewardMax, (rewardMax + rewardMin) / 2, rewardMin]) {
-    const y = Math.round(yOf(reward)) + 0.5;
-    if (y <= plotTop || y >= plotBottom) continue;
-    ctx.beginPath();
-    ctx.moveTo(plotLeft, y);
-    ctx.lineTo(plotRight, y);
-    ctx.stroke();
-    ctx.fillText(reward.toFixed(2), plotLeft - 4, y + 3);
-  }
-  ctx.fillText('iter 0', plotLeft, plotBottom + 12);
-  ctx.fillText(String(iterationMax), plotRight, plotBottom + 12);
-  // Series + inline legend swatches above the plot.
-  ctx.textAlign = 'left';
-  let legendX = plotLeft;
-  series.forEach((entry) => {
-    ctx.strokeStyle = entry.color;
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    entry.points.forEach((point, index) => {
-      const x = xOf(point.iteration);
-      const y = yOf(point.meanReward);
-      if (index === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.stroke();
-    ctx.fillStyle = entry.color;
-    const legend = `#${String(entry.run.indexLabel || '')}`;
-    ctx.fillText(legend === '#' ? '' : legend, legendX, plotTop - 6);
-    legendX += ctx.measureText(legend).width + 14;
-  });
-}
-
-function renderRunComparison(runs) {
-  const root = $('run-comparison');
-  if (!root) return;
-  const { metric, count } = runCompareState();
-  const recent = (runs || []).slice(0, count);
-  setText('run-comparison-caption', recent.length ? `最近 ${recent.length} 次` : '暂无数据');
-  drawRunCompareChart(recent.map((run, index) => ({ ...run, indexLabel: index + 1 })));
-  drawRunParCoords(recent.map((run, index) => ({ ...run, indexLabel: index + 1 })));
-  renderRunParamDiff(recent);
-  if (!recent.length) {
-    root.innerHTML = '<div class="empty-inline">完成一次训练或评测后，这里会显示可比较的指标。</div>';
-    return;
-  }
-  const metrics = [
-    { key: metric, label: RUN_COMPARE_METRICS[metric].label, format: RUN_COMPARE_METRICS[metric].format },
-    { key: 'successRate', label: '成功率', format: (value) => { const v = metricPercent(value); return v == null ? '—' : `${v}%`; } },
-    { key: 'fallRate', label: '跌倒率', format: (value) => { const v = metricPercent(value); return v == null ? '—' : `${v}%`; } },
-    { key: 'reward', label: '平均奖励', format: (value) => formatMetricNumber(value, 2) },
-  ].filter((entry, index, all) => all.findIndex((other) => other.key === entry.key) === index);
-  const values = Object.fromEntries(metrics.map((metric) => [metric.key, recent.map((run) => finiteNumber(run?.metrics?.[metric.key])).filter((value) => value !== null)]));
-  root.innerHTML = recent.map((run, index) => {
-    const metricsHtml = metrics.map((metric) => {
-      const raw = finiteNumber(run?.metrics?.[metric.key]);
-      const all = values[metric.key];
-      let width = 0;
-      if (raw !== null && all.length) {
-        const min = Math.min(...all);
-        const max = Math.max(...all);
-        width = max === min ? 100 : ((raw - min) / (max - min)) * 100;
-        width = Math.max(8, Math.min(100, width));
-      }
-      return `<div class="run-compare-metric"><span>${escapeHtml(metric.label)}</span><div class="run-compare-track"><i style="width:${width}%"></i></div><b>${escapeHtml(raw === null ? '—' : metric.format(raw))}</b></div>`; // escape-audit:allow width is a number clamped to [8,100]
-    }).join('');
-    const mock = run.mock === true || run.evaluation?.replay?.source === 'demo-fixture';
-    const title = run.summary || run.taskId || run.backend || `Run ${index + 1}`; // escape-audit:allow index + 1 is a number
-    const legendColor = RUN_COMPARE_COLORS[index % RUN_COMPARE_COLORS.length];
-    return `<div class="run-compare-row"><div class="run-compare-name"><strong><i class="run-compare-swatch" style="background:${legendColor}"></i>${escapeHtml(title)}</strong><small>${escapeHtml(formatDate(run.createdAt))} · ${escapeHtml(statusLabel(run.status))}${mock ? ' · 演示' : ''}</small></div><div class="run-compare-metrics">${metricsHtml}</div></div>`; // escape-audit:allow metricsHtml is built above from escaped values only; legendColor is a fixed palette constant
-  }).join('');
-}
-
-// --- Parallel coordinates + parameter diff ---------------------------------
-// 对标 MLflow/Aim 的 run 对比模式：多指标平行坐标看整体形状，参数 diff 表
-// 看每次改了什么。指标列逐列归一化；缺指标的运行整条不参与（不猜值）。
-
-const RUN_PARCOORDS_CANVAS_W = 720;
-const RUN_PARCOORDS_CANVAS_H = 220;
-const RUN_PARCOORDS_METRICS = [
-  { key: 'reward', label: '平均奖励', higherIsBetter: true },
-  { key: 'successRate', label: '成功率', higherIsBetter: true },
-  { key: 'fallRate', label: '跌倒率', higherIsBetter: false },
-  { key: 'episodeLength', label: '平均步数', higherIsBetter: true },
-];
-
-function drawRunParCoords(runs) {
-  const wrap = $('run-comparison-parcoords');
-  const canvas = $('run-parcoords-canvas');
-  if (!wrap || !canvas) return;
-  // Only runs carrying every plotted metric can be drawn as a full polyline;
-  // a run with a hole would need a guessed value, so it stays out.
-  const series = runs.filter((run) =>
-    RUN_PARCOORDS_METRICS.every((metric) => finiteNumber(run?.metrics?.[metric.key]) !== null),
-  );
-  wrap.hidden = series.length < 2;
-  if (series.length < 2) return;
-  const ctx = clearCanvas(canvas, RUN_PARCOORDS_CANVAS_W, RUN_PARCOORDS_CANVAS_H);
-  if (!ctx) return;
-  const width = RUN_PARCOORDS_CANVAS_W;
-  const height = RUN_PARCOORDS_CANVAS_H;
-  const plotTop = 24;
-  const plotBottom = height - 18;
-  const plotHeight = plotBottom - plotTop;
-  const colCount = RUN_PARCOORDS_METRICS.length;
-  const colWidth = (width - 20) / (colCount - 1);
-  const xOf = (col) => 10 + col * colWidth;
-  // Per-column min/max across the plotted runs; "worse" always maps to the
-  // bottom so a higher line is uniformly better.
-  const scales = RUN_PARCOORDS_METRICS.map((metric) => {
-    const values = series.map((run) => Number(run.metrics[metric.key]));
-    const min = Math.min(...values);
-    const max = Math.max(...values);
-    return { min, max: max === min ? min + 1 : max, invert: !metric.higherIsBetter };
-  });
-  const yOf = (value, scale) => {
-    const normalized = (value - scale.min) / (scale.max - scale.min);
-    return plotBottom - (scale.invert ? 1 - normalized : normalized) * plotHeight;
-  };
-  ctx.font = CANVAS_TEXT_STYLE;
-  ctx.fillStyle = CANVAS_TEXT_COLOR;
-  ctx.textAlign = 'center';
-  RUN_PARCOORDS_METRICS.forEach((metric, col) => {
-    const x = xOf(col);
-    ctx.strokeStyle = 'rgba(28, 28, 26, 0.12)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(x, plotTop);
-    ctx.lineTo(x, plotBottom);
-    ctx.stroke();
-    ctx.fillText(metric.label, x, 12);
-    const scale = scales[col];
-    ctx.textAlign = x < width / 2 ? 'left' : 'right';
-    ctx.fillText(formatMetricNumber(scale.invert ? scale.min : scale.max, 1), x + (x < width / 2 ? 4 : -4), plotTop + 3);
-    ctx.fillText(formatMetricNumber(scale.invert ? scale.max : scale.min, 1), x + (x < width / 2 ? 4 : -4), plotBottom);
-    ctx.textAlign = 'center';
-  });
-  series.forEach((run, index) => {
-    const color = RUN_COMPARE_COLORS[(run.indexLabel - 1) % RUN_COMPARE_COLORS.length];
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 1.6;
-    ctx.globalAlpha = 0.85;
-    ctx.beginPath();
-    RUN_PARCOORDS_METRICS.forEach((metric, col) => {
-      const x = xOf(col);
-      const y = yOf(Number(run.metrics[metric.key]), scales[col]);
-      if (col === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = color;
-    ctx.fillText(`#${run.indexLabel}`, xOf(colCount - 1) + 6, yOf(Number(run.metrics[RUN_PARCOORDS_METRICS[colCount - 1].key]), scales[colCount - 1]) + 3);
-  });
-}
-
-// Parameter diff table: one row per training-parameter key that actually
-// differs across the compared runs, one column per run (recent first).
-// Values come from run.training and run.metrics.engine — nothing is invented.
-const RUN_DIFF_PARAMS = [
-  { label: '引擎', pick: (run) => run?.metrics?.engine ?? run?.training?.engine ?? '' },
-  { label: '算法', pick: (run) => run?.training?.algorithm ?? '' },
-  { label: '档位', pick: (run) => run?.training?.profile ?? '' },
-  { label: '环境数', pick: (run) => (run?.training?.numEnvs != null ? String(run.training.numEnvs) : '') },
-  { label: '迭代上限', pick: (run) => (run?.training?.maxIterations != null ? String(run.training.maxIterations) : '') },
-  { label: '后端', pick: (run) => run?.backend ?? '' },
-  { label: '任务', pick: (run) => run?.taskId ?? '' },
-];
-
-function renderRunParamDiff(runs) {
-  const wrap = $('run-comparison-diff');
-  const body = $('run-diff-body');
-  const header = $('run-diff-header');
-  if (!wrap || !body || !header) return;
-  if (!runs || runs.length < 2) {
-    wrap.hidden = true;
-    return;
-  }
-  // One column per run, recent first; #n matches the curve-chart legend and
-  // the run list below, so three views share one numbering.
-  header.innerHTML =
-    '<th>参数</th>' +
-    runs
-      .map((run, index) => `<th>#${escapeHtml(String(index + 1))}${index === 0 ? ' · 最近' : ''}</th>`)
-      .join('');
-  const rows = RUN_DIFF_PARAMS.map((param) => {
-    const values = runs.map((run) => String(param.pick(run) ?? ''));
-    return { param, values };
-  }).filter((row) => {
-    const meaningful = row.values.filter(Boolean);
-    return meaningful.length > 1 && new Set(meaningful).size > 1;
-  });
-  wrap.hidden = rows.length === 0;
-  if (!rows.length) {
-    body.innerHTML = '';
-    setText('run-diff-note', '各次运行的训练参数全部一致，没有可对比的差异。');
-    return;
-  }
-  setText('run-diff-note', '只列出各次运行之间实际不同的训练参数；#n 对应上方曲线图例与运行列表顺序。');
-  body.innerHTML = rows
-    .map((row) => {
-      const cells = row.values
-        .map((value) => `<td${value ? '' : ' class="is-empty"'}>${escapeHtml(value || '—')}</td>`)
-        .join('');
-      return `<tr><th scope="row">${escapeHtml(row.param.label)}</th>${cells}</tr>`; // escape-audit:allow cells is built only from escapeHtml-wrapped values
-    })
-    .join('');
-}
-
-// Comparison controls re-render on change; the chart redraws from the same
-// overview data without another fetch.
-function wireRunComparisonControls() {
-  $('run-compare-metric')?.addEventListener('change', () => {
-    renderRunComparison(runsForCurrentModelSortedForCompare());
-  });
-  $('run-compare-count')?.addEventListener('change', () => {
-    renderRunComparison(runsForCurrentModelSortedForCompare());
-  });
-}
-
-function runsForCurrentModelSortedForCompare() {
-  return [...runsForCurrentModel()].sort((a, b) =>
-    String(b.createdAt || '').localeCompare(String(a.createdAt || '')),
-  );
-}
+// Telemetry visuals, episode health, scrub timeline, MP4 replay & run comparison live in ./workbench-telemetry-view.js.
 
 // ---- 真机实时对照（评估页，OriginBot 只读遥测 2s 快照） -------------------
 // 与效果对比图并排显示当下真机侧写：电压、IMU 航向、里程计。数据缺失时
 // 如实显示「无数据」，绝不合成。轮询只在 evaluate 视图内进行。
 
 async function originbotCompareRefresh() {
+  if (state.authRequired) {
+    const panel = $('originbot-compare-panel');
+    if (panel) panel.dataset.live = 'off';
+    setText('ob-compare-voltage', '—');
+    setText('ob-compare-heading', '—');
+    setText('ob-compare-odom', '—');
+    setText('ob-compare-source', '登录后可查看板端实时遥测');
+    return;
+  }
   try {
-    const payload = await request('/sim2real/board-station/status');
+    const payload = await request(stationDevicePath('/sim2real/board-station/status'));
     if (payload?.available === false || payload?.state === 'offline') {
       const panel = $('originbot-compare-panel');
       if (panel) panel.dataset.live = 'off';
@@ -7436,6 +3987,144 @@ const originbotComparePoll = createScopedPoll({
   tick: originbotCompareRefresh,
 });
 
+function syncGuestViewGate() {
+  const gate = $('studio-guest-gate');
+  if (!gate) return;
+  const view = document.body.dataset.activeView || 'overview';
+  const gatedViews = new Set(['train', 'deploy', 'station', 'resources']);
+  const originmanTrainPreview = view === 'train' && state.productId === 'originman';
+  const needsGate =
+    state.authRequired === true &&
+    !state.guestBrowseReadonly &&
+    !originmanTrainPreview &&
+    (gatedViews.has(view) || (view === 'evaluate' && state.productId !== 'microduck'));
+  gate.hidden = !needsGate;
+  document.body.classList.toggle('has-guest-gate', needsGate);
+  if (!needsGate) return;
+  const product = selectedProductProfile();
+  const copyMap = {
+    train: {
+      title: `登录后开始 ${product.displayName} 策略训练`,
+      copy: '标准机型自动预置默认契约，登录后即可选择步数档位与算力提交训练。',
+      items: ['自动绑定当前机型默认模型，无需手写 JSON 契约', '实时跟踪奖励曲线、日志与检查点', '训练完成后一键导出可部署 ONNX 策略'],
+    },
+    evaluate: {
+      title: `登录后查看 ${product.displayName} 评测与对比`,
+      copy: '评测报告、多轮 Run 对比和回放证据按账号保存与追溯。',
+      items: ['自动对比多轮训练的成功率、奖励与跌倒率', '查看逐帧遥测曲线与仿真视频回放', '生成发布闸门所需的可追溯评测结论'],
+    },
+    station: {
+      title: '登录后连接 RDK 真机板卡',
+      copy: '支持从 RDK Studio 发现设备或输入板卡 IP 建立受控连接，全程安全只读优先。',
+      items: ['实时查看板卡 CPU、内存、磁盘与在线状态', '在线预览相机画面与机器人遥测状态', '所有电机驱动均受独立安全闸门保护'],
+    },
+    deploy: {
+      title: '登录后执行只读预检与发布',
+      copy: '选择已连接的 RDK 板卡，先做只读环境与制品兼容性预检，再受控上线。',
+      items: ['核对观测/动作维度、运行时版本与签名制品', '预检阶段完全只读，不会启动任何电机执行器', '完整保留部署时间线与一键回滚版本'],
+    },
+    resources: {
+      title: '登录后管理本地与云端训练算力',
+      copy: '统一接入本机 GPU Worker、远程计算节点或云端 RoboGo 算力池。',
+      items: ['查看各节点实时负载、显存与支持的训练引擎', '一键探测节点连通性与健康状态', '为不同机器人任务指定最优训练节点'],
+    },
+  };
+  const info = copyMap[view] || copyMap.train;
+  setText('studio-guest-gate-title', info.title);
+  setText('studio-guest-gate-copy', info.copy);
+  const list = $('studio-guest-gate-list');
+  if (list) {
+    list.replaceChildren();
+    for (const line of info.items) {
+      const li = document.createElement('li');
+      li.textContent = line;
+      list.append(li);
+    }
+  }
+  const playBtn = $('studio-guest-play-btn');
+  if (playBtn) {
+    const hasInteractivePlay = ['originman', 'microduck', 'originbot'].includes(state.productId);
+    playBtn.hidden = !hasInteractivePlay;
+    playBtn.textContent = state.productId === 'originman'
+      ? '返回体验 OriginMan 舞蹈课堂'
+      : `返回体验 ${product.displayName} 仿真`;
+  }
+}
+
+function renderStudioHeroStage() {
+  const product = selectedProductProfile();
+  const isOriginman = state.productId === 'originman';
+  document.body.dataset.product = state.productId;
+  document.body.dataset.productNoSim = ['rdk-duck', 'custom'].includes(state.productId) ? 'true' : 'false';
+  setText('studio-hero-robot-tag', product.label || product.displayName);
+  setText('studio-nav-simulate', isOriginman ? '课堂' : '仿真');
+  const originmanDanceView = $('studio-originman-dance');
+  if (originmanDanceView) originmanDanceView.hidden = !isOriginman;
+  const heroSpecs = {
+    originman: [['10 套', '示范动作'], ['50 Hz', '物理回放'], ['ONNX', '策略导出']],
+    microduck: [['14 DoF', '双足仿生'], ['50 Hz', 'WebGL 仿真'], ['JSONL', '轨迹录制']],
+    originbot: [['RDK X5', '差速底盘'], ['多传感', '导航避障'], ['ROS 2', '真机协议']],
+    'rdk-duck': [['42D / 12D', '标准契约'], ['RDK X5', '目标平台'], ['只读预检', '安全发布']],
+    custom: [['自定义', '观测与动作'], ['多引擎', 'RL / BC / VLA'], ['全链路', '证据追溯']],
+  }[state.productId] || [['RDK', '学习工作台'], ['50 Hz', '仿真验证'], ['受控', '真机部署']];
+  heroSpecs.forEach(([val, lbl], idx) => {
+    setText(`studio-spec-${idx + 1}-val`, val);
+    setText(`studio-spec-${idx + 1}-lbl`, lbl);
+  });
+  syncGuestViewGate();
+  const videoWrap = $('studio-hero-video-wrap');
+  const altWrap = $('studio-hero-alt');
+  const video = $('studio-hero-video');
+  if (videoWrap) videoWrap.hidden = !isOriginman;
+  if (altWrap) altWrap.hidden = isOriginman;
+  if (video instanceof HTMLVideoElement && !/jsdom/i.test(navigator.userAgent || '')) {
+    if (isOriginman) {
+      const p = video.play?.();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } else {
+      video.pause?.();
+    }
+  }
+  if (!isOriginman) {
+    const altMeta = {
+      microduck: {
+        badge: 'MuJoCo WebGL · 14 DoF · 50 Hz',
+        title: 'MicroDuck 3D 物理仿真',
+        copy: '无需登录，即可在浏览器里试跑参考策略并录制轨迹。',
+        showTasks: true,
+      },
+      originbot: {
+        badge: 'RDK X5 · 差速底盘仿真',
+        title: 'OriginBot 自主导航场景',
+        copy: '支持目标点导航、绕障与跟线巡航，先在仿真跑通再部署到 X5 真机。',
+        showTasks: false,
+      },
+      'rdk-duck': {
+        badge: 'RDK Duck · 42D / 12D 契约模板',
+        title: 'RDK Duck 策略训练与发布',
+        copy: '已预置标准基础模板，可直接检查契约字段并接入自有算力训练。',
+        showTasks: false,
+      },
+      custom: {
+        badge: '自定义契约 · 通用 RDK 设备',
+        title: '接入任意 RDK 机器人',
+        copy: '自定义观测维度、动作维度与控制频率，统一管理训练、评测与部署证据。',
+        showTasks: false,
+      },
+    }[state.productId] || {
+      badge: 'RDK 学习工作台',
+      title: product.displayName,
+      copy: '选择任务开始仿真、训练与评测。',
+      showTasks: false,
+    };
+    setText('studio-hero-alt-badge', altMeta.badge);
+    setText('studio-hero-alt-title', altMeta.title);
+    setText('studio-hero-alt-copy', altMeta.copy);
+    const taskBar = $('studio-hero-alt-tasks');
+    if (taskBar) taskBar.hidden = !altMeta.showTasks;
+  }
+}
+
 function renderNextAction() {
   const evidence = currentTelemetry();
   const model = selectedModel();
@@ -7460,10 +4149,28 @@ function renderNextAction() {
   // evidence and device deployment need an account; exploring the physics
   // sandbox does not.
   if (state.authRequired) {
-    view = 'simulate';
-    title = '不用登录，先玩一段仿真';
-    copy = '内置 MicroDuck 物理仿真可以直接运行：选个任务、录一段轨迹、看看回放。要保存训练记录和连接真机时再登录也不迟。';
-    label = '直接开始仿真 →';
+    const product = selectedProductProfile();
+    if (state.productId === 'originbot') {
+      view = 'simulate';
+      title = '先体验 OriginBot 浏览器仿真';
+      copy = '内置 OriginBot 差速底盘场景可直接试跑并录制轨迹；保存训练记录与连接 X5 真机时再登录。';
+      label = '进入 OriginBot 仿真 →';
+    } else if (state.productId === 'rdk-duck') {
+      view = 'train';
+      title = '查看 RDK Duck 契约模板';
+      copy = 'RDK Duck 提供 42D/12D 标准基础模板，可先浏览契约结构与训练流程；登录后即可登记模型并提交训练。';
+      label = '查看模型与契约 →';
+    } else if (state.productId === 'custom') {
+      view = 'train';
+      title = '准备自定义 RDK 设备契约';
+      copy = '支持自定义观测维度、动作维度与控制频率；可先查看配置模板，登录后接入自有算力与板卡。';
+      label = '查看契约模板 →';
+    } else {
+      view = 'simulate';
+      title = '不用登录，先玩一段仿真';
+      copy = `内置 ${product.displayName} 物理仿真可以直接运行：选个任务、录一段轨迹、看看回放。保存训练记录和连接真机时再登录也不迟。`;
+      label = '直接开始仿真 →';
+    }
   } else if (!model) {
     view = 'train';
     title = '先登记一个模型契约';
@@ -7534,15 +4241,25 @@ function renderNextAction() {
   // 但不能越过上手清单的当前步：清单还没走到 deploy 时，卡片区不能同时
   // 出现「先做仿真」和「部署到 RDK」两套矛盾指引。
   const goldenNext = state.goldenPath?.nextAction;
-  if (goldenNext) {
+  const courseRun = state.productId === 'originman' && originmanCourseRun();
+  if (state.productId === 'originman') {
+    const guest = state.authRequired === true;
+    view = courseRun ? 'records' : 'simulate';
+    title = courseRun ? '继续 OriginMan 跟跳练习' : 'OriginMan 舞蹈课堂';
+    copy = guest
+      ? '先看示范动作回放，登录后可选舞蹈、预览参考轨迹并一键训练。'
+      : courseRun ? `本轮跟跳 · ${statusLabel(courseRun.status)}。打开原 Run 查看进度、评测和回放。`
+        : '从一支预置舞蹈开始，预览轨迹、跑一次快检，再查看评测和回放。';
+    label = courseRun ? '查看本轮跟跳 →' : '打开舞蹈课堂 →';
+  } else if (goldenNext) {
     const stageOrder = { simulate: 0, train: 1, evaluate: 2, deploy: 3 };
     const currentKey = onboardingProgress().currentKey;
     const goldenStage = stageOrder[goldenNext.stage] === undefined ? 'deploy' : goldenNext.stage;
     const skippedAhead = currentKey && stageOrder[goldenStage] > stageOrder[currentKey];
     if (skippedAhead) {
       const onboardCopy = {
-        simulate: { view: 'simulate', title: '第 1 步 · 在仿真中验证', copy: '运行 MicroDuck 仿真，录制一段可回放轨迹；训练、评测和部署都从这份证据继续。', label: '打开仿真 →' },
-        train: { view: 'train', title: '第 2 步 · 发起第一次训练', copy: '用 starter 模板提交训练任务，跟踪奖励曲线。', label: '去发起训练 →' },
+        simulate: { view: 'simulate', title: '第 1 步 · 在仿真中验证', copy: `运行 ${selectedProductProfile().displayName} 仿真，录制一段可回放轨迹；训练、评测和部署都从这份证据继续。`, label: '打开仿真 →' },
+        train: { view: 'train', title: '第 2 步 · 发起第一次训练', copy: '使用内置入门模板提交训练任务，跟踪奖励曲线。', label: '去发起训练 →' },
         evaluate: { view: 'evaluate', title: '第 3 步 · 查看评测证据', copy: '检查成功率、跌倒率与控制延迟，确认仿真与真机表现一致。', label: '查看评测 →' },
       }[currentKey];
       view = onboardCopy.view;
@@ -7558,9 +4275,22 @@ function renderNextAction() {
   }
   setText('next-action-title', title);
   setText('next-action-copy', copy);
+  const example = !state.authRequired && !latest && state.productId === 'microduck' &&
+    state.taskId === 'walk' && model?.builtin === true;
+  if (example) {
+    view = 'train';
+    title = '用示例完成第一次训练';
+    copy = '使用内置 MicroDuck 步行模型。先核对参数和算力，有遥测时可在同一条运行记录里打开回放。';
+    label = '配置示例训练';
+    setText('next-action-title', title);
+    setText('next-action-copy', copy);
+  }
   const button = $('next-action-button');
   if (button) {
+    button.toggleAttribute('data-training-example', example);
     button.dataset.viewTarget = view;
+    if (courseRun) button.dataset.courseRun = courseRun.id;
+    else delete button.dataset.courseRun;
     button.textContent = label;
   }
 }
@@ -7577,10 +4307,15 @@ function renderEvaluationNext() {
   if (!state.overview || state.authRequired || state.serviceError) {
     button.disabled = true;
     button.setAttribute('aria-disabled', 'true');
-    button.textContent = '等待服务状态…';
+    button.textContent = state.authRequired ? '登录后生成预检' : state.serviceError ? '服务暂不可用' : '等待服务状态…';
+    button.title = state.authRequired
+      ? '请先登录工作区后再连接设备并生成预检计划'
+      : state.serviceError
+        ? '当前工作区服务暂不可达，请稍后重试'
+        : '正在加载工作区状态…';
     button.dataset.viewTarget = 'overview';
     delete button.dataset.action;
-    title.textContent = state.authRequired ? '下一步：登录工作区' : '下一步：等待工作区加载';
+    title.textContent = state.authRequired ? '下一步：登录工作区以连接设备并预检' : '下一步：等待工作区加载';
     line.style.background = 'var(--orange)';
     return;
   }
@@ -7659,17 +4394,23 @@ function renderEvaluationNext() {
 
 function renderReleaseGate() {
   const model = selectedModel();
-  const latest = [...runsForCurrentModel()].sort((a, b) =>
+  const source = state.deploymentSource;
+  const latest = source ? findPreflightRun(source) : [...runsForCurrentModel()].sort((a, b) =>
     String(b.createdAt || '').localeCompare(String(a.createdAt || '')),
   )[0];
   const mockRun = latest?.mock === true;
-  const evidence = currentTelemetry();
+  const telemetry = currentTelemetry();
+  const evidence = !source || telemetry?.publishedRunId === source.runId ? telemetry : null;
   const demoEvidence = isSyntheticEvidence(evidence, latest);
-  const deployment =
-    state.activeDeployment ||
+  const deployment = source ? preflightContext().plan : state.activeDeployment ||
     deploymentsForCurrentModel().find(
       (item) => item.modelId === model?.id && item.deviceId === state.selectedDeviceId,
     );
+  const identity = $('deploy-release-identity');
+  if (identity) {
+    identity.hidden = !source;
+    if (source) identity.textContent = source.artifactLabel + ' · Run ' + source.runId + ' · SHA-256 ' + source.artifactSha256;
+  }
   const contractReady = Boolean(
     model &&
     (model.builtin ||
@@ -7677,14 +4418,22 @@ function renderReleaseGate() {
       state.compatibility?.some((item) => item.deployable)),
   );
   const evaluationExists = hasRealEvaluation(evidence, latest);
-  const evidenceReady = hasReleaseGradeEvidence(evidence, latest);
+  const registryArtifact = source ? findPreflightArtifact(source) : null;
+  const registeredEvaluation = source && (state.overview?.evaluations || []).find((item) =>
+    item.id === latest?.evaluationId && item.runId === source.runId && item.modelId === source.modelId &&
+    (!item.artifactId || item.artifactId === source.artifactId) &&
+    item.status === 'passed' && !item.stale && item.attested === true && item.report?.replay?.attested === true);
+  const evidenceReady = source ? Boolean(registeredEvaluation &&
+    hasReleaseGradeEvidence(null, { ...latest, evaluation: registeredEvaluation.report }))
+    : hasReleaseGradeEvidence(evidence, latest);
   const preflightReady = Boolean(
     !mockRun &&
       !demoEvidence &&
       deployment &&
-      ['ready', 'completed'].includes(deployment.status),
+      ['ready', 'completed'].includes(deployment.status) &&
+      (!source || (deployment.verification?.passed === true && !deployment.verification.mock)),
   );
-  const releaseReady = preflightReady && evidenceReady;
+  const releaseReady = preflightReady && evidenceReady && (!source || registryArtifact?.status === 'published');
   const update = (key, stateName, detail) => {
     const node = document.querySelector('[data-release-step="' + key + '"]');
     if (!node) return;
@@ -7728,8 +4477,12 @@ function renderReleaseGate() {
             : evidenceReady
               ? 'current'
               : 'blocked',
-    releaseReady
-      ? '预检已通过'
+    source && !evidenceReady
+      ? '为当前 Run 补齐通过且来源受信的评测记录'
+      : source && registryArtifact?.status !== 'published'
+        ? '评测已具备，仍需验证并发布所选制品版本'
+      : releaseReady
+      ? '评测和预检已通过'
       : mockRun
         ? 'Mock 不可部署；需要真实评测'
           : demoEvidence
@@ -7745,6 +4498,10 @@ function renderReleaseGate() {
     preflightReady ? 'ready' : deployment ? 'current' : 'locked',
     preflightReady
       ? '设备、工具链和制品预检通过'
+      : deployment?.verification?.passed === true && deployment.compatibility?.deployable === false
+        ? '板端检查已通过；制品兼容性仍受阻'
+      : ['failed', 'blocked'].includes(deployment?.status) && deployment.verification?.passed === false
+        ? '板端检查受阻；返回预检查看具体原因'
       : deployment
         ? '计划已生成；执行只读检查查看结果'
         : '先生成只读预检计划',
@@ -7785,8 +4542,8 @@ function deriveLoopStates() {
   const complete = {
     simulate: Boolean(telemetry?.summary || latest?.evaluation?.replay || latest?.taskEvaluation?.replay),
     train: Boolean(latest && ['completed', 'ready'].includes(String(latest.status || '').toLowerCase())),
-    evaluate: Boolean(telemetry?.summary || latest?.evaluation || latest?.taskEvaluation),
-    deploy: Boolean(deployment && ['ready', 'completed'].includes(String(deployment.status || '').toLowerCase())),
+    evaluate: runHasCompletedEvaluation(latest),
+    deploy: deployment?.status === 'completed',
   };
   const contractReady = Boolean(model?.manifest?.contract?.id && model?.manifest?.artifacts?.length);
   const unlocked = {
@@ -7857,21 +4614,31 @@ function renderWorkflowProgress() {
 // 保证两处指引永远一致。Only a passed preflight is a completed deploy step;
 // presence alone made the checklist claim “已完成” for models that could not ship.
 function onboardingProgress() {
+  if (state.productId === 'originman') {
+    const run = originmanCourseRun();
+    const guest = state.authRequired === true;
+    const steps = [
+      { key: 'simulate', done: Boolean(run), locked: false },
+      { key: 'train', done: run?.status === 'completed', locked: guest },
+      { key: 'evaluate', done: originmanCourseEvaluated(run), locked: guest },
+    ];
+    return { steps, currentKey: steps.find((step) => !step.done && !step.locked)?.key,
+      doneCount: steps.filter((step) => step.done).length };
+  }
   const model = selectedModel();
   const latest = latestRun();
-  const telemetry = currentTelemetry();
   const contractReady = Boolean(model?.manifest?.contract?.id && model?.manifest?.artifacts?.length);
-  const replayReady = Boolean(telemetry?.summary || latest?.evaluation?.replay || latest?.taskEvaluation?.replay);
+  const replayReady = Boolean(currentTelemetry()?.summary || latest?.evaluation?.replay || latest?.taskEvaluation?.replay);
   const trainingReady = Boolean(latest && ['completed', 'ready'].includes(String(latest.status || '').toLowerCase()));
-  const evaluationReady = Boolean(telemetry?.summary || latest?.evaluation || latest?.taskEvaluation);
-  const deployReady = deploymentsForCurrentModel().some((deployment) =>
-    ['ready', 'completed'].includes(String(deployment?.status || '').toLowerCase()),
-  );
+  const evaluationReady = runHasCompletedEvaluation(latest);
+  const deployReady = deploymentsForCurrentModel().some((deployment) => deployment.status === 'completed');
   const guest = state.authRequired === true;
+  const guestTrainPreview = guest && state.productId === 'originman';
+  const guestEvalPreview = guest && state.productId === 'microduck';
   const steps = [
     { key: 'simulate', done: replayReady, locked: false },
-    { key: 'train', done: trainingReady, locked: guest && !contractReady },
-    { key: 'evaluate', done: evaluationReady, locked: guest },
+    { key: 'train', done: trainingReady, locked: guest && !contractReady && !guestTrainPreview, previewable: guestTrainPreview },
+    { key: 'evaluate', done: evaluationReady, locked: guest && !guestEvalPreview, previewable: guestEvalPreview },
     { key: 'deploy', done: deployReady, locked: guest },
   ];
   return {
@@ -7882,29 +4649,49 @@ function onboardingProgress() {
 }
 
 // 概览上手清单：同一份闭环状态落到四步清单上，每步的 meta 区域按状态
-// 渲染“已完成 / 去做 → / 需登录”，游客在后两步看到登录引导而不是死链。
+// 渲染“已完成 / 去做 → / 需登录”，并让整张步骤卡可点击，避免假可点击感。
 function renderOnboardChecklist() {
   const list = $('onboard-list');
   if (!list) return;
-  const guest = state.authRequired === true;
   const progress = onboardingProgress();
-  const currentKey = progress.currentKey;
+  const primary = $('next-action-button');
+  const example = primary?.hasAttribute('data-training-example');
+  const currentKey = example ? 'train' : progress.currentKey;
   const doneCount = progress.doneCount;
+  const originman = state.productId === 'originman';
+  const productName = selectedProductProfile().displayName;
+  const nav = document.querySelector('.nav-subitem[data-flow-child="simulate"]');
+  if (nav) nav.textContent = originman ? '舞蹈课堂' : '仿真与录制';
   const stepMeta = {
-    simulate: { view: 'simulate', cta: '打开仿真 →' },
-    train: { view: 'train', cta: '去发起训练 →' },
-    evaluate: { view: 'evaluate', cta: '查看评测 →' },
-    deploy: { view: 'deploy', cta: '生成预检 →' },
+    simulate: { view: 'simulate', cta: '打开仿真 →', copy: `运行 ${productName} 仿真并录制轨迹`, originman: '在课堂页预览动作库并选择跟跳任务' },
+    train: { view: 'train', cta: '去发起训练 →', copy: '用入门模板发起训练，跟踪奖励曲线', originman: '选择预置舞蹈、自由编排或参考轨迹跟跳' },
+    evaluate: { view: 'evaluate', cta: '查看评测 →', copy: '检查成功率、跌倒率与控制延迟', originman: '按 Run 查看训练评测、策略与仿真回放' },
+    deploy: { view: 'deploy', cta: '生成预检 →', copy: '只读预检通过后，把策略推进 RDK 板卡', originman: '选择设备并检查该任务的发布条件' },
   };
   let foundCurrent = false;
   list.querySelectorAll('.onboard-item').forEach((item) => {
     const step = progress.steps.find((entry) => entry.key === item.dataset.onboardStep);
+    item.hidden = !step;
     if (!step) return;
+    const title = item.querySelector('.onboard-item-body strong');
+    if (title) title.textContent = (originman
+      ? { simulate: '打开课堂', train: '跑一次跟跳训练', evaluate: '查看本轮评测与回放' }
+      : { simulate: '在仿真中验证', train: '发起第一次训练', evaluate: '查看评测证据', deploy: '部署到真机' })[step.key];
+    const description = item.querySelector('.onboard-item-body span');
+    if (description) description.textContent = originman ? stepMeta[step.key].originman
+      : example && step.key === 'simulate' ? '也可以先运行仿真并录制轨迹'
+        : step.previewable ? '游客可先看示例回放；保存评测报告需登录'
+          : stepMeta[step.key].copy;
     const isCurrent = step.key === currentKey && !foundCurrent;
     if (isCurrent) foundCurrent = true;
     item.classList.toggle('is-complete', step.done);
     item.classList.toggle('is-current', isCurrent);
     item.classList.toggle('is-pending', !step.done && !isCurrent);
+    item.classList.toggle('is-locked', Boolean(step.locked));
+    item.classList.add('is-clickable');
+    item.tabIndex = 0;
+    item.setAttribute('role', 'button');
+    item.dataset.onboardTargetView = step.locked ? 'login' : stepMeta[step.key].view;
     const meta = item.querySelector('[data-onboard-meta]');
     if (meta) {
       meta.replaceChildren();
@@ -7918,11 +4705,15 @@ function renderOnboardChecklist() {
         locked.className = 'onboard-locked';
         locked.textContent = '需登录';
         meta.append(locked);
-      } else {
+      } else if (stepMeta[step.key].view !== primary?.dataset.viewTarget) {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'onboard-cta';
-        button.textContent = stepMeta[step.key].cta;
+        button.textContent = step.previewable
+          ? '看回放示例 →'
+          : originman && step.key === 'simulate'
+            ? '打开课堂 →'
+            : stepMeta[step.key].cta;
         button.dataset.viewTarget = stepMeta[step.key].view;
         meta.append(button);
       }
@@ -7934,8 +4725,83 @@ function renderOnboardChecklist() {
 }
 
 let trainingPlans = null;
-const originmanRunState = { id: new URL(location.href).searchParams.get('trainingRun') || '', attempt: null, choosingContract: false, templates: null };
+let originmanReferenceController = null;
+let pendingOriginmanReferenceOpen = null;
+const originmanRunState = {
+  id: new URL(location.href).searchParams.get('trainingRun') || '', attempt: null,
+  choosingContract: false, checkingResource: false, templates: null,
+};
 const originmanEngine = 'originman-dance-ppo';
+
+function ensureOriginmanReferenceWorkbench() {
+  if (originmanReferenceController) return originmanReferenceController;
+  const api = window.OriginmanReferenceWorkbench;
+  if (!api || !$('originman-reference-workbench')) return null;
+  originmanReferenceController = api.mount({
+    document,
+    location,
+    history,
+    fetchImpl: (...args) => window.fetch(...args),
+    embedded: true,
+    defaultMode: 'preset',
+    resolveProjectId(modelId) {
+      const project = selectedProject();
+      if (!project) return '';
+      const linked = projectModelIds(project);
+      if (linked && linked.size > 0 && !linked.has(String(modelId))) return '';
+      return String(project.id || '');
+    },
+    onOpenResources() {
+      setView('resources');
+      $('compute-resources-panel')?.focus();
+    },
+    onRequestLogin() {
+      const gate = $('auth-gate');
+      const toggle = $('auth-gate-toggle');
+      if (gate && !gate.hidden && toggle) {
+        if ($('auth-gate-panel')?.hidden) toggle.click();
+        gate.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        $('auth-gate-panel')?.querySelector('input')?.focus();
+        return true;
+      }
+      return false;
+    },
+  });
+  if (originmanReferenceController && state.productId === 'originman') {
+    originmanReferenceController.setActive(true);
+    if (pendingOriginmanReferenceOpen) {
+      const pending = pendingOriginmanReferenceOpen;
+      pendingOriginmanReferenceOpen = null;
+      originmanReferenceController.openMode(pending.mode, pending.options);
+    }
+  }
+  return originmanReferenceController;
+}
+
+window.__rdkOnOriginmanReferenceReady = () => {
+  ensureOriginmanReferenceWorkbench();
+};
+
+function openOriginmanReference(mode, options = {}) {
+  const controller = ensureOriginmanReferenceWorkbench();
+  if (controller) {
+    controller.setActive(true);
+    controller.openMode(mode, options);
+  } else {
+    pendingOriginmanReferenceOpen = { mode, options };
+  }
+}
+
+window.__rdkImportOriginmanTrajectory = async (trajectory, label) => {
+  showTrainStep('configure');
+  const controller = ensureOriginmanReferenceWorkbench();
+  if (controller?.importGeneratedTrajectory) {
+    controller.setActive(true);
+    await controller.importGeneratedTrajectory(trajectory, label);
+    return;
+  }
+  openOriginmanReference('upload');
+};
 
 function originmanContractType(model = selectedModel()) {
   const id = model?.manifest?.contract?.id || '';
@@ -7944,9 +4810,41 @@ function originmanContractType(model = selectedModel()) {
   return '';
 }
 
-function originmanTrainingRuns() {
-  return runsForCurrentModel().filter((run) =>
-    ['local', 'robogo'].includes(run.backend) && run.training?.originmanWorkshop?.phase !== 'evaluate',
+function selectRegisteredDanceModel() {
+  if (originmanContractType() === 'dance') return true;
+  const linked = projectModelIds();
+  const matches = (state.overview?.models || []).filter((model) =>
+    model.manifest?.robot?.id === 'originman' && originmanContractType(model) === 'dance' &&
+    (!linked || linked.has(String(model.id))));
+  const model = matches.find((item) => item.manifest.contract.id.endsWith('-v2')) || matches[0];
+  if (!model) return false;
+  state.selectedModelId = model.id;
+  state.model = null;
+  state.compatibility = [];
+  state.activeDeployment = null;
+  state.telemetry = null;
+  stopReplay();
+  saveWorkspaceContext();
+  renderAll();
+  void loadModelDetails(model.id);
+  return true;
+}
+
+function originmanTrainingRuns({ ignoreProject = false } = {}) {
+  const originmanModelIds = new Set(
+    (state.overview?.models || [])
+      .filter((model) => model.manifest?.robot?.id === 'originman')
+      .map((model) => model.id),
+  );
+  return (state.overview?.runs || []).filter((run) =>
+    (ignoreProject || projectIncludesRecord(run)) &&
+    (run.taskId === 'originman-reference-track' ||
+      run.taskId === 'originman-dance' ||
+      run.taskId === 'originman-recovery' ||
+      run.productId === 'originman' ||
+      originmanModelIds.has(run.modelId)) &&
+    ['local', 'robogo'].includes(run.backend) &&
+    run.training?.originmanWorkshop?.phase !== 'evaluate',
   ).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
 }
 
@@ -7975,54 +4873,57 @@ function renderOriginmanTrainingWorkbench() {
   panel.hidden = !active;
   templates.hidden = !active;
   trainingPlans?.syncProduct(state.productId);
-  const danceGoal = trainingPlans?.hasDance();
-  const contractType = active ? originmanContractType() : '';
+  const referenceWorkbench = $('originman-reference-workbench');
+  if (referenceWorkbench) referenceWorkbench.hidden = !active;
+  const configPanel = $('train-module-config');
+  if (configPanel) configPanel.classList.toggle('is-dance-goal', active);
   const generic = $('browser-run-button')?.parentElement;
-  if (generic) generic.hidden = active && (danceGoal || !selectedModel() || Boolean(contractType));
+  const hideGenericSubmit = active;
+  if (generic) generic.hidden = hideGenericSubmit;
+  $('training-config-submit-panel')?.toggleAttribute('hidden', hideGenericSubmit);
   const genericHint = $('run-action-hint');
   if (genericHint) genericHint.hidden = Boolean(generic?.hidden);
+  if ($('training-basic-settings')) $('training-basic-settings').hidden = active;
+  if ($('training-resume-fold')) $('training-resume-fold').hidden = active;
+  if ($('training-plans')) $('training-plans').hidden = active;
+  if ($('originman-check-compute')) $('originman-check-compute').hidden = true;
+  const controller = active ? ensureOriginmanReferenceWorkbench() : originmanReferenceController;
+  controller?.setActive(active);
   if (!active) return;
-  const dance = typeof trainingPlans !== 'undefined' && trainingPlans?.dance?.();
-  const run = originmanTrainingRuns().find((item) => item.id === originmanRunState.id);
+  const runs = originmanTrainingRuns();
+  const project = selectedProject();
+  const hiddenByProject = project
+    ? Math.max(0, originmanTrainingRuns({ ignoreProject: true }).length - runs.length)
+    : 0;
+  const run = runs.find((item) => item.id === originmanRunState.id);
   const picker = $('originman-run-select');
   syncSelect(picker, [
     { value: '', textContent: '请选择 Run' },
-    ...originmanTrainingRuns().map((item) => ({
+    ...runs.map((item) => ({
       value: item.id,
-      textContent: [item.training?.originmanDance?.title || item.label || (item.taskId === 'originman-recovery' ? '受扰恢复' : item.taskId || '训练'),
-        statusLabel(item.status), formatDate(item.createdAt), item.id.slice(0, 8)].join(' · '),
+      textContent: [
+        item.training?.originmanReferenceComposition?.displayName ||
+          item.training?.originmanDance?.title ||
+          item.label ||
+          (item.taskId === 'originman-reference-track' ? '参考轨迹跟跳' : item.taskId === 'originman-recovery' ? '受扰恢复' : item.taskId || '训练'),
+        statusLabel(item.status), formatDate(item.createdAt), item.id.slice(0, 8),
+      ].join(' · '),
     })),
   ], run?.id || '');
   const open = $('originman-run-open');
   open.hidden = !run;
   if (run) {
-    const href = new URL('./run-detail.html', location.href);
-    href.searchParams.set('runId', run.id);
-    open.href = href.href;
+    open.href = recordedRunLink(run);
   } else open.removeAttribute('href');
+  const projectHiddenNote = hiddenByProject > 0 && project
+    ? `当前项目「${projectDisplayName(project)}」隐藏了另外 ${hiddenByProject} 条账号内 OriginMan 训练记录；顶部切回「全部项目」可查看全部。`
+    : '';
   setText('originman-run-selection-hint', run
-    ? '进度、权重、评测和回放均按该 Run 查询。'
-    : originmanRunState.id && state.overview ? '当前项目或账号没有这条 Run。请选择列表中的记录。'
-      : '先选择一条已提交的 Run，再查看本轮结果。');
-  $('originman-recovery-class').hidden = danceGoal || contractType !== 'recovery';
-  const submit = $('originman-submit-dance');
-  const showDance = danceGoal || contractType === 'dance';
-  const resource = (state.overview?.computeResources || []).find((item) => item.id === state.selectedComputeResourceId);
-  const needsContract = showDance && contractType !== 'dance';
-  const ready = dance && !needsContract && supportsOriginmanDance(resource);
-  submit.hidden = !showDance;
-  submit.disabled = state.runSubmitting || !ready;
-  $('originman-configure-training').textContent = needsContract && dance ? '选择舞蹈契约' : '打开训练配置';
-  let hint = '在训练配置中选择目标。已运行的策略与回放通过下面的 Run 查看。';
-  if (showDance) {
-    if (!dance) hint = danceGoal ? '请返回「训练配置」检查舞蹈参数。' : '在「训练配置 → 训练目标」选择舞蹈编排，填写节奏、动作和训练步数。';
-    else if (needsContract) hint = '请先选择 OriginMan 的舞蹈契约。';
-    else if (!supportsOriginmanDance(resource)) hint = '请在「训练配置」中选择支持舞蹈的训练资源。';
-    else hint = '确认本轮舞段和算力后提交。每次提交会生成独立 Run。';
-  } else if (contractType === 'recovery') {
-    hint = '受扰恢复的专用参数、训练与同源评测都在课堂入口。';
-  }
-  setText('originman-run-action-hint', hint);
+    ? ['进度、权重、评测和回放均按该 Run 查询。', projectHiddenNote].filter(Boolean).join(' ')
+    : originmanRunState.id && state.overview
+      ? ['当前项目或账号没有这条 Run。请选择列表中的记录。', projectHiddenNote].filter(Boolean).join(' ')
+      : projectHiddenNote || '先选择一条已提交的 Run，再查看本轮结果。');
+  setText('originman-run-action-hint', '在「训练配置」中用参考动作库编舞并提交仿真训练；提交后可在此切换查看各轮结果。');
 }
 
 async function originmanTemplates() {
@@ -8037,6 +4938,11 @@ async function refreshOriginmanContract() {
   if (state.productId !== 'originman' || !$('originman-contract-template')) return;
   const select = $('originman-contract-template');
   const selected = select.value;
+  if (state.authRequired) {
+    $('originman-use-contract').disabled = true;
+    setText('originman-contract-status', '游客模式 · 登录后可读取并登记 OriginMan 任务契约。');
+    return;
+  }
   $('originman-use-contract').disabled = !selected || originmanRunState.choosingContract;
   setText('originman-contract-status', selected ? '正在读取任务契约…' : '尚未选择训练任务。');
   try {
@@ -8077,9 +4983,7 @@ async function useOriginmanContract() {
       await loadOverview({ quiet: true });
       setText('originman-contract-status', '已选择当前账号中登记的默认契约。可以继续配置训练。');
     } else {
-      await registerEditor();
-      const registered = (state.overview?.models || []).find((item) => item.manifest?.modelId === manifest.modelId &&
-        item.manifest?.version === manifest.version && item.manifest?.contract?.id === manifest.contract.id);
+      const registered = await registerEditor();
       if (!registered) {
         setText('originman-contract-status', '未能登记默认契约，请查看下方登记状态。');
         return;
@@ -8089,6 +4993,7 @@ async function useOriginmanContract() {
       renderAll();
       setText('originman-contract-status', '默认契约已登记并选中。可以继续配置训练。');
     }
+    if (template.id === 'dance' && document.body.dataset.flowChild === 'prepare') showTrainStep('configure');
   } catch (error) {
     setText('originman-contract-status', friendlyError(error, '无法选择默认契约'));
   } finally {
@@ -8112,8 +5017,32 @@ async function validateSelectedTrainingContract() {
   }
 }
 
+function canCheckOriginmanDance(resource) {
+  return Boolean(resource && resource.mock !== true && resource.source !== 'local-agent' &&
+    (!resource.engines?.length || resource.engines.includes(originmanEngine)));
+}
+
 function supportsOriginmanDance(resource) {
-  return Boolean(resource && resource.status !== 'offline' && resource.mock !== true && resource.source !== 'local-agent' && resource.engines?.includes(originmanEngine));
+  return canCheckOriginmanDance(resource) && resource.status === 'online' &&
+    resource.mock === false && resource.engines?.includes(originmanEngine);
+}
+
+async function checkSelectedOriginmanResource() {
+  const resource = (state.overview?.computeResources || []).find((item) => item.id === state.selectedComputeResourceId);
+  if (!canCheckOriginmanDance(resource) || originmanRunState.checkingResource) return;
+  originmanRunState.checkingResource = true;
+  renderOriginmanTrainingWorkbench();
+  try {
+    const result = await request('/sim2real/compute-resources/' + encodeURIComponent(resource.id) + '/test', { method: 'POST', body: '{}' });
+    await loadOverview({ quiet: true });
+    const usable = result.connected && supportsOriginmanDance(result.computeResource);
+    showToast(usable ? '已确认所选 Worker 支持舞蹈训练。' : '本次检查未确认舞蹈训练可用，请在执行资源中检查连接和引擎。', usable ? 'success' : 'error');
+  } catch (error) {
+    showToast(friendlyError(error, 'Worker 检查失败'), 'error');
+  } finally {
+    originmanRunState.checkingResource = false;
+    renderOriginmanTrainingWorkbench();
+  }
 }
 
 async function submitOriginmanDance() {
@@ -8146,19 +5075,21 @@ async function submitOriginmanDance() {
     })) return;
     const tested = await request('/sim2real/compute-resources/' + encodeURIComponent(resource.id) + '/test', { method: 'POST', body: '{}' });
     const verified = tested.computeResource;
-    if (!tested.connected || (tested.mock ?? verified?.mock) !== false ||
-        verified?.id !== resource.id || !verified.engines?.includes(originmanEngine))
+    if (!tested.connected || verified?.id !== resource.id || !supportsOriginmanDance(verified)) {
+      await loadOverview({ quiet: true });
       throw Error('所选 Worker 未通过舞蹈引擎连接检查，未提交训练。');
+    }
     const signature = JSON.stringify(body);
     if (originmanRunState.attempt?.signature !== signature)
       originmanRunState.attempt = { signature, key: 'dance-' + crypto.randomUUID() };
     const payload = await request('/sim2real/runs', {
-      method: 'POST', body: JSON.stringify({ ...body, idempotencyKey: originmanRunState.attempt.key }),
+      method: 'POST', body: JSON.stringify({ ...body, requestedVia: 'workbench', idempotencyKey: originmanRunState.attempt.key }),
     });
     if (!payload.run?.id) throw Error('未收到 Run 回执。可用同一配置重查提交结果。');
     originmanRunState.attempt = null;
     selectOriginmanRun(payload.run.id);
     await loadOverview({ quiet: true });
+    showTrainStep('submit');
     showToast(payload.run.status === 'blocked' ? '本轮已阻断，请查看该 Run 的原因。' : '本轮 Run 已创建。', payload.run.status === 'blocked' ? 'error' : 'success');
   } catch (error) {
     showToast(friendlyError(error, '舞蹈训练提交失败'), 'error');
@@ -8170,17 +5101,30 @@ async function submitOriginmanDance() {
 
 function bindOriginmanTrainingWorkbench() {
   $('originman-run-select')?.addEventListener('change', (event) => selectOriginmanRun(event.target.value));
-  $('originman-configure-training')?.addEventListener('click', () => {
-    const dance = trainingPlans?.dance?.();
-    if (dance && originmanContractType() !== 'dance') {
-      showTrainStep('prepare');
-      $('originman-contract-template').value = 'dance';
-      void refreshOriginmanContract();
-    } else showTrainStep('configure');
+  $('originman-configure-training')?.addEventListener('click', () => showTrainStep('configure'));
+  $('originman-configure-contract')?.addEventListener('click', async () => {
+    if (selectRegisteredDanceModel()) return;
+    if (!await confirmAction({
+      title: '准备默认舞蹈模型', approveLabel: '继续',
+      note: '将选择已登记的默认模型，或为当前工作区登记默认舞蹈模型。',
+    })) return;
+    $('originman-contract-template').value = 'dance';
+    try {
+      await useOriginmanContract();
+    } finally {
+      renderOriginmanTrainingWorkbench();
+    }
+    if (originmanContractType() !== 'dance')
+      showToast($('originman-contract-status').textContent, 'error');
   });
-  $('originman-recovery-class')?.addEventListener('click', () => {
-    if (document.querySelector('[data-view-section="classroom"]')) setView('classroom');
-    else location.assign(new URL('./workshop.html?course=recovery', location.href));
+  $('originman-configure-run')?.addEventListener('click', () => void submitOriginmanDance());
+  $('originman-check-compute')?.addEventListener('click', () => void checkSelectedOriginmanResource());
+  $('originman-manage-compute')?.addEventListener('click', () => {
+    setView('resources');
+    $('compute-resources-panel').focus();
+  });
+  document.addEventListener('click', (event) => {
+    if (event.target instanceof Element && event.target.closest('[data-originman-configure]')) showTrainStep('configure');
   });
   $('originman-contract-template')?.addEventListener('change', () => {
     const editor = $('manifest-editor');
@@ -8192,32 +5136,62 @@ function bindOriginmanTrainingWorkbench() {
   $('originman-submit-dance')?.addEventListener('click', () => void submitOriginmanDance());
 }
 
+function displayRunSummary(run) {
+  if (!run || typeof run !== 'object') return '';
+  const hostRe = /^本地服务器(训练|评测)已(排队|启动|完成)；\1进程由受控 worker 管理。$/;
+  const raw = typeof run.summary === 'string' ? run.summary.trim() : '';
+  if (run.backend === 'local' && (!raw || hostRe.test(raw))) {
+    const last = runProgressPoints(run).at(-1);
+    if (run.status === 'running' && last) {
+      const total = last.totalIterations || Number(run.training?.maxIterations) || Number(run.training?.targetIterations) || 0;
+      const pct = total > 0 ? `（${Math.min(100, Math.round((last.iteration / total) * 100))}%）` : '';
+      return `训练进行中：第 ${last.iteration}${total > 0 ? '/' + total : ''} 轮${pct} · 平均奖励 ${last.meanReward.toFixed(3)}`;
+    }
+    const word = { queued: '排队', ready: '排队', running: '启动', completed: '完成' }[run.status];
+    if (raw && hostRe.test(raw) && word) {
+      const phase = raw.includes('本地服务器评测') ? '评测' : '训练';
+      return `本地服务器${phase}已${word}；${phase}进程由受控 worker 管理。`;
+    }
+  }
+  return raw;
+}
+
 function renderRunProgress() {
   const card = $('run-progress-card');
   if (!card) return;
-  const runs = [...runsForCurrentModel()].sort((a, b) =>
-    String(b.createdAt || '').localeCompare(String(a.createdAt || '')),
-  );
+  const submitted = state.submittedTraining;
   const latest = state.productId === 'originman'
     ? originmanTrainingRuns().find((run) => run.id === originmanRunState.id)
-    : runs[0];
+    : submitted?.scope === replayContextKey()
+      ? runsForCurrentModel().find((run) => run.id === submitted.id)
+      : latestRun();
   if (!latest) {
     card.hidden = true;
-    state.selectedRecord = null;
+    delete card.dataset.runId;
     return;
   }
   card.hidden = false;
-  state.selectedRecord = Object.assign({}, latest, { recordType: 'run' });
-  setText('run-progress-title', latest.summary || latest.modelId || '最新运行');
+  card.dataset.runId = latest.id;
+  const completed = ['completed', 'ready'].includes(latest.status);
+  const hasReplay = canOpenRunReplay(latest);
+  const replay = $('run-progress-replay');
+  if (replay) replay.hidden = !completed || !hasReplay;
+  const replayNote = $('run-progress-replay-note');
+  if (replayNote) {
+    replayNote.hidden = !completed || hasReplay || latest.mock === true;
+    replayNote.textContent = replayNote.hidden ? '' : '此运行还没有可回放的遥测。可打开运行详情查看已生成的结果。';
+  }
+  setText('run-progress-title', displayRunSummary(latest) || latest.modelId || '最新运行');
   const status = $('run-progress-status');
   if (status) {
     status.className =
       'state-badge ' + (latest.mock === true ? 'state-demo' : stateClass(latest.status));
-    status.textContent = latest.mock === true ? '协议演示' : statusLabel(latest.status);
+    status.textContent = latest.mock === true ? `${statusLabel(latest.status)} · Mock` : statusLabel(latest.status);
   }
   const meta = $('run-progress-meta');
   if (meta) {
     const chips = [
+      `运行 · ${latest.id.slice(0, 8)}`,
       latest.taskId && ACTION_TASKS[latest.taskId]
         ? '动作 · ' + ACTION_TASKS[latest.taskId].label
         : '',
@@ -8227,7 +5201,7 @@ function renderRunProgress() {
         ? '物理 · ' + (PHYSICS_BACKEND_LABELS[latest.metrics.physicsBackend] || latest.metrics.physicsBackend)
         : '',
       latest.training?.profile ? '档位 · ' + latest.training.profile : '',
-      latest.training?.numEnvs ? '环境 · ' + latest.training.numEnvs : '',
+      latest.training?.numEnvs ? '配置环境数 · ' + latest.training.numEnvs : '',
       latest.checkpoint?.iteration != null ? 'checkpoint · ' + latest.checkpoint.iteration : '',
       latest.createdAt ? '创建 · ' + formatDate(latest.createdAt) : '',
     ].filter(Boolean);
@@ -8385,13 +5359,18 @@ function runProgressPoints(run) {
   );
 }
 
-function drawRunProgressChart(canvas, points, { title = '' } = {}) {
+function drawRunProgressChart(canvas, points, { title = '', requiresEpisodeSamples = false, active = false } = {}) {
   const ctx = clearCanvas(canvas, RUN_PROGRESS_CANVAS_W, RUN_PROGRESS_CANVAS_H);
   if (!ctx) return false;
   const width = RUN_PROGRESS_CANVAS_W;
   const height = RUN_PROGRESS_CANVAS_H;
   if (!points.length) {
-    drawCanvasPlaceholder(ctx, width, height, '暂无训练曲线数据');
+    drawCanvasPlaceholder(
+      ctx,
+      width,
+      height,
+      active ? '训练运行中 · 等待首轮采样点上报…' : '暂无训练曲线数据',
+    );
     return false;
   }
   const plotLeft = 46;
@@ -8444,13 +5423,23 @@ function drawRunProgressChart(canvas, points, { title = '' } = {}) {
   ctx.strokeStyle = 'rgba(96, 165, 250, 0.9)';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
-  points.forEach((point, index) => {
+  const ratePoints = requiresEpisodeSamples
+    ? points.filter((point) => point.episodeSamples > 0)
+    : points;
+  ratePoints.forEach((point, index) => {
     const x = xOf(point.iteration);
     const y = ySuccess(point.recentSuccess);
     if (index === 0) ctx.moveTo(x, y);
     else ctx.lineTo(x, y);
   });
   ctx.stroke();
+  if (ratePoints.length === 1) {
+    const pt = ratePoints[0];
+    ctx.fillStyle = 'rgba(96, 165, 250, 0.95)';
+    ctx.beginPath();
+    ctx.arc(xOf(pt.iteration), ySuccess(pt.recentSuccess), 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.strokeStyle = 'rgba(85, 221, 176, 0.95)';
   ctx.lineWidth = 2;
   ctx.beginPath();
@@ -8461,6 +5450,14 @@ function drawRunProgressChart(canvas, points, { title = '' } = {}) {
     else ctx.lineTo(x, y);
   });
   ctx.stroke();
+  ctx.fillStyle = 'rgba(85, 221, 176, 0.95)';
+  const markerPoints = points.length <= 24 ? points : [points[points.length - 1]];
+  for (const point of markerPoints) {
+    const isLatest = point === points[points.length - 1];
+    ctx.beginPath();
+    ctx.arc(xOf(point.iteration), yReward(point.meanReward), isLatest ? 3.5 : 2.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
   return true;
 }
 
@@ -8475,7 +5472,8 @@ function renderRunProgressLiveChart(run) {
   const show = (active && run.mock !== true) || points.length > 0;
   wrap.hidden = !show;
   if (!show) return;
-  const isDance = run.training?.engine === 'originman-dance-ppo';
+  const isDance = ['originman-dance', 'originman-reference-track'].includes(run.taskId) ||
+    run.training?.engine === 'originman-dance-ppo';
   const rateLabel = isDance ? '近期完成率' : '近期成功率';
   canvas.setAttribute('aria-label', `训练奖励与${rateLabel}曲线`);
   setText('run-progress-live-note', isDance
@@ -8488,10 +5486,15 @@ function renderRunProgressLiveChart(run) {
     } else {
       const last = points[points.length - 1];
       const total = last.totalIterations || last.iteration;
-      caption.textContent = `第 ${last.iteration}/${total} 轮 · 奖励 ${formatMetricNumber(last.meanReward, 3)} · ${rateLabel} ${metricPercent(last.recentSuccess)}%`;
+      const rate = isDance && !(last.episodeSamples > 0)
+        ? last.episodeSamples === 0 ? '暂无已结束的回合' : '回合样本数未记录'
+        : `${rateLabel} ${metricPercent(last.recentSuccess)}%`;
+      const count = isDance && last.episodeSamples > 0 && Number.isInteger(last.episodeCompleted)
+        ? `（${last.episodeCompleted}/${last.episodeSamples} 回合）` : '';
+      caption.textContent = `第 ${last.iteration}/${total} 轮 · 奖励 ${formatMetricNumber(last.meanReward, 3)} · ${rate}${count}`;
     }
   }
-  drawRunProgressChart(canvas, points);
+  drawRunProgressChart(canvas, points, { requiresEpisodeSamples: isDance, active });
 }
 
 // Use a worker-reported iteration pair, or a checkpoint with a known target.
@@ -8509,7 +5512,9 @@ function renderRunProgressTrack(run) {
   const lastPoint = runProgressPoints(run).at(-1);
   const reportedTarget = Number(lastPoint?.totalIterations);
   const hasLiveProgress = Number.isFinite(reportedTarget) && reportedTarget > 0;
-  const target = hasLiveProgress ? reportedTarget : Number(run.training?.targetIterations) || 0;
+  const target = hasLiveProgress
+    ? reportedTarget
+    : Number(run.training?.targetIterations) || Number(run.training?.maxIterations) || 0;
   const done = hasLiveProgress ? Number(lastPoint.iteration) : Number(run.checkpoint?.iteration) || 0;
   track.classList.toggle('is-indeterminate', target <= 0);
   if (target > 0) {
@@ -8554,6 +5559,36 @@ function recordCollection() {
         })()),
       ),
     );
+  const seenRunArtifactKeys = new Set();
+  for (const item of state.overview?.artifacts || []) {
+    if (item.modelId && !currentModelIds().has(item.modelId)) continue;
+    if (item.runId && item.sha256) seenRunArtifactKeys.add(`${item.runId}:${item.sha256}`);
+    const parentRun = item.runId ? (state.overview?.runs || []).find((r) => r.id === item.runId) : null;
+    artifacts.push({
+      ...item,
+      id: 'registry-artifact:' + item.id,
+      kind: 'artifact · ' + (item.role || item.format || 'policy'),
+      recordType: 'artifact',
+      status: item.status || 'draft',
+      label: ARTIFACT_STATUS_LABELS[item.status] || '已登记',
+      summary: item.name || item.artifactId || 'policy.onnx',
+      taskId: parentRun?.taskId,
+      createdAt: item.updatedAt || item.createdAt,
+    });
+  }
+  for (const run of runs) {
+    const artifact = run.artifact;
+    if (run.status !== 'completed' || run.mock !== false || artifact?.format?.toLowerCase() !== 'onnx' ||
+        !/^[a-f0-9]{64}$/.test(artifact.sha256 || '')) continue;
+    const key = `${run.id}:${artifact.sha256}`;
+    if (seenRunArtifactKeys.has(key)) continue;
+    seenRunArtifactKeys.add(key);
+    artifacts.push({
+      ...artifact, ref: artifact.artifactRef, id: 'run-artifact:' + run.id, runId: run.id, taskId: run.taskId,
+      kind: 'artifact · policy', recordType: 'artifact', role: 'policy', status: 'registered',
+      label: '已生成', summary: runRecordTitle(run), modelId: run.modelId, createdAt: run.finishedAt || run.updatedAt || run.createdAt,
+    });
+  }
   const evidence = currentTelemetry();
   const latest = latestRun();
   const persistedReplay = !evidence && hasPersistedEvaluation(latest)
@@ -8568,6 +5603,7 @@ function recordCollection() {
           status: evidence.source === 'demo-fixture' ? 'demo' : 'registered',
           summary: evidence.fileName || '本地遥测证据',
           source: evidence.source,
+          runId: evidence.publishedRunId,
           modelId: evidence.modelId,
           projectId: evidence.projectId,
           createdAt: new Date().toISOString(),
@@ -8589,6 +5625,7 @@ function recordCollection() {
               ' 帧 · ' +
               formatTelemetrySeconds(persistedReplay.durationSeconds),
             source: persistedReplay.source || 'import',
+            runId: latest.id,
             modelId: latest.modelId,
             projectId: latest.projectId,
             createdAt: latest.createdAt,
@@ -8843,7 +5880,7 @@ async function agentCheckBoard() {
   state.agent.checkingBoard = true;
   renderAgentPanel();
   try {
-    const payload = await request('/sim2real/board-station/health');
+    const payload = await request(stationDevicePath('/sim2real/board-station/health'));
     state.agent.boardHealth = Object.assign({ ok: true }, payload || {});
     showToast('板端健康检查完成。', 'success');
   } catch (error) {
@@ -8893,16 +5930,35 @@ function renderDemonstrations() {
   }
 }
 
+function renderStationPolicyRunOptions() {
+  const list = $('station-policy-stage-runs');
+  if (!list) return;
+  const runs = (state.overview?.runs || [])
+    .filter((run) => run && run.status === 'completed' && !run.mock && run.backend === 'local')
+    .sort((a, b) => String(runRecordTime(b) || '').localeCompare(String(runRecordTime(a) || '')))
+    .slice(0, 30);
+  list.replaceChildren(
+    ...runs.map((run) => {
+      const option = document.createElement('option');
+      option.value = run.id;
+      option.label = [runRecordTitle(run), modelDisplayName(run.modelId), formatDate(runRecordTime(run))]
+        .filter(Boolean)
+        .join(' · ');
+      return option;
+    }),
+  );
+}
+
 function renderAll() {
   renderSelects();
   ensureReplayScope();
   syncStationDeviceForm();
+  renderStationPolicyRunOptions();
   renderComputeResources();
   renderIntegrations();
   renderContextLive();
   renderModel();
   renderActionLibrary();
-  renderBoard();
   renderEvaluation();
   renderReplayPlayer();
   renderRunInspector();
@@ -8929,10 +5985,18 @@ function renderAll() {
   if (activeView === 'deploy') applySubinterfacePartition('deploy', state.deployModule || 'preflight');
 }
 
+let modelDetailsGeneration = 0;
 async function loadModelDetails(modelId = state.selectedModelId) {
+  const generation = ++modelDetailsGeneration;
   if (!modelId) return;
+  const productId = state.productId;
+  const current = () =>
+    generation === modelDetailsGeneration &&
+    modelId === state.selectedModelId &&
+    productId === state.productId;
   try {
     const payload = await request('/sim2real/models/' + encodeURIComponent(modelId));
+    if (!current()) return;
     state.model = payload.model || null;
     state.compatibility = payload.compatibility || [];
     if (state.model) {
@@ -8943,7 +6007,7 @@ async function loadModelDetails(modelId = state.selectedModelId) {
       renderReleaseGate();
     }
   } catch (error) {
-    if (!(error instanceof ApiError && error.status === 401)) {
+    if (current() && !(error instanceof ApiError && error.status === 401)) {
       showToast(error instanceof Error ? error.message : '模型详情加载失败', 'error');
     }
   }
@@ -8951,6 +6015,7 @@ async function loadModelDetails(modelId = state.selectedModelId) {
 
 async function refreshActiveRuns() {
   const overview = state.overview;
+  const productId = state.productId;
   if (!overview?.runs?.length) return;
   const now = Date.now();
   for (const [deadRunId, deadUntil] of runStatusDeadUntil) {
@@ -8999,7 +6064,7 @@ async function refreshActiveRuns() {
     }),
   );
   const byId = new Map(updates.filter(Boolean).map((run) => [run.id, run]));
-  if (!byId.size || !state.overview) return;
+  if (!byId.size || overview !== state.overview || productId !== state.productId) return;
   const previousRuns = state.overview.runs;
   state.overview = {
     ...state.overview,
@@ -9130,20 +6195,42 @@ function renderResearchLoop() {
   );
 }
 
-async function loadOverview({ quiet = false, silent = false } = {}) {
-  // A foreground load and a background poll must never overlap; whichever
-  // got there first wins (this also keeps the poll's own chain serialized).
-  if (state.loading) return;
-  setLoading(!silent);
+let overviewRequest = null;
+let queuedOverviewRefresh = null;
+
+function loadOverview(options = {}) {
+  if (overviewRequest) {
+    if (options.silent) return overviewRequest;
+    // A deliberate refresh may follow a write or product switch. Run one
+    // fresh pass after the in-flight request and share it with other callers.
+    queuedOverviewRefresh ??= overviewRequest
+      .catch(() => undefined)
+      .then(() => {
+        queuedOverviewRefresh = null;
+        return loadOverview(options);
+      });
+    return queuedOverviewRefresh;
+  }
+  overviewRequest = fetchOverview(options).finally(() => {
+    overviewRequest = null;
+  });
+  return overviewRequest;
+}
+
+async function fetchOverview({ silent = false } = {}) {
+  let productId = state.productId;
+  if (!silent) setLoading(true);
   if (!state.overview) {
     setWorkspaceStatus('loading', '正在连接工作区', '正在读取项目、模型和设备状态…');
   }
   try {
     const payload = await request(
-      '/sim2real/overview?productId=' + encodeURIComponent(state.productId),
+      '/sim2real/overview?productId=' + encodeURIComponent(productId),
     );
+    if (productId !== state.productId) return;
     state.overview = payload;
     state.selectedComputeResourceId = state.selectedComputeResourceId || '';
+    void probePlatformAdmin();
     // The summary is intentionally lightweight and remains useful to future
     // dashboard surfaces. It is allowed to fail independently from the main
     // overview so the primary workflow still works on older gateways.
@@ -9165,6 +6252,7 @@ async function loadOverview({ quiet = false, silent = false } = {}) {
         ]);
     // Skipped auxiliary reads have no new success/failure evidence. Preserve
     // their last data and status until a foreground refresh checks them again.
+    if (productId !== state.productId) return;
     if (!silent) {
       state.workspaceSummary = summaryResult.status === 'fulfilled' ? summaryResult.value : state.workspaceSummary;
       if (researchLoopResult.status === 'fulfilled' && researchLoopResult.value?.ok && researchLoopResult.value?.summary) {
@@ -9190,15 +6278,31 @@ async function loadOverview({ quiet = false, silent = false } = {}) {
     }
     state.serviceError = false;
     state.productProfiles = Array.isArray(payload.productProfiles) ? payload.productProfiles : null;
+    if (
+      !state.productSelectedByUser &&
+      state.productProfiles?.length &&
+      !state.productProfiles.some((profile) => profile.id === state.productId)
+    ) {
+      const reconciled =
+        payload.selectedProductId && PRODUCT_PROFILES[payload.selectedProductId]
+          ? payload.selectedProductId
+          : state.productProfiles[0].id;
+      if (PRODUCT_PROFILES[reconciled]) {
+        state.productId = reconciled;
+        productId = reconciled;
+      }
+    }
     // Notices piggyback on the overview cycle (cooldown-guarded) so a server
     // restart mid-session surfaces the version change without a manual reload.
     void loadWorkspaceNotices();
     clearAuthGate();
     await refreshActiveRuns();
+    if (productId !== state.productId) return;
     renderAll();
     // Model details rarely change while a run is in flight; re-fetching them
     // every silent poll doubles request volume for zero operator value.
     if (!silent) await loadModelDetails();
+    if (productId !== state.productId) return;
     setText('hero-updated', '更新于 ' + formatDate(new Date().toISOString()));
     if (summaryResult.status === 'rejected' || projectsResult.status === 'rejected' || datasetsResult.status === 'rejected') {
       const failed = [summaryResult, projectsResult, datasetsResult].filter((result) => result.status === 'rejected').length;
@@ -9207,6 +6311,7 @@ async function loadOverview({ quiet = false, silent = false } = {}) {
       clearWorkspaceStatus();
     }
   } catch (error) {
+    if (productId !== state.productId) return;
     state.serviceError = !(error instanceof ApiError && error.status === 401);
     setText(
       'service-status',
@@ -9247,6 +6352,10 @@ async function loadOverview({ quiet = false, silent = false } = {}) {
 // This entry point just restarts the chain — e.g. after the tab returns or a
 // foreground refresh finished — at the current cadence.
 function scheduleOverviewPolling() {
+  if (state.authRequired) {
+    overviewPoll.leave();
+    return;
+  }
   overviewPoll.rearm();
 }
 
@@ -9330,6 +6439,7 @@ async function registerEditor() {
     const result = $('validation-result');
     if (result) { result.className = 'validation-result is-ok'; result.textContent = '模型版本已登记，可以直接配置并提交强化学习训练；回放为可选。'; }
     await loadOverview({ quiet: true });
+    return payload.model;
   } catch (error) {
     const message = friendlyError(error, '模型登记失败');
     const result = $('validation-result');
@@ -9465,7 +6575,48 @@ async function relayTrainingRun(run, model, requestBody) {
   void poll();
 }
 
-async function runModel(backend) {
+function localTrainingResource(engine) {
+  const resources = state.overview?.computeResources || [];
+  if (state.selectedComputeResourceId === 'auto') return null;
+  if (state.selectedComputeResourceId) {
+    return resources.find((resource) => resource.id === state.selectedComputeResourceId);
+  }
+  const eligible = resources.filter((resource) =>
+    engine ? !resource.engines?.length || resource.engines.includes(engine)
+      : !resource.id.startsWith('c1a55-'));
+  return pickLeastBusyResource(eligible) ?? eligible.find((resource) => resource.status === 'online');
+}
+
+async function submitConfiguredTraining() {
+  const button = $('training-config-submit');
+  if (!button || button.disabled) return;
+  const scope = replayContextKey();
+  const task = selectedTask();
+  const selectLabel = (id) => $(id)?.selectedOptions[0]?.textContent.trim();
+  const resource = localTrainingResource($('training-engine')?.value);
+  const approved = await confirmAction({
+    title: '确认训练配置',
+    note: $('training-config-submit-hint')?.textContent || '提交后将打开本次运行的进度。',
+    approveLabel: '提交训练',
+    details: [
+      { label: '模型', value: selectLabel('model-select') },
+      { label: '任务', value: task.label },
+      { label: '训练档位', value: selectLabel('training-profile') },
+      { label: '算法', value: selectLabel('training-algorithm') },
+      { label: '引擎', value: selectLabel('training-engine') },
+      { label: '算力', value: resource?.name || selectLabel('compute-resource-select') },
+      { label: '续训 checkpoint', value: $('resume-checkpoint-id')?.value.trim() },
+      { label: '续训制品引用', value: $('resume-artifact-ref')?.value.trim() },
+    ].filter((item) => item.value),
+  });
+  if (approved && !button.disabled && scope === replayContextKey() && task === selectedTask()) {
+    const selectedComputeId =
+      state.selectedComputeResourceId === 'auto' ? 'auto' : resource?.id || '';
+    await runModel('local', { showProgress: true, computeResourceId: selectedComputeId });
+  }
+}
+
+async function runModel(backend, { showProgress = false, computeResourceId } = {}) {
   if (trainingPlans?.hasDance()) {
     showToast('这套方案含舞蹈配方，请在 Studio 对话中用该方案确认提交舞蹈训练。', 'error');
     return;
@@ -9480,6 +6631,7 @@ async function runModel(backend) {
     showToast('请先选择模型', 'error');
     return;
   }
+  const scope = replayContextKey();
   state.runSubmitting = true;
   renderIntegrations();
   try {
@@ -9493,19 +6645,13 @@ async function runModel(backend) {
       idempotencyKey: requestKey,
       ...(state.projectId ? { projectId: state.projectId } : {}),
     };
+    const engine = $('training-engine')?.value;
     if (backend === 'local') {
-      // AI 模式会优先使用已测试在线且并发有余量的 GPU；没有可用资源时回退到服务端默认 Worker。
-      if (state.selectedComputeResourceId) {
-        body.computeResourceId = state.selectedComputeResourceId;
-      } else {
-        const resources = state.overview?.computeResources || [];
-        const online = resources.find((resource) => resource.status === 'online' && (resource.activeJobs == null || resource.activeJobs < (resource.maxConcurrentJobs || 1)));
-        if (online) body.computeResourceId = online.id;
-      }
+      const resourceId = computeResourceId ?? (state.selectedComputeResourceId || localTrainingResource(engine)?.id);
+      if (resourceId) body.computeResourceId = resourceId;
     }
     const profile = $('training-profile')?.value;
     const algorithm = $('training-algorithm')?.value;
-    const engine = $('training-engine')?.value;
     if ((backend === 'robogo' || backend === 'local') && profile) {
       body.training = { profile, ...(algorithm ? { algorithm } : {}), ...(engine ? { engine } : {}) };
       if (engine === 'act' || engine === 'diffusion-policy') {
@@ -9526,13 +6672,29 @@ async function runModel(backend) {
       }
       body.resumeFrom = { checkpointId, artifactRef };
     }
+    body.requestedVia = 'workbench';
     const payload = await request('/sim2real/runs', {
       method: 'POST',
       body: JSON.stringify(body),
     });
     const run = payload.run || {};
-    if (state.productId === 'originman' && run.id && ['local', 'robogo'].includes(backend))
-      selectOriginmanRun(run.id);
+    if (payload.scheduledCompute?.resourceName) {
+      showToast(`已自动调度至「${payload.scheduledCompute.resourceName}」`, 'ok');
+    }
+    const sameWorkspace = scope === replayContextKey();
+    if (sameWorkspace && run.id && ['local', 'robogo'].includes(backend)) {
+      state.submittedTraining = { id: run.id, scope };
+      if (state.productId === 'originman') selectOriginmanRun(run.id);
+      if (showProgress && body.taskId === state.taskId && document.body.dataset.activeView === 'train' && state.trainModule === 'config') {
+        state.overview = {
+          ...state.overview,
+          runs: [run, ...(state.overview?.runs || []).filter((item) => item.id !== run.id)],
+        };
+        showTrainStep('submit');
+        renderRunProgress();
+        $('run-progress-card')?.focus({ preventScroll: true });
+      }
+    }
     if (backend === 'local' && run.relayAgentUrl) {
       void relayTrainingRun(run, model, body).catch((error) => {
         setText('simulator-run-status', error instanceof Error ? `本机 Agent 训练提交失败：${error.message}` : '本机 Agent 训练提交失败');
@@ -9557,11 +6719,11 @@ async function runModel(backend) {
 }
 
 async function detectBoard() {
-  const device = selectedDevice();
-  if (!device) {
-    showToast('请先选择板卡', 'error');
-    return;
-  }
+  const { device, agent, key } = preflightContext();
+  if (state.deploymentSubmitting || !device || agent?.available !== true) return;
+  state.deploymentSubmitting = 'detect';
+  state.deploymentIssue = null;
+  renderBoard();
   try {
     const payload = await request(
       '/devices/' + encodeURIComponent(device.id) + '/board/detect?persist=true',
@@ -9574,74 +6736,86 @@ async function detectBoard() {
     await loadOverview({ quiet: true });
   } catch (error) {
     if (!(error instanceof ApiError && error.status === 401))
-      showToast(error instanceof Error ? error.message : '板型探测失败', 'error');
+      state.deploymentIssue = { key, message: friendlyError(error, '板型探测失败，请重试。') };
+  } finally {
+    state.deploymentSubmitting = false;
+    renderBoard();
   }
 }
 
+function clearPreflightSource() {
+  state.deploymentSource = null;
+  state.deploymentIssue = null;
+  state.deploymentRequest = null;
+  state.activeDeployment = null;
+}
+
 async function createPlan() {
-  if (state.deploymentSubmitting) return;
-  const model = selectedModel();
-  const device = selectedDevice();
-  if (!model || !device) {
-    showToast('请先选择模型和板卡', 'error');
-    return;
-  }
-  state.deploymentSubmitting = true;
-  renderIntegrations();
+  const context = preflightContext();
+  const { model, device, source, sourceValid, plan, key } = context;
+  if (state.deploymentSubmitting || !model || !device?.boardPlatform || !sourceValid ||
+      plan?.status === 'running') return;
+  state.deploymentSubmitting = 'plan';
+  state.deploymentIssue = null;
+  renderBoard();
   try {
-    const requestKey =
-      globalThis.crypto?.randomUUID?.() ||
-      `deployment-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    if (state.deploymentRequest?.contextKey !== key) {
+      state.deploymentRequest = {
+        contextKey: key,
+        requestKey: globalThis.crypto?.randomUUID?.() ||
+          `deployment-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      };
+    }
     const payload = await request('/sim2real/deployments', {
       method: 'POST',
-      headers: { 'Idempotency-Key': requestKey },
-      body: JSON.stringify({ modelId: model.id, deviceId: device.id, mode: 'preflight' }),
+      headers: { 'Idempotency-Key': state.deploymentRequest.requestKey },
+      body: JSON.stringify({
+        modelId: model.id, deviceId: device.id, mode: 'preflight',
+        ...(source ? { runId: source.runId, artifactSha256: source.artifactSha256,
+          ...(source.artifactId ? { artifactId: source.artifactId } : {}) } : {}),
+      }),
     });
-    state.activeDeployment = payload.deployment || null;
-    showToast(state.activeDeployment?.summary || '只读预检计划已生成', 'success');
+    if (!context.matches(payload?.deployment)) throw new Error('计划响应与选中的设备或制品不一致。');
+    state.deploymentRequest = null;
+    if (preflightContext().key === key) state.activeDeployment = payload.deployment;
     await loadOverview({ quiet: true });
   } catch (error) {
     if (!(error instanceof ApiError && error.status === 401))
-      showToast(error instanceof Error ? error.message : '计划生成失败', 'error');
+      state.deploymentIssue = { key, message: friendlyError(error, '生成计划失败，请重试。') };
   } finally {
     state.deploymentSubmitting = false;
-    renderIntegrations();
+    renderBoard();
+    renderReleaseGate();
   }
 }
 
 async function executePreflight() {
-  const model = selectedModel();
-  const device = selectedDevice();
-  const deployment =
-    state.activeDeployment ||
-    state.overview?.deployments?.find(
-      (item) => item.modelId === model?.id && item.deviceId === device?.id,
-    );
-  if (
-    !deployment ||
-    !model ||
-    !device ||
-    deployment.modelId !== model.id ||
-    deployment.deviceId !== device.id
-  ) {
-    state.activeDeployment = null;
-    showToast('请先生成预检计划', 'error');
-    return;
-  }
+  const context = preflightContext();
+  const { plan, agent, key } = context;
+  if (state.deploymentSubmitting || !plan || ['running', 'completed'].includes(plan.status) ||
+      agent?.available !== true) return;
+  const path = '/sim2real/deployments/' + encodeURIComponent(plan.id);
+  state.deploymentSubmitting = 'probe';
+  state.deploymentIssue = null;
+  renderBoard();
+  const keepPlan = (result) => {
+    if (result?.id !== plan.id || !context.matches(result)) return false;
+    if (preflightContext().key === key) state.activeDeployment = result;
+    return true;
+  };
   try {
-    const payload = await request(
-      '/sim2real/deployments/' + encodeURIComponent(deployment.id) + '/preflight',
-      { method: 'POST' },
-    );
-    state.activeDeployment = payload.deployment || deployment;
-    showToast(
-      state.activeDeployment.summary || '只读预检完成',
-      payload.preflight?.passed ? 'success' : 'normal',
-    );
-    await loadOverview({ quiet: true });
+    const payload = await request(path + '/preflight', { method: 'POST' });
+    if (!keepPlan(payload?.deployment)) throw new Error('预检响应与本次计划不一致。');
   } catch (error) {
-    if (!(error instanceof ApiError && error.status === 401))
-      showToast(error instanceof Error ? error.message : '预检失败', 'error');
+    if (!(error instanceof ApiError && error.status === 401)) {
+      state.deploymentIssue = { key, message: friendlyError(error, '板端检查失败，请检查设备连接后重试。') };
+      await request(path).then((payload) => keepPlan(payload?.deployment)).catch(() => {});
+    }
+  } finally {
+    await loadOverview({ quiet: true });
+    state.deploymentSubmitting = false;
+    renderBoard();
+    renderReleaseGate();
   }
 }
 
@@ -9653,6 +6827,11 @@ function loadManifestTemplate({ notify = true } = {}) {
     const choice = select?.value;
     if (!choice) {
       if (notify) showToast('请选择 OriginMan 训练任务后再载入对应契约。');
+      return;
+    }
+    if (state.authRequired) {
+      setText('originman-contract-status', '游客模式 · 登录后可读取并登记 OriginMan 任务契约。');
+      if (notify) showToast('请先登录后再载入 OriginMan 官方契约模板。', 'normal', { group: 'context-switch' });
       return;
     }
     void originmanTemplates().then((templates) => {
@@ -9883,1653 +7062,47 @@ function stationFormatUptime(seconds) {
   return h > 0 ? `${h}h ${m}m ${s}s` : m > 0 ? `${m}m ${s}s` : `${s}s`;
 }
 
-// ---- station 可视化辅助 -------------------------------------------------
-// 指标进度条：按阈值分色（青 → 黄 → 红），值非法时整条隐藏。
-const STATION_SPARK_POINTS = 60;
-const stationSparkSeries = { rx: [], tx: [] };
-
-function stationSetBar(id, ratio, warn, danger, invert = false) {
-  const bar = $(id);
-  if (!bar) return;
-  const value = Number(ratio);
-  if (!Number.isFinite(value)) {
-    bar.style.width = '0%';
-    bar.className = '';
-    return;
-  }
-  const pct = Math.max(0, Math.min(100, value * 100));
-  bar.style.width = `${pct}%`;
-  const card = bar.closest('.station-metric-card');
-  // Most gauges treat higher values as risk (CPU, memory, disk). Battery
-  // voltage is the opposite: a lower ratio is the dangerous direction. Keep
-  // the direction explicit at the call site so a healthy battery is never
-  // painted red while a depleted one looks normal.
-  const isDanger = invert ? value <= danger : value >= danger;
-  const isWarn = invert ? value <= warn : value >= warn;
-  bar.className = isDanger ? 'is-danger' : isWarn ? 'is-warn' : '';
-  if (card) card.classList.toggle('is-danger', isDanger);
-}
-
-function stationPushSpark(rxBps, txBps) {
-  const push = (series, v) => {
-    series.push(Number.isFinite(v) ? v : 0);
-    if (series.length > STATION_SPARK_POINTS) series.shift();
-  };
-  push(stationSparkSeries.rx, rxBps);
-  push(stationSparkSeries.tx, txBps);
-  const line = $('station-network-spark-line');
-  if (!line) return;
-  const all = stationSparkSeries.rx.concat(stationSparkSeries.tx);
-  const max = Math.max(1, ...all);
-  const toPoints = (series) =>
-    series
-      .map((v, i) => {
-        const x = (i / Math.max(1, STATION_SPARK_POINTS - 1)) * 100;
-        const y = 24 - Math.min(1, v / max) * 20;
-        return `${x.toFixed(1)},${y.toFixed(1)}`;
-      })
-      .join(' ');
-  const rxPoints = toPoints(stationSparkSeries.rx);
-  const txPoints = toPoints(stationSparkSeries.tx);
-  // rx 折线走主色，tx 用低透明度参考线（points 属性拼两条 polyline）。
-  const rxEl = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
-  line.setAttribute('points', rxPoints || '0,24 100,24');
-  const svg = line.closest('svg');
-  if (svg) {
-    let txLine = svg.querySelector('.station-spark-tx');
-    if (!txLine) {
-      txLine = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
-      txLine.setAttribute('class', 'station-spark-tx');
-      svg.appendChild(txLine);
-    }
-    txLine.setAttribute('points', txPoints || '0,24 100,24');
-  }
-}
-
-// Telemetry pure logic (snapshot normalization, IMU parsing, sample import)
-// lives in telemetry-core.js; these delegations keep the original call sites
-// and the ui-ia spec contract stable.
-function stationImuQuaternion(originbot) {
-  return SimTelemetryCore.stationImuQuaternion(originbot);
-}
-
-function stationTelemetrySnapshot(status) {
-  return SimTelemetryCore.stationTelemetrySnapshot(status);
-}
-
-function telemetryHasData(snapshot) {
-  return SimTelemetryCore.telemetryHasData(snapshot);
-}
-
-function stationRenderRobotTelemetry(status) {
-  const wrap = $('station-robot-tele');
-  if (!wrap) return;
-  const originbot = stationTelemetrySnapshot(status);
-  const hasData = telemetryHasData(originbot);
-  wrap.hidden = !hasData;
-  if (!hasData) return;
-  const setText = (id, value) => {
-    const node = $(id);
-    if (node) node.textContent = value;
-  };
-  const quat = stationImuQuaternion(originbot);
-  const z = quat ? quat.z : NaN;
-  const w = quat ? quat.w : NaN;
-  if (Number.isFinite(z) && Number.isFinite(w)) {
-    const yawDeg = (2 * Math.atan2(z, w) * (180 / Math.PI) + 360) % 360;
-    setText('station-tele-heading', `${yawDeg.toFixed(1)}°`);
-    const needle = $('station-compass-needle');
-    if (needle) needle.style.transform = `rotate(${yawDeg.toFixed(2)}deg)`;
-    setText('station-tele-heading-sub', `四元数 yaw · ${(Math.atan2(z, w) * (180 / Math.PI)).toFixed(1)}° 原始`);
-  } else {
-    setText('station-tele-heading', '--');
-  }
-  const voltage = Number(originbot.batteryVoltage ?? originbot.battery?.voltage);
-  const BATTERY_MIN = 3.3;
-  const BATTERY_MAX = 5.4;
-  if (Number.isFinite(voltage)) {
-    setText('station-tele-battery', `${voltage.toFixed(2)}V`);
-    const ratio = Math.max(0, Math.min(1, (voltage - BATTERY_MIN) / (BATTERY_MAX - BATTERY_MIN)));
-    const cells = $('station-tele-battery-cells');
-    if (cells) {
-      const lit = Math.ceil(ratio * cells.children.length);
-      [...cells.children].forEach((cell, i) => {
-        cell.className = i < lit ? (ratio < 0.2 ? 'is-danger' : i < lit ? 'is-on' : '') : '';
-      });
-    }
-    setText(
-      'station-tele-battery-sub',
-      ratio < 0.2 ? '低电压 · 建议尽快充电' : `电量估计 ${Math.round(ratio * 100)}%（3.3–5.4V 参考区间）`,
-    );
-  } else {
-    setText('station-tele-battery', '--');
-    setText('station-tele-battery-sub', '无电池遥测');
-  }
-  const odom = originbot.odom || {};
-  const px = Number(odom.positionX);
-  const py = Number(odom.positionY);
-  if (Number.isFinite(px) && Number.isFinite(py)) {
-    setText('station-tele-odom', `x ${px.toFixed(2)} · y ${py.toFixed(2)} m`);
-  } else {
-    setText('station-tele-odom', '--');
-  }
-  const vx = Number(odom.linearX);
-  const wz = Number(odom.angularZ);
-  if (Number.isFinite(vx) || Number.isFinite(wz)) {
-    setText(
-      'station-tele-vel',
-      `${Number.isFinite(vx) ? vx.toFixed(2) : '--'} m/s · ${Number.isFinite(wz) ? wz.toFixed(2) : '--'} rad/s`,
-    );
-  } else {
-    setText('station-tele-vel', '--');
-  }
-  const liveBadge = $('station-tele-live');
-  if (liveBadge) liveBadge.hidden = false;
-}
-
-function stationRenderStatus(status) {
-  if (!status || typeof status !== 'object') return;
-  const freshness = $('station-freshness');
-  if (freshness) {
-    freshness.textContent = `最后更新 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`;
-    freshness.classList.remove('is-stale');
-  }
-  const cpu = status.cpu || {};
-  const memory = status.memory || {};
-  const disk = status.disk || {};
-  const network = status.network || {};
-  const power = status.power || {};
-  const setText = (id, value) => {
-    const node = $(id);
-    if (node) node.textContent = value;
-  };
-  if (status.available === false || status.state === 'offline') {
-    const reason = String(status.message || status.reason || '实体板卡离线');
-    if (freshness) {
-      freshness.textContent = `板卡离线 · ${reason}`;
-      freshness.classList.add('is-stale');
-    }
-    ['station-cpu', 'station-cpu-temp', 'station-memory', 'station-memory-sub',
-      'station-network', 'station-disk', 'station-disk-sub', 'station-power',
-      'station-power-sub', 'station-uptime', 'station-uptime-sub',
-      'station-drive-state', 'station-tele-heading', 'station-tele-battery',
-      'station-tele-odom', 'station-tele-vel'].forEach((id) => setText(id, '无数据'));
-    setText('station-network-sub', '等待板卡接入');
-    setText('station-tele-battery-sub', '无实体板卡遥测');
-    setText('station-tele-heading-sub', '无实体板卡 IMU');
-    stationSetBar('station-cpu-bar', NaN, 0.6, 0.85);
-    stationSetBar('station-memory-bar', NaN, 0.7, 0.9);
-    stationSetBar('station-disk-bar', NaN, 0.75, 0.9);
-    stationSetBar('station-power-bar', NaN, 0.35, 0.2, true);
-    stationUpdateFloatStop(null);
-    const liveBadge = $('station-live-badge');
-    if (liveBadge) {
-      liveBadge.hidden = false;
-      liveBadge.textContent = 'OFFLINE';
-      liveBadge.classList.add('is-stale');
-    }
-    stationRenderPolicy({ state: 'offline', lastError: reason, available: false });
-    return;
-  }
-  setText('station-cpu', Number.isFinite(cpu.percent) ? `${cpu.percent.toFixed(1)}%` : '--');
-  setText(
-    'station-cpu-temp',
-    Number.isFinite(cpu.temperatureC) ? `温度 ${cpu.temperatureC.toFixed(1)}°C` : '--',
-  );
-  const usedMB = Number(memory.usedMB);
-  const totalMB = Number(memory.totalMB);
-  setText(
-    'station-memory',
-    Number.isFinite(usedMB) && totalMB ? `${(usedMB / 1024).toFixed(1)}G` : '--',
-  );
-  setText(
-    'station-memory-sub',
-    Number.isFinite(usedMB) && totalMB
-      ? `${Math.round((usedMB / totalMB) * 100)}% / ${(totalMB / 1024).toFixed(0)}G`
-      : '--',
-  );
-  setText(
-    'station-network',
-    `${Number.isFinite(network.rxKbPerSec) ? network.rxKbPerSec : '--'}/${Number.isFinite(network.txKbPerSec) ? network.txKbPerSec : '--'} KB/s`,
-  );
-  setText('station-network-sub', '以太网');
-  // 可视化层：进度条 + 网络 sparkline（1Hz 流驱动，60 点滚动窗口）。
-  stationSetBar('station-cpu-bar', Number(cpu.percent) / 100, 0.6, 0.85);
-  stationSetBar(
-    'station-memory-bar',
-    Number.isFinite(usedMB) && totalMB ? usedMB / totalMB : NaN,
-    0.7,
-    0.9,
-  );
-  stationPushSpark(
-    Number(network.rxKbPerSec),
-    Number(network.txKbPerSec),
-  );
-  // OriginBot telemetry is reported honestly by the agent: present only when
-  // the bringup stack is running, never synthesized here. Text and bar read
-  // the same stationPowerView so they can never disagree.
-  const powerView = SimTelemetryCore.stationPowerView(status);
-  const originbot = powerView.telemetry;
-  setText('station-power', powerView.powerText);
-  const obQuat = stationImuQuaternion(originbot);
-  const imuZ = obQuat ? obQuat.z : NaN;
-  const imuW = obQuat ? obQuat.w : NaN;
-  setText('station-power-sub', powerView.powerSubText);
-  setText(
-    'station-uptime',
-    Number.isFinite(imuZ) && Number.isFinite(imuW)
-      ? `航向 ${(2 * Math.atan2(imuZ, imuW) * (180 / Math.PI)).toFixed(1)}°`
-      : stationFormatUptime(status.uptimeSec),
-  );
-  setText(
-    'station-uptime-sub',
-    Number.isFinite(imuZ) && Number.isFinite(imuW)
-      ? `${status.profile?.displayName || status.adapterId || '设备'} IMU · ${stationFormatUptime(status.uptimeSec)}`
-      : '自 agent 启动',
-  );
-  const diskUsedMB = Number(disk.usedMB);
-  const diskTotalMB = Number(disk.totalMB);
-  setText(
-    'station-disk',
-    Number.isFinite(diskUsedMB) && diskTotalMB ? `${(diskUsedMB / 1024).toFixed(1)}G / ${(diskTotalMB / 1024).toFixed(0)}G` : '--',
-  );
-  setText(
-    'station-disk-sub',
-    Number.isFinite(diskUsedMB) && diskTotalMB
-      ? `已用 ${Math.round((diskUsedMB / diskTotalMB) * 100)}%`
-      : '--',
-  );
-  // Drive canary state comes straight from the agent snapshot (1 Hz stream);
-  // absent means the agent predates the drive surface and stays "空闲".
-  const drive = status.drive;
-  const driveState = $('station-drive-state');
-  if (driveState) {
-    const feedback = drive?.feedback;
-    const feedbackReady = feedback?.fresh === true && Number.isFinite(Number(feedback.linearX));
-    const feedbackText = feedbackReady
-      ? ` · 实测 ${Number(feedback.linearX).toFixed(2)} m/s · ${Number(feedback.angularZ || 0).toFixed(2)} rad/s`
-      : feedback?.available === true
-        ? ' · 实测遥测陈旧'
-        : '';
-    if (drive && drive.active) {
-      const remaining = Number.isFinite(Number(drive.remainingMs)) ? drive.remainingMs : 0;
-      driveState.textContent =
-        `运动中 ${Number(drive.linear).toFixed(2)} m/s · ${Number(drive.angular).toFixed(2)} rad/s · 剩余 ${(remaining / 1000).toFixed(1)}s${feedbackText}`;
-    } else {
-      const reason = drive && drive.lastStopReason ? String(drive.lastStopReason) : '空闲';
-      driveState.textContent = `空闲（${reason}）${feedbackText}`;
-    }
-  }
-  stationUpdateFloatStop(drive);
-  // 可视化层：磁盘进度条 + 机体遥测卡（罗盘/电池/odom）。
-  stationSetBar(
-    'station-disk-bar',
-    Number.isFinite(diskUsedMB) && diskTotalMB ? diskUsedMB / diskTotalMB : NaN,
-    0.75,
-    0.9,
-  );
-  const powerRatio = powerView.powerRatio;
-  stationSetBar('station-power-bar', powerRatio, 0.35, 0.2, true);
-  const profileTitle = $('station-robot-tele-title');
-  if (profileTitle) {
-    const profileName = status.profile?.displayName || status.board?.model || status.adapterId || '当前适配包';
-    profileTitle.textContent = `机体遥测 · ${profileName}`;
-  }
-  const liveBadge = $('station-live-badge');
-  if (liveBadge && status.timestamp) {
-    const age = Math.max(0, (Date.now() - Date.parse(status.timestamp)) / 1000);
-    liveBadge.textContent = age <= 3 ? `LIVE · ${age.toFixed(1)}s` : age <= 10 ? `陈旧 · ${age.toFixed(1)}s` : '已断开';
-    liveBadge.classList.toggle('is-stale', age > 3);
-    liveBadge.title = `最后采样 ${age.toFixed(1)} 秒前`;
-  }
-  stationRenderRobotTelemetry(status);
-  // 策略运行时状态直接来自 agent 1Hz 快照（policy 字段），如实渲染。
-  stationRenderPolicy(status.policy);
-  const topicList = $('station-topic-list');
-  if (topicList) {
-    const topics = Array.isArray(status.topics) ? status.topics.slice(0, 12) : [];
-    topicList.replaceChildren();
-    if (!topics.length) {
-      const empty = document.createElement('span');
-      empty.className = 'station-topic-empty';
-      empty.textContent = '无话题数据';
-      topicList.appendChild(empty);
-    } else {
-      // 话题按角色分色：驱动 / 传感器 / TF·系统，一眼可辨。
-      const topicKind = (name) => {
-        const n = String(name ?? '');
-        if (n === '/cmd_vel') return 'drive';
-        if (n === '/imu' || n === '/odom' || n.includes('status')) return 'sensor';
-        if (n.startsWith('/tf')) return 'tf';
-        return 'sys';
-      };
-      topics.forEach((topic) => {
-        const chip = document.createElement('span');
-        chip.className = `station-topic-chip station-topic-${topicKind(topic?.name)}`;
-        chip.textContent = `${String(topic?.name ?? '?')} · ${Number.isFinite(Number(topic?.hz)) ? Math.round(Number(topic.hz)) : '?'}Hz`;
-        topicList.appendChild(chip);
-      });
-    }
-  }
-}
-
-function stationClearStreamReconnect() {
-  if (state.station.streamReconnectTimer) {
-    clearTimeout(state.station.streamReconnectTimer);
-    state.station.streamReconnectTimer = null;
-  }
-}
-
-function stationScheduleStreamReconnect() {
-  // 一次网络抖动或 agent 重启不应让上位机永久显示 "--"：指数退避重连，
-  // 上限 30 秒；视图切走（teardown）时清除定时器。
-  if (!state.station.ready || state.station.offline || state.station.statusReader) return;
-  stationClearStreamReconnect();
-  const attempts = Math.min(state.station.streamReconnectAttempts + 1, 5);
-  state.station.streamReconnectAttempts = attempts;
-  const delayMs = Math.min(1000 * 2 ** (attempts - 1), 30000);
-  state.station.streamReconnectTimer = setTimeout(() => {
-    state.station.streamReconnectTimer = null;
-    stationStartStatusStream();
-  }, delayMs);
-}
-
-function stationStartStatusStream() {
-  if (state.station.statusReader || state.station.streamAbort) return;
-  stationClearStreamReconnect();
-  const badge = $('station-live-badge');
-  const controller = new AbortController();
-  const deviceId = String(state.selectedDeviceId || '');
-  state.station.streamAbort = controller;
-  const current = () => state.station.streamAbort === controller && !controller.signal.aborted
-    && deviceId === String(state.selectedDeviceId || '');
-  const source = apiPath('/sim2real/board-station/status/stream');
-  fetch(source + (deviceId ? '?deviceId=' + encodeURIComponent(deviceId) : ''), {
-    credentials: 'same-origin',
-    headers: { accept: 'application/x-ndjson' },
-    signal: controller.signal,
-  })
-    .then(async (response) => {
-      if (!current()) {
-        await response.body?.cancel().catch(() => undefined);
-        return;
-      }
-      if (!response.ok || !response.body) throw new Error('HTTP ' + response.status);
-      if (badge) badge.hidden = false;
-      // 流真正建立后重置退避计数，短暂中断不会累积到长间隔。
-      state.station.streamReconnectAttempts = 0;
-      const reader = response.body.getReader();
-      state.station.statusReader = reader;
-      const decoder = new TextDecoder();
-      let buffer = '';
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (!current()) return;
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        for (;;) {
-          const newline = buffer.indexOf('\n');
-          if (newline < 0) break;
-          const line = buffer.slice(0, newline).trim();
-          buffer = buffer.slice(newline + 1);
-          if (!line) continue;
-          try {
-            const snapshot = JSON.parse(line);
-            if (snapshot?.available === false || snapshot?.state === 'offline') {
-              state.station.offline = true;
-              state.station.offlineReason = String(snapshot.message || '实体板卡离线');
-            }
-            stationRenderStatus(snapshot);
-          } catch {
-            /* skip malformed heartbeat line */
-          }
-        }
-      }
-    })
-    .catch(() => {
-      if (!current()) return;
-      if (badge) badge.hidden = true;
-      const freshness = $('station-freshness');
-      if (freshness) {
-        freshness.textContent = '数据流已断开';
-        freshness.classList.add('is-stale');
-      }
-      stationLog('状态流已断开或不可用', 'error');
-    })
-    .finally(() => {
-      if (!current()) return;
-      state.station.streamAbort = null;
-      state.station.statusReader = null;
-      if (badge) badge.hidden = true;
-      // 流结束（正常关闭或错误）后自动重连；页面隐藏/视图切走时由
-      // teardown 清理定时器，不产生孤儿重连。
-      stationScheduleStreamReconnect();
-    });
-}
-
-// ---- motion canary (constrained drive) ---------------------------------
-// The panel appears only when BOTH switches report enabled: the platform's
-// (GET drive -> platformEnabled) and the agent's (drive.enabled). Motion is
-// sent one command at a time behind an explicit confirm; 急停 (stop) bypasses
-// every gate and is always clickable.
-
-async function stationProbeDrive() {
-  try {
-    const payload = await request('/sim2real/board-station/drive');
-    if (payload?.available === false || payload?.state === 'offline') {
-      const controls = $('station-drive-controls');
-      const note = $('station-drive-note');
-      if (controls) controls.hidden = true;
-      if (note) note.textContent = `板卡离线：${String(payload.message || '接入实体板卡后才能读取驱动状态。')}`;
-      return;
-    }
-    const enabled = payload?.platformEnabled === true && payload?.drive?.enabled === true;
-    const policy = payload?.actuatorPolicy || {};
-    const maxLinear = Number(policy.maxLinear);
-    const maxAngular = Number(policy.maxAngular);
-    const watchdogMs = Number(policy.watchdogMs);
-    setText('station-control-limits', `${Number.isFinite(maxLinear) ? maxLinear.toFixed(2) : '0.30'} m/s · ${Number.isFinite(maxAngular) ? maxAngular.toFixed(2) : '1.00'} rad/s`);
-    setText('station-control-watchdog', `${Number.isFinite(watchdogMs) ? Math.round(watchdogMs) : 500} ms 自动停车`);
-    setText('station-control-path', policy.commandTopic ? `策略动作 → ${policy.commandTopic}` : '策略动作 → /cmd_vel');
-    const controls = $('station-drive-controls');
-    const note = $('station-drive-note');
-    if (controls) controls.hidden = !enabled;
-    if (note) {
-      note.textContent = enabled
-        ? '受限驱动已开启：速度钳制 0.3 m/s / 1.0 rad/s，单次窗口 ≤ 2s，500ms 无命令底盘自动停车。'
-        : payload?.platformEnabled === true
-          ? '平台已开启，但板端 agent 未开启 RDK_SIM2REAL_BOARD_AGENT_ENABLE_DRIVE。'
-          : '未启用。受限驱动需要平台与板端两个开关同时开启（RDK_SIM2REAL_STATION_DRIVE_ENABLED / RDK_SIM2REAL_BOARD_AGENT_ENABLE_DRIVE）；急停始终可用。';
-    }
-  } catch {
-    // Drive surface absent (older agent) keeps the panel hidden — the
-    // read-only contract must render honestly, never fail loudly here.
-    const controls = $('station-drive-controls');
-    if (controls) controls.hidden = true;
-  }
-}
-
-function stationReadDriveInputs() {
-  const speed = Number($('station-drive-speed')?.value);
-  const omega = Number($('station-drive-omega')?.value);
-  const duration = Number($('station-drive-duration')?.value);
-  return {
-    linear: Number.isFinite(speed) ? speed : 0,
-    angular: Number.isFinite(omega) ? omega : 0,
-    durationSec: Number.isFinite(duration) ? duration : 1,
-  };
-}
-
-async function stationSendDrive() {
-  const { linear, angular, durationSec } = stationReadDriveInputs();
-  const acknowledged = await confirmAction({
-    title: '确认底盘运动（受控 Canary）',
-    note:
-      `即将让 OriginBot 以 ${linear.toFixed(2)} m/s（转向 ${angular.toFixed(2)} rad/s）运动 ${durationSec.toFixed(1)} 秒。\n` +
-      '请确认机器人周围无障碍物、桌面/场地已清空。\n' +
-      '急停按钮随时可用；底盘 500ms 看门狗兜底。',
-    approveLabel: '执行运动',
-  });
-  if (!acknowledged) return;
-  try {
-    const payload = await request('/sim2real/board-station/drive', {
-      method: 'POST',
-      body: JSON.stringify({ linear, angular, durationSec }),
-    });
-    if (payload?.drive?.active) {
-      stationLog(`运动命令已接受：${linear.toFixed(2)} m/s / ${angular.toFixed(2)} rad/s / ${durationSec.toFixed(1)}s`, 'ok');
-    } else {
-      stationLog('板端未进入运动状态（可能已被窗口过期或急停覆盖）', 'info');
-    }
-  } catch (error) {
-    stationLog(`运动命令被拒绝：${error instanceof Error ? error.message : '未知错误'}`, 'error');
-  }
-}
-
-async function stationEmergencyStop() {
-  try {
-    await request('/sim2real/board-station/drive/stop', { method: 'POST', body: '{}' });
-    stationLog('急停已下发：零速帧发布，底盘看门狗兜底停车', 'ok');
-    const driveState = $('station-drive-state');
-    if (driveState) driveState.textContent = '急停（operator-emergency-stop）';
-  } catch (error) {
-    stationLog(`急停下发失败（底盘看门狗仍兜底）：${error instanceof Error ? error.message : '未知错误'}`, 'error');
-  }
-}
-
-// 浮动急停：驱动窗口激活时在视口角落常驻一枚红色停止按钮，任何页面可见。
-// 只依赖 1Hz 状态流里的 drive.active；流断开时按钮 2s 后自动隐藏，宁可
-// 多显示不可在运动中消失。急停端点本身永远可用，与按钮显隐无关。
-let stationFloatStopTimer = null;
-
-function stationUpdateFloatStop(drive) {
-  const button = $('station-float-stop');
-  if (!button) return;
-  const active = Boolean(drive && drive.active);
-  if (active) {
-    button.hidden = false;
-    if (stationFloatStopTimer) clearTimeout(stationFloatStopTimer);
-    stationFloatStopTimer = setTimeout(() => {
-      button.hidden = true;
-      stationFloatStopTimer = null;
-    }, 2000);
-  } else if (stationFloatStopTimer) {
-    clearTimeout(stationFloatStopTimer);
-    stationFloatStopTimer = null;
-    button.hidden = true;
-  }
-}
-
-function wireStationFloatStop() {
-  const button = $('station-float-stop');
-  if (!button || button.dataset.wired === '1') return;
-  button.dataset.wired = '1';
-  button.addEventListener('click', () => {
-    void stationEmergencyStop();
-  });
-}
-
-// ---- policy runtime (trained ONNX → bounded /cmd_vel) ---------------------
-// 与运动 Canary 同一条受限通道：速度钳制 / 500ms 底盘看门狗 / 急停常开。
-// 面板只在平台策略开关开启时展开控制区；停止（策略归零）永远可点。
-
-async function stationProbePolicy() {
-  try {
-    const payload = await request('/sim2real/board-station/policy');
-    if (payload?.available === false || payload?.state === 'offline') {
-      const controls = $('station-policy-controls');
-      const note = $('station-policy-note');
-      if (controls) controls.hidden = true;
-      if (note) note.textContent = `板卡离线：${String(payload.message || '接入实体板卡后才能读取策略运行时。')}`;
-      return;
-    }
-    const platform = payload?.platformEnabled === true;
-    const drivePlatform = payload?.drivePlatformEnabled === true;
-    const agent = payload?.policy;
-    const agentPolicy = agent?.enabled === true;
-    const agentDrive = agent?.driveEnabled === true;
-    const agentReady = agentPolicy && agentDrive;
-    const controls = $('station-policy-controls');
-    const note = $('station-policy-note');
-    if (controls) controls.hidden = !platform;
-    if (note) {
-      // 逐个开关如实点名，缺哪个说哪个——演示时这就是现场核对清单。
-      const missing = [];
-      if (!platform) missing.push('平台 RDK_SIM2REAL_STATION_POLICY_ENABLED');
-      if (!drivePlatform) missing.push('平台 RDK_SIM2REAL_STATION_DRIVE_ENABLED');
-      if (!agentPolicy) missing.push('板端 RDK_SIM2REAL_BOARD_AGENT_ENABLE_POLICY');
-      if (!agentDrive) missing.push('板端 RDK_SIM2REAL_BOARD_AGENT_ENABLE_DRIVE');
-      if (!missing.length) {
-        note.textContent =
-          '策略运动通道已开启：输出钳制 0.3 m/s / 1.0 rad/s，500ms 无命令底盘自动停车，急停始终可用。';
-      } else if (platform) {
-        note.textContent = `平台策略开关已开启，尚未开启：${missing.join('、')}。`;
-      } else {
-        note.textContent =
-          `未启用。策略运动需要四个开关全部开启，尚未开启：${missing.join('、')}；策略停止始终可用。`;
-      }
-    }
-    if (agent) stationRenderPolicy(agent);
-    // 平台策略开关开启时顺带拉一次板端制品列表（staging 面板随 controls 显示）。
-    if (platform) void stationRenderPolicyFiles();
-  } catch {
-    const controls = $('station-policy-controls');
-    if (controls) controls.hidden = true;
-  }
-}
-
-/** 1Hz 流渲染：state/model/infer/published/obsSlots 全部如实显示。 */
-function stationRenderPolicy(policy) {
-  if (!policy || typeof policy !== 'object') return;
-  const stateText = String(policy.state ?? 'idle');
-  const stateNode = $('station-policy-state');
-  if (stateNode) {
-    stateNode.textContent = stateText;
-    stateNode.dataset.state = stateText;
-  }
-  const infer = Number(policy.inferMs);
-  setText('station-policy-infer', Number.isFinite(infer) && infer > 0 ? `${infer.toFixed(1)} ms` : '-- ms');
-  setText('station-policy-published', Number.isFinite(Number(policy.published)) ? String(Math.round(Number(policy.published))) : '0');
-  const cmd = Number(policy.command);
-  setText('station-policy-command', Number.isFinite(cmd) ? cmd.toFixed(1) : '0.0');
-  const feedback = policy.feedback;
-  const actualLinear = Number(feedback?.linearX);
-  const actualAngular = Number(feedback?.angularZ);
-  setText(
-    'station-policy-actual',
-    feedback?.fresh === true && Number.isFinite(actualLinear)
-      ? `${actualLinear.toFixed(2)} m/s · ${Number.isFinite(actualAngular) ? actualAngular.toFixed(2) : '--'} rad/s`
-      : feedback?.available === true
-        ? '遥测陈旧'
-        : '--',
-  );
-  const model = policy.model;
-  const meta = $('station-policy-model-meta');
-  if (meta) {
-    if (model && typeof model === 'object') {
-      const kb = Number(model.bytes);
-      const provider = typeof model.provider === 'string' ? model.provider : 'CPU';
-      const digest = typeof model.sha256 === 'string' && model.sha256.length >= 12
-        ? ` · sha256 ${model.sha256.slice(0, 12)}…`
-        : '';
-      meta.textContent =
-        `${String(model.path ?? '?').split('/').pop()} · ${Number.isFinite(kb) ? `${Math.round(kb / 1024)}KB` : '?'} · ` +
-        `${Number(model.inputDim)}→${Number(model.outputDim)} · ${provider}` +
-        (Array.isArray(policy.providersAvailable) && policy.providersAvailable.length
-          ? `（板端可用：${policy.providersAvailable.join('、')}）`
-          : '') + digest;
-    } else {
-      meta.textContent = '未加载模型';
-    }
-  }
-  const sessionNode = $('station-policy-session');
-  if (sessionNode) {
-    const rawSession = policy.session && typeof policy.session === 'object'
-      ? policy.session
-      : (policy.sessionId ? {
-          id: policy.sessionId,
-          startedAt: policy.sessionStartedAt,
-          stoppedAt: policy.sessionStoppedAt,
-          stopReason: policy.sessionStopReason,
-          inferenceCount: policy.inferenceCount,
-          lastInferenceAt: policy.lastInferenceAt,
-          mock: false,
-        } : null);
-    const session = rawSession || {};
-    const sessionId = typeof session.id === 'string' && session.id ? session.id : '';
-    const started = typeof session.startedAt === 'string' ? session.startedAt : '';
-    const stopped = typeof session.stoppedAt === 'string' ? session.stoppedAt : '';
-    const reason = typeof session.stopReason === 'string' && session.stopReason ? session.stopReason : '—';
-    const count = Number(session.inferenceCount);
-    const mock = session.mock === true;
-    const stateLabel = !sessionId ? '尚未启动策略' : stopped ? `已停止 · ${reason}` : '运行中 · 未停止';
-    const lifecycle = sessionId
-      ? `会话 ${sessionId.slice(0, 12)}${sessionId.length > 12 ? '…' : ''} · ${started || '起始时间未知'}${stopped ? ` → ${stopped}` : ''}`
-      : '等待下一次 start；停止和故障证据会保留到下一次会话。';
-    const evidence = `${lifecycle} · 推理 ${Number.isFinite(count) ? Math.max(0, Math.round(count)) : 0} 次${mock ? ' · mock' : ' · mock:false'}`;
-    setText('station-policy-session-state', stateLabel);
-    setText('station-policy-session-meta', evidence);
-    sessionNode.dataset.state = !sessionId ? 'waiting' : stopped ? 'stopped' : 'running';
-  }
-  const layoutNode = $('station-policy-layout');
-  if (layoutNode) {
-    const layout = typeof policy.observationLayout === 'string' ? policy.observationLayout : null;
-    const actionOutput = typeof policy.actionOutput === 'string' ? policy.actionOutput : null;
-    const controlHz = Number(policy.controlHz);
-    const actionLabel = actionOutput ? ` · 动作单位：${actionOutput}` : '';
-    const rateLabel = Number.isFinite(controlHz) && controlHz > 0 ? ` · 控制：${controlHz} Hz` : '';
-    layoutNode.textContent = layout
-      ? `观测布局：${layout}${layout === 'auto' ? '（按维度自动）' : '（adapter 声明）'}${actionLabel}${rateLabel}`
-      : `观测布局：--${actionLabel}${rateLabel}`;
-  }
-  const slots = policy.obsSlots;
-  const slotsNode = $('station-policy-obsslots');
-  if (slotsNode) {
-    // obsSlots 混有字符串条目（槽位说明）与数字条目（契约统计）——只把字符串
-    // 说明渲染成真/零行；统计类键（slots_real 等）拼进标题，一行看懂契约。
-    const entries = Object.entries(slots ?? {}).filter(
-      ([, desc]) => typeof desc === 'string',
-    );
-    const slotsReal = Number(slots?.slots_real);
-    const slotsAdapter = Number(slots?.slots_adapter);
-    const contract = typeof slots?.contract === 'string' ? slots.contract : '';
-    if (entries.length) {
-      slotsNode.replaceChildren();
-      const title = document.createElement('div');
-      title.className = 'station-policy-obsslots-title';
-      title.textContent =
-        `观测槽位如实标注${contract ? ` · 契约 ${contract}` : ''}` +
-        (Number.isFinite(slotsReal) && Number.isFinite(slotsAdapter)
-          ? ` · 真实槽 ${slotsReal} / 适配槽 ${slotsAdapter}`
-          : '（哪些是真数据，哪些是适配零填充）');
-      slotsNode.appendChild(title);
-      entries.forEach(([slot, desc]) => {
-        const row = document.createElement('div');
-        row.className = 'station-policy-obsslots-row';
-        const real = String(desc).startsWith('real');
-        const kind = document.createElement('span');
-        kind.className = `station-policy-obsslots-kind ${real ? 'is-real' : 'is-zero'}`;
-        kind.textContent = real ? '真' : '零';
-        const name = document.createElement('span');
-        name.className = 'station-policy-obsslots-name';
-        name.textContent = slot;
-        const descNode = document.createElement('span');
-        descNode.className = 'station-policy-obsslots-desc';
-        descNode.textContent = String(desc);
-        row.append(kind, name, descNode);
-        slotsNode.appendChild(row);
-      });
-      slotsNode.hidden = false;
-    } else {
-      slotsNode.hidden = true;
-    }
-  }
-  const lastError = policy.lastError;
-  const errNode = $('station-policy-lasterr');
-  if (errNode) {
-    if (lastError) {
-      errNode.textContent = `最近故障：${String(lastError)}`;
-      errNode.hidden = false;
-    } else {
-      errNode.hidden = true;
-    }
-  }
-  stationUpdateFloatStop(policy.state === 'running' ? { active: true } : null);
-}
-
-async function stationPolicyStage() {
-  const runId = String($('station-policy-stage-run')?.value ?? '').trim();
-  if (!/^[\w.-]{1,120}$/.test(runId)) {
-    stationLog('runId 无效：仅接受训练记录的 runId（字母数字与 .-_）', 'error');
-    return;
-  }
-  const button = $('station-policy-stage-btn');
-  if (button) button.disabled = true;
-  try {
-    const payload = await request('/sim2real/board-station/policy/stage', {
-      method: 'POST',
-      body: JSON.stringify({ runId }),
-    });
-    if (payload?.ok) {
-      const staged = payload?.staged ?? {};
-      stationLog(
-        `制品已下发：${staged.filename ?? '?'}（${Math.round(Number(staged.bytes ?? 0) / 1024)}KB，` +
-        `SHA-256 ${String(staged.sha256 ?? '').slice(0, 12)}…）——只落盘，未加载未运动`,
-        'ok',
-      );
-      // 下发成功后把文件名填进加载框：staging 与加载仍是两个显式动作，
-      // 不代操作员点“加载”。
-      const modelName = $('station-policy-model-name');
-      if (modelName && typeof staged.filename === 'string') modelName.value = staged.filename;
-      void stationRenderPolicyFiles();
-    } else {
-      stationLog(`下发被拒绝：${payload?.error ?? payload?.reason ?? '未知原因'}`, 'error');
-    }
-  } catch (error) {
-    stationLog(`下发失败：${error instanceof Error ? error.message : '未知错误'}`, 'error');
-  } finally {
-    if (button) button.disabled = false;
-  }
-}
-
-/** 板端 policies/ 目录如实列表（agents 端点 → 平台代理）；失败则隐藏，不伪造。 */
-async function stationRenderPolicyFiles() {
-  const node = $('station-policy-files');
-  if (!node) return;
-  try {
-    const payload = await request('/sim2real/board-station/policy/files');
-    const files = Array.isArray(payload?.files) ? payload.files : null;
-    if (!files) {
-      node.hidden = true;
-      return;
-    }
-    node.replaceChildren();
-    if (!files.length) {
-      const empty = document.createElement('div');
-      empty.className = 'station-policy-files-empty';
-      empty.textContent = '板端 policies/ 目录为空（先下发一个训练产物）';
-      node.appendChild(empty);
-    } else {
-      files.forEach((file) => {
-        const row = document.createElement('div');
-        row.className = 'station-policy-files-row';
-        const name = document.createElement('span');
-        name.className = 'station-policy-files-name';
-        name.textContent = String(file?.name ?? '?');
-        const bytes = document.createElement('span');
-        bytes.className = 'station-policy-files-bytes';
-        const kb = Number(file?.bytes);
-        bytes.textContent = Number.isFinite(kb) && kb > 0 ? `${Math.round(kb / 1024)}KB` : '--';
-        row.append(name, bytes);
-        node.appendChild(row);
-      });
-    }
-    node.hidden = false;
-  } catch {
-    node.hidden = true;
-  }
-}
-
-async function stationPolicyLoad() {
-  const name = String($('station-policy-model-name')?.value ?? '').trim();
-  if (!/^[\w.-]+\.onnx$/.test(name)) {
-    stationLog('模型名无效：仅接受板端 policies/ 目录内的 .onnx 文件名', 'error');
-    return;
-  }
-  try {
-    const payload = await request('/sim2real/board-station/policy/load', {
-      method: 'POST',
-      body: JSON.stringify({ path: name }),
-    });
-    if (payload?.ok) {
-      stationLog(`模型已加载：${name}（板端 onnxruntime 会话就绪）`, 'ok');
-    } else {
-      stationLog(`模型加载失败：${payload?.error ?? payload?.reason ?? '未知原因'}`, 'error');
-    }
-    if (payload?.policy) stationRenderPolicy(payload.policy);
-  } catch (error) {
-    stationLog(`模型加载失败：${error instanceof Error ? error.message : '未知错误'}`, 'error');
-  }
-}
-
-async function stationPolicyStart() {
-  const direction = Number($('station-policy-direction')?.value ?? 0);
-  const goalXRaw = String($('station-policy-goal-x')?.value ?? '').trim();
-  const goalYRaw = String($('station-policy-goal-y')?.value ?? '').trim();
-  const goalX = goalXRaw === '' ? undefined : Number(goalXRaw);
-  const goalY = goalYRaw === '' ? undefined : Number(goalYRaw);
-  if ((goalX !== undefined && !Number.isFinite(goalX)) || (goalY !== undefined && !Number.isFinite(goalY))) {
-    stationLog('目标点必须是数值（单位：米）', 'error');
-    return;
-  }
-  const acknowledged = await confirmAction({
-    title: '确认策略驱动运动',
-    note:
-      `即将让 OriginBot 由策略网络驱动运动（方向指令 ${direction.toFixed(1)}${goalX !== undefined && goalY !== undefined ? `，目标 ${goalX.toFixed(2)}, ${goalY.toFixed(2)} m` : ''}）。\n` +
-      '策略输出将被钳制在 0.3 m/s / 1.0 rad/s 内，500ms 无命令底盘自动停车。\n' +
-      '请确认机器人周围无障碍物、场地已清空，急停按钮随时可用。',
-    approveLabel: '启动策略',
-  });
-  if (!acknowledged) return;
-  try {
-    const payload = await request('/sim2real/board-station/policy/start', {
-      method: 'POST',
-      body: JSON.stringify({
-        direction,
-        ...(goalX === undefined ? {} : { goalX }),
-        ...(goalY === undefined ? {} : { goalY }),
-      }),
-    });
-    if (payload?.ok) {
-      stationLog('策略已启动：板端实时推理中（观测→动作→/cmd_vel）', 'ok');
-    } else {
-      stationLog(`策略启动被拒绝：${payload?.error ?? payload?.reason ?? '未知原因'}`, 'error');
-    }
-    if (payload?.policy) stationRenderPolicy(payload.policy);
-  } catch (error) {
-    stationLog(`策略启动被拒绝：${error instanceof Error ? error.message : '未知错误'}`, 'error');
-  }
-}
-
-async function stationPolicyStop() {
-  try {
-    await request('/sim2real/board-station/policy/stop', { method: 'POST', body: '{}' });
-    stationLog('策略已停止：输出归零，底盘看门狗兜底', 'ok');
-  } catch (error) {
-    stationLog(`策略停止失败（底盘看门狗仍兜底）：${error instanceof Error ? error.message : '未知错误'}`, 'error');
-  }
-}
-
-async function stationPolicyReset() {
-  try {
-    await request('/sim2real/board-station/policy/reset', { method: 'POST', body: '{}' });
-    stationLog('故障已清除，策略运行时回到可用状态', 'ok');
-  } catch (error) {
-    stationLog(`故障清除失败：${error instanceof Error ? error.message : '未知错误'}`, 'error');
-  }
-}
-
-function stationSetCamera(enabled, { silent = false } = {}) {
-  let img = $('station-camera-img');
-  const placeholder = $('station-camera-placeholder');
-  const cameraState = $('station-camera-state');
-  const toggle = $('station-camera-toggle');
-  if (!img) return;
-  const previous = state.station.cameraSession;
-  state.station.cameraSession = null;
-  state.station.cameraOn = false;
-  if (previous) {
-    clearTimeout(previous.timeout);
-    clearTimeout(previous.poll);
-    previous.image.removeEventListener('load', previous.onLoad);
-    previous.image.removeEventListener('error', previous.onError);
-    previous.image.removeAttribute('src');
-  }
-  img.removeAttribute('src');
-  img.hidden = true;
-  if (placeholder) {
-    placeholder.hidden = false;
-    placeholder.textContent = '相机流未启动';
-  }
-  if (cameraState) cameraState.textContent = '未连接';
-  if (toggle) toggle.textContent = '开启相机流';
-  if (!enabled) {
-    if (!silent) stationLog('相机流已关闭');
-    return;
-  }
-  if (!state.station.ready || state.station.offline) {
-    if (cameraState) cameraState.textContent = '板端未就绪，未连接相机';
-    if (placeholder) placeholder.textContent = '先连接板端 agent，再开启相机流。';
-    return;
-  }
-  // Every connection owns its own image. A queued load/error from an old
-  // stream cannot be mistaken for the replacement stream's first frame.
-  const replacement = img.cloneNode(false);
-  img.replaceWith(replacement);
-  img = replacement;
-  const session = {
-    image: img,
-    deviceId: String(state.selectedDeviceId || ''),
-    mock: state.station.mock === true,
-    timeout: null,
-    poll: null,
-    confirmed: false,
-    onLoad: null,
-    onError: null,
-  };
-  state.station.cameraSession = session;
-  state.station.cameraOn = true;
-  const current = () => state.station.cameraSession === session
-    && String(state.selectedDeviceId || '') === session.deviceId
-    && state.station.ready && !state.station.offline;
-  const failed = (message) => {
-    if (!current()) return;
-    stationSetCamera(false, { silent: true });
-    if (cameraState) cameraState.textContent = message;
-    if (placeholder) placeholder.textContent = message;
-    stationLog(message, 'error');
-  };
-  const firstFrame = () => {
-    if (!current() || session.confirmed || img.naturalWidth <= 0 || img.naturalHeight <= 0) return false;
-    session.confirmed = true;
-    clearTimeout(session.timeout);
-    img.hidden = false;
-    if (placeholder) placeholder.hidden = true;
-    if (cameraState) cameraState.textContent = session.mock
-      ? '合成演示流（mock） · 首帧已确认'
-      : '已连接（MJPEG） · 首帧已确认';
-    if (toggle) toggle.textContent = '关闭相机流';
-    stationLog(session.mock ? '参考相机首帧已确认（合成演示，不是真机画面）' : '板载相机首帧已确认', 'ok');
-    return true;
-  };
-  const poll = () => {
-    if (!current()) {
-      if (state.station.cameraSession === session) stationSetCamera(false, { silent: true });
-      return;
-    }
-    if (session.confirmed && img.complete && (img.naturalWidth <= 0 || img.naturalHeight <= 0)) {
-      failed('相机流已中断；请重新开启相机流。');
-      return;
-    }
-    firstFrame();
-    session.poll = setTimeout(poll, 250);
-  };
-  session.onLoad = () => {
-    if (!current()) return;
-    if (session.confirmed && (img.naturalWidth <= 0 || img.naturalHeight <= 0)) {
-      failed('相机流已中断；请重新开启相机流。');
-      return;
-    }
-    firstFrame();
-  };
-  session.onError = () => failed('相机流不可用或已中断；请检查设备、权限和相机。');
-  img.addEventListener('load', session.onLoad);
-  img.addEventListener('error', session.onError);
-  img.alt = session.mock ? '合成演示相机画面（不是真机）' : '板载相机实时画面';
-  if (cameraState) cameraState.textContent = session.mock ? '参考相机连接中 · 等待首帧（合成演示）' : '相机连接中 · 等待首帧';
-  if (placeholder) placeholder.textContent = session.mock ? '等待合成演示首帧，不是真机画面…' : '等待板载相机首帧…';
-  if (toggle) toggle.textContent = '取消相机连接';
-  session.timeout = setTimeout(() => failed('相机首帧等待超时（10 秒），未确认连接。'), 10000);
-  // Continuous MJPEG does not dispatch load consistently across browsers.
-  // Intrinsic dimensions become available after a JPEG frame is decoded;
-  // Poll decoded dimensions throughout the session: a cleanly ended MJPEG
-  // response may reset them to zero without dispatching an error event.
-  session.poll = setTimeout(poll, 250);
-  const source = apiPath('/sim2real/board-station/camera.mjpeg');
-  img.src = source + (session.deviceId ? '?deviceId=' + encodeURIComponent(session.deviceId) : '');
-}
-
-async function stationRunCommand(id) {
-  const output = $('station-command-output');
-  const buttons = document.querySelectorAll('[data-station-command]');
-  buttons.forEach((button) => {
-    if (button.dataset.stationCommand === id) button.disabled = true;
-  });
-  stationLog(`执行只读命令：${id}`);
-  try {
-    const payload = await request('/sim2real/board-station/commands', {
-      method: 'POST',
-      body: JSON.stringify({ id }),
-    });
-    if (output) {
-      output.hidden = false;
-      output.textContent = String(payload?.output ?? '(空输出)');
-    }
-    stationLog(`命令完成：${id}`, 'ok');
-  } catch (error) {
-    if (output) {
-      output.hidden = false;
-      output.textContent = error instanceof Error ? error.message : '命令执行失败';
-    }
-    stationLog(`命令失败：${id}`, 'error');
-  } finally {
-    buttons.forEach((button) => {
-      if (button.dataset.stationCommand === id) button.disabled = false;
-    });
-  }
-}
-
-async function stationInit() {
-  const notice = $('station-notice');
-  const honestyNote = $('station-honesty-note');
-  const generation = ++state.station.healthGeneration;
-  const deviceId = String(state.selectedDeviceId || '');
-  const current = () => generation === state.station.healthGeneration
-    && deviceId === String(state.selectedDeviceId || '');
-  state.station.ready = false;
-  state.station.mock = false;
-  stationSetCamera(false, { silent: true });
-  if (honestyNote) honestyNote.hidden = true;
-  // First connection must stay usable before a board exists or its health
-  // request finishes. These handlers are idempotent; probes only read state.
-  wireDeviceManagerEvents();
-  wireStationSwitchEvents();
-  stationDeviceManagerLoad();
-  stationSwitchProbe();
-  try {
-    const health = await request('/sim2real/board-station/health' + (deviceId ? '?deviceId=' + encodeURIComponent(deviceId) : ''));
-    if (!current()) return;
-    if (health?.available === false || health?.state === 'offline') {
-      state.station.ready = false;
-      state.station.offline = true;
-      state.station.offlineReason = String(health.message || '当前没有可达的实体板卡');
-      state.station.device = health?.device ?? null;
-      const fallbackDevice = selectedDevice();
-      const deviceName = $('station-device-name');
-      const selectedOption = $('device-select')?.selectedOptions?.[0];
-      if (deviceName) {
-        deviceName.textContent = health?.device?.name
-          ? `${health.device.name}（${health.device.id}）`
-          : fallbackDevice?.name || fallbackDevice?.id || selectedOption?.textContent || '（未选择）';
-      }
-      if (notice) {
-        notice.hidden = false;
-        // 服务端给的 offlineReason 里可能已经带了"仍可使用"的说明，无脑追加
-        // 会让横幅把同一件事说两遍（实测渲染出"仿真和训练工作流仍可使用…
-        // 仿真、训练与数据分析仍可使用。"）。
-        const offlineReason = String(state.station.offlineReason || '').trim();
-        notice.textContent = `上位机离线：${offlineReason}${
-          offlineReason.includes('仍可使用') ? '' : ' 仿真、训练与数据分析仍可使用。'
-        }`;
-      }
-      if (honestyNote) honestyNote.hidden = true;
-      stationLog(`上位机离线：${state.station.offlineReason}`, 'info');
-      return;
-    }
-    if (health?.ok !== true || !health.agent) throw new Error('板端健康响应缺少有效 agent 状态');
-    state.station.ready = true;
-    state.station.offline = false;
-    state.station.offlineReason = '';
-    state.station.mock = health?.agent?.mock === true;
-    state.station.device = health?.device ?? null;
-    if (notice) notice.hidden = true;
-    if (honestyNote) honestyNote.hidden = health?.agent?.mock !== true;
-    const deviceName = $('station-device-name');
-    if (deviceName) {
-      const selectedOption = $('device-select')?.selectedOptions?.[0];
-      deviceName.textContent = health?.device?.name
-        ? `${health.device.name}（${health.device.id}）`
-        : selectedDevice()?.name || selectedDevice()?.id || selectedOption?.textContent || '（未选择）';
-    }
-    stationLog(
-      health?.agent?.mock === true
-        ? '已连接本地参考 BoardAgent（模拟数据）'
-        : '已连接板端 agent',
-      'ok',
-    );
-    stationStartStatusStream();
-    // 探测受限驱动双开关状态；面板是否可见由真实状态决定，默认隐藏。
-    stationProbeDrive();
-    // 同样探测策略运行时开关（独立的面板、独立的第三重开关）。
-    stationProbePolicy();
-  } catch (error) {
-    if (!current()) return;
-    state.station.ready = false;
-    state.station.mock = false;
-    if (honestyNote) honestyNote.hidden = true;
-    const fallbackDevice = selectedDevice();
-    const deviceName = $('station-device-name');
-    const selectedOption = $('device-select')?.selectedOptions?.[0];
-    if (deviceName) {
-      deviceName.textContent = fallbackDevice?.name || fallbackDevice?.id || selectedOption?.textContent || '（未选择）';
-    }
-    if (notice) {
-      const detail = error instanceof Error ? error.message : '板端 agent 或板卡设备不可用';
-      notice.hidden = false;
-      const cleanDetail = detail.replace(/[。.!！?？\s]+$/u, '');
-      notice.textContent =
-        '上位机未就绪：' +
-        cleanDetail +
-        '。请确认板卡上的 rdk-board-agent 已启动、19100 端口可达，并在设备列表中完成接入。';
-    }
-    stationLog('上位机初始化失败', 'error');
-  }
-}
-
-// ---- 设备管理（RDK Studio Local Bridge 优先，SSH 仅作独立部署备用） -------
-// 共享 Studio 部署通过浏览器已有会话走 Local Bridge；这里的 SSH 记录仅供
-// 服务器与板卡确实网络可达的独立部署使用。
-
-function stationDeviceRow(connection) {
-  const live = connection.tunnelActive === true;
-  const item = document.createElement('div');
-  item.className = 'station-device-item';
-  item.dataset.connectionId = connection.id;
-  const lastCheck = connection.lastCheckedAt
-    ? `${connection.lastCheckOk === true ? '✓' : '✗'} ${connection.lastCheckMessage}`
-    : connection.lastCheckMessage || 'SSH 隧道尚未测试（实时遥测可独立在线）';
-  item.innerHTML = `
-    <div class="station-device-item-main">
-      <span class="station-device-item-title"></span>
-      <span class="station-device-item-meta"></span>
-    </div>
-    <span class="station-device-badge"></span>
-    <div class="station-device-item-actions">
-      <button class="button station-device-connect" type="button"></button>
-      <button class="button button-quiet" type="button" data-action="remove">移除</button>
-    </div>`;
-  item.querySelector('.station-device-item-title').textContent =
-    `${connection.label || connection.id} · ${connection.username}@${connection.host}`;
-  item.querySelector('.station-device-item-meta').textContent =
-    `SSH ${connection.port} · agent 端口 ${connection.agentPort} · ${lastCheck}`;
-  const badge = item.querySelector('.station-device-badge');
-  // The station telemetry stream and the SSH tunnel are independent paths:
-  // a live board status must not be presented as an SSH connection, and an
-  // untested SSH tunnel must not contradict a visible LIVE telemetry card.
-  badge.textContent = live ? 'SSH 已连接' : 'SSH 未验证';
-  badge.classList.add(live ? 'live' : 'down');
-  const connectBtn = item.querySelector('.station-device-connect');
-  connectBtn.textContent = live ? '断开' : '连接';
-  connectBtn.dataset.action = live ? 'disconnect' : 'connect';
-  return item;
-}
-
-function stationBridgeRow(bridge, device) {
-  const item = document.createElement('div');
-  item.className = 'station-device-item';
-  item.dataset.bridgeDeviceId = device.bridgeDeviceId || device.id || '';
-  item.dataset.bridgeId = bridge.bridgeId || '';
-  const registered = (state.overview?.devices || []).find((candidate) => candidate.bridgeDeviceId && candidate.bridgeDeviceId === device.bridgeDeviceId);
-  item.innerHTML = '<div class="station-device-item-main"><span class="station-device-item-title"></span><span class="station-device-item-meta"></span></div><span class="station-device-badge live">Bridge 在线</span><div class="station-device-item-actions"><button class="button station-device-connect" type="button" data-action="bridge-connect"></button></div>';
-  item.querySelector('.station-device-item-title').textContent = device.name || device.host || '本地板卡';
-  item.querySelector('.station-device-item-meta').textContent = `${device.username || 'root'}@${device.host || '本机网络'} · ${device.transport || 'ssh'} · ${device.probeOk === true ? 'SSH 已验证' : '等待验证'}`;
-  const button = item.querySelector('.station-device-connect');
-  if (registered) {
-    button.textContent = '已接入 · 设为目标';
-    button.dataset.action = 'bridge-select';
-    button.dataset.deviceId = registered.id;
-    const reconnect = document.createElement('button');
-    reconnect.className = 'button button-quiet';
-    reconnect.type = 'button';
-    reconnect.dataset.action = 'bridge-connect';
-    reconnect.textContent = '重新接入';
-    item.querySelector('.station-device-item-actions').append(reconnect);
-  } else {
-    button.textContent = '接入平台';
-  }
-  return item;
-}
-
-async function stationDeviceManagerLoad() {
-  const list = $('station-device-list');
-  if (!list) return;
-  let payload = null;
-  let deviceConnectionsError = null;
-  try { payload = await request('/sim2real/device-connections'); }
-  catch (error) { deviceConnectionsError = error; }
-  const connections = Array.isArray(payload?.connections) ? payload.connections : [];
-  let bridgeStatus = null;
-  try {
-    bridgeStatus = await request('/sim2real/local-bridge/status');
-  } catch (error) {
-    if (!deviceConnectionsError) stationLog(`Local Bridge 状态暂不可用：${error instanceof Error ? error.message : '未知错误'}`, 'error');
-  }
-  list.replaceChildren();
-  const bridges = Array.isArray(bridgeStatus?.bridges) ? bridgeStatus.bridges : [];
-  const bridgeDevices = bridges.flatMap((bridge) => bridge.online !== false ? (bridge.devices || []).map((device) => ({ bridge, device })) : []);
-  for (const entry of bridgeDevices) list.append(stationBridgeRow(entry.bridge, entry.device));
-  if (!connections.length && !bridgeDevices.length) {
-    const empty = document.createElement('span');
-    empty.className = 'station-topic-empty';
-    empty.id = 'station-device-list-empty';
-    empty.textContent = deviceConnectionsError ? '暂时无法读取设备列表；Local Bridge 在线后会自动刷新。' : '尚未添加设备。';
-    list.append(empty);
-  }
-  for (const connection of connections) list.append(stationDeviceRow(connection));
-  if (bridgeDevices.length) stationLog(`已发现 ${bridgeDevices.length} 台本地 Bridge 设备，可直接连接`, 'ok');
-  stationBridgePollResume();
-  // The software workflow remains usable without a board. This manager is
-  // only a hardware discovery surface, so an SSH failure must not block the
-  // Bridge poll or the simulation/training paths.
-  stationSwitchBoardProbe();
-}
-
-// The Bridge discovery poll only runs while the station view is visible:
-// entering the view (via syncScopedPolls) or the device manager refresh
-// re-arms it; leaving the view or hiding the tab clears the timer.
-const stationBridgePoll = createScopedPoll({
-  name: 'station-bridge',
-  views: ['station'],
-  nextDelay: 3000,
-  tick: stationDeviceManagerLoad,
-});
-
-function stationBridgePollResume() {
-  stationBridgePoll.rearm();
-}
-
-function devicePairingHint(message) {
-  const text = String(message || '');
-  if (/ECONNREFUSED|连接被拒绝|refused/i.test(text)) {
-    return '板卡端口不通：确认板卡已开机联网，且 IP 与 SSH 端口填写正确。';
-  }
-  if (/ETIMEDOUT|timed? ?out|超时/i.test(text)) {
-    return '连接超时：确认板卡与本机在同一网络，且防火墙已放行该 SSH 端口。';
-  }
-  if (/ENOTFOUND|getaddrinfo|not known|无法解析/i.test(text)) {
-    return '主机名无法解析：改用板卡的 IP 地址再试一次。';
-  }
-  if (/authentication|password|Permission denied|密码|认证/i.test(text)) {
-    return 'SSH 认证失败：确认用户名与密码；只允许密钥登录的板卡请改用路径 B 一键脚本。';
-  }
-  if (/agent/i.test(text)) {
-    return '板端 agent 未就绪：先在板卡上运行一键配对脚本安装 agent，再回来添加。';
-  }
-  if (/studio|bridge|桥/i.test(text)) {
-    return '本地部署未配置 RDK Studio 桥，路径 B 暂不可用：请用路径 A 表单直接配对。';
-  }
-  return `${text || '未知错误'}（可重试一次；仍失败请查看服务端日志定位。）`;
-}
-
-function showPairingHint(text) {
-  const hint = $('station-device-pairing-hint');
-  if (!hint) return;
-  hint.textContent = text;
-  hint.removeAttribute('hidden');
-}
-
-function wireDeviceManagerEvents() {
-  if (state.station.deviceManagerWired) return;
-  state.station.deviceManagerWired = true;
-  $('station-device-add-btn')?.addEventListener('click', async () => {
-    const host = String($('station-device-host')?.value || '').trim();
-    const username = String($('station-device-user')?.value || 'root').trim();
-    const password = String($('station-device-password')?.value || '');
-    const port = Number($('station-device-port')?.value || 22);
-    const label = String($('station-device-label')?.value || '').trim();
-    const profile = String($('station-device-profile')?.value || 'custom');
-    const transport = String($('station-device-transport')?.value || 'ssh');
-    if (transport === 'bridge') {
-      showPairingHint('Local Bridge 不通过此表单建档；请在下方已配对设备列表中点击“连接”。');
-      stationLog('当前选择 Local Bridge，请从已配对设备列表连接。', 'normal');
-      return;
-    }
-    if (!host) {
-      stationLog('请填写板卡 IP 或主机名（不带 http://）', 'error');
-      return;
-    }
-    try {
-      const created = await request('/sim2real/device-connections', {
-        method: 'POST',
-        body: JSON.stringify({ host, username, port, label, profile, transport }),
-      });
-      stationLog(`已添加 SSH 备用设备 ${created?.connection?.label || host}，仅在服务器可达板卡时使用`, 'ok');
-      showPairingHint('路径 A 完成：设备已建档。下一步：点设备卡片上的「连接」建立受控隧道并做能力检查。');
-      try { localStorage.setItem(`rdk-device-profile:${created?.connection?.id || host}`, JSON.stringify({ profile, transport })); } catch {}
-      $('station-device-host').value = '';
-      await stationDeviceManagerLoad();
-    } catch (error) {
-      const hint = devicePairingHint(error instanceof Error ? error.message : '未知错误');
-      showPairingHint(`路径 A 配对失败：${hint}`);
-      stationLog(`添加失败：${hint}`, 'error');
-    }
-  });
-  $('station-device-script-btn')?.addEventListener('click', async () => {
-    const host = String($('station-device-host')?.value || '').trim();
-    const user = String($('station-device-user')?.value || 'root').trim() || 'root';
-    const password = String($('station-device-password')?.value || '');
-    const port = Number($('station-device-port')?.value || 22);
-    if (!host) { showToast('请先填写板卡 IP 或主机名。', 'error'); return; }
-    let script = '';
-    try {
-      // The Studio host exposes the shared Local Bridge protocol under its
-      // mounted API path; the Sim2Real UI owns the flow and never redirects.
-      const pairing = await request('/sim2real/local-bridge/pairing-code', { method: 'POST', body: JSON.stringify({ host, sshUser: user, sshPort: port, ...(password ? { sshPassword: password } : {}) }) });
-      if (!pairing.command) throw new Error(pairing.message || '无法生成连接命令，请先登录。');
-      script = pairing.oneliner || pairing.command;
-    } catch (error) {
-      const raw = error instanceof Error ? error.message : '无法生成连接命令，请先登录。';
-      showPairingHint(`路径 B 生成失败：${devicePairingHint(raw)}`);
-      showToast(raw, 'error');
-      return;
-    }
-    const output = $('station-connect-script');
-    const text = $('station-connect-script-text');
-    if (text) text.value = script;
-    output?.removeAttribute('hidden');
-    showPairingHint('路径 B：脚本已含平台地址与一次性配对凭据——在板卡终端粘贴运行即可，设备会自动出现在下方列表（无需再填 SSH）。');
-    try { await navigator.clipboard?.writeText(script); showToast('连接脚本已生成并复制。', 'success'); } catch { showToast('连接脚本已生成，请手动复制。', 'normal'); }
-  });
-  $('station-connect-script-copy')?.addEventListener('click', async () => {
-    const text = $('station-connect-script-text');
-    if (!text) return;
-    try { await navigator.clipboard.writeText(text.value); showToast('脚本已复制。', 'success'); } catch { text.select(); document.execCommand('copy'); showToast('脚本已复制。', 'success'); }
-  });
-  $('station-device-list')?.addEventListener('click', async (event) => {
-    const button = event.target instanceof Element ? event.target.closest('button') : null;
-    if (!button) return;
-    const item = button.closest('.station-device-item');
-    const connectionId = item?.dataset?.connectionId;
-    const action = button.dataset.action;
-    if (action === 'bridge-connect') {
-      button.disabled = true;
-      button.textContent = '接入中…';
-      showToast('正在把这块板卡接入 Sim2Real，请稍候…', 'normal');
-      try {
-        stationLog('正在把本地 Bridge 设备接入 Sim2Real…');
-        const bridgeDeviceId = item?.dataset?.bridgeDeviceId;
-        const bridgeId = item?.dataset?.bridgeId;
-        const result = await request(`/sim2real/local-bridge/devices/${encodeURIComponent(bridgeDeviceId)}/connect`, { method: 'POST', body: JSON.stringify({ bridgeId }) });
-        const payload = result || {};
-        if (!result.ok) throw new Error(payload.message || 'Bridge 设备连接失败');
-        stationLog('Bridge 设备已连接，目标设备列表已更新。', 'ok');
-        showToast('设备已接入 Sim2Real，可以进行预检。', 'success');
-        await loadOverview({ quiet: true });
-        stationInit();
-      } catch (error) { const message = error instanceof Error ? error.message : 'Bridge 设备连接失败'; stationLog(message, 'error'); showToast(message, 'error'); }
-      finally { button.disabled = false; await stationDeviceManagerLoad(); }
-      return;
-    }
-    if (action === 'bridge-select') {
-      selectStationDevice(button.dataset.deviceId || '');
-      saveWorkspaceContext();
-      renderAll();
-      showToast('已选择目标设备；现在可继续做预检或部署。', 'success');
-      button.disabled = false;
-      return;
-    }
-    if (!connectionId || !action) return;
-    button.disabled = true;
-    try {
-      if (action === 'connect') {
-        stationLog('正在建立 SSH 隧道并探测板端 agent…');
-        const result = await request(`/sim2real/device-connections/${encodeURIComponent(connectionId)}/connect`, {
-          method: 'POST',
-        });
-        const probe = result?.probe;
-        stationLog(
-          probe?.ok === true
-            ? `已连接${result?.probe?.agentInfo?.boardModel ? `（${probe.agentInfo.boardModel}）` : ''}：${probe.message || '连接正常'}`
-            : `连接失败：${probe?.message || '未知错误'}`,
-          probe?.ok === true ? 'ok' : 'error',
-        );
-        // 隧道改变 boardAgentUrl 的解析结果：重新初始化上位机全部数据面。
-        stationInit();
-      } else if (action === 'disconnect') {
-        await request(`/sim2real/device-connections/${encodeURIComponent(connectionId)}/disconnect`, {
-          method: 'POST',
-        });
-        stationLog('隧道已断开，恢复默认 agent 目标');
-        stationInit();
-      } else if (action === 'remove') {
-        const approved = await confirmAction({
-          title: '移除设备',
-          note: `移除设备 ${item.querySelector('.station-device-item-title')?.textContent || connectionId}？隧道会一并断开。`,
-          approveLabel: '移除设备',
-        });
-        if (!approved) {
-          button.disabled = false;
-          return;
-        }
-        await request(`/sim2real/device-connections/${encodeURIComponent(connectionId)}`, {
-          method: 'DELETE',
-        });
-        stationLog('设备已移除');
-        stationInit();
-      }
-    } catch (error) {
-      stationLog(`操作失败：${error instanceof Error ? error.message : '未知错误'}`, 'error');
-    } finally {
-      button.disabled = false;
-      await stationDeviceManagerLoad();
-    }
-  });
-}
-
-// ---- 运动开关（平台侧持久覆盖 + 板端 /v1/config 代理） -------------------
-
-function setSwitchButton(button, enabled) {
-  if (!button) return;
-  button.setAttribute('aria-pressed', enabled ? 'true' : 'false');
-  // 板端按钮保留“驱动/策略”标签；平台按钮显示开关语义。
-  if (!button.hasAttribute('data-board-switch')) button.textContent = enabled ? '已开启' : '开启';
-}
-
-async function stationSwitchProbe() {
-  try {
-    const payload = await request('/sim2real/board-station/switches');
-    setSwitchButton($('station-switch-drive'), payload?.drive === true);
-    setSwitchButton($('station-switch-policy'), payload?.policy === true);
-  } catch {
-    const stateLine = $('station-switch-state');
-    if (stateLine) stateLine.textContent = '平台开关状态读取失败（不影响急停）';
-  }
-  // 板端开关行：有活跃隧道才显示。
-  stationSwitchBoardProbe();
-}
-
-async function stationSwitchBoardProbe() {
-  const row = $('station-switch-board-row');
-  if (!row) return;
-  // 找第一个隧道活跃的连接。
-  let active = null;
-  try {
-    const payload = await request('/sim2real/device-connections');
-    active = (payload?.connections || []).find((item) => item.tunnelActive === true) || null;
-  } catch {
-    active = null;
-  }
-  if (!active) {
-    row.hidden = true;
-    setSwitchButton($('station-switch-board-drive'), false);
-    setSwitchButton($('station-switch-board-policy'), false);
-    return;
-  }
-  row.hidden = false;
-  $('station-switch-board-name')?.setAttribute(
-    'data-connection-id',
-    String(active.id || ''),
-  );
-  $('station-switch-board-sub').textContent =
-    `${active.label || active.host} · 写板端 env 并重启 agent（约 2 秒生效）`;
-  try {
-    const config = await request(`/sim2real/device-connections/${encodeURIComponent(active.id)}/config`);
-    const switches = config?.config?.switches || {};
-    setSwitchButton(
-      $('station-switch-board-drive'),
-      switches.RDK_SIM2REAL_BOARD_AGENT_ENABLE_DRIVE === true,
-    );
-    setSwitchButton(
-      $('station-switch-board-policy'),
-      switches.RDK_SIM2REAL_BOARD_AGENT_ENABLE_POLICY === true,
-    );
-  } catch (error) {
-    $('station-switch-board-sub').textContent = `板端开关状态不可达：${
-      error instanceof Error ? error.message : 'agent 版本过旧（无 /v1/config）'
-    }`;
-  }
-}
-
-function wireStationSwitchEvents() {
-  if (state.station.switchWired) return;
-  state.station.switchWired = true;
-  const stateLine = $('station-switch-state');
-  const setLine = (text) => { if (stateLine) stateLine.textContent = text; };
-
-  const platformToggle = async (name, next) => {
-    if (next) {
-      const confirmed = await confirmAction({
-        title: '开启平台运动开关',
-        note: '开启平台运动开关前请确认：操作者在机器人旁、场地已清空、急停随时可用。\n（板端开关仍需单独开启才会真正运动）',
-        approveLabel: '开启开关',
-      });
-      if (!confirmed) return null;
-    }
-    await request('/sim2real/board-station/switches', {
-      method: 'PUT',
-      body: JSON.stringify(next ? { [name]: true, confirm: true } : { [name]: false }),
-    });
-    setLine(next ? `平台 ${name} 开关已开启（持久化保存）` : `平台 ${name} 开关已关闭`);
-    stationSwitchProbe();
-    stationProbeDrive();
-    stationProbePolicy();
-    return true;
-  };
-
-  $('station-switch-drive')?.addEventListener('click', async (event) => {
-    const button = event.currentTarget;
-    const next = button.getAttribute('aria-pressed') !== 'true';
-    button.disabled = true;
-    try { await platformToggle('drive', next); }
-    catch (error) { setLine(`切换失败：${error instanceof Error ? error.message : '未知错误'}`); }
-    finally { button.disabled = false; }
-  });
-  $('station-switch-policy')?.addEventListener('click', async (event) => {
-    const button = event.currentTarget;
-    const next = button.getAttribute('aria-pressed') !== 'true';
-    button.disabled = true;
-    try { await platformToggle('policy', next); }
-    catch (error) { setLine(`切换失败：${error instanceof Error ? error.message : '未知错误'}`); }
-    finally { button.disabled = false; }
-  });
-
-  const boardToggle = async (event) => {
-    const button = event.currentTarget;
-    const flag = button.dataset.boardSwitch;
-    const next = button.getAttribute('aria-pressed') !== 'true';
-    const connectionId = $('station-switch-board-name')?.getAttribute('data-connection-id');
-    if (!connectionId || !flag) return;
-    if (next) {
-      const confirmed = await confirmAction({
-        title: '修改板端运动开关',
-        note: '即将修改板端运动开关并重启板端 agent（约 2 秒，期间遥测短暂中断）。\n请再次确认操作者在场、场地清空。',
-        approveLabel: '写入并重启',
-      });
-      if (!confirmed) return;
-    }
-    button.disabled = true;
-    setLine('正在写入板端配置并重启 agent…');
-    try {
-      await request(`/sim2real/device-connections/${encodeURIComponent(connectionId)}/config`, {
-        method: 'POST',
-        body: JSON.stringify({ switches: { [flag]: next } }),
-      });
-      // agent 重启需要几秒：延迟后重读真实状态。
-      await new Promise((resolve) => setTimeout(resolve, 3000));
-      setLine(next ? '板端开关已开启（agent 已重启）' : '板端开关已关闭（agent 已重启）');
-      await stationSwitchBoardProbe();
-      stationProbeDrive();
-      stationProbePolicy();
-      stationInit();
-    } catch (error) {
-      setLine(`板端开关修改失败：${error instanceof Error ? error.message : '未知错误'}`);
-      await stationSwitchBoardProbe();
-    } finally {
-      button.disabled = false;
-    }
-  };
-  $('station-switch-board-drive')?.addEventListener('click', boardToggle);
-  $('station-switch-board-policy')?.addEventListener('click', boardToggle);
-}
-
-function stationTeardown() {
-  state.station.healthGeneration += 1;
-  stationStopStatusStream();
-  stationClearStreamReconnect();
-  state.station.streamReconnectAttempts = 0;
-  stationSetCamera(false);
-}
-
-function wireStationEvents() {
-  $('station-device-transport')?.addEventListener('change', syncStationDeviceForm);
-  syncStationDeviceForm();
-  document.querySelectorAll('[data-station-command]').forEach((button) => {
-    button.addEventListener('click', () => stationRunCommand(button.dataset.stationCommand));
-  });
-  $('station-camera-toggle')?.addEventListener('click', () => {
-    stationSetCamera(!state.station.cameraOn);
-  });
-  // 运动滑条的实时读数；急停不设任何前置条件。
-  $('station-drive-speed')?.addEventListener('input', (event) => {
-    const value = Number(event.target.value);
-    setText('station-drive-speed-out', `${value >= 0 ? '+' : ''}${value.toFixed(2)} m/s`);
-  });
-  $('station-drive-omega')?.addEventListener('input', (event) => {
-    setText('station-drive-omega-out', `${Number(event.target.value).toFixed(1)} rad/s`);
-  });
-  $('station-drive-duration')?.addEventListener('input', (event) => {
-    setText('station-drive-duration-out', `${Number(event.target.value).toFixed(1)} s`);
-  });
-  $('station-drive-go')?.addEventListener('click', () => {
-    void stationSendDrive();
-  });
-  $('station-drive-stop')?.addEventListener('click', () => {
-    void stationEmergencyStop();
-  });
-  // 策略面板：staging（产物→板端 policies/，只落盘不加载）→ 手动加载 → 启动（含确认）
-  // /停止/清故障；停止同样无任何前置条件。staging 与加载是两个显式动作。
-  $('station-policy-stage-btn')?.addEventListener('click', () => {
-    void stationPolicyStage();
-  });
-  $('station-policy-load')?.addEventListener('click', () => {
-    void stationPolicyLoad();
-  });
-  $('station-policy-start')?.addEventListener('click', () => {
-    void stationPolicyStart();
-  });
-  $('station-policy-stop')?.addEventListener('click', () => {
-    void stationPolicyStop();
-  });
-  $('station-policy-reset')?.addEventListener('click', () => {
-    void stationPolicyReset();
-  });
-  $('station-policy-direction')?.addEventListener('input', (event) => {
-    const value = Number(event.target.value);
-    setText('station-policy-direction-out', `${value >= 0 ? '+' : ''}${value.toFixed(1)}`);
-  });
-  wireStationFloatStop();
-  // 空格键 = 急停（focus 不在输入控件时）。不限制在 station 页：机器人在动时，
-  // 操作者在任何页面（评测页看遥测对照时也一样）都必须能一按就停。
-  document.addEventListener('keydown', (event) => {
-    const target = event.target;
-    const inControl =
-      target instanceof HTMLInputElement ||
-      target instanceof HTMLTextAreaElement ||
-      target instanceof HTMLSelectElement;
-    if (event.code === 'Space' && !inControl) {
-      event.preventDefault();
-      void stationEmergencyStop();
-    }
-  });
-  $('station-log-clear')?.addEventListener('click', () => {
-    state.station.log = [];
-    $('station-log-list')?.replaceChildren();
-  });
-  window.addEventListener('pagehide', stationTeardown);
-  document.addEventListener('visibilitychange', () => {
-    // 切走标签页时停止流与重连；切回时立即重连，避免后台空转和恢复延迟。
-    if (document.visibilityState === 'hidden') {
-      stationTeardown();
-    } else if (state.station.ready) {
-      stationStartStatusStream();
-    }
-  });
-}
+// Station, Device Management, Motion Switches & Platform Config views live in ./workbench-station-view.js.
 
 function wireEvents() {
+  wirePlatformConfigEvents();
   document.querySelectorAll('[data-view-target]').forEach((control) => {
-    control.addEventListener('click', () => setView(control.dataset.viewTarget));
+    control.addEventListener('click', () => {
+      if (control.dataset.courseRun) {
+        const run = originmanCourseRun();
+        if (run?.id === control.dataset.courseRun) window.location.assign(recordedRunLink(run));
+        return;
+      }
+      if (control.hasAttribute('data-training-example')) {
+        $('training-profile').value = 'smoke';
+        document.querySelector('[data-training-profile-note]')?.setAttribute('hidden', '');
+        const local = state.overview?.integrations?.simulator?.local;
+        $('training-engine').value = local?.mock || local?.engines?.includes('starter-ppo') ||
+          localTrainingResource('starter-ppo')?.engines?.includes('starter-ppo') ? 'starter-ppo' : '';
+        $('training-algorithm').value = 'ppo';
+        renderIntegrations();
+        renderEngineCapability();
+        renderDemonstrations();
+        renderTaskEngineCompatibility();
+        showTrainStep('configure');
+        return;
+      }
+      if (control.dataset.smartRealDevice === 'true') {
+        const hasDevice = (state.overview?.devices || []).some((device) =>
+          ['online', 'connected', 'ready'].includes(String(device.status || '').toLowerCase()),
+        );
+        setView(hasDevice ? 'deploy' : 'station');
+        return;
+      }
+      setView(control.dataset.viewTarget);
+    });
   });
+  $('overview-recent-run')?.addEventListener('click', () => {
+    const run = latestRun();
+    if (run) openRecordDetails({ ...run, recordType: 'run' });
+  });
+  $('training-config-submit')?.addEventListener('click', () => void submitConfiguredTraining());
+  $('training-config-options')?.addEventListener('click', () => showTrainStep('submit'));
   wireTopMenu();
   wireSidebarDrawer();
   wireTablists();
@@ -11592,8 +7165,12 @@ function wireEvents() {
     const expanding = panel.hidden;
     panel.hidden = !expanding;
     toggle.setAttribute('aria-expanded', expanding ? 'true' : 'false');
-    toggle.textContent = expanding ? '收起表单' : '登录 / 展开表单';
+    toggle.textContent = expanding ? '收起登录表单' : '展开登录表单';
     if (expanding) panel.querySelector('input')?.focus();
+  });
+  $('originman-dance-login')?.addEventListener('click', () => {
+    if ($('auth-gate-panel')?.hidden) $('auth-gate-toggle')?.click();
+    $('auth-gate-panel')?.querySelector('input')?.focus();
   });
   document.querySelectorAll('.auth-login-tab').forEach((tab) => {
     tab.addEventListener('click', () => setAuthMethod(tab.dataset.authMethod || 'account'));
@@ -11633,6 +7210,7 @@ function wireEvents() {
   });
   wireRunComparisonControls();
   $('project-create-button')?.addEventListener('click', openProjectDialog);
+  $('topbar-project-create')?.addEventListener('click', openProjectDialog);
   $('project-select')?.addEventListener('change', (event) => {
     const next = String(event.target?.value || '');
     state.projectId = (state.projects || []).some((project) => String(project.id) === next) ? next : '';
@@ -11643,7 +7221,7 @@ function wireEvents() {
       const ids = projectModelIds();
       if (ids && state.selectedModelId && !ids.has(String(state.selectedModelId))) state.selectedModelId = '';
     }
-    state.activeDeployment = null;
+    clearPreflightSource();
     state.telemetry = null;
     saveWorkspaceContext();
     renderAll();
@@ -11751,6 +7329,7 @@ function wireEvents() {
     });
   });
   $('training-engine')?.addEventListener('change', () => {
+    renderIntegrations();
     renderEngineCapability();
     renderDemonstrations();
     renderTaskEngineCompatibility();
@@ -11840,7 +7419,16 @@ function wireEvents() {
   });
   $('record-search')?.addEventListener('input', (event) => {
     state.recordsQuery = String(event.target.value || '');
+    state.recordsLimit = 30;
     renderHistory();
+  });
+  $('record-status-filter')?.addEventListener('change', (event) => {
+    state.recordsStatus = String(event.target.value || 'all');
+    state.recordsLimit = 30;
+    renderHistory();
+  });
+  $('records-compare-toggle')?.addEventListener('click', () => {
+    if (typeof toggleRecordsComparison === 'function') void toggleRecordsComparison();
   });
   document.querySelectorAll('[data-replay-task-link]').forEach((link) => {
     link.addEventListener('click', (event) => {
@@ -11871,7 +7459,14 @@ function wireEvents() {
   $('replay-play-button')?.addEventListener('click', toggleReplay);
   $('replay-stop-button')?.addEventListener('click', () => { state.replay.index = 0; stopReplay(); sendReplayFrame(); });
   $('replay-video-render')?.addEventListener('click', () => { void renderReplayVideo(); });
-  $('replay-run-select')?.addEventListener('change', (event) => { state.replay.runId = String(event.target.value || ''); state.replay.loaded = false; state.replay.frames = []; state.replay.index = 0; stopReplay(); renderReplayPlayer(); });
+  $('replay-run-select')?.addEventListener('change', (event) => {
+    const runId = String(event.target.value || '');
+    invalidateReplayEvidence();
+    state.replay.runId = runId;
+    state.replay.requestedRunId = runId;
+    renderTelemetryEvidence();
+    renderReplayPlayer();
+  });
   $('replay-speed-select')?.addEventListener('change', (event) => { state.replay.speed = Number(event.target.value || 1); if (state.replay.timer) { stopReplay(); toggleReplay(); } });
   $('replay-seek')?.addEventListener('input', (event) => { state.replay.index = Number(event.target.value || 0); sendReplayFrame(); });
   // 统一时间轴与逐帧回放共用 state.replay.index 作为唯一位置源：从任一控件
@@ -11890,7 +7485,7 @@ function wireEvents() {
       return;
     }
     status.textContent = '板端推理模式：正在读取板端策略运行时状态…';
-    fetch(apiPath('/sim2real/board-station/policy'), { credentials: 'same-origin' })
+    fetch(apiPath(stationDevicePath('/sim2real/board-station/policy')), { credentials: 'same-origin' })
       .then((response) => response.json())
       .then((payload) => {
         // Agent payloads historically nest the status under `policy`; accept
@@ -11919,13 +7514,40 @@ function wireEvents() {
   $('evaluation-empty-import')?.addEventListener('click', () => {
     $('telemetry-file-input')?.click();
   });
+  $('evaluation-empty-demo')?.addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try { await loadDemoTelemetry(); }
+    finally { button.disabled = false; }
+  });
+  $('evaluation-empty-run')?.addEventListener('click', () => {
+    if (!runsForCurrentModel().length) {
+      showTrainStep(selectedModel() ? 'configure' : 'prepare');
+      return;
+    }
+    setView('records');
+    setRecordsTab('run');
+  });
   $('run-progress-detail')?.addEventListener('click', () => {
-    if (state.selectedRecord) openRecordDetails(state.selectedRecord);
+    const run = runsForCurrentModel().find((item) => item.id === $('run-progress-card')?.dataset.runId);
+    if (run) openRecordDetails({ ...run, recordType: 'run' });
+  });
+  $('run-progress-replay')?.addEventListener('click', () => {
+    const runId = $('run-progress-card')?.dataset.runId;
+    if (runId) openRunReplay(runId);
   });
   $('run-detail-close')?.addEventListener('click', () => {
     const dialog = $('run-detail-dialog');
     if (dialog?.open && typeof dialog.close === 'function') dialog.close();
     else dialog?.removeAttribute('open');
+  });
+  $('run-detail-dialog')?.addEventListener('close', (event) => {
+    if (event.target.open) return;
+    recordDetailController?.abort();
+    $('run-result-replay')?.parentElement.querySelectorAll('rdk-run-inspector, video').forEach((player) => {
+      if (player instanceof HTMLVideoElement) player.pause();
+      player.remove();
+    });
   });
   $('product-select')?.addEventListener('change', async (event) => {
     const next = event.target.value;
@@ -11937,6 +7559,17 @@ function wireEvents() {
       history.replaceState(history.state, '', url);
     }
     state.productId = next;
+    state.productSelectedByUser = true;
+    const activeView = document.body.dataset.activeView;
+    const sharedSimulation = activeView === 'simulate';
+    if (sharedSimulation) {
+      if (next === 'originman') {
+        setView('overview');
+      } else {
+        setView('simulate');
+        setFlowChild('simulate', { focus: false });
+      }
+    }
     state.selectedModelId = '';
     // A project can span several robot profiles. Keep it only when it links a
     // model for the newly selected product; otherwise return to the account
@@ -11952,32 +7585,39 @@ function wireEvents() {
     }
     state.model = null;
     state.compatibility = [];
-    state.activeDeployment = null;
+    clearPreflightSource();
     state.telemetry = null;
     stopReplay();
     state.replay = { runId: '', frames: [], index: 0, timer: null, speed: 1, loaded: false };
     saveWorkspaceContext();
     try {
-      window.localStorage?.setItem('rdk-duck-lab-product', next);
+      window.localStorage?.setItem('rdk-duck-lab-product-v2', next);
     } catch {
       // Preference persistence is optional in file:// and privacy contexts.
     }
     renderAll();
     await loadOverview({ quiet: true });
     if (state.productId !== next) return;
-    loadManifestTemplate();
+    loadManifestTemplate({ notify: false });
     showToast(
       next === 'rdk-duck'
-        ? '已切换到 RDK Duck；请导入或填写真实契约 manifest'
+        ? '已切换到 RDK Duck · 已载入基础模板，可校验或按需修改'
         : next === 'originbot'
-          ? '已切换到 OriginBot；默认模板可直接开始仿真和训练'
-          : '已切换到 ' + PRODUCT_PROFILES[next].displayName,
+          ? '已切换到 OriginBot · 默认模板可直接仿真与训练'
+          : next === 'originman'
+            ? (state.authRequired ? '已切换到 OriginMan · 可先预览舞蹈课堂，登录后解锁训练' : '已切换到 OriginMan · 人形机器人')
+            : next === 'custom'
+              ? '已切换到通用 RDK 设备 · 可导入自定义契约'
+              : '已切换到 ' + PRODUCT_PROFILES[next].displayName,
       'success',
+      { group: 'context-switch' },
     );
   });
   $('model-select')?.addEventListener('change', async (event) => {
     state.selectedModelId = event.target.value;
-    state.activeDeployment = null;
+    state.model = null;
+    state.compatibility = [];
+    clearPreflightSource();
     state.telemetry = state.telemetry?.modelId === state.selectedModelId ? state.telemetry : null;
     saveWorkspaceContext();
     renderAll();
@@ -12056,17 +7696,20 @@ function wireEvents() {
   confirmActionDialog?.addEventListener('close', () => {
     if (state.confirmActionResolve) settleConfirmAction(false);
   });
-  $('detect-button')?.addEventListener('click', () => {
-    setView('deploy');
-    detectBoard();
+  $('detect-button')?.addEventListener('click', () => { void detectBoard(); });
+  $('plan-button')?.addEventListener('click', () => { void createPlan(); });
+  $('preflight-button')?.addEventListener('click', () => { void executePreflight(); });
+  $('deploy-open-run')?.addEventListener('click', () => {
+    if (!state.deploymentSource) { setView('records'); setRecordsTab('run'); return; }
+    const run = findPreflightRun();
+    if (run) openRecordDetails({ ...run, recordType: 'run' });
   });
-  $('plan-button')?.addEventListener('click', () => {
-    setView('deploy');
-    createPlan();
-  });
-  $('preflight-button')?.addEventListener('click', () => {
-    setView('deploy');
-    executePreflight();
+  $('deploy-release-entry')?.addEventListener('click', () => {
+    applyFlowChildDestination(FLOW_CHILD_CONTEXTS.feedback);
+    setFlowChild('feedback', { focus: false });
+    $('feedback-panel')?.querySelector('.deploy-detail-fold:has(#promotion-chain)')?.setAttribute('open', '');
+    $('feedback-panel')?.scrollIntoView({ block: 'start' });
+    $('feedback-panel')?.querySelector('summary')?.focus({ preventScroll: true });
   });
   wireStationEvents();
 }
@@ -12077,19 +7720,50 @@ const SHORTCUT_MODIFIER =
     : 'Ctrl+';
 const shortcutHint = (key) => `${SHORTCUT_MODIFIER}${key}`;
 
+const VIEW_SHORTCUT_ORDER = [
+  'overview',
+  'simulate',
+  'train',
+  'evaluate',
+  'station',
+  'deploy',
+  'records',
+  'resources',
+];
+
 const COMMANDS = [
-  { id: 'overview', label: '打开总览', hint: `查看项目进度与工作区状态 · ${shortcutHint(1)}`, view: 'overview' },
-  { id: 'simulate', label: '开始仿真与录制', hint: `打开浏览器仿真 · ${shortcutHint(2)}`, view: 'simulate' },
-  { id: 'train', label: '查看训练', hint: `选择模型与训练后端 · ${shortcutHint(3)}`, view: 'train' },
-  { id: 'resources', label: '管理 GPU 与算力', hint: `登记本机、远程与云端资源 · ${shortcutHint(4)}`, view: 'resources' },
-  { id: 'evaluate', label: '打开评测中心', hint: `查看指标与遥测证据 · ${shortcutHint(5)}`, view: 'evaluate' },
-  { id: 'deploy', label: '准备部署', hint: `检查板卡与模型契约 · ${shortcutHint(6)}`, view: 'deploy' },
-  { id: 'records', label: '查看证据与记录', hint: `搜索 Run、部署与遥测 · ${shortcutHint(7)}`, view: 'records' },
-  { id: 'station', label: '打开设备工作台', hint: `查看 X5 连接与只读诊断 · ${shortcutHint(8)}`, view: 'station' },
+  { id: 'overview', label: '项目概况', hint: `查看工作台与闭环进度 · ${shortcutHint(1)}`, view: 'overview' },
+  { id: 'robots', label: '机型目录', hint: '查看平台支持的机器人、能力与验证等级', view: 'robots' },
+  { id: 'simulate', label: '01 · 仿真与录制', hint: `运行浏览器仿真并录制轨迹 · ${shortcutHint(2)}`, view: 'simulate' },
+  { id: 'train', label: '02 · 训练与策略', hint: `模型契约、训练配置与 Run 进度 · ${shortcutHint(3)}`, view: 'train' },
+  { id: 'evaluate', label: '03 · 评测与证据', hint: `打开评测中心 · 查看指标、结果对比与逐帧回放 · ${shortcutHint(4)}`, view: 'evaluate' },
+  { id: 'station', label: '04 · 设备管理', hint: `发现与连接 RDK 板卡、查看实时遥测 · ${shortcutHint(5)}`, view: 'station' },
+  { id: 'deploy', label: '04 · 预检与发布', hint: `只读预检、上线闸门与回滚 · ${shortcutHint(6)}`, view: 'deploy' },
+  { id: 'records', label: '证据与记录', hint: `检索轨迹、Run、制品与部署记录 · ${shortcutHint(7)}`, view: 'records' },
+  { id: 'resources', label: '执行资源', hint: `管理本机、远程 GPU 与云端算力 · ${shortcutHint(8)}`, view: 'resources' },
   { id: 'refresh', label: '刷新工作区', hint: '重新加载项目状态与设备信息', action: () => loadOverview() },
-  { id: 'login', label: '登录工作区', hint: '登录以解锁训练记录与真机部署', action: () => window.open(state.publicHealth?.ssoLoginUrl || '/rdkstudio/', '_blank', 'noopener') },
+  { id: 'preflight-doctor', label: '全链路一键体检', hint: '并行检查账号、插件契约、GPU 算力、RDK X5 与可上机产物', action: () => window.dispatchEvent(new CustomEvent('rdk:open-preflight-doctor')) },
+  { id: 'theme-toggle', label: '切换亮 / 暗主题', hint: '在亮色与暗色工作台配色间即时切换', action: () => toggleTheme() },
+  { id: 'usage-manual', label: '打开图文使用手册', hint: '查看平台全流程说明与常见问题', action: () => $('usage-manual-open')?.click() },
+  {
+    id: 'originman-creative',
+    label: '打开 OriginMan 外部素材导入工坊',
+    hint: '可选外部素材导入：视频动捕、BGM 卡点、.d6a 改造与 Keypose 关键帧',
+    action: () => {
+      const sel = $('product-select');
+      if (sel && sel.value !== 'originman') {
+        sel.value = 'originman';
+        sel.dispatchEvent(new Event('change'));
+      }
+      setView('simulate');
+      const drawer = $('originman-creative-drawer');
+      if (drawer && 'open' in drawer) drawer.open = true;
+      window.setTimeout(() => $('originman-creative-lab')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }), 80);
+    },
+  },
+  { id: 'login', label: '登录工作区', hint: '登录以解锁训练记录与真机部署', action: () => window.location.assign(withLocalReturnTo(safeLoginUrl(state.publicHealth?.ssoLoginUrl || defaultLoginUrl()))) },
   { id: 'agent', label: '呼出 Agent 助手', hint: '按当前阻塞项生成下一步计划', action: () => { if (typeof window.setAgentDrawerOpen === 'function') window.setAgentDrawerOpen(true); } },
-  { id: 'onboarding', label: '重看新手指引', hint: '12 步走完整个平台', action: () => $('onboarding-help-button')?.click() },
+  { id: 'onboarding', label: '新手指引', hint: '仿真录制、训练、评测和设备预检', action: () => $('onboarding-help-button')?.click() },
 ];
 
 // 窄屏侧栏抽屉。
@@ -12235,7 +7909,7 @@ function wireTopMenu() {
   // WAI-ARIA menu 约定：方向键在菜单项之间移动，Home/End 跳首尾。菜单项本身是
   // 可聚焦的 <button>/<a>，所以这里只负责移动焦点，不改动激活语义。
   list.addEventListener('keydown', (event) => {
-    const items = [...list.querySelectorAll('.top-menu-item')].filter((el) => !el.disabled);
+    const items = [...list.querySelectorAll('.top-menu-item')].filter((el) => !el.disabled && !el.hidden);
     if (items.length < 2) return;
     const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
     const current = items.indexOf(document.activeElement);
@@ -12252,7 +7926,7 @@ function wireTopMenu() {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     event.preventDefault();
     setOpen(true);
-    const items = [...list.querySelectorAll('.top-menu-item')];
+    const items = [...list.querySelectorAll('.top-menu-item')].filter((el) => !el.disabled && !el.hidden);
     (event.key === 'ArrowDown' ? items[0] : items[items.length - 1])?.focus();
   });
 }
@@ -12263,9 +7937,23 @@ function wireCommandPalette() {
   const list = $('command-palette-list');
   if (!dialog || !input || !list) return;
   let activeIndex = 0;
+  const visibleCommands = () => {
+    const signedIn =
+      !state.authRequired &&
+      Boolean(state.overview?.identity?.accountId || state.overview?.identity?.displayName);
+    return [
+      ...COMMANDS.filter((command) => !(command.id === 'login' && signedIn)),
+      ...(!state.authRequired
+        ? [{ id: 'create-project', label: '新建项目', hint: '创建新的机器人训练与部署项目', action: () => openProjectDialog() }]
+        : []),
+      ...(state.platformAdmin
+        ? [{ id: 'admin', label: '平台配置（管理员）', hint: '管理配额、算力端点与部署绑定', view: 'admin' }]
+        : []),
+    ];
+  };
   const render = () => {
     const query = input.value.trim().toLowerCase();
-    const matches = COMMANDS.filter((command) => `${command.label} ${command.hint}`.toLowerCase().includes(query));
+    const matches = visibleCommands().filter((command) => `${command.label} ${command.hint}`.toLowerCase().includes(query));
     activeIndex = Math.max(0, Math.min(activeIndex, matches.length - 1));
     list.replaceChildren();
     if (!matches.length) {
@@ -12312,7 +8000,7 @@ function wireCommandPalette() {
   input.addEventListener('input', () => { activeIndex = 0; render(); });
   input.addEventListener('keydown', (event) => {
     const query = input.value.trim().toLowerCase();
-    const matches = COMMANDS.filter((command) => `${command.label} ${command.hint}`.toLowerCase().includes(query));
+    const matches = visibleCommands().filter((command) => `${command.label} ${command.hint}`.toLowerCase().includes(query));
     if (event.key === 'ArrowDown') { event.preventDefault(); activeIndex = Math.min(activeIndex + 1, Math.max(0, matches.length - 1)); render(); }
     else if (event.key === 'ArrowUp') { event.preventDefault(); activeIndex = Math.max(0, activeIndex - 1); render(); }
     else if (event.key === 'Enter' && matches[activeIndex]) { event.preventDefault(); executeCommand(matches[activeIndex]); }
@@ -12333,25 +8021,254 @@ function syncShortcutChrome() {
   if (paletteKbd) paletteKbd.textContent = shortcutHint('K');
 }
 
-// Ctrl/⌘1–8 直接切视图（与命令面板 hint 里的编号一致）。
+// Ctrl/⌘1–8 直接切视图（与侧边栏流程和命令面板 hint 里的编号一致）。
 function wireViewShortcuts() {
   document.addEventListener('keydown', (event) => {
     if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
     const index = Number(event.key);
-    if (!Number.isInteger(index) || index < 1 || index > WORKFLOW_VIEWS.length) return;
+    if (!Number.isInteger(index) || index < 1 || index > VIEW_SHORTCUT_ORDER.length) return;
     const target = event.target;
     if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
     event.preventDefault();
-    setView(WORKFLOW_VIEWS[index - 1]);
+    setView(VIEW_SHORTCUT_ORDER[index - 1]);
+  });
+}
+
+function wireInteractiveUXEnhancements() {
+  // 点击外部或按 Escape 时关闭「环境状态」浮层，避免一直盖住正文标题。
+  const contextDetails = document.querySelector('.context-extra-details');
+  if (contextDetails) {
+    document.addEventListener('pointerdown', (event) => {
+      if (!contextDetails.open) return;
+      if (event.target instanceof Node && contextDetails.contains(event.target)) return;
+      contextDetails.open = false;
+      contextDetails.removeAttribute('open');
+    }, true);
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && contextDetails.open) {
+        contextDetails.open = false;
+        contextDetails.removeAttribute('open');
+      }
+    });
+  }
+  // 顶部 Studio 机器人与项目选择器双向同步侧栏真源控件。
+  const topbarProduct = $('topbar-product-select');
+  if (topbarProduct) {
+    topbarProduct.value = state.productId;
+    topbarProduct.addEventListener('change', (event) => {
+      const target = $('product-select');
+      if (!target) return;
+      target.value = event.target.value;
+      target.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  }
+  const topbarProject = $('topbar-project-select');
+  if (topbarProject) {
+    topbarProject.addEventListener('change', (event) => {
+      const target = $('project-select');
+      if (!target) return;
+      target.value = event.target.value;
+      target.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  }
+  // OriginMan 首页演示舞台动作切换。
+  document.querySelectorAll('[data-studio-motion]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const motion = button.dataset.studioMotion;
+      const label = button.dataset.studioLabel || button.textContent || '';
+      const video = $('studio-hero-video');
+      if (!motion || !(video instanceof HTMLVideoElement)) return;
+      document.querySelectorAll('[data-studio-motion]').forEach((item) => {
+        item.classList.toggle('is-active', item === button);
+      });
+      video.src = `./originman-dance-references/${encodeURIComponent(motion)}/replay.mp4`;
+      const p = video.play?.();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+      setText('studio-hero-media-badge', label);
+    });
+  });
+  document.querySelectorAll('[data-studio-alt-task]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const task = button.dataset.studioAltTask;
+      if (task && ACTION_TASKS[task]) {
+        state.taskId = task;
+        const taskSelect = $('task-select');
+        if (taskSelect) taskSelect.value = task;
+      }
+      setView('simulate');
+    });
+  });
+  // OriginMan 课堂页及无浏览器场景产品线的「一键切换至可操控 3D 仿真」入口。
+  document.querySelectorAll('[data-switch-sim-product]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const targetProduct = button.dataset.switchSimProduct;
+      if (!targetProduct || !PRODUCT_PROFILES[targetProduct]) return;
+      const select = $('product-select');
+      if (select) {
+        select.value = targetProduct;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      setView('simulate');
+    });
+  });
+  // 透传从旧 workshop.html?computeResourceId=... 重定向过来的算力节点参数。
+  try {
+    const requestedResource = new URLSearchParams(window.location.search).get('computeResourceId');
+    if (/^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$/.test(requestedResource ?? '')) {
+      state.selectedComputeResourceId = requestedResource;
+      document.querySelectorAll('#studio-originman-dance a[data-studio-reference-mode]').forEach((link) => {
+        const dest = new URL(link.getAttribute('href'), window.location.href);
+        dest.searchParams.set('computeResourceId', requestedResource);
+        link.href = dest.href;
+      });
+    }
+  } catch { /* ignore invalid URL in file:// */ }
+  // 站内 OriginMan 舞蹈课堂：10 套动作切换 + 统一进入主工作台参考动作库编舞配置。
+  state.studioSelectedDanceMotion = 'alternating-arms';
+  document.querySelectorAll('[data-dance-studio-motion]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const motion = button.dataset.danceStudioMotion;
+      const label = button.dataset.danceStudioLabel || button.textContent || '';
+      const video = $('studio-dance-video');
+      if (!motion || !(video instanceof HTMLVideoElement)) return;
+      state.studioSelectedDanceMotion = motion;
+      document.querySelectorAll('[data-dance-studio-motion]').forEach((item) => {
+        item.classList.toggle('is-active', item === button);
+      });
+      video.src = `./originman-dance-references/${encodeURIComponent(motion)}/replay.mp4`;
+      if (!/jsdom/i.test(navigator.userAgent || '')) {
+        const p = video.play?.();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      }
+      setText('studio-dance-title', label);
+    });
+  });
+  document.querySelectorAll('[data-studio-dance-train]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const budget = button.dataset.studioDanceTrain === 'formal' ? 'formal' : 'quick';
+      const selectedMotion = state.studioSelectedDanceMotion || undefined;
+      showTrainStep('configure');
+      openOriginmanReference('preset', {
+        budget,
+        ...(selectedMotion ? { presetId: selectedMotion, motionId: selectedMotion } : {}),
+        computeResourceId: state.selectedComputeResourceId || undefined,
+      });
+    });
+  });
+  document.querySelectorAll('[data-studio-reference-mode]').forEach((link) => {
+    link.addEventListener('click', (event) => {
+      const mode = link.dataset.studioReferenceMode;
+      if (!mode) return;
+      event.preventDefault();
+      const selectedMotion = state.studioSelectedDanceMotion || undefined;
+      showTrainStep('configure');
+      openOriginmanReference(mode, {
+        ...(selectedMotion ? { presetId: selectedMotion, motionId: selectedMotion } : {}),
+        ...(link.dataset.studioReferenceFocus ? { focus: link.dataset.studioReferenceFocus } : {}),
+        computeResourceId: state.selectedComputeResourceId || undefined,
+      });
+    });
+  });
+  $('studio-guest-login-btn')?.addEventListener('click', () => {
+    const gate = $('auth-gate');
+    const toggle = $('auth-gate-toggle');
+    if (gate && !gate.hidden && toggle) {
+      if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
+      gate.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } else {
+      window.location.assign(withLocalReturnTo(safeLoginUrl(state.publicHealth?.ssoLoginUrl || defaultLoginUrl())));
+    }
+  });
+  $('studio-guest-play-btn')?.addEventListener('click', () => {
+    setView('simulate');
+  });
+  $('studio-guest-peek-btn')?.addEventListener('click', () => {
+    state.guestBrowseReadonly = true;
+    syncGuestViewGate();
+  });
+  // 侧栏 01–04 手风琴互斥展开，避免多个流程树同时摊开造成视觉拥挤。
+  document.querySelectorAll('.sidebar .sidebar-nav-group').forEach((group) => {
+    group.addEventListener('toggle', () => {
+      if (!group.open) return;
+      document.querySelectorAll('.sidebar .sidebar-nav-group[open]').forEach((other) => {
+        if (other !== group) other.removeAttribute('open');
+      });
+    });
+  });
+  // 让首页「学习闭环」的整张卡片可点击（不仅限内部按钮）。
+  const onboardList = $('onboard-list');
+  if (onboardList) {
+    const activateOnboardItem = (item) => {
+      const target = item?.dataset?.onboardTargetView;
+      if (!target) return;
+      if (target === 'login') {
+        const gate = $('auth-gate');
+        const toggle = $('auth-gate-toggle');
+        if (gate && !gate.hidden && toggle) {
+          if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
+          gate.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        } else {
+          window.location.assign(withLocalReturnTo(safeLoginUrl(state.publicHealth?.ssoLoginUrl || defaultLoginUrl())));
+        }
+        return;
+      }
+      setView(target);
+    };
+    onboardList.addEventListener('click', (event) => {
+      if (event.target instanceof Element && event.target.closest('button, a')) return;
+      const item = event.target instanceof Element ? event.target.closest('.onboard-item') : null;
+      if (item) activateOnboardItem(item);
+    });
+    onboardList.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      if (event.target instanceof Element && event.target.closest('button, a')) return;
+      const item = event.target instanceof Element ? event.target.closest('.onboard-item') : null;
+      if (!item) return;
+      event.preventDefault();
+      activateOnboardItem(item);
+    });
+  }
+  // 统一同步所有折叠面板（<details>）的「展开 / 收起」文字标签，避免展开后仍显示「展开」。
+  const syncDetailsToggleLabel = (details) => {
+    if (!(details instanceof HTMLDetailsElement)) return;
+    const summary = details.firstElementChild;
+    if (!summary || summary.tagName !== 'SUMMARY') return;
+    const labelTarget = summary.querySelector('.workspace-inspector-toggle, .overview-environment-toggle')
+      || (details.classList.contains('sim-action-library') ? summary.querySelector(':scope > span:last-child') : null);
+    if (!labelTarget) return;
+    for (const child of labelTarget.childNodes) {
+      if (child.nodeType !== 3) continue;
+      const text = child.textContent || '';
+      if (/查看详情|收起详情/.test(text)) {
+        child.textContent = details.open ? text.replace(/查看详情|收起详情/, '收起详情') : text.replace(/查看详情|收起详情/, '查看详情');
+        return;
+      }
+      if (/展开|收起/.test(text)) {
+        child.textContent = details.open ? text.replace(/展开|收起/, '收起') : text.replace(/展开|收起/, '展开');
+        return;
+      }
+    }
+  };
+  document.querySelectorAll('details').forEach((details) => {
+    syncDetailsToggleLabel(details);
+    details.addEventListener('toggle', () => syncDetailsToggleLabel(details));
+  });
+  $('top-menu-cmdk')?.addEventListener('click', () => {
+    $('command-palette-trigger')?.click();
+  });
+  $('top-menu-onboarding')?.addEventListener('click', () => {
+    $('onboarding-help-button')?.click();
   });
 }
 
 wireEvents();
 wireViewShortcuts();
+wireInteractiveUXEnhancements();
 syncShortcutChrome();
 syncNotifyToggle();
 syncThemeToggle();
-connectEventStream();
+// SSE connects once loadOverview() confirms an authenticated (or single-user)
+// session in clearAuthGate(), avoiding spurious 401 reconnect loops for guests.
 // Boot view restore: no push, no focus grab, no announcement — it is the
 // first paint, not a navigation.
 const initialLocation = parseHashLocation();
@@ -12373,15 +8290,16 @@ trainingPlans = window.TrainingPlans?.mount({
   request,
   ready: workspaceReady,
   selectWorkshopResource(requestedId) {
+    selectRegisteredDanceModel();
     const resources = state.overview?.computeResources || [];
     const eligible = resources.filter(supportsOriginmanDance);
     if (requestedId) {
-      const chosen = eligible.find((resource) => resource.id === requestedId);
+      const chosen = resources.find((resource) =>
+        resource.id === requestedId && canCheckOriginmanDance(resource));
       state.selectedComputeResourceId = chosen?.id || '';
-      if (!chosen && state.overview) showToast('课程链接中指定的训练电脑当前不可用，请在配置页重新选择。', 'error');
+      if (!chosen && state.overview) showToast('课程指定的算力不在此课的可选范围，请检查执行资源。', 'error');
     } else if (!eligible.some((resource) => resource.id === state.selectedComputeResourceId)) {
-      const onlineGpu = eligible.filter((resource) => resource.status === 'online' && resource.cuda === true && resource.mock === false);
-      state.selectedComputeResourceId = onlineGpu.length === 1 ? onlineGpu[0].id : '';
+      state.selectedComputeResourceId = eligible.length === 1 ? eligible[0].id : '';
     }
     renderSelects();
     renderOriginmanTrainingWorkbench();

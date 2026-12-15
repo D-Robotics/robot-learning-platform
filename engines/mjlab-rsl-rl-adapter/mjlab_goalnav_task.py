@@ -44,15 +44,9 @@ def _robot_spec_fn():
     """
 
     def make_spec():
-        import importlib.util
-
         import mujoco
 
-        mjx_adapter = os.path.join(_ENGINES_DIR, "mjx-adapter", "adapter.py")
-        loader = importlib.util.spec_from_file_location("_mjx_adapter_for_spec", mjx_adapter)
-        module = importlib.util.module_from_spec(loader)
-        loader.loader.exec_module(module)
-        xml = module.build_mjcf(0.005, workspace_bound=0.0, obstacle_count=0)
+        xml = _originbot.build_training_mjcf(0.005, workspace_bound=0.0, obstacle_count=0)
         # mujoco 3.13 names it MjSpec.from_string; older bindings only had
         # the instance method — support both so the spec_fn is portable.
         from_string = getattr(mujoco.MjSpec, "from_string", None)

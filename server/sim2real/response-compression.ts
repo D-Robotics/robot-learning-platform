@@ -4,8 +4,8 @@
 // 两条路径：
 // 1. 静态文本资源（js/css/html/json/svg/geojson）：整文件 gzip，结果按
 //    (path, mtime) 缓存在内存。启动后每个文件只压缩一次，比逐请求流式
-//    压缩更快且行为可预测。仅当 URL 带 ?v= 版本参数或生产模式时缓存
-//    头允许长缓存。
+//    压缩更快且行为可预测。普通版本参数不是内容摘要，不能据此设为
+//    immutable；工作台脚本、样式和 HTML 与未压缩响应一样逐次再验证。
 // 2. API JSON：请求级流式 gzip（res.end 拦截），healthz 这类小响应
 //    (<1KB) 自动跳过。
 //
@@ -73,9 +73,16 @@ export function createResponseCompressionMiddleware(): RequestHandler {
     }
     const ext = path.extname(request.path || '');
     if (COMPRESSIBLE_EXT.has(ext)) {
-      // 首页与 /index.html 由动态入口处理（需注入 base-path meta），
+      // 首页、/index.html、/originbot-dashboard.html 与动态重定向入口由路由层处理（需注入 base-path meta 或 302），
       // 其余压缩交给静态分支。
-      if (request.path === '/' || request.path === '/index.html') {
+      if (
+        request.path === '/' ||
+        request.path === '/index.html' ||
+        request.path === '/originbot-dashboard.html' ||
+        request.path === '/originman-reference.html' ||
+        request.path === '/workshop.html' ||
+        request.path === '/microduck-unavailable.html'
+      ) {
         patchJsonResponse(request, response);
         next();
         return;
@@ -126,12 +133,13 @@ async function serveCompressedStatic(
     response.setHeader('Vary', 'Accept-Encoding');
     const etag = buildGzipEtag(data);
     response.setHeader('ETag', etag);
-    // 与 express.static 的 setHeaders 策略对齐：HTML 入口必须可再验证，
-    // 才能及时拿到 cache-busted 资源（app.js?v=…）的新引用。
-    if (ext === '.html' || request.path.includes('/originbot-sim/')) {
+    // Keep transport encoding from changing the workbench's cache contract.
+    // A query version identifies a release, not immutable file contents.
+    if (
+      ['.html', '.js', '.mjs', '.css'].includes(ext) ||
+      request.path.includes('/originbot-sim/')
+    ) {
       response.setHeader('Cache-Control', 'no-cache');
-    } else if (request.query.v !== undefined) {
-      response.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     } else {
       response.setHeader('Cache-Control', 'public, max-age=0');
     }

@@ -23,6 +23,7 @@ import json
 import math
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -49,6 +50,12 @@ try:
 except ImportError:
     HAVE_MUJOCO = False
 
+try:
+    import rsl_rl  # noqa: F401
+    HAVE_RSL_RL = True
+except ImportError:
+    HAVE_RSL_RL = False
+
 
 def load_module():
     spec = importlib.util.spec_from_file_location("mjlab_goalnav_task", MODULE_PATH)
@@ -58,24 +65,24 @@ def load_module():
 
 
 def load_resolved_pack():
-    task = json.loads(TASK_PATH.read_text())
-    adapter = json.loads((ADAPTERS_DIR / f"{task['adapterId']}.json").read_text())
-    decision_hz = adapter.get("runtime", {}).get("decisionHz", 10)
-    return {
-        "schemaVersion": 1,
-        "kind": "goal-navigation",
-        "id": task["id"],
-        "adapter": adapter,
-        "reward": task["reward"],
-        "termination": task["termination"],
-        "workspace": task["workspace"],
-        "curriculum": task["curriculum"],
-        "domainRandomization": task["domainRandomization"],
-        "evaluationConfig": task.get("evaluationConfig"),
-        "qualityGate": task["qualityGate"],
-        "controlHz": decision_hz,
-        "seed": 7,
-    }
+    """Load the pack via scripts/resolve-task-pack.mjs so rewardFormula matches production."""
+    node = shutil.which("node")
+    if node is None:
+        raise unittest.SkipTest("node is unavailable; cannot resolve a task pack")
+    resolver_url = (REPO_ROOT / "scripts" / "resolve-task-pack.mjs").as_uri()
+    script = (
+        f"import {{ resolveTaskPack }} from {json.dumps(resolver_url)};\n"
+        "process.stdout.write(JSON.stringify(resolveTaskPack('originbot-goal-navigation')));\n"
+    )
+    resolved = subprocess.run(
+        [node, "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        cwd=str(REPO_ROOT),
+        check=True,
+    )
+    return json.loads(resolved.stdout)
 
 
 class _Recorder:
@@ -178,7 +185,8 @@ class GoalNavCfgTests(unittest.TestCase):
         pack = load_resolved_pack()
         cfg = self.module.build_goalnav_env_cfg(pack, num_envs=64)
         control_hz = pack["controlHz"]
-        self.assertEqual(cfg.kwargs["decimation"], max(1, round((1.0 / control_hz) / 0.005)))
+        physics_dt = float(pack.get("physicsTimestepSeconds") or 0.005)
+        self.assertEqual(cfg.kwargs["decimation"], max(1, round((1.0 / control_hz) / physics_dt)))
         actions = cfg.kwargs["actions"]
         wheels = actions["wheels"]
         self.assertEqual(wheels.kwargs["entity_name"], "robot")
@@ -367,6 +375,7 @@ class HonestBackendTests(unittest.TestCase):
         )
         return proc, result_path
 
+    @unittest.skipUnless(HAVE_RSL_RL, "rsl_rl not installed")
     def test_fallback_is_labeled_kinematic(self):
         """No FORCE flag: result honestly says starter-kinematic, run completes."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -378,6 +387,7 @@ class HonestBackendTests(unittest.TestCase):
             self.assertFalse(result["deployable"])
             self.assertTrue(os.path.exists(os.path.join(tmp, "SHA256SUMS")))
 
+    @unittest.skipUnless(HAVE_RSL_RL, "rsl_rl not installed")
     def test_forced_mjlab_without_mjlab_refuses(self):
         """FORCE=1 but mjlab unimportable: exit 3, no result.json ever."""
         import importlib.util
@@ -389,6 +399,23 @@ class HonestBackendTests(unittest.TestCase):
             proc, result_path = self._run(tmp, {"RDK_RSL_ADAPTER_FORCE_MJLAB": "1"})
             self.assertEqual(proc.returncode, 3, proc.stderr[-500:])
             self.assertIn("REFUSED", proc.stderr)
+            self.assertFalse(os.path.exists(result_path))
+
+    def test_missing_rsl_rl_refuses_cleanly_without_name_error(self):
+        """Missing rsl_rl must hit the documented exit-3 refusal, never NameError on VecEnv."""
+        with tempfile.TemporaryDirectory() as tmp:
+            shadow_dir = os.path.join(tmp, "shadow_missing_rsl")
+            os.makedirs(shadow_dir, exist_ok=True)
+            with open(os.path.join(shadow_dir, "rsl_rl.py"), "w") as handle:
+                handle.write("raise ImportError('simulated missing rsl_rl')\n")
+            proc, result_path = self._run(
+                tmp,
+                {"PYTHONPATH": f"{shadow_dir}{os.pathsep}{REPO_ROOT}"},
+            )
+            self.assertEqual(proc.returncode, 3, proc.stderr[-500:])
+            self.assertNotIn("NameError", proc.stderr)
+            self.assertIn("REFUSED", proc.stderr)
+            self.assertIn("rsl_rl is not installed", proc.stderr)
             self.assertFalse(os.path.exists(result_path))
 
 

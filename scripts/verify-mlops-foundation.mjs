@@ -40,3 +40,23 @@ for (const token of [
 console.log(
   `[mlops-foundation] PASS — ${requiredTables.length} tenant-isolated tables and workflow invariants verified`,
 );
+
+const controlPlaneMigrationPath = path.join(root, 'db/postgres/003_control_plane_ledger.sql');
+const controlPlaneMigration = fs.readFileSync(controlPlaneMigrationPath, 'utf8');
+if (forbidden.test(controlPlaneMigration)) {
+  throw new Error(
+    '[mlops-foundation] destructive SQL is forbidden in 003_control_plane_ledger.sql',
+  );
+}
+for (const token of [
+  'CREATE TABLE IF NOT EXISTS sim2real_ledger_records',
+  'ALTER TABLE sim2real_ledger_records ENABLE ROW LEVEL SECURITY',
+  'CREATE POLICY tenant_isolation ON sim2real_ledger_records',
+  'sim2real_ledger_records_idempotency_uidx',
+  "current_setting('rdk.account_id', true)",
+]) {
+  if (!controlPlaneMigration.includes(token)) {
+    throw new Error(`[mlops-foundation] missing 003 invariant: ${token}`);
+  }
+}
+console.log('[mlops-foundation] PASS — 003_control_plane_ledger RLS and idempotency verified');

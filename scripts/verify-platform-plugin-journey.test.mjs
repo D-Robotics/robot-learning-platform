@@ -13,6 +13,28 @@ import {
   environment,
 } from './verify-platform-plugin-journey.mjs';
 
+test('plugin journey and browser verifiers reference the existing source-checkout MCP config', async () => {
+  const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
+  const repoRoot = path.resolve(scriptsDir, '..');
+  const configPath = path.join(
+    repoRoot,
+    'plugins/rdk-robot-learning-platform/mcp/source-checkout.example.json',
+  );
+  const config = JSON.parse(await fs.readFile(configPath, 'utf8'));
+  assert.equal(config.mcpServers?.['duck-lab']?.command, 'node');
+  for (const scriptName of [
+    'verify-platform-plugin-journey.mjs',
+    'verify-platform-plugin-browser.mjs',
+  ]) {
+    const source = await fs.readFile(path.join(scriptsDir, scriptName), 'utf8');
+    assert.ok(
+      source.includes("'mcp/source-checkout.example.json'"),
+      `${scriptName} must read mcp/source-checkout.example.json`,
+    );
+    assert.ok(!source.includes("'mcp.json'"), `${scriptName} must not reference removed mcp.json`);
+  }
+});
+
 test('journey rejects a worker artifact changed after its SHA256SUMS receipt', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'plugin-journey-integrity-'));
   try {

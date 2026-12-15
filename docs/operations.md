@@ -118,6 +118,59 @@
 | `RDK_SIM2REAL_MAX_ACTIVE_RUNS` | `4` | 每账号并发的 queued/running 上限，上限 100 |
 | `RDK_SIM2REAL_ACTIVE_RUN_TTL_SECONDS` | `86400` | 崩溃窗口预留的回收时间（5 分钟–7 天） |
 | `RDK_SIM2REAL_COMPUTE_HEALTH_TTL_SECONDS` | `600` | GPU Worker 健康检查的可执行租约（30 秒–24 小时）；过期的 online 资源在训练、状态对账和制品下发路径一律视为未知，必须重新测试连接 |
+| `RDK_SIM2REAL_WORKER_LOST_TTL_SECONDS` | `3600` | 活跃 Run 连续多久得不到 Worker 确认后收尾（60 秒–7 天）：Worker 不可达、已删除或回 404 都算未确认，恢复应答即重新计时；取消中的 Run 收尾为已取消，其余记为失败并标注 `worker_unreachable` / `worker_run_missing` |
 | `RDK_SIM2REAL_COMPUTE_ALLOW_PRIVATE_HTTPS_HOSTS` | 空 | 直连私网 HTTPS GPU Worker 的精确主机/IP 白名单（逗号分隔）；共享部署默认拒绝私网字面量，优先使用 loopback SSH 隧道 |
+| `RDK_SIM2REAL_SSE_MAX_STREAMS` | `1024` | 单进程实时事件流（SSE）总上限（16..20000）。每个已登录工作台标签页占 1 条，实验页再占 1 条；超限返回 503，页面回退轮询 |
+| `RDK_SIM2REAL_SSE_MAX_STREAMS_PER_ACCOUNT` | `12` | 单账号 SSE 上限（1..1000），超限返回 429，防止一个账号占满全班名额 |
+| `RDK_SIM2REAL_SCREEN_BUSY_WAIT_MS` | `120000` | OriginMan 轨迹筛查遇到 Worker 正忙（同一时间只筛 1 条）时，平台带抖动退避排队等待的上限（0..600000）；`0` 恢复立即返回 409。浏览器断开即停止等待 |
+| `RDK_SIM2REAL_RECONCILE_BATCH` | `16` | 每 20 秒后台对账检查的活跃 Run 数（1..64） |
+
+模型、项目、数据集、制品、评测、部署记录的数量上限按**账号**计算（模型/项目各 100、数据集 500、制品/评测各 2000、部署 200），台账另有更大的全局上限兜底；一个班的学员各自建课程模型不会互相挤占。
+
+### 大班课前检查（20–40 人）
+
+1. 课前一天完成发布并冻结：部署会重启同机 Worker，正在跑的任务会以 `worker_restarted` 失败。
+2. 后台平台配置把 `RDK_SIM2REAL_MAX_ACTIVE_RUNS` 调到 `1`（每人同时 1 个任务，排队公平），`RDK_SIM2REAL_WORKER_LOST_TTL_SECONDS` 调到约 `600`。
+3. 页面已将空位相同的共享 GPU 推荐随机打散到各台机器；讲师也可按组指定 GPU（每台 2 并发，8 台共 16 并发），避免集中排队。
+4. 课中盯 `/readyz` 与 5xx；`SIM2REAL_SSE_CAPACITY` 出现说明需要调大 `RDK_SIM2REAL_SSE_MAX_STREAMS`。
+5. 已完成的 OriginMan Run 的 ONNX 若完成瞬间没存上，后台对账会按退避自动补存（7 天内、每轮最多 2 条），学员下载一次也会补存。
+6. 若教室局域网内有演示 X5 板卡需接入云端平台执行零致动 CPU 演练，可在讲师电脑运行 `examples/workshop-edge-bridge.sh --board <board-ip> --platform <user@platform-host> --provision-key --background` 建立反向隧道。
 
 容量规划与扩容路径见 [`scalability.md`](scalability.md)。生产环境请显式设置保留天数，避免遥测无界增长后在写入侧被 fail-closed 挡住。
+
+## 20–50 并发教室/团队 Nginx 反向代理参考配置
+
+生产 systemd unit 已配置 `LimitNOFILE=65536`，生产 env 模板已默认开启 `RDK_SIM2REAL_HTTP_KEEP_ALIVE_TIMEOUT_MS=65000` / `RDK_SIM2REAL_HTTP_HEADERS_TIMEOUT_MS=66000`（略高于 Nginx 默认 60s upstream keepalive，避免并发下的偶发 502 `ECONNRESET`）。反向代理侧按以下要点配置即可稳扛 30–50 并发（含教室单出口 NAT IP）：
+
+```nginx
+upstream sim2real_backend {
+    server 127.0.0.1:18102;
+    keepalive 64;
+}
+
+# SSE 长连接必须关闭缓冲并放宽读超时
+location /sim2real/api/v1/duck/events {
+    proxy_pass http://sim2real_backend/api/v1/duck/events;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_read_timeout 3600s;
+}
+
+location /sim2real/ {
+    proxy_pass http://sim2real_backend/;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    client_max_body_size 32m;
+    proxy_read_timeout 180s;
+}
+```
+
+> 关键核对：后端同时设置 `EXPRESS_TRUST_PROXY=1`，确保已登录学员按各自 SSO 账号独立计数限流（而非共用一个教室出口 IP 桶）；本地 GPU Worker 按显存将 `RDK_SIM2REAL_MAX_CONCURRENT_JOBS` 设为 `2`–`4`（超出任务自动在 worker 队列排队并展示 `queuePosition`）。

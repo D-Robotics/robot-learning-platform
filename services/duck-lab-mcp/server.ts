@@ -3,14 +3,16 @@ import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import type { ToolRunContext } from '@deepseek-ai/dsh-tools';
-
 import {
   createDshAuthChannel,
   createDshCapabilityHandlers,
 } from '../../server/agent-runtime/dsh-capability-handlers.js';
 import type { DshCapabilityHandlers } from '../../server/agent-runtime/dsh-capability-tools.js';
 import { listDshCapabilityCatalog } from '../../server/agent-runtime/dsh-capability-tools.js';
+
+type CapabilityRunContext = Parameters<
+  NonNullable<DshCapabilityHandlers[keyof DshCapabilityHandlers]>
+>[1];
 import {
   createPlatformFetch,
   describeAuthMode,
@@ -46,6 +48,7 @@ const PLATFORM_STATUS_TOOL = 'rdk_platform_status';
 const DESTRUCTIVE_TOOLS: ReadonlySet<string> = new Set([
   'rdk_artifact_promote',
   'rdk_deployment_cancel',
+  'rdk_training_cancel',
   'rdk_device_disconnect',
   'rdk_board_policy_reset',
   'rdk_board_stop',
@@ -132,6 +135,7 @@ export const TOOL_PARAM_HINTS: Record<string, ToolParamHint> = {
       contractId: { type: 'string' },
       sourceRunId: { type: 'string' },
       sampleCount: { type: 'number' },
+      sha256: { type: 'string' },
       sizeBytes: { type: 'number' },
     },
   },
@@ -154,6 +158,7 @@ export const TOOL_PARAM_HINTS: Record<string, ToolParamHint> = {
     properties: {
       modelId: { type: 'string' },
       projectId: { type: 'string' },
+      taskId: { type: 'string' },
       status: { type: 'string' },
       backend: { type: 'string' },
       query: { type: 'string' },
@@ -167,6 +172,7 @@ export const TOOL_PARAM_HINTS: Record<string, ToolParamHint> = {
       modelId: { type: 'string' },
       runId: { type: 'string' },
       projectId: { type: 'string' },
+      taskId: { type: 'string' },
       status: { type: 'string' },
       query: { type: 'string' },
       limit: { type: 'number' },
@@ -183,6 +189,45 @@ export const TOOL_PARAM_HINTS: Record<string, ToolParamHint> = {
   },
   ...MANUAL_PARAM_HINT_OVERRIDES,
   rdk_compute_resources_list: { required: [], properties: {} },
+  rdk_robots_list: {
+    required: [],
+    properties: {
+      adapterId: { type: 'string' },
+      engine: { type: 'string' },
+      form: { type: 'string' },
+      verificationLevel: { type: 'string' },
+    },
+  },
+  rdk_scoreboard_get: { required: [], properties: { taskId: { type: 'string' } } },
+  rdk_compute_resource_register: {
+    required: ['name', 'runnerUrl'],
+    properties: {
+      name: { type: 'string' },
+      runnerUrl: { type: 'string' },
+      runnerToken: { type: 'string' },
+      source: { type: 'string' },
+      maxConcurrentJobs: { type: 'number' },
+    },
+  },
+  rdk_compute_resource_update: {
+    required: ['computeResourceId'],
+    properties: {
+      computeResourceId: { type: 'string' },
+      name: { type: 'string' },
+      runnerUrl: { type: 'string' },
+      runnerToken: { type: 'string' },
+    },
+  },
+  rdk_training_cancel: { required: ['runId'], properties: { runId: { type: 'string' } } },
+  rdk_training_preflight: {
+    required: ['computeResourceId'],
+    properties: {
+      computeResourceId: { type: 'string' },
+      engine: { type: 'string' },
+      taskId: { type: 'string' },
+      device: { type: 'string' },
+    },
+  },
   rdk_compute_resource_test: {
     required: ['computeResourceId'],
     properties: {
@@ -222,7 +267,12 @@ export const TOOL_PARAM_HINTS: Record<string, ToolParamHint> = {
       engine: { type: 'string' },
       demonstrationRunId: { type: 'string' },
       syntheticSmoke: { type: 'boolean' },
+      originmanWorkshop: { type: 'object' },
+      idempotencyKey: { type: 'string' },
       originmanDance: { type: 'object' },
+      ppo: {},
+      taskTuning: {},
+      resumeFrom: {},
       algorithm: { type: 'string' },
       numEnvs: { type: 'number' },
       maxIterations: { type: 'number' },
@@ -240,6 +290,7 @@ export const TOOL_PARAM_HINTS: Record<string, ToolParamHint> = {
     required: [],
     properties: {
       runId: { type: 'string' },
+      progressLimit: { type: 'number' },
     },
   },
   rdk_runs_replay: {
@@ -331,6 +382,38 @@ export const TOOL_PARAM_HINTS: Record<string, ToolParamHint> = {
       deploymentId: { type: 'string' },
     },
   },
+  rdk_deployment_record_board_run: {
+    required: ['runId', 'deviceId', 'policySha256', 'status', 'stopReason'],
+    properties: {
+      runId: { type: 'string' },
+      deviceId: { type: 'string' },
+      policySha256: { type: 'string' },
+      status: { type: 'string' },
+      stopReason: { type: 'string' },
+      targetPlatform: { type: 'string' },
+      source: { type: 'string' },
+      bundleSha256: { type: 'string' },
+      artifactId: { type: 'string' },
+      executedAt: { type: 'string' },
+      idempotencyKey: { type: 'string' },
+      deviceLabel: { type: 'string' },
+      runner: { type: 'string' },
+      csvPath: { type: 'string' },
+      notes: { type: 'string' },
+      frames: { type: 'number' },
+      seconds: { type: 'number' },
+      hz: { type: 'number' },
+      tiltPeakDeg: { type: 'number' },
+      tiltLpDeg: { type: 'number' },
+      alpha: { type: 'number' },
+      speed: { type: 'number' },
+      writeHz: { type: 'number' },
+      writesSent: { type: 'number' },
+      readPeriodSec: { type: 'number' },
+      obsAgeStopMs: { type: 'number' },
+      batteryMv: { type: 'number' },
+    },
+  },
   rdk_board_policy_stage: {
     required: ['runId'],
     properties: {
@@ -342,6 +425,7 @@ export const TOOL_PARAM_HINTS: Record<string, ToolParamHint> = {
     required: ['path'],
     properties: {
       path: { type: 'string' },
+      artifactSha256: { type: 'string' },
       rehearsalReceipt: {},
     },
   },
@@ -490,6 +574,9 @@ export function createMcpService(
         httpStatus: healthResponse.status,
         ready: health.ready === true,
         degraded: Array.isArray(health.degraded) ? health.degraded : [],
+        ...(typeof health.latestPluginVersion === 'string'
+          ? { latestPluginVersion: health.latestPluginVersion }
+          : {}),
       },
       session: {
         httpStatus: sessionResponse.status,
@@ -542,14 +629,14 @@ export function createMcpService(
     const handler =
       name === PLATFORM_STATUS_TOOL
         ? platformStatusHandler
-        : (handlers[name] as (args: unknown, exec: ToolRunContext) => Promise<unknown>);
+        : (handlers[name] as (args: unknown, exec: CapabilityRunContext) => Promise<unknown>);
 
     try {
       const result = (await authChannel.withAuth({ 'x-sim2real-turn-id': turnId }, () =>
         // Capability handlers only consume exec.signal (cancellation from the
-        // client's notifications/cancelled); the remaining ToolRunContext
-        // members belong to the in-process DSH agent loop.
-        Promise.resolve(handler(rawArgs, { signal: context.signal } as ToolRunContext)),
+        // client's notifications/cancelled); the remaining context members
+        // belong to the in-process DSH agent loop.
+        Promise.resolve(handler(rawArgs, { signal: context.signal } as CapabilityRunContext)),
       )) as Record<string, unknown> | unknown;
       const payload = (result ?? {}) as Record<string, unknown>;
       return {

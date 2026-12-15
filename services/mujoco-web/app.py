@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import math
+import os
 import secrets
 import threading
 import time
@@ -23,9 +24,17 @@ from pydantic import BaseModel, Field, field_validator
 from models import MODEL_DEFINITIONS, ModelDefinition
 
 
+def _bounded_env_int(name: str, fallback: int, low: int, high: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw or not raw.isdigit():
+        return fallback
+    value = int(raw)
+    return max(low, min(high, value))
+
+
 ROOT = Path(__file__).resolve().parent
 STATIC_DIR = ROOT / "static"
-MAX_SESSIONS = 24
+MAX_SESSIONS = _bounded_env_int("MUJOCO_WEB_MAX_SESSIONS", 48, 1, 256)
 SESSION_TTL_SECONDS = 30 * 60
 # A browser normally sends DELETE on pagehide, but a crashed tab, a mobile
 # suspension, or a dead reverse-proxy connection cannot do that. The janitor

@@ -7,6 +7,10 @@ and hardware assets are not included in this repository. A worker must point
 `model/scene.xml`, `model/model-manifest.json`, `model/meshes/`, and
 `reference.npy`.
 
+The Worker owner stages and verifies this bundle. Learners supply a
+choreography recipe, and PPO generates its rollout samples in MuJoCo. The
+course does not require an uploaded or registered workspace dataset.
+
 The training contract is simulation-only. The fixed model produces 18 policy
 actions (the 20-joint robot's two head actuators are excluded) and every
 choreography uses a fixed 78-value observation contract (up to eight section
@@ -20,7 +24,11 @@ learner-configurable choreography, PPO training, three-BPM style evaluation,
 and a nominal-BPM replay trace. For `squat-rise`, the target reaches its lowest
 point in the middle of the section and returns to the starting height at the
 end. The evaluation reports `squatDescentM` and `squatAscentM` separately and
-requires at least 24 mm in each direction. `adapter.py` implements the local worker's
+requires at least 24 mm in each direction. Single-arm wave, overhead raise,
+cross and open, side lean, alternating knee lift, and side tap use
+intensity-scaled pose targets. The evaluation checks active-beat pose
+tracking, and the two footwork sections also check floor contact at the
+intended phases. `adapter.py` implements the local worker's
 file protocol and emits a checked ONNX policy. The platform run contract carries
 the choreography under `training.originmanDance` and the worker receives it as
 `task.originmanDance`.
@@ -87,3 +95,27 @@ probe set and misaligned the index, leaving the ndarray in the report), and
 all three JSON write sites (`evaluation.json`, `training-summary.json`,
 `result.json`) serialize through `_json_default`, which converts numpy types
 to built-ins while `allow_nan=False` keeps failing closed on NaN.
+
+## 从本地模型生成训练素材
+
+在已安装舞蹈引擎依赖的环境执行以下命令。第一步读取部署方自有的 OriginMan ROS 模型包，第二步接收包含 scene.xml、meshes 和 model-manifest.json 的目录。已有转换结果可直接从第二步开始。
+
+```sh
+python engines/originman-straight/model.py --source /path/to/originman_urdf --out /path/to/converted-model
+python engines/originman-dance-ppo/build_bundle.py --model /path/to/converted-model --out /path/to/new-dance-bundle
+export RDK_ORIGINMAN_DANCE_BUNDLE_DIR=/path/to/new-dance-bundle
+```
+
+生成器用同一份场景计算 120 帧双腿逆运动学参考，保留原网格摘要，核对关节和策略维度。将环境变量配置到运行训练的 Worker 服务后重启该服务。
+
+对于已使用踝部包围盒的舞蹈素材包，可以从原始 ROS 模型包恢复踝俯仰关节的碰撞网格。
+输入的 URDF 或 Xacro 必须与原模型清单中的摘要匹配，两个踝部网格的字节也必须对应。
+
+```sh
+python engines/originman-dance-ppo/upgrade_ankle_bundle.py \
+  --bundle /path/to/existing-dance-bundle \
+  --source-urdf /path/to/originman_urdf/urdf/originman_urdf.urdf.xacro \
+  --out /path/to/new-dance-bundle
+```
+
+新包保留素材中的参考数组和网格文件，清单里的 `sceneDerivation` 记录父场景及原网格摘要。

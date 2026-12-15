@@ -149,6 +149,22 @@ describe('studio cookie auth adapter', () => {
     expect(studioCookieAuthConfigured({ secret: 'short' })).toBe(false);
     expect(studioCookieAuthConfigured({ secret: '' })).toBe(false);
   });
+
+  it('does not let a stale duplicate cookie shadow a valid session cookie', () => {
+    const auth = createStudioCookieAuth({ secret: SECRET, now: () => NOW });
+    const valid = cookieFor({ accessToken: 'fresh-token' });
+    const request = {
+      headers: {
+        cookie: `${STUDIO_WEB_CLOUD_SESSION_COOKIE}=stale.invalid.cookie.value; ${STUDIO_WEB_CLOUD_SESSION_COOKIE}=${valid}`,
+      },
+    } as unknown as Request;
+    expect(auth.resolvePrincipal(request)).toEqual({
+      accountId: 'user-42',
+      displayName: 'Alice',
+      email: 'alice@example.com',
+    });
+    expect(auth.resolveAccessToken(request)).toBe('fresh-token');
+  });
 });
 
 // Keep the same import surface exercised as a request-shim smoke check.

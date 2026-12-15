@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "id": "origin-nexus-01",
+  "displayName": "ORIGIN (Nexus 01)",
+  "description": "经 Isaac Lab 上游 RPO 教程声明的人形机器人运动策略契约；本平台为它训练，不驱动它。",
+  "form": "humanoid",
+  "adapters": ["isaac-origin-rpo"],
+  "integration": { "kind": "core" },
+  "simulation": {
+    "engine": "mujoco",
+    "model": {
+      "source": "upstream",
+      "fetch": "Isaac Lab 上游 RPO 工作区训练，制品经引擎内回放与 MuJoCo sim2sim 交叉验证；需设置 RDK_ISAAC_LAB_ROOT。"
+    }
+  },
+  "tasks": ["isaac-origin-rpo-flat"],
+  "engines": ["isaac-lab"],
+  "viewer": { "kind": "none" },
+  "board": {
+    "runtime": "none",
+    "note": "本平台没有该机型的板端运行时；制品仅作训练与 sim2sim 证据，永不标记可部署。"
+  },
+  "provenance": {
+    "kind": "template",
+    "mock": true,
+    "note": "契约按公开教程声明，未接触真实硬件。"
+  },
+  "verification": { "level": "template", "evidence": [] }
+}

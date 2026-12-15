@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -22,9 +23,13 @@ import {
   createSim2RealRun,
   decideSim2RealDeploymentApproval,
   evaluateSim2RealRun,
+  findSim2RealRunByIdempotency,
+  getSim2RealComputeResource,
+  getSim2RealComputeResourceSecret,
   getSim2RealModel,
   getSim2RealRun,
   invalidateSim2RealStoreCacheForTest,
+  listSim2RealComputeResources,
   listSim2RealTelemetry,
   listSim2RealModels,
   listSim2RealRuns,
@@ -32,6 +37,7 @@ import {
   reserveSim2RealRun,
   storeSim2RealRelayArtifact,
   updateSim2RealArtifactStatus,
+  updateSim2RealComputeResource,
   updateSim2RealRun,
   SIM2REAL_LEDGER_MAX_BYTES,
   SIM2REAL_TELEMETRY_RECORD_CAP,
@@ -41,6 +47,10 @@ import {
   isSim2RealComputeResourceHealthFresh,
   sim2RealActiveRunLimit,
   sim2RealComputeHealthTtlSeconds,
+  sim2RealWorkerLostTtlSeconds,
+  DEFAULT_WORKER_LOST_TTL_SECONDS,
+  MAX_WORKER_LOST_TTL_SECONDS,
+  MIN_WORKER_LOST_TTL_SECONDS,
   sim2RealStorageInfo,
   sim2RealStorageReadiness,
   sim2RealTelemetryRetentionDays,
@@ -53,6 +63,7 @@ const previousMaxActiveRuns = process.env.RDK_SIM2REAL_MAX_ACTIVE_RUNS;
 const previousActiveRunTtl = process.env.RDK_SIM2REAL_ACTIVE_RUN_TTL_SECONDS;
 const previousRetention = process.env.RDK_SIM2REAL_TELEMETRY_RETENTION_DAYS;
 const previousComputeHealthTtl = process.env.RDK_SIM2REAL_COMPUTE_HEALTH_TTL_SECONDS;
+const previousWorkerLostTtl = process.env.RDK_SIM2REAL_WORKER_LOST_TTL_SECONDS;
 const previousLease = process.env.RDK_SIM2REAL_STORAGE_LEASE;
 
 afterEach(async () => {
@@ -71,6 +82,8 @@ afterEach(async () => {
   if (previousComputeHealthTtl === undefined)
     delete process.env.RDK_SIM2REAL_COMPUTE_HEALTH_TTL_SECONDS;
   else process.env.RDK_SIM2REAL_COMPUTE_HEALTH_TTL_SECONDS = previousComputeHealthTtl;
+  if (previousWorkerLostTtl === undefined) delete process.env.RDK_SIM2REAL_WORKER_LOST_TTL_SECONDS;
+  else process.env.RDK_SIM2REAL_WORKER_LOST_TTL_SECONDS = previousWorkerLostTtl;
   if (previousLease === undefined) delete process.env.RDK_SIM2REAL_STORAGE_LEASE;
   else process.env.RDK_SIM2REAL_STORAGE_LEASE = previousLease;
 });
@@ -103,6 +116,19 @@ function summaryFor(telemetry: readonly Sim2RealTelemetryRecord[]): Sim2RealEval
 }
 
 describe('Sim2Real owner-scoped ledger', () => {
+  it('bounds the worker-lost TTL that closes an unconfirmed run', () => {
+    delete process.env.RDK_SIM2REAL_WORKER_LOST_TTL_SECONDS;
+    expect(sim2RealWorkerLostTtlSeconds()).toBe(DEFAULT_WORKER_LOST_TTL_SECONDS);
+    process.env.RDK_SIM2REAL_WORKER_LOST_TTL_SECONDS = String(MIN_WORKER_LOST_TTL_SECONDS);
+    expect(sim2RealWorkerLostTtlSeconds()).toBe(MIN_WORKER_LOST_TTL_SECONDS);
+    process.env.RDK_SIM2REAL_WORKER_LOST_TTL_SECONDS = String(MAX_WORKER_LOST_TTL_SECONDS);
+    expect(sim2RealWorkerLostTtlSeconds()).toBe(MAX_WORKER_LOST_TTL_SECONDS);
+    for (const invalid of ['0', '59', '604801', '1.5', 'not-a-number']) {
+      process.env.RDK_SIM2REAL_WORKER_LOST_TTL_SECONDS = invalid;
+      expect(sim2RealWorkerLostTtlSeconds()).toBe(DEFAULT_WORKER_LOST_TTL_SECONDS);
+    }
+  });
+
   it('bounds the GPU health lease and expires old online evidence', () => {
     delete process.env.RDK_SIM2REAL_COMPUTE_HEALTH_TTL_SECONDS;
     expect(sim2RealComputeHealthTtlSeconds()).toBe(DEFAULT_COMPUTE_HEALTH_TTL_SECONDS);
@@ -179,6 +205,32 @@ describe('Sim2Real owner-scoped ledger', () => {
     expect(raw).toContain('alice');
     expect(JSON.stringify(await listSim2RealModels('alice'))).not.toContain('"owner"');
   });
+
+  it('applies the model quota per account so a large class never exhausts a shared pool', async () => {
+    await useTempStorage();
+    const manifestFor = (modelId: string) => {
+      const manifest = structuredClone(BUILTIN_MICRODUCK_MODEL.manifest);
+      manifest.modelId = modelId;
+      manifest.version = '1.0.0';
+      return manifest;
+    };
+    // 120 students each create the same course model: the old ledger-wide
+    // cap of 100 rejected student 101 with a non-retryable 507.
+    for (let index = 0; index < 120; index++) {
+      await createSim2RealModel(manifestFor('originman-course'), `student-${index}`);
+    }
+    await expect(listSim2RealModels('student-119')).resolves.toHaveLength(3);
+    // One account still stops at its own quota.
+    for (let index = 0; index < 100; index++) {
+      await createSim2RealModel(manifestFor(`greedy-${index}`), 'greedy');
+    }
+    await expect(createSim2RealModel(manifestFor('greedy-overflow'), 'greedy')).rejects.toThrow(
+      'sim2real_model_quota_exceeded',
+    );
+    await expect(
+      createSim2RealModel(manifestFor('originman-course-2'), 'student-0'),
+    ).resolves.toMatchObject({ manifest: { modelId: 'originman-course-2' } });
+  }, 60_000);
 
   it('fails closed for Web Cloud when no explicit shared storage is configured', async () => {
     delete process.env.RDK_SIM2REAL_STORAGE_DIR;
@@ -1146,6 +1198,46 @@ describe('Sim2Real telemetry retention', () => {
     expect(listed[0]).toMatchObject({ sequence: 2, samples: [{ t: 2 }] });
   });
 
+  it('acknowledges the committed chunk and resumes failed compaction on idempotent retry', async () => {
+    const root = await useTempStorage();
+    const { modelId, runId } = await seedRun('prune-io');
+    const append = (sequence: number) =>
+      appendSim2RealTelemetryWithResult(
+        {
+          runId,
+          modelId,
+          source: 'import',
+          sequence,
+          samples: [{ t: sequence }],
+          idempotencyKey: 'chunk-' + sequence,
+        },
+        'alice',
+      );
+    await append(0);
+    await ageRunTelemetry(root, runId, 30);
+    process.env.RDK_SIM2REAL_TELEMETRY_RETENTION_DAYS = '1';
+    const rename = fs.rename;
+    const injected = vi.spyOn(fs, 'rename').mockImplementation(async (file, destination) => {
+      if (destination === telemetryShardFile(root, runId))
+        throw new Error('simulated disk failure');
+      await rename(file, destination);
+    });
+    syncBuiltinESMExports();
+    try {
+      await expect(append(1)).resolves.toMatchObject({ duplicate: false });
+      await expect(readShardLines(root, runId)).resolves.toHaveLength(2);
+      await expect(listSim2RealTelemetry(runId, 'alice', 10)).resolves.toMatchObject([
+        { sequence: 1 },
+      ]);
+    } finally {
+      injected.mockRestore();
+      syncBuiltinESMExports();
+    }
+    invalidateSim2RealStoreCacheForTest();
+    await expect(append(1)).resolves.toMatchObject({ duplicate: true });
+    await expect(readShardLines(root, runId)).resolves.toHaveLength(1);
+  });
+
   it('releases run sample quota before admitting a fresh chunk', async () => {
     const root = await useTempStorage();
     const { modelId, runId } = await seedRun('retention-quota');
@@ -1408,5 +1500,299 @@ describe('Sim2Real browser relay runs', () => {
       readSim2RealRelayArtifact(createHash('sha256').update('x').digest('hex')),
     ).resolves.toBeNull();
     await expect(readSim2RealRelayArtifact('not-hex')).resolves.toBeNull();
+  });
+
+  it('hashes run request fingerprints to SHA-256 and compacts legacy raw fingerprints on load', async () => {
+    const root = await useTempStorage();
+    const manifest = structuredClone(BUILTIN_MICRODUCK_MODEL.manifest);
+    manifest.modelId = 'compact-fingerprint-model';
+    manifest.displayName = 'Compact fingerprint model';
+    manifest.version = '1.0.0';
+    const model = await createSim2RealModel(manifest, 'alice');
+    const hugeRawPayload = JSON.stringify({
+      modelId: model.id,
+      trajectory: Array.from({ length: 4000 }, (_, i) => [i * 0.001, i * 0.002]),
+    });
+    expect(hugeRawPayload.length).toBeGreaterThan(40_000);
+    const expectedDigest = `sha256:${createHash('sha256').update(hugeRawPayload).digest('hex')}`;
+
+    const reserved = await reserveSim2RealRun(
+      {
+        modelId: model.id,
+        backend: 'local',
+        status: 'queued',
+        summary: 'reserved with huge raw fingerprint',
+      },
+      'alice',
+      { idempotencyKey: 'huge-key-1', requestFingerprint: hugeRawPayload },
+    );
+    expect(reserved.created).toBe(true);
+
+    const ledgerFile = path.join(root, 'sim2real.json');
+    const persisted = JSON.parse(await fs.readFile(ledgerFile, 'utf8')) as {
+      runs: Array<{ id: string; _requestFingerprint?: string }>;
+    };
+    const row = persisted.runs.find((item) => item.id === reserved.run.id);
+    expect(row?._requestFingerprint).toBe(expectedDigest);
+
+    // Simulate a legacy pre-upgrade ledger containing the raw unhashed JSON
+    // payload in _requestFingerprint. Loading and re-saving must compact it to
+    // the identical SHA-256 digest while preserving replay and conflict checks.
+    row!._requestFingerprint = hugeRawPayload;
+    await fs.writeFile(ledgerFile, JSON.stringify(persisted), 'utf8');
+    invalidateSim2RealStoreCacheForTest();
+
+    const found = await findSim2RealRunByIdempotency('huge-key-1', 'alice');
+    expect(found?.requestFingerprint).toBe(expectedDigest);
+
+    const replay = await reserveSim2RealRun(
+      {
+        modelId: model.id,
+        backend: 'local',
+        status: 'queued',
+        summary: 'replay with digested fingerprint',
+      },
+      'alice',
+      { idempotencyKey: 'huge-key-1', requestFingerprint: expectedDigest },
+    );
+    expect(replay.created).toBe(false);
+    expect(replay.run.id).toBe(reserved.run.id);
+
+    await expect(
+      reserveSim2RealRun(
+        {
+          modelId: model.id,
+          backend: 'local',
+          status: 'queued',
+          summary: 'conflict',
+        },
+        'alice',
+        { idempotencyKey: 'huge-key-1', requestFingerprint: '{"different":true}' },
+      ),
+    ).rejects.toMatchObject({ code: 'sim2real_run_idempotency_conflict' });
+
+    await updateSim2RealRun(reserved.run.id, { status: 'completed', summary: 'done' }, 'alice');
+    const compacted = JSON.parse(await fs.readFile(ledgerFile, 'utf8')) as {
+      runs: Array<{ id: string; _requestFingerprint?: string }>;
+    };
+    expect(compacted.runs.find((item) => item.id === reserved.run.id)?._requestFingerprint).toBe(
+      expectedDigest,
+    );
+  });
+
+  it('hydrates shared classroom GPU cuda and gpuName from verified runs when /healthz omits cuda, while live /healthz stays authoritative', async () => {
+    await useTempStorage();
+    const gpuUrl = 'http://127.0.0.1:19197/train';
+    const cpuUrl = 'http://127.0.0.1:19198/train';
+    const offlineUrl = 'http://127.0.0.1:19199/train';
+    const token = 'a'.repeat(40);
+    const gpuId = 'c1a55-' + createHash('sha256').update(gpuUrl).digest('hex').slice(0, 24);
+    const cpuId = 'c1a55-' + createHash('sha256').update(cpuUrl).digest('hex').slice(0, 24);
+    const offlineId = 'c1a55-' + createHash('sha256').update(offlineUrl).digest('hex').slice(0, 24);
+
+    vi.stubEnv('RDK_SIM2REAL_SHARED_GPU_URL', '');
+    vi.stubEnv('RDK_SIM2REAL_SHARED_GPU_TOKEN', '');
+    vi.stubEnv('RDK_SIM2REAL_SHARED_GPU_NAME', '');
+    vi.stubEnv(
+      'RDK_SIM2REAL_SHARED_GPU_POOL_JSON',
+      JSON.stringify([
+        { name: 'Classroom GPU 7', runnerUrl: gpuUrl, runnerToken: token },
+        { name: 'Classroom CPU', runnerUrl: cpuUrl, runnerToken: token },
+        { name: 'Classroom Offline', runnerUrl: offlineUrl, runnerToken: token },
+      ]),
+    );
+
+    const manifest = structuredClone(BUILTIN_MICRODUCK_MODEL.manifest);
+    manifest.modelId = 'shared-gpu-telemetry-model';
+    manifest.displayName = 'Shared GPU telemetry model';
+    manifest.version = '1.0.0';
+    const model = await createSim2RealModel(manifest, 'alice');
+
+    // Completed real CUDA run on GPU 7.
+    await createSim2RealRun(
+      {
+        modelId: model.id,
+        backend: 'local',
+        computeResourceId: gpuId,
+        status: 'completed',
+        mock: false,
+        summary: 'completed cuda run',
+        metrics: {
+          cuda: true,
+          trainingDevice: 'cuda',
+          trainingDeviceName: 'NVIDIA GeForce RTX 5090',
+        },
+        finishedAt: '2026-11-30T08:00:00.000Z',
+      },
+      'alice',
+    );
+    // Newer mock run must be ignored as hardware evidence.
+    await createSim2RealRun(
+      {
+        modelId: model.id,
+        backend: 'local',
+        computeResourceId: gpuId,
+        status: 'completed',
+        mock: true,
+        summary: 'mock run ignored',
+        metrics: { cuda: false, trainingDevice: 'cpu', trainingDeviceName: 'mock-cpu' },
+        finishedAt: '2026-11-30T09:00:00.000Z',
+      },
+      'alice',
+    );
+    // Completed real CPU run must set cuda: false without leaking "cpu" into gpuName.
+    await createSim2RealRun(
+      {
+        modelId: model.id,
+        backend: 'local',
+        computeResourceId: cpuId,
+        status: 'completed',
+        mock: false,
+        summary: 'completed cpu run',
+        metrics: { cuda: false, trainingDevice: 'cpu', trainingDeviceName: 'cpu' },
+        finishedAt: '2026-11-30T08:10:00.000Z',
+      },
+      'alice',
+    );
+    // Completed run on an offline worker must not hydrate while the worker is offline.
+    await createSim2RealRun(
+      {
+        modelId: model.id,
+        backend: 'local',
+        computeResourceId: offlineId,
+        status: 'completed',
+        mock: false,
+        summary: 'completed offline worker run',
+        metrics: { cuda: true, trainingDevice: 'cuda', trainingDeviceName: 'NVIDIA RTX 4090' },
+        finishedAt: '2026-11-30T08:20:00.000Z',
+      },
+      'alice',
+    );
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const target = String(input);
+      if (target.includes(':19199/')) {
+        return new Response(JSON.stringify({ ok: false }), { status: 503 });
+      }
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          mock: false,
+          engines: ['originman-reference-ppo'],
+          cuda: null,
+          maxConcurrentJobs: 2,
+          activeJobs: 0,
+          queuedJobs: 0,
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    });
+
+    try {
+      const listed = await listSim2RealComputeResources('bob', { refreshShared: true });
+      const gpu = listed.find((item) => item.id === gpuId);
+      const cpu = listed.find((item) => item.id === cpuId);
+      const offline = listed.find((item) => item.id === offlineId);
+
+      expect(gpu).toMatchObject({
+        status: 'online',
+        cuda: true,
+        gpuName: 'NVIDIA GeForce RTX 5090',
+      });
+      expect(cpu).toMatchObject({
+        status: 'online',
+        cuda: false,
+      });
+      expect(cpu?.gpuName).toBeUndefined();
+      expect(offline?.status).toBe('offline');
+      expect(offline?.cuda).toBeUndefined();
+      expect(offline?.gpuName).toBeUndefined();
+
+      expect(await getSim2RealComputeResource(gpuId, 'bob')).toMatchObject({
+        cuda: true,
+        gpuName: 'NVIDIA GeForce RTX 5090',
+      });
+      expect((await getSim2RealComputeResourceSecret(gpuId, 'bob'))?.resource).toMatchObject({
+        cuda: true,
+        gpuName: 'NVIDIA GeForce RTX 5090',
+      });
+
+      // Live /healthz explicit cuda: false must override observed ledger telemetry and clear gpuName.
+      const downgraded = await updateSim2RealComputeResource(
+        gpuId,
+        {
+          status: 'online',
+          mock: false,
+          cuda: false,
+          gpuName: undefined,
+          vramMb: undefined,
+          lastCheckedAt: new Date().toISOString(),
+        },
+        'bob',
+        { runnerUrl: gpuUrl, runnerToken: token },
+      );
+      expect(downgraded?.cuda).toBe(false);
+      expect(downgraded?.gpuName).toBeUndefined();
+
+      // Live /healthz explicit cuda: true + gpuName + vramMb must win over older ledger evidence.
+      const upgraded = await updateSim2RealComputeResource(
+        gpuId,
+        {
+          status: 'online',
+          mock: false,
+          cuda: true,
+          gpuName: 'NVIDIA H100',
+          vramMb: 81920,
+          lastCheckedAt: new Date().toISOString(),
+        },
+        'bob',
+        { runnerUrl: gpuUrl, runnerToken: token },
+      );
+      expect(upgraded).toMatchObject({
+        cuda: true,
+        gpuName: 'NVIDIA H100',
+        vramMb: 81920,
+      });
+
+      // Stale-while-revalidate: warm resource (checked 10s ago, within 60s window) must not stall
+      // GET /compute-resources when the background /healthz probe is slow.
+      const tenSecondsAgo = new Date(Date.now() - 10_000).toISOString();
+      await updateSim2RealComputeResource(
+        gpuId,
+        {
+          status: 'online',
+          mock: false,
+          cuda: true,
+          gpuName: 'NVIDIA H100',
+          lastCheckedAt: tenSecondsAgo,
+        },
+        'bob',
+        { runnerUrl: gpuUrl, runnerToken: token },
+      );
+      let releaseSlowProbe: (() => void) | undefined;
+      let slowProbeStarted = false;
+      fetchSpy.mockImplementation(async (input) => {
+        if (String(input).includes(gpuUrl.replace('/train', '/healthz'))) {
+          slowProbeStarted = true;
+          await new Promise<void>((resolve) => {
+            releaseSlowProbe = resolve;
+          });
+        }
+        return new Response(JSON.stringify({ ok: true, mock: false, cuda: true }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      });
+      const startedAt = Date.now();
+      const swrListed = await listSim2RealComputeResources('bob', { refreshShared: true });
+      const elapsedMs = Date.now() - startedAt;
+      expect(elapsedMs).toBeLessThan(500);
+      expect(slowProbeStarted).toBe(true);
+      expect(swrListed.find((item) => item.id === gpuId)?.status).toBe('online');
+      releaseSlowProbe?.();
+    } finally {
+      fetchSpy.mockRestore();
+      vi.unstubAllEnvs();
+    }
   });
 });

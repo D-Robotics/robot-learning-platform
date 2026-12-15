@@ -19,11 +19,13 @@ import hashlib
 import json
 import io
 import os
+import runpy
 import shutil
 import stat
 import sys
 import tempfile
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -329,6 +331,33 @@ class DriveEnabledContract(unittest.TestCase):
         self.assertIn("x: 0.0", content)
         self.assertIn("z: 0.0", content)
 
+    def test_stop_reclaims_publisher_or_reports_unconfirmed_on_write_failure(self):
+        self.agent._drive_state["active"] = True
+        with mock.patch.object(self.agent, "_write_drive_yaml", side_effect=OSError), \
+                mock.patch.object(self.agent, "_stop_drive_publisher", side_effect=[False, True]) as stop:
+            self.assertFalse(self.agent.drive_stop("operator-emergency-stop"))
+            self.assertTrue(self.agent.drive_status()["active"])
+            self.assertEqual(self.agent.drive_status()["lastStopReason"], "stop-unconfirmed")
+            self.assertTrue(self.agent.drive_stop("operator-emergency-stop"))
+            self.assertFalse(self.agent.drive_status()["active"])
+            self.assertEqual(stop.call_count, 2)
+
+    def test_publisher_rejects_expired_and_legacy_nonzero_commands(self):
+        modules = {
+            "rclpy": types.SimpleNamespace(),
+            "yaml": types.SimpleNamespace(safe_load=json.loads, YAMLError=ValueError),
+            "geometry_msgs.msg": types.SimpleNamespace(Twist=object),
+        }
+        with mock.patch.dict(sys.modules, modules):
+            read = runpy.run_path(os.path.join(HERE, "board-drive-publisher.py"))["read_cmd"]
+        with mock.patch.object(time, "monotonic", return_value=10.0):
+            for deadline, expected in [(11.0, 0.05), (10.0, 0.0), (None, 0.0)]:
+                command = {"linear": {"x": 0.05}}
+                if deadline is not None:
+                    command["expires_monotonic"] = deadline
+                with mock.patch.dict(read.__globals__, {"secure_read_text": lambda _: json.dumps(command)}):
+                    self.assertEqual(read()[:2], (expected, 0.0))
+
     def test_fixed_tmp_symlink_is_never_followed(self):
         """A legacy <target>.tmp symlink cannot redirect a command write."""
         outside = os.path.join(self.workdir, "outside.txt")
@@ -475,9 +504,9 @@ class DriveEnabledContract(unittest.TestCase):
             json.dump({"id": "custom-diff-drive", "runtime": {"decisionHz": 5}}, handle)
         agent = load_agent_module(enable_drive=True, profile_path=profile_path)
         self.assertEqual(agent.DRIVE_PUBLISH_HZ, 5)
-        self.agent.DRIVE_COMMAND_FILE = os.path.join(self.workdir, "cmd.yaml")
-        self.agent.DRIVE_PUBLISHER_READY = os.path.join(self.workdir, "pub.ready")
-        self.agent.DRIVE_PUBLISHER_SCRIPT = os.path.join(self.workdir, "nope.py")
+        agent.DRIVE_COMMAND_FILE = os.path.join(self.workdir, "cmd.yaml")
+        agent.DRIVE_PUBLISHER_READY = os.path.join(self.workdir, "pub.ready")
+        agent.DRIVE_PUBLISHER_SCRIPT = os.path.join(self.workdir, "nope.py")
 
         captured = {}
 
@@ -1027,6 +1056,696 @@ class ArmSdkEnabledContract(unittest.TestCase):
         self.assertFalse(result["wasMoving"])
         self.assertTrue(result["homed"])
         self.assertIn(("home",), self.fake.calls)
+
+
+class OriginManCpuBundleStagePreflightContract(unittest.TestCase):
+    def setUp(self):
+        self.agent = load_agent_module()
+        self.root = tempfile.mkdtemp(prefix="originman-stage-test-")
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def _make_zip(self, files):
+        import zipfile
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for name, content in files.items():
+                zf.writestr(name, content)
+        return buf.getvalue()
+
+    def test_stages_verified_bundle_and_parses_readonly_preflight(self):
+        policy_sha = "a" * 64
+        runner_stub = (
+            "import json, sys\n"
+            "assert '--preflight' in sys.argv and '--confirm' not in sys.argv\n"
+            "print('PREFLIGHT_PASS ' + json.dumps({'ok': True, 'mode': 'preflight', 'motorsTouched': False, 'batteryMv': 13100, 'blockers': []}))\n"
+        )
+        zbytes = self._make_zip({
+            "manifest.json": json.dumps({"runId": "run-stage-1", "policySha256": policy_sha}),
+            "act_onnx.py": runner_stub,
+        })
+        bsha = hashlib.sha256(zbytes).hexdigest()
+        res = self.agent.stage_and_preflight_originman_cpu_bundle(
+            {
+                "runId": "run-stage-1",
+                "bundleSha256": bsha,
+                "policySha256": policy_sha,
+                "bytesBase64": base64.b64encode(zbytes).decode("ascii"),
+            },
+            bundle_root=self.root,
+            python_bin=sys.executable,
+        )
+        self.assertTrue(res["ok"], res)
+        self.assertTrue(res["staged"])
+        self.assertTrue(res["preflightPassed"])
+        self.assertFalse(res["motorsTouched"])
+        self.assertFalse(res["motionAuthorized"])
+        self.assertFalse(res["authorizesDeployment"])
+        self.assertEqual(res["preflight"]["batteryMv"], 13100)
+        self.assertIn("--safe --confirm YES", res["nextSafeCommand"])
+
+    def test_rejects_digest_mismatch_and_path_traversal_before_disk_write(self):
+        policy_sha = "b" * 64
+        zbytes = self._make_zip({
+            "manifest.json": json.dumps({"runId": "run-bad", "policySha256": policy_sha}),
+            "act_onnx.py": "print('noop')\n",
+        })
+        bad_sha = self.agent.stage_and_preflight_originman_cpu_bundle(
+            {
+                "runId": "run-bad",
+                "bundleSha256": "0" * 64,
+                "policySha256": policy_sha,
+                "bytesBase64": base64.b64encode(zbytes).decode("ascii"),
+            },
+            bundle_root=self.root,
+            python_bin=sys.executable,
+        )
+        self.assertFalse(bad_sha["ok"])
+        self.assertEqual(bad_sha["error"], "ORIGINMAN_BUNDLE_SHA256_MISMATCH")
+        self.assertEqual(os.listdir(self.root), [])
+
+        trav_bytes = self._make_zip({
+            "../evil.txt": "pwned",
+            "manifest.json": json.dumps({"runId": "run-trav", "policySha256": policy_sha}),
+            "act_onnx.py": "print('noop')\n",
+        })
+        trav_res = self.agent.stage_and_preflight_originman_cpu_bundle(
+            {
+                "runId": "run-trav",
+                "bundleSha256": hashlib.sha256(trav_bytes).hexdigest(),
+                "policySha256": policy_sha,
+                "bytesBase64": base64.b64encode(trav_bytes).decode("ascii"),
+            },
+            bundle_root=self.root,
+            python_bin=sys.executable,
+        )
+        self.assertFalse(trav_res["ok"])
+        self.assertEqual(trav_res["error"], "ORIGINMAN_BUNDLE_UNSAFE_ARCHIVE")
+        self.assertEqual(os.listdir(self.root), [])
+
+    def test_surfaces_structured_preflight_blockers_without_failing_stage(self):
+        policy_sha = "c" * 64
+        runner_stub = (
+            "import json, sys\n"
+            "print('PREFLIGHT_FAIL ' + json.dumps({'ok': False, 'mode': 'preflight', 'motorsTouched': False, 'blockers': ['originman_service_active']}))\n"
+            "sys.exit(3)\n"
+        )
+        zbytes = self._make_zip({
+            "manifest.json": json.dumps({"runId": "run-blocker", "policySha256": policy_sha}),
+            "act_onnx.py": runner_stub,
+        })
+        res = self.agent.stage_and_preflight_originman_cpu_bundle(
+            {
+                "runId": "run-blocker",
+                "bundleSha256": hashlib.sha256(zbytes).hexdigest(),
+                "policySha256": policy_sha,
+                "bytesBase64": base64.b64encode(zbytes).decode("ascii"),
+            },
+            bundle_root=self.root,
+            python_bin=sys.executable,
+        )
+        self.assertTrue(res["ok"])
+        self.assertTrue(res["staged"])
+        self.assertFalse(res["preflightPassed"])
+        self.assertEqual(res["preflightExitCode"], 3)
+        self.assertEqual(res["preflight"]["blockers"], ["originman_service_active"])
+        self.assertNotIn("preflightToken", res)
+
+    def test_managed_run_requires_confirm_and_valid_preflight_token_then_captures_summary(self):
+        policy_bytes = b"fake-onnx-policy-bytes-v1"
+        policy_sha = hashlib.sha256(policy_bytes).hexdigest()
+        runner_stub = (
+            "import json, pathlib, sys\n"
+            "if '--preflight' in sys.argv:\n"
+            "  print('PREFLIGHT_PASS ' + json.dumps({'ok': True, 'mode': 'preflight', 'motorsTouched': False, 'batteryMv': 13200, 'blockers': []}))\n"
+            "  sys.exit(0)\n"
+            "assert '--confirm' in sys.argv and sys.argv[sys.argv.index('--confirm') + 1] == 'YES'\n"
+            "csv_path = sys.argv[sys.argv.index('--csv') + 1]\n"
+            "print('RUN_CONFIG ' + json.dumps({'alpha': 0.25, 'speed': 0.5, 'safePreset': '--safe' in sys.argv}), flush=True)\n"
+            "summary = {'runId': 'run-live-1', 'policySha256': '" + policy_sha + "', 'status': 'completed', 'stopReason': 'completed', 'frames': 120, 'seconds': 2.4, 'hz': 50.0, 'tiltPeakDeg': 4.2, 'alpha': 0.25, 'speed': 0.5}\n"
+            "pathlib.Path(csv_path + '.summary.json').write_text(json.dumps(summary), encoding='utf-8')\n"
+            "print('ACT_STOP ' + json.dumps(summary), flush=True)\n"
+        )
+        zbytes = self._make_zip({
+            "manifest.json": json.dumps({"runId": "run-live-1", "policySha256": policy_sha}),
+            "policy.onnx": policy_bytes,
+            "act_onnx.py": runner_stub,
+        })
+        staged = self.agent.stage_and_preflight_originman_cpu_bundle(
+            {
+                "runId": "run-live-1",
+                "bundleSha256": hashlib.sha256(zbytes).hexdigest(),
+                "policySha256": policy_sha,
+                "bytesBase64": base64.b64encode(zbytes).decode("ascii"),
+            },
+            bundle_root=self.root,
+            python_bin=sys.executable,
+        )
+        self.assertTrue(staged["preflightPassed"], staged)
+        token = staged["preflightToken"]
+        self.assertTrue(token)
+
+        # Must refuse without confirm == YES
+        no_confirm = self.agent.start_originman_cpu_bundle_run(
+            {"runId": "run-live-1", "preflightToken": token, "mode": "safe"},
+            bundle_root=self.root,
+            python_bin=sys.executable,
+            service_probe=lambda: False,
+        )
+        self.assertFalse(no_confirm["ok"])
+        self.assertEqual(no_confirm["error"], "ORIGINMAN_RUN_CONFIRM_REQUIRED")
+
+        # Must refuse with invalid token
+        bad_tok = self.agent.start_originman_cpu_bundle_run(
+            {"runId": "run-live-1", "preflightToken": "wrong", "confirm": "YES", "mode": "safe"},
+            bundle_root=self.root,
+            python_bin=sys.executable,
+            service_probe=lambda: False,
+        )
+        self.assertFalse(bad_tok["ok"])
+        self.assertEqual(bad_tok["error"], "ORIGINMAN_RUN_PREFLIGHT_EXPIRED")
+
+        # Must refuse when originman.service is active without opt-in stop
+        svc_busy = self.agent.start_originman_cpu_bundle_run(
+            {"runId": "run-live-1", "preflightToken": token, "confirm": "YES", "mode": "safe"},
+            bundle_root=self.root,
+            python_bin=sys.executable,
+            service_probe=lambda: True,
+        )
+        self.assertFalse(svc_busy["ok"])
+        self.assertEqual(svc_busy["error"], "ORIGINMAN_SERVICE_ACTIVE")
+
+        # Start with valid token + confirm + stopOriginmanService
+        stopped_calls = []
+        started = self.agent.start_originman_cpu_bundle_run(
+            {
+                "runId": "run-live-1",
+                "preflightToken": token,
+                "confirm": "YES",
+                "mode": "safe",
+                "stopOriginmanService": True,
+                "deviceId": "x5-demo-1",
+            },
+            bundle_root=self.root,
+            python_bin=sys.executable,
+            service_probe=lambda: True,
+            service_stopper=lambda: (stopped_calls.append(1) or True, "stopped"),
+        )
+        self.assertTrue(started["ok"], started)
+        self.assertEqual(len(stopped_calls), 1)
+        for _ in range(100):
+            snap = self.agent.originman_cpu_bundle_status(bundle_root=self.root)
+            if not snap["active"] and snap["state"] != "running":
+                break
+            time.sleep(0.03)
+        self.assertEqual(snap["state"], "completed", snap)
+        self.assertEqual(snap["boardRunPayload"]["source"], "board-agent-managed")
+        self.assertEqual(snap["boardRunPayload"]["frames"], 120)
+        self.assertEqual(snap["boardRunPayload"]["deviceId"], "x5-demo-1")
+
+        # Tampering policy.onnx must invalidate subsequent run with same token
+        with open(os.path.join(staged["stagedDir"], "policy.onnx"), "wb") as handle:
+            handle.write(b"tampered")
+        tampered = self.agent.start_originman_cpu_bundle_run(
+            {"runId": "run-live-1", "preflightToken": token, "confirm": "YES", "mode": "staged"},
+            bundle_root=self.root,
+            python_bin=sys.executable,
+            service_probe=lambda: False,
+        )
+        self.assertFalse(tampered["ok"])
+        self.assertEqual(tampered["error"], "ORIGINMAN_RUN_POLICY_TAMPERED")
+
+    def test_emergency_stop_halts_active_originman_run_and_invalidates_token(self):
+        policy_bytes = b"fake-onnx-stop-test"
+        policy_sha = hashlib.sha256(policy_bytes).hexdigest()
+        runner_stub = (
+            "import json, signal, sys, time\n"
+            "if '--preflight' in sys.argv:\n"
+            "  print('PREFLIGHT_PASS ' + json.dumps({'ok': True, 'mode': 'preflight', 'motorsTouched': False, 'blockers': []}))\n"
+            "  sys.exit(0)\n"
+            "def on_sigint(signum, frame):\n"
+            "  print('ACT_STOP ' + json.dumps({'runId': 'run-stop-1', 'policySha256': '" + policy_sha + "', 'status': 'stopped', 'stopReason': 'sigint', 'frames': 12}), flush=True)\n"
+            "  sys.exit(0)\n"
+            "signal.signal(signal.SIGINT, on_sigint)\n"
+            "print('RUN_CONFIG ' + json.dumps({'alpha': 0.25, 'speed': 0.5}), flush=True)\n"
+            "time.sleep(30)\n"
+        )
+        zbytes = self._make_zip({
+            "manifest.json": json.dumps({"runId": "run-stop-1", "policySha256": policy_sha}),
+            "policy.onnx": policy_bytes,
+            "act_onnx.py": runner_stub,
+        })
+        staged = self.agent.stage_and_preflight_originman_cpu_bundle(
+            {
+                "runId": "run-stop-1",
+                "bundleSha256": hashlib.sha256(zbytes).hexdigest(),
+                "policySha256": policy_sha,
+                "bytesBase64": base64.b64encode(zbytes).decode("ascii"),
+            },
+            bundle_root=self.root,
+            python_bin=sys.executable,
+        )
+        token = staged["preflightToken"]
+        started = self.agent.start_originman_cpu_bundle_run(
+            {"runId": "run-stop-1", "preflightToken": token, "confirm": "YES", "mode": "safe"},
+            bundle_root=self.root,
+            python_bin=sys.executable,
+            service_probe=lambda: False,
+        )
+        self.assertTrue(started["ok"], started)
+        time.sleep(0.15)
+        stopped = self.agent.stop_originman_cpu_bundle_run("operator-emergency")
+        self.assertTrue(stopped["ok"])
+        self.assertTrue(stopped["wasRunning"])
+        self.assertEqual(stopped["status"]["state"], "stopped")
+        # Token must be invalidated after stop
+        retry = self.agent.start_originman_cpu_bundle_run(
+            {"runId": "run-stop-1", "preflightToken": token, "confirm": "YES", "mode": "safe"},
+            bundle_root=self.root,
+            python_bin=sys.executable,
+            service_probe=lambda: False,
+        )
+        self.assertFalse(retry["ok"])
+        self.assertEqual(retry["error"], "ORIGINMAN_RUN_PREFLIGHT_EXPIRED")
+
+    def test_passive_calibration_check_and_apply_refreshes_joint_map_and_token(self):
+        policy_bytes = b"fake-onnx-cal-test"
+        policy_sha = hashlib.sha256(policy_bytes).hexdigest()
+        joint_map = {
+            "rad_per_pwm_default": 0.00418,
+            "joints": {"l_knee": {"servo": 3, "pwm_zero": 500, "sign": 1}},
+        }
+        runner_stub = (
+            "import json, pathlib, sys\n"
+            "if '--preflight' in sys.argv:\n"
+            "  print('PREFLIGHT_PASS ' + json.dumps({'ok': True, 'mode': 'preflight', 'motorsTouched': False, 'blockers': []}))\n"
+            "  sys.exit(0)\n"
+            "if '--calibrate-scale-check' in sys.argv:\n"
+            "  print('CALIBRATION_REPORT ' + json.dumps({'ok': True, 'motorsTouched': False, 'warnings': [], 'joints': {'l_knee': {'servo': 3, 'expectedPwmZero': 500, 'measuredPwmZero': 512, 'pwmZeroDrift': 12}}}))\n"
+            "  sys.exit(0)\n"
+            "if '--apply-calibration' in sys.argv:\n"
+            "  meas = json.loads(pathlib.Path(sys.argv[sys.argv.index('--apply-calibration') + 1]).read_text())\n"
+            "  out = pathlib.Path(sys.argv[sys.argv.index('--write-joint-map') + 1])\n"
+            "  jm = json.loads((pathlib.Path(sys.argv[sys.argv.index('--bundle') + 1]) / 'joint_map.json').read_text())\n"
+            "  for k, v in meas['neutral_pwm'].items(): jm['joints'][k]['pwm_zero'] = v\n"
+            "  out.write_text(json.dumps(jm))\n"
+            "  print('CALIBRATION_WRITTEN ' + json.dumps({'ok': True, 'outputPath': str(out), 'radPerPwm': 0.00418}))\n"
+            "  sys.exit(0)\n"
+        )
+        jm_bytes = json.dumps(joint_map).encode("utf-8")
+        sums = f"{hashlib.sha256(jm_bytes).hexdigest()}  joint_map.json\n{policy_sha}  policy.onnx\n"
+        zbytes = self._make_zip({
+            "manifest.json": json.dumps({"runId": "run-cal-1", "policySha256": policy_sha}),
+            "policy.onnx": policy_bytes,
+            "joint_map.json": jm_bytes,
+            "SHA256SUMS.txt": sums,
+            "act_onnx.py": runner_stub,
+        })
+        staged = self.agent.stage_and_preflight_originman_cpu_bundle(
+            {
+                "runId": "run-cal-1",
+                "bundleSha256": hashlib.sha256(zbytes).hexdigest(),
+                "policySha256": policy_sha,
+                "bytesBase64": base64.b64encode(zbytes).decode("ascii"),
+            },
+            bundle_root=self.root,
+            python_bin=sys.executable,
+        )
+        chk = self.agent.calibrate_originman_cpu_bundle(
+            {"runId": "run-cal-1", "action": "check"},
+            bundle_root=self.root,
+            python_bin=sys.executable,
+        )
+        self.assertTrue(chk["ok"], chk)
+        self.assertFalse(chk["motorsTouched"])
+        self.assertEqual(chk["report"]["joints"]["l_knee"]["measuredPwmZero"], 512)
+
+        # Reject out-of-range override
+        bad_apply = self.agent.calibrate_originman_cpu_bundle(
+            {"runId": "run-cal-1", "action": "apply", "pwmZeroOverrides": {"l_knee": 950}},
+            bundle_root=self.root,
+            python_bin=sys.executable,
+        )
+        self.assertFalse(bad_apply["ok"])
+        self.assertEqual(bad_apply["error"], "ORIGINMAN_CALIBRATE_OUT_OF_RANGE")
+
+        applied = self.agent.calibrate_originman_cpu_bundle(
+            {"runId": "run-cal-1", "action": "apply", "useLatestCheck": True},
+            bundle_root=self.root,
+            python_bin=sys.executable,
+        )
+        self.assertTrue(applied["ok"], applied)
+        self.assertTrue(applied["preflightPassed"])
+        self.assertTrue(applied.get("preflightToken"))
+        updated_jm = json.loads(open(os.path.join(staged["stagedDir"], "joint_map.json")).read())
+        self.assertEqual(updated_jm["joints"]["l_knee"]["pwm_zero"], 512.0)
+        self.assertTrue(os.path.isfile(os.path.join(staged["stagedDir"], "joint_map.json.pre-cal.bak")))
+
+    def test_env_check_and_prepare_bounds_wheel_dir(self):
+        snap = self.agent.originman_env_check(
+            bundle_root=self.root, python_bin=sys.executable, service_probe=lambda: True
+        )
+        self.assertTrue(snap["ok"])
+        self.assertIn("originman_service_active", snap["blockers"])
+        self.assertIn("live-run", snap["capabilities"])
+
+        bad_wheel = self.agent.originman_env_prepare(
+            {"installOnnxruntime": True, "wheelDir": "/etc"},
+            bundle_root=self.root,
+            python_bin=sys.executable,
+        )
+        self.assertFalse(bad_wheel["ok"])
+        self.assertEqual(bad_wheel["error"], "ORIGINMAN_ENV_INVALID_WHEEL_DIR")
+
+        pip_cmds = []
+        prep = self.agent.originman_env_prepare(
+            {"stopOriginmanService": True, "installOnnxruntime": True},
+            bundle_root=self.root,
+            python_bin=sys.executable,
+            service_stopper=lambda: (True, "stopped"),
+            service_probe=lambda: False,
+            pip_runner=lambda cmd: (pip_cmds.append(cmd) or True, "installed"),
+        )
+        self.assertTrue(prep["ok"], prep)
+        self.assertEqual(len(prep["actionsExecuted"]), 2)
+        self.assertTrue(any("onnxruntime<1.22" in arg for arg in pip_cmds[0]))
+
+    def test_env_check_zero_extra_deps_and_bidirectional_service_and_opencv(self):
+        # Missing onnxruntime must NOT block preflight when numpy is installed.
+        real_access = os.access
+        with mock.patch.object(self.agent.os.path, "exists", return_value=True), mock.patch.object(
+            self.agent.os,
+            "access",
+            side_effect=lambda p, m: True if p == "/dev/ttyS1" else real_access(p, m),
+        ):
+            shadow = os.path.join(self.root, "no_ort")
+            os.makedirs(shadow, exist_ok=True)
+            with open(os.path.join(shadow, "onnxruntime.py"), "w", encoding="utf-8") as fh:
+                fh.write("raise ImportError('no ort')\n")
+            prev_pp = os.environ.get("PYTHONPATH")
+            os.environ["PYTHONPATH"] = shadow + (":" + prev_pp if prev_pp else "")
+            try:
+                snap = self.agent.originman_env_check(
+                    bundle_root=self.root,
+                    python_bin=sys.executable,
+                    service_probe=lambda: False,
+                )
+            finally:
+                if prev_pp is None:
+                    os.environ.pop("PYTHONPATH", None)
+                else:
+                    os.environ["PYTHONPATH"] = prev_pp
+        self.assertTrue(snap["ok"])
+        self.assertEqual(snap["inferenceMode"], "numpy-mlp-fallback")
+        self.assertTrue(snap["zeroExtraDepsReady"])
+        self.assertNotIn("onnxruntime_missing", snap["blockers"])
+        self.assertIn("onnxruntime_optional_for_mlp", snap["optionalHints"])
+        self.assertTrue(snap["readyForPreflight"])
+        self.assertIn("originman_service_stopped", snap["teleopBlockers"])
+        self.assertIn("numpy-onnx-fallback", snap["capabilities"])
+
+        # Serial device present without RW permission must surface serial_permission_denied blocker.
+        with mock.patch.object(self.agent.os.path, "exists", return_value=True), mock.patch.object(
+            self.agent.os,
+            "access",
+            side_effect=lambda p, m: False if p == "/dev/ttyS1" else real_access(p, m),
+        ):
+            ro_snap = self.agent.originman_env_check(
+                bundle_root=self.root,
+                python_bin=sys.executable,
+                service_probe=lambda: False,
+            )
+        self.assertIn("serial_permission_denied", ro_snap["blockers"])
+        self.assertFalse(ro_snap["readyForPreflight"])
+
+        conflict = self.agent.originman_env_prepare(
+            {"stopOriginmanService": True, "startOriginmanService": True},
+            bundle_root=self.root,
+            python_bin=sys.executable,
+        )
+        self.assertFalse(conflict["ok"])
+        self.assertEqual(conflict["error"], "ORIGINMAN_ENV_CONFLICTING_SERVICE_ACTION")
+
+        pip_cmds = []
+        started_calls = []
+        prep = self.agent.originman_env_prepare(
+            {"startOriginmanService": True, "installOpencv": True},
+            bundle_root=self.root,
+            python_bin=sys.executable,
+            service_starter=lambda: (started_calls.append(1) or True, "started"),
+            service_probe=lambda: True,
+            pip_runner=lambda cmd: (pip_cmds.append(cmd) or True, "installed opencv"),
+        )
+        self.assertTrue(prep["ok"], prep)
+        self.assertEqual(len(started_calls), 1)
+        self.assertEqual([a["action"] for a in prep["actionsExecuted"]], ["startOriginmanService", "installOpencv"])
+        self.assertTrue(any("opencv-python-headless" in arg for arg in pip_cmds[0]))
+        self.assertTrue(prep["env"]["originmanServiceActive"])
+
+    def test_route_b_erofs_staging_config_guard_ros2_setup_and_py_packages_target(self):
+        import errno
+
+        policy_sha = "d" * 64
+        zbytes = self._make_zip({
+            "manifest.json": json.dumps({"runId": "run-erofs-1", "policySha256": policy_sha}),
+            "act_onnx.py": "print('noop')\n",
+        })
+        bsha = hashlib.sha256(zbytes).hexdigest()
+        with mock.patch.object(
+            self.agent.os,
+            "makedirs",
+            side_effect=OSError(errno.EROFS, "Read-only file system"),
+        ):
+            erofs_res = self.agent.stage_and_preflight_originman_cpu_bundle(
+                {
+                    "runId": "run-erofs-1",
+                    "bundleSha256": bsha,
+                    "policySha256": policy_sha,
+                    "bytesBase64": base64.b64encode(zbytes).decode("ascii"),
+                },
+                bundle_root=self.root,
+                python_bin=sys.executable,
+            )
+        self.assertFalse(erofs_res["ok"])
+        self.assertEqual(erofs_res["error"], "ORIGINMAN_BUNDLE_STAGE_FAILED")
+        self.assertIn("Read-only", erofs_res["detail"])
+
+        # _config_apply must refuse restart while an OriginMan live run is active.
+        with mock.patch.object(self.agent, "_originman_run_active", return_value=True):
+            refused = self.agent._config_apply({"RDK_SIM2REAL_BOARD_AGENT_ENABLE_DRIVE": True})
+        self.assertFalse(refused["ok"])
+        self.assertEqual(refused["error"], "motion-active")
+
+        # originman_env_check detects ROS2 via setup script even without ros2 in PATH
+        # and discovers packages installed in py_packages_dir.
+        fake_setup = os.path.join(self.root, "setup.bash")
+        with open(fake_setup, "w", encoding="utf-8") as fh:
+            fh.write("# fake ros2 setup\n")
+        py_pkg_dir = os.path.join(self.root, "py-packages")
+        os.makedirs(py_pkg_dir, exist_ok=True)
+        with open(os.path.join(py_pkg_dir, "ros_robot_controller_sdk.py"), "w", encoding="utf-8") as fh:
+            fh.write("SDK = True\n")
+        with mock.patch.object(self.agent.shutil, "which", return_value=None), mock.patch.object(
+            self.agent, "TROS_SETUP", fake_setup
+        ):
+            env_snap = self.agent.originman_env_check(
+                bundle_root=self.root,
+                python_bin=sys.executable,
+                service_probe=lambda: True,
+                py_packages_dir=py_pkg_dir,
+            )
+        self.assertTrue(env_snap["ros2Available"])
+        self.assertEqual(env_snap["ros2Setup"], fake_setup)
+        self.assertTrue(env_snap["hiwonderSdk"])
+        self.assertNotIn("ros2_unavailable", env_snap["teleopBlockers"])
+
+        # originman_env_prepare uses --target py_packages_dir when writable and allows /var/lib/rdk-board-agent wheels.
+        pip_cmds = []
+        real_isdir = os.path.isdir
+        with mock.patch.object(
+            self.agent.os.path,
+            "isdir",
+            side_effect=lambda p: p == "/var/lib/rdk-board-agent/wheels" or real_isdir(p),
+        ):
+            prep = self.agent.originman_env_prepare(
+                {"installOnnxruntime": True, "wheelDir": "/var/lib/rdk-board-agent/wheels"},
+                bundle_root=self.root,
+                python_bin=sys.executable,
+                service_probe=lambda: False,
+                pip_runner=lambda cmd: (pip_cmds.append(cmd) or True, "installed"),
+                py_packages_dir=py_pkg_dir,
+            )
+        self.assertTrue(prep["ok"], prep)
+        self.assertIn("--target", pip_cmds[0])
+        self.assertIn(py_pkg_dir, pip_cmds[0])
+        self.assertIn("/var/lib/rdk-board-agent/wheels", pip_cmds[0])
+
+    def test_hw_audit_atomic_start_estop_abort_calibration_bounds_teleop_mutex_and_crash_status(self):
+        policy_bytes = b"policy-audit-bytes"
+        policy_sha = hashlib.sha256(policy_bytes).hexdigest()
+        joint_map = {
+            "rad_per_pwm_default": 0.00418,
+            "joints": {
+                "l_knee": {"servo": 3, "pwm_zero": 500, "sign": 1},
+                "r_hand": {"servo": 18, "pwm_zero": None, "sign": None},
+            },
+        }
+        runner_stub = (
+            "import json, sys\n"
+            "if '--preflight' in sys.argv:\n"
+            "  print('PREFLIGHT_PASS ' + json.dumps({'ok': True, 'mode': 'preflight', 'motorsTouched': False, 'blockers': []}))\n"
+            "  sys.exit(0)\n"
+            "if '--calibrate-scale-check' in sys.argv:\n"
+            "  print('CALIBRATION_REPORT ' + json.dumps({'ok': True, 'motorsTouched': False, 'warnings': [], 'joints': {'l_knee': {'servo': 3, 'expectedPwmZero': 500, 'measuredPwmZero': 760}}}))\n"
+            "  sys.exit(0)\n"
+            "print('BATTERY_LOW 11900 mV < 12750 -> refusing motor drive', flush=True)\n"
+            "sys.exit(6)\n"
+        )
+        jm_bytes = json.dumps(joint_map).encode("utf-8")
+        sums = f"{hashlib.sha256(jm_bytes).hexdigest()}  joint_map.json\n{policy_sha}  policy.onnx\n"
+        zbytes = self._make_zip({
+            "manifest.json": json.dumps({"runId": "run-audit-1", "policySha256": policy_sha}),
+            "policy.onnx": policy_bytes,
+            "joint_map.json": jm_bytes,
+            "SHA256SUMS.txt": sums,
+            "act_onnx.py": runner_stub,
+        })
+        staged = self.agent.stage_and_preflight_originman_cpu_bundle(
+            {
+                "runId": "run-audit-1",
+                "bundleSha256": hashlib.sha256(zbytes).hexdigest(),
+                "policySha256": policy_sha,
+                "bytesBase64": base64.b64encode(zbytes).decode("ascii"),
+            },
+            bundle_root=self.root,
+            python_bin=sys.executable,
+        )
+        self.assertTrue(staged["ok"], staged)
+        token = staged["preflightToken"]
+
+        # 1. C3: useLatestCheck=True must ALSO enforce +/-180 PWM drift bounds (no bypass!).
+        chk = self.agent.calibrate_originman_cpu_bundle(
+            {"runId": "run-audit-1", "action": "check"},
+            bundle_root=self.root,
+            python_bin=sys.executable,
+        )
+        self.assertTrue(chk["ok"], chk)
+        bad_latest = self.agent.calibrate_originman_cpu_bundle(
+            {"runId": "run-audit-1", "action": "apply", "useLatestCheck": True},
+            bundle_root=self.root,
+            python_bin=sys.executable,
+        )
+        self.assertFalse(bad_latest["ok"])
+        self.assertEqual(bad_latest["error"], "ORIGINMAN_CALIBRATE_OUT_OF_RANGE")
+
+        # Null base pwm_zero on r_hand must not raise TypeError during override validation.
+        bad_hand = self.agent.calibrate_originman_cpu_bundle(
+            {"runId": "run-audit-1", "action": "apply", "pwmZeroOverrides": {"r_hand": 900}},
+            bundle_root=self.root,
+            python_bin=sys.executable,
+        )
+        self.assertFalse(bad_hand["ok"])
+        self.assertEqual(bad_hand["error"], "ORIGINMAN_CALIBRATE_OUT_OF_RANGE")
+
+        # 2. C1: E-STOP arriving during service_stopper aborts start before Popen; concurrent start returns BUSY.
+        def _estop_during_service_stop():
+            second = self.agent.start_originman_cpu_bundle_run(
+                {
+                    "runId": "run-audit-1",
+                    "policySha256": policy_sha,
+                    "preflightToken": token,
+                    "confirm": "YES",
+                    "mode": "safe",
+                },
+                bundle_root=self.root,
+                python_bin=sys.executable,
+                service_probe=lambda: False,
+            )
+            self.assertFalse(second["ok"])
+            self.assertEqual(second["error"], "ORIGINMAN_BUNDLE_BOARD_BUSY")
+            self.agent.stop_originman_cpu_bundle_run("operator-emergency-during-start")
+            return True, "stopped"
+
+        aborted = self.agent.start_originman_cpu_bundle_run(
+            {
+                "runId": "run-audit-1",
+                "policySha256": policy_sha,
+                "preflightToken": token,
+                "confirm": "YES",
+                "mode": "safe",
+                "stopOriginmanService": True,
+            },
+            bundle_root=self.root,
+            python_bin=sys.executable,
+            service_probe=lambda: True,
+            service_stopper=_estop_during_service_stop,
+        )
+        self.assertFalse(aborted["ok"])
+        self.assertEqual(aborted["error"], "ORIGINMAN_RUN_ABORTED_BY_ESTOP")
+
+        # 3. C2: Active teleop blocks live ONNX run, and stop_originman_cpu_bundle_run cross-stops teleop.
+        estop_calls = []
+
+        class FakeTeleop:
+            def status(self):
+                return {"leaseActive": True, "direction": "walk-forward"}
+
+            def emergency_stop(self, reason):
+                estop_calls.append(reason)
+                return 200, {"ok": True}
+
+            def shutdown(self):
+                pass
+
+        prev_teleop = self.agent._originman_teleop_controller
+        self.agent._originman_teleop_controller = FakeTeleop()
+        try:
+            blocked = self.agent.start_originman_cpu_bundle_run(
+                {
+                    "runId": "run-audit-1",
+                    "policySha256": policy_sha,
+                    "preflightToken": token,
+                    "confirm": "YES",
+                    "mode": "safe",
+                },
+                bundle_root=self.root,
+                python_bin=sys.executable,
+                service_probe=lambda: False,
+            )
+            self.assertFalse(blocked["ok"])
+            self.assertEqual(blocked["error"], "ORIGINMAN_BUNDLE_BOARD_BUSY")
+            self.agent.stop_originman_cpu_bundle_run("operator-stop")
+            self.assertEqual(estop_calls, ["operator-stop"])
+        finally:
+            self.agent._originman_teleop_controller = prev_teleop
+
+        # 4. C4 & M2: Non-zero pre-motion refusal (exit 6 BATTERY_LOW) records failed + battery_low, never completed!
+        started = self.agent.start_originman_cpu_bundle_run(
+            {
+                "runId": "run-audit-1",
+                "policySha256": policy_sha,
+                "preflightToken": token,
+                "confirm": "YES",
+                "mode": "safe",
+            },
+            bundle_root=self.root,
+            python_bin=sys.executable,
+            service_probe=lambda: False,
+        )
+        self.assertTrue(started["ok"], started)
+        deadline = time.time() + 5.0
+        snap = None
+        while time.time() < deadline:
+            snap = self.agent.originman_cpu_bundle_status(bundle_root=self.root)
+            if not snap.get("active") and snap.get("state") != "running":
+                break
+            time.sleep(0.05)
+        self.assertIsNotNone(snap)
+        self.assertEqual(snap["state"], "failed")
+        self.assertEqual(snap["boardRunPayload"]["status"], "failed")
+        self.assertIn("battery_low", snap["boardRunPayload"]["stopReason"])
 
 
 if __name__ == "__main__":

@@ -1,12 +1,26 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import type { Request } from 'express';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   encodeStudioWebCloudCookie,
   STUDIO_WEB_CLOUD_SESSION_COOKIE,
 } from './studio-cookie-auth.js';
 import { STUDIO_DIRECT_SESSION_COOKIES } from './studio-direct-relay.js';
-import { createStudioLoginRelayRouter } from './studio-login-relay.js';
+import {
+  createLocalAccountCredentialSource,
+  createLocalAccountSessionIssuer,
+  createLocalAccountStore,
+  type LocalAccountStore,
+} from './local-accounts.js';
+import {
+  createStudioLoginRelayRouter,
+  type Sim2RealAccountSessionIssuer,
+  type Sim2RealCredentialSource,
+  type StudioLoginAttemptReporter,
+} from './studio-login-relay.js';
 
 const SECRET = 'k'.repeat(48);
 const USER = { id: 'user-42', name: 'Alice', email: 'alice@example.com' };
@@ -289,5 +303,309 @@ describe('studio login relay routes', () => {
     }
     expect(cookies.filter((cookie) => cookie.startsWith('rdk_sso_web_session=;')).length).toBe(2);
     expect(joined).toContain('Max-Age=0');
+  });
+});
+
+describe('studio login relay with local credential sources', () => {
+  const SESSION_SECRET = 'local-session-secret-'.repeat(2);
+  const PASSWORD = 'correct-horse-battery';
+  const roots: string[] = [];
+
+  afterEach(async () => {
+    await Promise.all(roots.splice(0).map((root) => fs.rm(root, { recursive: true, force: true })));
+    vi.restoreAllMocks();
+  });
+
+  /** A real store behind the real credential source, with fast test hashes. */
+  async function localSource(): Promise<{
+    source: Sim2RealCredentialSource;
+    store: LocalAccountStore;
+  }> {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rdk-login-relay-'));
+    roots.push(dir);
+    const filePath = path.join(dir, 'local-accounts.json');
+    await fs.writeFile(
+      filePath,
+      `${JSON.stringify({ version: 1, revision: 0, updatedAt: new Date().toISOString(), accounts: [], invites: [] })}\n`,
+      { mode: 0o600 },
+    );
+    const store = createLocalAccountStore({
+      filePath,
+      scryptParams: { N: 1024, r: 8, p: 1, keyLength: 32 },
+    });
+    const { code } = await store.createInvite({ role: 'editor' });
+    await store.register({ username: 'alice', password: PASSWORD, inviteCode: code });
+    return { source: createLocalAccountCredentialSource(store), store };
+  }
+
+  function countingFetch(): { fetchImpl: typeof fetch; calls: () => number } {
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls += 1;
+      return studioLoginResponse();
+    }) as unknown as typeof fetch;
+    return { fetchImpl, calls: () => calls };
+  }
+
+  it('signs a store account in locally and never contacts the Studio shell', async () => {
+    process.env.RDK_SIM2REAL_STUDIO_SHELL_URL = 'https://studio.example';
+    const { source } = await localSource();
+    const upstream = countingFetch();
+    const attempts: Parameters<StudioLoginAttemptReporter>[0][] = [];
+    const router = createStudioLoginRelayRouter({
+      fetchImpl: upstream.fetchImpl,
+      credentialSources: [source],
+      issueAccountSession: createLocalAccountSessionIssuer({ secret: SESSION_SECRET }),
+      onLoginAttempt: (attempt) => attempts.push(attempt),
+    });
+    const result = await callRelay(router, {
+      path: '/api/sso/login',
+      method: 'POST',
+      body: { method: 'account', userName: 'alice', password: PASSWORD },
+    });
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({
+      ok: true,
+      identity: { accountId: 'local:alice', displayName: 'alice' },
+    });
+    expect(typeof result.body.sessionExpiresAt).toBe('number');
+    // Same session shape as the Studio relay: the adopted web-cloud cookie.
+    const setCookie = (result.headers['set-cookie'] ?? []).join('\n');
+    expect(setCookie).toContain(`${STUDIO_WEB_CLOUD_SESSION_COOKIE}=v1.`);
+    expect(setCookie).toContain('HttpOnly');
+    expect(setCookie).toContain('SameSite=Lax');
+    expect(upstream.calls()).toBe(0);
+    expect(attempts).toEqual([{ method: 'account', outcome: 'ok', statusCode: 200 }]);
+    delete process.env.RDK_SIM2REAL_STUDIO_SHELL_URL;
+  });
+
+  it('works on a deployment that has no Studio relay configured at all', async () => {
+    delete process.env.RDK_SIM2REAL_STUDIO_SHELL_URL;
+    delete process.env.RDK_SIM2REAL_PUBLIC_ORIGIN;
+    const { source } = await localSource();
+    const upstream = countingFetch();
+    const router = createStudioLoginRelayRouter({
+      fetchImpl: upstream.fetchImpl,
+      credentialSources: [source],
+      issueAccountSession: createLocalAccountSessionIssuer({ secret: SESSION_SECRET }),
+    });
+    const result = await callRelay(router, {
+      path: '/api/sso/login',
+      method: 'POST',
+      body: { method: 'account', userName: 'alice', password: PASSWORD },
+    });
+    expect(result.status).toBe(200);
+    expect((result.headers['set-cookie'] ?? []).join('\n')).toContain(
+      `${STUDIO_WEB_CLOUD_SESSION_COOKIE}=`,
+    );
+    expect(upstream.calls()).toBe(0);
+  });
+
+  it('rejects a wrong password with the generic 401 and without relaying', async () => {
+    process.env.RDK_SIM2REAL_STUDIO_SHELL_URL = 'https://studio.example';
+    const { source, store } = await localSource();
+    const upstream = countingFetch();
+    const attempts: Parameters<StudioLoginAttemptReporter>[0][] = [];
+    const router = createStudioLoginRelayRouter({
+      fetchImpl: upstream.fetchImpl,
+      credentialSources: [source],
+      issueAccountSession: createLocalAccountSessionIssuer({ secret: SESSION_SECRET }),
+      onLoginAttempt: (attempt) => attempts.push(attempt),
+    });
+    const wrong = await callRelay(router, {
+      path: '/api/sso/login',
+      method: 'POST',
+      body: { method: 'account', userName: 'alice', password: 'not-the-password' },
+    });
+    await store.revokeAccount('alice');
+    const revoked = await callRelay(router, {
+      path: '/api/sso/login',
+      method: 'POST',
+      body: { method: 'account', userName: 'alice', password: PASSWORD },
+    });
+    // Wrong password and revoked account are indistinguishable to the client.
+    expect(wrong.status).toBe(401);
+    expect(revoked.status).toBe(401);
+    expect(wrong.body).toEqual(revoked.body);
+    expect(wrong.body).toEqual({
+      ok: false,
+      error: 'SIM2REAL_LOGIN_REJECTED',
+      message: '账号或密码不正确。',
+    });
+    expect(wrong.headers['set-cookie']).toBeUndefined();
+    expect(upstream.calls()).toBe(0);
+    // Operators still see why, in the low-sensitivity telemetry hook only.
+    expect(attempts.map((attempt) => attempt.errorCode)).toEqual([
+      'SIM2REAL_LOGIN_REJECTED_CREDENTIALS',
+      'SIM2REAL_LOGIN_REJECTED_REVOKED',
+    ]);
+    delete process.env.RDK_SIM2REAL_STUDIO_SHELL_URL;
+  });
+
+  it('falls through to the Studio relay for an account no local source knows', async () => {
+    process.env.RDK_SIM2REAL_STUDIO_SHELL_URL = 'https://studio.example';
+    const { source } = await localSource();
+    const upstream = countingFetch();
+    const router = createStudioLoginRelayRouter({
+      fetchImpl: upstream.fetchImpl,
+      credentialSources: [source],
+      issueAccountSession: createLocalAccountSessionIssuer({ secret: SESSION_SECRET }),
+    });
+    const result = await callRelay(router, {
+      path: '/api/sso/login',
+      method: 'POST',
+      body: { method: 'account', userName: 'studio-user', password: 'studio-pw' },
+    });
+    expect(upstream.calls()).toBe(1);
+    expect(result.status).toBe(200);
+    expect((result.body.identity as Record<string, string>).accountId).toBe('user-42');
+  });
+
+  it('leaves sms and email logins to the Studio relay untouched', async () => {
+    process.env.RDK_SIM2REAL_STUDIO_SHELL_URL = 'https://studio.example';
+    const verify = vi.fn<Sim2RealCredentialSource['verify']>();
+    const upstream = countingFetch();
+    const router = createStudioLoginRelayRouter({
+      fetchImpl: upstream.fetchImpl,
+      credentialSources: [{ id: 'spy', verify }],
+      issueAccountSession: createLocalAccountSessionIssuer({ secret: SESSION_SECRET }),
+    });
+    const result = await callRelay(router, {
+      path: '/api/sso/login',
+      method: 'POST',
+      body: { method: 'sms', mobile: '13800000000', code: '123456' },
+    });
+    expect(verify).not.toHaveBeenCalled();
+    expect(upstream.calls()).toBe(1);
+    expect(result.status).toBe(200);
+    delete process.env.RDK_SIM2REAL_STUDIO_SHELL_URL;
+  });
+
+  it('fails closed with 503 when a source is unavailable instead of deferring to Studio', async () => {
+    process.env.RDK_SIM2REAL_STUDIO_SHELL_URL = 'https://studio.example';
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rdk-login-relay-'));
+    roots.push(dir);
+    // The store file was never provisioned: the source must refuse, not pass.
+    const missing = createLocalAccountCredentialSource(
+      createLocalAccountStore({
+        filePath: path.join(dir, 'local-accounts.json'),
+        scryptParams: { N: 1024, r: 8, p: 1, keyLength: 32 },
+      }),
+    );
+    const crashing: Sim2RealCredentialSource = {
+      id: 'crashing',
+      verify: async () => {
+        throw new Error('backend down');
+      },
+    };
+    const upstream = countingFetch();
+    const attempts: Parameters<StudioLoginAttemptReporter>[0][] = [];
+    const router = createStudioLoginRelayRouter({
+      fetchImpl: upstream.fetchImpl,
+      credentialSources: [missing, crashing],
+      issueAccountSession: createLocalAccountSessionIssuer({ secret: SESSION_SECRET }),
+      onLoginAttempt: (attempt) => attempts.push(attempt),
+    });
+    const result = await callRelay(router, {
+      path: '/api/sso/login',
+      method: 'POST',
+      body: { method: 'account', userName: 'alice', password: PASSWORD },
+    });
+    expect(result.status).toBe(503);
+    expect(result.body).toEqual({
+      ok: false,
+      error: 'SIM2REAL_LOGIN_ACCOUNT_SOURCE_UNAVAILABLE',
+      message: '账号服务暂时不可用，请稍后重试或联系管理员。',
+      retryable: true,
+    });
+    expect(upstream.calls()).toBe(0);
+    expect(attempts).toEqual([
+      { method: 'account', outcome: 'error', errorCode: 'LOCAL_ACCOUNT_STORE_MISSING' },
+    ]);
+    delete process.env.RDK_SIM2REAL_STUDIO_SHELL_URL;
+  });
+
+  it('answers 429 with Retry-After when a source throttles the caller', async () => {
+    process.env.RDK_SIM2REAL_STUDIO_SHELL_URL = 'https://studio.example';
+    const upstream = countingFetch();
+    const router = createStudioLoginRelayRouter({
+      fetchImpl: upstream.fetchImpl,
+      credentialSources: [
+        { id: 'throttling', verify: async () => ({ kind: 'throttled', retryAfterSeconds: 17.2 }) },
+      ],
+      issueAccountSession: createLocalAccountSessionIssuer({ secret: SESSION_SECRET }),
+    });
+    const result = await callRelay(router, {
+      path: '/api/sso/login',
+      method: 'POST',
+      body: { method: 'account', userName: 'alice', password: PASSWORD },
+    });
+    expect(result.status).toBe(429);
+    expect(result.headers['retry-after']).toEqual(['18']);
+    expect(result.body).toMatchObject({
+      ok: false,
+      error: 'SIM2REAL_LOGIN_THROTTLED',
+      retryable: true,
+    });
+    expect(upstream.calls()).toBe(0);
+    delete process.env.RDK_SIM2REAL_STUDIO_SHELL_URL;
+  });
+
+  it('refuses to sign in when the deployment cannot issue a session', async () => {
+    process.env.RDK_SIM2REAL_STUDIO_SHELL_URL = 'https://studio.example';
+    const { source } = await localSource();
+    const upstream = countingFetch();
+    const issuer: Sim2RealAccountSessionIssuer = () => null;
+    const router = createStudioLoginRelayRouter({
+      fetchImpl: upstream.fetchImpl,
+      credentialSources: [source],
+      issueAccountSession: issuer,
+    });
+    const result = await callRelay(router, {
+      path: '/api/sso/login',
+      method: 'POST',
+      body: { method: 'account', userName: 'alice', password: PASSWORD },
+    });
+    expect(result.status).toBe(503);
+    expect(result.body).toMatchObject({ ok: false, error: 'SIM2REAL_LOGIN_SESSION_UNAVAILABLE' });
+    expect(result.headers['set-cookie']).toBeUndefined();
+    expect(upstream.calls()).toBe(0);
+    delete process.env.RDK_SIM2REAL_STUDIO_SHELL_URL;
+  });
+
+  it('keeps the relay Studio-only when sources are given without a session issuer', async () => {
+    process.env.RDK_SIM2REAL_STUDIO_SHELL_URL = 'https://studio.example';
+    const { source } = await localSource();
+    const upstream = countingFetch();
+    const router = createStudioLoginRelayRouter({
+      fetchImpl: upstream.fetchImpl,
+      credentialSources: [source],
+    });
+    const result = await callRelay(router, {
+      path: '/api/sso/login',
+      method: 'POST',
+      body: { method: 'account', userName: 'alice', password: PASSWORD },
+    });
+    // Not consulted: the request takes the pre-existing Studio relay path.
+    expect(upstream.calls()).toBe(1);
+    expect((result.body.identity as Record<string, string>).accountId).toBe('user-42');
+    delete process.env.RDK_SIM2REAL_STUDIO_SHELL_URL;
+  });
+
+  it('passes the transport address to the source so brute force can be throttled', async () => {
+    const { source } = await localSource();
+    const verify = vi.fn(source.verify);
+    const router = createStudioLoginRelayRouter({
+      credentialSources: [{ id: 'spy', verify }],
+      issueAccountSession: createLocalAccountSessionIssuer({ secret: SESSION_SECRET }),
+    });
+    await callRelay(router, {
+      path: '/api/sso/login',
+      method: 'POST',
+      body: { method: 'account', userName: 'alice', password: PASSWORD },
+    });
+    expect(verify).toHaveBeenCalledTimes(1);
+    // The lightweight harness carries no socket, which resolves to 'unknown'.
+    expect(verify.mock.calls[0]?.[0]).toMatchObject({ userName: 'alice', clientKey: 'unknown' });
   });
 });

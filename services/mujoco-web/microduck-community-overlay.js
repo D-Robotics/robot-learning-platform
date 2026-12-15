@@ -1608,12 +1608,22 @@
     wall.addEventListener('click', openModal);
     document.body.append(wall);
 
+    const isEmbeddedFrame = () => {
+      try {
+        return window.self !== window.top;
+      } catch {
+        return true;
+      }
+    };
     const refreshVisibility = () => {
       translatePage();
       patchControlKeyLabels();
       mountTouchLandingHelp();
-      button.style.display = isLanding() ? 'inline-flex' : 'none';
-      wall.style.display = isLanding() ? 'none' : 'flex';
+      const embedded = isEmbeddedFrame();
+      // Inside the workbench iframe, keep the 3D robot canvas uncluttered:
+      // hide the large floating QR wall and cards so users can focus on simulation.
+      button.style.display = !embedded && isLanding() ? 'inline-flex' : 'none';
+      wall.style.display = !embedded && !isLanding() ? 'flex' : 'none';
       mobileControls?.refreshMobileVisibility();
     };
     refreshVisibility();

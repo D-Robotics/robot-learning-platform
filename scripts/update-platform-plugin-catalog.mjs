@@ -9,6 +9,10 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { format, resolveConfig } from 'prettier';
+import {
+  CORE_DEPLOYMENT_RECORD_BOARD_RUN_TOOL,
+  DEPLOYMENT_RECORD_BOARD_RUN_TOOL,
+} from '../plugins/rdk-robot-learning-platform/scripts/experience-tool-catalog.mjs';
 
 const args = process.argv.slice(2);
 if (args.some((arg) => !['--check', '--help', '-h'].includes(arg))) {
@@ -41,7 +45,10 @@ if (args.some((arg) => !['--check', '--help', '-h'].includes(arg))) {
     return schema.type ?? 'any';
   };
   const escapeCell = (value) => String(value).replaceAll('|', '\\|').replaceAll('\n', ' ');
-  const rows = tools.map((tool) => {
+  const pluginTools = tools.map((tool) =>
+    tool.name === CORE_DEPLOYMENT_RECORD_BOARD_RUN_TOOL ? DEPLOYMENT_RECORD_BOARD_RUN_TOOL : tool,
+  );
+  const rows = pluginTools.map((tool) => {
     const required = tool.inputSchema.required ?? [];
     const properties = Object.entries(tool.inputSchema.properties ?? {}).map(
       ([name, schema]) => `\`${name}${required.includes(name) ? '*' : ''}: ${schemaText(schema)}\``,
@@ -51,7 +58,7 @@ if (args.some((arg) => !['--check', '--help', '-h'].includes(arg))) {
   const markdown = [
     '# MCP 工具目录（由仓库契约生成）',
     '',
-    `当前同源目录共 ${tools.length} 个工具；JSON 全量 descriptor（含 schema/annotation）见 [tool-catalog.json](tool-catalog.json)。`,
+    `下表列出插件中对应平台核心能力的 ${pluginTools.length} 个工具。平台核心的完整描述符见 [tool-catalog.json](tool-catalog.json)。`,
     '',
     '生成真源：目标仓库 `server/agent-runtime/dsh-capability-tools.ts`、`dsh-capability-handlers.ts`、`services/duck-lab-mcp/server.ts`。在 `RDK_ROBOT_LEARNING_PLATFORM_ROOT` 执行：',
     '',
@@ -60,11 +67,11 @@ if (args.some((arg) => !['--check', '--help', '-h'].includes(arg))) {
     'node --import tsx/esm scripts/update-platform-plugin-catalog.mjs --check',
     '```',
     '',
-    '安装后以实际 `tools/list` 为准；插件验证对 JSON 快照与实际目录的 schema/annotation 做完整比较。生成不联系平台。',
+    '安装后以实际 `tools/list` 为准。插件登记真机运行使用 `rdk_record_board_run`，平台核心仍使用 `rdk_deployment_record_board_run`。生成不联系平台。',
     '',
     '## 输入和标注',
     '',
-    '`*` 是 MCP schema.required 字段；schema 是类型提示，不替代 handler/API 的业务必填校验。所有工具允许额外字段，但 handler 不保证透传任意字段。',
+    '`*` 是 MCP schema.required 字段；schema 是类型提示，不替代 handler/API 的业务必填校验。额外字段以各工具 Schema 为准。',
     '',
     '已知 handler 额外条件：`rdk_device_connect` 需要 connectionId；`rdk_board_policy_start` 需要数值 direction；`rdk_board_arm_move` 需要数值 x/y/z（mm）；`rdk_board_arm_gripper` 需要 action=open|close 及正数 value。dataset_register 接受 sha256；policy_load 接受 artifactSha256；station 类工具接受可选 deviceId。',
     '',

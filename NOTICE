@@ -1,0 +1,9 @@
+RDK Robot Learning Platform (@d-robotics/robot-learning-platform)
+Copyright 2025-2026 D-Robotics
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+Third-party integration notices and optional external dependencies are
+documented in THIRD_PARTY_NOTICES.md.
+
+Note: Before tagging a public release, confirm the final corporate legal entity
+string with release governance if a jurisdiction-specific suffix is required.

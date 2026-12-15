@@ -133,7 +133,7 @@ describe('response compression middleware', () => {
     expect(revalidated.body.length).toBe(0);
     expect(revalidated.headers['content-encoding']).toBeUndefined();
     expect(revalidated.headers['content-length']).toBeUndefined();
-    expect(revalidated.headers['cache-control']).toBe('public, max-age=0');
+    expect(revalidated.headers['cache-control']).toBe('no-cache');
     expect(String(revalidated.headers.vary)).toMatch(/accept-encoding/i);
     const stale = await httpGet(base + '/theme-boot.js', 'gzip', {
       'if-none-match': '"stale-etag"',
@@ -141,6 +141,31 @@ describe('response compression middleware', () => {
     expect(stale.status).toBe(200);
     expect(stale.headers['content-encoding']).toBe('gzip');
   });
+
+  it.each(['app.js', 'experiment-page.mjs', 'app.css'])(
+    'revalidates versioned workbench asset %s identically with and without gzip',
+    async (file) => {
+      const base = await startApp(
+        express.static(PUBLIC_ROOT, {
+          setHeaders: (response) => response.setHeader('Cache-Control', 'no-cache'),
+        }),
+      );
+      const url = `${base}/${file}?v=release-86`;
+      const plain = await httpGet(url, 'identity');
+      const compressed = await httpGet(url, 'gzip');
+      expect(plain.status).toBe(200);
+      expect(compressed.status).toBe(200);
+      expect(compressed.headers['cache-control']).toBe(plain.headers['cache-control']);
+      expect(compressed.headers['cache-control']).toBe('no-cache');
+      expect(zlib.gunzipSync(compressed.body)).toEqual(plain.body);
+      const cached = await httpGet(url, 'gzip', {
+        'if-none-match': String(compressed.headers.etag),
+      });
+      expect(cached.status).toBe(304);
+      expect(cached.body.length).toBe(0);
+      expect(cached.headers['cache-control']).toBe('no-cache');
+    },
+  );
 
   it('compresses a JSON response for gzip-capable clients', async () => {
     const base = await startApp(express.json());
@@ -178,5 +203,42 @@ describe('response compression middleware', () => {
       headers: { 'Accept-Encoding': 'gzip' },
     });
     expect(String(response.headers.get('vary'))).toMatch(/accept-encoding/i);
+  });
+
+  it('delegates /originbot-dashboard.html to the dynamic route handler even under gzip', async () => {
+    const app = express();
+    app.use(createResponseCompressionMiddleware());
+    app.get('/originbot-dashboard.html', (_req, res) => {
+      res.type('html').send('<meta name="rdk-sim2real-base-path" content="/sim2real">');
+    });
+    const base = await new Promise<string>((resolve) => {
+      server = app.listen(0, '127.0.0.1', () => {
+        resolve(`http://127.0.0.1:${(server!.address() as AddressInfo).port}`);
+      });
+    });
+    const raw = await httpGet(base + '/originbot-dashboard.html', 'gzip');
+    expect(raw.status).toBe(200);
+    const body =
+      raw.headers['content-encoding'] === 'gzip'
+        ? zlib.gunzipSync(raw.body).toString('utf8')
+        : raw.body.toString('utf8');
+    expect(body).toContain('content="/sim2real"');
+    expect(body).not.toContain('__RDK_SIM2REAL_BASE_PATH__');
+  });
+
+  it('delegates /workshop.html to the dynamic redirect route even under gzip', async () => {
+    const app = express();
+    app.use(createResponseCompressionMiddleware());
+    app.get('/workshop.html', (_req, res) => {
+      res.redirect(302, '/?robot=originman#train');
+    });
+    const base = await new Promise<string>((resolve) => {
+      server = app.listen(0, '127.0.0.1', () => {
+        resolve(`http://127.0.0.1:${(server!.address() as AddressInfo).port}`);
+      });
+    });
+    const raw = await httpGet(base + '/workshop.html?course=dance', 'gzip');
+    expect(raw.status).toBe(302);
+    expect(raw.headers.location).toBe('/?robot=originman#train');
   });
 });

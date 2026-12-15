@@ -11,6 +11,11 @@ import {
   protectWindowsBinding,
   unprotectWindowsBinding,
 } from '../plugins/rdk-robot-learning-platform/windows-binding.mjs';
+import {
+  STUDIO_READONLY_TOOLS,
+  STUDIO_REQUEST_TIMEOUT_MS,
+  createMcpConfiguration,
+} from '../plugins/rdk-robot-learning-platform/configure.mjs';
 test('Windows launch selects the authenticated workflow, preserving paths with spaces and Unicode', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rdk Windows 插件 '));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -79,6 +84,28 @@ test('Windows DPAPI contract is CurrentUser, stdin-only, and cannot decrypt unde
   );
 });
 
+test('Windows Studio MCP configuration preserves Unicode paths, 150s timeout, and 48-tool pure-readonly allowlist', () => {
+  const root = 'C:\\Users\\张同学\\.rdkstudio\\plugins\\rdk-robot-learning-platform';
+  const nodePath =
+    'C:\\Users\\张同学\\.rdkstudio\\plugins\\rdk-robot-learning-platform\\mcp\\runtime\\node.exe';
+  const config = createMcpConfiguration({
+    root,
+    nodePath,
+    platform: 'win32',
+    studioPermissions: true,
+  });
+  const server = config.mcpServers['rdk-robot-learning-platform'];
+  assert.equal(server.command, nodePath);
+  assert.deepEqual(server.args, [root + '\\scripts\\experience-mcp.mjs']);
+  assert.equal(server.requestTimeoutMs, STUDIO_REQUEST_TIMEOUT_MS);
+  assert.equal(Object.keys(server.permissions.tools).length, STUDIO_READONLY_TOOLS.length);
+  assert.equal(server.permissions.tools.rdk_compute_resources_list, 'readonly');
+  assert.equal(server.permissions.tools.rdk_auth_status, 'readonly');
+  assert.equal(server.permissions.tools.rdk_compute_resource_register, undefined);
+  assert.equal(server.permissions.tools.rdk_auth_login, undefined);
+  assert.equal(server.permissions.tools.rdk_training_submit, undefined);
+});
+
 test(
   'Windows runs the Qoder CMD installer and starts the configured MCP from its import ZIP',
   {
@@ -132,6 +159,7 @@ test(
     assert.ifError(installation.error);
     assert.equal(installation.status, 0, installation.stdout + installation.stderr);
     const archive = path.join(root, 'Qoder本机导入包.zip');
+    assert.ok(fs.existsSync(archive), installation.stdout + installation.stderr);
     const extracted = path.join(temp, '导入后');
     const unzip = spawnSync(
       'powershell.exe',
@@ -139,7 +167,7 @@ test(
         '-NoProfile',
         '-NonInteractive',
         '-Command',
-        'Expand-Archive -LiteralPath $env:RDK_TEST_ZIP -DestinationPath $env:RDK_TEST_EXTRACT',
+        "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::ExtractToDirectory($env:RDK_TEST_ZIP, $env:RDK_TEST_EXTRACT)",
       ],
       {
         env: { ...process.env, RDK_TEST_ZIP: archive, RDK_TEST_EXTRACT: extracted },
@@ -151,6 +179,13 @@ test(
     assert.ifError(unzip.error);
     assert.equal(unzip.status, 0, unzip.stderr);
     const importedRoot = path.join(extracted, 'rdk-robot-learning-platform');
+    assert.ok(
+      fs.existsSync(path.join(importedRoot, '.mcp.json')),
+      unzip.stdout +
+        unzip.stderr +
+        ' extracted entries: ' +
+        JSON.stringify(fs.readdirSync(extracted)),
+    );
     const config = JSON.parse(fs.readFileSync(path.join(importedRoot, '.mcp.json'), 'utf8'));
     const entry = config.mcpServers['rdk-robot-learning-platform'];
     assert.equal(entry.args[0], path.join(root, 'scripts/experience-mcp.mjs'));

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import {
   createDeviceConnection,
+  deployBoardAgentOverSsh,
   listDeviceConnections,
   markConnectionCheck,
 } from './board-tunnel-manager.js';
@@ -203,5 +204,74 @@ describe('device connection registry integrity', () => {
         }),
       ]),
     );
+  });
+});
+
+describe('one-click SSH board agent deploy', () => {
+  it('runs install, deploy, and enable in strict order with non-interactive SSH env', async () => {
+    await fixture();
+    const created = await createDeviceConnection({
+      host: 'x5-lab.example.test',
+      port: 2222,
+      username: 'root',
+    });
+    expect(created).not.toMatchObject({ error: expect.anything() });
+    if ('error' in created) return;
+
+    const calls: Array<{ script: string; args: string[]; target?: string; port?: string }> = [];
+    const result = await deployBoardAgentOverSsh(created.id, undefined, {
+      profile: 'rdk-x5-originbot-real.json',
+      reconnect: false,
+      runner: async (scriptPath, args, env) => {
+        calls.push({
+          script: path.basename(scriptPath),
+          args,
+          target: env.RDK_X5_SSH_TARGET,
+          port: env.RDK_X5_SSH_PORT,
+        });
+        return { ok: true, output: `done ${path.basename(scriptPath)}` };
+      },
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      deployed: true,
+      restarted: true,
+      profile: 'rdk-x5-originbot-real.json',
+    });
+    expect(calls).toEqual([
+      {
+        script: 'install-x5-board-agent.sh',
+        args: [],
+        target: 'root@x5-lab.example.test',
+        port: '2222',
+      },
+      {
+        script: 'deploy-x5-board-agent.sh',
+        args: [],
+        target: 'root@x5-lab.example.test',
+        port: '2222',
+      },
+      {
+        script: 'install-x5-board-agent.sh',
+        args: ['--enable'],
+        target: 'root@x5-lab.example.test',
+        port: '2222',
+      },
+    ]);
+
+    const badProfile = await deployBoardAgentOverSsh(created.id, undefined, {
+      profile: '../evil.json',
+      reconnect: false,
+    });
+    expect(badProfile).toMatchObject({ error: 'INVALID_PROFILE' });
+
+    const failed = await deployBoardAgentOverSsh(created.id, undefined, {
+      reconnect: false,
+      runner: async (scriptPath) =>
+        scriptPath.endsWith('deploy-x5-board-agent.sh')
+          ? { ok: false, output: 'Permission denied' }
+          : { ok: true, output: 'ok' },
+    });
+    expect(failed).toMatchObject({ error: 'DEPLOY_FAILED' });
   });
 });

@@ -1,17 +1,22 @@
 import { createHash } from 'node:crypto';
-import { DANCE_TRAINING_TOOLS } from './dance-training.mjs';
-import { resolveOriginmanDanceConfig } from './originman-dance-config.mjs';
+import { DANCE_CONFIG_SCHEMA } from './dance-training.mjs';
+import {
+  DANCE_SECTION_TYPES,
+  DANCE_SECTION_LABELS,
+  resolveOriginmanDanceConfig,
+} from './originman-dance-config.mjs';
 import { rewardChangeText } from './dance-coaching.mjs';
 import { PluginRequestError } from './plugin-errors.mjs';
 
 export const ORIGINMAN_DANCE_DRAFT_TOOL = {
   name: 'rdk_originman_dance_draft',
   description:
-    '仅在学员要求整理编舞草案时使用。算力离线、询问下一步、开始训练或改参时，用rdk_learning_guide。草案支持80–140 BPM、每段4/8/16拍、交替摆臂/换重心/下蹲起身/展开定格和0.25–1幅度，默认50万步，8192步用于流程快检。草案只回显配置。',
+    '学员只想预览舞蹈训练配方或整理编舞草案时使用。算力离线、询问下一步、开始训练或改参时，用rdk_learning_guide。草案支持80–140 BPM、每段4/8/16拍、动作库中的10种动作和0.25–1幅度，默认50万步，8192步用于流程快检。草案只回显配置。',
   inputSchema: {
     type: 'object',
     properties: {
-      schemaVersion: { type: 'integer', const: 1 },
+      schemaVersion: { type: 'integer', const: 1, default: 1 },
+      compositionMode: { type: 'string', enum: ['preset', 'custom'] },
       title: { type: 'string', minLength: 1, maxLength: 80 },
       bpm: { type: 'number', minimum: 80, maximum: 140 },
       sections: {
@@ -23,7 +28,7 @@ export const ORIGINMAN_DANCE_DRAFT_TOOL = {
           properties: {
             type: {
               type: 'string',
-              enum: ['alternating-arms', 'weight-shift', 'squat-rise', 'open-pose'],
+              enum: DANCE_SECTION_TYPES,
             },
             beats: { type: 'integer', enum: [4, 8, 16] },
             intensity: { type: 'number', minimum: 0.25, maximum: 1 },
@@ -35,7 +40,7 @@ export const ORIGINMAN_DANCE_DRAFT_TOOL = {
       seed: { type: 'integer', minimum: 0, maximum: 2147483647 },
       trainingSteps: { type: 'integer', minimum: 8192, maximum: 2000000, default: 500000 },
     },
-    required: ['schemaVersion', 'title', 'bpm', 'sections'],
+    required: ['title', 'bpm', 'sections'],
     additionalProperties: false,
   },
   annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
@@ -43,7 +48,18 @@ export const ORIGINMAN_DANCE_DRAFT_TOOL = {
 
 const danceFields = ORIGINMAN_DANCE_DRAFT_TOOL.inputSchema.properties;
 const sectionFields = danceFields.sections.items.properties;
-const danceSchema = DANCE_TRAINING_TOOLS[0].inputSchema.properties.dance;
+const compactRewardTuning = { type: 'object', additionalProperties: { type: 'number' } };
+const danceSchema = {
+  ...DANCE_CONFIG_SCHEMA,
+  properties: {
+    ...DANCE_CONFIG_SCHEMA.properties,
+    rewardTuning: compactRewardTuning,
+  },
+};
+const compactDanceChangesSchema = {
+  ...danceSchema,
+  required: [],
+};
 const runIdField = { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$' };
 const knownRobotNames = {
   microduck: 'MicroDuck',
@@ -78,10 +94,7 @@ function genericTraining(answers, robotId) {
       platformView: 'train/prepare',
       robotId: target,
       recipe,
-      studentReply:
-        target === 'originman' && !imitation
-          ? 'OriginMan 有舞蹈和受扰恢复两个仿真课程。先选择目标并核对对应策略契约，进入相应课程后再选算力。'
-          : `先在${knownRobotNames[target]}的「模型与契约」核对观测、动作和频率，再确认${label}的任务、数据与 Worker 支持。当前适配和资源状态待检查。`,
+      studentReply: `先在${knownRobotNames[target]}的「模型与契约」核对观测、动作和频率，再确认${label}的任务、数据与 Worker 支持。当前适配和资源状态待检查。`,
     };
   if (imitation) {
     const engine = answers.engine ?? 'act';
@@ -129,8 +142,8 @@ const learningFields = {
       'evaluation',
       'replay',
       'deployment',
+      'reference-track',
       'dance',
-      'recovery',
     ],
   },
   robot: { type: 'string', minLength: 1, maxLength: 120 },
@@ -145,7 +158,7 @@ const learningFields = {
   contextId: runIdField,
   modelId: { type: 'string', minLength: 1, maxLength: 160 },
   dance: danceSchema,
-  changes: { ...danceSchema, required: [] },
+  changes: compactDanceChangesSchema,
   sectionEdits: {
     type: 'array',
     minItems: 1,
@@ -171,7 +184,7 @@ const learningFields = {
 export const LEARNING_GUIDE_TOOL = {
   name: 'rdk_learning_guide',
   description:
-    '看舞蹈结果、问下一轮怎么调或指定第几段时，用 intent:results、原 runId 和可选 section。按逐段评测给出单变量建议，用户要求采用时才预览。机器人学习的默认引导。通用强化学习、模仿学习请传已知机型；明确选择 ACT 或扩散策略时传 engine。重新开始用 intent:new；继续或看看效果用 intent:results，有实验标识传 contextId，有运行标识传 runId，均未知时提供账号内最近记录供选择。舞蹈改参用 intent:retry 和原 runId，changes 只传要改的字段，单段用 sectionEdits（段号从1开始），支持 modelId、numEnvs、computeResourceId。每次只补一个缺项；仅在用户确认当前配方并要求开始时传 confirmed:true。此工具只读。',
+    '机器人学习只读默认引导（通用 RL/模仿学习、舞蹈结果分析与单段改参）。新实验 intent:new；查结果/调参建议 intent:results+runId（可选 section）；改参重训 intent:retry+runId（changes 仅传变动项，单段用 sectionEdits 段号从 1 起）。每次只补一个缺项；仅用户明确确认当前配方后传 confirmed:true。',
   inputSchema: { type: 'object', properties: learningFields, additionalProperties: false },
   annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 };
@@ -365,10 +378,39 @@ export function learningGuide(answers = {}, { operationId, previous } = {}) {
   if (!answers.task)
     return progress(
       'task',
-      '你想从哪一步开始？可以试仿真和录制、训练策略、评测和回放，或做真机部署预检。',
+      '你想从哪一步开始？直接回序号或说明需求即可：\n1. 仿真与录制（MicroDuck / OriginMan 预览）\n2. OriginMan 舞蹈 Workshop（预置舞蹈 / 自由编排 / 训练）\n3. 查看已有训练、评测与回放\n4. 真机连接与部署预检',
+      {
+        choices: [
+          '仿真与录制（MicroDuck / OriginMan 预览）',
+          'OriginMan 舞蹈 Workshop（预置舞蹈 / 自由编排 / 训练）',
+          '查看已有训练、评测与回放',
+          '真机连接与部署预检',
+        ],
+        delivery:
+          '回答简洁干脆（不超过 120 字），直接展示 studentReply 中的编号选项等待用户选择，不展开长篇说明，不调用无关插件。',
+      },
     );
   const robotKey = answers.robot?.trim().toLowerCase().replace(/\s+/g, '-');
   const robotId = Object.hasOwn(knownRobotNames, robotKey) ? robotKey : null;
+  if (
+    answers.task === 'reference-track' ||
+    (answers.task === 'reinforcement' &&
+      robotId === 'originman' &&
+      !answers.engine &&
+      answers.target !== 'hardware')
+  ) {
+    if (answers.target === 'hardware' || (answers.robot && robotId !== 'originman'))
+      throw Error('参考轨迹跟跳课程使用 OriginMan 仿真。');
+    return progress(
+      'platform-task',
+      '先选一支预置舞蹈，预览轨迹，选好算力后跑快检。完成后查看本轮评测、回放和 ONNX 策略。',
+      {
+        platformView: 'reference-track',
+        robotId: 'originman',
+        taskId: 'originman-reference-track',
+      },
+    );
+  }
   if (trainingModes.includes(answers.task)) {
     const { studentReply, ...context } = genericTraining(answers, robotId);
     return progress('platform-training', studentReply, {
@@ -382,7 +424,10 @@ export function learningGuide(answers = {}, { operationId, previous } = {}) {
       '在「证据与记录」选择上传数据集，或在数据集详情下载已托管文件。平台文件需要登录后操作。',
     ],
     overview: ['overview', '打开工作台后，可以按机型和任务选择仿真、训练或评测。'],
-    simulation: ['simulate', '在仿真工作台选择机器人和场景，可以试玩或录制动作。'],
+    simulation:
+      robotId === 'originman'
+        ? ['classroom', '打开舞蹈课堂可看教学回放，也可开始参考轨迹跟跳。']
+        : ['simulate', '在仿真工作台选择机器人和场景，可以试玩或录制动作。'],
     evaluation: ['evaluate', '在评测工作台选定策略和评测条件，再查看本轮结果。'],
     replay: ['records', '在记录工作台选择要查看的轨迹或运行。'],
     deployment: [
@@ -407,13 +452,17 @@ export function learningGuide(answers = {}, { operationId, previous } = {}) {
       robot: answers.robot ?? null,
     });
   }
-  if (answers.task === 'recovery')
-    return progress('recovery', '先打开受扰恢复课程，看看参考动作。', {
-      nextTool: 'rdk_workshop',
-      nextArguments: { intent: answers.intent === 'new' ? 'new' : 'start', course: 'recovery' },
-    });
-  if (!answers.dance && !answers.movement)
-    return progress('movement', '第一段舞想做什么？可以从左右交替摆臂开始。');
+  if (!answers.dance && !answers.movement) {
+    const availableActions = DANCE_SECTION_TYPES.map((type) => ({
+      type,
+      label: sectionTitles[type],
+    }));
+    return progress(
+      'movement',
+      `OriginMan 舞蹈支持 ${availableActions.length} 种仿真动作：${availableActions.map(({ label }) => label).join('、')}。可以从左右交替摆臂开始。`,
+      { availableActions },
+    );
+  }
   if (!answers.dance && answers.bpm === undefined)
     return progress('bpm', '这段舞想用多少 BPM？可以先试 100 BPM。');
   if (!answers.dance && answers.beats === undefined)
@@ -459,12 +508,7 @@ export function learningGuide(answers = {}, { operationId, previous } = {}) {
   });
 }
 
-export const sectionTitles = {
-  'alternating-arms': '左右交替摆臂',
-  'weight-shift': '左右换重心',
-  'squat-rise': '下蹲起身',
-  'open-pose': '展开定格',
-};
+export const sectionTitles = DANCE_SECTION_LABELS;
 
 function editDanceSections(sections, edits) {
   const updated = sections.slice();
@@ -493,14 +537,21 @@ function danceInput(value) {
 }
 
 export function originmanDanceDraft(args = {}) {
-  const draft = resolveOriginmanDanceConfig(args);
+  const config =
+    args && typeof args === 'object' && !Array.isArray(args) && args.schemaVersion === undefined
+      ? { ...args, schemaVersion: danceFields.schemaVersion.default }
+      : args;
+  const draft = resolveOriginmanDanceConfig(config);
+  const sections = draft.sections
+    .map(({ type, beats, intensity }) => `${sectionTitles[type]} ${beats} 拍（幅度 ${intensity}）`)
+    .join('、');
   return {
     scope: 'configuration-only',
     motionAuthorized: false,
     trainingSubmitted: false,
     qualityClaimAllowed: false,
     draft,
-    studentReply: `舞蹈草案已整理：${draft.title}，${draft.bpm} BPM、${draft.sections.length} 段、共 ${draft.totalBeats} 拍。它还没有提交训练；如果明确要开始，使用独立的OriginMan舞蹈仿真训练入口。训练质量和真机能力需要分别验证。`,
+    studentReply: `训练配方预览：${draft.title}，${draft.bpm} BPM，${sections}，共 ${draft.totalBeats} 拍。计划采样 ${draft.trainingSteps.toLocaleString('zh-CN')} 步。当前仅预览，尚未提交训练。`,
     nextAction:
       '保留草案作为课程设计输入；只有舞蹈训练Worker、模型合同、同源评测和回放接通并验收后，才可改为真实训练流程。',
   };
@@ -520,7 +571,7 @@ export function courseBrief(args = {}) {
     scope: 'local-course-explanation-only',
     motionAuthorized: false,
     studentReply:
-      '恢复课8192步用于流程快检、50万步用于效果对比；舞蹈课默认50万步，8192步只作明确要求的链路快检。\nRun完成不等于风格达标；舞蹈轨迹仍是回放待验，真机效果需单独验收。',
+      '舞蹈课可选8192步快检或50万步正式实验；效果以本轮评测为准。\nRun完成不等于风格达标；舞蹈轨迹仍是回放待验，真机效果需单独验收。',
     delivery:
       '原样展示studentReply两句，不另加标题、数字倍率、历史成绩或下一步问题，不读取更多资料；用户明确追问依据时才按需读取workshop-training-evidence.md。实际成绩必须读本轮同源评测，不能从预算推出。',
   };
@@ -684,21 +735,24 @@ export function courseLinks(baseUrl) {
 
 export function courseToolHint(name) {
   if (name === 'rdk_training_submit')
-    return 'OriginMan课程优先rdk_originman_train显式选择预算，再rdk_originman_evaluate同源评测；不手拼SAC大小写、环境数、sourceRunId或groupId。\n';
+    return 'OriginMan 舞蹈优先使用 rdk_originman_dance_iterate（按目标自动迭代）或 rdk_originman_dance_train（单轮提交）；不要手拼 OriginMan 内部参数。\n';
   if (name === 'rdk_artifact_promote')
-    return '这是制品发布生命周期晋升，不是保存或下载文件。OriginMan保存评测记录使用links.experiment页面的保存按钮；不要因用户说保存、导出或回放而调用晋升。\n';
+    return '这是制品发布生命周期晋升，不是保存或下载文件。OriginMan保存评测记录使用links.experiment页面的保存按钮；OriginMan参考跟跳上RDK X5真机直接用 rdk_x5_bundle_export，不要因用户说保存、导出或部署而调用晋升。\n';
+  if (
+    name === 'rdk_deployment_preflight' ||
+    name === 'rdk_board_policy_stage' ||
+    name === 'rdk_board_policy_load' ||
+    name === 'rdk_board_policy_start'
+  )
+    return '仅适用于通用/MicroDuck/OriginBot 策略；OriginMan 参考跟跳上 RDK X5 请使用 rdk_x5_bundle_export（RDK Studio 首选，免桥接/BoardAgent 限制），不要走此通用策略入口。\n';
   if (name === 'rdk_runs_replay')
-    return '查询通用遥测帧。查看原 Run 的已有仿真视频、ONNX 留存或策略下载链接时，优先选择 rdk_training_wait。通用遥测为零时仍可能有仿真视频。\n';
-  if (name === 'rdk_training_status')
-    return '基础训练状态查询。用户给出原 Run 并要 ONNX 留存、下载链接或仿真回放时，先发现并调用 rdk_training_wait。\n';
+    return '查询通用遥测帧。查看原 Run 的已有仿真视频、ONNX 留存或策略下载链接时，优先选择 rdk_training_status。通用遥测为零时仍可能有仿真视频。\n';
   if (name === 'rdk_lineage_get' || name === 'rdk_artifacts_list')
-    return '查询血缘或登记记录。按原 Run 查询 ONNX 留存状态及可点击下载链接，应调用 rdk_training_wait。\n';
+    return '查询血缘或登记记录。按原 Run 查询 ONNX 留存状态及可点击下载链接，应调用 rdk_training_status。\n';
   if (name === 'rdk_simulator_open')
     return 'OriginMan参考演示与本组回放不同：打开course.links.simulation，在页面内启动并观察基础PD；entryUrl不是已运行证明。不直接导航WebM，参考不需要先训练。\n';
   if (name === 'rdk_golden_path')
     return 'OriginMan仅仿真课程：此全局平台摘要不能作为本课完成比例，不用其他实验或部署状态替代本次结果。\n';
-  if (/^rdk_(deployment_|board_|physical_evaluation|replay_video)/.test(name))
-    return 'OriginMan本课仅仿真：此通用硬件能力不属于本课下一步，不因本课仿真完成自动调用；仅在用户独立明确要求对应硬件工作时使用。\n';
   return '';
 }
 

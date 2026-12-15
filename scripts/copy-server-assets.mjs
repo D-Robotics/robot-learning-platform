@@ -1,3 +1,4 @@
+import { build } from 'esbuild';
 /** Copy standalone runtime assets next to a compiled server output. */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,7 +15,23 @@ function copyFile(src, dst) {
   );
 }
 
-const SKIP_DIR_NAMES = new Set(['_archive', '_template', 'node_modules', '.git', '__pycache__']);
+// Python virtualenvs are machine-specific build/runtime state: the production
+// deploy inherits them server-side (`RELEASES/.../dist-server/engines/.venv`)
+// and excludes them from the uploaded engine source package, so copying them
+// here only bloats `dist-server` by ~1 GB and drags pip internals into the
+// build output.
+const SKIP_DIR_NAMES = new Set([
+  '_archive',
+  '_template',
+  'node_modules',
+  '.git',
+  '__pycache__',
+  '.venv',
+  'venv',
+  'site-packages',
+  '.pytest_cache',
+  'calib_raw',
+]);
 
 const buildLock = path.resolve('.dist-server-assets.lock');
 const lockWaitMs = 60_000;
@@ -105,6 +122,11 @@ try {
     );
   }
 
+  copyTreeFiltered(
+    'services/sim2real-web/worker-bootstrap',
+    path.join('dist-server', 'services/sim2real-web/worker-bootstrap'),
+  );
+
   // Share the portable dance state machine with the platform background worker.
   for (const file of [
     'server/sim2real/dance-goals.mjs',
@@ -115,9 +137,15 @@ try {
       'dance-iteration',
       'dance-training',
       'originman-dance-config',
+      'originman-motion',
+      'plugin-errors',
       'submission-journal',
     ].map((name) => 'plugins/rdk-robot-learning-platform/scripts/' + name + '.mjs'),
+    'plugins/rdk-robot-learning-platform/plugin.json',
     'plugins/rdk-robot-learning-platform/references/originman-dance-manifest.json',
+    'plugins/rdk-robot-learning-platform/references/originman-reference-manifest.json',
+    'plugins/rdk-robot-learning-platform/references/originman-reference-legacy-manifest.json',
+    'plugins/rdk-robot-learning-platform/references/originman-reference-calibration.json',
   ]) {
     copyFile(file, path.join('dist-server', file));
   }
@@ -127,6 +155,25 @@ try {
   copyTreeFiltered(
     path.join('services', 'sim2real-web', 'public'),
     path.join('dist-server', 'services', 'sim2real-web', 'public'),
+  );
+
+  await build({
+    entryPoints: ['services/sim2real-web/originman-webgl-source.mjs'],
+    outfile: 'dist-server/services/sim2real-web/public/originman-webgl.js',
+    bundle: true,
+    format: 'iife',
+    globalName: 'OriginmanWebGL',
+    target: ['chrome100', 'safari16'],
+    legalComments: 'eof',
+  });
+  copyFile(
+    'server/sim2real/originman-teleop-rehearsal.mjs',
+    'dist-server/server/sim2real/originman-teleop-rehearsal.mjs',
+  );
+  copyFile(path.join('docs', 'user-guide.md'), path.join('dist-server', 'docs', 'user-guide.md'));
+  copyTreeFiltered(
+    path.join('docs', 'assets', 'user-guide'),
+    path.join('dist-server', 'docs', 'assets', 'user-guide'),
   );
 
   // The mock worker is a deliberate no-CUDA smoke dependency of the systemd
@@ -149,6 +196,53 @@ try {
     path.join('services', 'sim2real-web', 'local-board-agent.mjs'),
     path.join('dist-server', 'services', 'sim2real-web', 'local-board-agent.mjs'),
   );
+  copyFile(
+    path.join('services', 'sim2real-web', 'board-camera-frames.mjs'),
+    path.join('dist-server', 'services', 'sim2real-web', 'board-camera-frames.mjs'),
+  );
+  copyFile(
+    path.join('services', 'sim2real-web', 'board-station.mjs'),
+    path.join('dist-server', 'services', 'sim2real-web', 'board-station.mjs'),
+  );
+  copyFile(
+    path.join('services', 'sim2real-web', 'originman-act-onnx.py'),
+    path.join('dist-server', 'services', 'sim2real-web', 'originman-act-onnx.py'),
+  );
+  // The robot-agnostic 3D viewer spawns this offline renderer (docs/robot-viewer.md).
+  copyFile(
+    path.join('services', 'sim2real-web', 'robot-pack-render.py'),
+    path.join('dist-server', 'services', 'sim2real-web', 'robot-pack-render.py'),
+  );
+  // Ship the X5/S100 board-agent bundle and systemd units so one-click SSH
+  // agent install/upgrade works from compiled dist-server releases as well.
+  for (const file of [
+    'board-agent-x5.py',
+    'board_ipc.py',
+    'board_camera_frame.py',
+    'board_onnx_numpy.py',
+    'board_originman_dance_cpu.py',
+    'board_originman_teleop.py',
+    'board-drive-publisher.py',
+    'board-telemetry-node.py',
+    'board-policy-runtime.py',
+    'board-joint-policy-runtime.py',
+    'board-telemetry-uploader.py',
+    'rdk-board-agent.service',
+    'rdk-board-telemetry-uploader.service',
+  ]) {
+    copyFile(
+      path.join('services', 'sim2real-web', file),
+      path.join('dist-server', 'services', 'sim2real-web', file),
+    );
+  }
+  for (const file of [
+    'rdk-x5-originbot-real.json',
+    'rdk-x5-microduck-leg.json',
+    'rdk-x5-d6a-arm.json',
+    'rdk-s100-generic-drive.json',
+  ]) {
+    copyFile(path.join('profiles', file), path.join('dist-server', 'profiles', file));
+  }
 
   // The web installer serves this dependency-free agent to user machines.
   copyFile(
@@ -160,6 +254,8 @@ try {
   // intentionally kept beside the server output so an operator can run a
   // post-deploy probe or a maintenance-window backup without a source checkout.
   for (const file of [
+    'install-x5-board-agent.sh',
+    'deploy-x5-board-agent.sh',
     'verify-production-config.mjs',
     'verify-production-config.test.mjs',
     'probe-sim2real.mjs',
@@ -200,6 +296,22 @@ try {
   copyTreeFiltered(path.join('tasks'), path.join('dist-server', 'tasks'));
   copyTreeFiltered(path.join('adapters'), path.join('dist-server', 'adapters'));
   copyTreeFiltered(path.join('engines'), path.join('dist-server', 'engines'));
+  // The discovery catalog reads robot packs at runtime exactly like the task
+  // and adapter JSON above; without them a dist deployment would publish an
+  // empty robot catalog.
+  copyTreeFiltered(path.join('robots'), path.join('dist-server', 'robots'));
+  // Robot packs cite archived field evidence by root-relative path. Ship the
+  // JSON evidence so a compiled release judges verification levels from the
+  // same files as the source checkout.
+  for (const name of fs
+    .readdirSync(path.join('docs', 'evidence'))
+    .filter((file) => file.endsWith('.json'))
+    .sort()) {
+    copyFile(
+      path.join('docs', 'evidence', name),
+      path.join('dist-server', 'docs', 'evidence', name),
+    );
+  }
 } finally {
   fs.rmSync(buildLock, { recursive: true, force: true });
 }

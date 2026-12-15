@@ -1,4 +1,17 @@
-const SECTION_TYPES = new Set(['alternating-arms', 'weight-shift', 'squat-rise', 'open-pose']);
+export const DANCE_SECTION_LABELS = Object.freeze({
+  'alternating-arms': '左右交替摆臂',
+  'weight-shift': '左右换重心',
+  'squat-rise': '下蹲起身',
+  'open-pose': '展开定格',
+  'single-arm-wave': '单臂挥手',
+  'arms-overhead': '双臂上举',
+  'cross-and-open': '胸前交叉展开',
+  'side-lean': '左右侧身',
+  'alternating-knee-lift': '交替抬膝',
+  'side-tap': '侧点步收回',
+});
+export const DANCE_SECTION_TYPES = Object.freeze(Object.keys(DANCE_SECTION_LABELS));
+const SECTION_TYPES = new Set(DANCE_SECTION_TYPES);
 const MIN_BPM = 80;
 const MAX_BPM = 140;
 const MAX_SECTIONS = 8;
@@ -51,6 +64,7 @@ export function resolveOriginmanDanceConfig(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) fail('expected an object');
   const allowed = new Set([
     'schemaVersion',
+    'compositionMode',
     'title',
     'bpm',
     'sections',
@@ -59,6 +73,8 @@ export function resolveOriginmanDanceConfig(input) {
     'rewardTuning',
   ]);
   for (const key of Object.keys(input)) if (!allowed.has(key)) fail(`unknown field ${key}`);
+  if (input.compositionMode !== undefined && !['custom', 'preset'].includes(input.compositionMode))
+    fail('compositionMode must be custom or preset');
   if (input.schemaVersion !== 1) fail('schemaVersion must be 1');
   if (typeof input.title !== 'string' || !input.title.trim() || input.title.length > 80)
     fail('title must contain 1–80 characters');
@@ -105,6 +121,7 @@ export function resolveOriginmanDanceConfig(input) {
   return {
     schemaVersion: 1,
     kind: 'originman-dance-draft',
+    ...(input.compositionMode ? { compositionMode: input.compositionMode } : {}),
     title: input.title.trim(),
     bpm,
     totalBeats: sections.reduce((sum, section) => sum + section.beats, 0),

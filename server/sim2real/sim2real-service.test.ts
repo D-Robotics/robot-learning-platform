@@ -89,6 +89,22 @@ describe('Sim2Real compatibility service', () => {
     expect(result.status).toBe('incompatible');
     expect(result.deployable).toBe(false);
     expect(result.result.reasons[0]).toMatch(/rdk-s600/);
+    expect(result.reason).toContain('rdk-x5、rdk-s100');
+  });
+
+  it('gives an honest X5 CPU bundle guidance message when OriginMan has no platform-managed board target', () => {
+    const manifest = manifestFixture();
+    manifest.robot = { id: 'originman', variant: 'reference-v2' };
+
+    const result = compatibilityForManifest(manifest, 'rdk-x5');
+
+    expect(result.status).toBe('incompatible');
+    expect(result.deployable).toBe(false);
+    expect(result.reason).not.toContain('面向  的');
+    expect(result.reason).toContain('RDK X5 CPU 离线部署包');
+    expect(result.result.reasons[0]).toMatch(
+      /does not register a platform-managed board deployment target/,
+    );
   });
 
   it('allows the explicitly declared CPU ONNX locomotion path on X5', () => {

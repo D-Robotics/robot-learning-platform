@@ -743,6 +743,7 @@ const DSH_TOOL_LABELS = {
   rdk_board_health: '读取板端健康',
   rdk_training_submit: '提交训练',
   rdk_training_status: '查询训练状态',
+  platform_run_lookup: '平台实时查询 Run',
   rdk_simulator_open: '打开仿真',
   rdk_evaluation_summarize: '汇总评测',
   rdk_deployment_preflight: '部署预检',
@@ -798,10 +799,17 @@ function renderDshReply(dsh) {
   // The workspace-evidence hint only fits turns where tools actually ran; a
   // plain prose reply (self-introduction, capability tour) has no evidence to
   // check and the boilerplate only adds noise.
-  provenance.textContent = dsh.toolTrail?.length
+  const liveRunQuery = dsh.toolTrail?.some((step) => step.name === 'platform_run_lookup');
+  provenance.textContent = liveRunQuery ? '平台实时查询' : dsh.toolTrail?.length
     ? `Agent 生成 · 依据见工具调用与执行证据${usageLabel}`
     : `Agent 生成${usageLabel}`;
   node?.append(provenance);
+  if (node && liveRunQuery && typeof dsh.policyDownload === 'string' && /^\/(?:[a-z0-9_-]+\/)*api\/v1\/duck\/runs\/[a-f0-9-]{8,36}\/artifact$/i.test(dsh.policyDownload)) {
+    const download = document.createElement('a');
+    download.href = dsh.policyDownload;
+    download.textContent = '下载本轮策略（ONNX）';
+    node.append(download);
+  }
   const trail = renderDshToolTrail(dsh.toolTrail);
   if (trail) node?.append(trail);
   const reasoning = renderDshReasoning(dsh.reasoning);
@@ -1414,6 +1422,7 @@ function chooseExecutionApproval(plan, signal) {
 }
 
 function renderPlan(plan) {  planCard.replaceChildren();
+  $('agent-chat-panel')?.classList.toggle('has-live-task', Array.isArray(plan?.steps) && plan.steps.length > 0);
   const title = document.createElement('div');
   title.className = 'agent-plan-title';
   const goal = document.createElement('strong');
@@ -1843,26 +1852,54 @@ $('agent-entry-button')?.addEventListener('click', () => {
 // The sidebar entry and any [data-agent-open] control share the drawer; the
 // canonical opener is exposed so app.js can delegate without a load-order
 // contract between the two classic scripts.
-window.setAgentDrawerOpen = (open) => {
-  setAgentDrawer(open);
-  if (open) input?.focus();
-};
-
-// Example prompts lower the blank-composer barrier: each one names the
-// capability it demonstrates (the agent's four core actions) plus a concrete
-// task, so the drawer reads as a controlled operator console — not a chat toy.
+// Example prompts adapt to the active robot and view so the slide-over Copilot
+// drawer feels context-aware instead of showing a static generic list.
 const EXAMPLE_PROMPTS = [
   { capability: '解释状态', prompt: '检查 X5 板卡状态和磁盘用量' },
   { capability: '生成计划', prompt: '帮我生成只读部署预检计划' },
   { capability: '执行操作', prompt: '跑一轮 GPU 冒烟训练并跟踪结果' },
   { capability: '留存证据', prompt: '汇总最近一次训练的评测证据' },
 ];
+function contextPromptsForCurrentView() {
+  const product = document.body.dataset.product || 'originman';
+  const view = document.body.dataset.activeView || 'overview';
+  if (product === 'originman' && (view === 'overview' || view === 'simulate')) {
+    return [
+      { capability: '课堂引导', prompt: '对比 OriginMan 快检与正式实验的区别' },
+      { capability: '检查算力', prompt: '检查支持 OriginMan 舞蹈训练的 Worker 状态' },
+      { capability: '生成计划', prompt: '规划一轮 OriginMan 舞蹈训练与回放评测' },
+    ];
+  }
+  if (view === 'train' || view === 'resources') {
+    return [
+      { capability: '参数建议', prompt: '推荐当前机型的训练档位与步数预算' },
+      { capability: '算力诊断', prompt: '检查本地与远程训练 Worker 的可用状态' },
+      { capability: '执行操作', prompt: '跑一轮 GPU 冒烟训练并跟踪结果' },
+    ];
+  }
+  if (view === 'station' || view === 'deploy') {
+    return [
+      { capability: '解释状态', prompt: '检查 X5 板卡状态和磁盘用量' },
+      { capability: '生成计划', prompt: '帮我生成只读部署预检计划' },
+      { capability: '安全检查', prompt: '上线到真机前必须满足哪些安全闸门？' },
+    ];
+  }
+  if (view === 'evaluate' || view === 'records') {
+    return [
+      { capability: '留存证据', prompt: '汇总最近一次训练的评测证据' },
+      { capability: '结果对比', prompt: '对比最近两轮 Run 的成功率与跌倒率变化' },
+      { capability: '生成计划', prompt: '基于当前评测结果判断是否可以进入预检' },
+    ];
+  }
+  return EXAMPLE_PROMPTS;
+}
+
 const composer = $('agent-chat-form');
-if (composer) {
-  const chips = document.createElement('div');
-  chips.className = 'agent-prompt-chips';
-  chips.setAttribute('aria-label', 'Agent 能力与示例任务');
-  for (const { capability, prompt } of EXAMPLE_PROMPTS) {
+let promptChipsContainer = null;
+function renderContextPromptChips() {
+  if (!promptChipsContainer) return;
+  promptChipsContainer.replaceChildren();
+  for (const { capability, prompt } of contextPromptsForCurrentView()) {
     const chip = document.createElement('button');
     chip.type = 'button';
     chip.className = 'agent-prompt-chip';
@@ -1877,10 +1914,36 @@ if (composer) {
       input.value = prompt;
       form.requestSubmit();
     });
-    chips.append(chip);
+    promptChipsContainer.append(chip);
   }
-  composer.before(chips);
 }
+if (composer) {
+  promptChipsContainer = document.createElement('div');
+  promptChipsContainer.className = 'agent-prompt-chips';
+  promptChipsContainer.setAttribute('aria-label', 'Agent 能力与示例任务');
+  composer.before(promptChipsContainer);
+  renderContextPromptChips();
+}
+
+window.setAgentDrawerOpen = (open) => {
+  if (open) renderContextPromptChips();
+  setAgentDrawer(open);
+  if (open) input?.focus();
+};
+
+window.openAgentWithPrompt = (prompt, options = {}) => {
+  renderContextPromptChips();
+  setAgentDrawer(true);
+  const text = typeof prompt === 'string' ? prompt.trim() : '';
+  if (input && text) {
+    input.value = text;
+    if (options.submit !== false && !input.disabled && form) {
+      form.requestSubmit();
+      return;
+    }
+  }
+  input?.focus();
+};
 
 try {
   const saved = JSON.parse(window.localStorage?.getItem(AGENT_POSITION_KEY) || 'null');

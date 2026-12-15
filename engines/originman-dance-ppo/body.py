@@ -19,11 +19,21 @@ DT = .02
 BEATS = 8
 
 
+def physics_substeps(timestep, legacy_timing=False):
+    if legacy_timing:
+        return 20
+    substeps = round(DT / timestep)
+    if substeps < 1 or not math.isclose(substeps * timestep, DT):
+        raise ValueError("scene physics step does not divide the 50 Hz control interval")
+    return substeps
+
+
 class Dance(gym.Env):
-    def __init__(self, bundle, training=False):
+    def __init__(self, bundle, training=False, *, legacy_timing=False):
         self.robot = OriginManEnv(bundle / "model/scene.xml", Config(stride=0, lift=0, sway=0),
                                   reference=np.load(bundle / "reference.npy"))
         self.model, self.data = self.robot.model, self.robot.data
+        self.substeps = physics_substeps(self.model.opt.timestep, legacy_timing)
         self.actuators = np.array([i for i in range(self.model.nu)
                                   if not self.model.actuator(i).name.startswith("head_")])
         self.names = [self.model.actuator(int(i)).name for i in self.actuators]
@@ -36,7 +46,8 @@ class Dance(gym.Env):
         self.scale = np.array([.22 if "hip_roll" in name or "ank_roll" in name else
                                .34 if i in self.legs else .62 for i, name in enumerate(self.names)])
         self.floor = self.model.geom("ground").id
-        self.feet = {self.model.geom(f"{side}_ank_roll_link_collision").id for side in ("l", "r")}
+        self.foot_geoms = tuple(self.model.geom(f"{side}_ank_roll_link_collision").id for side in ("l", "r"))
+        self.feet = set(self.foot_geoms)
         self.action_space = gym.spaces.Box(-1, 1, (len(joints),), dtype=np.float32)
         self.observation_space = gym.spaces.Box(-np.inf, np.inf, (11 + 3 * len(joints),), dtype=np.float32)
         self.training = training
@@ -78,7 +89,7 @@ class Dance(gym.Env):
         command = old + np.clip(np.clip(action, -1, 1) - old, -.20, .20)
         target = self.robot.home[self.qa] + command * self.scale
         self.data.ctrl[self.actuators] = np.clip(target, *self.model.actuator_ctrlrange[self.actuators].T)
-        mujoco.mj_step(self.model, self.data, nstep=20)
+        mujoco.mj_step(self.model, self.data, nstep=self.substeps)
         self.ticks += 1
         self.previous = command
         beat = self.beat()
@@ -88,7 +99,13 @@ class Dance(gym.Env):
                     for c in self.data.contact if self.floor in (c.geom1, c.geom2)}
         height = self.data.qpos[2] / self.robot.base_height
         travel = np.linalg.norm(self.data.qpos[:2])
-        failed = bool(contacts - self.feet or height < .72 or tilt > .58 or travel > .24)
+        episode_end_reason = (
+            "contact" if contacts - self.feet else
+            "height" if height < .72 else
+            "tilt" if tilt > .58 else
+            "travel" if travel > .24 else None
+        )
+        failed = episode_end_reason is not None
         phase = beat % 1
         pulse = (0.5 + 0.5 * math.cos(2 * math.pi * (phase - .94))) ** 2
         velocities = self.data.qvel[self.va]
@@ -115,7 +132,9 @@ class Dance(gym.Env):
                   - 10. * failed)
         info = {"beats": beat, "pulse": pulse, "armSpeed": arm_speed, "legSpeed": leg_speed,
                 "tiltDeg": math.degrees(tilt), "travelM": float(travel), "mechanicalWorkJ": self.mechanical_work,
-                "fallContacts": [self.model.geom(int(i)).name for i in sorted(contacts - self.feet)]}
+                "footContacts": [geom in contacts for geom in self.foot_geoms],
+                "fallContacts": [self.model.geom(int(i)).name for i in sorted(contacts - self.feet)],
+                "episodeEndReason": episode_end_reason}
         return self.observe(), float(reward), failed, beat >= BEATS and not failed, info
 
 

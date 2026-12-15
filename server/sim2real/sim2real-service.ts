@@ -20,6 +20,7 @@ import {
   isStandaloneMultiUserMode,
 } from './standalone-adapters.js';
 import { evaluateModelCompatibility } from './standalone-compatibility.js';
+import { platformSetting } from './platform-config.js';
 import { sim2RealStorageInfo } from './sim2real-store.js';
 import { isRobogoRunnerConfigured, normalizeRunnerUrl } from './robogo-runner.js';
 import {
@@ -57,18 +58,25 @@ export function compatibilityForManifest(
       kind: 'compiled',
       format: 'unknown',
     });
+    const registeredTargets = productProfile.targetPlatforms.filter(Boolean);
+    const englishReason = registeredTargets.length
+      ? `${productProfile.displayName} is registered for ${registeredTargets.join(', ')}; ${platformId} is outside this product target.`
+      : `${productProfile.displayName} does not register a platform-managed board deployment target for ${platformId}.`;
+    const chineseReason = registeredTargets.length
+      ? `${productProfile.displayName} 当前只登记面向 ${registeredTargets.join('、')} 的板端目标。`
+      : productProfile.id === 'originman'
+        ? `${productProfile.displayName} 暂未开启平台托管的自动上板目标（${platformId}）；参考跟跳策略请从 Run 详情导出 RDK X5 CPU 离线部署包并在板端先执行只读自检。`
+        : `${productProfile.displayName} 暂未登记平台托管的板端目标（${platformId}）。`;
     return {
       platformId,
       status: 'incompatible',
       result: {
         ...result,
         status: 'incompatible',
-        reasons: [
-          `${productProfile.displayName} is registered for ${productProfile.targetPlatforms.join(', ')}; ${platformId} is outside this product target.`,
-        ],
+        reasons: [englishReason],
       },
       deployable: false,
-      reason: `${productProfile.displayName} 当前只登记面向 ${productProfile.targetPlatforms.join('、')} 的板端目标。`,
+      reason: chineseReason,
     };
   }
   const candidates = manifest.artifacts
@@ -393,7 +401,7 @@ function microduckBrowserSurface(): {
       reason: 'MicroDuck 静态仿真资源已挂载。',
     };
   }
-  const rawUrl = String(process.env.RDK_SIM2REAL_MICRODUCK_URL ?? '').trim();
+  const rawUrl = String(platformSetting('RDK_SIM2REAL_MICRODUCK_URL') ?? '').trim();
   if (rawUrl) {
     try {
       const parsed = new URL(rawUrl);
@@ -406,7 +414,7 @@ function microduckBrowserSurface(): {
         (parsed.protocol === 'https:' || (parsed.protocol === 'http:' && loopback))
       ) {
         const proxyEnabled = !['0', 'false', 'no', 'off'].includes(
-          String(process.env.RDK_SIM2REAL_MICRODUCK_PROXY ?? '1')
+          String(platformSetting('RDK_SIM2REAL_MICRODUCK_PROXY') ?? '1')
             .trim()
             .toLowerCase(),
         );
@@ -445,7 +453,7 @@ export function simulatorIntegration(): {
   const runnerConfigured = isRobogoRunnerConfigured();
   const localRunnerConfigured = isLocalRunnerConfigured();
   const localRunnerReady = localRunnerConnectionReady();
-  const localRunnerMock = process.env.RDK_SIM2REAL_LOCAL_RUNNER_MODE === 'mock';
+  const localRunnerMock = platformSetting('RDK_SIM2REAL_LOCAL_RUNNER_MODE') === 'mock';
   const boardAgentConfigured = isBoardAgentConfigured();
   return {
     browser: microduckBrowserSurface(),
@@ -486,7 +494,7 @@ export function simulatorIntegration(): {
 }
 
 function localWorkerHealthUrl(raw?: string): string | null {
-  const value = String(raw ?? process.env.RDK_SIM2REAL_LOCAL_RUNNER_URL ?? '').trim();
+  const value = String(raw ?? platformSetting('RDK_SIM2REAL_LOCAL_RUNNER_URL') ?? '').trim();
   if (!value || !isLocalRunnerConfigured(value)) return null;
   try {
     const parsed = new URL(normalizeRunnerUrl(value, { localHttp: true }));
@@ -576,7 +584,7 @@ async function probeLocalTrainingWorkerUncached(
   }
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = Math.max(250, Math.min(2_000, Number(options.timeoutMs) || 1_200));
-  const runnerToken = String(process.env.RDK_SIM2REAL_LOCAL_RUNNER_TOKEN ?? '').trim();
+  const runnerToken = String(platformSetting('RDK_SIM2REAL_LOCAL_RUNNER_TOKEN') ?? '').trim();
   if (localRunnerTokenRequired()) {
     if (!localRunnerTokenUsable(runnerToken)) {
       return {
@@ -679,7 +687,7 @@ export async function probeLocalTrainingWorker(
 ): Promise<Sim2RealLocalWorkerIntegration> {
   if (options.fetchImpl) return probeLocalTrainingWorkerUncached(configured, options);
   const key = JSON.stringify({
-    url: process.env.RDK_SIM2REAL_LOCAL_RUNNER_URL || '',
+    url: platformSetting('RDK_SIM2REAL_LOCAL_RUNNER_URL') || '',
     available: configured.available,
     mock: configured.mock === true,
   });

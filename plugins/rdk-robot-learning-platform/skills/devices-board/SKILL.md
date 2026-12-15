@@ -1,36 +1,28 @@
 ---
 name: devices-board
-description: 通过 RDK 学习平台连接设备、检查 BoardAgent 和传感器、指导 OriginMan 新机标定与实机验证，或暂存加载策略、执行受控策略及 D6A 机械臂动作。
+description: 导出 OriginMan 跟跳 X5 CPU 部署包并引导上板自检与扶机启动；也用于 X5 零致动验收、设备连接、BoardAgent 检查、策略暂存加载与受控动作。
 ---
 
 # 设备、策略与机械臂
 
-交付真实设备状态或受控动作证据。参数见 [工具目录](../../references/tool-catalog.md)，运动和重试边界见 [连接契约](../../references/connection-contract.md) 与 [设备契约](../../references/device-contracts.md)。
+交付真实设备状态或受控动作证据。参考：[工具目录](../../references/tool-catalog.md)、[连接契约](../../references/connection-contract.md)、[设备契约](../../references/device-contracts.md)、[用户工作流](../../references/user-journeys.md)、[新机接入与有限验证](../../references/originman-onboarding.md)；首次接入/换机复测先读 [robot-acceptance](../robot-acceptance/SKILL.md)。区分 `connectionId` 与 `deviceId`，不拿历史首条充数。
 
-任何机型首次接入或换机复测，先使用 [robot-acceptance](../robot-acceptance/SKILL.md) 建立逐机证据记录，不能复用另一台机器的标定和通过状态。
+## OriginMan 参考跟跳 X5 真机全流程（RDK Studio 离线包首选 + 服务端直连隧道托管）
 
-新用户从仿真到板端的逐项验收见 [用户工作流](../../references/user-journeys.md)。明确本次目标设备及“不运动纯推理”或“实体动作”的用户结果，不从连接成功推断本体、传感器和模型都可用。connectionId 用于连接记录，deviceId 用于平台设备选择；按读取结果核对实际目标关系，不用未经核对的首条历史记录。
+节拍舞（`dance-v2`）、站立恢复（`14→2`）与模仿学习（ACT/DP）当前不可直接上 OriginMan 真机（其中 `dance-v2` 仅支持仿真、X5 零致动验收 `rdk_x5_cpu_rehearse` 与板端推理闭环 MuJoCo 回放 `rdk_x5_closed_loop`）；**参考跟跳（`custom-policy-originman-reference-v2`，含预置/编排/自定义 `.d6a`/`.npz`/`.json` 导入）**按以下自然语言闭环上 RDK X5 真机（严禁误走通用的 `rdk_artifact_promote` / `rdk_deployment_preflight` / `rdk_board_policy_stage/load/start`）：
 
-OriginMan“新机器人接入、站立模型上机、标定或复测”先读[新机接入与有限验证](../../references/originman-onboarding.md)。先利用官方资料与本机只读配置，再确定需要现场核对的安装差异。按模型摘要、真实观测、完整周期时序、同配置仿真、零致动、短实体试验逐阶段留证。历史30秒静止通过不能转成新机资格或抗扰优势；本插件未新增OriginMan实时执行工具，缺适配器时保持该阶段未接入。
+1. **RDK Studio 桌面/桥接连板首选路径（零 BoardAgent 桥接阻断、只读免审批、免装 `onnxruntime`）**：直接调 `rdk_x5_bundle_export({ runId })`（省略 `runId` 先列出已核验候选；未加载先 `mcp__studio__discover_configured_tools` 或 `load_tools({"query":"rdk_x5_bundle_export"})`）：
+   - **步骤 1（推包）**：通过宿主能力单文件上传 `zipPath` 到板端 `remoteZipPath`（勿逐个传散文件）。
+   - **步骤 2（只读零致动自检）**：在板端执行 1 条 `boardWorkflow.oneShotPreflightCommand`（自动解压并完成 `SHA256SUMS.txt`、50 Hz 合成推理与只读 `--selftest`，不动电机无需 `--confirm YES`；`act_onnx.py` 已内置纯 NumPy 50 Hz ONNX 引擎，出厂 X5 只要有系统 Python + NumPy 即可直接推理）。若回报 `originman_service_active`，先 `sudo systemctl stop originman.service` 后复跑自检；仅极少数不兼容算子报 `onnxruntime_missing` 时再按 `step2bOfflineOnnxruntimeFallback` 安装。
+   - **步骤 3（强制人工扶机门禁）**：自检后**必须停下**，向用户汇报电池电压（门限已放宽到 `10.0V`，台架供电不吃电池，原厂 12.75V 会误拒跑）、IMU 直立倾角、18 路舵机读数与推荐全舞时长（如需单机零位标定可先跑 `python3 act_onnx.py --bundle . --calibrate-scale-check`），等用户下一轮明确回复“确认启动/扶稳了”。
+   - **步骤 4（1:1 直跑与台账回写）**：收到扶机确认后直接全权限原速跑 `python3 act_onnx.py --bundle . --alpha 1.0 --speed 1.0 --confirm YES --csv /tmp/run-full.csv`（自动跑满整支舞）；确需减权时才加 `--safe`（`alpha=0.25, speed=0.5`）。急停对前台进程按 Ctrl-C / `kill -TERM`，脚本就地保持位姿停机（`act_onnx.py` 没有 `--action` 参数）。结束后调用 `rdk_record_board_run` 将板端 `ACT_STOP` / `.summary.json` 回写到平台部署台账，需要恢复遥控时再执行 `sudo systemctl start originman.service`。
+2. **服务端直连 SSH 隧道 + 新版 BoardAgent 托管路径（可选）**：仅当平台服务端已建立直连 X5 的 SSH 隧道且板端已装新版 `board-agent-x5.py` 时，可依次调用 `rdk_originman_board_env({ action: "check" | "prepare" })` → `rdk_x5_cpu_rehearse({ runId, deviceId, mode: "stage-preflight" })` → 可选 `rdk_originman_board_calibrate` → 停下等扶机确认 → `rdk_originman_board_run({ runId, deviceId, preflightToken, confirm: "YES", mode: "full" })` / `rdk_originman_board_status` / `rdk_originman_board_stop`（跑完自动写台账 `attested=true`）。若托管接口报隧道不可用（503 `ORIGINMAN_*_TUNNEL_REQUIRED`）或旧版 Agent（409），立即无缝改走上方步骤 1 的 `rdk_x5_bundle_export`。托管路径不解除电池门限，自检回报 `battery_low` 时同样改走步骤 1。
 
-- `rdk_device_discover` 列出当前账号已登记连接，不扫描整个网络。没有连接时用工作台设备管理添加；MCP 没有添加 SSH 坐标的工具。`rdk_device_connect(connectionId)` / `rdk_device_disconnect(connectionId)` 操作已有连接。
-- 只读验收用 `rdk_board_health`、`rdk_board_onboarding_preflight`、`rdk_board_station_status`、`rdk_board_policy_status`、`rdk_board_policy_files`。`rdk_board_station_command(id)` 仅执行现有白名单命令 ID，不是任意 shell。多个设备时所有 station 类参数显式带实际 `deviceId`。
-- 用户要验收 OriginMan 舞蹈 ONNX 的 X5 CPU 推理时，先核对完整 Run ID 和用户选定的设备 ID，调用 `rdk_originman_dance_cpu_rehearse`。它在板端隔离暂存、加载并用合成观测按 50 Hz 测试。结果分别显示仿真动作顺序、推理时序与尚待验证的真机映射。此流程无运动启动入口。
-- 策略依次按实际请求暂存 `rdk_board_policy_stage(runId)`、核对文件摘要、加载 `rdk_board_policy_load(path, artifactSha256, rehearsalReceipt)`。暂存、加载和启动是三个独立动作；前两步不授权运动。加载参数 `path` 是策略目录内文件名，不能任意路径。
-- `rdk_board_policy_start` 实际必需数值 `direction`，可带 `goalX` / `goalY`。平台/板端开关、契约、来源与现场条件都满足且已有用户动作授权时才调用；`rdk_board_policy_reset` 是显式故障复位。
-- 机械臂先 `rdk_board_arm_status` 核对能力/位姿/工作空间。`rdk_board_arm_move` 必需 `x/y/z`（mm），速度为 `speedMmPerS`；`rdk_board_arm_gripper` 必需 `action=open|close` 和正数 `value`（open=宽度 mm，close=力）。不把照片推测坐标当标定，不超出平台钳制。
-- 取消运动/异常时调用相应 `rdk_board_stop` 或 `rdk_board_arm_stop` 并回读状态；arm stop 会尽力回 home，本身可能移动，需如实说明 `homed` 与 `wasMoving`。急停投递失败意味着设备状态未知，不能宣称已经停止。
+## 通用设备、BoardAgent、策略与机械臂
 
-机械臂 SDK 已进行的阻塞 move 无法由软件 stop 保证打断；`wasMoving=true` 不等于动作被中止。只报告实际回读状态，现场物理急停能力由设备提供。
-
-失败、超时或不明结果的物理动作不自动重试；先读状态并按 MCP 现有纪律取得用户重新确认。不得经 SSH/私有端点绕过安全开关，不为完成任务自动开启运动开关。只有只读状态请求可按有界策略重试。
-
-设备坐标登记/删除、受控开关配置、Local Bridge 和不运动的 batch `policy-infer` 见 [版本化 API 工作流](../../references/api-workflows.md)。上板安装、硬件适配、相机/TROS、校准与纯推理延迟测试的真实 CLI/工作台入口见 [仓库能力](../../references/cli-capabilities.md)，没有连接或本体未装好时可完成软件/只读检查并明确未完成实体运动验收。
-
-本体未接好时，可用仓库的 `scripts/verify-platform-plugin-board-inference.py` 在显式选择的板卡隔离目录加载原始 ONNX，核对 SHA、61D→14D 的 CPU 数值与主机结果。它会复制文件、写收据，但不连接 ROS 或启动策略；测试向量是 synthetic 数值输入，不能称为真实板端遥测、运动成功或部署质量门通过。调用与缺依赖处理见 [仓库能力](../../references/cli-capabilities.md)。
-
-结果用用户可理解的阶段说明：已连接、已暂存、已加载、纯推理已核对或实体动作已验证，再附 ID/摘要和下一步；仅有“online=true”不足以说设备可部署。
-
-## 关节速度命令
-
-板端策略启动使用 `rdk_board_policy_start`，只传当前工具 schema 声明且目标平台支持的字段。当前 main 的 MCP 未提供运行中速度命令更新工具，不宣称具备该入口；需要此能力时先核对部署方实际工具目录与控制契约，不用其他调用模拟实时控制。模板档案不能启动；必须完成实际本体关节、HOME、限位与急停校准。Agent 低频工具调用不能代替实时控制循环。无可运行本体时只做零致动推理验收，不声称站立或行走通过。
+- **RDK Studio 连板一键直装 / 升级 `rdk-board-agent`（零源码、免手工 SSH）**：当用户在 RDK Studio 已连接 RDK X5/S100（USB Type-C 或局域网 Wi-Fi）并要求安装或升级板端 Agent 时，获用户确认后调用 `rdk_originman_board_env({ action: "deploy-agent", confirm: true })`（或只读预导出 `action: "export-agent-bundle"`）：插件自动从平台下载并逐文件校验最新版 `rdk-board-agent` 离线压缩包（含 `board-agent-x5.py`、11 个运行模块、受审 systemd unit、3 份 profile 与 `install-board-agent-local.sh`），随后由 Studio 宿主单文件上传 `zipPath` 到 `remoteZipPath` 并在板端执行 1 条 `oneShotInstallCommand`（自动校验 `SHA256SUMS.txt`、保留已有 `agent.env`、原子更新并启用 `rdk-board-agent.service`、自动轮询本地 `19100` 端口 `/healthz` 验活），看到 `RDK_BOARD_AGENT_INSTALL_OK` 后调 `rdk_originman_board_env({ action: "check" })` / `rdk_device_discover` 核验在线即可。
+- **连接与只读检查**：`rdk_device_discover` 查已登记连接（含 Local Bridge 完整 ID），`rdk_device_connect(connectionId)` / `rdk_device_disconnect(connectionId)` 管会话；只读核验用 `rdk_board_health`、`rdk_board_onboarding_preflight`、`rdk_board_station_status`、`rdk_board_policy_status`、`rdk_board_policy_files`，白名单命令用 `rdk_board_station_command(id)`（多设备显式传 `deviceId`）。`online=true` 不等于可部署。
+- **X5 CPU 零致动验收**：走 `rdk_x5_cpu_rehearse`（未加载先 按 [Studio MCP 搜索](../setup/SKILL.md) 查找一次，使用回执中的完整工具名）。传完整 Run ID，按 `run.trainingSteps` 汇报步数；未选设备省略 `deviceId`，`stopWorkflow=true` 直接展示 `studentReply` 结束。无本体时也可用仓库 `scripts/verify-platform-plugin-board-inference.py`（61D→14D 合成向量，不代表真实遥测或运动通过）。
+- **受控策略与机械臂**：依次 `rdk_board_policy_stage(runId)` → `rdk_board_policy_load(path, artifactSha256, rehearsalReceipt)` → 满足门禁且获动作授权才 `rdk_board_policy_start`（必传数值 `direction`，可选 `goalX`/`goalY`；当前 MCP 无运行中速度命令更新入口；故障复位用 `rdk_board_policy_reset`）。机械臂先 `rdk_board_arm_status`，再 `rdk_board_arm_move`（`x/y/z` mm、`speedMmPerS`）与 `rdk_board_arm_gripper`（`action=open|close`、`value`）。急停用 `rdk_board_stop` / `rdk_board_arm_stop` 并回读状态（阻塞 move 无法由软件保证打断，如实报 `wasMoving`/`homed`）。
+- **OriginMan Mode A 游戏式遥操（全插件/网页零命令行闭环）**：用 `rdk_device_discover` / `rdk_device_connect` 接通设备 → `rdk_originman_teleop_status` 查双开关、后端与机载第一人称相机状态（附 3D 操控台直达链接）→ 获用户现场确认后用 `rdk_originman_teleop_configure({platformEnabled:true, boardEnabled:true, confirm:true})` 一键开启平台与板端双开关（自动写板端 env 并重启 agent，无需手工 SSH）→ 用 `rdk_originman_teleop_action` 执行受控短时限移动/动作或 `action:"stop"` 随时急停，或在 3D 实时操控台用 WASD + 第一人称画中画连续操控。
+- **硬边界**：物理动作失败/超时不自动重试，严禁经 SSH/私有端点绕过安全开关。其他设备 CRUD 与 batch `policy-infer` 见 [版本化 API 工作流](../../references/api-workflows.md) 与 [仓库能力](../../references/cli-capabilities.md)。

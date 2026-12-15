@@ -206,6 +206,9 @@ try:
     from rsl_rl.runners import OnPolicyRunner
     HAVE_RSL_RL = True
 except ImportError:
+    rsl_rl = None
+    VecEnv = object
+    OnPolicyRunner = None
     HAVE_RSL_RL = False
 
 try:

@@ -8,7 +8,9 @@ from dance_env import (
     DEFAULT_REWARD_TUNING,
     REWARD_TUNING_LIMITS,
     alternating_arm_targets,
+    squat_height_match,
     squat_rise_phase,
+    tracked_style,
     validate_dance_config,
 )
 from dance_env_v2 import section_phase_features
@@ -51,6 +53,14 @@ class SquatRiseTests(unittest.TestCase):
         self.assertAlmostEqual(squat_rise_phase(0), 1)
         self.assertAlmostEqual(squat_rise_phase(0.5), -1)
         self.assertAlmostEqual(squat_rise_phase(1), 1)
+
+    def test_default_squat_height_reward_increases_when_starting_to_descend(self):
+        target = 0.6 - 0.009 - DEFAULT_REWARD_TUNING["squatDepthM"]
+        tolerance = DEFAULT_REWARD_TUNING["squatToleranceM"]
+        standing = squat_height_match(0.6, target, tolerance)
+        lower = squat_height_match(0.595, target, tolerance)
+        self.assertGreater(lower - standing, 0.03)
+        self.assertEqual(squat_height_match(target, target, tolerance), 1)
 
     def evaluate_height(self, height_at):
         class Rollout:
@@ -95,6 +105,25 @@ class SquatRiseTests(unittest.TestCase):
                 self.assertFalse(result["stylePassed"])
 
 
+class FootworkRewardTests(unittest.TestCase):
+    def test_knee_lift_requires_opposite_support_and_alternates(self):
+        feet = np.array([[0.065, 0.0, 0.075], [0.0, 0.0, 0.0]])
+        left = tracked_style("alternating-knee-lift", 1, 1, None, None, feet, [False, True])
+        self.assertEqual(left, (1.0, True, True))
+        same_foot = tracked_style("alternating-knee-lift", 3, 1, None, None, feet, [False, True])
+        self.assertLess(same_foot[0], 0.62)
+        self.assertFalse(same_foot[2])
+
+    def test_side_tap_rewards_outward_placement_and_touchdown(self):
+        feet = np.array([[0.0, 0.097, 0.0], [0.0, 0.0, 0.0]])
+        tap = tracked_style("side-tap", 1, 1, None, None, feet, [True, True])
+        self.assertEqual(tap, (1.0, True, True))
+        hovering = tracked_style("side-tap", 1, 1, None, None, feet, [False, True])
+        self.assertFalse(hovering[2])
+        wrong_direction = tracked_style("side-tap", 1, 1, None, None, -feet, [True, True])
+        self.assertLess(wrong_direction[0], 0.62)
+
+
 class RewardTuningValidationTests(unittest.TestCase):
     def base_config(self, **extra):
         return {
@@ -108,6 +137,13 @@ class RewardTuningValidationTests(unittest.TestCase):
     def test_absent_reward_tuning_keeps_default_shape(self):
         config = validate_dance_config(self.base_config())
         self.assertNotIn("rewardTuning", config)
+
+    def test_composition_mode_is_preserved_and_checked(self):
+        for mode in ("preset", "custom"):
+            config = validate_dance_config(self.base_config(compositionMode=mode))
+            self.assertEqual(validate_dance_config(config)["compositionMode"], mode)
+        with self.assertRaises(ValueError):
+            validate_dance_config(self.base_config(compositionMode="other"))
 
     def test_valid_overrides_are_normalized_and_kept(self):
         config = validate_dance_config(

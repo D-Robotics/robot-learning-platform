@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "d6a-arm",
+  "displayName": "D6A 桌面 6 轴机械臂",
+  "description": "挂在 RDK X5 上的 D6A 六轴机械臂，经 arm_sdk 做受限笛卡尔运动与夹爪控制。",
+  "form": "arm",
+  "adapters": [],
+  "profileId": "rdk-x5-d6a-arm",
+  "integration": { "kind": "core" },
+  "tasks": [],
+  "engines": [],
+  "viewer": { "kind": "none" },
+  "board": {
+    "runtime": "arm-sdk",
+    "note": "arm_sdk 驱动与预检为软件能力；平台侧真机预检与受限运动验收待设备接线后执行。"
+  },
+  "provenance": {
+    "kind": "real",
+    "mock": false,
+    "note": "硬件在位；尚无预检、仿真或现场验收记录，故停留在模板级。"
+  },
+  "verification": { "level": "template", "evidence": [] }
+}

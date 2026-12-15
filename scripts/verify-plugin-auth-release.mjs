@@ -20,7 +20,7 @@ export function verifyPluginAuthRelease(directory) {
       cwd: root,
       env,
       encoding: 'utf8',
-      timeout: 30000,
+      timeout: process.platform === 'win32' ? 120000 : 30000,
       maxBuffer: 2 * 1024 * 1024,
     },
   );

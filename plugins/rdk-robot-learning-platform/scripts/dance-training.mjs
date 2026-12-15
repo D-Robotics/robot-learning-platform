@@ -1,8 +1,9 @@
 /** Submit one learner-configured OriginMan dance run through the authenticated platform API. */
 import fs from 'node:fs';
+import { motionProperties, referenceBudget } from './originman-motion.mjs';
 import { selectCourseAssets, registerCourseModel } from './course-setup.mjs';
 import { submitOnce, recoverSubmission } from './submission-journal.mjs';
-import { resolveOriginmanDanceConfig } from './originman-dance-config.mjs';
+import { DANCE_SECTION_TYPES, resolveOriginmanDanceConfig } from './originman-dance-config.mjs';
 
 const manifest = JSON.parse(
   fs.readFileSync(new URL('../references/originman-dance-manifest.json', import.meta.url), 'utf8'),
@@ -27,6 +28,7 @@ const schema = {
       additionalProperties: false,
       properties: {
         schemaVersion: { type: 'integer', const: 1 },
+        compositionMode: { type: 'string', enum: ['preset', 'custom'] },
         title: { type: 'string', minLength: 1, maxLength: 80 },
         bpm: { type: 'number', minimum: 80, maximum: 140 },
         sections: {
@@ -40,7 +42,7 @@ const schema = {
             properties: {
               type: {
                 type: 'string',
-                enum: ['alternating-arms', 'weight-shift', 'squat-rise', 'open-pose'],
+                enum: DANCE_SECTION_TYPES,
               },
               beats: { type: 'integer', enum: [4, 8, 16] },
               intensity: { type: 'number', minimum: 0.25, maximum: 1 },
@@ -78,12 +80,88 @@ const schema = {
 
 export const DANCE_CONFIG_SCHEMA = schema.properties.dance;
 
+const { required: legacyFields, properties: legacyProperties } = DANCE_CONFIG_SCHEMA;
+const legacyOnlyKeys = [
+  'schemaVersion',
+  'compositionMode',
+  'title',
+  'sections',
+  'seed',
+  'trainingSteps',
+  'rewardTuning',
+];
+const referenceRecipe = {
+  ...DANCE_CONFIG_SCHEMA,
+  properties: { ...legacyProperties, ...motionProperties },
+  required: [],
+  oneOf: [
+    {
+      required: legacyFields,
+      not: {
+        anyOf: [
+          'presetId',
+          'blocks',
+          'retainedTrajectorySha256',
+          'transitionSeconds',
+          'displayName',
+        ].map((key) => ({ required: [key] })),
+      },
+    },
+    {
+      required: ['presetId'],
+      not: {
+        anyOf: [
+          'blocks',
+          'retainedTrajectorySha256',
+          'bpm',
+          'transitionSeconds',
+          'displayName',
+          ...legacyOnlyKeys,
+        ].map((key) => ({
+          required: [key],
+        })),
+      },
+    },
+    {
+      required: ['blocks'],
+      not: {
+        anyOf: ['presetId', 'retainedTrajectorySha256', ...legacyOnlyKeys].map((key) => ({
+          required: [key],
+        })),
+      },
+    },
+    {
+      required: ['retainedTrajectorySha256'],
+      not: {
+        anyOf: ['presetId', 'blocks', 'transitionSeconds', ...legacyOnlyKeys].map((key) => ({
+          required: [key],
+        })),
+      },
+    },
+  ],
+};
+
 export const DANCE_TRAINING_TOOLS = [
   {
     name: 'rdk_originman_dance_train',
     description:
-      '仅当用户明确要求单轮时提交已确认的 OriginMan 舞蹈 PPO 仿真配方。按目标和总预算自动调奖励，请直接调用 rdk_originman_dance_iterate。可选算力、模型、并行环境数（1–64），可改舞段、节拍、拍数、幅度、seed、训练预算及参数表列出的奖励项。默认 50 万步和 64 个并行环境；8192 步只用于流程快检。新手或改参重训优先调用 rdk_learning_guide，按其 nextArguments 提交；同一 contextId 用于重试或查原 Run。提交前重新检查指定 Worker。舞蹈仅仿真',
-    inputSchema: schema,
+      '提交已确认的 OriginMan 舞蹈或参考跟跳训练（默认 64 个并行环境）。presetId / blocks / retainedTrajectorySha256（来自 rdk_originman_motion_import）走可上真机的参考跟跳 v2，支持可选 resumeFromRunId 断点续训；旧 sections 配方走仅限仿真的节拍舞 v2。自动多轮调优用 rdk_originman_dance_iterate。',
+    inputSchema: {
+      ...schema,
+      properties: {
+        ...schema.properties,
+        dance: referenceRecipe,
+        referenceTrainingSteps: referenceBudget,
+        expectedTrajectorySha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+        expectedStanceProfile: { type: 'string', enum: ['source-neutral-v1'] },
+        resumeFromRunId: {
+          type: 'string',
+          pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$',
+          description: '可选：从已完成同轨迹参考跟跳 Run 的 final.zip 检查点续训。',
+        },
+        seed: { type: 'integer', minimum: 0, maximum: 2147483647 },
+      },
+    },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
   },
 ];
@@ -128,10 +206,19 @@ function requireInput(args) {
 }
 
 export function canonicalDanceConfig(config) {
-  const { schemaVersion, title, bpm, sections, seed, trainingSteps, rewardTuning } =
-    resolveOriginmanDanceConfig(config);
+  const {
+    schemaVersion,
+    compositionMode,
+    title,
+    bpm,
+    sections,
+    seed,
+    trainingSteps,
+    rewardTuning,
+  } = resolveOriginmanDanceConfig(config);
   return {
     schemaVersion,
+    ...(compositionMode && { compositionMode }),
     title,
     bpm,
     sections,

@@ -28,6 +28,20 @@ const names: Array<[string, string, boolean]> = [
   ['rdk_evaluations_list', '列出训练和真机评测记录', true],
   ['rdk_lineage_get', '读取运行、制品、评测或项目的血缘关系', true],
   ['rdk_compute_resources_list', '列出本地、远程和云端训练资源', true],
+  ['rdk_robots_list', '列出平台可识别的机器人机型（机型目录、验证等级与能力）', true],
+  [
+    'rdk_scoreboard_get',
+    '读取标准任务成绩单：同一标准任务下各机型按其最好一次已评测运行排名，可传 taskId 只看一个标准任务。数据只含训练运行留存的仿真评测证据，不含真机评测，仅限当前账号；没有评测证据的运行不参与排名。数值原样返回、不四舍五入，Mock 运行标为 Mock，质量门与是否优于基线未判定时保持未判定',
+    true,
+  ],
+  [
+    'rdk_compute_resource_register',
+    '为当前账号登记一台私有训练算力资源（本地或远程 GPU Worker，登记后配合 rdk_compute_resource_test 测通即可用于训练）',
+    false,
+  ],
+  ['rdk_compute_resource_update', '更新当前账号已登记的训练资源地址或凭据', false],
+  ['rdk_training_preflight', '检查指定资源的训练环境', true],
+  ['rdk_training_cancel', '取消当前账号的排队或运行中训练', false],
   ['rdk_compute_resource_test', '测试指定训练资源的健康状态', true],
   ['rdk_device_discover', '发现可连接的 RDK 设备', true],
   ['rdk_device_connect', '连接指定 RDK 设备并探测 BoardAgent', false],
@@ -55,6 +69,11 @@ const names: Array<[string, string, boolean]> = [
   ['rdk_deployment_history', '读取部署计划的历史和验证证据', true],
   ['rdk_deployment_version_switch', '为部署计划创建另一个模型版本的只读预检计划', false],
   ['rdk_deployment_cancel', '取消尚未执行板端动作的部署计划', false],
+  [
+    'rdk_deployment_record_board_run',
+    '登记离线或真机板端执行结果到平台部署台账（仅记录核验过的真实跑测证据，不触发板端动作）',
+    false,
+  ],
   ['rdk_board_policy_stage', '将真实训练制品暂存到板端策略目录', false],
   ['rdk_board_policy_load', '在板端加载已暂存的 ONNX 策略', false],
   ['rdk_board_policy_start', '在三重安全开关通过后启动板端策略', false],
@@ -121,6 +140,14 @@ export function capabilityBriefing(handlers: DshCapabilityHandlers = {}): string
   if (catalog.some((item) => item.id === 'rdk_web_search')) {
     lines.push(
       '- rdk_web_search 返回的是全网第三方信息：引用时必须注明「来自网络检索、非官方结论」，与官方文档冲突时以官方文档为准。',
+    );
+  }
+  // The scoreboard is only as trustworthy as the model's retelling of it: a
+  // rounded rate or a null verdict read as a pass would be evidence the
+  // platform never produced.
+  if (catalog.some((item) => item.id === 'rdk_scoreboard_get')) {
+    lines.push(
+      '- 转述 rdk_scoreboard_get 的标准任务成绩单时必须忠于证据：数值原样引用，不四舍五入、不换算、不补造；mock=true 的运行必须标明是 Mock；qualityPassed、beatsBaseline 为 null 时如实说「未判定」，不得说成通过或不通过；成绩单只含训练运行留存的仿真评测证据，不含真机评测，且仅限当前账号。',
     );
   }
   return lines.join('\n');

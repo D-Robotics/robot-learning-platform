@@ -10,7 +10,7 @@
 ## 许可证与版权
 
 - [x] **根目录 `LICENSE`**：已放置 Apache-2.0 完整原文（含 APPENDIX）。`LICENSE` 与 canonical 文本逐字节一致（sha256 `7df059597099bb7dcf25d2a9aedfaf4465f72d8d`）。
-- [ ] **版权主体与年份**：`LICENSE` 的 APPENDIX 保留上游占位符 `[yyyy] [name of copyright owner]`。发布方须确认版权主体写法；如需随包声明，补 `NOTICE`。
+- [ ] **版权主体与年份**：根目录已补齐 [`NOTICE`](../NOTICE)（`Copyright 2025-2026 D-Robotics`），同时保持 `LICENSE` 与 Apache-2.0 canonical 原文逐字节一致。公开发布前须由法务/发布方最终确认公司实体全称写法。
 - [x] **第三方边界**：[`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) 记录可选集成方向及其许可证边界。
 - [ ] **MicroDuck 上游 bundle**：仓库不重新分发上游静态资源，部署方须自行确认上游 commit/许可证，见 [`services/mujoco-web/MICRODUCK-UPSTREAM.md`](../services/mujoco-web/MICRODUCK-UPSTREAM.md)。
 
@@ -32,8 +32,8 @@
 - [ ] **打开上板门禁**：在现场板卡上设置 `RDK_SIM2REAL_STATION_POLICY_REQUIRE_REHEARSAL=1`，并用
       真实收据完成一次 `policy/load`。这是**可选的部署收紧**（默认关，行为不变），因此必须有人
       显式决定并记录；未打开的部署只能宣称"时序证据可见"，不能宣称"没有证据就上不了板"。
-- [ ] **第二台实体机型**：完成同一任务模板的独立验证（当前只有 `generic-differential-drive` 的仿真声明实证）。
-- [ ] **制品签名与回滚演练**：真实 artifact registry 的签名、不可变存储、跨版本回滚各演练一次。软件侧的隔离 rehearsal 可用 `npm run verify:artifact-registry` 先验收，但不能替代生产对象存储证据。
+- [ ] **第二台实体机型**：完成同一任务模板的独立验证（当前只有 X5/OriginBot 真机归档及 `generic-differential-drive` 仿真声明实证；第二机型 OriginMan / D6A 一键采集脱敏归档工具 `scripts/archive-field-evidence.mjs` 与审计门禁 `npm run verify:field-evidence` 已就绪，待现场设备上电实采入档）。
+- [ ] **制品签名与回滚演练**：真实生产对象存储 registry 的签名、不可变存储、跨版本回滚各演练一次。软件侧隔离 rehearsal（`npm run verify:artifact-registry`）及本地真实 PostgreSQL 16 + 不可变签名对象存储回滚演练（`npm run verify:postgres-drill`，收据 `docs/evidence/postgres-object-rollback-rehearsal-2026-12-03.json`，`production: false`）均已通过，但不能替代生产环境对象存储现场证据。
 
 > 这三项必须在**真实设备**上完成，代码门禁无法替代。归档前平台应标记为"软件门槛 9+、整体评分待现场验收"（见 [`quality-scorecard.md`](quality-scorecard.md)）。
 

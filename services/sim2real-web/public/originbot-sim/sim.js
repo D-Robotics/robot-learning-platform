@@ -493,7 +493,7 @@
   }
 
   async function loop() {
-    if (!sessionId || loopBusy) return;
+    if (!sessionId || loopBusy || document.visibilityState === 'hidden') return;
     loopBusy = true;
     try {
       let state = await api(`sessions/${sessionId}/state`);
@@ -512,7 +512,9 @@
       setEvent(`MuJoCo 服务暂时不可用：${error.message}`, 'warn');
     } finally {
       loopBusy = false;
-      if (sessionId) loopTimer = window.setTimeout(loop, LOOP_MS);
+      if (sessionId && document.visibilityState !== 'hidden') {
+        loopTimer = window.setTimeout(loop, LOOP_MS);
+      }
     }
   }
 
@@ -912,6 +914,20 @@
       updateTransport();
       setEvent(`MuJoCo 服务不可用：${error.message}`, 'warn');
     });
+
+  const backLink = $('sim-back-workbench');
+  if (backLink && window.self === window.top) backLink.hidden = false;
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      if (loopTimer) window.clearTimeout(loopTimer);
+      loopTimer = null;
+    } else if (sessionId && !loopBusy) {
+      if (loopTimer) window.clearTimeout(loopTimer);
+      loopTimer = null;
+      void loop();
+    }
+  });
 
   window.addEventListener('pagehide', () => {
     releaseSession();

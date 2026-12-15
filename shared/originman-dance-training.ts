@@ -14,10 +14,22 @@ export const DANCE_REWARD_LIMITS = {
   settleArmsWeight: [0.2, 6],
 } as const;
 
-const sectionTypes = ['alternating-arms', 'weight-shift', 'squat-rise', 'open-pose'] as const;
-type SectionType = (typeof sectionTypes)[number];
+export const ORIGINMAN_DANCE_SECTION_TYPES = [
+  'alternating-arms',
+  'weight-shift',
+  'squat-rise',
+  'open-pose',
+  'single-arm-wave',
+  'arms-overhead',
+  'cross-and-open',
+  'side-lean',
+  'alternating-knee-lift',
+  'side-tap',
+] as const;
+type SectionType = (typeof ORIGINMAN_DANCE_SECTION_TYPES)[number];
 export interface OriginmanDanceTraining {
   schemaVersion: 1;
+  compositionMode?: 'preset' | 'custom';
   title: string;
   bpm: number;
   sections: { type: SectionType; beats: 4 | 8 | 16; intensity: number }[];
@@ -40,6 +52,7 @@ export function normalizeOriginmanDanceTraining(value: unknown): OriginmanDanceT
         ![
           'schemaVersion',
           'title',
+          'compositionMode',
           'bpm',
           'sections',
           'seed',
@@ -47,6 +60,9 @@ export function normalizeOriginmanDanceTraining(value: unknown): OriginmanDanceT
           'rewardTuning',
         ].includes(key),
     ) ||
+    (value.compositionMode !== undefined &&
+      value.compositionMode !== 'preset' &&
+      value.compositionMode !== 'custom') ||
     typeof value.title !== 'string' ||
     !value.title.trim() ||
     value.title.length > 80 ||
@@ -70,7 +86,7 @@ export function normalizeOriginmanDanceTraining(value: unknown): OriginmanDanceT
     if (
       !object(section) ||
       Object.keys(section).some((key) => !['type', 'beats', 'intensity'].includes(key)) ||
-      !sectionTypes.includes(section.type as SectionType) ||
+      !ORIGINMAN_DANCE_SECTION_TYPES.includes(section.type as SectionType) ||
       (section.beats !== 4 && section.beats !== 8 && section.beats !== 16) ||
       !within(section.intensity, 0.25, 1)
     )
@@ -94,6 +110,7 @@ export function normalizeOriginmanDanceTraining(value: unknown): OriginmanDanceT
   }
   return {
     schemaVersion: 1,
+    ...(value.compositionMode ? { compositionMode: value.compositionMode } : {}),
     title: value.title.trim(),
     bpm: value.bpm,
     sections,

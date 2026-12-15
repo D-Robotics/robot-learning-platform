@@ -1,6 +1,6 @@
 # MCP 工具目录（由仓库契约生成）
 
-当前同源目录共 57 个工具；JSON 全量 descriptor（含 schema/annotation）见 [tool-catalog.json](tool-catalog.json)。
+下表列出插件中对应平台核心能力的 64 个工具。平台核心的完整描述符见 [tool-catalog.json](tool-catalog.json)。
 
 生成真源：目标仓库 `server/agent-runtime/dsh-capability-tools.ts`、`dsh-capability-handlers.ts`、`services/duck-lab-mcp/server.ts`。在 `RDK_ROBOT_LEARNING_PLATFORM_ROOT` 执行：
 
@@ -9,11 +9,11 @@ node --import tsx/esm scripts/update-platform-plugin-catalog.mjs
 node --import tsx/esm scripts/update-platform-plugin-catalog.mjs --check
 ```
 
-安装后以实际 `tools/list` 为准；插件验证对 JSON 快照与实际目录的 schema/annotation 做完整比较。生成不联系平台。
+安装后以实际 `tools/list` 为准。插件登记真机运行使用 `rdk_record_board_run`，平台核心仍使用 `rdk_deployment_record_board_run`。生成不联系平台。
 
 ## 输入和标注
 
-`*` 是 MCP schema.required 字段；schema 是类型提示，不替代 handler/API 的业务必填校验。所有工具允许额外字段，但 handler 不保证透传任意字段。
+`*` 是 MCP schema.required 字段；schema 是类型提示，不替代 handler/API 的业务必填校验。额外字段以各工具 Schema 为准。
 
 已知 handler 额外条件：`rdk_device_connect` 需要 connectionId；`rdk_board_policy_start` 需要数值 direction；`rdk_board_arm_move` 需要数值 x/y/z（mm）；`rdk_board_arm_gripper` 需要 action=open|close 及正数 value。dataset_register 接受 sha256；policy_load 接受 artifactSha256；station 类工具接受可选 deviceId。
 
@@ -27,15 +27,21 @@ node --import tsx/esm scripts/update-platform-plugin-catalog.mjs --check
 | `rdk_projects_list` | 列出当前账号的机器人学习项目。只读操作。 | true | false | — |
 | `rdk_project_create` | 创建机器人学习项目并绑定模型或数据集。需要平台安全门控。 | false | false | `name*: string`, `modelIds: array<string>`, `datasetIds: array<string>`, `slug: string`, `description: string` |
 | `rdk_datasets_list` | 列出当前账号的数据集和来源运行。只读操作。 | true | false | — |
-| `rdk_dataset_register` | 登记一个已有轨迹或遥测数据集。需要平台安全门控。 | false | false | `name*: string`, `tags: array<string>`, `version: string`, `description: string`, `uri: string`, `format: string`, `contractId: string`, `sourceRunId: string`, `sampleCount: number`, `sizeBytes: number` |
+| `rdk_dataset_register` | 登记一个已有轨迹或遥测数据集。需要平台安全门控。 | false | false | `name*: string`, `tags: array<string>`, `version: string`, `description: string`, `uri: string`, `format: string`, `contractId: string`, `sourceRunId: string`, `sampleCount: number`, `sha256: string`, `sizeBytes: number` |
 | `rdk_models_list` | 列出当前账号登记的模型 manifest。只读操作。 | true | false | — |
 | `rdk_model_validate` | 校验模型 manifest 与目标平台兼容性。只读操作。 | true | false | `platforms: array<string>`, `manifest: any` |
 | `rdk_model_register` | 登记一个已经校验过的模型 manifest。需要平台安全门控。 | false | false | `manifest: any` |
-| `rdk_runs_list` | 按模型、项目或状态列出训练运行。只读操作。 | true | false | `modelId: string`, `projectId: string`, `status: string`, `backend: string`, `query: string`, `limit: number` |
-| `rdk_artifacts_list` | 列出模型、检查点、录制和发布制品。只读操作。 | true | false | `type: string`, `modelId: string`, `runId: string`, `projectId: string`, `status: string`, `query: string`, `limit: number` |
+| `rdk_runs_list` | 按模型、项目或状态列出训练运行。只读操作。 | true | false | `modelId: string`, `projectId: string`, `taskId: string`, `status: string`, `backend: string`, `query: string`, `limit: number` |
+| `rdk_artifacts_list` | 列出模型、检查点、录制和发布制品。只读操作。 | true | false | `type: string`, `modelId: string`, `runId: string`, `projectId: string`, `taskId: string`, `status: string`, `query: string`, `limit: number` |
 | `rdk_evaluations_list` | 列出训练和真机评测记录。只读操作。 | true | false | `runId: string`, `artifactId: string`, `status: string`, `limit: number` |
 | `rdk_lineage_get` | 读取运行、制品、评测或项目的血缘关系。只读操作。 | true | false | `runId: string`, `artifactId: string`, `evaluationId: string`, `projectId: string` |
 | `rdk_compute_resources_list` | 列出本地、远程和云端训练资源。只读操作。 | true | false | — |
+| `rdk_robots_list` | 列出平台可识别的机器人机型（机型目录、验证等级与能力）。只读操作。 | true | false | `adapterId: string`, `engine: string`, `form: string`, `verificationLevel: string` |
+| `rdk_scoreboard_get` | 读取标准任务成绩单：同一标准任务下各机型按其最好一次已评测运行排名，可传 taskId 只看一个标准任务。数据只含训练运行留存的仿真评测证据，不含真机评测，仅限当前账号；没有评测证据的运行不参与排名。数值原样返回、不四舍五入，Mock 运行标为 Mock，质量门与是否优于基线未判定时保持未判定。只读操作。 | true | false | `taskId: string` |
+| `rdk_compute_resource_register` | 为当前账号登记一台私有训练算力资源（本地或远程 GPU Worker，登记后配合 rdk_compute_resource_test 测通即可用于训练）。需要平台安全门控。 | false | false | `name*: string`, `runnerUrl*: string`, `runnerToken: string`, `source: string`, `maxConcurrentJobs: number` |
+| `rdk_compute_resource_update` | 更新当前账号已登记的训练资源地址或凭据。需要平台安全门控。 | false | false | `computeResourceId*: string`, `name: string`, `runnerUrl: string`, `runnerToken: string` |
+| `rdk_training_preflight` | 检查指定资源的训练环境。只读操作。 | true | false | `computeResourceId*: string`, `engine: string`, `taskId: string`, `device: string` |
+| `rdk_training_cancel` | 取消当前账号的排队或运行中训练。需要平台安全门控。 | false | true | `runId*: string` |
 | `rdk_compute_resource_test` | 测试指定训练资源的健康状态。只读操作。 | true | false | `computeResourceId*: string` |
 | `rdk_device_discover` | 发现可连接的 RDK 设备。只读操作。 | true | false | — |
 | `rdk_device_connect` | 连接指定 RDK 设备并探测 BoardAgent。需要平台安全门控。 | false | false | `connectionId: string` |
@@ -46,8 +52,8 @@ node --import tsx/esm scripts/update-platform-plugin-catalog.mjs --check
 | `rdk_board_station_command` | 执行白名单内的只读板端命令。只读操作。 | true | false | `id*: string` |
 | `rdk_board_policy_status` | 读取板端策略运行时与延迟证据状态。只读操作。 | true | false | — |
 | `rdk_board_policy_files` | 列出板端已暂存的 ONNX 策略制品。只读操作。 | true | false | — |
-| `rdk_training_submit` | 提交受控 GPU 强化学习训练任务。需要平台安全门控。 | false | false | `modelId: string`, `backend: string`, `profile: string`, `engine: string`, `demonstrationRunId: string`, `syntheticSmoke: boolean`, `originmanDance: object`, `algorithm: string`, `numEnvs: number`, `maxIterations: number`, `runName: string`, `taskId: string`, `projectId: string`, `experimentId: string`, `label: string`, `datasetIds: array<string>`, `computeResourceId: string`, `video: boolean` |
-| `rdk_training_status` | 读取训练任务状态和指标。只读操作。 | true | false | `runId: string` |
+| `rdk_training_submit` | 提交受控 GPU 强化学习训练任务。需要平台安全门控。 | false | false | `modelId: string`, `backend: string`, `profile: string`, `engine: string`, `demonstrationRunId: string`, `syntheticSmoke: boolean`, `originmanWorkshop: object`, `idempotencyKey: string`, `originmanDance: object`, `ppo: any`, `taskTuning: any`, `resumeFrom: any`, `algorithm: string`, `numEnvs: number`, `maxIterations: number`, `runName: string`, `taskId: string`, `projectId: string`, `experimentId: string`, `label: string`, `datasetIds: array<string>`, `computeResourceId: string`, `video: boolean` |
+| `rdk_training_status` | 读取训练任务状态和指标。只读操作。 | true | false | `runId: string`, `progressLimit: number` |
 | `rdk_runs_replay` | 读取运行的遥测回放和聚合评测证据。只读操作。 | true | false | `runId*: string` |
 | `rdk_telemetry_list` | 读取运行的遥测分片和样本数量。只读操作。 | true | false | `runId*: string`, `limit: number` |
 | `rdk_board_sessions` | 汇总运行中的板端策略会话和停止原因。只读操作。 | true | false | `runId*: string` |
@@ -63,8 +69,9 @@ node --import tsx/esm scripts/update-platform-plugin-catalog.mjs --check
 | `rdk_deployment_history` | 读取部署计划的历史和验证证据。只读操作。 | true | false | `deploymentId*: string` |
 | `rdk_deployment_version_switch` | 为部署计划创建另一个模型版本的只读预检计划。需要平台安全门控。 | false | false | `deploymentId*: string`, `targetModelId*: string` |
 | `rdk_deployment_cancel` | 取消尚未执行板端动作的部署计划。需要平台安全门控。 | false | true | `deploymentId*: string` |
+| `rdk_record_board_run` | 将离线 CPU 包或真机板端实际执行结果登记到平台部署台账（mode=board-run，attested=false）。支持直接传结构化字段，或直接将板端终端 ACT_STOP 行 / <csv>.summary.json 原文传入 summaryJson 自动解析并映射。服务端会强制核验 policySha256 与指定训练 Run 的 ONNX 摘要一致；此工具不触发板端动作。 | false | false | `summaryJson: string`, `runId: string`, `deviceId*: string`, `policySha256: string`, `status: string`, `stopReason: string`, `targetPlatform: string`, `source: string`, `bundleSha256: string`, `artifactId: string`, `executedAt: string`, `idempotencyKey: string`, `deviceLabel: string`, `runner: string`, `csvPath: string`, `notes: string`, `frames: number`, `seconds: number`, `hz: number`, `tiltPeakDeg: number`, `tiltLpDeg: number`, `alpha: number`, `speed: number`, `writeHz: number`, `writesSent: number`, `readPeriodSec: number`, `obsAgeStopMs: number`, `batteryMv: number` |
 | `rdk_board_policy_stage` | 将真实训练制品暂存到板端策略目录。需要平台安全门控。 | false | false | `runId*: string`, `filename: string` |
-| `rdk_board_policy_load` | 在板端加载已暂存的 ONNX 策略。需要平台安全门控。 | false | false | `path*: string`, `rehearsalReceipt: any` |
+| `rdk_board_policy_load` | 在板端加载已暂存的 ONNX 策略。需要平台安全门控。 | false | false | `path*: string`, `artifactSha256: string`, `rehearsalReceipt: any` |
 | `rdk_board_policy_start` | 在三重安全开关通过后启动板端策略。需要平台安全门控。 | false | false | `direction: number`, `goalX: number`, `goalY: number` |
 | `rdk_board_policy_reset` | 在板端策略故障后执行受控复位。需要平台安全门控。 | false | true | — |
 | `rdk_board_arm_status` | 读取 D6A 机械臂位姿预检与能力状态。只读操作。 | true | false | — |

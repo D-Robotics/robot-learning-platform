@@ -1,8 +1,20 @@
 from __future__ import annotations
-import argparse, json, os
+import argparse, json, os, sys
 from .client import RDKClient
 
+
+def _configure_utf8_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
 def main() -> None:
+    _configure_utf8_stdio()
     p = argparse.ArgumentParser(prog="rdk-lab")
     p.add_argument("--url", default=os.getenv("RDK_SIM2REAL_URL", "http://127.0.0.1:18102"))
     p.add_argument("--token", default=os.getenv("RDK_SIM2REAL_TOKEN"))

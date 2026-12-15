@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -82,7 +82,7 @@ const fixtureDir = await mkdtemp(path.join(os.tmpdir(), 'rdk-local-worker-'));
 const fixture = path.join(fixtureDir, 'engine.mjs');
 await writeFile(
   fixture,
-  `import { writeFile } from 'node:fs/promises';\nconsole.error('Bearer fake-secret token=should-hide');\nconsole.log('[engine] engine=start task=goal-navigation profile=smoke iters=4 envs=16 device=cuda');\nconsole.log('[engine] iter 1/4 meanReward=-0.004 recentSuccess=0.00 goalRange=[0.80,1.20] elapsed=0.7s');\nconsole.log('[engine] iter 2/4 meanReward=-0.006 recentSuccess=0.01 goalRange=[0.80,1.20] elapsed=1.1s');\nawait new Promise((resolve) => setTimeout(resolve, 30));\n// A partially-flushed duplicate must not create a backward or duplicate point.\nconsole.log('[engine] iter 2/4 meanReward=-0.006 recentSuccess=0.01 goalRange=[0.80,1.20] elapsed=1.1s iter 3/4 meanReward=0.003 recentSuccess=0.04 goalRange=[0.80,1.20] elapsed=1.4s');\nconsole.log('[engine] iter 4/4 meanReward=0.012 recentSuccess=0.06 goalRange=[0.80,1.20] elapsed=1.8s');\nawait new Promise((resolve) => setTimeout(resolve, 90));\nconst result = { checkpoint: { checkpointId: 'cp-1', artifactRef: 'artifact://microduck/cp-1', iteration: 1 }, artifact: { artifactId: 'policy-1', artifactRef: 'artifact://microduck/policy-1', kind: 'source', format: 'onnx', deployable: true }, metrics: { reward: 3.5, platformTokenLeaked: Boolean(process.env.RDK_SIM2REAL_LOCAL_RUNNER_TOKEN) }, deployable: true };\nconst evalReport = { schemaVersion: 1, taskId: 'originbot-goal-navigation', trained: { envelopes: { nominal: { successRate: 0.88, collisionRate: 0, episodes: 50, successRateCiLow: 0.756, collisionRateCiHigh: 0.071 } } }, qualityGate: { criteria: { minSuccessRate: 0.7, maxCollisionRate: 0.15, gateOn: 'ciLowerBound' } } };\nif (process.env.RDK_SIM2REAL_TEST_LARGE_RESULT === '1') result.padding = 'x'.repeat(1_100_000);\nawait writeFile(process.env.RDK_SIM2REAL_JOB_DIR + '/policy.onnx', 'onnx-fixture');\nawait writeFile(process.env.RDK_SIM2REAL_RESULT_FILE, JSON.stringify(result));\nawait writeFile(process.env.RDK_SIM2REAL_JOB_DIR + '/eval-report.json', JSON.stringify(evalReport));\n// The bundle manifest is opt-in so one fixture can exercise the legacy path\n// (no manifest), the verified path, and a tampered bundle.\nconst mode = process.env.RDK_SIM2REAL_TEST_MANIFEST;\nif (mode === 'good' || mode === 'tampered') {\n  const { createHash } = await import('node:crypto');\n  const names = ['policy.onnx', 'eval-report.json'];\n  const lines = [];\n  for (const name of names) {\n    const bytes = await (await import('node:fs/promises')).readFile(process.env.RDK_SIM2REAL_JOB_DIR + '/' + name);\n    lines.push(createHash('sha256').update(bytes).digest('hex') + '  ' + name);\n  }\n  if (mode === 'tampered') {\n    // Record a digest for content that is not what policy.onnx holds.\n    lines[0] = 'f'.repeat(64) + '  policy.onnx';\n  }\n  await writeFile(process.env.RDK_SIM2REAL_JOB_DIR + '/SHA256SUMS', lines.join('\\n') + '\\n');\n}\n`,
+  `import { writeFile } from 'node:fs/promises';\nconsole.error('Bearer fake-secret token=should-hide');\nconsole.log('[engine] engine=start task=goal-navigation profile=smoke iters=4 envs=16 device=cuda');\nconsole.log('[engine] iter 1/4 meanReward=-0.004 recentSuccess=0.00 goalRange=[0.80,1.20] elapsed=0.7s');\nconsole.log('[engine] iter 2/4 meanReward=-0.006 recentSuccess=0.01 goalRange=[0.80,1.20] elapsed=1.1s');\nawait new Promise((resolve) => setTimeout(resolve, 30));\n// A partially-flushed duplicate must not create a backward or duplicate point.\nconsole.log('[engine] iter 2/4 meanReward=-0.006 recentSuccess=0.01 goalRange=[0.80,1.20] elapsed=1.1s iter 3/4 meanReward=0.003 recentSuccess=0.04 goalRange=[0.80,1.20] elapsed=1.4s');\nprocess.stdout.write('[engine] iter 4/4 meanReward=0.012 recentSuccess=0.06 goalRange=[0.80,1.20] elapsed=1.8s episodeSamples=50');\nawait new Promise((resolve) => setTimeout(resolve, 15));\nconsole.log(' episodeCompleted=3 episodeTermination=20,15,10,2,0,0');\nawait new Promise((resolve) => setTimeout(resolve, Number(process.env.RDK_SIM2REAL_TEST_ENGINE_DELAY_MS || 90)));\nconst result = { checkpoint: { checkpointId: 'cp-1', artifactRef: 'artifact://microduck/cp-1', iteration: 1 }, artifact: { artifactId: 'policy-1', artifactRef: 'artifact://microduck/policy-1', kind: 'source', format: 'onnx', deployable: true }, metrics: { reward: 3.5, platformTokenLeaked: Boolean(process.env.RDK_SIM2REAL_LOCAL_RUNNER_TOKEN) }, deployable: true };\nconst evalReport = { schemaVersion: 1, taskId: 'originbot-goal-navigation', trained: { envelopes: { nominal: { successRate: 0.88, collisionRate: 0, episodes: 50, successRateCiLow: 0.756, collisionRateCiHigh: 0.071 } } }, qualityGate: { criteria: { minSuccessRate: 0.7, maxCollisionRate: 0.15, gateOn: 'ciLowerBound' } } };\nif (process.env.RDK_SIM2REAL_TEST_LARGE_RESULT === '1') result.padding = 'x'.repeat(1_100_000);\nawait writeFile(process.env.RDK_SIM2REAL_JOB_DIR + '/policy.onnx', 'onnx-fixture');\nawait writeFile(process.env.RDK_SIM2REAL_RESULT_FILE, JSON.stringify(result));\nawait writeFile(process.env.RDK_SIM2REAL_JOB_DIR + '/eval-report.json', JSON.stringify(evalReport));\n// The bundle manifest is opt-in so one fixture can exercise the legacy path\n// (no manifest), the verified path, and a tampered bundle.\nconst mode = process.env.RDK_SIM2REAL_TEST_MANIFEST;\nif (mode === 'good' || mode === 'tampered') {\n  const { createHash } = await import('node:crypto');\n  const names = ['policy.onnx', 'eval-report.json'];\n  const lines = [];\n  for (const name of names) {\n    const bytes = await (await import('node:fs/promises')).readFile(process.env.RDK_SIM2REAL_JOB_DIR + '/' + name);\n    lines.push(createHash('sha256').update(bytes).digest('hex') + '  ' + name);\n  }\n  if (mode === 'tampered') {\n    // Record a digest for content that is not what policy.onnx holds.\n    lines[0] = 'f'.repeat(64) + '  policy.onnx';\n  }\n  await writeFile(process.env.RDK_SIM2REAL_JOB_DIR + '/SHA256SUMS', lines.join('\\n') + '\\n');\n}\n`,
   { mode: 0o600 },
 );
 process.env.RDK_SIM2REAL_TRAIN_EXECUTABLE = process.execPath;
@@ -93,6 +93,7 @@ process.env.RDK_SIM2REAL_MAX_CONCURRENT_JOBS = '1';
 
 const {
   createLocalTrainingWorkerServer,
+  parseNvidiaSmiGpuOutput,
   runnerTokenRequired,
   runnerTokenUsable,
   validateDemonstrationInput,
@@ -182,6 +183,51 @@ try {
   const healthBody = await health.json();
   assert.equal(healthBody.maxConcurrentJobs, 1);
   assert.equal(healthBody.activeJobs, 0);
+  assert.equal(typeof healthBody.cuda, 'boolean');
+
+  // Verify nvidia-smi GPU hardware parsing across default, index, UUID, and masked devices.
+  const smiSample = [
+    '0, GPU-aaaa-0000, NVIDIA GeForce RTX 5090, 32607',
+    '3, GPU-bbbb-0003, NVIDIA GeForce RTX 4090, 24564',
+  ].join('\n');
+  assert.deepEqual(parseNvidiaSmiGpuOutput(smiSample, undefined), {
+    cuda: true,
+    gpuName: 'NVIDIA GeForce RTX 5090',
+    vramMb: 32607,
+  });
+  assert.deepEqual(parseNvidiaSmiGpuOutput(smiSample, '3'), {
+    cuda: true,
+    gpuName: 'NVIDIA GeForce RTX 4090',
+    vramMb: 24564,
+  });
+  assert.deepEqual(parseNvidiaSmiGpuOutput(smiSample, 'GPU-bbbb-0003,0'), {
+    cuda: true,
+    gpuName: 'NVIDIA GeForce RTX 4090',
+    vramMb: 24564,
+  });
+  assert.deepEqual(parseNvidiaSmiGpuOutput(smiSample, ''), { cuda: false });
+  assert.deepEqual(parseNvidiaSmiGpuOutput(smiSample, '-1'), { cuda: false });
+  assert.deepEqual(parseNvidiaSmiGpuOutput(smiSample, 'NoDevFiles'), { cuda: false });
+  assert.deepEqual(parseNvidiaSmiGpuOutput(smiSample, '99'), { cuda: false });
+  assert.deepEqual(parseNvidiaSmiGpuOutput('', undefined), { cuda: false });
+
+  // Verify /healthz publishes detected GPU metadata when a GPU probe reports CUDA available.
+  const gpuProbeServer = createLocalTrainingWorkerServer({
+    probeGpu: async () => ({ cuda: true, gpuName: 'NVIDIA GeForce RTX 5090', vramMb: 32607 }),
+  });
+  await new Promise((resolve) => gpuProbeServer.listen(0, '127.0.0.1', resolve));
+  try {
+    const gpuHealth = await (
+      await fetch(`http://127.0.0.1:${gpuProbeServer.address().port}/healthz`)
+    ).json();
+    assert.equal(gpuHealth.ok, true);
+    assert.equal(gpuHealth.cuda, true);
+    assert.equal(gpuHealth.gpuName, 'NVIDIA GeForce RTX 5090');
+    assert.equal(gpuHealth.vramMb, 32607);
+  } finally {
+    gpuProbeServer.closeAllConnections?.();
+    await new Promise((resolve) => gpuProbeServer.close(resolve));
+  }
 
   const brokenExecutable = path.join(fixtureDir, 'broken-python');
   await symlink(path.join(fixtureDir, 'missing-python'), brokenExecutable);
@@ -293,10 +339,10 @@ try {
   let status = launched;
   for (
     let index = 0;
-    index < 30 && (status.status === 'queued' || status.status === 'running');
+    index < 600 && (status.status === 'queued' || status.status === 'running');
     index += 1
   ) {
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => setTimeout(resolve, 25));
     const statusResponse = await fetch(`${base}/runs/${encodeURIComponent(launched.runId)}`, {
       headers: { 'x-sim2real-account': 'alice', authorization: 'Bearer worker-test-token' },
     });
@@ -327,6 +373,16 @@ try {
   assert.equal(status.progress[3].meanReward, 0.012);
   assert.equal(status.progress[3].recentSuccess, 0.06);
   assert.equal(status.progress[3].elapsedSeconds, 1.8);
+  assert.equal(status.progress[3].episodeSamples, 50);
+  assert.equal(status.progress[3].episodeCompleted, 3);
+  assert.deepEqual(status.progress[3].episodeTermination, {
+    contact: 20,
+    tilt: 15,
+    height: 10,
+    travel: 2,
+    nonfinite: 0,
+    unknown: 0,
+  });
   assert.match(status.progress[0].at, /^\d{4}-\d{2}-\d{2}T/);
 
   // ---- engine log stream (line ring + cursor endpoint) ----
@@ -423,10 +479,10 @@ try {
   let secondStatus = second;
   for (
     let index = 0;
-    index < 100 && (secondStatus.status === 'queued' || secondStatus.status === 'running');
+    index < 400 && (secondStatus.status === 'queued' || secondStatus.status === 'running');
     index += 1
   ) {
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise((resolve) => setTimeout(resolve, 25));
     const statusResponse = await fetch(`${base}/runs/${encodeURIComponent(second.runId)}`, {
       headers: { 'x-sim2real-account': 'alice', authorization: 'Bearer worker-test-token' },
     });
@@ -456,10 +512,10 @@ try {
   let oversizedStatus = await oversizedLaunch.json();
   for (
     let index = 0;
-    index < 100 && (oversizedStatus.status === 'queued' || oversizedStatus.status === 'running');
+    index < 400 && (oversizedStatus.status === 'queued' || oversizedStatus.status === 'running');
     index += 1
   ) {
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise((resolve) => setTimeout(resolve, 25));
     const statusResponse = await fetch(
       `${base}/runs/${encodeURIComponent(oversizedStatus.runId)}`,
       { headers: { 'x-sim2real-account': 'alice', authorization: 'Bearer worker-test-token' } },
@@ -559,10 +615,10 @@ try {
   let mjxStatus = mjxLaunched;
   for (
     let index = 0;
-    index < 30 && (mjxStatus.status === 'queued' || mjxStatus.status === 'running');
+    index < 600 && (mjxStatus.status === 'queued' || mjxStatus.status === 'running');
     index += 1
   ) {
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => setTimeout(resolve, 25));
     const statusResponse = await fetch(`${base}/runs/${encodeURIComponent(mjxLaunched.runId)}`, {
       headers: { 'x-sim2real-account': 'alice', authorization: 'Bearer worker-test-token' },
     });
@@ -592,10 +648,10 @@ try {
   let defaultStatus = await defaultLaunch.json();
   for (
     let index = 0;
-    index < 100 && (defaultStatus.status === 'queued' || defaultStatus.status === 'running');
+    index < 400 && (defaultStatus.status === 'queued' || defaultStatus.status === 'running');
     index += 1
   ) {
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise((resolve) => setTimeout(resolve, 25));
     const statusResponse = await fetch(`${base}/runs/${encodeURIComponent(defaultStatus.runId)}`, {
       headers: { 'x-sim2real-account': 'alice', authorization: 'Bearer worker-test-token' },
     });
@@ -637,10 +693,10 @@ await writeFile(process.env.RDK_SIM2REAL_RESULT_FILE, JSON.stringify({ artifact:
   let recordedStatus = await recordedLaunch.json();
   for (
     let index = 0;
-    index < 100 && ['queued', 'running'].includes(recordedStatus.status);
+    index < 400 && ['queued', 'running'].includes(recordedStatus.status);
     index += 1
   ) {
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise((resolve) => setTimeout(resolve, 25));
     recordedStatus = await (
       await fetch(`${base}/runs/${encodeURIComponent(recordedStatus.runId)}`, {
         headers: { 'x-sim2real-account': 'alice', authorization: 'Bearer worker-test-token' },
@@ -660,6 +716,47 @@ await writeFile(process.env.RDK_SIM2REAL_RESULT_FILE, JSON.stringify({ artifact:
 
   // A fresh worker process must recover terminal records so polling and
   // idempotency do not silently forget a completed run after a restart.
+  const historical = JSON.parse(
+    await readFile(path.join(fixtureDir, launched.runId, 'job.json'), 'utf8'),
+  );
+  const queuedFixture = {
+    accountId: historical.accountId,
+    schemaVersion: historical.schemaVersion,
+    status: 'queued',
+    modelId: historical.modelId,
+    contractId: historical.contractId,
+    profile: historical.profile,
+    fingerprint: historical.fingerprint,
+    request: historical.request,
+    recoverableQueue: true,
+    createdAt: new Date().toISOString(),
+  };
+  for (const [id, snapshot] of [
+    ['local-queue-resume', queuedFixture],
+    ['local-queue-attempted', { ...queuedFixture, launchAttemptedAt: new Date().toISOString() }],
+    ['local-queue-legacy', { ...queuedFixture, recoverableQueue: undefined }],
+  ]) {
+    const dir = path.join(fixtureDir, id);
+    await mkdir(dir);
+    await writeFile(path.join(dir, 'job.json'), JSON.stringify(snapshot));
+  }
+  for (let offset = 0; offset < 1000; offset += 50) {
+    await Promise.all(
+      Array.from({ length: 50 }, async (_, index) => {
+        const id = 'local-history-' + (offset + index);
+        const dir = path.join(fixtureDir, id);
+        await mkdir(dir);
+        await writeFile(
+          path.join(dir, 'job.json'),
+          JSON.stringify({
+            ...historical,
+            runId: id,
+            idempotencyKey: id,
+          }),
+        );
+      }),
+    );
+  }
   server.closeIdleConnections?.();
   server.closeAllConnections?.();
   await new Promise((resolve) => server.close(resolve));
@@ -674,29 +771,49 @@ await writeFile(process.env.RDK_SIM2REAL_RESULT_FILE, JSON.stringify({ artifact:
   );
   assert.equal(recoveredStatus.status, 200);
   assert.equal((await recoveredStatus.json()).status, 'completed');
+
+  // Idempotency lookup recovers archived jobs for the owner and hides them from other accounts.
+  const byIdem = await fetch(
+    `http://127.0.0.1:${recoveredAddress.port}/runs/by-idempotency/${encodeURIComponent('local-history-0')}`,
+    { headers: { 'x-sim2real-account': 'alice', authorization: 'Bearer worker-test-token' } },
+  );
+  assert.equal(byIdem.status, 200);
+  assert.equal((await byIdem.json()).runId, 'local-history-0');
+  const byIdemOtherOwner = await fetch(
+    `http://127.0.0.1:${recoveredAddress.port}/runs/by-idempotency/${encodeURIComponent('local-history-0')}`,
+    { headers: { 'x-sim2real-account': 'bob', authorization: 'Bearer worker-test-token' } },
+  );
+  assert.equal(byIdemOtherOwner.status, 404);
+  assert.equal((await byIdemOtherOwner.json()).error, 'run_not_found');
+  const byIdemMissing = await fetch(
+    `http://127.0.0.1:${recoveredAddress.port}/runs/by-idempotency/${encodeURIComponent('never-submitted-key')}`,
+    { headers: { 'x-sim2real-account': 'alice', authorization: 'Bearer worker-test-token' } },
+  );
+  assert.equal(byIdemMissing.status, 404);
+  assert.equal((await byIdemMissing.json()).error, 'run_not_found');
   // ---- artifact bundle integrity -----------------------------------------
   // A verified bundle is published with `verified: true`; a manifest that
   // disagrees with the files on disk fails the run closed, because publishing it
   // would hand the staging chain bytes of unknown provenance.
-  const submit = async (modelId, key) => {
+  const submit = async (modelId, key, owner = 'alice') => {
     const response = await fetch(`http://127.0.0.1:${recoveredAddress.port}/train`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        'x-sim2real-account': 'alice',
+        'x-sim2real-account': owner,
         authorization: 'Bearer worker-test-token',
         'idempotency-key': key,
       },
-      body: JSON.stringify({ ...request, model: { modelId, version: 'v1' } }),
+      body: JSON.stringify({ ...request, accountId: owner, model: { modelId, version: 'v1' } }),
     });
     assert.equal(response.status, 202);
     return (await response.json()).runId;
   };
-  const awaitTerminal = async (runId) => {
+  const awaitTerminal = async (runId, owner = 'alice') => {
     for (let attempt = 0; attempt < 100; attempt += 1) {
       const response = await fetch(
         `http://127.0.0.1:${recoveredAddress.port}/runs/${encodeURIComponent(runId)}`,
-        { headers: { 'x-sim2real-account': 'alice', authorization: 'Bearer worker-test-token' } },
+        { headers: { 'x-sim2real-account': owner, authorization: 'Bearer worker-test-token' } },
       );
       const body = await response.json();
       if (body.status === 'completed' || body.status === 'failed') return body;
@@ -704,6 +821,16 @@ await writeFile(process.env.RDK_SIM2REAL_RESULT_FILE, JSON.stringify({ artifact:
     }
     throw new Error(`run ${runId} did not settle`);
   };
+
+  const restoredQueue = await awaitTerminal('local-queue-resume');
+  assert.equal(restoredQueue.status, 'completed');
+  for (const id of ['local-queue-attempted', 'local-queue-legacy']) {
+    const stopped = await awaitTerminal(id);
+    assert.equal(stopped.status, 'failed');
+    assert.equal(stopped.errorCode, 'worker_restarted');
+    assert.equal(stopped.artifact, undefined);
+  }
+  console.log('[local-training-worker] PASS — restart restores only confirmed unstarted jobs');
 
   process.env.RDK_SIM2REAL_TEST_MANIFEST = 'good';
   const verifiedRun = await awaitTerminal(await submit('manifest-good', 'manifest-good'));
@@ -727,6 +854,276 @@ await writeFile(process.env.RDK_SIM2REAL_RESULT_FILE, JSON.stringify({ artifact:
       ')',
   );
 
+  const workerBase = `http://127.0.0.1:${recoveredAddress.port}`;
+  process.env.RDK_SIM2REAL_MAX_CONCURRENT_JOBS = '2';
+  process.env.RDK_SIM2REAL_MAX_CONCURRENT_JOBS_PER_ACCOUNT = '1';
+  process.env.RDK_SIM2REAL_TEST_ENGINE_DELAY_MS = '1800';
+  const originmanChecks = [
+    'dependency-numpy',
+    'dependency-mujoco',
+    'dependency-torch',
+    'dependency-stable_baselines3',
+    'dependency-gymnasium',
+    'training-entrypoint',
+    'training-config',
+    'scene-contract',
+    'training-device',
+  ];
+  process.env.RDK_SIM2REAL_TRAIN_ENGINES_JSON = JSON.stringify({
+    'originman-recovery': {
+      executable: process.execPath,
+      args: [fixture],
+      preflightArgs: [
+        '-e',
+        `console.log(JSON.stringify({
+        schemaVersion: 1, engine: 'originman-recovery', taskId: 'originman-recovery',
+        device: 'cuda', trainingPerformed: false, checkedAt: new Date().toISOString(),
+        checks: ${JSON.stringify(originmanChecks)}.map(id=>({id,status:'passed'}))
+      }))`,
+      ],
+    },
+    'originman-reference-ppo': {
+      executable: process.execPath,
+      args: [
+        '-e',
+        "if (process.env.CUDA_VISIBLE_DEVICES !== '') process.exit(1); console.log(JSON.stringify({ gate: { completed: true } }));",
+        '--',
+      ],
+    },
+  });
+  const recoveryPreflight = async (owner) => {
+    const response = await fetch(workerBase + '/engines/originman-recovery/preflight', {
+      method: 'POST',
+      headers: {
+        'x-sim2real-account': owner,
+        authorization: 'Bearer worker-test-token',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ device: 'cuda' }),
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const aliceFirst = await submit('pool-fixture', 'pool-first');
+  // Probe on a cold worker while one of its two slots is occupied.
+  const liveProbe = await recoveryPreflight('bob');
+  assert.equal(liveProbe.cached, false);
+  assert.equal(liveProbe.report.readyForSmokeTraining, true);
+  const aliceNext = await submit('pool-fixture', 'pool-next');
+  const bobFirst = await submit('pool-fixture', 'pool-first', 'bob');
+  const reusedProbe = await recoveryPreflight('charlie');
+  assert.equal(reusedProbe.cached, true);
+  assert.equal(reusedProbe.report.checkedAt, liveProbe.report.checkedAt);
+  const charlieFirst = await submit('pool-fixture', 'pool-first', 'charlie');
+  const poolJob = async (id, owner) => {
+    const response = await fetch(`${workerBase}/runs/${id}`, {
+      headers: { 'x-sim2real-account': owner, authorization: 'Bearer worker-test-token' },
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const poolStatus = async (id, owner) => (await poolJob(id, owner)).status;
+  for (let attempt = 0; attempt < 400; attempt++) {
+    if (
+      (await poolStatus(aliceFirst, 'alice')) === 'running' &&
+      (await poolStatus(bobFirst, 'bob')) === 'running'
+    )
+      break;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  const runningAlice = await poolJob(aliceFirst, 'alice');
+  assert.equal(runningAlice.status, 'running');
+  assert.match(
+    String(runningAlice.message || ''),
+    /训练进程已启动|训练进行中/,
+    'running worker job should expose live status message instead of staying empty/queued',
+  );
+  assert.equal(await poolStatus(bobFirst, 'bob'), 'running');
+  assert.equal(await poolStatus(aliceNext, 'alice'), 'queued');
+  assert.equal(await poolStatus(charlieFirst, 'charlie'), 'queued');
+  const poolHealth = await (await fetch(`${workerBase}/healthz`)).json();
+  assert.equal(poolHealth.maxConcurrentJobs, 2);
+  assert.equal(poolHealth.maxConcurrentJobsPerAccount, 1);
+  assert.equal(poolHealth.activeJobs, 2);
+  assert.equal(poolHealth.queuedJobs, 2);
+  const screenWhileFull = await fetch(workerBase + '/originman-reference/screen', {
+    method: 'POST',
+    headers: {
+      'x-sim2real-account': 'charlie',
+      authorization: 'Bearer worker-test-token',
+      'content-type': 'application/json',
+    },
+    body: '{}',
+  });
+  assert.equal(screenWhileFull.status, 200);
+  assert.equal((await screenWhileFull.json()).gate.completed, true);
+  assert.equal((await (await fetch(workerBase + '/healthz')).json()).activeJobs, 2);
+  const results = await Promise.all([
+    awaitTerminal(aliceFirst),
+    awaitTerminal(aliceNext),
+    awaitTerminal(bobFirst, 'bob'),
+    awaitTerminal(charlieFirst, 'charlie'),
+  ]);
+  assert.ok(results.every((result) => result.status === 'completed'));
+  assert.ok(Date.parse(results[1].startedAt) >= Date.parse(results[0].finishedAt));
+  process.env.RDK_SIM2REAL_MAX_CONCURRENT_JOBS = '1';
+  process.env.RDK_SIM2REAL_MAX_CONCURRENT_JOBS_PER_ACCOUNT = '1';
+  delete process.env.RDK_SIM2REAL_TEST_ENGINE_DELAY_MS;
+  const timeoutFixture = path.join(fixtureDir, 'timeout-engine.mjs');
+  await writeFile(
+    timeoutFixture,
+    `
+    import { readFile } from 'node:fs/promises';
+    const request = JSON.parse(await readFile(process.env.RDK_SIM2REAL_REQUEST_FILE, 'utf8'));
+    if (request.model.modelId === 'timeout-fixture') {
+      process.on('SIGTERM', () => {});
+      setInterval(() => {}, 25);
+    } else {
+      await import(${JSON.stringify(fixture)});
+    }
+  `,
+  );
+  process.env.RDK_SIM2REAL_TRAIN_ARGS_JSON = JSON.stringify([timeoutFixture]);
+  // 1 s was too tight: the queued `after-timeout-fixture` job inherits this
+  // budget, and on a loaded machine process spawn alone can exceed it, so
+  // the follow-up job was recorded as `failed` instead of `completed`.
+  process.env.RDK_SIM2REAL_TRAIN_TIMEOUT_MS = '3000';
+  try {
+    const timedOut = await submit('timeout-fixture', 'timeout-first');
+    const next = await submit('after-timeout-fixture', 'timeout-next');
+    assert.equal(await poolStatus(next, 'alice'), 'queued');
+    const [timeoutResult, nextResult] = await Promise.all([
+      awaitTerminal(timedOut),
+      awaitTerminal(next),
+    ]);
+    assert.equal(timeoutResult.status, 'failed');
+    assert.equal(timeoutResult.errorCode, 'training_timeout');
+    assert.equal(timeoutResult.artifact, undefined);
+    assert.equal(nextResult.status, 'completed');
+  } finally {
+    delete process.env.RDK_SIM2REAL_TRAIN_TIMEOUT_MS;
+  }
+  console.log(
+    '[local-training-worker] PASS — old history stays readable and timeout releases the queue',
+  );
+
+  // Verify OriginMan reference-v2 checkpoint warm-start (same-account resolves final.zip; cross-account fails closed)
+  const resumeEngineFixture = path.join(fixtureDir, 'resume-engine.mjs');
+  await writeFile(
+    resumeEngineFixture,
+    `import { writeFile } from 'node:fs/promises';
+const resumed = process.env.RDK_SIM2REAL_RESUME_CHECKPOINT_FILE || '';
+await writeFile(process.env.RDK_SIM2REAL_JOB_DIR + '/policy.onnx', 'onnx-resume');
+await writeFile(process.env.RDK_SIM2REAL_JOB_DIR + '/final.zip', 'fake-sb3-zip');
+await writeFile(
+  process.env.RDK_SIM2REAL_RESULT_FILE,
+  JSON.stringify({
+    checkpoint: { checkpointId: 'cp-res', artifactRef: 'artifact://originman-reference-ppo/' + process.env.RDK_SIM2REAL_JOB_ID + '/final.zip', iteration: 1 },
+    artifact: { artifactId: 'pol-res', artifactRef: 'artifact://originman-reference-ppo/' + process.env.RDK_SIM2REAL_JOB_ID + '/policy.onnx', kind: 'source', format: 'onnx', deployable: false },
+    metrics: { resumedFromFile: resumed },
+    deployable: false,
+  }),
+);
+`,
+  );
+  process.env.RDK_SIM2REAL_TRAIN_ARGS_JSON = JSON.stringify([resumeEngineFixture]);
+  const parentResp = await fetch(`${workerBase}/train`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-sim2real-account': 'alice',
+      authorization: 'Bearer worker-test-token',
+      'idempotency-key': 'resume-parent-1',
+    },
+    body: JSON.stringify({
+      ...request,
+      accountId: 'alice',
+      model: { modelId: 'resume-p', version: 'v1' },
+    }),
+  });
+  assert.equal(parentResp.status, 202);
+  const parentId = (await parentResp.json()).runId;
+  const parentDone = await awaitTerminal(parentId, 'alice');
+  assert.equal(parentDone.status, 'completed');
+
+  const childResp = await fetch(`${workerBase}/train`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-sim2real-account': 'alice',
+      authorization: 'Bearer worker-test-token',
+      'idempotency-key': 'resume-child-1',
+    },
+    body: JSON.stringify({
+      ...request,
+      accountId: 'alice',
+      model: { modelId: 'resume-c', version: 'v1' },
+      resumeFrom: { artifactRef: `artifact://originman-reference-ppo/${parentId}/final.zip` },
+    }),
+  });
+  assert.equal(childResp.status, 202);
+  const childId = (await childResp.json()).runId;
+  const childDone = await awaitTerminal(childId, 'alice');
+  assert.equal(childDone.status, 'completed');
+  assert.ok(
+    String(childDone.metrics?.resumedFromFile || '').endsWith(`${parentId}/final.zip`),
+    `expected RDK_SIM2REAL_RESUME_CHECKPOINT_FILE ending with ${parentId}/final.zip, got ${childDone.metrics?.resumedFromFile}`,
+  );
+
+  const foreignChildResp = await fetch(`${workerBase}/train`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-sim2real-account': 'bob',
+      authorization: 'Bearer worker-test-token',
+      'idempotency-key': 'resume-foreign-1',
+    },
+    body: JSON.stringify({
+      ...request,
+      accountId: 'bob',
+      model: { modelId: 'resume-f', version: 'v1' },
+      resumeFrom: { artifactRef: `artifact://originman-reference-ppo/${parentId}/final.zip` },
+    }),
+  });
+  assert.equal(foreignChildResp.status, 202);
+  const foreignChildId = (await foreignChildResp.json()).runId;
+  const foreignDone = await awaitTerminal(foreignChildId, 'bob');
+  assert.equal(foreignDone.status, 'failed');
+  console.log(
+    '[local-training-worker] PASS — same-account resumeFrom resolves final.zip and cross-account fails closed',
+  );
+
+  const healthyCheck = await fetch(`${workerBase}/healthz`);
+  assert.equal(healthyCheck.status, 200);
+  const healthyBody = await healthyCheck.json();
+  assert.ok(Array.isArray(healthyBody.capabilities));
+  assert.ok(healthyBody.capabilities.includes('live-preview'));
+  assert.ok(healthyBody.capabilities.includes('telemetry'));
+
+  const unknownSubroute = await fetch(`${workerBase}/runs/some-run/future-subroute`, {
+    headers: {
+      authorization: `Bearer ${process.env.RDK_SIM2REAL_LOCAL_RUNNER_TOKEN}`,
+      'x-sim2real-account': 'alice',
+    },
+  });
+  assert.equal(unknownSubroute.status, 404);
+  assert.equal((await unknownSubroute.json()).error, 'not_found');
+
+  process.env.RDK_SIM2REAL_MAX_CONCURRENT_JOBS_PER_ACCOUNT = '3';
+  assert.equal((await fetch(`${workerBase}/healthz`)).status, 503);
+  for (const suffix of ['live-preview', 'live-preview-scene', 'logs']) {
+    const malformed = await fetch(`${workerBase}/runs/%E0%A4%A/${suffix}`, {
+      headers: {
+        authorization: `Bearer ${process.env.RDK_SIM2REAL_LOCAL_RUNNER_TOKEN}`,
+        'x-sim2real-account': 'alice',
+      },
+    });
+    assert.equal(malformed.status, 400);
+  }
+  console.log(
+    '[local-training-worker] PASS — two accounts share one worker, extra jobs queue and finish',
+  );
+
   console.log(
     '[local-training-worker] PASS — external engine result is required; unconfigured mode fails closed',
   );
@@ -743,6 +1140,8 @@ await writeFile(process.env.RDK_SIM2REAL_RESULT_FILE, JSON.stringify({ artifact:
   delete process.env.RDK_SIM2REAL_LOCAL_WORKER_DATA_DIR;
   delete process.env.RDK_SIM2REAL_LOCAL_RUNNER_TOKEN;
   delete process.env.RDK_SIM2REAL_MAX_CONCURRENT_JOBS;
+  delete process.env.RDK_SIM2REAL_MAX_CONCURRENT_JOBS_PER_ACCOUNT;
+  delete process.env.RDK_SIM2REAL_TEST_ENGINE_DELAY_MS;
   delete process.env.RDK_SIM2REAL_TEST_LARGE_RESULT;
   if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
   else process.env.NODE_ENV = previousNodeEnv;

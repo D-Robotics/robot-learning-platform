@@ -5,10 +5,19 @@ import { JSDOM } from 'jsdom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'public');
-const [html, telemetrySource, appSource] = await Promise.all([
+const [html, telemetrySource, catalogSource, appSource] = await Promise.all([
   readFile(path.join(root, 'index.html'), 'utf8'),
   readFile(path.join(root, 'telemetry-core.js'), 'utf8'),
-  readFile(path.join(root, 'app.js'), 'utf8'),
+  readFile(path.join(root, 'workbench-catalog.js'), 'utf8'),
+  Promise.all([
+    readFile(path.join(root, 'workbench-core.js'), 'utf8'),
+    readFile(path.join(root, 'workbench-promotion-view.js'), 'utf8'),
+    readFile(path.join(root, 'workbench-telemetry-view.js'), 'utf8'),
+    readFile(path.join(root, 'workbench-station-view.js'), 'utf8'),
+    readFile(path.join(root, 'workbench-records-view.js'), 'utf8'),
+    readFile(path.join(root, 'workbench-robots-view.js'), 'utf8'),
+    readFile(path.join(root, 'app.js'), 'utf8'),
+  ]).then((parts) => parts.join('\n')),
 ]);
 const [inspectorCoreSource, inspectorSource] = await Promise.all([
   readFile(path.join(root, 'run-inspector-core.js'), 'utf8'),
@@ -167,6 +176,76 @@ function project(
   };
 }
 
+/** Payload of GET /api/v1/duck/catalog/packs with two summarised robot packs. */
+function robotCatalogPayload() {
+  return {
+    ok: true,
+    schemaVersion: 1,
+    adapters: [],
+    taskPacks: [],
+    robots: [
+      {
+        id: 'rdk-originbot',
+        displayName: 'RDK OriginBot 差速底盘',
+        form: 'wheeled',
+        integration: 'core',
+        layer: null,
+        adapters: ['rdk-originbot'],
+        profileId: 'rdk-x5-originbot-real',
+        tasks: ['goal-navigation'],
+        engines: ['starter-ppo'],
+        simulation: null,
+        viewer: 'custom',
+        boardRuntime: 'twist',
+        mcpToolset: null,
+        provenanceKind: 'real',
+        mock: false,
+        verificationLevel: 'hardware-verified',
+        evidence: ['docs/evidence/x5-originbot-preflight-2026-09-11.json'],
+        baselineCount: 0,
+        capabilities: {
+          train: true,
+          evaluate: true,
+          board: true,
+          viewer: true,
+          simulationModel: false,
+        },
+      },
+      {
+        id: 'fixture-quadruped',
+        displayName: 'Fixture Quadruped',
+        form: 'legged',
+        integration: 'core',
+        layer: null,
+        adapters: [],
+        profileId: null,
+        tasks: ['fixture-walk'],
+        engines: ['mjx-ppo'],
+        simulation: { engine: 'mujoco', modelSource: 'pack', modelState: 'available' },
+        viewer: 'mujoco-mjcf',
+        boardRuntime: 'none',
+        mcpToolset: null,
+        provenanceKind: 'synthetic',
+        mock: true,
+        verificationLevel: 'contract-verified',
+        evidence: [],
+        baselineCount: 1,
+        capabilities: {
+          train: true,
+          evaluate: true,
+          board: false,
+          viewer: true,
+          simulationModel: true,
+        },
+      },
+    ],
+    adaptersWithoutRobotPack: ['lonely-contract'],
+    productProfiles: [],
+    productLayers: {},
+    warnings: [],
+  };
+}
+
 function canvasContext() {
   const gradient = { addColorStop: () => undefined };
   return new Proxy(
@@ -191,7 +270,9 @@ async function boot(
     summaryGeneratedAt?: string;
     captureHeartbeat?: boolean;
     captureCameraTimeout?: boolean;
+    captureEventSource?: boolean;
     failOverview?: boolean;
+    getOverviewStatus?: () => number;
     createdProject?: unknown;
     runs?: unknown[];
     artifacts?: unknown[];
@@ -203,6 +284,8 @@ async function boot(
     stationStream?: () => Response | Promise<Response>;
     devices?: unknown[];
     localBridgeStatus?: unknown;
+    sshConnections?: unknown[];
+    studioDevices?: unknown[];
     pairingCommand?: string;
     /** Frames the replay endpoint returns; drives the aligned camera frame tests. */
     replayFrames?: unknown[];
@@ -214,8 +297,14 @@ async function boot(
     feedbackSummary?: unknown;
     /** Seeded rdk-duck-lab-workspace-context payload (G13 pre-selection). */
     workspaceContext?: Record<string, unknown>;
+    /** Payload served by GET /api/v1/duck/catalog/packs (the robot catalog view). */
+    robotCatalog?: unknown;
+    /** Controls whether GET /api/v1/duck/catalog/packs fails. */
+    robotCatalogStatus?: number;
     /** Override the document URL so hash deep links (#train/configure) can be tested. */
     url?: string;
+    /** Optional fields merged onto the mock /overview payload. */
+    overviewOverrides?: Record<string, unknown>;
   } = {},
 ) {
   const dom = new JSDOM(html, {
@@ -258,6 +347,7 @@ async function boot(
   }
   const errors: string[] = [];
   const requests: Array<{ url: string; method: string; body: unknown }> = [];
+  const eventSources: Array<{ url: string; closed: boolean; close: () => void }> = [];
   window.addEventListener('error', (event) => errors.push(event.error?.message || event.message));
   Object.defineProperty(window.HTMLCanvasElement.prototype, 'getContext', {
     configurable: true,
@@ -299,6 +389,20 @@ async function boot(
       }
       requests.push({ url, method, body });
       let payload: unknown;
+      if (url.includes('/overview') && options.getOverviewStatus?.() === 401) {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            error: 'SIM2REAL_AUTH_REQUIRED',
+            message: '请先登录',
+            ssoLoginUrl: '/robotics-learning/login',
+          }),
+          {
+            status: 401,
+            headers: { 'content-type': 'application/json' },
+          },
+        );
+      }
       if (url.includes('/overview') && options.failOverview) {
         return new Response(
           JSON.stringify({
@@ -313,12 +417,15 @@ async function boot(
         );
       }
       if (url.includes('/overview')) {
-        payload = overview(options.runs, {
-          artifacts: options.artifacts,
-          evaluations: options.evaluations,
-          deployments: options.overviewDeployments,
-          localWorker: options.localWorker,
-        });
+        payload = {
+          ...overview(options.runs, {
+            artifacts: options.artifacts,
+            evaluations: options.evaluations,
+            deployments: options.overviewDeployments,
+            localWorker: options.localWorker,
+          }),
+          ...(options.overviewOverrides || {}),
+        };
         if (options.devices) (payload as { devices: unknown[] }).devices = options.devices;
       } else if (url.includes('/board-station/health') && options.stationHealth !== undefined) {
         const health =
@@ -331,6 +438,14 @@ async function boot(
         });
       } else if (url.includes('/board-station/status/stream') && options.stationStream) {
         return options.stationStream();
+      } else if (
+        url.endsWith('/device-connections') &&
+        (options.sshConnections || options.studioDevices)
+      ) {
+        payload = {
+          connections: options.sshConnections || [],
+          ...(options.studioDevices ? { studioDevices: options.studioDevices } : {}),
+        };
       } else if (url.includes('/local-bridge/status') && options.localBridgeStatus) {
         payload = options.localBridgeStatus;
       } else if (url.includes('/local-bridge/pairing-code') && options.pairingCommand) {
@@ -384,6 +499,21 @@ async function boot(
         };
       } else if (url.includes('/sim2real/notices')) {
         payload = { ok: true, notices: options.notices || [] };
+      } else if (url.includes('/v1/duck/catalog/packs')) {
+        if ((options.robotCatalogStatus || 200) >= 400) {
+          return new Response(
+            JSON.stringify({
+              ok: false,
+              error: 'SIM2REAL_GATEWAY_DOWN',
+              message: 'gateway unavailable',
+            }),
+            {
+              status: options.robotCatalogStatus,
+              headers: { 'content-type': 'application/json' },
+            },
+          );
+        }
+        payload = options.robotCatalog;
       } else if (url.includes('/sim2real/feedback/summary')) {
         payload = {
           ok: true,
@@ -436,6 +566,22 @@ async function boot(
     scrollTo: vi.fn(),
     structuredClone: globalThis.structuredClone,
     TextDecoder: globalThis.TextDecoder,
+    ...(options.captureEventSource
+      ? {
+          EventSource: class MockEventSource {
+            url: string;
+            closed = false;
+            constructor(url: string) {
+              this.url = String(url);
+              eventSources.push(this);
+            }
+            addEventListener() {}
+            close() {
+              this.closed = true;
+            }
+          },
+        }
+      : {}),
   });
   window.requestAnimationFrame = (callback) => {
     callback(Date.now());
@@ -443,6 +589,7 @@ async function boot(
   };
   window.cancelAnimationFrame = () => undefined;
   window.eval(telemetrySource);
+  window.eval(catalogSource);
   window.eval(appSource);
 
   for (let attempt = 0; attempt < 50; attempt += 1) {
@@ -454,6 +601,10 @@ async function boot(
     window,
     errors,
     requests,
+    eventSources,
+    heartbeatTimerCount() {
+      return heartbeatTimers.size;
+    },
     cameraTimeout() {
       for (const [id, callback] of cameraTimers) {
         cameraTimers.delete(id);
@@ -471,6 +622,107 @@ async function boot(
 }
 
 describe('Sim2Real workbench DOM behavior', () => {
+  it('coalesces silent refreshes and preserves a deliberate follow-up refresh', async () => {
+    const { window } = await boot();
+    const fetchDefault = window.fetch;
+    const pending: Array<(response: Response) => void> = [];
+    window.fetch = vi.fn((input, init) => {
+      if (!String(input).includes('/overview?')) return fetchDefault(input, init);
+      return new Promise<Response>((resolve) => pending.push(resolve));
+    });
+    const load = window.eval('loadOverview') as (options: { silent?: boolean }) => Promise<void>;
+    const first = load({ silent: true });
+    expect(load({ silent: true })).toBe(first);
+    const followUp = load({});
+    expect(load({})).toBe(followUp);
+    expect(pending).toHaveLength(1);
+    pending[0](Response.json(overview()));
+    await first;
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
+    pending[1](Response.json(overview()));
+    await followUp;
+    expect(window.document.getElementById('main-content')?.getAttribute('aria-busy')).toBe('false');
+  });
+
+  it('does not replace newer model compatibility when an older request finishes last', async () => {
+    const { window } = await boot();
+    const pending: Array<(response: Response) => void> = [];
+    window.fetch = vi.fn(() => new Promise<Response>((resolve) => pending.push(resolve)));
+    const load = window.eval('loadModelDetails') as (modelId: string) => Promise<void>;
+    const first = load('model-1');
+    const newer = load('model-1');
+    pending[1](
+      Response.json({ model: model(), compatibility: [{ platform: 'rdk-x5', deployable: true }] }),
+    );
+    await newer;
+    expect(window.document.querySelector('.compatibility-summary-label')?.textContent).toBe(
+      '可上板',
+    );
+    pending[0](Response.json({ model: model(), compatibility: [] }));
+    await first;
+    expect(window.document.querySelector('.compatibility-summary-label')?.textContent).toBe(
+      '可上板',
+    );
+  });
+
+  it('shows an SSH probe failure even when the tunnel can still be disconnected', async () => {
+    const { window } = await boot({
+      url: 'http://127.0.0.1:3000/sim2real/#station/devices',
+      sshConnections: [
+        {
+          id: 'ssh-failed',
+          label: 'Probe failed',
+          host: 'board.example.test',
+          port: 22,
+          agentPort: 19100,
+          username: 'root',
+          tunnelActive: true,
+          lastCheckOk: false,
+          lastCheckedAt: '2026-09-10T00:00:00.000Z',
+          lastCheckMessage: 'Connection timed out',
+        },
+      ],
+    });
+    const row = window.document.querySelector('[data-connection-id="ssh-failed"]');
+    expect(row?.querySelector('.station-device-badge')?.textContent).toBe('SSH 检查失败');
+    expect(row?.querySelector('.station-device-badge')?.classList.contains('live')).toBe(false);
+    expect(row?.querySelector('[data-action="disconnect"]')?.textContent).toBe('断开');
+  });
+
+  it('shows the OriginMan training setup without the retired course or a submission', async () => {
+    const { window, requests, errors } = await boot({
+      url: 'http://127.0.0.1:3000/sim2real/?robot=originman#train/configure',
+    });
+    expect(window.document.body.dataset.activeView).toBe('train');
+    expect(
+      window.document.querySelector('#originman-workshop, #originman-configure-recovery'),
+    ).toBeNull();
+    expect(
+      requests.some((item) => item.method === 'POST' && /\/runs|\/sessions/.test(item.url)),
+    ).toBe(false);
+    expect(errors).toEqual([]);
+  });
+
+  it.each(['microduck', 'originbot'])(
+    'keeps the simulation view available for %s',
+    async (product) => {
+      const { window, errors } = await boot({
+        url: 'http://127.0.0.1:3000/sim2real/?robot=originman#train/configure',
+      });
+      const select = window.document.querySelector<HTMLSelectElement>('#product-select')!;
+      select.value = product;
+      select.dispatchEvent(new window.Event('change', { bubbles: true }));
+      window.document
+        .querySelector<HTMLButtonElement>('.sidebar [data-flow-child="simulate"]')
+        ?.click();
+      expect(window.document.body.dataset.activeView).toBe('simulate');
+      expect(
+        window.document.querySelector<HTMLElement>('[data-view-section="simulate"]')?.hidden,
+      ).toBe(false);
+      expect(errors).toEqual([]);
+    },
+  );
+
   it('enables only explicitly registered engines when the CPU worker also reports default', async () => {
     const { window, errors } = await boot({
       localWorker: { mock: false, engines: ['default', 'starter-ppo', 'act', 'diffusion-policy'] },
@@ -828,14 +1080,95 @@ describe('Sim2Real workbench DOM behavior', () => {
     expect(errors).toEqual([]);
   });
 
-  it('keeps the ONNX download link under the configured /sim2real mount', async () => {
+  it('shows independent evaluations and registered artifacts for the exact Run', async () => {
     const selectedModel = model();
-    const { window, errors } = await boot({
+    const run = {
+      id: 'older-start',
+      modelId: selectedModel.id,
+      backend: 'local',
+      status: 'completed',
+      summary: 'latest-finish',
+      evaluationId: 'current-evaluation',
+      createdAt: '2026-09-14T09:00:00.000Z',
+      finishedAt: '2026-09-14T09:30:00.000Z',
+    };
+    const other = {
+      ...run,
+      id: 'newer-start',
+      evaluationId: 'other-evaluation',
+      createdAt: '2026-09-14T09:15:00.000Z',
+      finishedAt: '2026-09-14T09:20:00.000Z',
+    };
+    const artifact = {
+      id: 'run-artifact',
+      runId: run.id,
+      name: 'Versioned policy',
+      modelId: selectedModel.id,
+      format: 'onnx',
+      role: 'policy',
+      status: 'published',
+      version: '1.2.0',
+      sha256: 'a'.repeat(64),
+    };
+    const { window, errors, requests } = await boot({
+      runs: [other, run],
+      artifacts: [
+        { ...artifact, id: 'other-artifact', runId: other.id, name: 'Wrong policy' },
+        artifact,
+      ],
+      evaluations: [
+        {
+          id: 'other-evaluation',
+          runId: other.id,
+          modelId: selectedModel.id,
+          status: 'passed',
+          summary: 'Wrong evaluation',
+        },
+        {
+          id: 'current-evaluation',
+          runId: run.id,
+          modelId: selectedModel.id,
+          artifactId: artifact.id,
+          status: 'passed',
+          stale: true,
+          summary: 'Stored evaluation',
+        },
+      ],
+    });
+    window.document.querySelector<HTMLButtonElement>('#records-recent-open')?.click();
+    const evaluation = window.document.querySelector('[aria-labelledby="run-result-evaluation"]');
+    expect(evaluation?.textContent).toContain('已被更新遥测取代');
+    expect(evaluation?.textContent).toContain('Stored evaluation');
+    expect(evaluation?.textContent).not.toContain('Wrong evaluation');
+    const artifactSection = window.document.querySelector(
+      '[aria-labelledby="run-result-artifact"]',
+    );
+    expect(artifactSection?.textContent).toContain('Versioned policy');
+    expect(artifactSection?.textContent).toContain('1.2.0');
+    expect(artifactSection?.textContent).not.toContain('Wrong policy');
+    expect(artifactSection?.textContent).not.toContain('这次运行还没有制品');
+    artifactSection?.querySelector<HTMLButtonElement>('button')?.click();
+    expect(window.location.hash).toBe('#deploy/preflight');
+    expect(window.document.querySelector('#deploy-source-name')?.textContent).toContain(
+      'Versioned policy · 1.2.0',
+    );
+    expect(window.document.querySelector('#deploy-source-identity')?.textContent).toContain(
+      'Run older-start · SHA-256 ' + artifact.sha256,
+    );
+    expect(window.document.querySelector<HTMLButtonElement>('#plan-button')?.disabled).toBe(true);
+    expect(requests.filter((request) => request.method === 'POST')).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  it('requests the exact ONNX under the configured /sim2real mount and rejects an unverified response', async () => {
+    const selectedModel = model();
+    const { window, errors, requests } = await boot({
       runs: [
         {
           id: 'real-onnx-run',
           modelId: selectedModel.id,
           backend: 'local',
+          externalRunId: 'worker-onnx-run',
           status: 'completed',
           summary: 'real ONNX run',
           mock: false,
@@ -857,12 +1190,24 @@ describe('Sim2Real workbench DOM behavior', () => {
     const row = window.document.querySelector<HTMLButtonElement>('.history-row');
     expect(row).toBeTruthy();
     row?.click();
-    const link = window.document.querySelector<HTMLAnchorElement>(
-      '#run-detail-body a[download="policy.onnx"]',
+    const section = window.document.querySelector('[aria-labelledby="run-result-artifact"]');
+    const button = [...(section?.querySelectorAll<HTMLButtonElement>('button') || [])].find(
+      (control) => control.textContent === '下载 ONNX',
     );
-    expect(link?.getAttribute('href')).toBe(
-      '/sim2real/api/sim2real/runs/real-onnx-run/policy.onnx',
-    );
+    expect(button?.textContent).toBe('下载 ONNX');
+    button?.click();
+    await vi.waitFor(() => {
+      expect(requests).toContainEqual(
+        expect.objectContaining({
+          method: 'GET',
+          url: '/sim2real/api/sim2real/runs/real-onnx-run/artifact',
+        }),
+      );
+      expect(section?.querySelector('[role="status"]')?.textContent).toContain(
+        '制品摘要与本次运行不一致',
+      );
+      expect(button?.disabled).toBe(false);
+    });
     expect(errors).toEqual([]);
   });
 
@@ -1617,7 +1962,106 @@ describe('station device manager before board readiness', () => {
     releaseHealth?.({ available: false, state: 'offline' });
     await new Promise((resolve) => setTimeout(resolve, 20));
     pair.click();
-    await vi.waitFor(() => expect(pairingPosts(requests)).toHaveLength(2));
+    // The workbench spaces identical mutating requests just over a second apart so the
+    // trusted-proxy replay guard cannot report the second initialization as a login failure.
+    await vi.waitFor(() => expect(pairingPosts(requests)).toHaveLength(2), { timeout: 3000 });
+    expect(errors).toEqual([]);
+  });
+
+  it('explains offline Bridge status and offers one-click re-pair prefill for registered boards', async () => {
+    const { window, errors } = await boot({
+      url: stationUrl,
+      stationHealth: { available: false, agent: { mock: false } },
+      studioDevices: [
+        {
+          id: 'bridge-ssh:root-192.168.127.10:22',
+          name: 'RDK 192.168.127.10',
+          host: '192.168.127.10',
+          port: 22,
+          username: 'root',
+          transport: 'ssh',
+          bridgeId: 'bridge-old',
+          bridgeDeviceId: 'ssh:root@192.168.127.10:22',
+          provider: 'studio-local-bridge',
+          status: 'registered',
+        },
+      ],
+      localBridgeStatus: { ok: true, bridges: [] },
+    });
+
+    const badge = window.document.querySelector('#station-device-list .station-device-badge');
+    const meta = window.document.querySelector('#station-device-list .station-device-item-meta');
+    expect(badge?.textContent).toBe('已登记 · Bridge 离线');
+    expect(meta?.textContent).toContain('桌面端直连不会自动同步');
+
+    const repairBtn = window.document.querySelector<HTMLButtonElement>(
+      '#station-device-list [data-action="bridge-repair"]',
+    );
+    expect(repairBtn?.textContent).toBe('重新配对');
+    repairBtn!.click();
+
+    const addressDetails =
+      window.document.querySelector<HTMLDetailsElement>('#station-address-entry');
+    expect(addressDetails?.open).toBe(true);
+    expect(window.document.querySelector<HTMLInputElement>('#station-device-host')?.value).toBe(
+      '192.168.127.10',
+    );
+    expect(window.document.querySelector<HTMLInputElement>('#station-device-user')?.value).toBe(
+      'root',
+    );
+    expect(window.document.querySelector<HTMLInputElement>('#station-device-port')?.value).toBe(
+      '22',
+    );
+    expect(window.document.querySelector('#station-device-pairing-hint')?.textContent).toContain(
+      '生成配对脚本',
+    );
+    expect(errors).toEqual([]);
+  });
+
+  it('shows verified SSH badge from authStatus and warns when adding private IP via direct SSH', async () => {
+    const { window, errors } = await boot({
+      url: stationUrl,
+      stationHealth: { available: false, agent: { mock: false } },
+      localBridgeStatus: {
+        ok: true,
+        bridges: [
+          {
+            bridgeId: 'bridge-live',
+            online: true,
+            devices: [
+              {
+                bridgeDeviceId: 'ssh:root@192.168.127.10:22',
+                name: 'RDK 192.168.127.10',
+                host: '192.168.127.10',
+                port: 22,
+                username: 'root',
+                transport: 'ssh',
+                boardPlatform: 'rdk-x5',
+                authStatus: 'verified',
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+    const meta = window.document.querySelector('#station-device-list .station-device-item-meta');
+    expect(meta?.textContent).toContain('SSH 已验证');
+    expect(meta?.textContent).toContain('rdk-x5');
+
+    window.document.querySelector<HTMLInputElement>('#station-device-host')!.value =
+      '192.168.127.10';
+    window.document.querySelector<HTMLInputElement>('#station-device-password')!.value = 'root';
+    window.document.querySelector<HTMLButtonElement>('#station-device-add-btn')!.click();
+
+    await vi.waitFor(() =>
+      expect(window.document.querySelector('#station-device-pairing-hint')?.textContent).toContain(
+        '不使用密码框',
+      ),
+    );
+    expect(window.document.querySelector('#station-device-pairing-hint')?.textContent).toContain(
+      '生成配对脚本（推荐）',
+    );
     expect(errors).toEqual([]);
   });
 });
@@ -2118,6 +2562,68 @@ describe('replay cancellation and provenance', () => {
     expect(errors).toEqual([]);
   });
 
+  it('opens the dance replay video from the progress card instead of an empty telemetry player', async () => {
+    const danceRun = {
+      id: 'dance-run-1',
+      modelId: 'model-1',
+      taskId: 'originman-dance',
+      backend: 'local',
+      status: 'completed',
+      mock: false,
+      createdAt: '2026-11-30T03:51:52.000Z',
+      summary: '交替摆臂',
+      training: { engine: 'originman-dance-ppo', algorithm: 'ppo' },
+      metrics: { originmanDance: { video: { sha256: 'a'.repeat(64) } } },
+    };
+    const { window, errors } = await boot({ runs: [danceRun] });
+    const originalFetch = window.fetch;
+    const hits: string[] = [];
+    window.fetch = (input, options) => {
+      const url = String(input);
+      if (url.endsWith('/runs/dance-run-1')) {
+        hits.push('detail');
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              ok: true,
+              run: {
+                ...danceRun,
+                links: { danceVideo: { url: './api/v1/duck/runs/dance-run-1/dance-video' } },
+              },
+            }),
+            { headers: { 'content-type': 'application/json' } },
+          ),
+        );
+      }
+      if (url.endsWith('/replay')) {
+        hits.push('replay');
+        return Promise.resolve(
+          new Response(JSON.stringify({ ok: true, frames: [] }), {
+            headers: { 'content-type': 'application/json' },
+          }),
+        );
+      }
+      return originalFetch(input, options);
+    };
+    window.document
+      .querySelector<HTMLButtonElement>('.sidebar [data-view-target="train"]')
+      ?.click();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    const replay = window.document.querySelector<HTMLButtonElement>('#run-progress-replay');
+    expect(replay?.hidden).toBe(false);
+    replay?.click();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    const dialog = window.document.querySelector<HTMLDialogElement>('#run-detail-dialog');
+    expect(dialog?.hasAttribute('open')).toBe(true);
+    const video = dialog?.querySelector('video');
+    expect(video?.getAttribute('src')).toContain('/runs/dance-run-1/dance-video');
+    expect(video?.getAttribute('aria-label')).toBe('本次仿真回放');
+    // The empty telemetry player is never consulted for a dance run.
+    expect(hits).toEqual(['detail']);
+    expect(window.document.body.dataset.activeView).toBe('train');
+    expect(errors).toEqual([]);
+  });
+
   it('keeps the Inspector elapsed clock between irregular samples while synchronizing legacy frames', async () => {
     const frames = [
       { t: 4, reward: 1 },
@@ -2243,5 +2749,409 @@ describe('replay cancellation and provenance', () => {
     });
     expect(window.document.querySelector('#eval-sim-label')?.textContent).toBe('80%');
     expect(window.document.querySelector('#eval-real-label')?.textContent).toBe('—');
+  });
+});
+
+describe('guest mode auth-gated polling and SSE lifecycle', () => {
+  it('stops auth-gated polling and skips EventSource in guest mode, then resumes after login', async () => {
+    let overviewStatus = 401;
+    const { window, errors, requests, eventSources, heartbeatTimerCount } = await boot({
+      captureHeartbeat: true,
+      captureEventSource: true,
+      getOverviewStatus: () => overviewStatus,
+    });
+    expect(eventSources).toHaveLength(0);
+    expect(heartbeatTimerCount()).toBe(0);
+    expect(requests.filter((request) => request.url.includes('/overview?'))).toHaveLength(1);
+
+    // Navigating to views with view-scoped API polls or returning to the tab
+    // must not fire authenticated requests while in guest mode.
+    window.document
+      .querySelector<HTMLButtonElement>('.sidebar [data-view-target="evaluate"]')
+      ?.click();
+    window.document
+      .querySelector<HTMLButtonElement>('.sidebar [data-view-target="station"]')
+      ?.click();
+    window.document.dispatchEvent(new window.Event('visibilitychange'));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(requests.filter((request) => request.url.includes('/overview?'))).toHaveLength(1);
+    expect(requests.filter((request) => request.url.includes('/board-station/'))).toHaveLength(0);
+    expect(requests.filter((request) => request.url.includes('/device-connections'))).toHaveLength(
+      0,
+    );
+    expect(requests.filter((request) => request.url.includes('/local-bridge/status'))).toHaveLength(
+      0,
+    );
+
+    // Once authenticated, foreground refresh arms the heartbeat and connects SSE.
+    overviewStatus = 200;
+    window.document.querySelector<HTMLButtonElement>('#refresh-button')?.click();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(eventSources).toHaveLength(1);
+    expect(eventSources[0].closed).toBe(false);
+    expect(heartbeatTimerCount()).toBe(1);
+    expect(errors).toEqual([]);
+  });
+
+  it('tears down EventSource and stops heartbeat polling when a session expires with 401', async () => {
+    let overviewStatus = 200;
+    const { eventSources, heartbeatTimerCount, heartbeat, errors } = await boot({
+      captureHeartbeat: true,
+      captureEventSource: true,
+      getOverviewStatus: () => overviewStatus,
+    });
+    expect(eventSources).toHaveLength(1);
+    expect(eventSources[0].closed).toBe(false);
+    expect(heartbeatTimerCount()).toBe(1);
+
+    overviewStatus = 401;
+    await heartbeat();
+    expect(eventSources[0].closed).toBe(true);
+    expect(heartbeatTimerCount()).toBe(0);
+    expect(errors).toEqual([]);
+  });
+});
+
+describe('records clarity and OriginMan X5 CPU bundle modal affordance', () => {
+  it('renders OriginMan dance names, GPU compute badges, ONNX parent run IDs, and X5 CPU bundle download', async () => {
+    const sha = 'a'.repeat(64);
+    const trajSha = 'b'.repeat(64);
+    const { window, errors } = await boot({
+      url: 'http://127.0.0.1:3000/sim2real/?robot=originman',
+      overviewOverrides: {
+        selectedProductId: 'originman',
+        productProfiles: [
+          {
+            id: 'originman',
+            displayName: 'OriginMan',
+            contractMode: 'manifest-defined',
+            contractIdPrefix: 'custom-policy-originman-',
+            targetPlatforms: [],
+            accessories: ['imu'],
+          },
+        ],
+        models: [
+          {
+            id: '11cfb2bf-d284-4e6c-a367-5eaa7a4051ab',
+            builtin: false,
+            updatedAt: '2026-11-30T08:00:00Z',
+            manifest: {
+              displayName: 'OriginMan 参考跟跳策略',
+              robot: { id: 'originman', variant: 'reference-v2' },
+              contract: { id: 'custom-policy-originman-reference-v2' },
+              artifacts: [],
+            },
+          },
+        ],
+        computeResources: [
+          {
+            id: 'gpu-0',
+            name: '课堂共享 GPU 0',
+            source: 'server-runner',
+            status: 'online',
+            cuda: true,
+            gpuName: 'NVIDIA GeForce RTX 5090',
+          },
+        ],
+        runs: [
+          {
+            id: 'e1d0d86b-7606-4e6c-b240-7dcb89184844',
+            modelId: '11cfb2bf-d284-4e6c-a367-5eaa7a4051ab',
+            productId: 'originman',
+            contractId: 'custom-policy-originman-reference-v2',
+            taskId: 'originman-reference-track',
+            computeResourceId: 'gpu-0',
+            backend: 'local',
+            externalRunId: 'ext-1',
+            mock: false,
+            status: 'completed',
+            createdAt: '2026-11-30T08:40:00Z',
+            finishedAt: '2026-11-30T08:44:00Z',
+            summary: '参考跟跳已完成。',
+            training: {
+              engine: 'originman-reference-ppo',
+              originmanReferenceComposition: {
+                displayName: '恢复验收·预置·kit-v11-preset24',
+                source: 'preset:kit-v11-preset24',
+              },
+              originmanReferenceSummary: {
+                frames: 918,
+                trajectorySha256: trajSha,
+              },
+            },
+            metrics: {
+              physicsBackend: 'cpu-mujoco',
+              originmanReference: {
+                trajectorySha256: trajSha,
+              },
+            },
+            artifact: {
+              format: 'onnx',
+              sha256: sha,
+              sizeBytes: 179106,
+              artifactRef: 'artifact://originman/policy.onnx',
+            },
+          },
+        ],
+      },
+    });
+
+    window.document.querySelector<HTMLButtonElement>('[data-workspace-view="records"]')?.click();
+    const recentTitle = window.document.querySelector('#records-recent-title')?.textContent || '';
+    const recentMeta = window.document.querySelector('#records-recent-meta')?.textContent || '';
+    expect(recentTitle).toBe('恢复验收·预置·kit-v11-preset24');
+    expect(recentMeta).toContain('OriginMan 参考跟跳策略');
+    expect(recentMeta).toContain('课堂共享 GPU 0');
+    expect(recentMeta).toContain('Run e1d0d86b');
+    expect(recentMeta).not.toContain('11cfb2bf-d284-4e6c-a367-5eaa7a4051ab');
+
+    const rows = [
+      ...window.document.querySelectorAll<HTMLButtonElement>('#history-list .history-row'),
+    ];
+    const runRow = rows.find((row) => row.dataset.recordType === 'run');
+    const artifactRow = rows.find((row) => row.dataset.recordType === 'artifact');
+    expect(runRow?.textContent).toContain('训练运行 · GPU');
+    expect(runRow?.textContent).toContain('恢复验收·预置·kit-v11-preset24');
+    expect(runRow?.textContent).toContain('课堂共享 GPU 0');
+    expect(runRow?.textContent).toContain('918 帧');
+    expect(runRow?.textContent).toContain('物理 · MuJoCo');
+    expect(runRow?.textContent).not.toContain('cpu-mujoco');
+    expect(artifactRow?.textContent).toContain('训练产物 · ONNX');
+    expect(artifactRow?.textContent).toContain('恢复验收·预置·kit-v11-preset24');
+    expect(artifactRow?.textContent).toContain('Run e1d0d86b');
+
+    runRow?.click();
+    const detail = window.document.querySelector('#run-detail-dialog');
+    expect(detail?.textContent).toContain('下载 X5 CPU 部署包 (.zip)');
+    expect(detail?.textContent).toContain('完整回放与评测页 ↗');
+    expect(detail?.textContent).toContain('课堂共享 GPU 0 · NVIDIA GeForce RTX 5090');
+    expect(errors).toEqual([]);
+  });
+
+  it('normalizes legacy persisted empty-target OriginMan deploy compatibility reasons on #deploy', async () => {
+    const { window, errors } = await boot({
+      url: 'http://127.0.0.1:3000/sim2real/?robot=originman#deploy',
+      devices: [
+        {
+          id: 'x5-dev-1',
+          name: 'RDK X5',
+          host: '192.168.127.10',
+          boardPlatform: 'rdk-x5',
+          status: 'connected',
+        },
+      ],
+      overviewDeployments: [
+        {
+          id: 'dep-legacy-1',
+          modelId: '11cfb2bf-d284-4e6c-a367-5eaa7a4051ab',
+          deviceId: 'x5-dev-1',
+          targetPlatform: 'rdk-x5',
+          mode: 'preflight',
+          status: 'blocked',
+          createdAt: '2026-11-28T08:00:00Z',
+          compatibility: {
+            platformId: 'rdk-x5',
+            status: 'incompatible',
+            deployable: false,
+            reason: 'OriginMan 当前只登记面向  的板端目标。',
+          },
+          steps: [],
+        },
+      ],
+      overviewOverrides: {
+        selectedProductId: 'originman',
+        productProfiles: [
+          {
+            id: 'originman',
+            displayName: 'OriginMan',
+            contractMode: 'manifest-defined',
+            contractIdPrefix: 'custom-policy-originman-',
+            targetPlatforms: [],
+            accessories: ['imu'],
+          },
+        ],
+        models: [
+          {
+            id: '11cfb2bf-d284-4e6c-a367-5eaa7a4051ab',
+            builtin: false,
+            updatedAt: '2026-11-30T08:00:00Z',
+            manifest: {
+              displayName: 'OriginMan 参考跟跳策略',
+              robot: { id: 'originman', variant: 'reference-v2' },
+              contract: { id: 'custom-policy-originman-reference-v2' },
+              artifacts: [],
+            },
+          },
+        ],
+      },
+    });
+    const checksText = window.document.querySelector('#deploy-checks')?.textContent || '';
+    expect(checksText).not.toContain('面向  的板端目标');
+    expect(checksText).toContain('RDK X5 CPU 离线部署包');
+    expect(errors).toEqual([]);
+  });
+
+  it('wires Batch B workbench polish: dialog full-page/cancel, records filter/pagination, station datalist, a11y, and command palette', async () => {
+    const manyRuns = Array.from({ length: 34 }, (_, idx) => ({
+      id: `run-batch-b-${String(idx + 1).padStart(2, '0')}`,
+      modelId: 'model-1',
+      taskId: 'walk-forward',
+      backend: 'local',
+      status: idx === 0 ? 'running' : idx === 1 ? 'failed' : 'completed',
+      createdAt: `2026-12-01T10:${String(idx).padStart(2, '0')}:00Z`,
+      summary: `训练批次 #${idx + 1}`,
+    }));
+    const { window, errors } = await boot({
+      runs: manyRuns,
+      overviewOverrides: {
+        identity: { accountId: 'tester', displayName: '测试员' },
+      },
+    });
+    const doc = window.document;
+
+    // A11y & inline-style hygiene
+    expect(doc.querySelector('#feedback-panel')?.getAttribute('role')).toBe('tabpanel');
+    expect(doc.querySelector('#feedback-panel')?.getAttribute('aria-labelledby')).toBe(
+      'deploy-tab-feedback',
+    );
+    expect(doc.querySelector('#originbot-compare-panel > summary #originbot-dashboard-link')).toBe(
+      null,
+    );
+    expect(doc.querySelector('#originbot-dashboard-link')).not.toBeNull();
+    expect(doc.querySelector('#confirm-action-note')?.getAttribute('style')).toBeNull();
+
+    // Station policy stage datalist populated with completed local runs
+    const datalistValues = Array.from(
+      doc.querySelectorAll<HTMLOptionElement>('#station-policy-stage-runs option'),
+      (o) => o.value,
+    );
+    expect(datalistValues).toContain('run-batch-b-34');
+    expect(datalistValues).not.toContain('run-batch-b-01');
+    expect(datalistValues).not.toContain('run-batch-b-02');
+
+    // Records pagination beyond 30 + status filter
+    const initialRows = doc.querySelectorAll('#history-list .history-row-button');
+    expect(initialRows.length).toBe(30);
+    const loadMore = doc.querySelector<HTMLButtonElement>('#history-list .records-load-more');
+    expect(loadMore).not.toBeNull();
+    loadMore?.click();
+    expect(doc.querySelectorAll('#history-list .history-row-button').length).toBeGreaterThan(30);
+
+    const statusFilter = doc.querySelector<HTMLSelectElement>('#record-status-filter');
+    expect(statusFilter).not.toBeNull();
+    if (statusFilter) {
+      statusFilter.value = 'active';
+      statusFilter.dispatchEvent(new window.Event('change', { bubbles: true }));
+    }
+    expect(doc.querySelectorAll('#history-list .history-row-button').length).toBe(1);
+
+    // Clicking active run opens dialog with top full-page link and inline cancel button
+    doc.querySelector<HTMLButtonElement>('#history-list .history-row-button')?.click();
+    const openFull = doc.querySelector<HTMLAnchorElement>('#run-detail-open-full');
+    expect(openFull?.hidden).toBe(false);
+    expect(openFull?.href).toContain('runId=run-batch-b-01');
+    expect(doc.querySelector('#run-detail-dialog')?.textContent).toContain('取消训练');
+
+    // Command palette hides login when signed in and exposes quick theme/manual/creative actions
+    doc.querySelector<HTMLButtonElement>('#command-palette-trigger')?.click();
+    const cmdText = doc.querySelector('#command-palette-list')?.textContent || '';
+    expect(cmdText).not.toContain('登录工作区');
+    expect(cmdText).toContain('全链路一键体检');
+    expect(cmdText).toContain('切换亮 / 暗主题');
+    expect(cmdText).toContain('打开图文使用手册');
+    expect(cmdText).toContain('打开 OriginMan 外部素材导入工坊');
+    expect(errors).toEqual([]);
+  });
+
+  it('lazy-loads the robot catalog from the discovery endpoint when the view is entered', async () => {
+    const { window, requests, errors } = await boot({ robotCatalog: robotCatalogPayload() });
+    const doc = window.document;
+    const catalogRequests = () =>
+      requests.filter((request) => request.url.includes('/v1/duck/catalog/packs'));
+    // The catalog is read-only and not part of the workspace snapshot: it is
+    // requested when the user opens the view, not on every page load.
+    expect(catalogRequests()).toHaveLength(0);
+
+    doc.querySelector<HTMLButtonElement>('.sidebar [data-view-target="robots"]')?.click();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(doc.body.dataset.activeView).toBe('robots');
+    expect(doc.querySelector<HTMLElement>('[data-view-section="robots"]')?.hidden).toBe(false);
+    expect(catalogRequests()).toEqual([
+      { url: '/sim2real/api/v1/duck/catalog/packs', method: 'GET', body: undefined },
+    ]);
+
+    const cards = [...doc.querySelectorAll<HTMLElement>('#robot-catalog-list .robot-catalog-card')];
+    expect(cards.map((card) => card.dataset.robotId)).toEqual([
+      'rdk-originbot',
+      'fixture-quadruped',
+    ]);
+    expect(cards[0].querySelector('.robot-catalog-card-title')?.textContent).toBe(
+      'RDK OriginBot 差速底盘',
+    );
+    expect(cards[0].querySelector('.robot-catalog-level')?.textContent).toBe('真机验证级');
+    expect(cards[0].querySelector('.robot-catalog-evidence-list')?.textContent).toBe(
+      'x5-originbot-preflight-2026-09-11.json',
+    );
+    // No simulation model was declared, so there is no 3D replay link to offer.
+    expect(cards[0].querySelector('a.robot-catalog-viewer-link')).toBeNull();
+    expect(cards[1].querySelector('.robot-catalog-level')?.textContent).toBe('契约验证级');
+    expect(cards[1].querySelector('.state-badge.state-demo')?.textContent).toBe(
+      'Mock · 非真机数据',
+    );
+    expect(cards[1].querySelector('a.robot-catalog-viewer-link')?.getAttribute('href')).toBe(
+      'robot-viewer.html?robot=fixture-quadruped',
+    );
+    expect(
+      [...cards[1].querySelectorAll<HTMLElement>('.robot-catalog-chip')].map(
+        (chip) => `${chip.textContent}=${chip.dataset.available}`,
+      ),
+    ).toEqual(['训练=true', '评测=true', '上板未提供=false', '查看器=true', '仿真模型=true']);
+    expect(doc.getElementById('robot-unclaimed-list')?.textContent).toBe('lonely-contract');
+    expect(doc.getElementById('robot-catalog-status')?.textContent).toBe(
+      '共 2 台机器人：真机验证级 1 · 契约验证级 1 · 模板级 0 · 其中 Mock（非真机数据）1 台。',
+    );
+    expect(doc.getElementById('robot-catalog-error')?.hidden).toBe(true);
+    expect(
+      doc.querySelector('.sidebar [data-view-target="robots"]')?.getAttribute('aria-current'),
+    ).toBe('page');
+
+    // Re-entering the view keeps the catalog that is already on screen. The
+    // second entry goes through the top menu: from 1081px the depth-led shell
+    // hides the sidebar, so the menu is the desktop navigation for this view.
+    doc.querySelector<HTMLButtonElement>('.sidebar [data-view-target="overview"]')?.click();
+    expect(doc.body.dataset.activeView).toBe('overview');
+    doc.querySelector<HTMLButtonElement>('#top-menu-button')?.click();
+    expect(doc.getElementById('top-menu-list')?.hidden).toBe(false);
+    doc.querySelector<HTMLButtonElement>('#top-menu-list [data-view-target="robots"]')?.click();
+    expect(doc.getElementById('top-menu-list')?.hidden).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(doc.body.dataset.activeView).toBe('robots');
+    expect(catalogRequests()).toHaveLength(1);
+    expect(doc.querySelectorAll('#robot-catalog-list .robot-catalog-card')).toHaveLength(2);
+    expect(errors).toEqual([]);
+  });
+
+  it('shows the robot catalog failure with a next step when the endpoint is down', async () => {
+    const { window, errors } = await boot({
+      url: 'http://127.0.0.1:3000/sim2real/#robots',
+      robotCatalogStatus: 503,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    const doc = window.document;
+    expect(doc.body.dataset.activeView).toBe('robots');
+    // A failed read lists nothing: no placeholder robots are drawn.
+    expect(doc.querySelectorAll('#robot-catalog-list .robot-catalog-card')).toHaveLength(0);
+    expect(doc.getElementById('robot-catalog-error')?.hidden).toBe(false);
+    expect(doc.getElementById('robot-catalog-error-message')?.textContent).toBe(
+      '没有拿到机型目录：gateway unavailable',
+    );
+    expect(doc.getElementById('robot-catalog-error')?.textContent).toContain('/healthz');
+    expect(doc.getElementById('robot-catalog-error')?.textContent).toContain('重试');
+    expect(doc.getElementById('robot-catalog-status')?.textContent).toBe(
+      '机型目录读取失败，未显示任何机型。',
+    );
+    expect(doc.getElementById('robot-unclaimed-status')?.textContent).toContain('读取失败');
+    expect(errors).toEqual([]);
   });
 });

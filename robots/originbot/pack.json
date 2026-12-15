@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "id": "originbot",
+  "displayName": "RDK OriginBot 差速底盘",
+  "description": "RDK X5 差速底盘，目标点导航任务的参考机型。",
+  "form": "wheeled",
+  "adapters": ["rdk-originbot", "rdk-originbot-history3", "originbot-differential-drive"],
+  "profileId": "rdk-x5-originbot-real",
+  "integration": { "kind": "core" },
+  "tasks": [
+    "goal-navigation",
+    "originbot-goal-navigation",
+    "originbot-physics-navigation",
+    "originbot-goal-navigation-history"
+  ],
+  "engines": ["starter-ppo", "mjx-ppo"],
+  "viewer": { "kind": "custom", "id": "originbot-sim" },
+  "board": { "runtime": "twist" },
+  "provenance": {
+    "kind": "real",
+    "mock": false,
+    "note": "硬件 profile 已在现场 RDK X5 设备上核对；只读预检与受限运动金丝雀的证据已归档。"
+  },
+  "verification": {
+    "level": "hardware-verified",
+    "evidence": [
+      "docs/evidence/x5-originbot-preflight-2026-09-11.json",
+      "docs/evidence/x5-originbot-canary-2026-09-11.json"
+    ]
+  }
+}

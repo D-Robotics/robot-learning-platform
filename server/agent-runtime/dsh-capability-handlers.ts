@@ -17,6 +17,7 @@
 import type { DshCapabilityHandlers } from './dsh-capability-tools.js';
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools';
 import { readSim2RealAgentResponseText } from '../routes/sim2real-agent-routes.js';
+import { platformSetting } from '../sim2real/platform-config.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { listManuals } from 'rdk-docs-mcp/dist/catalog.js';
@@ -334,9 +335,9 @@ function assertDocsUrl(url: string): string {
   }
 }
 
-function argString(args: Record<string, unknown>, key: string): string {
+function argString(args: Record<string, unknown>, key: string, max = 128): string {
   const value = args[key];
-  return typeof value === 'string' ? value.trim().slice(0, 128) : '';
+  return typeof value === 'string' ? value.trim().slice(0, max) : '';
 }
 
 function argText(args: Record<string, unknown>, key: string, max = 2_000): string {
@@ -366,8 +367,13 @@ function argStringList(
     .slice(0, max);
 }
 
-function requiredArg(args: Record<string, unknown>, key: string, message: string): string {
-  const value = argString(args, key);
+function requiredArg(
+  args: Record<string, unknown>,
+  key: string,
+  message: string,
+  max = 128,
+): string {
+  const value = argString(args, key, max);
   if (!value) throw new CapabilityError('DSH_CAPABILITY_REJECTED', message);
   return value;
 }
@@ -509,6 +515,9 @@ export function createDshCapabilityHandlers(
       if (!result.ok) fail(result.status, result.body, '工作区摘要读取失败');
       return {
         generatedAt: str(result.body.generatedAt),
+        runCountScope:
+          result.body.runCountScope === 'owner-ledger' ? 'owner-ledger' : 'recent-window',
+        runStatuses: objectValue(result.body.runStatuses),
         counts: objectValue(result.body.counts),
         latest: objectValue(result.body.latest),
       };
@@ -663,12 +672,75 @@ export function createDshCapabilityHandlers(
       };
     },
 
+    async rdk_robots_list(args: unknown, exec: ToolRunContext) {
+      const input = argsRecord(args);
+      const result = await run(exec.signal).fetch(
+        queryPath('/api/sim2real/catalog/packs', {
+          adapterId: argString(input, 'adapterId'),
+          engine: argString(input, 'engine'),
+        }),
+        { method: 'GET' },
+      );
+      if (!result.ok) fail(result.status, result.body, '机型目录读取失败');
+      const form = argString(input, 'form').toLowerCase();
+      const level = argString(input, 'verificationLevel').toLowerCase();
+      const robots = (Array.isArray(result.body.robots) ? result.body.robots : []).filter(
+        (robot: Record<string, unknown>) =>
+          (!form || robot.form === form) && (!level || robot.verificationLevel === level),
+      );
+      return {
+        total: robots.length,
+        robots: compactRecords(robots, [
+          'id',
+          'displayName',
+          'form',
+          'verificationLevel',
+          'mock',
+          'adapters',
+          'profileId',
+          'tasks',
+          'engines',
+          'simulation',
+          'viewer',
+          'boardRuntime',
+          'capabilities',
+          'evidence',
+        ]),
+        ...(Array.isArray(result.body.adaptersWithoutRobotPack) &&
+        result.body.adaptersWithoutRobotPack.length
+          ? { adaptersWithoutRobotPack: result.body.adaptersWithoutRobotPack }
+          : {}),
+      };
+    },
+
+    async rdk_scoreboard_get(args: unknown, exec: ToolRunContext) {
+      const input = argsRecord(args);
+      const result = await run(exec.signal).fetch(
+        queryPath('/api/sim2real/tasks/scoreboard', {
+          taskId: argString(input, 'taskId'),
+        }),
+        { method: 'GET' },
+      );
+      if (!result.ok) fail(result.status, result.body, '标准任务成绩单读取失败');
+      // The route already builds an account-scoped read model from archived
+      // evaluation evidence. Its rows pass through untouched: a rounded number,
+      // a dropped mock flag or a null verdict turned into a decision would all
+      // be evidence the platform never produced.
+      return {
+        total: defined(result.body.total),
+        tasks: Array.isArray(result.body.tasks) ? result.body.tasks : [],
+        runsConsidered: defined(result.body.runsConsidered),
+        runsWithoutEvaluation: defined(result.body.runsWithoutEvaluation),
+      };
+    },
+
     async rdk_runs_list(args: unknown, exec: ToolRunContext) {
       const input = argsRecord(args);
       const result = await run(exec.signal).fetch(
         queryPath('/api/sim2real/runs', {
           modelId: argString(input, 'modelId'),
           projectId: argString(input, 'projectId'),
+          taskId: argString(input, 'taskId'),
           status: argString(input, 'status'),
           backend: argString(input, 'backend'),
           q: argText(input, 'query', 200),
@@ -682,13 +754,16 @@ export function createDshCapabilityHandlers(
         available: defined(result.body.available),
         runs: compactRecords(result.body.runs, [
           'id',
+          'label',
           'status',
           'modelId',
           'projectId',
           'backend',
           'taskId',
           'summary',
+          'requestedVia',
           'createdAt',
+          'finishedAt',
         ]),
       };
     },
@@ -701,6 +776,7 @@ export function createDshCapabilityHandlers(
           modelId: argString(input, 'modelId'),
           runId: argString(input, 'runId'),
           projectId: argString(input, 'projectId'),
+          taskId: argString(input, 'taskId'),
           status: argString(input, 'status'),
           q: argText(input, 'query', 200),
           limit: argNumber(input, 'limit') ?? 50,
@@ -783,14 +859,104 @@ export function createDshCapabilityHandlers(
           'id',
           'name',
           'source',
+          'status',
           'runnerUrl',
+          'gpuName',
+          'cuda',
+          'engines',
+          'activeJobs',
+          'maxConcurrentJobs',
+          'queuedJobs',
           'health',
           'tokenConfigured',
+          'lastCheckedAt',
           'updatedAt',
         ]),
       };
     },
 
+    async rdk_compute_resource_register(args: unknown, exec: ToolRunContext) {
+      const input = argsRecord(args);
+      const name = requiredArg(input, 'name', '请提供算力资源名称。');
+      const runnerUrl = requiredArg(input, 'runnerUrl', '请提供 Worker 的 /train 地址。', 2048);
+      const runnerToken = argString(input, 'runnerToken', 4096);
+      const source = argString(input, 'source');
+      const maxConcurrentJobs = argNumber(input, 'maxConcurrentJobs');
+      if (source && source !== 'server-runner' && source !== 'local-agent') {
+        throw new CapabilityError(
+          'DSH_CAPABILITY_REJECTED',
+          'source 仅支持 server-runner 或 local-agent。',
+        );
+      }
+      const payload: Record<string, unknown> = {
+        name,
+        runnerUrl,
+        ...(runnerToken ? { runnerToken } : {}),
+        ...(source ? { source } : {}),
+        ...(maxConcurrentJobs === undefined ? {} : { maxConcurrentJobs }),
+      };
+      const result = await run(exec.signal).fetch('/api/sim2real/compute-resources', {
+        method: 'POST',
+        idempotencyKey: dshIdempotencyKey('compute-resource'),
+        json: payload,
+      });
+      if (!result.ok) fail(result.status, result.body, '算力资源登记失败');
+      const resource = objectValue(result.body.computeResource ?? result.body.resource);
+      return {
+        computeResource: resource,
+        nextTool: 'rdk_compute_resource_test',
+        note: '算力资源已登记到当前账号名下；请先调用 rdk_compute_resource_test 测通后再用于训练。',
+      };
+    },
+
+    async rdk_compute_resource_update(args: unknown, exec: ToolRunContext) {
+      const input = argsRecord(args);
+      const id = requiredArg(input, 'computeResourceId', '请提供 computeResourceId。');
+      const patch = Object.fromEntries(
+        Object.entries({
+          name: argString(input, 'name'),
+          runnerUrl: argString(input, 'runnerUrl', 2048),
+          runnerToken: argString(input, 'runnerToken', 4096),
+        }).filter(([, v]) => v),
+      );
+      if (!Object.keys(patch).length)
+        throw new CapabilityError('DSH_CAPABILITY_REJECTED', '请提供新名称、地址或凭据。');
+      const result = await run(exec.signal).fetch(
+        '/api/sim2real/compute-resources/' + encodeURIComponent(id),
+        { method: 'PATCH', json: patch },
+      );
+      if (!result.ok) fail(result.status, result.body, '算力资源更新失败');
+      return { computeResource: result.body.computeResource };
+    },
+    async rdk_training_cancel(args: unknown, exec: ToolRunContext) {
+      const input = argsRecord(args);
+      const id = requiredArg(input, 'runId', '请提供 runId。');
+      const result = await run(exec.signal).fetch(
+        '/api/sim2real/runs/' + encodeURIComponent(id) + '/cancel',
+        { method: 'POST', json: {} },
+      );
+      if (!result.ok) fail(result.status, result.body, '无法确认取消训练');
+      return {
+        runId: id,
+        status: objectValue(result.body.run).status,
+        processStopConfirmed: result.body.processStopConfirmed,
+      };
+    },
+    async rdk_training_preflight(args: unknown, exec: ToolRunContext) {
+      const input = argsRecord(args);
+      const computeResourceId = requiredArg(input, 'computeResourceId', '请选择算力资源。');
+      const result = await run(exec.signal).fetch('/api/sim2real/training/preflight', {
+        method: 'POST',
+        json: {
+          computeResourceId,
+          engine: argString(input, 'engine') || undefined,
+          taskId: argString(input, 'taskId') || undefined,
+          device: argString(input, 'device') || undefined,
+        },
+      });
+      if (!result.ok) fail(result.status, result.body, '训练环境预检未完成');
+      return result.body;
+    },
     async rdk_compute_resource_test(args: unknown, exec: ToolRunContext) {
       const input = argsRecord(args);
       const id = requiredArg(input, 'computeResourceId', '请提供 computeResourceId。');
@@ -829,6 +995,12 @@ export function createDshCapabilityHandlers(
             tunnelActive: defined(record.tunnelActive),
           };
         }),
+        ...(Array.isArray(result.body.studioDevices)
+          ? { studioDevices: boundedArray(result.body.studioDevices, 100) }
+          : {}),
+        ...(result.body.studioDesktop && typeof result.body.studioDesktop === 'object'
+          ? { studioDesktop: result.body.studioDesktop }
+          : {}),
       };
     },
 
@@ -844,13 +1016,14 @@ export function createDshCapabilityHandlers(
       if (!result.ok) fail(result.status, result.body, '设备连接失败');
       const connection = (result.body.connection ?? {}) as Record<string, unknown>;
       const probe = (result.body.probe ?? {}) as Record<string, unknown>;
+      const agentInfo = (probe.agentInfo ?? {}) as Record<string, unknown>;
       return {
         connectionId,
         tunnelActive: defined(connection.tunnelActive),
         probe: {
           ok: defined(probe.ok),
-          platform: str(probe.platform),
-          model: str(probe.model),
+          platform: str(probe.platform ?? agentInfo.boardPlatform ?? connection.boardPlatform),
+          model: str(probe.model ?? agentInfo.boardModel ?? connection.boardModel),
         },
       };
     },
@@ -882,11 +1055,15 @@ export function createDshCapabilityHandlers(
       if (!result.ok) fail(result.status, result.body, '板端健康检查失败');
       const agent = (result.body.agent ?? {}) as Record<string, unknown>;
       const device = (result.body.device ?? {}) as Record<string, unknown>;
+      const online =
+        result.body.ok !== false &&
+        result.body.available !== false &&
+        result.body.state !== 'offline';
       return {
-        online: result.body.ok !== false,
+        online,
         device: { id: str(device.id), profile: str(device.profile) },
         agent: {
-          state: str(agent.state ?? result.body.status),
+          state: str(agent.state ?? result.body.state ?? result.body.status),
           capabilities: defined(agent.capabilities),
           actuatorControl: defined(agent.actuatorControl),
         },
@@ -910,7 +1087,11 @@ export function createDshCapabilityHandlers(
         { method: 'GET' },
       );
       if (!result.ok) fail(result.status, result.body, '板端状态读取失败');
-      return { status: defined(result.body.status), online: result.body.ok !== false };
+      const online =
+        result.body.ok !== false &&
+        result.body.available !== false &&
+        result.body.state !== 'offline';
+      return { status: defined(result.body.status), online };
     },
 
     async rdk_board_station_command(args: unknown, exec: ToolRunContext) {
@@ -953,7 +1134,8 @@ export function createDshCapabilityHandlers(
         { method: 'GET' },
       );
       if (!result.ok) fail(result.status, result.body, '板端策略制品列表读取失败');
-      return { files: boundedArray(result.body.files, 100), ok: result.body.ok !== false };
+      const rawFiles = Array.isArray(result.body.files) ? result.body.files : result.body.policies;
+      return { files: boundedArray(rawFiles, 100), ok: result.body.ok !== false };
     },
 
     async rdk_training_submit(args: unknown, exec: ToolRunContext) {
@@ -964,15 +1146,32 @@ export function createDshCapabilityHandlers(
           input.demonstrationRunId.trim().length > 200 ||
           !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,199}$/.test(input.demonstrationRunId.trim()))
       ) {
-        throw new CapabilityError('DSH_CAPABILITY_REJECTED', 'demonstrationRunId 必须是有效的示教 Run ID（最多 200 字符）。');
+        throw new CapabilityError(
+          'DSH_CAPABILITY_REJECTED',
+          'demonstrationRunId 必须是有效的示教 Run ID（最多 200 字符）。',
+        );
       }
       if (input.syntheticSmoke !== undefined && !(typeof input.syntheticSmoke === 'boolean')) {
         throw new CapabilityError('DSH_CAPABILITY_REJECTED', 'syntheticSmoke 必须是布尔值。');
       }
       if (
+        input.originmanWorkshop !== undefined &&
+        !(
+          typeof input.originmanWorkshop === 'object' &&
+          input.originmanWorkshop &&
+          !Array.isArray(input.originmanWorkshop)
+        )
+      )
+        throw new CapabilityError('DSH_CAPABILITY_REJECTED', '请提供恢复课配置对象。');
+      if (
         input.originmanDance !== undefined &&
-        !(typeof input.originmanDance === 'object' && input.originmanDance && !Array.isArray(input.originmanDance))
-      ) throw new CapabilityError('DSH_CAPABILITY_REJECTED', 'originmanDance 必须是舞蹈配置对象。');
+        !(
+          typeof input.originmanDance === 'object' &&
+          input.originmanDance &&
+          !Array.isArray(input.originmanDance)
+        )
+      )
+        throw new CapabilityError('DSH_CAPABILITY_REJECTED', 'originmanDance 必须是舞蹈配置对象。');
       const overview = await run(exec.signal).fetch('/api/sim2real/overview', { method: 'GET' });
       if (!overview.ok) fail(overview.status, overview.body, '工作区读取失败');
       const modelId = argString(input, 'modelId') || firstModelId(overview.body);
@@ -995,10 +1194,18 @@ export function createDshCapabilityHandlers(
         ...(argText(input, 'demonstrationRunId', 200)
           ? { demonstrationRunId: argText(input, 'demonstrationRunId', 200) }
           : {}),
-        ...(typeof input.syntheticSmoke === 'boolean' ? { syntheticSmoke: input.syntheticSmoke } : {}),
+        ...(typeof input.syntheticSmoke === 'boolean'
+          ? { syntheticSmoke: input.syntheticSmoke }
+          : {}),
+        ...(input.originmanWorkshop !== undefined
+          ? { originmanWorkshop: input.originmanWorkshop }
+          : {}),
         ...(input.originmanDance !== undefined ? { originmanDance: input.originmanDance } : {}),
+        ...(input.ppo !== undefined ? { ppo: input.ppo } : {}),
+        ...(input.taskTuning !== undefined ? { taskTuning: input.taskTuning } : {}),
       };
-      const idempotencyKey = dshIdempotencyKey('training');
+      const idempotencyKey =
+        argString(input, 'idempotencyKey', 200) || dshIdempotencyKey('training');
       const result = await run(exec.signal).fetch('/api/sim2real/runs', {
         method: 'POST',
         idempotencyKey,
@@ -1007,6 +1214,7 @@ export function createDshCapabilityHandlers(
           backend,
           ...(argString(input, 'taskId') ? { taskId: argString(input, 'taskId') } : {}),
           training,
+          ...(input.resumeFrom !== undefined ? { resumeFrom: input.resumeFrom } : {}),
           // Provenance marker: lets research-loop metrics attribute this run
           // to agent automation instead of a workbench submission.
           requestedVia: 'agent',
@@ -1030,6 +1238,9 @@ export function createDshCapabilityHandlers(
         status: str(trainingRun.status),
         modelId,
         backend,
+        ...(result.body.resolvedTraining ? { resolvedTraining: result.body.resolvedTraining } : {}),
+        ...(result.body.defaultsApplied ? { defaultsApplied: result.body.defaultsApplied } : {}),
+        ...(result.body.dataUsage ? { dataUsage: result.body.dataUsage } : {}),
         note: '任务已提交；用 rdk_training_status 查询进度。',
       };
     },
@@ -1038,16 +1249,13 @@ export function createDshCapabilityHandlers(
       const input = argsRecord(args);
       const runId = argString(input, 'runId');
       if (!runId) throw new CapabilityError('DSH_CAPABILITY_REJECTED', '请提供 runId。');
-      let target = runId;
-      if (!target) {
-        const overview = await run(exec.signal).fetch('/api/sim2real/overview', { method: 'GET' });
-        const runs = overview.ok && Array.isArray(overview.body.runs) ? overview.body.runs : [];
-        target = String(((runs[0] ?? {}) as Record<string, unknown>).id ?? '');
-      }
-      if (!target)
-        throw new CapabilityError('DSH_CAPABILITY_REJECTED', '当前没有可查询的训练任务。');
+      const rawLimit = argNumber(input, 'progressLimit');
+      const limitQuery =
+        rawLimit !== undefined && Number.isInteger(rawLimit) && rawLimit >= 1 && rawLimit <= 50
+          ? `?progressLimit=${rawLimit}`
+          : '';
       const result = await run(exec.signal).fetch(
-        `/api/sim2real/runs/${encodeURIComponent(target)}`,
+        `/api/sim2real/runs/${encodeURIComponent(runId)}${limitQuery}`,
         { method: 'GET' },
       );
       if (!result.ok) fail(result.status, result.body, '训练状态查询失败');
@@ -1058,11 +1266,20 @@ export function createDshCapabilityHandlers(
         status: str(trainingRun.status),
         modelId: str(trainingRun.modelId),
         backend: str(trainingRun.backend),
+        ...(typeof trainingRun.createdAt === 'string' ? { createdAt: trainingRun.createdAt } : {}),
+        ...(typeof trainingRun.finishedAt === 'string'
+          ? { finishedAt: trainingRun.finishedAt }
+          : {}),
+        ...(typeof trainingRun.requestedVia === 'string'
+          ? { requestedVia: trainingRun.requestedVia }
+          : {}),
         metrics: {
           reward: defined(metrics.reward),
           successRate: defined(metrics.successRate),
           fallRate: defined(metrics.fallRate),
           iterations: defined(metrics.iterations),
+          ...(metrics.originmanWorkshop ? { originmanWorkshop: metrics.originmanWorkshop } : {}),
+          ...(metrics.originmanReference ? { originmanReference: metrics.originmanReference } : {}),
         },
       };
     },
@@ -1084,9 +1301,15 @@ export function createDshCapabilityHandlers(
           status: defined(evaluation.status),
           warnings: boundedArray(evaluation.warnings, 10),
         },
-        frameCount: typeof result.body.frameCount === 'number'
-          ? result.body.frameCount
-          : Array.isArray(result.body.frames) ? result.body.frames.length : 0,
+        frameCount:
+          typeof result.body.frameCount === 'number'
+            ? result.body.frameCount
+            : Array.isArray(result.body.frames)
+              ? result.body.frames.length
+              : 0,
+        ...(result.body.referenceReplay && typeof result.body.referenceReplay === 'object'
+          ? { referenceReplay: result.body.referenceReplay }
+          : {}),
       };
     },
 
@@ -1096,7 +1319,8 @@ export function createDshCapabilityHandlers(
       const limit = Math.min(Math.max(Math.trunc(argNumber(input, 'limit') ?? 50), 1), 200);
       const result = await run(exec.signal).fetch(
         queryPath(`/api/sim2real/runs/${encodeURIComponent(runId)}/telemetry`, {
-          limit, includeSamples: 'false',
+          limit,
+          includeSamples: 'false',
         }),
         { method: 'GET' },
       );
@@ -1108,9 +1332,12 @@ export function createDshCapabilityHandlers(
           source: str(chunk.source),
           sequence: defined(chunk.sequence),
           receivedAt: str(chunk.receivedAt),
-          sampleCount: typeof chunk.sampleCount === 'number'
-            ? chunk.sampleCount
-            : Array.isArray(chunk.samples) ? chunk.samples.length : null,
+          sampleCount:
+            typeof chunk.sampleCount === 'number'
+              ? chunk.sampleCount
+              : Array.isArray(chunk.samples)
+                ? chunk.samples.length
+                : null,
           droppedCount: defined(chunk.droppedCount),
           attested: chunk.attested === true,
         };
@@ -1149,6 +1376,11 @@ export function createDshCapabilityHandlers(
         retainedFrom: defined(result.body.retainedFrom),
         truncated: result.body.truncated === true,
         lines: boundedArray(result.body.lines, 200),
+        ...(result.body.source === 'retained-tail' && {
+          source: 'retained-tail',
+          stdoutTail: str(result.body.stdoutTail),
+          stderrTail: str(result.body.stderrTail),
+        }),
       };
     },
 
@@ -1181,7 +1413,7 @@ export function createDshCapabilityHandlers(
       const integrations = (digest.integrations ?? {}) as Record<string, unknown>;
       const entryUrl =
         (typeof integrations.simulator === 'string' && integrations.simulator) ||
-        (process.env.RDK_SIM2REAL_MICRODUCK_URL
+        (platformSetting('RDK_SIM2REAL_MICRODUCK_URL')
           ? '/mujoco/microduck-proxy/'
           : '/mujoco/microduck/');
       return {
@@ -1222,6 +1454,7 @@ export function createDshCapabilityHandlers(
           successRate: defined(metrics.successRate),
           fallRate: defined(metrics.fallRate),
           iterations: defined(metrics.iterations),
+          ...(metrics.originmanWorkshop ? { originmanWorkshop: metrics.originmanWorkshop } : {}),
         },
         replay: {
           sampleCount: defined(replay.sampleCount),
@@ -1258,7 +1491,24 @@ export function createDshCapabilityHandlers(
         json: status === 'revoked' ? { reason: argText(input, 'reason', 500) } : { status },
         idempotencyKey: dshIdempotencyKey('artifact'),
       });
-      if (!result.ok) fail(result.status, result.body, '制品生命周期操作失败');
+      if (!result.ok) {
+        if (result.status === 404) {
+          const routeMessage =
+            typeof result.body.message === 'string' ? result.body.message.trim() : '';
+          const routeCode = result.body.code ?? result.body.error;
+          const code =
+            typeof routeCode === 'string' && /^[A-Z][A-Z0-9_]{1,100}$/.test(routeCode)
+              ? routeCode
+              : 'SIM2REAL_ARTIFACT_NOT_FOUND';
+          throw new CapabilityError(
+            code,
+            routeMessage || '该制品尚未在平台制品台账登记（404），无法直接晋级。',
+            404,
+            '若为 OriginMan 参考跟跳（reference-v2）模型上 RDK X5，无需走制品登记或晋级，请直接调用 rdk_x5_bundle_export({ runId }) 导出 X5 CPU 离线部署包；若属通用/MicroDuck 任务，平台无 rdk_artifact_register MCP 工具——请最多调用一次 rdk_artifacts_list 核对已登记 ID，若不存在请立即停止搜索并引导用户在工作台或 POST /api/sim2real/artifacts 登记后再晋级。',
+          );
+        }
+        fail(result.status, result.body, '制品生命周期操作失败');
+      }
       const artifact = objectValue(result.body.artifact);
       return {
         artifactId,
@@ -1284,7 +1534,39 @@ export function createDshCapabilityHandlers(
       const overview = await run(exec.signal).fetch('/api/sim2real/overview', { method: 'GET' });
       if (!overview.ok) fail(overview.status, overview.body, '工作区读取失败');
       const modelId = argString(input, 'modelId') || firstModelId(overview.body);
-      const deviceId = argString(input, 'deviceId') || firstDeviceId(overview.body);
+      let deviceId = argString(input, 'deviceId') || firstDeviceId(overview.body);
+      if (!deviceId) {
+        const discovered = await run(exec.signal).fetch('/api/sim2real/device-connections', {
+          method: 'GET',
+        });
+        if (discovered.ok) {
+          const studioDevices = Array.isArray(discovered.body.studioDevices)
+            ? (discovered.body.studioDevices as Array<Record<string, unknown>>)
+            : [];
+          const connections = Array.isArray(discovered.body.connections)
+            ? (discovered.body.connections as Array<Record<string, unknown>>)
+            : [];
+          const pickedStudio =
+            studioDevices.find(
+              (item) => typeof item?.id === 'string' && item.status === 'connected',
+            ) ?? studioDevices.find((item) => typeof item?.id === 'string');
+          const pickedConn =
+            connections.find((item) => typeof item?.id === 'string' && item.tunnelActive === true) ??
+            connections.find((item) => typeof item?.id === 'string');
+          deviceId =
+            (typeof pickedStudio?.id === 'string' && pickedStudio.id) ||
+            (typeof pickedConn?.id === 'string' && pickedConn.id) ||
+            null;
+          if (!deviceId) {
+            const studioDesktop = objectValue(discovered.body.studioDesktop);
+            const state = str(studioDesktop.state) || 'disconnected';
+            throw new CapabilityError(
+              'SIM2REAL_NO_BOARD_CONNECTED',
+              `当前没有可用的已连接目标板卡（Studio Desktop 桥接状态：${state}）。请先在 RDK Studio 本机通过 Local Bridge / Studio Desktop 连接板卡并调用 rdk_device_discover / rdk_device_connect；若为 OriginMan 参考跟跳离线 CPU 包部署，请改用 rdk_x5_bundle_export 并在实机跑测后调用 rdk_deployment_record_board_run 登记结果。`,
+            );
+          }
+        }
+      }
       if (!deviceId) throw new CapabilityError('DSH_CAPABILITY_REJECTED', '当前没有可用目标板卡。');
       const idempotencyKey = dshIdempotencyKey('deploy');
       const created = await run(exec.signal).fetch('/api/sim2real/deployments', {
@@ -1388,6 +1670,87 @@ export function createDshCapabilityHandlers(
       return { deploymentId: id, status: str(deployment.status) || 'cancelled' };
     },
 
+    async rdk_deployment_record_board_run(args: unknown, exec: ToolRunContext) {
+      const input = argsRecord(args);
+      const runId = requiredArg(input, 'runId', '请提供训练 runId。');
+      const deviceId = requiredArg(input, 'deviceId', '请提供目标板卡 deviceId。');
+      const policySha256 = requiredArg(
+        input,
+        'policySha256',
+        '请提供板端实际加载的 policy.onnx 64 位 SHA-256 摘要。',
+      );
+      const status = requiredArg(input, 'status', '请提供执行结果 status（completed 或 failed）。');
+      const stopReason = requiredArg(input, 'stopReason', '请提供板端停止原因 stopReason。');
+      const targetPlatform = argString(input, 'targetPlatform');
+      const source = argString(input, 'source');
+      const bundleSha256 = argString(input, 'bundleSha256');
+      const artifactId = argString(input, 'artifactId');
+      const executedAt = argString(input, 'executedAt');
+      const idempotencyKey = argString(input, 'idempotencyKey') || dshIdempotencyKey('board-run');
+      const deviceLabel = argText(input, 'deviceLabel', 120);
+      const runner = argText(input, 'runner', 120);
+      const csvPath = argText(input, 'csvPath', 240);
+      const notes = argText(input, 'notes', 500);
+      const frames = argNumber(input, 'frames');
+      const seconds = argNumber(input, 'seconds');
+      const hz = argNumber(input, 'hz');
+      const tiltPeakDeg = argNumber(input, 'tiltPeakDeg');
+      const tiltLpDeg = argNumber(input, 'tiltLpDeg');
+      const alpha = argNumber(input, 'alpha');
+      const speed = argNumber(input, 'speed');
+      const writeHz = argNumber(input, 'writeHz');
+      const writesSent = argNumber(input, 'writesSent');
+      const readPeriodSec = argNumber(input, 'readPeriodSec');
+      const obsAgeStopMs = argNumber(input, 'obsAgeStopMs');
+      const batteryMv = argNumber(input, 'batteryMv');
+      const result = await run(exec.signal).fetch('/api/sim2real/deployments/board-runs', {
+        method: 'POST',
+        idempotencyKey,
+        json: {
+          runId,
+          deviceId,
+          policySha256,
+          status,
+          stopReason,
+          ...(targetPlatform ? { targetPlatform } : {}),
+          ...(source ? { source } : {}),
+          ...(bundleSha256 ? { bundleSha256 } : {}),
+          ...(artifactId ? { artifactId } : {}),
+          ...(executedAt ? { executedAt } : {}),
+          ...(deviceLabel ? { deviceLabel } : {}),
+          ...(runner ? { runner } : {}),
+          ...(csvPath ? { csvPath } : {}),
+          ...(notes ? { notes } : {}),
+          ...(frames !== undefined ? { frames } : {}),
+          ...(seconds !== undefined ? { seconds } : {}),
+          ...(hz !== undefined ? { hz } : {}),
+          ...(tiltPeakDeg !== undefined ? { tiltPeakDeg } : {}),
+          ...(tiltLpDeg !== undefined ? { tiltLpDeg } : {}),
+          ...(alpha !== undefined ? { alpha } : {}),
+          ...(speed !== undefined ? { speed } : {}),
+          ...(writeHz !== undefined ? { writeHz } : {}),
+          ...(writesSent !== undefined ? { writesSent } : {}),
+          ...(readPeriodSec !== undefined ? { readPeriodSec } : {}),
+          ...(obsAgeStopMs !== undefined ? { obsAgeStopMs } : {}),
+          ...(batteryMv !== undefined ? { batteryMv } : {}),
+        },
+      });
+      if (!result.ok) fail(result.status, result.body, '板端真机运行登记失败');
+      const deployment = objectValue(result.body.deployment);
+      return {
+        deploymentId: str(deployment.id),
+        runId: str(deployment.runId) || runId,
+        modelId: str(deployment.modelId),
+        deviceId: str(deployment.deviceId) || deviceId,
+        mode: str(deployment.mode) || 'board-run',
+        status: str(deployment.status) || status,
+        duplicate: result.body.duplicate === true,
+        telemetryRecorded:
+          typeof result.body.telemetryRecorded === 'number' ? result.body.telemetryRecorded : 0,
+        boardRunEvidence: defined(deployment.boardRunEvidence),
+      };
+    },
+
     async rdk_board_policy_stage(args: unknown, exec: ToolRunContext) {
       const input = argsRecord(args);
       const runId = requiredArg(input, 'runId', '请提供要下发的训练 runId。');
@@ -1406,7 +1769,7 @@ export function createDshCapabilityHandlers(
       return {
         runId,
         ok: result.body.ok !== false,
-        file: defined(result.body.file ?? result.body.filename),
+        file: defined(result.body.file ?? result.body.filename ?? result.body.path),
         sha256: str(result.body.sha256),
       };
     },
@@ -1517,7 +1880,10 @@ export function createDshCapabilityHandlers(
         throw new CapabilityError('DSH_CAPABILITY_REJECTED', "action 需为 'close' 或 'open'。");
       }
       if (value === undefined || value <= 0) {
-        throw new CapabilityError('DSH_CAPABILITY_REJECTED', '请提供正数 value（close=力，open=宽度 mm）。');
+        throw new CapabilityError(
+          'DSH_CAPABILITY_REJECTED',
+          '请提供正数 value（close=力，open=宽度 mm）。',
+        );
       }
       const result = await run(exec.signal).fetch(
         stationPath('/api/sim2real/board-station/arm/gripper', input),
@@ -1570,12 +1936,23 @@ export function createDshCapabilityHandlers(
         // The failure below records that the safety state is unknown.
       }
       try {
-        armStop = await context.fetch(
-          stationPath('/api/sim2real/board-station/arm/stop', input),
-          { method: 'POST', json: {} },
-        );
+        armStop = await context.fetch(stationPath('/api/sim2real/board-station/arm/stop', input), {
+          method: 'POST',
+          json: {},
+        });
       } catch {
         // Recorded in the aggregated failure below.
+      }
+      try {
+        await context.fetch(
+          stationPath('/api/sim2real/board-station/originman-teleop/stop', input),
+          {
+            method: 'POST',
+            json: {},
+          },
+        );
+      } catch {
+        // Best-effort emergency stop for OriginMan Mode A teleop if supported.
       }
       if (
         !policyStop ||
@@ -1634,7 +2011,11 @@ export function createDshCapabilityHandlers(
 
     async rdk_docs_toc(args: unknown, _exec: ToolRunContext) {
       const input = argsRecord(args);
-      const manual = requiredArg(input, 'manual', '请提供手册 id（来自 rdk_docs_manuals 或检索结果的 manual 字段）。');
+      const manual = requiredArg(
+        input,
+        'manual',
+        '请提供手册 id（来自 rdk_docs_manuals 或检索结果的 manual 字段）。',
+      );
       const docs = options.docsService ?? defaultDocsService;
       const query = argString(input, 'query');
       return callDocs(() => docs.listToc({ manual, ...(query ? { query } : {}) }, fetchText));
@@ -1642,14 +2023,16 @@ export function createDshCapabilityHandlers(
 
     async rdk_docs_page(args: unknown, _exec: ToolRunContext) {
       const input = argsRecord(args);
-      const url = assertDocsUrl(requiredArg(input, 'url', '请提供页面 URL（来自检索、目录或上一轮结果）。'));
+      const url = assertDocsUrl(
+        requiredArg(input, 'url', '请提供页面 URL（来自检索、目录或上一轮结果）。', 2048),
+      );
       const docs = options.docsService ?? defaultDocsService;
       return callDocs(() => docs.getPage({ url, maxChars: 6_000 }, fetchText));
     },
 
     async rdk_web_search(args: unknown, _exec: ToolRunContext) {
       const input = argsRecord(args);
-      const query = requiredArg(input, 'query', '请提供搜索关键词。');
+      const query = requiredArg(input, 'query', '请提供搜索关键词。', 200);
       const cacheKey = webSearchCacheKey(query.slice(0, 200));
       const cached = webSearchCacheGet(cacheKey);
       if (cached) {
@@ -1657,8 +2040,7 @@ export function createDshCapabilityHandlers(
           query,
           results: cached,
           cached: true,
-          hint:
-            '这些是全网第三方信息（非官方结论），本次结果来自 10 分钟内的缓存；与 rdk_docs_* 的官方资料冲突时以官方为准，引用时附链接并注明为网络检索结果。',
+          hint: '这些是全网第三方信息（非官方结论），本次结果来自 10 分钟内的缓存；与 rdk_docs_* 的官方资料冲突时以官方为准，引用时附链接并注明为网络检索结果。',
         };
       }
       const webSearch = options.webSearch ?? bingWebSearch;
@@ -1673,8 +2055,7 @@ export function createDshCapabilityHandlers(
         return {
           query,
           results: hits,
-          hint:
-            '这些是全网第三方信息（非官方结论）；与 rdk_docs_* 的官方资料冲突时以官方为准，引用时附链接并注明为网络检索结果。',
+          hint: '这些是全网第三方信息（非官方结论）；与 rdk_docs_* 的官方资料冲突时以官方为准，引用时附链接并注明为网络检索结果。',
         };
       } catch (error) {
         if (error instanceof CapabilityError) throw error;

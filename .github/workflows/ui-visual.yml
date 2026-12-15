@@ -34,24 +34,35 @@ jobs:
         run: npm ci --ignore-scripts --no-fund
       - name: Install Playwright, Chromium and stylelint (not added to package.json)
         run: |
-          # --legacy-peer-deps: the dsh rc.2/rc.3 peer set in the registry does
-          # not co-resolve; runtime deps still come from the locked npm ci.
-          npm i --no-save --no-package-lock --legacy-peer-deps playwright@1.63.0 stylelint@17
-          npx playwright install --with-deps chromium
+          # Install outside the checkout (same packages and flags as before). An
+          # `npm i` inside the project re-resolves package.json and replaces the
+          # locked tree: on 2026-12-11 it removed 58 and changed 95 packages, among
+          # them the lock-only peer package @deepseek-ai/dsh-scope that the service
+          # imports at startup. With --prefix the checkout keeps exactly what the
+          # npm ci above built.
+          npm i --prefix "$RUNNER_TEMP/ui-tools" --no-save --no-package-lock --legacy-peer-deps playwright@1.63.0 stylelint@17
+          "$RUNNER_TEMP/ui-tools/node_modules/.bin/playwright" install --with-deps chromium
+          # The sweeps import 'playwright' from the checkout, so expose the
+          # isolated copy without adding anything else to the project tree.
+          ln -s "$RUNNER_TEMP/ui-tools/node_modules/playwright" node_modules/playwright
       - name: Lint the stylesheets for correctness
         # Catches declarations that are syntactically valid but semantically broken
         # (e.g. "position: absolute" + "bottom: 5px" spliced into "posim: 5px").
         # The browser parses such a rule happily, so neither the parse-integrity
         # check nor any screenshot can see it. Correctness rules only — no style
         # preferences, which would drown a 216 KB stylesheet in noise.
-        run: npx stylelint "services/sim2real-web/public/*.css"
+        run: '"$RUNNER_TEMP/ui-tools/node_modules/.bin/stylelint" "services/sim2real-web/public/*.css"'
       - name: Build the served assets
         # The service serves the built tree, so the sweep must run against a build
         # to test what users actually receive.
         run: npm run build
       - name: Start the Sim2Real service
         run: |
-          npm run dev:sim2real > /tmp/sim2real.log 2>&1 &
+          UI_SCRATCH=$(mktemp -d)
+          RDK_SIM2REAL_STORAGE_DIR="$UI_SCRATCH/storage" \
+            RDK_SIM2REAL_DEPLOYMENT=local RDK_SIM2REAL_SSO_REQUIRED=0 RDK_SIM2REAL_SSO_ENABLED=0 \
+            RDK_SIM2REAL_REQUIRE_MICRODUCK=0 \
+            node dist-server/services/sim2real-web/server.js > /tmp/sim2real.log 2>&1 &
           for i in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:18102/ > /dev/null; then exit 0; fi
             sleep 1
@@ -65,6 +76,22 @@ jobs:
         env:
           RDK_SIM2REAL_BASE_URL: http://127.0.0.1:18102/
         run: node services/sim2real-web/ui-workbench-path.spec.mjs
+      - name: Run the page-language sweep
+        env:
+          RDK_SIM2REAL_BASE_URL: http://127.0.0.1:18102/
+        run: node services/sim2real-web/ui-i18n-pages.spec.mjs
+      - name: Run the OriginMan release journey
+        env:
+          RDK_SIM2REAL_BASE_URL: http://127.0.0.1:18102/
+          RDK_ORIGINMAN_UI_EVIDENCE: ${{ runner.temp }}/originman-ui
+        run: node services/sim2real-web/ui-originman-release.spec.mjs
+      - name: Upload the OriginMan browser failure trace
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: originman-ui
+          path: ${{ runner.temp }}/originman-ui/
+          if-no-files-found: ignore
       - name: Start the mock worker and a fresh journey service
         run: |
           JOURNEY_SCRATCH=$(mktemp -d)
@@ -77,10 +104,22 @@ jobs:
             RDK_SIM2REAL_LOCAL_RUNNER_URL=http://127.0.0.1:19090/train RDK_SIM2REAL_LOCAL_RUNNER_MODE=mock \
             npm run dev:sim2real > /tmp/journey-service.log 2>&1 &
           for i in $(seq 1 60); do
-            if curl -fsS http://127.0.0.1:18103/healthz > /dev/null; then exit 0; fi
+            if curl -fsS http://127.0.0.1:18103/readyz > /dev/null; then exit 0; fi
             sleep 1
           done
           echo "journey service did not come up; log follows"; cat /tmp/journey-service.log; exit 1
+      - name: Check the desktop evaluation and device empty states
+        env:
+          RDK_SIM2REAL_BASE_URL: http://127.0.0.1:18103/
+          RDK_EMPTY_WORKSPACE_SCREENSHOTS: ${{ runner.temp }}/empty-workspace
+        run: node services/sim2real-web/ui-empty-workspace.spec.mjs
+      - name: Upload the desktop empty-workspace screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: empty-workspace
+          path: ${{ runner.temp }}/empty-workspace/
+          if-no-files-found: ignore
       - name: Run the training-journey sweep
         env:
           RDK_SIM2REAL_BASE_URL: http://127.0.0.1:18103/

@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,6 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  closeSim2RealWebServer,
   createSim2RealWebApp,
   hardenSim2RealHttpServer,
   publicDshEventTail,
@@ -18,6 +20,8 @@ import {
   SIM2REAL_HTTP_MAX_REQUESTS_PER_SOCKET,
   SIM2REAL_HTTP_REQUEST_TIMEOUT_MS,
 } from './server.js';
+import { BUILTIN_MICRODUCK_MODEL } from '../../shared/sim2real.js';
+import { createSim2RealRun } from '../../server/sim2real/sim2real-store.js';
 import { flushSim2RealAudit } from '../../server/sim2real/audit-log.js';
 import { askDsh as mockedAskDsh, DshAgentFailure } from '../../server/agent-runtime/dsh-runtime.js';
 
@@ -171,6 +175,130 @@ describe('standalone Sim2Real health and optional simulator surface', () => {
     const disabled = await post({ message: 'hello', model: 'deepseek-chat' });
     expect(disabled.status).toBe(503);
     expect(await disabled.json()).toMatchObject({ error: 'DSH_RUNTIME_DISABLED' });
+  });
+
+  it('checks worker-only policies live and serves verified retained policies with the worker offline', async () => {
+    const { baseUrl } = await fixture();
+    const bytes = Buffer.from('isolated policy fixture');
+    const sha = createHash('sha256').update(bytes).digest('hex');
+    let readable = true;
+    const reads: { path: string | undefined; owner: string | string[] | undefined }[] = [];
+    const worker = http.createServer((request, response) => {
+      reads.push({ path: request.url, owner: request.headers['x-sim2real-account'] });
+      if (!readable) {
+        response.writeHead(404).end();
+        return;
+      }
+      response.writeHead(200, { 'content-length': bytes.length, 'x-artifact-sha256': sha });
+      response.end(bytes);
+    });
+    upstreamServers.push(worker);
+    await new Promise<void>((resolve) => worker.listen(0, '127.0.0.1', resolve));
+    process.env.RDK_SIM2REAL_LOCAL_RUNNER_URL = `http://127.0.0.1:${(worker.address() as AddressInfo).port}/train`;
+    const run = await createSim2RealRun({
+      modelId: BUILTIN_MICRODUCK_MODEL.id,
+      backend: 'local',
+      status: 'completed',
+      summary: 'fixture',
+      mock: false,
+      externalRunId: 'originman-readonly-fixture',
+      artifact: {
+        artifactId: 'fixture-policy',
+        artifactRef: 'policy.onnx',
+        kind: 'compiled',
+        format: 'onnx',
+        sha256: sha,
+        sizeBytes: bytes.length,
+        deployable: false,
+      },
+    });
+    const post = async (message: string, sessionId?: string) => {
+      const response = await fetch(`${baseUrl}/api/sim2real/dsh/chat`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ message, ...(sessionId ? { sessionId } : {}) }),
+      });
+      return { status: response.status, ...(await response.json()) };
+    };
+    const followup = '再确认一下刚才那条 Run，策略已经留存了吗？把下载链接也给我。';
+    const first = await post(`查一下 Run ${run.id} 的策略留存和 ONNX 下载链接。只查已有结果。`);
+    expect(first).toMatchObject({
+      status: 200,
+      ok: true,
+      text: expect.stringContaining('平台尚未留存这份 ONNX'),
+      policyDownload: `/api/v1/duck/runs/${run.id}/artifact`,
+      toolTrail: [{ name: 'platform_run_lookup', step: 1, ok: true }],
+    });
+    expect(first.text).toContain(run.id);
+    const second = await post(followup, first.sessionId);
+    expect(second).toMatchObject({
+      status: 200,
+      sessionId: first.sessionId,
+      policyDownload: first.policyDownload,
+    });
+    expect(second.text).toContain(run.id);
+    expect(reads).toEqual(
+      Array(2).fill({ path: '/runs/originman-readonly-fixture/artifact', owner: 'local-dev' }),
+    );
+    const downloaded = await fetch(baseUrl + second.policyDownload);
+    expect(downloaded.status).toBe(200);
+    expect(downloaded.headers.get('x-artifact-source')).toBe('worker');
+    expect(Buffer.from(await downloaded.arrayBuffer())).toEqual(bytes);
+
+    expect(await post(followup, 'sim2real-other-test')).toMatchObject({
+      status: 200,
+      text: expect.stringContaining('没有刚刚确认的 Run'),
+      toolTrail: [],
+    });
+    readable = false;
+    const unavailable = await post(followup, first.sessionId);
+    expect(unavailable.text).toContain('无法从执行端取回制品字节');
+    expect(unavailable.policyDownload).toBeUndefined();
+    expect(reads).toHaveLength(4);
+
+    const archiveRoot = path.join(process.env.RDK_SIM2REAL_STORAGE_DIR!, 'policy-artifacts');
+    const archiveFile = async (ownerKey: string) => {
+      const dir = path.join(archiveRoot, createHash('sha256').update(ownerKey).digest('hex'));
+      await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+      return path.join(dir, `${sha}.onnx`);
+    };
+    const detail = async () => (await fetch(`${baseUrl}/api/v1/duck/runs/${run.id}`)).json();
+    await fs.writeFile(await archiveFile('account:unrelated'), bytes, { mode: 0o600 });
+    expect((await detail()).artifactRetention).toEqual({ state: 'not-retained', sha256: sha });
+
+    const retainedFile = await archiveFile('local-workspace');
+    await fs.writeFile(retainedFile, Buffer.alloc(bytes.length), { mode: 0o600 });
+    const corrupt = await post(followup, first.sessionId);
+    expect(corrupt.text).toContain('平台留存状态暂无法核验');
+    expect(corrupt.policyDownload).toBeUndefined();
+    expect((await detail()).artifactRetention).toEqual({ state: 'unavailable', sha256: sha });
+    expect(reads).toHaveLength(5);
+
+    await fs.writeFile(retainedFile, bytes, { mode: 0o600 });
+    const retained = await post(`查一下 Run ${run.id} 的策略留存。`);
+    const retainedFollowup = await post(followup, retained.sessionId);
+    for (const reply of [retained, retainedFollowup]) {
+      expect(reply.text).toContain('平台已留存这份 ONNX');
+      expect(reply.policyDownload).toBe(first.policyDownload);
+    }
+    expect((await detail()).artifactRetention).toEqual({
+      state: 'retained',
+      sha256: sha,
+      bytes: bytes.length,
+    });
+    const retainedDownload = await fetch(baseUrl + retained.policyDownload);
+    expect(retainedDownload.status).toBe(200);
+    expect(retainedDownload.headers.get('x-artifact-source')).toBe('platform-retained');
+    expect(Buffer.from(await retainedDownload.arrayBuffer())).toEqual(bytes);
+    expect(reads).toHaveLength(5);
+
+    const mixed = await post(`查一下 Run ${run.id} 的策略留存，重新提交训练。`, first.sessionId);
+    expect(mixed.status).toBe(503);
+    expect(await post(followup, first.sessionId)).toMatchObject({
+      text: expect.stringContaining('没有刚刚确认的 Run'),
+    });
+    expect(reads).toHaveLength(5);
+    await flushSim2RealAudit();
   });
 
   it('surfaces a DSH turn failure as a stable 502 with its operator hint instead of a silent fallback', async () => {
@@ -635,7 +763,8 @@ describe('standalone Sim2Real health and optional simulator surface', () => {
     expect(response.status).toBe(503);
     expect(response.headers.get('cache-control')).toBe('no-store');
     expect(html).toContain('MicroDuck 仿真资源尚未挂载');
-    expect(html).toContain('href="../../#simulate"');
+    expect(html).toContain('href="/#simulate"');
+    expect(html).not.toContain('__RDK_SIM2REAL_BASE_PATH__');
   });
 
   it('does not reflect MicroDuck upstream details in a proxy error response', async () => {
@@ -734,5 +863,120 @@ describe('standalone Sim2Real health and optional simulator surface', () => {
     const malformed = await fetch(`${baseUrl}/mujoco/microduck-proxy/malformed-length`);
     expect(malformed.status).toBe(502);
     expect((await malformed.json()).error).toBe('MICRODUCK_PROXY_UNAVAILABLE');
+  });
+
+  it('drains active SSE streams and idle keep-alive sockets on graceful shutdown with exit code 0', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'rdk-sim2real-shutdown-'));
+    temporaryRoots.push(root);
+    process.env.RDK_SIM2REAL_DEPLOYMENT = 'local';
+    process.env.RDK_SIM2REAL_STORAGE_DIR = path.join(root, 'ledger');
+    delete process.env.RDK_SIM2REAL_AUTH_MODE;
+    delete process.env.RDK_SIM2REAL_SSO_REQUIRED;
+    delete process.env.SSO_REQUIRED;
+    delete process.env.RDK_STUDIO_DEPLOYMENT_PROFILE;
+    delete process.env.RDK_SIM2REAL_MICRODUCK_ROOT;
+    delete process.env.RDK_SIM2REAL_MICRODUCK_URL;
+    delete process.env.RDK_SIM2REAL_DSH_RUNTIME;
+    process.env.RDK_SIM2REAL_REQUIRE_MICRODUCK = '0';
+
+    const app = createSim2RealWebApp();
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise<void>((resolve, reject) => {
+      server.once('listening', () => resolve());
+      server.once('error', reject);
+    });
+    const { port } = server.address() as AddressInfo;
+
+    // Open both an idle HTTP/1.1 keep-alive connection AND a long-lived SSE stream
+    // — the exact production pattern that previously stalled server.close() for 5s.
+    const keepAliveAgent = new http.Agent({ keepAlive: true, maxSockets: 2 });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        http
+          .get(`http://127.0.0.1:${port}/healthz`, { agent: keepAliveAgent }, (res) => {
+            res.resume();
+            res.once('end', resolve);
+          })
+          .once('error', reject);
+      });
+      const sseResponse = await new Promise<http.IncomingMessage>((resolve, reject) => {
+        http
+          .get(`http://127.0.0.1:${port}/api/v1/duck/events`, {
+            headers: { accept: 'text/event-stream' },
+          })
+          .once('response', resolve)
+          .once('error', reject);
+      });
+      expect(sseResponse.statusCode).toBe(200);
+      await new Promise((resolve) => setTimeout(resolve, 40));
+
+      const flush = vi.fn(async () => undefined);
+      const dispose = vi.fn();
+      const dshDispose = vi.fn();
+      const exitCodes: number[] = [];
+      const startedAt = Date.now();
+      const code = await closeSim2RealWebServer({
+        server,
+        dshRuntime: { fiber: { dispose: dshDispose } },
+        dobsReporter: { flush, dispose },
+        forceExitMs: 2_000,
+        onExit: (exitCode) => exitCodes.push(exitCode),
+      });
+
+      expect(code).toBe(0);
+      expect(exitCodes).toEqual([0]);
+      expect(Date.now() - startedAt).toBeLessThan(1_000);
+      expect(flush).toHaveBeenCalledTimes(1);
+      expect(dispose).toHaveBeenCalledTimes(1);
+      expect(dshDispose).toHaveBeenCalledTimes(1);
+    } finally {
+      keepAliveAgent.destroy();
+    }
+  });
+
+  it('uses uncaughtExceptionMonitor instead of swallowing uncaughtException when d-obs is enabled', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'rdk-sim2real-dobs-hooks-'));
+    temporaryRoots.push(root);
+    const tokenFile = path.join(root, 'dobs.token');
+    await fs.writeFile(tokenFile, 'a'.repeat(64));
+    process.env.RDK_SIM2REAL_DEPLOYMENT = 'local';
+    process.env.RDK_SIM2REAL_STORAGE_DIR = path.join(root, 'ledger');
+    process.env.RDK_SIM2REAL_DOBS_URL = 'http://127.0.0.1:18093';
+    process.env.RDK_SIM2REAL_DOBS_TOKEN_FILE = tokenFile;
+    process.env.RDK_SIM2REAL_REQUIRE_MICRODUCK = '0';
+
+    const beforeUncaught = process.listenerCount('uncaughtException');
+    const beforeMonitor = process.listenerCount('uncaughtExceptionMonitor');
+    const app = createSim2RealWebApp();
+    try {
+      expect(process.listenerCount('uncaughtException')).toBe(beforeUncaught);
+      expect(process.listenerCount('uncaughtExceptionMonitor')).toBe(beforeMonitor + 1);
+    } finally {
+      app.locals.disposeProcessErrorHooks?.();
+      app.locals.dobsReporter?.dispose?.();
+    }
+    expect(process.listenerCount('uncaughtExceptionMonitor')).toBe(beforeMonitor);
+  });
+
+  it('injects configured public base path into originbot-dashboard.html even when client accepts gzip', async () => {
+    delete process.env.RDK_SIM2REAL_PUBLIC_BASE_PATH;
+    const { baseUrl: rootBase } = await fixture();
+    const rootRes = await fetch(`${rootBase}/originbot-dashboard.html`, {
+      headers: { 'accept-encoding': 'gzip' },
+    });
+    expect(rootRes.status).toBe(200);
+    const rootHtml = await rootRes.text();
+    expect(rootHtml).toContain('<meta name="rdk-sim2real-base-path" content="">');
+    expect(rootHtml).not.toContain('__RDK_SIM2REAL_BASE_PATH__');
+
+    process.env.RDK_SIM2REAL_PUBLIC_BASE_PATH = '/sim2real';
+    const { baseUrl: prefixedBase } = await fixture();
+    const prefixedRes = await fetch(`${prefixedBase}/originbot-dashboard.html`, {
+      headers: { 'accept-encoding': 'gzip' },
+    });
+    expect(prefixedRes.status).toBe(200);
+    const prefixedHtml = await prefixedRes.text();
+    expect(prefixedHtml).toContain('<meta name="rdk-sim2real-base-path" content="/sim2real">');
+    expect(prefixedHtml).not.toContain('__RDK_SIM2REAL_BASE_PATH__');
   });
 });

@@ -14,10 +14,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
  */
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'public');
-const [html, telemetrySource, appSource] = await Promise.all([
+const [html, telemetrySource, catalogSource, appSource] = await Promise.all([
   readFile(path.join(root, 'index.html'), 'utf8'),
   readFile(path.join(root, 'telemetry-core.js'), 'utf8'),
-  readFile(path.join(root, 'app.js'), 'utf8'),
+  readFile(path.join(root, 'workbench-catalog.js'), 'utf8'),
+  Promise.all([
+    readFile(path.join(root, 'workbench-core.js'), 'utf8'),
+    readFile(path.join(root, 'workbench-promotion-view.js'), 'utf8'),
+    readFile(path.join(root, 'workbench-telemetry-view.js'), 'utf8'),
+    readFile(path.join(root, 'workbench-station-view.js'), 'utf8'),
+    readFile(path.join(root, 'workbench-records-view.js'), 'utf8'),
+    readFile(path.join(root, 'app.js'), 'utf8'),
+  ]).then((parts) => parts.join('\n')),
 ]);
 
 const RUN_ID = 'run-real-1';
@@ -331,6 +339,7 @@ async function boot(options: BootOptions = {}) {
   };
   window.cancelAnimationFrame = () => undefined;
   window.eval(telemetrySource);
+  window.eval(catalogSource);
   window.eval(appSource);
 
   for (let attempt = 0; attempt < 50; attempt += 1) {

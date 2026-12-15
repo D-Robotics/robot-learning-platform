@@ -3,11 +3,11 @@
 #
 # 背景：2026-09-22 前的手工部署曾漏掉 release 根级的 mock-local-worker.mjs
 # 且未重启 worker 服务——问题潜伏到下一次重启才爆发。本脚本把部署固化为
-# 不可跳过的机器步骤：构建 → 组包（含补齐 linux/x64 原生可选依赖）→ 上传
-# → 服务端解压（继承 Linux engines 依赖环境，再覆盖本次干净引擎源码）→
+# 不可跳过的机器步骤：构建 → 组包 → 上传
+# → 服务端解压（安装 Linux 原生依赖，继承引擎环境并覆盖本次干净引擎源码）→
 # **按 systemd ExecStart 逐一校验新 release 的入口文件** → 切软链 → 重启服务
-# → 健康检查，失败自动回滚。已安装的真实 CPU worker 自动纳入同一预检、
-# 重启与回滚事务。
+# → 健康检查，失败自动回滚。已安装的真实 CPU worker、课堂 starter worker
+# 与 OriginMan 参考轨迹 worker 自动纳入同一预检、重启、健康检查与回滚事务。
 #
 # 用法：
 #   scripts/deploy-sim2real-production.sh                # 完整部署
@@ -15,15 +15,25 @@
 #   DEPLOY_HOST=user@other-host scripts/...              # 覆盖目标主机
 #   DEPLOY_NODE_BIN=/opt/node-v24/bin/node scripts/...   # 服务端 Node 运行时
 #   DEPLOY_NPM_CLI=/opt/node-v24/lib/node_modules/npm/bin/npm-cli.js scripts/...
+#   DEPLOY_EXTERNAL_CPU_WORKER=1 scripts/...             # 19091 由独立运行的 Worker 提供
+#   DEPLOY_KEEP_RELEASES=5 scripts/...                   # 发布成功后保留的历史 release 数（0 表示不清理）
 set -euo pipefail
 
 HOST="${DEPLOY_HOST:-root@47.110.142.255}"
 BASE=/opt/sim2real-web
-NODE_BIN="${DEPLOY_NODE_BIN:-/opt/node-v22.16.0-linux-x64/bin/node}"
+NODE_BIN="${DEPLOY_NODE_BIN:-/opt/node-v24.19.0-linux-x64/bin/node}"
 NPM_CLI="${DEPLOY_NPM_CLI:-}"
 WEB_UNIT=sim2real-web.service
 WORKER_UNIT=sim2real-mock-worker.service
 CPU_WORKER_UNIT=sim2real-cpu-worker.service
+STARTER_WORKER_UNIT=sim2real-starter-worker.service
+REFERENCE_WORKER_UNIT=sim2real-originman-reference-worker.service
+EXTERNAL_CPU_WORKER="${DEPLOY_EXTERNAL_CPU_WORKER:-0}"
+case "$EXTERNAL_CPU_WORKER" in 0|1) ;; *) echo "Invalid DEPLOY_EXTERNAL_CPU_WORKER" >&2; exit 1 ;; esac
+KEEP_RELEASES="${DEPLOY_KEEP_RELEASES:-5}"
+case "$KEEP_RELEASES" in
+  ''|*[!0-9]*) echo "Invalid DEPLOY_KEEP_RELEASES" >&2; exit 1 ;;
+esac
 remote_bash() {
   # ssh 会把 argv 拼成远端 shell 命令；显式转义每个参数才能保持边界。
   local remote_command='bash -s' argument escaped
@@ -125,10 +135,7 @@ pack_engine_sources "$STAGING/dist-server/engines" "$STAGING/engine-source.tar.g
 # 本地 engines 不作为依赖环境上传（含历史中断构建的 engines.*.tmp 残留）。
 rm -rf "$STAGING/dist-server/engines" "$STAGING"/dist-server/engines.*.tmp
 cp package.json package-lock.json "$STAGING/"
-npm ci --omit=dev --no-audit --no-fund --prefix "$STAGING" >/dev/null 2>&1
-# mac 上的 npm ci 只装 darwin 平台变体；linux 运行时原生依赖（DSH flock、
-# ripgrep、sharp）不补齐则生产端 require 直接失败（2026-10-10 事故）。
-node scripts/reify-deployment-optional-deps.mjs --target "$STAGING"
+# Linux 原生依赖由生产服务器根据 lockfile 安装；上传包不含本机 node_modules。
 # 服务单元的入口文件（如 worker 的根级 mock-local-worker.mjs）来自构建
 # 产物的 services/sim2real-web/，必须提升到 release 根目录。
 for entry in "$STAGING"/dist-server/services/sim2real-web/*.mjs; do
@@ -156,6 +163,12 @@ fi
 rm -rf "$REL" && mkdir -p "$REL"
 # 包内含顶层 release 目录，strip 掉再解到目标路径。
 tar xzf "/tmp/$TARBALL" -C "$REL" --strip-components=1 2>/dev/null
+# Older production units resolve the instructor-approved scene preview through
+# current. Preserve that data file while the regular build supplies the UI.
+PREVIEW="$BASE/current/originman-model.png"
+if [[ -f "$PREVIEW" && ! -L "$PREVIEW" ]]; then
+  cp -- "$PREVIEW" "$REL/originman-model.png"
+fi
 # Linux venv 只能由服务端历代继承；本次源码包不含这些环境目录。
 # current 未必含 engines（历史断链/被剔 Release），因此从「最新含
 # dist-server/engines 的 release」拷贝，而不是只盯 current。
@@ -215,19 +228,49 @@ rm -f "/tmp/$TARBALL"
 REMOTE
 
 select_deploy_units() {
-  local cpu_state
+  local cpu_state starter_state reference_state units
   if ! cpu_state=$(ssh -o BatchMode=yes "$HOST" systemctl show "$CPU_WORKER_UNIT" --property=LoadState --value); then
     echo "FATAL: optional CPU worker installation could not be checked" >&2
     return 1
   fi
   case "$cpu_state" in
-    loaded) printf '%s %s %s\n' "$WEB_UNIT" "$WORKER_UNIT" "$CPU_WORKER_UNIT" ;;
-    not-found) printf '%s %s\n' "$WEB_UNIT" "$WORKER_UNIT" ;;
+    loaded)
+      if [ "${EXTERNAL_CPU_WORKER:-0}" = 1 ]; then
+        if [ "$(read_cpu_activation_state)" != 0 ]; then
+          echo "FATAL: external CPU worker mode requires the release-managed CPU unit to be stopped" >&2
+          return 1
+        fi
+        units="$WEB_UNIT $WORKER_UNIT"
+      else
+        units="$WEB_UNIT $WORKER_UNIT $CPU_WORKER_UNIT"
+      fi
+      ;;
+    not-found) units="$WEB_UNIT $WORKER_UNIT" ;;
     *) echo "FATAL: optional CPU worker unit has an invalid load state" >&2; return 1 ;;
   esac
+  # The starter worker also runs local-training-worker.mjs from current; a
+  # release that skips its restart leaves it executing the previous code.
+  if ! starter_state=$(ssh -o BatchMode=yes "$HOST" systemctl show "$STARTER_WORKER_UNIT" --property=LoadState --value); then
+    echo "FATAL: optional starter worker installation could not be checked" >&2
+    return 1
+  fi
+  case "$starter_state" in
+    loaded) units="$units $STARTER_WORKER_UNIT" ;;
+    not-found) ;;
+    *) echo "FATAL: optional starter worker unit has an invalid load state" >&2; return 1 ;;
+  esac
+  # The OriginMan reference worker also runs local-training-worker.mjs and
+  # originman-reference-ppo from current; keep it in the same release transaction.
+  if ! reference_state=$(ssh -o BatchMode=yes "$HOST" systemctl show "$REFERENCE_WORKER_UNIT" --property=LoadState --value); then
+    echo "FATAL: optional OriginMan reference worker installation could not be checked" >&2
+    return 1
+  fi
+  case "$reference_state" in
+    loaded) printf '%s %s\n' "$units" "$REFERENCE_WORKER_UNIT" ;;
+    not-found) printf '%s\n' "$units" ;;
+    *) echo "FATAL: optional OriginMan reference worker unit has an invalid load state" >&2; return 1 ;;
+  esac
 }
-deploy_unit_names=$(select_deploy_units)
-read -r -a DEPLOY_UNITS <<< "$deploy_unit_names"
 read_cpu_activation_state() {
   local cpu_state
   if ! cpu_state=$(ssh -o BatchMode=yes "$HOST" systemctl show "$CPU_WORKER_UNIT" --property=ActiveState --value); then
@@ -240,6 +283,8 @@ read_cpu_activation_state() {
     *) echo "FATAL: CPU worker activation state is not stable" >&2; return 1 ;;
   esac
 }
+deploy_unit_names=$(select_deploy_units)
+read -r -a DEPLOY_UNITS <<< "$deploy_unit_names"
 CPU_WAS_ACTIVE=0
 for unit in "${DEPLOY_UNITS[@]}"; do
   if [ "$unit" = "$CPU_WORKER_UNIT" ]; then
@@ -252,8 +297,28 @@ remote_bash "$BASE" "$RELEASE" "${DEPLOY_UNITS[@]}" <<'REMOTE'
 set -euo pipefail
 BASE=$1; RELEASE=$2; shift 2; UNITS=("$@")
 MISSING=0
+public=dist-server/services/sim2real-web/public
+current_index="$BASE/current/$public/index.html"
+candidate_public="$BASE/releases/$RELEASE/$public"
+# Keep the active dance course and the read-only historical experiment view available.
+if [[ -f "$current_index" || -f "$candidate_public/index.html" ]]; then
+  for asset in index.html workshop.html workshop-entry-page.mjs originman-reference.html experiment.html experiment-view.mjs; do
+    if [[ ! -s "$candidate_public/$asset" ]]; then
+      echo "FATAL: 候选缺少 OriginMan 入口文件 $asset；停止切换 release。" >&2
+      exit 1
+    fi
+  done
+  if ! grep -Fq 'id="dance-workshop-main"' "$candidate_public/workshop.html" ||
+    grep -Eq 'id="originman-classroom-slot"|id="workshop-main"|course=recovery' \
+      "$candidate_public/index.html" "$candidate_public/workshop.html"; then
+    echo "FATAL: 候选的 OriginMan 新建入口必须统一到舞蹈 Workshop；停止切换 release。" >&2
+    exit 1
+  fi
+fi
 for unit in "${UNITS[@]}"; do
-  exec_start=$(systemctl cat "$unit" | sed -n 's/^ExecStart=//p' | head -1)
+  # Use the last non-empty ExecStart= line so drop-in overrides (ExecStart=\nExecStart=...)
+  # are inspected rather than the shadowed base-unit command.
+  exec_start=$(systemctl cat "$unit" | sed -n 's/^ExecStart=//p' | awk 'NF { line = $0 } END { print line }')
   # ExecStart 形如 "/opt/node.../node /opt/sim2real-web/current/<script> [args]"。
   # 在所有 token 中找经 current 软链的脚本路径（第一个 token 是 node 二进制，
   # 不能只取首 token，否则预检空转）。
@@ -280,6 +345,10 @@ rollback() {
 set -euo pipefail
 BASE=$1; PREV=$2; CPU_WAS_ACTIVE=$3; shift 3; UNITS=("$@")
 ln -sfn "releases/$PREV" "$BASE/current"
+if [ "$(systemctl show sim2real-web-standby.service --property=LoadState --value 2>/dev/null || true)" = "loaded" ]; then
+  ln -sfn "releases/$PREV" "$BASE/standby-current"
+  systemctl restart sim2real-web-standby.service || true
+fi
 for unit in "${UNITS[@]}"; do
   if [ "$unit" = sim2real-cpu-worker.service ] && [ "$CPU_WAS_ACTIVE" != 1 ]; then
     # 首次安装的 CPU worker 在旧 release 未必能启动，恢复其原先停用状态。
@@ -308,10 +377,33 @@ REMOTE
 
 PREV_RELEASE=$(ssh -o BatchMode=yes "$HOST" "basename \$(readlink -f $BASE/current)")
 
-echo "== [6/7] 切换软链 + 重启服务 =="
+echo "== [6/7] 切换软链 + 重启服务（已装 standby 时先热预热备槽实现零停机）=="
 if ! remote_bash "$BASE" "$RELEASE" "${DEPLOY_UNITS[@]}" <<'REMOTE'
 set -euo pipefail
 BASE=$1; RELEASE=$2; shift 2; UNITS=("$@")
+STANDBY_UNIT=sim2real-web-standby.service
+STANDBY_PORT=18112
+if [ "${DEPLOY_USE_STANDBY:-1}" != "0" ] && [ "$(systemctl show "$STANDBY_UNIT" --property=LoadState --value 2>/dev/null || true)" = "loaded" ]; then
+  PREV_STANDBY="$(basename "$(readlink -f "$BASE/standby-current" 2>/dev/null || readlink -f "$BASE/current")")"
+  ln -sfn "releases/$RELEASE" "$BASE/standby-current"
+  systemctl restart "$STANDBY_UNIT"
+  standby_ready=0
+  for _ in $(seq 1 20); do
+    sleep 1
+    if systemctl is-active --quiet "$STANDBY_UNIT" \
+      && [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 4 "http://127.0.0.1:$STANDBY_PORT/readyz" || true)" = "200" ]; then
+      standby_ready=1
+      break
+    fi
+  done
+  if [ "$standby_ready" != "1" ]; then
+    echo "FATAL: 备槽 $STANDBY_UNIT ($STANDBY_PORT) 预热未就绪，已回滚备槽且未触碰在线主槽。" >&2
+    ln -sfn "releases/$PREV_STANDBY" "$BASE/standby-current"
+    systemctl restart "$STANDBY_UNIT" || true
+    exit 1
+  fi
+  echo "备槽 $STANDBY_UNIT ($STANDBY_PORT) 已预热就绪（readyz=200），开始零停机切换主槽。"
+fi
 ln -sfn "releases/$RELEASE" "$BASE/current"
 for unit in "${UNITS[@]}"; do systemctl restart "$unit"; done
 sleep 6
@@ -323,15 +415,17 @@ then
 fi
 
 echo "== [7/7] 健康检查（失败自动回滚）=="
-if ! remote_bash "$NODE_BIN" "${DEPLOY_UNITS[@]}" <<'REMOTE'
+PROBE_UNITS=("${DEPLOY_UNITS[@]}")
+if [ "$EXTERNAL_CPU_WORKER" = 1 ]; then PROBE_UNITS+=(external-cpu-worker); fi
+if ! remote_bash "$NODE_BIN" "${PROBE_UNITS[@]}" <<'REMOTE'
 set -euo pipefail
 NODE_BIN=$1; shift; UNITS=("$@")
-probe_cpu_worker() {
-  local cpu_health_code cpu_health_body cpu_rejection
-  cpu_health_code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 http://127.0.0.1:19091/healthz)
-  [ "$cpu_health_code" = "200" ] || { echo "CPU worker healthz=$cpu_health_code" >&2; return 1; }
-  cpu_health_body=$(curl -fsS --max-time 8 http://127.0.0.1:19091/healthz)
-  if ! printf '%s' "$cpu_health_body" | "$NODE_BIN" -e '
+probe_engine_worker() {
+  local port=$1 label=$2 health_code health_body rejection
+  health_code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 "http://127.0.0.1:$port/healthz")
+  [ "$health_code" = "200" ] || { echo "$label healthz=$health_code" >&2; return 1; }
+  health_body=$(curl -fsS --max-time 8 "http://127.0.0.1:$port/healthz")
+  if ! printf '%s' "$health_body" | "$NODE_BIN" -e '
     try {
       const health = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
       const ready = health.ok === true && health.configured === true &&
@@ -339,21 +433,28 @@ probe_cpu_worker() {
       process.exit(ready ? 0 : 1);
     } catch { process.exit(1); }
   '; then
-    echo "CPU worker is not a configured real engine" >&2
+    echo "$label is not a configured real engine" >&2
     return 1
   fi
-  cpu_rejection=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 -X POST \
-    http://127.0.0.1:19091/train -H 'content-type: application/json' -d '{}')
-  case "$cpu_rejection" in
+  rejection=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 -X POST \
+    "http://127.0.0.1:$port/train" -H 'content-type: application/json' -d '{}')
+  case "$rejection" in
     400|401|422) ;; # 无凭据请求可由认证层拒绝；不创建任何真实训练任务。
-    *) echo "CPU worker 未按协议拒绝空请求：HTTP $cpu_rejection" >&2; return 1 ;;
+    *) echo "$label 未按协议拒绝空请求：HTTP $rejection" >&2; return 1 ;;
   esac
-  echo "CPU worker healthz=200 real-engine-ready rejected=$cpu_rejection"
+  echo "$label healthz=200 real-engine-ready rejected=$rejection"
 }
+probe_cpu_worker() { probe_engine_worker 19091 "CPU worker"; }
+probe_starter_worker() { probe_engine_worker 19092 "starter worker"; }
+probe_reference_worker() { probe_engine_worker 19188 "OriginMan reference worker"; }
 for endpoint in healthz readyz metrics; do
   code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "http://127.0.0.1:18102/$endpoint")
   [ "$code" = "200" ] || { echo "$endpoint=$code" >&2; exit 1; }
 done
+if [ "$(systemctl show sim2real-web-standby.service --property=LoadState --value 2>/dev/null || true)" = "loaded" ]; then
+  standby_code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 "http://127.0.0.1:18112/readyz")
+  [ "$standby_code" = "200" ] || { echo "standby-readyz=$standby_code" >&2; exit 1; }
+fi
 worker_health=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 http://127.0.0.1:19090/healthz)
 [ "$worker_health" = "200" ] || { echo "worker healthz=$worker_health" >&2; exit 1; }
 worker=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 -X POST \
@@ -364,7 +465,9 @@ case "$worker" in
 esac
 for unit in "${UNITS[@]}"; do
   case "$unit" in
-    sim2real-cpu-worker.service) probe_cpu_worker ;;
+    sim2real-cpu-worker.service|external-cpu-worker) probe_cpu_worker ;;
+    sim2real-starter-worker.service) probe_starter_worker ;;
+    sim2real-originman-reference-worker.service) probe_reference_worker ;;
   esac
 done
 echo "healthz=200 readyz=200 metrics=200 worker-healthz=$worker_health worker-rejected=$worker"
@@ -375,4 +478,41 @@ then
 fi
 
 rm -f "$TARBALL"
+if [ "$KEEP_RELEASES" -gt 0 ]; then
+  if ! remote_bash "$BASE" "$RELEASE" "$PREV_RELEASE" "$KEEP_RELEASES" <<'REMOTE'
+set -euo pipefail
+BASE=$1; CURR=$2; PREV=$3; KEEP=$4
+# Never delete the active release, the rollback target, or any release still
+# referenced directly by a loaded systemd unit.
+PROTECTED=$(printf '%s\n%s\n' "$CURR" "$PREV")
+STANDBY_REL=$(basename "$(readlink -f "$BASE/standby-current" 2>/dev/null || true)" 2>/dev/null || true)
+if [ -n "$STANDBY_REL" ]; then
+  PROTECTED=$(printf '%s\n%s\n' "$PROTECTED" "$STANDBY_REL")
+fi
+UNIT_REFS=$(systemctl cat 'sim2real-*.service' 2>/dev/null | grep -oE "$BASE/releases/[^/[:space:]\"']+" | sed "s#^$BASE/releases/##" || true)
+if [ -n "$UNIT_REFS" ]; then
+  PROTECTED=$(printf '%s\n%s\n' "$PROTECTED" "$UNIT_REFS")
+fi
+KEPT=0
+PRUNED=0
+while IFS= read -r dir; do
+  [ -n "$dir" ] || continue
+  name=$(basename "$dir")
+  if printf '%s\n' "$PROTECTED" | grep -Fxq "$name"; then
+    KEPT=$((KEPT + 1))
+    continue
+  fi
+  if [ "$KEPT" -lt "$KEEP" ]; then
+    KEPT=$((KEPT + 1))
+    continue
+  fi
+  rm -rf -- "$dir"
+  PRUNED=$((PRUNED + 1))
+done < <(ls -1dt "$BASE"/releases/robot-learning-* 2>/dev/null || true)
+echo "历史 release 清理：保留 $KEPT 个，清理 $PRUNED 个（受保护：current=$CURR、rollback=$PREV）。"
+REMOTE
+  then
+    echo "WARN: 历史 release 清理未完成（不影响已完成的新版本上线）。" >&2
+  fi
+fi
 echo "✅ 部署完成：$HOST $BASE/current -> releases/$RELEASE（上一版本 $PREV_RELEASE 保留，可随时切回）"

@@ -1,0 +1,115 @@
+# One-command local evaluation stack (no Node/Python/CUDA required on host).
+# Usage:
+#   docker compose up --build
+#   Open http://127.0.0.1:18102/?demo=1
+#
+# Optional PostgreSQL migration preview (runs db/postgres/*.sql automatically):
+#   docker compose --profile postgres up --build
+
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - '127.0.0.1:${RDK_SIM2REAL_PORT:-18102}:18102'
+    environment:
+      RDK_SIM2REAL_PORT: '18102'
+      RDK_SIM2REAL_BIND_HOST: '0.0.0.0'
+      RDK_SIM2REAL_DEPLOYMENT: 'local'
+      RDK_SIM2REAL_SSO_REQUIRED: '0'
+      RDK_SIM2REAL_SSO_ENABLED: '0'
+      RDK_SIM2REAL_REQUIRE_MICRODUCK: '0'
+      RDK_SIM2REAL_STORAGE_DIR: /var/lib/sim2real/ledger
+      RDK_SIM2REAL_DSH_HOME: /var/lib/sim2real/dsh
+      RDK_SIM2REAL_STORAGE_LEASE: '1'
+      RDK_SIM2REAL_LOCAL_RUNNER_URL: http://127.0.0.1:19090/train
+      RDK_SIM2REAL_LOCAL_RUNNER_MODE: mock
+      RDK_SIM2REAL_BOARD_AGENT_URL: http://127.0.0.1:19100
+      RDK_SIM2REAL_RATE_LIMIT_PER_MINUTE: '1200'
+      RDK_SIM2REAL_HTTP_KEEP_ALIVE_TIMEOUT_MS: '65000'
+      RDK_SIM2REAL_HTTP_HEADERS_TIMEOUT_MS: '66000'
+    volumes:
+      - sim2real_ledger:/var/lib/sim2real/ledger
+      - sim2real_dsh:/var/lib/sim2real/dsh
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    restart: unless-stopped
+
+  mock-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ['node', 'dist-server/services/sim2real-web/mock-local-worker.mjs']
+    network_mode: 'service:web'
+    depends_on:
+      - web
+    environment:
+      RDK_SIM2REAL_MOCK_BIND_HOST: '127.0.0.1'
+      RDK_SIM2REAL_MOCK_PORT: '19090'
+      RDK_SIM2REAL_MOCK_DATA_DIR: /var/lib/sim2real/mock-worker
+    volumes:
+      - sim2real_mock_worker:/var/lib/sim2real/mock-worker
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:19090/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+
+  board-agent:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ['node', 'dist-server/services/sim2real-web/local-board-agent.mjs']
+    network_mode: 'service:web'
+    depends_on:
+      - web
+    environment:
+      RDK_SIM2REAL_BOARD_AGENT_BIND_HOST: '127.0.0.1'
+      RDK_SIM2REAL_BOARD_AGENT_PORT: '19100'
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:19100/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    profiles: ['postgres']
+    ports:
+      - '127.0.0.1:${RDK_POSTGRES_PORT:-5432}:5432'
+    environment:
+      POSTGRES_DB: sim2real
+      POSTGRES_USER: sim2real
+      POSTGRES_PASSWORD: ${RDK_POSTGRES_PASSWORD:-rdk-local-dev-only}
+    volumes:
+      - sim2real_postgres:/var/lib/postgresql/data
+      - ./db/postgres:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U sim2real -d sim2real']
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  sim2real_ledger:
+  sim2real_dsh:
+  sim2real_mock_worker:
+  sim2real_postgres:

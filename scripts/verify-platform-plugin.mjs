@@ -304,12 +304,13 @@ function expectedCatalog() {
     import { listDshCapabilityCatalog } from ${moduleUrl('server/agent-runtime/dsh-capability-tools.ts')};
     import { createDshCapabilityHandlers } from ${moduleUrl('server/agent-runtime/dsh-capability-handlers.ts')};
     import { createMcpService } from ${moduleUrl('services/duck-lab-mcp/server.ts')};
+    import { ORIGINMAN_DANCE_SECTION_TYPES } from ${moduleUrl('shared/originman-dance-training.ts')};
     const fetchImpl = async () => { throw new Error('Catalog discovery must not request HTTP'); };
     const handlers = createDshCapabilityHandlers({ fetchImpl });
     const catalog = listDshCapabilityCatalog(handlers).filter(item => item.bound);
     const service = createMcpService({ baseUrl: 'http://127.0.0.1:1', apiPrefix: '/api/v1/duck', timeoutMs: 1000 }, {}, { handlers });
     const { tools } = await service.methods['tools/list']();
-    process.stdout.write(JSON.stringify({ catalog, tools }));
+    process.stdout.write(JSON.stringify({ catalog, tools, danceActions: ORIGINMAN_DANCE_SECTION_TYPES }));
   `;
   return JSON.parse(
     execFileSync(
@@ -326,7 +327,13 @@ function expectedCatalog() {
   );
 }
 
-export function verifyTools(tools, expected, documentedTools, verifiedOptionalTools = []) {
+export function verifyTools(
+  tools,
+  expected,
+  documentedTools,
+  verifiedOptionalTools = [],
+  shippedAs = new Map(),
+) {
   assert.ok(Array.isArray(tools));
   assert.deepEqual(
     tools.map((tool) => tool.name).sort(),
@@ -358,14 +365,17 @@ export function verifyTools(tools, expected, documentedTools, verifiedOptionalTo
       !(tool.annotations.readOnlyHint && tool.annotations.destructiveHint),
       `${tool.name} cannot be both read-only and destructive`,
     );
+    // A core tool shipped under a shorter wrapper name is documented under that name.
     assert.ok(
-      documentedTools.has(tool.name),
+      documentedTools.has(tool.name) || documentedTools.has(shippedAs.get(tool.name) ?? ''),
       `${tool.name} is missing from plugin skills/references`,
     );
   }
+  const shippedAliases = new Set(shippedAs.values());
   for (const name of documentedTools)
     assert.ok(
-      [...tools, ...verifiedOptionalTools].some((tool) => tool.name === name),
+      [...tools, ...verifiedOptionalTools].some((tool) => tool.name === name) ||
+        shippedAliases.has(name),
       `Plugin documentation advertises an unknown tool: ${name}`,
     );
 }
@@ -484,8 +494,22 @@ async function main(distribution) {
       },
       foreignCwd,
     );
-    const extendedTools = await probeMcp(
+    const curatedTools = await probeMcp(
       { command: server.command, args: server.args, env: environment },
+      foreignCwd,
+      { name: portable.manifest.name, version: portable.manifest.version },
+    );
+    assert.equal(
+      curatedTools.length,
+      77,
+      `Default curated MCP surface must expose 77 tools (got ${curatedTools.length})`,
+    );
+    const extendedTools = await probeMcp(
+      {
+        command: server.command,
+        args: server.args,
+        env: { ...environment, RDK_MCP_TOOLSETS: 'all,studio,unavailable' },
+      },
       foreignCwd,
       { name: portable.manifest.name, version: portable.manifest.version },
     );
@@ -495,6 +519,38 @@ async function main(distribution) {
     for (let i = 0; i < forwarded.length; i++) {
       const { description, ...contract } = coreTools[i];
       const { description: originalDescription, ...originalContract } = forwarded[i];
+      if (originalContract.name === 'rdk_training_submit') {
+        // Only this enum may differ from the retained schema. Use the platform
+        // validator's list to catch regressions in the wrapper or the archive.
+        const typeField = (schema) =>
+          schema?.properties?.originmanDance?.properties?.sections?.items?.properties?.type;
+        const originalType = typeField(originalContract.inputSchema);
+        assert.ok(
+          Array.isArray(originalType?.enum),
+          'Retained training tool must declare dance actions',
+        );
+        assert.ok(
+          originalType.enum.every((type) => expected.danceActions.includes(type)),
+          'Retained training tool advertises unsupported dance actions',
+        );
+        originalContract.inputSchema = structuredClone(originalContract.inputSchema);
+        typeField(originalContract.inputSchema).enum = expected.danceActions;
+      }
+      if (originalContract.name === 'rdk_training_status') {
+        const progressLimit = contract.inputSchema?.properties?.progressLimit;
+        assert.equal(
+          progressLimit?.type,
+          'integer',
+          'rdk_training_status progressLimit must be integer',
+        );
+        assert.equal(progressLimit?.minimum, 1);
+        assert.equal(progressLimit?.maximum, 50);
+        originalContract.inputSchema = structuredClone(originalContract.inputSchema);
+        originalContract.inputSchema.properties = {
+          ...originalContract.inputSchema.properties,
+          progressLimit,
+        };
+      }
       assert.deepEqual(
         contract,
         originalContract,
@@ -511,9 +567,28 @@ async function main(distribution) {
       EXPERIENCE_TOOLS,
       'Optional entry must expose its real descriptors',
     );
+    const schema = (name) => optionalTools.find((tool) => tool.name === name)?.inputSchema;
+    const sectionsEnum = (properties) => properties?.sections?.items?.properties?.type?.enum;
+    const guide = schema('rdk_learning_guide')?.properties;
+    for (const [name, actions] of [
+      ['dance draft', sectionsEnum(schema('rdk_originman_dance_draft')?.properties)],
+      [
+        'dance training',
+        sectionsEnum(schema('rdk_originman_dance_train')?.properties.dance.properties),
+      ],
+      ['dance preview', sectionsEnum(guide?.dance.properties)],
+      ['single movement', guide?.movement.enum],
+      ['section edit', guide?.sectionEdits.items.properties.type.enum],
+    ]) {
+      assert.deepEqual(
+        actions,
+        expected.danceActions,
+        `${name} must match the platform's dance actions`,
+      );
+    }
     assert.equal(new Set(extendedTools.map((tool) => tool.name)).size, extendedTools.length);
+    assert.ok(extendedTools.some((tool) => tool.name === 'rdk_originman_reference_track'));
     const mutations = new Set([
-      'rdk_workshop',
       'rdk_development_targets',
       'rdk_experiment_remember',
       'rdk_auth_login',
@@ -523,28 +598,75 @@ async function main(distribution) {
       'rdk_originman_dance_train',
       'rdk_originman_dance_evaluate',
       'rdk_originman_dance_acceptance',
-      'rdk_originman_dance_cpu_rehearse',
+      'rdk_x5_cpu_rehearse',
+      'rdk_originman_teleop_configure',
+      'rdk_originman_teleop_action',
       'rdk_originman_dance_iterate',
+      'rdk_originman_motion_import',
+      'rdk_originman_board_env',
+      'rdk_originman_board_calibrate',
+      'rdk_originman_board_run',
+      'rdk_originman_board_stop',
+      'rdk_x5_closed_loop',
+      'rdk_originman_simulator',
+      'rdk_record_board_run',
       'rdk_originman_evaluate',
       'rdk_originman_short_train',
       'rdk_originman_short_evaluate',
+      'rdk_robot_train',
     ]);
+    const destructiveOptional = new Set(['rdk_originman_board_stop']);
     for (const tool of optionalTools) {
       assert.equal(tool.annotations?.readOnlyHint, !mutations.has(tool.name), tool.name);
-      assert.equal(tool.annotations?.destructiveHint, false, tool.name);
+      assert.equal(
+        tool.annotations?.destructiveHint,
+        destructiveOptional.has(tool.name),
+        tool.name,
+      );
     }
     for (const tool of coreTools) {
       assert.equal(typeof tool.annotations?.readOnlyHint, 'boolean', tool.name);
       assert.equal(typeof tool.annotations?.destructiveHint, 'boolean', tool.name);
       assert.ok(!(tool.annotations.readOnlyHint && tool.annotations.destructiveHint), tool.name);
     }
+    const { STUDIO_READONLY_TOOLS } =
+      await import('../plugins/rdk-robot-learning-platform/configure.mjs');
+    const extendedByName = new Map(extendedTools.map((tool) => [tool.name, tool]));
+    assert.equal(
+      new Set(STUDIO_READONLY_TOOLS).size,
+      STUDIO_READONLY_TOOLS.length,
+      'STUDIO_READONLY_TOOLS must not contain duplicates',
+    );
+    for (const name of STUDIO_READONLY_TOOLS) {
+      const tool = extendedByName.get(name);
+      assert.ok(tool, `STUDIO_READONLY_TOOLS contains unknown tool: ${name}`);
+      assert.equal(
+        tool.annotations?.readOnlyHint,
+        true,
+        `STUDIO_READONLY_TOOLS entry must be readOnlyHint=true: ${name}`,
+      );
+      assert.equal(
+        tool.annotations?.destructiveHint,
+        false,
+        `STUDIO_READONLY_TOOLS entry must be destructiveHint=false: ${name}`,
+      );
+    }
     const developmentNames = new Set(expected.tools.map((tool) => tool.name));
+    const { CORE_DEPLOYMENT_RECORD_BOARD_RUN_TOOL, DEPLOYMENT_RECORD_BOARD_RUN_TOOL } =
+      await import('../plugins/rdk-robot-learning-platform/scripts/experience-tool-catalog.mjs');
+    // Tools the plugin ships under a shorter name than the bundled core declares them.
+    const shippedAs = new Map([
+      [CORE_DEPLOYMENT_RECORD_BOARD_RUN_TOOL, DEPLOYMENT_RECORD_BOARD_RUN_TOOL.name],
+    ]);
     for (const name of developmentNames) {
+      const shipped = shippedAs.get(name) ?? name;
       assert.ok(
-        extendedTools.some((tool) => tool.name === name),
+        extendedTools.some((tool) => tool.name === shipped),
         `Missing shipped tool: ${name}`,
       );
     }
+    // The short wrapper stays a verified optional entry: it is compared against
+    // EXPERIENCE_TOOLS further down.
     const shippedExtras = extendedTools.filter((tool) => !developmentNames.has(tool.name));
     const invocation = mcpInvocation(
       path.join(installedRoot, path.relative(pluginRoot, portable.mcpFile)),
@@ -555,7 +677,13 @@ async function main(distribution) {
         RDK_ROBOT_LEARNING_PLATFORM_MCP_MODE: 'source',
       },
     );
-    verifyTools(await probeMcp(invocation, foreignCwd), expected, documentedTools, shippedExtras);
+    verifyTools(
+      await probeMcp(invocation, foreignCwd),
+      expected,
+      documentedTools,
+      shippedExtras,
+      shippedAs,
+    );
     verifyTools(
       await probeMcp(
         {
@@ -568,6 +696,7 @@ async function main(distribution) {
       expected,
       documentedTools,
       shippedExtras,
+      shippedAs,
     );
     for (const badRoot of [undefined, path.join(temporary, 'missing-root'), foreignCwd]) {
       const env = cleanEnvironment(unconfiguredFile);
@@ -607,6 +736,7 @@ async function main(distribution) {
       expected,
       documentedTools,
       shippedExtras,
+      shippedAs,
     );
     const malformedBinding = path.join(temporary, 'malformed-binding.json');
     fs.writeFileSync(malformedBinding, '{invalid json');
@@ -667,6 +797,7 @@ async function main(distribution) {
         expected,
         documentedTools,
         shippedExtras,
+        shippedAs,
       );
       console.log('[platform-plugin] compiled-only repository entry passed');
     } else {

@@ -1,8 +1,25 @@
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { type Request, type Response, type Router } from 'express';
 
+import {
+  persistBoardDanceReplay,
+  validateBoardDanceReplayReceipt,
+  type BoardDanceReplayReceipt,
+} from './board-dance-replay-routes.js';
+
 import { sendApiError, wrapAsync } from '../sim2real/http-helpers.js';
-import { isBoardAgentConfigured } from '../sim2real/standalone-adapters.js';
+import { emitSim2RealEvent } from '../sim2real/sim2real-events.js';
+import { buildOriginmanX5CpuBundle } from '../sim2real/originman-cpu-bundle.js';
+import { isBoardAgentConfigured, safeStudioOrigin } from '../sim2real/standalone-adapters.js';
+import { isStudioDesktopDeviceId } from '../sim2real/studio-desktop-bridge.js';
+import { studioDeviceSessionId } from '../sim2real/studio-device-session.js';
+import { platformSetting } from '../sim2real/platform-config.js';
 import {
   stationSwitchEnabled,
   setStationSwitch,
@@ -20,6 +37,10 @@ import {
   validateBoardRehearsalReceipt,
 } from '../../shared/board-rehearsal.js';
 import type { LatencyMeasurementStage } from '../../shared/board-rehearsal.js';
+import {
+  originmanTeleopRequiresMotionGate,
+  validateOriginmanTeleopCommand,
+} from '../../shared/originman-teleop.js';
 import type { Sim2RealRunRecord } from '../../shared/sim2real.js';
 import type { Device } from '../../shared/types.js';
 import { principalCan, SIM2REAL_PERMISSIONS } from '../sim2real/sim2real-rbac.js';
@@ -203,6 +224,7 @@ export interface Sim2RealBoardStationRouteDeps {
   requestOwner: OwnerResolver;
   visibleDevices: (owner?: string) => Promise<readonly OwnedDevice[]>;
   /** Resolve an active loopback URL for a web-managed device tunnel. */
+  hasDesktopRelay?: (owner?: string) => boolean;
   resolveDeviceAgentUrl?: (deviceId: string, owner?: string) => string | null;
   /** Owner-scoped run lookup used by policy staging to bind evidence. */
   getRun?: (runId: string, owner?: string) => Promise<Sim2RealRunRecord | null>;
@@ -214,6 +236,103 @@ export interface Sim2RealBoardStationRouteDeps {
     run: Sim2RealRunRecord,
     owner?: string,
   ) => Promise<{ bytes: Buffer; sha256: string } | null>;
+  /** Optional builder override for OriginMan X5 CPU deploy bundles (stage-preflight). */
+  buildOriginmanCpuBundle?: typeof buildOriginmanX5CpuBundle;
+  /** Optional owner-scoped auto-ledger recorder for managed OriginMan X5 board runs. */
+  recordManagedBoardRun?: (
+    input: {
+      runId: string;
+      deviceId: string;
+      deviceName: string;
+      sessionId: string;
+      payload: Record<string, unknown>;
+    },
+    owner?: string,
+  ) => Promise<{ deploymentId: string; duplicate: boolean; status: string } | null>;
+  /**
+   * Optional runner override for OriginMan X5 closed-loop dance replay.
+   * Defaults to spawning `engines/originman-dance-ppo/board_closed_loop_eval.py`.
+   */
+  runOriginManBoardClosedLoop?: (input: {
+    runId: string;
+    deviceId: string;
+    deviceName: string;
+    contractId: 'custom-policy-originman-dance-v2';
+    sceneSha256: string;
+    policySha256: string;
+    policyBytes: Buffer;
+    dance: Record<string, unknown>;
+    boardUrl: string;
+    boardToken: string;
+  }) => Promise<{ receipt: BoardDanceReplayReceipt; videoBytes: Buffer }>;
+}
+
+const execFileAsync = promisify(execFile);
+
+function defaultBoardClosedLoopEvalScript(): string {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    path.resolve(here, '..', '..', 'engines', 'originman-dance-ppo', 'board_closed_loop_eval.py'),
+    path.resolve(process.cwd(), 'engines', 'originman-dance-ppo', 'board_closed_loop_eval.py'),
+  ];
+  return candidates[0];
+}
+
+async function runDefaultOriginManBoardClosedLoop(input: {
+  runId: string;
+  deviceId: string;
+  deviceName: string;
+  contractId: 'custom-policy-originman-dance-v2';
+  sceneSha256: string;
+  policySha256: string;
+  policyBytes: Buffer;
+  dance: Record<string, unknown>;
+  boardUrl: string;
+  boardToken: string;
+}): Promise<{ receipt: BoardDanceReplayReceipt; videoBytes: Buffer } | { unavailable: true }> {
+  const python = process.env.RDK_ORIGINMAN_SIM_PYTHON?.trim();
+  const bundleDir = process.env.RDK_ORIGINMAN_DANCE_BUNDLE_DIR?.trim();
+  if (!python || !bundleDir) return { unavailable: true };
+  const workDir = await mkdtemp(path.join(tmpdir(), 'rdk-board-closed-loop-'));
+  try {
+    await writeFile(path.join(workDir, 'policy.onnx'), input.policyBytes, { mode: 0o600 });
+    await writeFile(
+      path.join(workDir, 'input.json'),
+      JSON.stringify({
+        runId: input.runId,
+        contractId: input.contractId,
+        sceneSha256: input.sceneSha256,
+        policySha256: input.policySha256,
+        dance: input.dance,
+        boardUrl: input.boardUrl,
+        boardTokenEnv: input.boardToken ? 'RDK_BOARD_CLOSED_LOOP_TOKEN' : '',
+      }),
+      { mode: 0o600 },
+    );
+    const childEnv: NodeJS.ProcessEnv = { ...process.env };
+    if (input.boardToken) childEnv.RDK_BOARD_CLOSED_LOOP_TOKEN = input.boardToken;
+    else delete childEnv.RDK_BOARD_CLOSED_LOOP_TOKEN;
+    if (process.env.RDK_ORIGINMAN_SIM_GL?.trim()) {
+      childEnv.MUJOCO_GL = process.env.RDK_ORIGINMAN_SIM_GL.trim();
+    }
+    await execFileAsync(python, [defaultBoardClosedLoopEvalScript(), workDir, bundleDir], {
+      env: childEnv,
+      timeout: 180_000,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    const rawReport = JSON.parse(await readFile(path.join(workDir, 'report.json'), 'utf8'));
+    const videoBytes = await readFile(path.join(workDir, 'replay.mp4'));
+    const receipt: BoardDanceReplayReceipt = {
+      ...rawReport,
+      runId: input.runId,
+      deviceId: input.deviceId,
+      deviceName: input.deviceName,
+      recordedAt: new Date().toISOString(),
+    };
+    return { receipt, videoBytes };
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
+  }
 }
 
 export interface Sim2RealBoardStationRouteOptions {
@@ -250,6 +369,7 @@ function sendStationOffline(
   noStore(response);
   response.status(200).json({
     ok: true,
+    online: false,
     available: false,
     state: 'offline',
     error: 'SIM2REAL_BOARD_AGENT_OFFLINE',
@@ -404,12 +524,16 @@ export function registerSim2RealBoardStationRoutes(
   const api = (suffix: string): string => `${prefix}${suffix}`;
   const { auth, requestOwner, visibleDevices, resolveDeviceAgentUrl } = deps;
   const multiUser = auth.isMultiUserDeployment();
+  const desktopRelayOwners = new WeakMap<Request, string>();
   const stationOptions = (
     request: Request,
     options: StationAgentFetchOptions = {},
   ): StationAgentFetchOptions => ({
     ...options,
     cookieHeader: String(request.headers.cookie ?? ''),
+    ...(desktopRelayOwners.has(request)
+      ? { desktopRelayOwner: desktopRelayOwners.get(request) }
+      : {}),
     // resolveStation records the auth-filtered registry choice on the request
     // so the Studio bridge follows the same dynamic device as the API.
     deviceId:
@@ -459,7 +583,13 @@ export function registerSim2RealBoardStationRoutes(
 
   /** Resolve the station target: the configured agent plus a visible device. */
   const resolveStation = async (request: Request, response: Response) => {
-    if (!isBoardAgentConfigured()) {
+    const owner = requestOwner(request, response);
+    if (owner === null) return null;
+    const deviceId = String(request.query.deviceId ?? '').trim();
+    const hasDeviceTunnel = Boolean(
+      deviceId && resolveDeviceAgentUrl?.(deviceId, multiUser ? (owner ?? undefined) : undefined),
+    );
+    if (!isBoardAgentConfigured() && !deps.hasDesktopRelay?.(owner) && !hasDeviceTunnel) {
       noStore(response);
       sendApiError(
         response,
@@ -470,9 +600,6 @@ export function registerSim2RealBoardStationRoutes(
       );
       return null;
     }
-    const owner = requestOwner(request, response);
-    if (owner === null) return null;
-    const deviceId = String(request.query.deviceId ?? '').trim();
     const devices = (await visibleDevicesForAuth(owner)) as readonly OwnedDevice[];
     // When the browser omits deviceId, prefer a currently connected device.
     // The registry may retain older disconnected rows, and choosing the first
@@ -495,15 +622,52 @@ export function registerSim2RealBoardStationRoutes(
     }
     // Studio exec uses its native registration ID, while the raw Bridge ID
     // identifies the discovered connection. Preserve older registry fallbacks.
-    (request as Request & { __stationDeviceId?: string }).__stationDeviceId = String(
-      device.studioDeviceId ?? device.bridgeDeviceId ?? device.id,
-    ).trim();
+    const nativeDeviceId =
+      device.bridgeId === 'studio-desktop' || device.bridgeId === 'studio-desktop-relay'
+        ? device.id
+        : await studioDeviceSessionId(
+            device,
+            safeStudioOrigin(
+              process.env.RDK_SIM2REAL_STUDIO_ORIGIN || process.env.RDK_SIM2REAL_STUDIO_EXEC_ORIGIN,
+            ),
+            String(request.headers.cookie ?? ''),
+          );
+    if (!nativeDeviceId) {
+      noStore(response);
+      sendApiError(
+        response,
+        409,
+        'SIM2REAL_STUDIO_BOARD_SESSION_REQUIRED',
+        '当前会话尚未连接并验证这台板卡，请重新连接目标设备。',
+        { retryable: true },
+      );
+      return null;
+    }
+    (request as Request & { __stationDeviceId?: string }).__stationDeviceId = nativeDeviceId;
+    if (multiUser && owner) desktopRelayOwners.set(request, owner);
     // Device connections own a loopback-only SSH tunnel. Carry its URL on the
     // request so JSON and streaming station calls select the same device;
     // the proxy validates the URL again before making any network request.
     (request as Request & { __stationAgentBaseUrl?: string }).__stationAgentBaseUrl =
       resolveDeviceAgentUrl?.(device.id, multiUser ? (owner ?? undefined) : undefined) ?? undefined;
     return { device, owner };
+  };
+
+  /**
+   * Resolve strictly device-bound transport options for OriginMan routes.
+   * Accepts either a Studio Desktop / Cloud Desktop Relay device (`studio-*`,
+   * which board-station-proxy.ts binds exclusively to that device ID with zero
+   * global fallback) or a per-device SSH loopback tunnel (`options.baseUrl`).
+   */
+  const resolveOriginmanStationOptions = (
+    request: Request,
+    station: { device: OwnedDevice; owner: string | undefined },
+  ) => {
+    if (isStudioDesktopDeviceId(station.device.id)) {
+      return stationOptions(request);
+    }
+    const options = stationOptions(request, { deviceTunnelOnly: true });
+    return options.baseUrl ? options : null;
   };
 
   /** GET /board-station/health — capability probe for the workbench. */
@@ -543,6 +707,9 @@ export function registerSim2RealBoardStationRoutes(
         : STATION_COMMANDS.map((command) => ({ id: command.id, label: command.label }));
       response.json({
         ok: true,
+        online: true,
+        available: true,
+        state: 'online',
         device: {
           id: resolved.device.id,
           name: resolved.device.name,
@@ -551,6 +718,8 @@ export function registerSim2RealBoardStationRoutes(
           boardModel: resolved.device.boardModel ?? null,
         },
         agent: {
+          available: true,
+          state: 'online',
           capabilities,
           stationCommands,
           actuatorControl: (agent as Record<string, unknown>).actuatorControl === true,
@@ -614,7 +783,7 @@ export function registerSim2RealBoardStationRoutes(
         });
         return;
       }
-      response.json({ ok: true, status });
+      response.json({ ok: true, online: true, available: true, state: 'online', status });
     }),
   );
 
@@ -742,7 +911,7 @@ export function registerSim2RealBoardStationRoutes(
       const devices = await visibleDevicesForAuth(owner);
       response.json({
         ok: true,
-        agentConfigured: isBoardAgentConfigured(),
+        agentConfigured: isBoardAgentConfigured() || Boolean(deps.hasDesktopRelay?.(owner)),
         devices: devices.map((device) => {
           const summary = publicDeviceSummary(device);
           return {
@@ -766,7 +935,10 @@ export function registerSim2RealBoardStationRoutes(
   // keeps the platform read-only. The proxy re-validates and clamps every
   // value the browser sends; the agent clamps again on the board.
 
-  const drivePlatformEnabled = () => stationSwitchEnabled('drive');
+  const switchScope = (owner: string | undefined): string | undefined =>
+    auth.isMultiUserDeployment() && owner ? owner : undefined;
+  const drivePlatformEnabled = (owner?: string) =>
+    stationSwitchEnabled('drive', switchScope(owner));
   const DRIVE_PROXY_MAX_LINEAR = 0.3;
   const DRIVE_PROXY_MAX_ANGULAR = 1.0;
   const DRIVE_PROXY_MAX_WINDOW_SEC = 2.0;
@@ -803,14 +975,14 @@ export function registerSim2RealBoardStationRoutes(
             active: false,
             lastStopReason: 'board-agent-unreachable',
           },
-          platformEnabled: drivePlatformEnabled(),
+          platformEnabled: drivePlatformEnabled(resolved.owner),
           actuatorPolicy: null,
         });
         return;
       }
       response.json({
         ok: true,
-        platformEnabled: drivePlatformEnabled(),
+        platformEnabled: drivePlatformEnabled(resolved.owner),
         drive: agent.drive ?? null,
         actuatorPolicy: agent.actuatorPolicy ?? null,
       });
@@ -829,11 +1001,13 @@ export function registerSim2RealBoardStationRoutes(
       const owner = requestOwner(request, response);
       if (owner === null) return;
       noStore(response);
+      const scope = switchScope(owner);
       response.json({
         ok: true,
-        drive: stationSwitchEnabled('drive'),
-        policy: stationSwitchEnabled('policy'),
-        arm: stationSwitchEnabled('arm'),
+        drive: stationSwitchEnabled('drive', scope),
+        policy: stationSwitchEnabled('policy', scope),
+        arm: stationSwitchEnabled('arm', scope),
+        originmanTeleop: stationSwitchEnabled('originmanTeleop', scope),
       });
     }),
   );
@@ -855,7 +1029,12 @@ export function registerSim2RealBoardStationRoutes(
         request.body && typeof request.body === 'object' && !Array.isArray(request.body)
           ? (request.body as Record<string, unknown>)
           : {};
-      const patch: { drive?: boolean; policy?: boolean; arm?: boolean } = {};
+      const patch: {
+        drive?: boolean;
+        policy?: boolean;
+        arm?: boolean;
+        originmanTeleop?: boolean;
+      } = {};
       if (body.drive !== undefined) {
         if (typeof body.drive !== 'boolean') {
           sendApiError(response, 400, 'SIM2REAL_STATION_SWITCH_INVALID', 'drive 需为布尔值。', {
@@ -883,12 +1062,30 @@ export function registerSim2RealBoardStationRoutes(
         }
         patch.arm = body.arm;
       }
-      if (patch.drive === undefined && patch.policy === undefined && patch.arm === undefined) {
+      if (body.originmanTeleop !== undefined) {
+        if (typeof body.originmanTeleop !== 'boolean') {
+          sendApiError(
+            response,
+            400,
+            'SIM2REAL_STATION_SWITCH_INVALID',
+            'originmanTeleop 需为布尔值。',
+            { retryable: false },
+          );
+          return;
+        }
+        patch.originmanTeleop = body.originmanTeleop;
+      }
+      if (
+        patch.drive === undefined &&
+        patch.policy === undefined &&
+        patch.arm === undefined &&
+        patch.originmanTeleop === undefined
+      ) {
         sendApiError(
           response,
           400,
           'SIM2REAL_STATION_SWITCH_INVALID',
-          '需要 drive、policy 或 arm 布尔字段。',
+          '需要 drive、policy、arm 或 originmanTeleop 布尔字段。',
           { retryable: false },
         );
         return;
@@ -896,7 +1093,10 @@ export function registerSim2RealBoardStationRoutes(
       // Turning motion ON requires the operator's explicit confirmation flag
       // in the same request, mirroring the drive panel's confirm dialog.
       if (
-        (patch.drive === true || patch.policy === true || patch.arm === true) &&
+        (patch.drive === true ||
+          patch.policy === true ||
+          patch.arm === true ||
+          patch.originmanTeleop === true) &&
         body.confirm !== true
       ) {
         sendApiError(
@@ -908,23 +1108,29 @@ export function registerSim2RealBoardStationRoutes(
         );
         return;
       }
+      const scope = switchScope(owner);
       if (patch.drive !== undefined) {
-        if (body.reset === true) clearStationSwitch('drive');
-        else setStationSwitch('drive', patch.drive);
+        if (body.reset === true) clearStationSwitch('drive', scope);
+        else setStationSwitch('drive', patch.drive, scope);
       }
       if (patch.policy !== undefined) {
-        if (body.reset === true) clearStationSwitch('policy');
-        else setStationSwitch('policy', patch.policy);
+        if (body.reset === true) clearStationSwitch('policy', scope);
+        else setStationSwitch('policy', patch.policy, scope);
       }
       if (patch.arm !== undefined) {
-        if (body.reset === true) clearStationSwitch('arm');
-        else setStationSwitch('arm', patch.arm);
+        if (body.reset === true) clearStationSwitch('arm', scope);
+        else setStationSwitch('arm', patch.arm, scope);
+      }
+      if (patch.originmanTeleop !== undefined) {
+        if (body.reset === true) clearStationSwitch('originmanTeleop', scope);
+        else setStationSwitch('originmanTeleop', patch.originmanTeleop, scope);
       }
       response.json({
         ok: true,
-        drive: stationSwitchEnabled('drive'),
-        policy: stationSwitchEnabled('policy'),
-        arm: stationSwitchEnabled('arm'),
+        drive: stationSwitchEnabled('drive', scope),
+        policy: stationSwitchEnabled('policy', scope),
+        arm: stationSwitchEnabled('arm', scope),
+        originmanTeleop: stationSwitchEnabled('originmanTeleop', scope),
       });
     }),
   );
@@ -937,7 +1143,7 @@ export function registerSim2RealBoardStationRoutes(
       if (!resolved) return;
       if (!requirePermission(request, response, SIM2REAL_PERMISSIONS.operate)) return;
       noStore(response);
-      if (!drivePlatformEnabled()) {
+      if (!drivePlatformEnabled(resolved.owner)) {
         sendApiError(
           response,
           409,
@@ -993,24 +1199,24 @@ export function registerSim2RealBoardStationRoutes(
       const resolved = await resolveStation(request, response);
       if (!resolved) return;
       noStore(response);
-      const agent = await stationAgentFetch(
+      const agent = await stationAgentFetchWithStatus(
         '/v1/station/drive/stop',
         stationOptions(request, {
           method: 'POST',
           timeoutMs: 5000,
         }),
       );
-      if (!agent || typeof agent !== 'object') {
+      if (!agent) {
         sendApiError(
           response,
           502,
           'SIM2REAL_BOARD_AGENT_UNREACHABLE',
-          '急停命令未送达板端。持续按下急停并检查板端 agent；底盘固件看门狗（500ms 无命令自动停车）兜底。',
+          '无法确认板端收到停止指令。请使用设备物理急停并检查板端连接。',
           { retryable: true },
         );
         return;
       }
-      response.json(agent);
+      response.status(agent.status).json(agent.payload);
     }),
   );
 
@@ -1023,7 +1229,7 @@ export function registerSim2RealBoardStationRoutes(
   // in-flight move cannot be interrupted — arm/stop refuses NEW commands
   // and best-effort returns home, and the arm's physical e-stop stays the
   // final safety floor.
-  const armPlatformEnabled = () => stationSwitchEnabled('arm');
+  const armPlatformEnabled = (owner?: string) => stationSwitchEnabled('arm', switchScope(owner));
   const ARM_PROXY_WORKSPACE_MM: Record<'x' | 'y' | 'z', [number, number]> = {
     x: [120, 450],
     y: [-250, 250],
@@ -1062,13 +1268,13 @@ export function registerSim2RealBoardStationRoutes(
       if (!agent) {
         sendStationOffline(response, '实体板卡当前离线，无法读取机械臂状态。', {
           arm: { available: false, reason: 'board-agent-unreachable' },
-          platformEnabled: armPlatformEnabled(),
+          platformEnabled: armPlatformEnabled(resolved.owner),
         });
         return;
       }
       response.json({
         ok: true,
-        platformEnabled: armPlatformEnabled(),
+        platformEnabled: armPlatformEnabled(resolved.owner),
         arm: agent.arm ?? null,
         capabilities: agent.capabilities ?? [],
       });
@@ -1083,7 +1289,7 @@ export function registerSim2RealBoardStationRoutes(
       if (!resolved) return;
       if (!requirePermission(request, response, SIM2REAL_PERMISSIONS.operate)) return;
       noStore(response);
-      if (!armPlatformEnabled()) {
+      if (!armPlatformEnabled(resolved.owner)) {
         sendApiError(
           response,
           409,
@@ -1138,7 +1344,7 @@ export function registerSim2RealBoardStationRoutes(
       if (!resolved) return;
       if (!requirePermission(request, response, SIM2REAL_PERMISSIONS.operate)) return;
       noStore(response);
-      if (!armPlatformEnabled()) {
+      if (!armPlatformEnabled(resolved.owner)) {
         sendApiError(
           response,
           409,
@@ -1218,6 +1424,267 @@ export function registerSim2RealBoardStationRoutes(
     }),
   );
 
+  /** GET /board-station/config — board-side switch states via any station transport. */
+  router.get(
+    api('/board-station/config'),
+    wrapAsync(async (request, response) => {
+      const resolved = await resolveStation(request, response);
+      if (!resolved) return;
+      noStore(response);
+      const config = await stationAgentFetch(
+        '/v1/config',
+        stationOptions(request, { timeoutMs: 5000 }),
+      );
+      if (!config || config.ok !== true) {
+        sendStationOffline(
+          response,
+          '板端开关配置不可达（请确认已连接且板端 agent 支持 /v1/config）。',
+          {
+            device: {
+              id: resolved.device.id,
+              name: resolved.device.name,
+              status: resolved.device.status,
+            },
+            config: null,
+          },
+        );
+        return;
+      }
+      response.json({
+        ok: true,
+        device: {
+          id: resolved.device.id,
+          name: resolved.device.name,
+          status: resolved.device.status,
+        },
+        config,
+      });
+    }),
+  );
+
+  /**
+   * POST /board-station/config — flip allowlisted board-side motion switches
+   * through the unified station proxy (works across SSH tunnels, Studio Desktop
+   * Relay, and local agents without manual SSH). Enabling any switch requires
+   * explicit body.confirm=true; disabling is always allowed.
+   */
+  router.post(
+    api('/board-station/config'),
+    wrapAsync(async (request, response) => {
+      const resolved = await resolveStation(request, response);
+      if (!resolved) return;
+      if (!requirePermission(request, response, SIM2REAL_PERMISSIONS.operate)) return;
+      noStore(response);
+      const body =
+        request.body && typeof request.body === 'object' && !Array.isArray(request.body)
+          ? (request.body as Record<string, unknown>)
+          : {};
+      const switches =
+        body.switches && typeof body.switches === 'object' && !Array.isArray(body.switches)
+          ? (body.switches as Record<string, unknown>)
+          : null;
+      if (!switches || Object.keys(switches).length === 0) {
+        sendApiError(response, 400, 'SIM2REAL_STATION_CONFIG_INVALID', '需要非空 switches 对象。', {
+          retryable: false,
+        });
+        return;
+      }
+      const ALLOWED = new Set([
+        'RDK_SIM2REAL_BOARD_AGENT_ENABLE_DRIVE',
+        'RDK_SIM2REAL_BOARD_AGENT_ENABLE_POLICY',
+        'RDK_SIM2REAL_BOARD_AGENT_ENABLE_ORIGINMAN_TELEOP',
+      ]);
+      const unknownKeys = Object.keys(switches).filter((key) => !ALLOWED.has(key));
+      if (unknownKeys.length) {
+        sendApiError(
+          response,
+          400,
+          'SIM2REAL_STATION_CONFIG_INVALID',
+          `仅允许修改这些板端开关：${[...ALLOWED].join('、')}`,
+          { retryable: false, allowed: [...ALLOWED] },
+        );
+        return;
+      }
+      let enablingAny = false;
+      for (const [key, value] of Object.entries(switches)) {
+        if (typeof value !== 'boolean') {
+          sendApiError(response, 400, 'SIM2REAL_STATION_CONFIG_INVALID', `${key} 需为布尔值。`, {
+            retryable: false,
+          });
+          return;
+        }
+        if (value === true) enablingAny = true;
+      }
+      if (enablingAny && body.confirm !== true) {
+        sendApiError(
+          response,
+          400,
+          'SIM2REAL_STATION_SWITCH_CONFIRM_REQUIRED',
+          '开启板端运动开关需要 body.confirm=true（操作者在场、场地清空确认）。',
+          { retryable: false },
+        );
+        return;
+      }
+      const agent = await stationAgentFetchWithStatus(
+        '/v1/config',
+        stationOptions(request, {
+          method: 'POST',
+          timeoutMs: 20_000,
+          body: JSON.stringify({ switches }),
+        }),
+      );
+      if (!agent || !agent.payload) {
+        sendApiError(
+          response,
+          502,
+          'SIM2REAL_BOARD_AGENT_UNREACHABLE',
+          '板端 agent 不可达，开关未修改。',
+          { retryable: true },
+        );
+        return;
+      }
+      response.status(agent.status).json(agent.payload);
+    }),
+  );
+
+  // ---- OriginMan Mode A high-level game teleop -----------------------------
+  const originmanTeleopPlatformEnabled = (owner?: string) =>
+    stationSwitchEnabled('originmanTeleop', switchScope(owner));
+
+  /** GET /board-station/originman-teleop — read-only Mode A teleop status & camera info. */
+  router.get(
+    api('/board-station/originman-teleop'),
+    wrapAsync(async (request, response) => {
+      const resolved = await resolveStation(request, response);
+      if (!resolved) return;
+      noStore(response);
+      const cameraUrl =
+        api('/board-station/camera.mjpeg') + `?deviceId=${encodeURIComponent(resolved.device.id)}`;
+      const agent = await stationAgentFetch(
+        '/v1/station/originman/teleop',
+        stationOptions(request, { timeoutMs: 4000 }),
+      );
+      if (!agent) {
+        sendStationOffline(response, '实体板卡当前离线，无法读取 OriginMan 遥操状态。', {
+          device: {
+            id: resolved.device.id,
+            name: resolved.device.name,
+            status: resolved.device.status,
+          },
+          platformEnabled: originmanTeleopPlatformEnabled(resolved.owner),
+          teleop: {
+            ok: false,
+            enabled: false,
+            dryRun: true,
+            backend: 'offline',
+            leaseActive: false,
+            direction: null,
+            activeGesture: null,
+            lastStopReason: 'board-agent-unreachable',
+          },
+          camera: { devices: [], cv2: false },
+          cameraUrl,
+        });
+        return;
+      }
+      response.json({
+        ok: true,
+        device: {
+          id: resolved.device.id,
+          name: resolved.device.name,
+          status: resolved.device.status,
+        },
+        mock: Boolean(agent.mock),
+        platformEnabled: originmanTeleopPlatformEnabled(resolved.owner),
+        teleop: agent.teleop ?? null,
+        camera: agent.camera ?? null,
+        capabilities: agent.capabilities ?? [],
+        cameraUrl,
+      });
+    }),
+  );
+
+  /** POST /board-station/originman-teleop — strictly validated Mode A command proxy. */
+  router.post(
+    api('/board-station/originman-teleop'),
+    wrapAsync(async (request, response) => {
+      const resolved = await resolveStation(request, response);
+      if (!resolved) return;
+      noStore(response);
+      const command = validateOriginmanTeleopCommand(request.body);
+      if (!command) {
+        sendApiError(
+          response,
+          400,
+          'SIM2REAL_ORIGINMAN_TELEOP_INVALID',
+          'OriginMan 遥操指令无效（仅允许白名单内的 status/acquire/drive/gesture/heartbeat/stop）。',
+          { retryable: false },
+        );
+        return;
+      }
+      if (originmanTeleopRequiresMotionGate(command)) {
+        if (!requirePermission(request, response, SIM2REAL_PERMISSIONS.operate)) return;
+        if (!originmanTeleopPlatformEnabled(resolved.owner)) {
+          sendApiError(
+            response,
+            409,
+            'SIM2REAL_STATION_ORIGINMAN_TELEOP_DISABLED',
+            '平台未开启 OriginMan 实时遥操开关（RDK_SIM2REAL_STATION_ORIGINMAN_TELEOP_ENABLED），保持只读。',
+            { retryable: false },
+          );
+          return;
+        }
+      }
+      const agent = await stationAgentFetchWithStatus(
+        '/v1/station/originman/teleop',
+        stationOptions(request, {
+          method: 'POST',
+          timeoutMs: 4000,
+          body: JSON.stringify(command),
+        }),
+      );
+      if (!agent) {
+        sendApiError(
+          response,
+          502,
+          'SIM2REAL_BOARD_AGENT_UNREACHABLE',
+          '板端 agent 不可达，OriginMan 遥操指令未下发。板端 350 ms 心跳看门狗保证自动停机回站姿。',
+          { retryable: true },
+        );
+        return;
+      }
+      response.status(agent.status).json(agent.payload);
+    }),
+  );
+
+  /** POST /board-station/originman-teleop/stop — emergency stop, always allowed. */
+  router.post(
+    api('/board-station/originman-teleop/stop'),
+    wrapAsync(async (request, response) => {
+      const resolved = await resolveStation(request, response);
+      if (!resolved) return;
+      noStore(response);
+      const agent = await stationAgentFetchWithStatus(
+        '/v1/station/originman/teleop/stop',
+        stationOptions(request, {
+          method: 'POST',
+          timeoutMs: 4000,
+        }),
+      );
+      if (!agent) {
+        sendApiError(
+          response,
+          502,
+          'SIM2REAL_BOARD_AGENT_UNREACHABLE',
+          '无法确认板端收到 OriginMan 急停指令。请使用物理急停/断电并检查连接。',
+          { retryable: true },
+        );
+        return;
+      }
+      response.status(agent.status).json(agent.payload);
+    }),
+  );
+
   // ---- policy runtime (trained ONNX → bounded /cmd_vel) --------------------
   // The browser loads a trained policy through this surface and the board
   // runs inference, publishing through the SAME clamped, watchdog-floored
@@ -1226,7 +1693,8 @@ export function registerSim2RealBoardStationRoutes(
   // so policy motion requires all three. `policy/stop` (like drive/stop) is
   // always forwarded regardless of switches.
 
-  const policyPlatformEnabled = () => stationSwitchEnabled('policy');
+  const policyPlatformEnabled = (owner?: string) =>
+    stationSwitchEnabled('policy', switchScope(owner));
 
   /**
    * Deploy-time opt-in: refuse to load a staged policy unless a passing board
@@ -1235,7 +1703,7 @@ export function registerSim2RealBoardStationRoutes(
    * operator cannot half-enable it with `true`/`yes`.
    */
   const policyRehearsalRequired = () =>
-    String(process.env.RDK_SIM2REAL_STATION_POLICY_REQUIRE_REHEARSAL ?? '').trim() === '1';
+    String(platformSetting('RDK_SIM2REAL_STATION_POLICY_REQUIRE_REHEARSAL') ?? '').trim() === '1';
 
   /** GET /board-station/policy — honest policy-runtime state. */
   router.get(
@@ -1247,8 +1715,8 @@ export function registerSim2RealBoardStationRoutes(
       const agent = await stationAgentFetch('/v1/station/policy', stationOptions(request));
       if (!agent || typeof agent !== 'object') {
         sendStationOffline(response, '实体板卡当前离线，无法读取策略运行时状态。', {
-          platformEnabled: policyPlatformEnabled(),
-          drivePlatformEnabled: drivePlatformEnabled(),
+          platformEnabled: policyPlatformEnabled(resolved.owner),
+          drivePlatformEnabled: drivePlatformEnabled(resolved.owner),
           policy: {
             ...offlineAgent('board-agent-unreachable'),
             enabled: false,
@@ -1260,8 +1728,11 @@ export function registerSim2RealBoardStationRoutes(
       }
       response.json({
         ok: true,
-        platformEnabled: policyPlatformEnabled(),
-        drivePlatformEnabled: drivePlatformEnabled(),
+        online: true,
+        available: true,
+        state: 'online',
+        platformEnabled: policyPlatformEnabled(resolved.owner),
+        drivePlatformEnabled: drivePlatformEnabled(resolved.owner),
         policy: agent.policy ?? null,
         // Pre-motion timing evidence. The gate needs the *loaded* artifact's
         // digest, which only the board knows, so the verdict is derived here
@@ -1281,7 +1752,7 @@ export function registerSim2RealBoardStationRoutes(
       if (!resolved) return;
       if (!requirePermission(request, response, 'edit-or-operate')) return;
       noStore(response);
-      if (!policyPlatformEnabled()) {
+      if (!policyPlatformEnabled(resolved.owner)) {
         sendApiError(
           response,
           409,
@@ -1468,8 +1939,8 @@ export function registerSim2RealBoardStationRoutes(
         reject(409, 'ORIGINMAN_DANCE_REHEARSAL_X5_REQUIRED', '请选择已识别为 RDK X5 的设备。');
         return;
       }
-      const options = stationOptions(request, { deviceTunnelOnly: true });
-      if (!options.baseUrl) {
+      const options = resolveOriginmanStationOptions(request, station);
+      if (!options) {
         reject(
           503,
           'ORIGINMAN_DANCE_REHEARSAL_TUNNEL_REQUIRED',
@@ -1488,18 +1959,38 @@ export function registerSim2RealBoardStationRoutes(
         return;
       }
       const digest = run.artifact?.sha256;
-      const sceneSha256 = run.metrics?.originmanDance?.sceneProvenance?.sceneSha256;
-      const contractId = 'custom-policy-originman-dance-v2';
-      const supportedScene = 'eac60475eb622c2731b36d9957a0c0445f8b00d4d588de7b1b4f25d518a56ad4';
+      const supportedScenes = new Set([
+        'eac60475eb622c2731b36d9957a0c0445f8b00d4d588de7b1b4f25d518a56ad4',
+        '8b38982c3b1789b13702b370b60ab14df240a4051a75a9a545bd50ba31ed680a',
+        'bfc52f6ebd4ecdb81f1e62dc4ec337c268aff3f89760c29ebafcab33c94cd7f8',
+      ]);
+      const isDanceV2 =
+        run.contractId === 'custom-policy-originman-dance-v2' &&
+        (run.training?.engine === 'originman-dance-ppo' ||
+          run.metrics?.engine === 'originman-dance-ppo');
+      const isReferenceV2 =
+        run.contractId === 'custom-policy-originman-reference-v2' &&
+        (run.training?.engine === 'originman-reference-ppo' ||
+          run.metrics?.engine === 'originman-reference-ppo');
+      const contractId = isDanceV2
+        ? 'custom-policy-originman-dance-v2'
+        : isReferenceV2
+          ? 'custom-policy-originman-reference-v2'
+          : '';
+      const sceneSha256 = isDanceV2
+        ? run.metrics?.originmanDance?.sceneProvenance?.sceneSha256
+        : isReferenceV2
+          ? run.metrics?.originmanReference?.sceneSha256
+          : undefined;
       if (
-        run.contractId !== contractId ||
-        run.training?.engine !== 'originman-dance-ppo' ||
+        !contractId ||
         run.status !== 'completed' ||
         run.mock === true ||
         run.metrics?.contractValid !== true ||
         run.metrics.observationSize !== 78 ||
         run.metrics.actionSize !== 18 ||
-        sceneSha256 !== supportedScene ||
+        !sceneSha256 ||
+        !supportedScenes.has(sceneSha256) ||
         run.artifact?.format !== 'onnx' ||
         !digest ||
         !/^[a-f0-9]{64}$/.test(digest)
@@ -1507,7 +1998,7 @@ export function registerSim2RealBoardStationRoutes(
         reject(
           409,
           'ORIGINMAN_DANCE_REHEARSAL_RUN_INCOMPATIBLE',
-          '需要真实完成、契约和仿真场景可核对的 OriginMan 舞蹈 v2 原始 ONNX。',
+          '需要真实完成、契约（dance-v2 或 reference-v2）和仿真场景可核对的 OriginMan 78→18 原始 ONNX。',
         );
         return;
       }
@@ -1606,6 +2097,1010 @@ export function registerSim2RealBoardStationRoutes(
     }),
   );
 
+  // Stage a full verified OriginMan X5 CPU deployment bundle onto the selected X5
+  // and run read-only `act_onnx.py --preflight` (SHA256SUMS + 50Hz ONNX + hardware
+  // readback without ever authorizing motor actuation).
+  router.post(
+    api('/board-station/originman-cpu-bundle/stage-preflight'),
+    wrapAsync(async (request, response) => {
+      noStore(response);
+      const { runId } = request.body ?? {};
+      const deviceId = request.query.deviceId;
+      const reject = (status: number, code: string, message: string, retryable = false) =>
+        sendApiError(response, status, code, message, { retryable });
+      if (
+        typeof runId !== 'string' ||
+        !/^[\w.-]{1,120}$/.test(runId) ||
+        typeof deviceId !== 'string' ||
+        !deviceId.trim()
+      ) {
+        reject(
+          400,
+          'ORIGINMAN_BUNDLE_STAGE_TARGET_REQUIRED',
+          '请选择明确的 OriginMan 跟跳 Run 和 RDK X5 设备。',
+        );
+        return;
+      }
+      const station = await resolveStation(request, response);
+      if (!station || !requirePermission(request, response, 'edit-or-operate')) return;
+      if (station.device.boardPlatform !== 'rdk-x5') {
+        reject(409, 'ORIGINMAN_BUNDLE_X5_REQUIRED', '请选择已识别为 RDK X5 的设备。');
+        return;
+      }
+      const options = resolveOriginmanStationOptions(request, station);
+      if (!options) {
+        reject(
+          503,
+          'ORIGINMAN_BUNDLE_TUNNEL_REQUIRED',
+          '请先在设备管理连接所选 X5，确认设备隧道在线。',
+          true,
+        );
+        return;
+      }
+      if (!deps.getRun) {
+        reject(501, 'ORIGINMAN_BUNDLE_STAGE_UNAVAILABLE', '当前平台未接入训练记录来源。');
+        return;
+      }
+      const run = await deps.getRun(runId, station.owner);
+      if (!run) {
+        reject(404, 'SIM2REAL_RUN_NOT_FOUND', '训练运行不存在，或不属于当前账号。');
+        return;
+      }
+      const accountId = String(
+        auth.resolvePrincipal?.(request)?.accountId ??
+          station.owner ??
+          (!auth.isMultiUserDeployment?.() ? 'local-dev' : ''),
+      ).trim();
+      const buildBundle = deps.buildOriginmanCpuBundle ?? buildOriginmanX5CpuBundle;
+      const bundle = await buildBundle(run, station.owner, accountId);
+      if (!bundle.ok) {
+        reject(bundle.status, bundle.code, bundle.message, bundle.status === 502);
+        return;
+      }
+      const agent = await stationAgentFetchWithStatus(
+        '/v1/station/originman-cpu-bundle/stage-preflight',
+        {
+          ...options,
+          method: 'POST',
+          timeoutMs: 60_000,
+          body: JSON.stringify({
+            runId: run.id,
+            bundleSha256: bundle.sha256,
+            policySha256: bundle.policySha256,
+            bytesBase64: bundle.bytes.toString('base64'),
+          }),
+        },
+      );
+      if (!agent) {
+        reject(502, 'ORIGINMAN_BUNDLE_BOARD_UNREACHABLE', '所选 X5 的 BoardAgent 暂不可达。', true);
+        return;
+      }
+      if (agent.status === 404) {
+        reject(
+          409,
+          'ORIGINMAN_BUNDLE_AGENT_UPGRADE_REQUIRED',
+          '所选 X5 的 BoardAgent 版本较旧，暂不支持一键推包自检；可升级板端 agent 或下载 .zip 手动上板。',
+        );
+        return;
+      }
+      if (!agent.payload.ok || agent.status !== 200) {
+        const code = String(agent.payload.error ?? '');
+        const reason =
+          {
+            ORIGINMAN_BUNDLE_X5_REQUIRED: '所选设备的硬件型号未识别为 RDK X5。',
+            ORIGINMAN_BUNDLE_BOARD_BUSY: '所选 X5 正在运行板端策略或驱动，请等它空闲。',
+            ORIGINMAN_BUNDLE_SHA256_MISMATCH: '板端校验部署包 SHA-256 不一致。',
+            ORIGINMAN_BUNDLE_PREFLIGHT_TIMEOUT: '板端只读 --preflight 执行超时。',
+          }[code] ?? '板端未完成 OriginMan 部署包暂存与只读自检。';
+        reject(
+          409,
+          /^ORIGINMAN_BUNDLE_[A-Z0-9_]+$/.test(code) ? code : 'ORIGINMAN_BUNDLE_BOARD_FAILED',
+          reason,
+        );
+        return;
+      }
+      if (
+        agent.payload.runId !== run.id ||
+        agent.payload.bundleSha256 !== bundle.sha256 ||
+        agent.payload.policySha256 !== bundle.policySha256 ||
+        agent.payload.staged !== true ||
+        agent.payload.motorsTouched !== false ||
+        agent.payload.motionAuthorized !== false ||
+        agent.payload.authorizesDeployment !== false
+      ) {
+        reject(
+          502,
+          'ORIGINMAN_BUNDLE_RECEIPT_MISMATCH',
+          '板端推包自检回执与本次 Run 或部署包摘要不一致。',
+        );
+        return;
+      }
+      void emitSim2RealEvent(
+        'board.updated',
+        station.device.id,
+        {
+          action: 'stage-preflight',
+          runId: run.id,
+          deviceId: station.device.id,
+          deviceName: station.device.name || station.device.id,
+        },
+        station.owner,
+      );
+      response.json({
+        ...agent.payload,
+        runId: run.id,
+        deviceId: station.device.id,
+        filename: bundle.filename,
+        trajectorySha256: bundle.trajectorySha256,
+      });
+    }),
+  );
+
+  // Read-only OriginMan X5 runtime environment diagnostics.
+  router.get(
+    api('/board-station/originman-env'),
+    wrapAsync(async (request, response) => {
+      noStore(response);
+      const station = await resolveStation(request, response);
+      if (!station) return;
+      const options = resolveOriginmanStationOptions(request, station);
+      if (!options) {
+        sendApiError(
+          response,
+          503,
+          'ORIGINMAN_ENV_TUNNEL_REQUIRED',
+          '请先在设备管理连接所选 RDK X5，确认设备隧道在线。',
+          { retryable: true },
+        );
+        return;
+      }
+      const agent = await stationAgentFetchWithStatus('/v1/station/originman-env', {
+        ...options,
+        method: 'GET',
+        timeoutMs: 18_000,
+      });
+      if (!agent) {
+        sendApiError(
+          response,
+          502,
+          'ORIGINMAN_ENV_BOARD_UNREACHABLE',
+          '所选设备的 BoardAgent 暂不可达。',
+          { retryable: true },
+        );
+        return;
+      }
+      if (agent.status === 404) {
+        response.json({
+          ok: true,
+          deviceId: station.device.id,
+          deviceName: station.device.name || station.device.id,
+          boardPlatform: station.device.boardPlatform,
+          agentUpgradeRequired: true,
+          readyForPreflight: false,
+          capabilities: [],
+          blockers: ['board_agent_upgrade_required'],
+          upgradeGuidance:
+            '请在开发机执行 scripts/deploy-x5-board-agent.sh 将板端 BoardAgent 升级至最新版以启用 OriginMan 一键托管能力。',
+        });
+        return;
+      }
+      response.status(agent.status).json({
+        ...agent.payload,
+        deviceId: station.device.id,
+        deviceName: station.device.name || station.device.id,
+        boardPlatform: station.device.boardPlatform,
+        agentUpgradeRequired: false,
+      });
+    }),
+  );
+
+  // Controlled OriginMan X5 environment preparation (stop/start originman.service, optional onnxruntime/opencv install).
+  router.post(
+    api('/board-station/originman-env/prepare'),
+    wrapAsync(async (request, response) => {
+      noStore(response);
+      const station = await resolveStation(request, response);
+      if (!station || !requirePermission(request, response, 'edit-or-operate')) return;
+      if (station.device.boardPlatform !== 'rdk-x5') {
+        sendApiError(
+          response,
+          409,
+          'ORIGINMAN_BUNDLE_X5_REQUIRED',
+          '请选择已识别为 RDK X5 的设备。',
+        );
+        return;
+      }
+      const options = resolveOriginmanStationOptions(request, station);
+      if (!options) {
+        sendApiError(
+          response,
+          503,
+          'ORIGINMAN_ENV_TUNNEL_REQUIRED',
+          '请先在设备管理连接所选 RDK X5，确认设备隧道在线。',
+          { retryable: true },
+        );
+        return;
+      }
+      const body =
+        request.body && typeof request.body === 'object' && !Array.isArray(request.body)
+          ? (request.body as Record<string, unknown>)
+          : {};
+      const stopOriginmanService = body.stopOriginmanService === true;
+      const startOriginmanService = body.startOriginmanService === true;
+      const installOnnxruntime = body.installOnnxruntime === true;
+      const installOpencv = body.installOpencv === true;
+      const wheelDir =
+        typeof body.wheelDir === 'string' && body.wheelDir.trim()
+          ? body.wheelDir.trim().slice(0, 260)
+          : undefined;
+      if (stopOriginmanService && startOriginmanService) {
+        sendApiError(
+          response,
+          400,
+          'ORIGINMAN_ENV_CONFLICTING_SERVICE_ACTION',
+          'stopOriginmanService 与 startOriginmanService 不能同时开启。',
+        );
+        return;
+      }
+      if (
+        !stopOriginmanService &&
+        !startOriginmanService &&
+        !installOnnxruntime &&
+        !installOpencv
+      ) {
+        sendApiError(
+          response,
+          400,
+          'ORIGINMAN_ENV_ACTION_REQUIRED',
+          '请至少指定一项环境准备动作（stopOriginmanService、startOriginmanService、installOnnxruntime 或 installOpencv）。',
+        );
+        return;
+      }
+      const agent = await stationAgentFetchWithStatus('/v1/station/originman-env/prepare', {
+        ...options,
+        method: 'POST',
+        timeoutMs: installOnnxruntime || installOpencv ? 185_000 : 20_000,
+        body: JSON.stringify({
+          stopOriginmanService,
+          startOriginmanService,
+          installOnnxruntime,
+          installOpencv,
+          ...(wheelDir ? { wheelDir } : {}),
+        }),
+      });
+      if (!agent) {
+        sendApiError(
+          response,
+          502,
+          'ORIGINMAN_ENV_BOARD_UNREACHABLE',
+          '所选 X5 的 BoardAgent 暂不可达。',
+          { retryable: true },
+        );
+        return;
+      }
+      if (agent.status === 404) {
+        sendApiError(
+          response,
+          409,
+          'ORIGINMAN_BUNDLE_AGENT_UPGRADE_REQUIRED',
+          '所选 X5 的 BoardAgent 版本较旧，暂不支持在线环境准备；请先升级板端 agent。',
+        );
+        return;
+      }
+      const envErrorMsg =
+        agent.status >= 400
+          ? typeof agent.payload.message === 'string' && agent.payload.message.trim()
+            ? agent.payload.message
+            : typeof agent.payload.detail === 'string' && agent.payload.detail.trim()
+              ? agent.payload.detail
+              : undefined
+          : undefined;
+      response.status(agent.status).json({
+        ...agent.payload,
+        ...(envErrorMsg ? { message: envErrorMsg } : {}),
+        deviceId: station.device.id,
+        deviceName: station.device.name || station.device.id,
+      });
+    }),
+  );
+
+  // Passive servo zero calibration check & validated joint_map.json update on staged X5 bundle.
+  router.post(
+    api('/board-station/originman-cpu-bundle/calibrate'),
+    wrapAsync(async (request, response) => {
+      noStore(response);
+      const body =
+        request.body && typeof request.body === 'object' && !Array.isArray(request.body)
+          ? (request.body as Record<string, unknown>)
+          : {};
+      const runId = typeof body.runId === 'string' ? body.runId.trim() : '';
+      const action = typeof body.action === 'string' ? body.action.trim().toLowerCase() : 'check';
+      const queryDeviceId =
+        typeof request.query.deviceId === 'string' ? request.query.deviceId.trim() : '';
+      if (
+        !runId ||
+        !/^[\w.-]{1,120}$/.test(runId) ||
+        !['check', 'apply'].includes(action) ||
+        !queryDeviceId
+      ) {
+        sendApiError(
+          response,
+          400,
+          'ORIGINMAN_CALIBRATE_INVALID_ARGUMENTS',
+          '请提供有效的 deviceId、runId 与 action（check 或 apply）。',
+        );
+        return;
+      }
+      const station = await resolveStation(request, response);
+      if (!station || !requirePermission(request, response, 'edit-or-operate')) return;
+      if (station.device.boardPlatform !== 'rdk-x5') {
+        sendApiError(
+          response,
+          409,
+          'ORIGINMAN_BUNDLE_X5_REQUIRED',
+          '请选择已识别为 RDK X5 的设备。',
+        );
+        return;
+      }
+      if (deps.getRun) {
+        const run = await deps.getRun(runId, station.owner);
+        if (!run) {
+          sendApiError(
+            response,
+            404,
+            'SIM2REAL_RUN_NOT_FOUND',
+            '训练运行不存在，或不属于当前账号。',
+          );
+          return;
+        }
+      }
+      const options = resolveOriginmanStationOptions(request, station);
+      if (!options) {
+        sendApiError(
+          response,
+          503,
+          'ORIGINMAN_BUNDLE_TUNNEL_REQUIRED',
+          '请先在设备管理连接所选 X5，确认设备隧道在线。',
+          { retryable: true },
+        );
+        return;
+      }
+      const agent = await stationAgentFetchWithStatus(
+        '/v1/station/originman-cpu-bundle/calibrate',
+        {
+          ...options,
+          method: 'POST',
+          timeoutMs: 60_000,
+          body: JSON.stringify({
+            runId,
+            action,
+            ...(body.useLatestCheck === true ? { useLatestCheck: true } : {}),
+            ...(body.pwmZeroOverrides && typeof body.pwmZeroOverrides === 'object'
+              ? { pwmZeroOverrides: body.pwmZeroOverrides }
+              : {}),
+            ...(body.posedPwm && typeof body.posedPwm === 'object'
+              ? { posedPwm: body.posedPwm }
+              : {}),
+            ...(body.posedRad && typeof body.posedRad === 'object'
+              ? { posedRad: body.posedRad }
+              : {}),
+            ...(typeof body.serial === 'string' && body.serial.trim()
+              ? { serial: body.serial.trim() }
+              : {}),
+          }),
+        },
+      );
+      if (!agent) {
+        sendApiError(
+          response,
+          502,
+          'ORIGINMAN_BUNDLE_BOARD_UNREACHABLE',
+          '所选 X5 的 BoardAgent 暂不可达。',
+          { retryable: true },
+        );
+        return;
+      }
+      if (agent.status === 404) {
+        sendApiError(
+          response,
+          409,
+          'ORIGINMAN_BUNDLE_AGENT_UPGRADE_REQUIRED',
+          '所选 X5 的 BoardAgent 版本较旧，暂不支持在线被动标定；请升级板端 agent。',
+        );
+        return;
+      }
+      if (agent.status === 200) {
+        void emitSim2RealEvent(
+          'board.updated',
+          station.device.id,
+          {
+            action: 'calibrate',
+            runId,
+            deviceId: station.device.id,
+            deviceName: station.device.name || station.device.id,
+          },
+          station.owner,
+        );
+      }
+      const calErrorMsg =
+        agent.status >= 400
+          ? typeof agent.payload.message === 'string' && agent.payload.message.trim()
+            ? agent.payload.message
+            : typeof agent.payload.detail === 'string' && agent.payload.detail.trim()
+              ? agent.payload.detail
+              : undefined
+          : undefined;
+      response.status(agent.status).json({
+        ...agent.payload,
+        ...(calErrorMsg ? { message: calErrorMsg } : {}),
+        runId,
+        deviceId: station.device.id,
+        deviceName: station.device.name || station.device.id,
+      });
+    }),
+  );
+
+  // Managed, spotter-confirmed OriginMan live execution on RDK X5 (requires preflightToken + confirm="YES").
+  router.post(
+    api('/board-station/originman-cpu-bundle/run'),
+    wrapAsync(async (request, response) => {
+      noStore(response);
+      const body =
+        request.body && typeof request.body === 'object' && !Array.isArray(request.body)
+          ? (request.body as Record<string, unknown>)
+          : {};
+      const runId = typeof body.runId === 'string' ? body.runId.trim() : '';
+      const preflightToken =
+        typeof body.preflightToken === 'string' ? body.preflightToken.trim() : '';
+      const confirm = typeof body.confirm === 'string' ? body.confirm.trim() : '';
+      const mode = typeof body.mode === 'string' ? body.mode.trim().toLowerCase() : 'safe';
+      const queryDeviceId =
+        typeof request.query.deviceId === 'string' ? request.query.deviceId.trim() : '';
+      if (!queryDeviceId) {
+        sendApiError(
+          response,
+          400,
+          'ORIGINMAN_RUN_DEVICE_REQUIRED',
+          '请明确指定目标 RDK X5 设备 ID（deviceId），避免多板环境下误操作。',
+        );
+        return;
+      }
+      if (!runId || !/^[\w.-]{1,120}$/.test(runId)) {
+        sendApiError(
+          response,
+          400,
+          'ORIGINMAN_RUN_INVALID_RUN_ID',
+          '请提供明确的 OriginMan Run ID。',
+        );
+        return;
+      }
+      if (confirm !== 'YES') {
+        sendApiError(
+          response,
+          400,
+          'ORIGINMAN_RUN_CONFIRM_REQUIRED',
+          '真机启动前必须由现场操作者扶稳机器人并明确传入 confirm="YES"。',
+        );
+        return;
+      }
+      if (!preflightToken) {
+        sendApiError(
+          response,
+          400,
+          'ORIGINMAN_RUN_PREFLIGHT_REQUIRED',
+          '请先执行 stage-preflight 只读自检取得有效自检令牌，再确认启动。',
+        );
+        return;
+      }
+      if (!['safe', 'staged', 'full'].includes(mode)) {
+        sendApiError(
+          response,
+          400,
+          'ORIGINMAN_RUN_INVALID_MODE',
+          'mode 仅支持 safe（首跑减权）、staged（半放权）或 full（全权限）。',
+        );
+        return;
+      }
+      const station = await resolveStation(request, response);
+      if (!station || !requirePermission(request, response, 'edit-or-operate')) return;
+      if (station.device.boardPlatform !== 'rdk-x5') {
+        sendApiError(
+          response,
+          409,
+          'ORIGINMAN_BUNDLE_X5_REQUIRED',
+          '请选择已识别为 RDK X5 的设备。',
+        );
+        return;
+      }
+      const options = resolveOriginmanStationOptions(request, station);
+      if (!options) {
+        sendApiError(
+          response,
+          503,
+          'ORIGINMAN_BUNDLE_TUNNEL_REQUIRED',
+          '请先在设备管理连接所选 X5，确认设备隧道在线。',
+          { retryable: true },
+        );
+        return;
+      }
+      if (!deps.getRun) {
+        sendApiError(response, 501, 'ORIGINMAN_RUN_UNAVAILABLE', '当前平台未接入训练记录来源。');
+        return;
+      }
+      const run = await deps.getRun(runId, station.owner);
+      if (!run) {
+        sendApiError(response, 404, 'SIM2REAL_RUN_NOT_FOUND', '训练运行不存在，或不属于当前账号。');
+        return;
+      }
+      if (
+        run.status !== 'completed' ||
+        run.mock === true ||
+        run.contractId !== 'custom-policy-originman-reference-v2' ||
+        !run.artifact?.sha256 ||
+        !/^[a-f0-9]{64}$/.test(run.artifact.sha256)
+      ) {
+        sendApiError(
+          response,
+          409,
+          'ORIGINMAN_RUN_INCOMPATIBLE',
+          '仅支持已完成且生成真实 ONNX 的 OriginMan 参考跟跳 v2 运行在 X5 上执行。',
+        );
+        return;
+      }
+      if (run.metrics?.originmanReference?.qualityGatePassed === false) {
+        sendApiError(
+          response,
+          409,
+          'ORIGINMAN_RUN_QUALITY_GATE_FAILED',
+          '该 Run 未通过仿真质量门，禁止真机启动。',
+        );
+        return;
+      }
+      for (const numericField of ['seconds', 'writeHz', 'readPeriod', 'tiltStop'] as const) {
+        const rawNum = body[numericField];
+        if (rawNum !== undefined && (typeof rawNum !== 'number' || !Number.isFinite(rawNum))) {
+          sendApiError(
+            response,
+            400,
+            'ORIGINMAN_RUN_INVALID_PARAMETER',
+            `参数 ${numericField} 必须为有限数值。`,
+          );
+          return;
+        }
+      }
+      const agent = await stationAgentFetchWithStatus('/v1/station/originman-cpu-bundle/run', {
+        ...options,
+        method: 'POST',
+        timeoutMs: 20_000,
+        body: JSON.stringify({
+          runId: run.id,
+          policySha256: run.artifact.sha256,
+          preflightToken,
+          confirm: 'YES',
+          mode,
+          deviceId: station.device.id,
+          ...(body.stopOriginmanService === true ? { stopOriginmanService: true } : {}),
+          ...(typeof body.seconds === 'number' && Number.isFinite(body.seconds)
+            ? { seconds: body.seconds }
+            : {}),
+          ...(typeof body.writeHz === 'number' && Number.isFinite(body.writeHz)
+            ? { writeHz: body.writeHz }
+            : {}),
+          ...(typeof body.readPeriod === 'number' && Number.isFinite(body.readPeriod)
+            ? { readPeriod: body.readPeriod }
+            : {}),
+          ...(typeof body.tiltStop === 'number' && Number.isFinite(body.tiltStop)
+            ? { tiltStop: body.tiltStop }
+            : {}),
+          ...(typeof body.notes === 'string' && body.notes.trim()
+            ? { notes: body.notes.trim().slice(0, 500) }
+            : {}),
+        }),
+      });
+      if (!agent) {
+        sendApiError(
+          response,
+          502,
+          'ORIGINMAN_BUNDLE_BOARD_UNREACHABLE',
+          '所选 X5 的 BoardAgent 暂不可达。',
+          { retryable: true },
+        );
+        return;
+      }
+      if (agent.status === 404) {
+        sendApiError(
+          response,
+          409,
+          'ORIGINMAN_BUNDLE_AGENT_UPGRADE_REQUIRED',
+          '所选 X5 的 BoardAgent 版本较旧，暂不支持平台托管真机启动；请升级板端 agent。',
+        );
+        return;
+      }
+      if (agent.status === 200) {
+        void emitSim2RealEvent(
+          'board.updated',
+          station.device.id,
+          {
+            action: 'run-started',
+            runId: run.id,
+            mode,
+            deviceId: station.device.id,
+            deviceName: station.device.name || station.device.id,
+          },
+          station.owner,
+        );
+      }
+      const runErrorMsg =
+        agent.status >= 400
+          ? typeof agent.payload.message === 'string' && agent.payload.message.trim()
+            ? agent.payload.message
+            : typeof agent.payload.detail === 'string' && agent.payload.detail.trim()
+              ? agent.payload.detail
+              : undefined
+          : undefined;
+      response.status(agent.status).json({
+        ...agent.payload,
+        ...(runErrorMsg ? { message: runErrorMsg } : {}),
+        runId: run.id,
+        deviceId: station.device.id,
+        deviceName: station.device.name || station.device.id,
+      });
+    }),
+  );
+
+  // Helper to idempotently auto-record a finished managed OriginMan board run into the ledger.
+  const maybeAutoRecordManagedOriginmanRun = async (
+    agentPayload: Record<string, unknown>,
+    station: { owner: string | undefined; device: { id: string; name?: string } },
+  ) => {
+    if (!deps.recordManagedBoardRun) return null;
+    const state = String(agentPayload.state ?? '');
+    const active = agentPayload.active === true;
+    const sessionId =
+      typeof agentPayload.sessionId === 'string' ? agentPayload.sessionId.trim() : '';
+    const boardPayload =
+      agentPayload.boardRunPayload && typeof agentPayload.boardRunPayload === 'object'
+        ? (agentPayload.boardRunPayload as Record<string, unknown>)
+        : null;
+    if (
+      active ||
+      !['completed', 'stopped', 'failed'].includes(state) ||
+      !sessionId ||
+      !boardPayload ||
+      typeof boardPayload.runId !== 'string' ||
+      typeof boardPayload.policySha256 !== 'string' ||
+      !/^[a-f0-9]{64}$/i.test(boardPayload.policySha256)
+    ) {
+      return null;
+    }
+    try {
+      return await deps.recordManagedBoardRun(
+        {
+          runId: boardPayload.runId,
+          deviceId: station.device.id,
+          deviceName: station.device.name || station.device.id,
+          sessionId,
+          payload: boardPayload,
+        },
+        station.owner,
+      );
+    } catch {
+      return null;
+    }
+  };
+
+  // Read-only OriginMan live execution status + automatic ledger recording on terminal state.
+  router.get(
+    api('/board-station/originman-cpu-bundle/status'),
+    wrapAsync(async (request, response) => {
+      noStore(response);
+      const station = await resolveStation(request, response);
+      if (!station) return;
+      const options = resolveOriginmanStationOptions(request, station);
+      if (!options) {
+        sendApiError(
+          response,
+          503,
+          'ORIGINMAN_BUNDLE_TUNNEL_REQUIRED',
+          '请先在设备管理连接所选 X5，确认设备隧道在线。',
+          { retryable: true },
+        );
+        return;
+      }
+      const agent = await stationAgentFetchWithStatus('/v1/station/originman-cpu-bundle/status', {
+        ...options,
+        method: 'GET',
+        timeoutMs: 10_000,
+      });
+      if (!agent) {
+        sendApiError(
+          response,
+          502,
+          'ORIGINMAN_BUNDLE_BOARD_UNREACHABLE',
+          '所选 X5 的 BoardAgent 暂不可达。',
+          { retryable: true },
+        );
+        return;
+      }
+      if (agent.status === 404) {
+        sendApiError(
+          response,
+          409,
+          'ORIGINMAN_BUNDLE_AGENT_UPGRADE_REQUIRED',
+          '所选 X5 的 BoardAgent 版本较旧，暂不支持托管状态查询；请升级板端 agent。',
+        );
+        return;
+      }
+      const autoRecorded =
+        agent.status === 200
+          ? await maybeAutoRecordManagedOriginmanRun(agent.payload, station)
+          : null;
+      response.status(agent.status).json({
+        ...agent.payload,
+        deviceId: station.device.id,
+        deviceName: station.device.name || station.device.id,
+        ...(autoRecorded ? { autoRecordedDeployment: autoRecorded } : {}),
+      });
+    }),
+  );
+
+  // Always-on OriginMan emergency stop + auto-record of final stopped summary.
+  router.post(
+    api('/board-station/originman-cpu-bundle/stop'),
+    wrapAsync(async (request, response) => {
+      noStore(response);
+      const station = await resolveStation(request, response);
+      if (!station) return;
+      const options = resolveOriginmanStationOptions(request, station);
+      if (!options) {
+        sendApiError(
+          response,
+          503,
+          'ORIGINMAN_BUNDLE_TUNNEL_REQUIRED',
+          '请先在设备管理连接所选 X5，确认设备隧道在线。',
+          { retryable: true },
+        );
+        return;
+      }
+      const agent = await stationAgentFetchWithStatus('/v1/station/originman-cpu-bundle/stop', {
+        ...options,
+        method: 'POST',
+        timeoutMs: 12_000,
+      });
+      if (!agent) {
+        sendApiError(
+          response,
+          502,
+          'ORIGINMAN_BUNDLE_BOARD_UNREACHABLE',
+          '板端 agent 不可达，无法确认 OriginMan 急停，请现场立即手动扶稳或断电！',
+          { retryable: true },
+        );
+        return;
+      }
+      if (agent.status === 404) {
+        // Fallback to general policy/stop on older agents so stop never dead-ends.
+        const fallback = await stationAgentFetchWithStatus('/v1/station/policy/stop', {
+          ...options,
+          method: 'POST',
+          timeoutMs: 10_000,
+        });
+        if (!fallback) {
+          sendApiError(
+            response,
+            502,
+            'ORIGINMAN_BUNDLE_BOARD_UNREACHABLE',
+            '板端 agent 不可达，无法确认 OriginMan 急停，请现场立即手动扶稳或断电！',
+            { retryable: true },
+          );
+          return;
+        }
+        response.status(fallback.status).json({
+          ...fallback.payload,
+          deviceId: station.device.id,
+          legacyStopFallback: true,
+        });
+        return;
+      }
+      const nestedStatus =
+        agent.payload.status && typeof agent.payload.status === 'object'
+          ? (agent.payload.status as Record<string, unknown>)
+          : null;
+      const autoRecorded =
+        agent.status === 200 && nestedStatus
+          ? await maybeAutoRecordManagedOriginmanRun(nestedStatus, station)
+          : null;
+      void emitSim2RealEvent(
+        'board.updated',
+        station.device.id,
+        {
+          action: 'stopped',
+          wasRunning: Boolean(agent.payload.wasRunning),
+          deviceId: station.device.id,
+          deviceName: station.device.name || station.device.id,
+        },
+        station.owner,
+      );
+      response.status(agent.status).json({
+        ...agent.payload,
+        deviceId: station.device.id,
+        deviceName: station.device.name || station.device.id,
+        ...(autoRecorded ? { autoRecordedDeployment: autoRecorded } : {}),
+      });
+    }),
+  );
+
+  // Plan A closed-loop replay: sends verified ONNX bytes to the selected RDK X5
+  // disposable CPU inference session, steps OriginMan MuJoCo physics from real
+  // board actions, renders an H.264 replay video, and persists verified evidence.
+  router.post(
+    api('/board-station/originman-dance-board-closed-loop'),
+    wrapAsync(async (request, response) => {
+      noStore(response);
+      const { runId } = request.body ?? {};
+      const deviceId = request.query.deviceId;
+      const reject = (status: number, code: string, message: string, retryable = false) =>
+        sendApiError(response, status, code, message, { retryable });
+      if (
+        typeof runId !== 'string' ||
+        !/^[\w.-]{1,120}$/.test(runId) ||
+        typeof deviceId !== 'string' ||
+        !deviceId.trim()
+      ) {
+        reject(
+          400,
+          'ORIGINMAN_DANCE_CLOSED_LOOP_TARGET_REQUIRED',
+          '请选择明确的 OriginMan 舞蹈训练 Run 和 RDK X5 设备。',
+        );
+        return;
+      }
+      const station = await resolveStation(request, response);
+      if (!station || !requirePermission(request, response, 'edit-or-operate')) return;
+      if (station.device.boardPlatform !== 'rdk-x5') {
+        reject(409, 'ORIGINMAN_DANCE_CLOSED_LOOP_X5_REQUIRED', '请选择已识别为 RDK X5 的设备。');
+        return;
+      }
+      const options = stationOptions(request, { deviceTunnelOnly: true });
+      if (!options.baseUrl) {
+        reject(
+          503,
+          'ORIGINMAN_DANCE_CLOSED_LOOP_TUNNEL_REQUIRED',
+          '请先在设备管理连接所选 RDK X5。',
+          true,
+        );
+        return;
+      }
+      if (!deps.getRun || !deps.fetchRunArtifact) {
+        reject(501, 'ORIGINMAN_DANCE_CLOSED_LOOP_UNAVAILABLE', '当前平台未接入训练制品来源。');
+        return;
+      }
+      const run = await deps.getRun(runId, station.owner);
+      if (!run) {
+        reject(404, 'SIM2REAL_RUN_NOT_FOUND', '训练运行不存在，或不属于当前账号。');
+        return;
+      }
+      const digest = run.artifact?.sha256;
+      const supportedScenes = new Set([
+        'eac60475eb622c2731b36d9957a0c0445f8b00d4d588de7b1b4f25d518a56ad4',
+        '8b38982c3b1789b13702b370b60ab14df240a4051a75a9a545bd50ba31ed680a',
+        'bfc52f6ebd4ecdb81f1e62dc4ec337c268aff3f89760c29ebafcab33c94cd7f8',
+      ]);
+      const sceneSha256 = run.metrics?.originmanDance?.sceneProvenance?.sceneSha256;
+      const dance = run.training?.originmanDance;
+      if (
+        run.taskId !== 'originman-dance' ||
+        run.contractId !== 'custom-policy-originman-dance-v2' ||
+        (run.training?.engine !== 'originman-dance-ppo' &&
+          run.metrics?.engine !== 'originman-dance-ppo') ||
+        !dance ||
+        run.status !== 'completed' ||
+        run.mock === true ||
+        run.metrics?.contractValid !== true ||
+        run.metrics.observationSize !== 78 ||
+        run.metrics.actionSize !== 18 ||
+        !sceneSha256 ||
+        !supportedScenes.has(sceneSha256) ||
+        run.artifact?.format !== 'onnx' ||
+        !digest ||
+        !/^[a-f0-9]{64}$/.test(digest)
+      ) {
+        reject(
+          409,
+          'ORIGINMAN_DANCE_CLOSED_LOOP_RUN_INCOMPATIBLE',
+          '需要真实完成、含编舞配方且场景可核对的 OriginMan dance-v2（78→18）原始 ONNX。',
+        );
+        return;
+      }
+      const artifact = await deps.fetchRunArtifact(run, station.owner);
+      if (!artifact) {
+        reject(
+          502,
+          'ORIGINMAN_DANCE_CLOSED_LOOP_ARTIFACT_UNAVAILABLE',
+          '无法取回该 Run 的原始 ONNX。',
+          true,
+        );
+        return;
+      }
+      const { bytes, sha256 } = artifact;
+      if (
+        bytes.length === 0 ||
+        bytes.length > 512 * 1024 ||
+        sha256 !== digest ||
+        createHash('sha256').update(bytes).digest('hex') !== digest
+      ) {
+        reject(
+          409,
+          'ORIGINMAN_DANCE_CLOSED_LOOP_ARTIFACT_MISMATCH',
+          '原始 ONNX 的大小或 SHA-256 校验失败。',
+        );
+        return;
+      }
+      let output: { receipt: BoardDanceReplayReceipt; videoBytes: Buffer };
+      try {
+        const boardToken = platformSetting('RDK_SIM2REAL_BOARD_AGENT_TOKEN') ?? '';
+        const inputPayload = {
+          runId,
+          deviceId: station.device.id,
+          deviceName: station.device.name || station.device.id,
+          contractId: 'custom-policy-originman-dance-v2' as const,
+          sceneSha256,
+          policySha256: sha256,
+          policyBytes: bytes,
+          dance: { ...dance } as Record<string, unknown>,
+          boardUrl: options.baseUrl,
+          boardToken,
+        };
+        const executed = deps.runOriginManBoardClosedLoop
+          ? await deps.runOriginManBoardClosedLoop(inputPayload)
+          : await runDefaultOriginManBoardClosedLoop(inputPayload);
+        if ('unavailable' in executed) {
+          reject(
+            501,
+            'ORIGINMAN_DANCE_CLOSED_LOOP_UNAVAILABLE',
+            '当前服务端未配置 OriginMan MuJoCo 闭环渲染环境（RDK_ORIGINMAN_SIM_PYTHON / RDK_ORIGINMAN_DANCE_BUNDLE_DIR）。',
+          );
+          return;
+        }
+        output = executed;
+      } catch (err) {
+        const text = err instanceof Error ? err.message : String(err);
+        const busy = text.includes('ORIGINMAN_DANCE_REHEARSAL_BUSY') || text.includes('BOARD_BUSY');
+        reject(
+          busy ? 409 : 502,
+          busy ? 'ORIGINMAN_DANCE_REHEARSAL_BUSY' : 'ORIGINMAN_DANCE_CLOSED_LOOP_FAILED',
+          busy
+            ? '所选 RDK X5 正在执行其他策略或推理任务，请稍后再试。'
+            : '板端闭环推理与仿真回放渲染未完成，请核对 X5 BoardAgent 版本与仿真环境。',
+          true,
+        );
+        return;
+      }
+      const verified = validateBoardDanceReplayReceipt(output.receipt, {
+        runId,
+        policySha256: sha256,
+        sceneSha256,
+      });
+      if (!verified || !(await persistBoardDanceReplay(verified, output.videoBytes))) {
+        reject(
+          502,
+          'ORIGINMAN_DANCE_CLOSED_LOOP_RECEIPT_MISMATCH',
+          '板端闭环回执或渲染视频的摘要校验未通过，未写入结果。',
+        );
+        return;
+      }
+      response.json({
+        ok: true,
+        runId,
+        deviceId: station.device.id,
+        deviceName: station.device.name || station.device.id,
+        receipt: verified,
+        links: {
+          video: `${prefix}/runs/${encodeURIComponent(runId)}/board-dance-video`,
+          receipt: `${prefix}/runs/${encodeURIComponent(runId)}/board-dance-receipt`,
+        },
+      });
+    }),
+  );
+
   /** GET /board-station/policy/files — list staged board policies. */
   router.get(
     api('/board-station/policy/files'),
@@ -1623,10 +3118,18 @@ export function registerSim2RealBoardStationRoutes(
       if (!agent) {
         sendStationOffline(response, '实体板卡当前离线，暂时无法读取板端策略制品列表。', {
           files: [],
+          policies: [],
         });
         return;
       }
-      response.status(agent.status).json(agent.payload);
+      const normalizedFilesPayload =
+        agent.payload &&
+        typeof agent.payload === 'object' &&
+        Array.isArray(agent.payload.policies) &&
+        !Array.isArray(agent.payload.files)
+          ? { ...agent.payload, files: agent.payload.policies }
+          : agent.payload;
+      response.status(agent.status).json(normalizedFilesPayload);
     }),
   );
 
@@ -1648,7 +3151,7 @@ export function registerSim2RealBoardStationRoutes(
       if (!resolved) return;
       if (!requirePermission(request, response, 'edit-or-operate')) return;
       noStore(response);
-      if (!policyPlatformEnabled()) {
+      if (!policyPlatformEnabled(resolved.owner)) {
         sendApiError(
           response,
           409,
@@ -1770,7 +3273,25 @@ export function registerSim2RealBoardStationRoutes(
         );
         return;
       }
-      response.status(agent.status).json(agent.payload);
+      const stagePayload =
+        agent.status >= 200 &&
+        agent.status < 300 &&
+        agent.payload &&
+        typeof agent.payload === 'object' &&
+        agent.payload.ok === true
+          ? {
+              ...agent.payload,
+              filename:
+                typeof agent.payload.filename === 'string' ? agent.payload.filename : filename,
+              file:
+                typeof agent.payload.file === 'string'
+                  ? agent.payload.file
+                  : typeof agent.payload.path === 'string'
+                    ? agent.payload.path
+                    : filename,
+            }
+          : agent.payload;
+      response.status(agent.status).json(stagePayload);
     }),
   );
 
@@ -1782,7 +3303,7 @@ export function registerSim2RealBoardStationRoutes(
       if (!resolved) return;
       if (!requirePermission(request, response, SIM2REAL_PERMISSIONS.operate)) return;
       noStore(response);
-      if (!policyPlatformEnabled()) {
+      if (!policyPlatformEnabled(resolved.owner)) {
         sendApiError(
           response,
           409,
@@ -1792,7 +3313,7 @@ export function registerSim2RealBoardStationRoutes(
         );
         return;
       }
-      if (!drivePlatformEnabled()) {
+      if (!drivePlatformEnabled(resolved.owner)) {
         sendApiError(
           response,
           409,
@@ -1866,7 +3387,7 @@ export function registerSim2RealBoardStationRoutes(
       if (!resolved) return;
       if (!requirePermission(request, response, SIM2REAL_PERMISSIONS.operate)) return;
       noStore(response);
-      if (!policyPlatformEnabled()) {
+      if (!policyPlatformEnabled(resolved.owner)) {
         sendApiError(
           response,
           409,

@@ -3,6 +3,7 @@ import * as fsSync from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
+import { isDeepStrictEqual } from 'node:util';
 
 import type {
   Sim2RealDeploymentEventType,
@@ -21,9 +22,9 @@ import type {
   Sim2RealRunRecord,
   Sim2RealRunStatus,
   Sim2RealTelemetryRecord,
-  Sim2RealEvaluationStatus,
 } from '../../shared/sim2real.js';
 import { BUILTIN_MICRODUCK_MODEL, BUILTIN_ORIGINBOT_MODEL } from '../../shared/sim2real.js';
+import { platformSetting } from './platform-config.js';
 import { Sim2RealError } from './sim2real-errors.js';
 import { emitSim2RealEvent } from './sim2real-events.js';
 import {
@@ -34,23 +35,56 @@ import {
   type Sim2RealFeedbackRecord,
 } from './workspace-feedback.js';
 import { redactInternalError } from './http-helpers.js';
-import { validateRunForDeployment } from './release-evidence.js';
+import {
+  DATASET_STATUS_TRANSITIONS,
+  assertArtifactStatusTransition,
+  assertDatasetStatusTransition,
+  assertDeploymentApprovalEvidence,
+  assertDeploymentStatusTransition,
+  assertEvaluationStatusTransition,
+  artifactImmutableFingerprint,
+  assertDeploymentCreateLineage,
+  createLineageEntities,
+  normalizeArtifactCreate,
+  normalizeEvaluationCreate,
+  type LineageEntities,
+} from './ledger-invariants.js';
 import { isWebCloudDeployment, resolveDataDir } from './standalone-adapters.js';
+import {
+  computeWorkerHealthPatch,
+  probeComputeWorker,
+  safeComputeHealthText,
+} from './compute-worker-health.js';
+import { normalizeComputeRunnerUrl } from './robogo-runner.js';
 import { acquireStorageLease } from './storage-lease.js';
+import {
+  configuredSim2RealStorageBackend,
+  getActiveExternalStoragePort,
+  resolveActiveExternalStoragePort,
+} from './storage-port-registry.js';
+import {
+  ARTIFACT_CAP,
+  ARTIFACT_LEDGER_CAP,
+  DATASET_CAP,
+  DATASET_LEDGER_CAP,
+  DEPLOYMENT_CAP,
+  DEPLOYMENT_LEDGER_CAP,
+  EVALUATION_CAP,
+  EVALUATION_LEDGER_CAP,
+  LEDGER_VERSION,
+  MODEL_CAP,
+  MODEL_LEDGER_CAP,
+  PROJECT_CAP,
+  PROJECT_LEDGER_CAP,
+  PUBLIC_RUN_LIST_CAP,
+  RUN_CAP,
+  SIM2REAL_TELEMETRY_RECORD_CAP,
+  arrayOf,
+  isRecord,
+  validLedgerShape,
+} from './ledger-schema.js';
 
-const LEDGER_VERSION = 1 as const;
-const MODEL_CAP = 100;
-// Keep a longer server-side run ledger so an old idempotency key cannot
-// unexpectedly launch a second billable job after the UI list is trimmed.
-const RUN_CAP = 10_000;
-const PUBLIC_RUN_LIST_CAP = 200;
-const DEPLOYMENT_CAP = 200;
-const PROJECT_CAP = 100;
-const DATASET_CAP = 500;
-const ARTIFACT_CAP = 2_000;
-const EVALUATION_CAP = 2_000;
-// Granular user feedback (G15): small, bounded, FIFO-trimmed in the ledger.
-const FEEDBACK_CAP = 500;
+export { SIM2REAL_TELEMETRY_RECORD_CAP } from './ledger-schema.js';
 export const DEFAULT_ACTIVE_RUN_CAP = 4;
 // A reservation that never receives a runner id (for example, a process
 // crash between submit and ledger update) must not occupy an account slot
@@ -63,13 +97,14 @@ export const MAX_ACTIVE_RUN_TTL_SECONDS = 7 * 24 * 60 * 60;
 export const DEFAULT_COMPUTE_HEALTH_TTL_SECONDS = 10 * 60;
 export const MIN_COMPUTE_HEALTH_TTL_SECONDS = 30;
 export const MAX_COMPUTE_HEALTH_TTL_SECONDS = 24 * 60 * 60;
+// A worker that cannot confirm an active run can never report its terminal
+// state; the default outlasts a tunnel outage so only stranded runs close.
+export const DEFAULT_WORKER_LOST_TTL_SECONDS = 60 * 60;
+export const MIN_WORKER_LOST_TTL_SECONDS = 60;
+export const MAX_WORKER_LOST_TTL_SECONDS = 7 * 24 * 60 * 60;
 /** JSON ledger guard for the single-instance MVP store. */
 export const SIM2REAL_LEDGER_MAX_BYTES = 768 * 1024 * 1024;
 const READINESS_CACHE_TTL_MS = 5_000;
-// Keep an explicit ledger guard, but reject once it is reached. Never trim
-// accepted telemetry silently: replay/evaluation must either see the whole
-// accepted history or receive a clear quota error.
-export const SIM2REAL_TELEMETRY_RECORD_CAP = 100_000;
 // A JSON ledger is intentionally a single-instance MVP store. Bound both
 // sample count and serialized bytes so one tenant cannot grow a run (or the
 // whole account ledger) without limit through many individually valid chunks.
@@ -86,7 +121,7 @@ export const SIM2REAL_TELEMETRY_LIMITS = Object.freeze({
  * a small safe default instead of disabling the guard accidentally.
  */
 export function sim2RealActiveRunLimit(): number {
-  const raw = String(process.env.RDK_SIM2REAL_MAX_ACTIVE_RUNS ?? '').trim();
+  const raw = String(platformSetting('RDK_SIM2REAL_MAX_ACTIVE_RUNS') ?? '').trim();
   if (!raw) return DEFAULT_ACTIVE_RUN_CAP;
   const parsed = Number(raw);
   return Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= 100
@@ -95,7 +130,7 @@ export function sim2RealActiveRunLimit(): number {
 }
 
 export function sim2RealActiveRunTtlSeconds(): number {
-  const raw = String(process.env.RDK_SIM2REAL_ACTIVE_RUN_TTL_SECONDS ?? '').trim();
+  const raw = String(platformSetting('RDK_SIM2REAL_ACTIVE_RUN_TTL_SECONDS') ?? '').trim();
   if (!raw) return DEFAULT_ACTIVE_RUN_TTL_SECONDS;
   const parsed = Number(raw);
   return Number.isSafeInteger(parsed) &&
@@ -110,7 +145,7 @@ export function sim2RealActiveRunTtlSeconds(): number {
  * back to the safe default rather than disabling the freshness gate.
  */
 export function sim2RealComputeHealthTtlSeconds(): number {
-  const raw = String(process.env.RDK_SIM2REAL_COMPUTE_HEALTH_TTL_SECONDS ?? '').trim();
+  const raw = String(platformSetting('RDK_SIM2REAL_COMPUTE_HEALTH_TTL_SECONDS') ?? '').trim();
   if (!raw) return DEFAULT_COMPUTE_HEALTH_TTL_SECONDS;
   const parsed = Number(raw);
   return Number.isSafeInteger(parsed) &&
@@ -118,6 +153,18 @@ export function sim2RealComputeHealthTtlSeconds(): number {
     parsed <= MAX_COMPUTE_HEALTH_TTL_SECONDS
     ? parsed
     : DEFAULT_COMPUTE_HEALTH_TTL_SECONDS;
+}
+
+/** How long an active run may stay unconfirmed by its worker before it is closed. */
+export function sim2RealWorkerLostTtlSeconds(): number {
+  const raw = String(platformSetting('RDK_SIM2REAL_WORKER_LOST_TTL_SECONDS') ?? '').trim();
+  if (!raw) return DEFAULT_WORKER_LOST_TTL_SECONDS;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) &&
+    parsed >= MIN_WORKER_LOST_TTL_SECONDS &&
+    parsed <= MAX_WORKER_LOST_TTL_SECONDS
+    ? parsed
+    : DEFAULT_WORKER_LOST_TTL_SECONDS;
 }
 
 /** Whether an account-owned worker has a recent, successful health lease. */
@@ -144,7 +191,7 @@ let retentionWarningLogged = false;
  * operator policy and must never turn a normal ingest into a request error.
  */
 export function sim2RealTelemetryRetentionDays(): number {
-  const raw = String(process.env.RDK_SIM2REAL_TELEMETRY_RETENTION_DAYS ?? '').trim();
+  const raw = String(platformSetting('RDK_SIM2REAL_TELEMETRY_RETENTION_DAYS') ?? '').trim();
   if (!raw) return 0;
   const parsed = Number(raw);
   if (
@@ -232,8 +279,18 @@ interface Sim2RealLedger {
 
 export interface Sim2RealStorageInfo {
   mode: 'local-server' | 'external-required';
+  backend?: 'file-ledger' | 'postgres';
   writable: boolean;
+  readable?: boolean;
+  readOnly?: boolean;
   message: string;
+}
+
+export function isSim2RealStorageReadOnly(): boolean {
+  return (
+    String(process.env.RDK_SIM2REAL_STORAGE_READ_ONLY ?? '').trim() === '1' ||
+    String(process.env.RDK_SIM2REAL_STANDBY_MODE ?? '').trim() === '1'
+  );
 }
 
 function configuredStorageRoot(): string {
@@ -241,11 +298,27 @@ function configuredStorageRoot(): string {
 }
 
 export function sim2RealStorageInfo(): Sim2RealStorageInfo {
+  const external = getActiveExternalStoragePort();
+  if (external) return external.info();
+  if (configuredSim2RealStorageBackend() === 'postgres') {
+    return {
+      mode: 'external-required',
+      backend: 'postgres',
+      writable: false,
+      readable: false,
+      readOnly: isSim2RealStorageReadOnly(),
+      message:
+        '已配置 RDK_SIM2REAL_STORAGE_BACKEND=postgres，但 PostgreSQL StoragePort 尚未初始化。',
+    };
+  }
   const root = configuredStorageRoot();
+  const readOnly = isSim2RealStorageReadOnly();
   if (isWebCloudDeployment() && !root) {
     return {
       mode: 'external-required',
       writable: false,
+      readable: false,
+      readOnly,
       message:
         'Web Cloud requires an explicit RDK_SIM2REAL_STORAGE_DIR or a future object-store adapter; no shared disk is used implicitly.',
     };
@@ -254,7 +327,30 @@ export function sim2RealStorageInfo(): Sim2RealStorageInfo {
     return {
       mode: 'local-server',
       writable: false,
+      readable: false,
+      readOnly,
       message: '未配置 sim2real 台账目录；请设置 RDK_SIM2REAL_STORAGE_DIR。',
+    };
+  }
+  if (readOnly) {
+    try {
+      fsSync.accessSync(root, fsSync.constants.R_OK);
+    } catch {
+      return {
+        mode: isWebCloudDeployment() ? 'external-required' : 'local-server',
+        writable: false,
+        readable: false,
+        readOnly: true,
+        message: 'sim2real 只读/热备台账目录不可读；请检查挂载点和服务用户权限。',
+      };
+    }
+    return {
+      mode: 'local-server',
+      writable: false,
+      readable: true,
+      readOnly: true,
+      message:
+        '实例处于只读/热备模式（RDK_SIM2REAL_STORAGE_READ_ONLY=1 / RDK_SIM2REAL_STANDBY_MODE=1）；允许读取既有台账，写操作 fail-closed 且不获取写者租约。',
     };
   }
   try {
@@ -267,12 +363,16 @@ export function sim2RealStorageInfo(): Sim2RealStorageInfo {
     return {
       mode: isWebCloudDeployment() ? 'external-required' : 'local-server',
       writable: false,
+      readable: false,
+      readOnly: false,
       message: 'sim2real 台账目录不可读写；请检查挂载点和服务用户权限。',
     };
   }
   return {
     mode: 'local-server',
     writable: true,
+    readable: true,
+    readOnly: false,
     message:
       'Metadata is stored in an owner-scoped local ledger; model binaries are not executed by this service.',
   };
@@ -300,6 +400,42 @@ let readinessCache: {
   info: Sim2RealStorageInfo;
 } | null = null;
 let writeChain: Promise<void> = Promise.resolve();
+let ledgerTempSeq = 0;
+
+type PendingFlushWaiter = {
+  resolve: () => void;
+  reject: (error: unknown) => void;
+};
+
+type QueuedLedgerFlush = {
+  file: string;
+  ledger: Sim2RealLedger;
+  waiters: PendingFlushWaiter[];
+};
+
+let activeLedgerFlush: {
+  file: string;
+  ledger: Sim2RealLedger;
+  promise: Promise<void>;
+} | null = null;
+let queuedLedgerFlush: QueuedLedgerFlush | null = null;
+let ledgerCommitCount = 0;
+let ledgerDiskFlushCount = 0;
+
+/** Diagnostic counters showing how effectively concurrent ledger mutations coalesce. */
+export function sim2RealLedgerWriteStats(): {
+  commits: number;
+  diskFlushes: number;
+  activeFlush: boolean;
+  queuedWaiters: number;
+} {
+  return {
+    commits: ledgerCommitCount,
+    diskFlushes: ledgerDiskFlushCount,
+    activeFlush: activeLedgerFlush !== null,
+    queuedWaiters: queuedLedgerFlush?.waiters.length ?? 0,
+  };
+}
 
 function ledgerQuotaError(size: number): Error {
   const error = new Sim2RealError('sim2real_storage_quota_exceeded');
@@ -329,270 +465,77 @@ function emptyLedger(): Sim2RealLedger {
   };
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+/**
+ * Lazy read-only indexes keyed to an immutable `Sim2RealLedger` snapshot.
+ *
+ * Because every mutation publishes a brand-new ledger object and replaces the
+ * cache pointer, attaching read indexes via a `WeakMap` gives O(1) id lookups
+ * and O(ownerRows) tenant listings under 20–50 concurrent users with zero stale
+ * index risk and automatic garbage collection of superseded snapshots.
+ */
+type LedgerReadIndex = {
+  modelsByOwner: Map<string, StoredModel[]>;
+  projectsByOwner: Map<string, StoredProject[]>;
+  projectsById: Map<string, StoredProject>;
+  datasetsByOwner: Map<string, StoredDataset[]>;
+  datasetsById: Map<string, StoredDataset>;
+  runsByOwner: Map<string, StoredRun[]>;
+  runsById: Map<string, StoredRun>;
+  artifactsByOwner: Map<string, StoredArtifact[]>;
+  artifactsById: Map<string, StoredArtifact>;
+  evaluationsByOwner: Map<string, StoredEvaluation[]>;
+  evaluationsById: Map<string, StoredEvaluation>;
+  deploymentsByOwner: Map<string, StoredDeployment[]>;
+  deploymentsById: Map<string, StoredDeployment>;
+};
+
+const ledgerReadIndexes = new WeakMap<Sim2RealLedger, LedgerReadIndex>();
+
+function indexByOwnerAndId<T extends { id: string; owner?: string }>(
+  items: readonly T[],
+): { byOwner: Map<string, T[]>; byId: Map<string, T> } {
+  const byOwner = new Map<string, T[]>();
+  const byId = new Map<string, T>();
+  for (const item of items) {
+    const ownerKey = item.owner ?? '';
+    let bucket = byOwner.get(ownerKey);
+    if (!bucket) {
+      bucket = [];
+      byOwner.set(ownerKey, bucket);
+    }
+    bucket.push(item);
+    if (!byId.has(item.id)) byId.set(item.id, item);
+  }
+  return { byOwner, byId };
 }
 
-function arrayOf<T>(value: unknown): T[] {
-  return Array.isArray(value) ? (value as T[]) : [];
-}
-
-function validRecordArray(
-  value: unknown,
-  required: readonly string[],
-  nestedArray?: string,
-): value is Array<Record<string, unknown>> {
-  return (
-    Array.isArray(value) &&
-    value.every((item) => {
-      if (!isRecord(item)) return false;
-      if (required.some((key) => typeof item[key] !== 'string' || !String(item[key]).trim())) {
-        return false;
-      }
-      return nestedArray ? Array.isArray(item[nestedArray]) : true;
-    })
-  );
-}
-
-function validLedgerShape(value: Record<string, unknown>): boolean {
-  if (value.version !== LEDGER_VERSION) return false;
-  // `manifest` is a nested object, not an array; validate its shape in the
-  // explicit check below. Passing it as `nestedArray` would reject every
-  // otherwise valid ledger as soon as a custom model was persisted.
-  if (!validRecordArray(value.models, ['id', 'createdAt', 'updatedAt'])) return false;
-  if ((value.models as unknown[]).length > MODEL_CAP) return false;
-  if (!value.models.every((item) => isRecord(item.manifest))) return false;
-  if (
-    !validRecordArray(value.runs, ['id', 'modelId', 'backend', 'status', 'summary', 'createdAt'])
-  ) {
-    return false;
-  }
-  if ((value.runs as unknown[]).length > RUN_CAP) return false;
-  if (
-    !validRecordArray(value.deployments, [
-      'id',
-      'modelId',
-      'deviceId',
-      'targetPlatform',
-      'mode',
-      'status',
-      'summary',
-      'createdAt',
-      'updatedAt',
-    ])
-  ) {
-    return false;
-  }
-  if ((value.deployments as unknown[]).length > DEPLOYMENT_CAP) return false;
-  if (
-    !(value.deployments as Array<Record<string, unknown>>).every((deployment) => {
-      if (deployment.history === undefined) return true;
-      return (
-        Array.isArray(deployment.history) &&
-        deployment.history.length <= 100 &&
-        deployment.history.every(
-          (event) =>
-            isRecord(event) &&
-            ['id', 'type', 'status', 'summary', 'createdAt'].every(
-              (key) => typeof event[key] === 'string' && String(event[key]).trim(),
-            ),
-        )
-      );
-    })
-  )
-    return false;
-  if (
-    !(value.deployments as Array<Record<string, unknown>>).every((deployment) => {
-      if (deployment.approval === undefined) return true;
-      if (!isRecord(deployment.approval)) return false;
-      const approval = deployment.approval;
-      return (
-        ['pending', 'approved', 'rejected'].includes(String(approval.status)) &&
-        typeof approval.requestedAt === 'string' &&
-        (approval.requestedBy === undefined || typeof approval.requestedBy === 'string') &&
-        (approval.decidedAt === undefined || typeof approval.decidedAt === 'string') &&
-        (approval.decidedBy === undefined || typeof approval.decidedBy === 'string') &&
-        (approval.note === undefined || typeof approval.note === 'string')
-      );
-    })
-  )
-    return false;
-  // Telemetry rows come in two shapes: legacy inline rows carry their samples
-  // array; shard-backed index rows deliberately omit it. Accept either.
-  const telemetryRowsOk =
-    Array.isArray(value.telemetry) &&
-    value.telemetry.every((item) => {
-      if (!isRecord(item)) return false;
-      if (
-        ['id', 'runId', 'source', 'receivedAt'].some(
-          (key) => typeof item[key] !== 'string' || !String(item[key]).trim(),
-        )
-      ) {
-        return false;
-      }
-      // Attestation is a server-derived provenance bit.  Keep the ledger
-      // parser strict so a hand-edited/corrupt row cannot turn into release
-      // evidence by carrying a truthy string or number.
-      if (item.attested !== undefined && typeof item.attested !== 'boolean') return false;
-      return item.samples === undefined || Array.isArray(item.samples);
-    });
-  if (!telemetryRowsOk) {
-    return false;
-  }
-  if ((value.telemetry as unknown[]).length > SIM2REAL_TELEMETRY_RECORD_CAP) return false;
-  if (value.projects !== undefined && !Array.isArray(value.projects)) return false;
-  if (value.datasets !== undefined && !Array.isArray(value.datasets)) return false;
-  if (value.artifacts !== undefined && !Array.isArray(value.artifacts)) return false;
-  if (value.evaluations !== undefined && !Array.isArray(value.evaluations)) return false;
-  if (value.computeResources !== undefined && !Array.isArray(value.computeResources)) return false;
-  // Feedback (G15) is optional in ledger shape so pre-existing ledgers keep
-  // parsing; entries are filtered by the closed-shape guard at read/write time.
-  if (value.feedback !== undefined && !Array.isArray(value.feedback)) return false;
-  if (Array.isArray(value.projects) && value.projects.length > PROJECT_CAP) return false;
-  if (Array.isArray(value.datasets) && value.datasets.length > DATASET_CAP) return false;
-  if (Array.isArray(value.artifacts) && value.artifacts.length > ARTIFACT_CAP) return false;
-  if (Array.isArray(value.evaluations) && value.evaluations.length > EVALUATION_CAP) return false;
-  if (Array.isArray(value.feedback) && value.feedback.length > FEEDBACK_CAP) return false;
-  if (Array.isArray(value.computeResources) && value.computeResources.length > 100) return false;
-  if (Array.isArray(value.projects)) {
-    if (!validRecordArray(value.projects, ['id', 'name', 'slug', 'createdAt', 'updatedAt']))
-      return false;
-    if (
-      !(value.projects as Array<Record<string, unknown>>).every(
-        (item) =>
-          Array.isArray(item.modelIds) &&
-          Array.isArray(item.datasetIds) &&
-          (item.modelIds as unknown[]).every((id) => typeof id === 'string') &&
-          (item.datasetIds as unknown[]).every((id) => typeof id === 'string'),
-      )
-    )
-      return false;
-  }
-  if (
-    Array.isArray(value.datasets) &&
-    !validRecordArray(value.datasets, ['id', 'name', 'createdAt', 'updatedAt'])
-  )
-    return false;
-  if (
-    Array.isArray(value.datasets) &&
-    !(value.datasets as Array<Record<string, unknown>>).every(
-      (item) =>
-        item.status === undefined ||
-        ['registered', 'ready', 'revoked'].includes(String(item.status)),
-    )
-  )
-    return false;
-  if (
-    Array.isArray(value.artifacts) &&
-    !validRecordArray(value.artifacts, [
-      'id',
-      'artifactId',
-      'version',
-      'name',
-      'role',
-      'kind',
-      'format',
-      'ref',
-      'sha256',
-      'status',
-      'createdAt',
-      'updatedAt',
-    ])
-  )
-    return false;
-  if (
-    Array.isArray(value.artifacts) &&
-    !(value.artifacts as Array<Record<string, unknown>>).every(
-      (item) =>
-        Array.isArray(item.datasetIds) &&
-        Array.isArray(item.evaluationIds) &&
-        (item.datasetIds as unknown[]).every((id) => typeof id === 'string') &&
-        (item.evaluationIds as unknown[]).every((id) => typeof id === 'string'),
-    )
-  )
-    return false;
-  if (
-    Array.isArray(value.artifacts) &&
-    !(value.artifacts as Array<Record<string, unknown>>).every((item) =>
-      ['draft', 'validated', 'published', 'revoked'].includes(String(item.status)),
-    )
-  )
-    return false;
-  if (
-    Array.isArray(value.evaluations) &&
-    !validRecordArray(value.evaluations, [
-      'id',
-      'runId',
-      'modelId',
-      'status',
-      'summary',
-      'source',
-      'createdAt',
-      'updatedAt',
-    ])
-  )
-    return false;
-  if (
-    Array.isArray(value.evaluations) &&
-    !(value.evaluations as Array<Record<string, unknown>>).every(
-      (item) =>
-        Array.isArray(item.datasetIds) &&
-        (item.datasetIds as unknown[]).every((id) => typeof id === 'string'),
-    )
-  )
-    return false;
-  if (
-    Array.isArray(value.evaluations) &&
-    !(value.evaluations as Array<Record<string, unknown>>).every((item) =>
-      ['pending', 'running', 'passed', 'failed', 'invalid'].includes(String(item.status)),
-    )
-  )
-    return false;
-  // Freshness metadata is server-owned. Keep the parser strict so a hand
-  // edited ledger cannot make an old evaluation look current or attach an
-  // invalid revision to a run.
-  if (
-    !(value.runs as Array<Record<string, unknown>>).every(
-      (item) =>
-        (item.telemetryRevision === undefined ||
-          (typeof item.telemetryRevision === 'string' &&
-            /^[a-f0-9]{64}$/i.test(item.telemetryRevision))) &&
-        (item.evaluationId === undefined || typeof item.evaluationId === 'string'),
-    )
-  )
-    return false;
-  if (
-    Array.isArray(value.evaluations) &&
-    !(value.evaluations as Array<Record<string, unknown>>).every(
-      (item) =>
-        (item.telemetryRevision === undefined ||
-          (typeof item.telemetryRevision === 'string' &&
-            /^[a-f0-9]{64}$/i.test(item.telemetryRevision))) &&
-        (item.stale === undefined || typeof item.stale === 'boolean') &&
-        (item.staleAt === undefined || typeof item.staleAt === 'string') &&
-        (item.staleReason === undefined || typeof item.staleReason === 'string'),
-    )
-  )
-    return false;
-  if (
-    Array.isArray(value.computeResources) &&
-    !validRecordArray(value.computeResources, [
-      'id',
-      'name',
-      'kind',
-      'runnerUrl',
-      'status',
-      'createdAt',
-      'updatedAt',
-    ])
-  )
-    return false;
-  // Sample-level validation applies only to legacy inline rows; shard-backed
-  // index rows have no samples here.
-  return (value.telemetry as Array<Record<string, unknown>>).every(
-    (item) =>
-      item.samples === undefined || (item.samples as unknown[]).every((sample) => isRecord(sample)),
-  );
+function ledgerReadIndex(ledger: Sim2RealLedger): LedgerReadIndex {
+  const cached = ledgerReadIndexes.get(ledger);
+  if (cached) return cached;
+  const models = indexByOwnerAndId(ledger.models);
+  const projects = indexByOwnerAndId(ledger.projects);
+  const datasets = indexByOwnerAndId(ledger.datasets);
+  const runs = indexByOwnerAndId(ledger.runs);
+  const artifacts = indexByOwnerAndId(ledger.artifacts);
+  const evaluations = indexByOwnerAndId(ledger.evaluations);
+  const deployments = indexByOwnerAndId(ledger.deployments);
+  const built: LedgerReadIndex = {
+    modelsByOwner: models.byOwner,
+    projectsByOwner: projects.byOwner,
+    projectsById: projects.byId,
+    datasetsByOwner: datasets.byOwner,
+    datasetsById: datasets.byId,
+    runsByOwner: runs.byOwner,
+    runsById: runs.byId,
+    artifactsByOwner: artifacts.byOwner,
+    artifactsById: artifacts.byId,
+    evaluationsByOwner: evaluations.byOwner,
+    evaluationsById: evaluations.byId,
+    deploymentsByOwner: deployments.byOwner,
+    deploymentsById: deployments.byId,
+  };
+  ledgerReadIndexes.set(ledger, built);
+  return built;
 }
 
 /**
@@ -602,8 +545,14 @@ function validLedgerShape(value: Record<string, unknown>): boolean {
  * not advertised as ready.
  */
 export async function sim2RealStorageReadiness(): Promise<Sim2RealStorageInfo> {
+  const external = getActiveExternalStoragePort();
+  if (external) return external.readiness();
+  if (configuredSim2RealStorageBackend() === 'postgres') {
+    return sim2RealStorageInfo();
+  }
   const info = sim2RealStorageInfo();
-  if (!info.writable) return info;
+  const canRead = info.writable || (info.readOnly === true && info.readable === true);
+  if (!canRead) return info;
   const file = ledgerPath();
   const now = Date.now();
   let stat: { size: number; mtimeMs: number };
@@ -620,6 +569,7 @@ export async function sim2RealStorageReadiness(): Promise<Sim2RealStorageInfo> {
     return {
       ...info,
       writable: false,
+      readable: false,
       message: 'sim2real 台账文件不可读或格式无效；请修复后再接收新任务。',
     };
   }
@@ -627,6 +577,7 @@ export async function sim2RealStorageReadiness(): Promise<Sim2RealStorageInfo> {
     const result = {
       ...info,
       writable: false,
+      readable: false,
       message: 'sim2real 台账超过单实例大小上限；请迁移到对象存储 adapter。',
     };
     readinessCache = { file, ...stat, checkedAt: now, info: result };
@@ -637,6 +588,7 @@ export async function sim2RealStorageReadiness(): Promise<Sim2RealStorageInfo> {
     readinessCache.file === file &&
     readinessCache.size === stat.size &&
     readinessCache.mtimeMs === stat.mtimeMs &&
+    readinessCache.info.readOnly === info.readOnly &&
     now - readinessCache.checkedAt < READINESS_CACHE_TTL_MS
   ) {
     return readinessCache.info;
@@ -656,6 +608,7 @@ export async function sim2RealStorageReadiness(): Promise<Sim2RealStorageInfo> {
     const result = {
       ...info,
       writable: false,
+      readable: false,
       message: 'sim2real 台账文件不可读或格式无效；请修复后再接收新任务。',
     };
     readinessCache = { file, ...stat, checkedAt: now, info: result };
@@ -670,7 +623,8 @@ async function readLedger(): Promise<Sim2RealLedger> {
   // A shared Web Cloud process must not silently read a process-local ledger.
   // The overview remains useful with the built-in reference model, while user
   // metadata becomes available only after an explicit shared storage mount.
-  if (!sim2RealStorageInfo().writable) {
+  const storage = sim2RealStorageInfo();
+  if (!storage.writable && !(storage.readOnly && storage.readable)) {
     // Do not cache this empty view. A transient permission/mount failure must
     // not poison the path after an operator repairs it, otherwise the first
     // subsequent write could overwrite a ledger that was present all along.
@@ -745,7 +699,7 @@ async function readLedger(): Promise<Sim2RealLedger> {
       const value: Sim2RealLedger = {
         version: LEDGER_VERSION,
         models: arrayOf<StoredModel>(parsed.models),
-        runs: arrayOf<StoredRun>(parsed.runs),
+        runs: arrayOf<StoredRun>(parsed.runs).map(compactStoredRunFingerprint),
         deployments: arrayOf<StoredDeployment>(parsed.deployments),
         telemetry: arrayOf<StoredTelemetry>(parsed.telemetry),
         projects: arrayOf<StoredProject>(parsed.projects),
@@ -789,17 +743,20 @@ async function readLedger(): Promise<Sim2RealLedger> {
   }
 }
 
-async function writeLedger(value: Sim2RealLedger): Promise<void> {
-  const file = ledgerPath();
+async function writeLedger(value: Sim2RealLedger, targetFile = ledgerPath()): Promise<void> {
+  if (isSim2RealStorageReadOnly()) {
+    throw new Sim2RealError('sim2real_storage_read_only');
+  }
+  const file = targetFile;
   await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   // Cross-process writer lease: every ledger write funnels through this
-  // function from inside `serialized(...)`, so this is the one choke point
-  // that (a) makes a second instance sharing the storage directory fail fast
-  // instead of overwriting the ledger and (b) refreshes the heartbeat on
-  // every successful write so a long-lived process is never mistaken for a
-  // dead one. A conflict throws before the first durable change is made.
+  // function from inside the single-writer serialization choke point, so it
+  // (a) makes a second instance sharing the storage directory fail fast
+  // instead of overwriting the ledger and (b) refreshes the heartbeat
+  // periodically so a long-lived process is never mistaken for a dead one.
   await acquireStorageLease(path.dirname(file));
-  const temporary = `${file}.${process.pid}.${Date.now()}.tmp`;
+  ledgerTempSeq = (ledgerTempSeq + 1) % 1_000_000;
+  const temporary = `${file}.${process.pid}.${Date.now()}.${ledgerTempSeq}.tmp`;
   // Compact JSON: the ledger is machine-owned and fully rewritten on every
   // write, so indentation bytes are pure I/O cost that scales with the whole
   // ledger on the hottest write path. Parsing is format-agnostic.
@@ -820,6 +777,7 @@ async function writeLedger(value: Sim2RealLedger): Promise<void> {
     await fs.rm(temporary, { force: true }).catch(() => undefined);
     throw error;
   }
+  ledgerDiskFlushCount += 1;
   // Capture the metadata of the newly renamed file so subsequent reads can
   // safely use the cache. If stat fails after a successful write, discard the
   // cache; the next operation will re-read the durable file instead of
@@ -844,13 +802,125 @@ async function writeLedger(value: Sim2RealLedger): Promise<void> {
   }
 }
 
-function serialized<T>(task: () => Promise<T>): Promise<T> {
+function runInMutationOrder<T>(task: () => Promise<T>): Promise<T> {
   const run = writeChain.then(task, task);
   writeChain = run.then(
     () => undefined,
     () => undefined,
   );
   return run;
+}
+
+function pumpLedgerFlush(): void {
+  if (activeLedgerFlush || !queuedLedgerFlush) return;
+  const batch = queuedLedgerFlush;
+  queuedLedgerFlush = null;
+  const promise = writeLedger(batch.ledger, batch.file).then(
+    () => {
+      activeLedgerFlush = null;
+      for (const waiter of batch.waiters) waiter.resolve();
+      pumpLedgerFlush();
+    },
+    (error: unknown) => {
+      activeLedgerFlush = null;
+      cache = null;
+      readinessCache = null;
+      for (const waiter of batch.waiters) waiter.reject(error);
+      // Any mutations queued on top of a failed base snapshot must also reject
+      // rather than silently writing over an unpersisted predecessor.
+      if (queuedLedgerFlush && queuedLedgerFlush.file === batch.file) {
+        const dependent = queuedLedgerFlush;
+        queuedLedgerFlush = null;
+        for (const waiter of dependent.waiters) waiter.reject(error);
+      }
+      pumpLedgerFlush();
+    },
+  );
+  activeLedgerFlush = { file: batch.file, ledger: batch.ledger, promise };
+}
+
+function enqueueLedgerFlush(file: string, nextLedger: Sim2RealLedger): Promise<void> {
+  ledgerCommitCount += 1;
+  const waiter = new Promise<void>((resolve, reject) => {
+    if (!queuedLedgerFlush || queuedLedgerFlush.file !== file) {
+      queuedLedgerFlush = { file, ledger: nextLedger, waiters: [{ resolve, reject }] };
+    } else {
+      queuedLedgerFlush.ledger = nextLedger;
+      queuedLedgerFlush.waiters.push({ resolve, reject });
+    }
+  });
+  pumpLedgerFlush();
+  return waiter;
+}
+
+async function drainPendingFlushes(): Promise<void> {
+  while (activeLedgerFlush || queuedLedgerFlush) {
+    if (!activeLedgerFlush && queuedLedgerFlush) pumpLedgerFlush();
+    const current = activeLedgerFlush?.promise;
+    if (!current) break;
+    await current.catch(() => undefined);
+  }
+}
+
+/**
+ * Durable group-commit mutator for pure ledger transitions.
+ *
+ * Logical validation and immutable state updates run strictly serialized in
+ * memory (microseconds), then concurrent writes coalesce into a single atomic
+ * tmp + fsync + rename cycle. Every caller still awaits the exact flush that
+ * persisted its mutation before resolving or emitting domain events.
+ */
+async function mutateLedger<T>(
+  mutator: (ledger: Sim2RealLedger) => {
+    ledger?: Sim2RealLedger;
+    result: T;
+    afterCommit?: () => void;
+    throwAfterCommit?: unknown;
+  },
+): Promise<T> {
+  if (isSim2RealStorageReadOnly()) {
+    throw new Sim2RealError('sim2real_storage_read_only');
+  }
+  let waiter: Promise<void> | null = null;
+  const outcome = await runInMutationOrder(async () => {
+    const file = ledgerPath();
+    if (
+      (activeLedgerFlush && activeLedgerFlush.file !== file) ||
+      (queuedLedgerFlush && queuedLedgerFlush.file !== file)
+    ) {
+      await drainPendingFlushes();
+    }
+    const base =
+      queuedLedgerFlush && queuedLedgerFlush.file === file
+        ? queuedLedgerFlush.ledger
+        : activeLedgerFlush && activeLedgerFlush.file === file
+          ? activeLedgerFlush.ledger
+          : await readLedger();
+    const step = mutator(base);
+    if (step.ledger && step.ledger !== base) {
+      waiter = enqueueLedgerFlush(file, step.ledger);
+    }
+    return {
+      result: step.result,
+      afterCommit: step.afterCommit,
+      throwAfterCommit: step.throwAfterCommit,
+    };
+  });
+  if (waiter) {
+    await waiter;
+  }
+  outcome.afterCommit?.();
+  if (outcome.throwAfterCommit !== undefined) {
+    throw outcome.throwAfterCommit;
+  }
+  return outcome.result;
+}
+
+function serialized<T>(task: () => Promise<T>): Promise<T> {
+  return runInMutationOrder(async () => {
+    await drainPendingFlushes();
+    return task();
+  });
 }
 
 // ---- telemetry NDJSON shards ----------------------------------------------
@@ -894,6 +964,7 @@ async function readTelemetryShard(
   runId: string,
   owner?: string,
   indexedIds?: ReadonlySet<string>,
+  onOrphan?: (record: TelemetryShardRecord) => void,
 ): Promise<TelemetryShardRecord[]> {
   const shard = telemetryShardPath(runId);
   if (!shard) return [];
@@ -913,7 +984,9 @@ async function readTelemetryShard(
     // the committed id set. The optional form preserves the low-level reader's
     // utility for migration/diagnostic callers that intentionally inspect all
     // lines.
-    if (record && (!indexedIds || indexedIds.has(record.id))) records.push(record);
+    if (!record) continue;
+    if (!indexedIds || indexedIds.has(record.id)) records.push(record);
+    else onOrphan?.(record);
   }
   return records;
 }
@@ -926,9 +999,8 @@ async function readTelemetryShard(
  * chunk). Shards are append-only NDJSON under the single-writer lease, so
  * (file stat, committed-index count) pins the exact visible row set: an
  * append, a retention prune or any index change moves at least one key part.
- * Retention-expired rows vary with wall-clock time rather than a write, so
- * the cache is only consulted while retention is disabled; the retention
- * path keeps the exact per-append recomputation.
+ * The run being appended is handled separately because its retention
+ * window may remove rows from the current transaction.
  */
 interface TelemetryShardUsage {
   shardSize: number;
@@ -1130,11 +1202,44 @@ async function rewriteTelemetryShardWithout(
 }
 
 function ensureWritable(): void {
-  if (!sim2RealStorageInfo().writable) throw new Sim2RealError('sim2real_storage_not_configured');
+  const info = sim2RealStorageInfo();
+  if (info.readOnly) throw new Sim2RealError('sim2real_storage_read_only');
+  if (!info.writable) throw new Sim2RealError('sim2real_storage_not_configured');
 }
 
 function ownerMatches(record: { owner?: string }, owner: string | undefined): boolean {
   return (record.owner ?? '') === (owner ?? '');
+}
+
+/**
+ * Project the tenant-visible slice of the ledger into the identity graph that
+ * the shared invariants consume. `ledger-invariants.ts` is the single source of
+ * truth for lineage/release-gate rules, so the file ledger and the PostgreSQL
+ * adapter cannot drift apart again.
+ */
+function lineageEntities(ledger: Sim2RealLedger, owner?: string): LineageEntities {
+  return createLineageEntities({
+    runs: ledger.runs.filter((item) => ownerMatches(item, owner)),
+    models: ledger.models.filter((item) => ownerMatches(item, owner)),
+    datasets: ledger.datasets.filter((item) => ownerMatches(item, owner)),
+    evaluations: ledger.evaluations.filter((item) => ownerMatches(item, owner)),
+    artifacts: ledger.artifacts.filter((item) => ownerMatches(item, owner)),
+  });
+}
+
+/** True when a new record would exceed the owner's quota or the ledger-wide ceiling. */
+function quotaReached(
+  records: readonly { owner?: string }[],
+  owner: string | undefined,
+  ownerCap: number,
+  ledgerCap: number,
+): boolean {
+  if (records.length >= ledgerCap) return true;
+  let owned = 0;
+  for (const item of records) {
+    if (ownerMatches(item, owner) && ++owned >= ownerCap) return true;
+  }
+  return false;
 }
 
 /**
@@ -1228,46 +1333,29 @@ function withoutComputeResourcePrivate(record: StoredComputeResource): Sim2RealC
   } as Sim2RealComputeResource;
 }
 
-const DEPLOYMENT_STATUS_TRANSITIONS: Readonly<
-  Record<Sim2RealDeploymentRecord['status'], readonly Sim2RealDeploymentRecord['status'][]>
-> = Object.freeze({
-  planned: ['planned', 'running', 'ready', 'blocked', 'failed', 'cancelled'],
-  running: ['running', 'ready', 'blocked', 'failed', 'cancelled'],
-  ready: ['ready', 'running', 'completed', 'blocked', 'cancelled'],
-  blocked: ['blocked', 'planned', 'running', 'failed', 'cancelled'],
-  failed: ['failed', 'planned', 'cancelled'],
-  completed: ['completed'],
-  cancelled: ['cancelled'],
-});
+const splitStorageWarned = new Set<string>();
 
-/** Dataset snapshots move forward through registration and readiness. */
-const DATASET_STATUS_TRANSITIONS: Readonly<
-  Record<Sim2RealDatasetStatus, readonly Sim2RealDatasetStatus[]>
-> = Object.freeze({
-  registered: ['registered', 'ready', 'revoked'],
-  ready: ['ready', 'revoked'],
-  revoked: ['revoked'],
-});
-
-/** Evaluation evidence is append-only once a terminal result is recorded. */
-const EVALUATION_STATUS_TRANSITIONS: Readonly<
-  Record<Sim2RealEvaluationStatus, readonly Sim2RealEvaluationStatus[]>
-> = Object.freeze({
-  pending: ['pending', 'running', 'failed', 'invalid'],
-  running: ['running', 'passed', 'failed', 'invalid'],
-  passed: ['passed'],
-  failed: ['failed'],
-  invalid: ['invalid'],
-});
-
-const ARTIFACT_STATUS_TRANSITIONS: Readonly<
-  Record<Sim2RealArtifactLifecycleStatus, readonly Sim2RealArtifactLifecycleStatus[]>
-> = Object.freeze({
-  draft: ['draft', 'validated', 'revoked'],
-  validated: ['validated', 'published', 'revoked'],
-  published: ['published', 'revoked'],
-  revoked: ['revoked'],
-});
+/**
+ * Telemetry chunks, the compute pool, lineage roll-ups and board-run records
+ * have no PostgreSQL projection yet: `db/postgres/003_control_plane_ledger.sql`
+ * only models models/projects/datasets/runs/artifacts/evaluations/deployments.
+ * While `RDK_SIM2REAL_STORAGE_BACKEND=postgres` these namespaces therefore keep
+ * writing the local JSON ledger, which silently splits control-plane data as
+ * soon as more than one instance runs.
+ *
+ * Failing closed here would break working single-instance deployments, so the
+ * half-migrated state is surfaced loudly instead of being silent. Tracked as
+ * follow-up work: add schema 004 + StoragePort methods, then delete this probe.
+ */
+function warnLocalOnlyNamespace(namespace: string): void {
+  if (configuredSim2RealStorageBackend() !== 'postgres') return;
+  if (splitStorageWarned.has(namespace)) return;
+  splitStorageWarned.add(namespace);
+  console.warn(
+    `[sim2real] ${namespace} 仍写入单机文件台账（PostgreSQL 后端暂无对应表）；` +
+      '多实例部署会出现控制面数据分裂，请仅在单实例下开启 postgres 后端。',
+  );
+}
 
 function copy<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -1430,18 +1518,20 @@ function assertTelemetryTimeline(
 }
 
 export async function listSim2RealModels(owner?: string): Promise<Sim2RealModelRecord[]> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.listModels(owner);
   const ledger = await readLedger();
-  const custom = ledger.models
-    .filter((item) => ownerMatches(item, owner))
+  const custom = (ledgerReadIndex(ledger).modelsByOwner.get(owner ?? '') ?? [])
     .slice(0, MODEL_CAP)
     .map((item) => copy(withoutOwner(item)) as Sim2RealModelRecord);
   return [copy(BUILTIN_MICRODUCK_MODEL), copy(BUILTIN_ORIGINBOT_MODEL), ...custom];
 }
 
 export async function listSim2RealProjects(owner?: string): Promise<Sim2RealProjectRecord[]> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.listProjects(owner);
   const ledger = await readLedger();
-  return ledger.projects
-    .filter((item) => ownerMatches(item, owner))
+  return (ledgerReadIndex(ledger).projectsByOwner.get(owner ?? '') ?? [])
     .slice(0, PROJECT_CAP)
     .map((item) => copy(withoutProjectPrivate(item)));
 }
@@ -1450,21 +1540,24 @@ export async function getSim2RealProject(
   id: string,
   owner?: string,
 ): Promise<Sim2RealProjectRecord | null> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.getProject(id, owner);
   const wanted = String(id ?? '').trim();
   if (!wanted) return null;
   const ledger = await readLedger();
-  const found = ledger.projects.find((item) => item.id === wanted && ownerMatches(item, owner));
-  return found ? copy(withoutProjectPrivate(found)) : null;
+  const found = ledgerReadIndex(ledger).projectsById.get(wanted);
+  return found && ownerMatches(found, owner) ? copy(withoutProjectPrivate(found)) : null;
 }
 
 export async function createSim2RealProject(
   input: Omit<Sim2RealProjectRecord, 'id' | 'createdAt' | 'updatedAt'>,
   owner?: string,
 ): Promise<Sim2RealProjectRecord> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.createProject(input, owner);
   ensureWritable();
-  return serialized(async () => {
-    const ledger = await readLedger();
-    if (ledger.projects.length >= PROJECT_CAP)
+  return mutateLedger((ledger) => {
+    if (quotaReached(ledger.projects, owner, PROJECT_CAP, PROJECT_LEDGER_CAP))
       throw new Sim2RealError('sim2real_storage_quota_exceeded');
     const duplicate = ledger.projects.some(
       (item) => ownerMatches(item, owner) && item.slug === input.slug,
@@ -1478,9 +1571,13 @@ export async function createSim2RealProject(
       updatedAt: now,
       ...(owner ? { owner } : {}),
     };
-    await writeLedger({ ...ledger, projects: [record, ...ledger.projects] });
-    void emitSim2RealEvent('project.created', record.id, withoutProjectPrivate(record), owner);
-    return copy(withoutProjectPrivate(record));
+    return {
+      ledger: { ...ledger, projects: [record, ...ledger.projects] },
+      result: copy(withoutProjectPrivate(record)),
+      afterCommit: () => {
+        void emitSim2RealEvent('project.created', record.id, withoutProjectPrivate(record), owner);
+      },
+    };
   });
 }
 
@@ -1491,11 +1588,12 @@ export async function updateSim2RealProject(
   >,
   owner?: string,
 ): Promise<Sim2RealProjectRecord | null> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.updateProject(id, patch, owner);
   ensureWritable();
-  return serialized(async () => {
-    const ledger = await readLedger();
+  return mutateLedger((ledger) => {
     const index = ledger.projects.findIndex((item) => item.id === id && ownerMatches(item, owner));
-    if (index < 0) return null;
+    if (index < 0) return { result: null };
     if (
       patch.slug &&
       ledger.projects.some(
@@ -1511,16 +1609,26 @@ export async function updateSim2RealProject(
     };
     const projects = [...ledger.projects];
     projects[index] = updated;
-    await writeLedger({ ...ledger, projects });
-    void emitSim2RealEvent('project.updated', updated.id, withoutProjectPrivate(updated), owner);
-    return copy(withoutProjectPrivate(updated));
+    return {
+      ledger: { ...ledger, projects },
+      result: copy(withoutProjectPrivate(updated)),
+      afterCommit: () => {
+        void emitSim2RealEvent(
+          'project.updated',
+          updated.id,
+          withoutProjectPrivate(updated),
+          owner,
+        );
+      },
+    };
   });
 }
 
 export async function listSim2RealDatasets(owner?: string): Promise<Sim2RealDatasetRecord[]> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.listDatasets(owner);
   const ledger = await readLedger();
-  return ledger.datasets
-    .filter((item) => ownerMatches(item, owner))
+  return (ledgerReadIndex(ledger).datasetsByOwner.get(owner ?? '') ?? [])
     .slice(0, DATASET_CAP)
     .map((item) => copy(withoutDatasetPrivate(item)));
 }
@@ -1529,9 +1637,10 @@ export async function createSim2RealDataset(
   input: Omit<Sim2RealDatasetRecord, 'id' | 'createdAt' | 'updatedAt'>,
   owner?: string,
 ): Promise<Sim2RealDatasetRecord> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.createDataset(input, owner);
   ensureWritable();
-  return serialized(async () => {
-    const ledger = await readLedger();
+  return mutateLedger((ledger) => {
     // Registration is deliberately a separate step from readiness. A client
     // cannot self-attest that an imported snapshot is ready at creation time;
     // promotion goes through updateSim2RealDatasetStatus after validation.
@@ -1564,7 +1673,7 @@ export async function createSim2RealDataset(
         }
       }
     }
-    if (ledger.datasets.length >= DATASET_CAP)
+    if (quotaReached(ledger.datasets, owner, DATASET_CAP, DATASET_LEDGER_CAP))
       throw new Sim2RealError('sim2real_storage_quota_exceeded');
     // A versioned dataset is an immutable snapshot.  Keep legacy unversioned
     // imports permissive, but never allow the same logical name/version to be
@@ -1587,9 +1696,13 @@ export async function createSim2RealDataset(
       updatedAt: now,
       ...(owner ? { owner } : {}),
     };
-    await writeLedger({ ...ledger, datasets: [record, ...ledger.datasets] });
-    void emitSim2RealEvent('dataset.created', record.id, withoutDatasetPrivate(record), owner);
-    return copy(withoutDatasetPrivate(record));
+    return {
+      ledger: { ...ledger, datasets: [record, ...ledger.datasets] },
+      result: copy(withoutDatasetPrivate(record)),
+      afterCommit: () => {
+        void emitSim2RealEvent('dataset.created', record.id, withoutDatasetPrivate(record), owner);
+      },
+    };
   });
 }
 
@@ -1597,11 +1710,13 @@ export async function getSim2RealDataset(
   id: string,
   owner?: string,
 ): Promise<Sim2RealDatasetRecord | null> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.getDataset(id, owner);
   const wanted = String(id ?? '').trim();
   if (!wanted) return null;
   const ledger = await readLedger();
-  const found = ledger.datasets.find((item) => item.id === wanted && ownerMatches(item, owner));
-  return found ? copy(withoutDatasetPrivate(found)) : null;
+  const found = ledgerReadIndex(ledger).datasetsById.get(wanted);
+  return found && ownerMatches(found, owner) ? copy(withoutDatasetPrivate(found)) : null;
 }
 
 /**
@@ -1614,21 +1729,17 @@ export async function updateSim2RealDatasetStatus(
   status: Sim2RealDatasetStatus,
   owner?: string,
 ): Promise<Sim2RealDatasetRecord | null> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.updateDatasetStatus(id, status, owner);
   ensureWritable();
-  return serialized(async () => {
-    const ledger = await readLedger();
+  return mutateLedger((ledger) => {
     const index = ledger.datasets.findIndex((item) => item.id === id && ownerMatches(item, owner));
-    if (index < 0) return null;
+    if (index < 0) return { result: null };
     const current = ledger.datasets[index];
-    if ((current.status ?? 'ready') === 'revoked' && status !== 'revoked') {
-      throw new Sim2RealError('sim2real_dataset_not_mutable');
-    }
+    assertDatasetStatusTransition(current, status);
     const currentStatus = current.status ?? 'ready';
-    if (!DATASET_STATUS_TRANSITIONS[currentStatus]?.includes(status)) {
-      throw new Sim2RealError('sim2real_dataset_transition_invalid');
-    }
     if (status === currentStatus && current.status === status) {
-      return copy(withoutDatasetPrivate(current));
+      return { result: copy(withoutDatasetPrivate(current)) };
     }
     const updated: StoredDataset = {
       ...current,
@@ -1637,9 +1748,18 @@ export async function updateSim2RealDatasetStatus(
     };
     const datasets = [...ledger.datasets];
     datasets[index] = updated;
-    await writeLedger({ ...ledger, datasets });
-    void emitSim2RealEvent('dataset.updated', updated.id, withoutDatasetPrivate(updated), owner);
-    return copy(withoutDatasetPrivate(updated));
+    return {
+      ledger: { ...ledger, datasets },
+      result: copy(withoutDatasetPrivate(updated)),
+      afterCommit: () => {
+        void emitSim2RealEvent(
+          'dataset.updated',
+          updated.id,
+          withoutDatasetPrivate(updated),
+          owner,
+        );
+      },
+    };
   });
 }
 
@@ -1658,37 +1778,6 @@ export interface Sim2RealArtifactCreateResult {
 export interface Sim2RealArtifactCreateOptions {
   idempotencyKey?: string;
   requestFingerprint?: string;
-}
-
-function artifactImmutableFingerprint(
-  input: Omit<Sim2RealArtifactRecord, 'id' | 'createdAt' | 'updatedAt'>,
-): string {
-  // Status/timestamps are lifecycle metadata; the payload identity is the
-  // logical version, digest, and all lineage/compatibility fields.
-  return JSON.stringify({
-    artifactId: input.artifactId,
-    version: input.version,
-    name: input.name,
-    role: input.role,
-    kind: input.kind,
-    format: input.format,
-    runtime: input.runtime ?? null,
-    workload: input.workload ?? null,
-    threads: input.threads ?? null,
-    targetPlatforms: input.targetPlatforms ?? [],
-    toolchainTarget: input.toolchainTarget ?? null,
-    acceleratorArchitecture: input.acceleratorArchitecture ?? null,
-    runtimePackage: input.runtimePackage ?? null,
-    ref: input.ref,
-    sha256: input.sha256.toLowerCase(),
-    sizeBytes: input.sizeBytes ?? null,
-    modelId: input.modelId ?? null,
-    runId: input.runId ?? null,
-    datasetIds: [...(input.datasetIds ?? [])].sort(),
-    evaluationIds: [...(input.evaluationIds ?? [])].sort(),
-    contractId: input.contractId ?? null,
-    metadata: input.metadata ?? null,
-  });
 }
 
 function visibleModelInLedger(ledger: Sim2RealLedger, modelId: string, owner?: string): boolean {
@@ -1723,102 +1812,15 @@ export async function createSim2RealArtifactWithResult(
   owner: string | undefined,
   options: Sim2RealArtifactCreateOptions = {},
 ): Promise<Sim2RealArtifactCreateResult> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.createArtifact(input, owner, options);
   ensureWritable();
-  return serialized(async () => {
-    const ledger = await readLedger();
-    const artifactId = String(input.artifactId ?? '').trim();
-    const version = String(input.version ?? '').trim();
-    if (!artifactId || !version || version.toLowerCase() === 'latest') {
-      throw artifactLineageError('artifactId/version is required and version=latest is forbidden');
-    }
-    if (!/^[a-zA-Z][a-zA-Z0-9._-]{0,127}$/.test(artifactId)) {
-      throw artifactLineageError('artifactId format is invalid');
-    }
-    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(version)) {
-      throw artifactLineageError('version format is invalid');
-    }
-    const datasetIds = [
-      ...new Set((input.datasetIds ?? []).map((id) => String(id).trim()).filter(Boolean)),
-    ];
-    const evaluationIds = [
-      ...new Set((input.evaluationIds ?? []).map((id) => String(id).trim()).filter(Boolean)),
-    ];
-    for (const datasetId of datasetIds) {
-      if (!ledger.datasets.some((item) => item.id === datasetId && ownerMatches(item, owner))) {
-        throw artifactLineageError(`dataset ${datasetId} does not belong to this account`);
-      }
-    }
-    for (const evaluationId of evaluationIds) {
-      if (
-        !ledger.evaluations.some((item) => item.id === evaluationId && ownerMatches(item, owner))
-      ) {
-        throw artifactLineageError(`evaluation ${evaluationId} does not belong to this account`);
-      }
-    }
-    let modelId = input.modelId?.trim() || undefined;
-    const runId = input.runId?.trim() || undefined;
-    if (runId) {
-      const run = ledger.runs.find((item) => item.id === runId && ownerMatches(item, owner));
-      if (!run) throw artifactLineageError(`run ${runId} does not belong to this account`);
-      if (modelId && modelId !== run.modelId) {
-        throw artifactLineageError('artifact modelId does not match run.modelId');
-      }
-      modelId = run.modelId;
-    }
-    if (modelId && !visibleModelInLedger(ledger, modelId, owner)) {
-      throw artifactLineageError(`model ${modelId} does not belong to this account`);
-    }
-    if (input.contractId && modelId) {
-      const model =
-        modelId === BUILTIN_MICRODUCK_MODEL.id
-          ? BUILTIN_MICRODUCK_MODEL
-          : modelId === BUILTIN_ORIGINBOT_MODEL.id
-            ? BUILTIN_ORIGINBOT_MODEL
-            : ledger.models.find((item) => item.id === modelId && ownerMatches(item, owner));
-      if (model && model.manifest.contract.id !== input.contractId) {
-        throw artifactLineageError('artifact contractId does not match model contract');
-      }
-    }
-    for (const evaluationId of evaluationIds) {
-      const evaluation = ledger.evaluations.find(
-        (item) => item.id === evaluationId && ownerMatches(item, owner),
-      );
-      if (
-        !evaluation ||
-        (modelId && evaluation.modelId !== modelId) ||
-        (runId && evaluation.runId !== runId) ||
-        (evaluation.status === 'passed' &&
-          (evaluation.attested !== true || evaluation.report?.replay?.attested !== true))
-      ) {
-        throw artifactLineageError(`evaluation ${evaluationId} does not match artifact lineage`);
-      }
-    }
-    const canonicalModel = modelId ? modelForRunLineage(ledger, modelId, owner) : null;
-    const canonicalContractId = canonicalModel?.manifest.contract.id;
-    // New registry rows always begin in draft. Publication is an explicit,
-    // auditable transition through updateSim2RealArtifactStatus; accepting a
-    // terminal status here would let an importer bypass validation entirely.
-    if (input.status !== undefined && input.status !== 'draft') {
-      throw artifactLineageError('new artifacts must start in draft status');
-    }
-    const normalized: Omit<Sim2RealArtifactRecord, 'id' | 'createdAt' | 'updatedAt'> = {
-      ...copy(input),
-      artifactId,
-      version,
-      ...(modelId ? { modelId } : {}),
-      ...(runId ? { runId } : {}),
-      datasetIds,
-      evaluationIds,
-      ...(input.contractId || !canonicalContractId ? {} : { contractId: canonicalContractId }),
-      sha256: String(input.sha256 ?? '').toLowerCase(),
-      status: 'draft',
-    };
-    if (!ARTIFACT_STATUS_TRANSITIONS[normalized.status]) {
-      throw new Sim2RealError('sim2real_artifact_lineage_invalid');
-    }
-    if (normalized.status === 'revoked') {
-      throw new Sim2RealError('sim2real_artifact_not_mutable');
-    }
+  return mutateLedger<Sim2RealArtifactCreateResult>((ledger) => {
+    const entities = lineageEntities(ledger, owner);
+    const normalized = normalizeArtifactCreate(input, entities);
+    const artifactId = normalized.artifactId;
+    const version = normalized.version;
+    const runId = normalized.runId;
     const idempotencyKey = String(options.idempotencyKey ?? '').trim();
     if (idempotencyKey) {
       const byKey = ledger.artifacts.find(
@@ -1832,7 +1834,7 @@ export async function createSim2RealArtifactWithResult(
         ) {
           throw new Sim2RealError('sim2real_artifact_idempotency_conflict');
         }
-        return { artifact: copy(withoutArtifactPrivate(byKey)), duplicate: true };
+        return { result: { artifact: copy(withoutArtifactPrivate(byKey)), duplicate: true } };
       }
     }
     const sameVersion = ledger.artifacts.find(
@@ -1843,9 +1845,9 @@ export async function createSim2RealArtifactWithResult(
       if (artifactImmutableFingerprint(sameVersion) !== artifactImmutableFingerprint(normalized)) {
         throw new Sim2RealError('sim2real_artifact_version_exists');
       }
-      return { artifact: copy(withoutArtifactPrivate(sameVersion)), duplicate: true };
+      return { result: { artifact: copy(withoutArtifactPrivate(sameVersion)), duplicate: true } };
     }
-    if (ledger.artifacts.length >= ARTIFACT_CAP) {
+    if (quotaReached(ledger.artifacts, owner, ARTIFACT_CAP, ARTIFACT_LEDGER_CAP)) {
       throw new Sim2RealError('sim2real_storage_quota_exceeded');
     }
     const now = new Date().toISOString();
@@ -1871,13 +1873,22 @@ export async function createSim2RealArtifactWithResult(
           : run,
       );
     }
-    await writeLedger({
-      ...ledger,
-      runs,
-      artifacts: [record, ...ledger.artifacts],
-    });
-    void emitSim2RealEvent('artifact.created', record.id, withoutArtifactPrivate(record), owner);
-    return { artifact: copy(withoutArtifactPrivate(record)), duplicate: false };
+    return {
+      ledger: {
+        ...ledger,
+        runs,
+        artifacts: [record, ...ledger.artifacts],
+      },
+      result: { artifact: copy(withoutArtifactPrivate(record)), duplicate: false },
+      afterCommit: () => {
+        void emitSim2RealEvent(
+          'artifact.created',
+          record.id,
+          withoutArtifactPrivate(record),
+          owner,
+        );
+      },
+    };
   });
 }
 
@@ -1889,9 +1900,10 @@ export async function createSim2RealArtifact(
 }
 
 export async function listSim2RealArtifacts(owner?: string): Promise<Sim2RealArtifactRecord[]> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.listArtifacts(owner);
   const ledger = await readLedger();
-  return ledger.artifacts
-    .filter((item) => ownerMatches(item, owner))
+  return (ledgerReadIndex(ledger).artifactsByOwner.get(owner ?? '') ?? [])
     .slice(0, ARTIFACT_CAP)
     .map((item) => copy(withoutArtifactPrivate(item)));
 }
@@ -1900,11 +1912,13 @@ export async function getSim2RealArtifact(
   id: string,
   owner?: string,
 ): Promise<Sim2RealArtifactRecord | null> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.getArtifact(id, owner);
   const wanted = String(id ?? '').trim();
   if (!wanted) return null;
   const ledger = await readLedger();
-  const found = ledger.artifacts.find((item) => item.id === wanted && ownerMatches(item, owner));
-  return found ? copy(withoutArtifactPrivate(found)) : null;
+  const found = ledgerReadIndex(ledger).artifactsById.get(wanted);
+  return found && ownerMatches(found, owner) ? copy(withoutArtifactPrivate(found)) : null;
 }
 
 /** Advance an artifact lifecycle marker without changing immutable payload. */
@@ -1914,42 +1928,15 @@ export async function updateSim2RealArtifactStatus(
   owner?: string,
   reason = '',
 ): Promise<Sim2RealArtifactRecord | null> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.updateArtifactStatus(id, status, owner, reason);
   ensureWritable();
-  return serialized(async () => {
-    const ledger = await readLedger();
+  return mutateLedger((ledger) => {
     const index = ledger.artifacts.findIndex((item) => item.id === id && ownerMatches(item, owner));
-    if (index < 0) return null;
+    if (index < 0) return { result: null };
     const current = ledger.artifacts[index];
-    if (!ARTIFACT_STATUS_TRANSITIONS[current.status]?.includes(status)) {
-      if (current.status === 'revoked' && status !== 'revoked') {
-        throw new Sim2RealError('sim2real_artifact_not_mutable');
-      }
-      throw new Sim2RealError('sim2real_artifact_lineage_invalid');
-    }
-    if (current.status === 'revoked' && status !== 'revoked') {
-      throw new Sim2RealError('sim2real_artifact_not_mutable');
-    }
-    if (status === 'published' && !current.sha256) {
-      throw artifactLineageError('published artifacts require sha256');
-    }
-    if (status === 'published' && current.evaluationIds.length) {
-      for (const evaluationId of current.evaluationIds) {
-        const evaluation = ledger.evaluations.find(
-          (item) => item.id === evaluationId && ownerMatches(item, owner),
-        );
-        if (
-          !evaluation ||
-          evaluation.status !== 'passed' ||
-          evaluation.attested !== true ||
-          evaluation.report?.replay?.attested !== true ||
-          (current.modelId && evaluation.modelId !== current.modelId) ||
-          (current.runId && evaluation.runId !== current.runId)
-        ) {
-          throw artifactLineageError('published artifacts require passed, attested evaluations');
-        }
-      }
-    }
-    if (status === current.status) return copy(withoutArtifactPrivate(current));
+    assertArtifactStatusTransition(current, status, lineageEntities(ledger, owner));
+    if (status === current.status) return { result: copy(withoutArtifactPrivate(current)) };
     const now = new Date().toISOString();
     const updated: StoredArtifact = {
       ...current,
@@ -1965,14 +1952,18 @@ export async function updateSim2RealArtifactStatus(
     };
     const artifacts = [...ledger.artifacts];
     artifacts[index] = updated;
-    await writeLedger({ ...ledger, artifacts });
-    void emitSim2RealEvent(
-      status === 'revoked' ? 'artifact.revoked' : 'artifact.updated',
-      updated.id,
-      withoutArtifactPrivate(updated),
-      owner,
-    );
-    return copy(withoutArtifactPrivate(updated));
+    return {
+      ledger: { ...ledger, artifacts },
+      result: copy(withoutArtifactPrivate(updated)),
+      afterCommit: () => {
+        void emitSim2RealEvent(
+          status === 'revoked' ? 'artifact.revoked' : 'artifact.updated',
+          updated.id,
+          withoutArtifactPrivate(updated),
+          owner,
+        );
+      },
+    };
   });
 }
 
@@ -2000,9 +1991,10 @@ export async function revokeSim2RealArtifact(
 }
 
 export async function listSim2RealEvaluations(owner?: string): Promise<Sim2RealEvaluationRecord[]> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.listEvaluations(owner);
   const ledger = await readLedger();
-  return ledger.evaluations
-    .filter((item) => ownerMatches(item, owner))
+  return (ledgerReadIndex(ledger).evaluationsByOwner.get(owner ?? '') ?? [])
     .slice(0, EVALUATION_CAP)
     .map((item) => copy(withoutEvaluationPrivate(item)));
 }
@@ -2011,11 +2003,13 @@ export async function getSim2RealEvaluation(
   id: string,
   owner?: string,
 ): Promise<Sim2RealEvaluationRecord | null> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.getEvaluation(id, owner);
   const wanted = String(id ?? '').trim();
   if (!wanted) return null;
   const ledger = await readLedger();
-  const found = ledger.evaluations.find((item) => item.id === wanted && ownerMatches(item, owner));
-  return found ? copy(withoutEvaluationPrivate(found)) : null;
+  const found = ledgerReadIndex(ledger).evaluationsById.get(wanted);
+  return found && ownerMatches(found, owner) ? copy(withoutEvaluationPrivate(found)) : null;
 }
 
 export interface Sim2RealEvaluationCreateResult {
@@ -2035,120 +2029,14 @@ export async function createSim2RealEvaluationWithResult(
   owner: string | undefined,
   options: Sim2RealEvaluationCreateOptions = {},
 ): Promise<Sim2RealEvaluationCreateResult> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.createEvaluation(input, owner, options);
   ensureWritable();
-  return serialized(async () => {
-    const ledger = await readLedger();
-    if (!EVALUATION_STATUS_TRANSITIONS[input.status]) {
-      throw new Sim2RealError('sim2real_evaluation_transition_invalid');
-    }
-    // Public registration is intentionally two-phase: a row starts pending,
-    // then a trusted evaluator advances it. The telemetry route may opt into
-    // an independently computed terminal result via the internal flag below.
-    if (!options.allowInitialTerminal && input.status !== 'pending') {
-      throw new Sim2RealError('sim2real_evaluation_transition_invalid');
-    }
-    if (!['platform', 'runner', 'import'].includes(input.source)) {
-      throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
-    }
-    if (input.source === 'import' && input.status === 'passed') {
-      throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
-    }
-    const run = ledger.runs.find((item) => item.id === input.runId && ownerMatches(item, owner));
-    if (!run || input.modelId !== run.modelId) {
-      throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
-    }
-    const requestedTelemetryRevision = String(input.telemetryRevision ?? '').trim();
-    if (requestedTelemetryRevision) {
-      if (!/^[a-f0-9]{64}$/i.test(requestedTelemetryRevision)) {
-        throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
-      }
-      // The evaluator and materializer are separate API operations for
-      // backwards compatibility, so bind a terminal record to the exact
-      // snapshot that the serialized evaluator observed. If ingest won the
-      // race in between, the run revision is cleared and this operation fails
-      // closed instead of publishing a result for an older snapshot.
-      if (run.telemetryRevision !== requestedTelemetryRevision) {
-        throw new Sim2RealError('sim2real_evaluation_stale');
-      }
-    } else if (
-      options.allowInitialTerminal &&
-      input.source === 'platform' &&
-      (input.status === 'passed' || input.status === 'failed') &&
-      run.telemetryRevision
-    ) {
-      // A platform terminal result for a run that already has a revision must
-      // carry that revision. This prevents a caller from bypassing the
-      // freshness binding by omitting the field.
-      throw new Sim2RealError('sim2real_evaluation_stale');
-    }
-    if (input.projectId && input.projectId !== run.projectId) {
-      throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
-    }
-    if (input.taskId && run.taskId && input.taskId !== run.taskId) {
-      throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
-    }
-    const model = modelForRunLineage(ledger, run.modelId, owner);
-    const canonicalContractId = model?.manifest.contract.id;
-    if (input.contractId && canonicalContractId && input.contractId !== canonicalContractId) {
-      throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
-    }
-    const datasetIds = [
-      ...new Set((input.datasetIds ?? []).map((id) => String(id).trim()).filter(Boolean)),
-    ];
-    for (const datasetId of datasetIds) {
-      const dataset = ledger.datasets.find(
-        (item) => item.id === datasetId && ownerMatches(item, owner),
-      );
-      if (!dataset || (dataset.status ?? 'ready') === 'revoked') {
-        throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
-      }
-      if (canonicalContractId && dataset.contractId && dataset.contractId !== canonicalContractId) {
-        throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
-      }
-    }
-    let artifact: StoredArtifact | undefined;
-    if (input.artifactId) {
-      artifact = ledger.artifacts.find(
-        (item) => item.id === input.artifactId && ownerMatches(item, owner),
-      );
-      if (
-        !artifact ||
-        artifact.status === 'revoked' ||
-        (artifact.modelId && artifact.modelId !== run.modelId) ||
-        (artifact.runId && artifact.runId !== run.id)
-      ) {
-        throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
-      }
-    }
-    if (input.seed !== undefined && (!Number.isSafeInteger(input.seed) || input.seed < 0)) {
-      throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
-    }
-    // `stale*` is server-owned metadata. Never accept it from a public body,
-    // even when an adapter forwards an object with extra properties.
-    const {
-      stale: _stale,
-      staleAt: _staleAt,
-      staleReason: _staleReason,
-      telemetryRevision: _telemetryRevision,
-      ...safeInput
-    } = copy(input) as Omit<Sim2RealEvaluationRecord, 'id' | 'createdAt' | 'updatedAt'>;
-    const normalized: Omit<Sim2RealEvaluationRecord, 'id' | 'createdAt' | 'updatedAt'> = {
-      ...safeInput,
-      runId: run.id,
-      modelId: run.modelId,
-      datasetIds,
-      ...(input.projectId || run.projectId ? { projectId: input.projectId ?? run.projectId } : {}),
-      ...(input.taskId || run.taskId ? { taskId: input.taskId ?? run.taskId } : {}),
-      ...(input.contractId || !canonicalContractId ? {} : { contractId: canonicalContractId }),
-      ...(requestedTelemetryRevision ? { telemetryRevision: requestedTelemetryRevision } : {}),
-      summary:
-        String(input.summary ?? '')
-          .trim()
-          .slice(0, 500) || '评测记录已登记。',
-    };
-    if (normalized.attested !== undefined && typeof normalized.attested !== 'boolean') {
-      throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
-    }
+  return mutateLedger<Sim2RealEvaluationCreateResult>((ledger) => {
+    const normalized = normalizeEvaluationCreate(input, lineageEntities(ledger, owner), {
+      allowInitialTerminal: options.allowInitialTerminal,
+    });
+    const runId = normalized.runId;
     const idempotencyKey = String(options.idempotencyKey ?? '').trim();
     if (idempotencyKey) {
       const existing = ledger.evaluations.find(
@@ -2162,10 +2050,12 @@ export async function createSim2RealEvaluationWithResult(
         ) {
           throw new Sim2RealError('sim2real_evaluation_idempotency_conflict');
         }
-        return { evaluation: copy(withoutEvaluationPrivate(existing)), duplicate: true };
+        return {
+          result: { evaluation: copy(withoutEvaluationPrivate(existing)), duplicate: true },
+        };
       }
     }
-    if (ledger.evaluations.length >= EVALUATION_CAP) {
+    if (quotaReached(ledger.evaluations, owner, EVALUATION_CAP, EVALUATION_LEDGER_CAP)) {
       throw new Sim2RealError('sim2real_storage_quota_exceeded');
     }
     const now = new Date().toISOString();
@@ -2183,23 +2073,28 @@ export async function createSim2RealEvaluationWithResult(
       ...(options.requestFingerprint ? { _requestFingerprint: options.requestFingerprint } : {}),
     };
     const runs = ledger.runs.map((item) =>
-      item.id === run.id && ownerMatches(item, owner) ? { ...item, evaluationId: record.id } : item,
+      item.id === runId && ownerMatches(item, owner) ? { ...item, evaluationId: record.id } : item,
     );
-    const artifacts = artifact
+    const artifactId = normalized.artifactId;
+    const artifacts = artifactId
       ? ledger.artifacts.map((item) =>
-          item.id === artifact!.id && ownerMatches(item, owner)
+          item.id === artifactId && ownerMatches(item, owner)
             ? { ...item, evaluationIds: [...new Set([...(item.evaluationIds ?? []), record.id])] }
             : item,
         )
       : ledger.artifacts;
-    await writeLedger({ ...ledger, runs, artifacts, evaluations: [record, ...ledger.evaluations] });
-    void emitSim2RealEvent(
-      'evaluation.created',
-      record.id,
-      withoutEvaluationPrivate(record),
-      owner,
-    );
-    return { evaluation: copy(withoutEvaluationPrivate(record)), duplicate: false };
+    return {
+      ledger: { ...ledger, runs, artifacts, evaluations: [record, ...ledger.evaluations] },
+      result: { evaluation: copy(withoutEvaluationPrivate(record)), duplicate: false },
+      afterCommit: () => {
+        void emitSim2RealEvent(
+          'evaluation.created',
+          record.id,
+          withoutEvaluationPrivate(record),
+          owner,
+        );
+      },
+    };
   });
 }
 
@@ -2222,6 +2117,8 @@ export async function updateSim2RealEvaluation(
   owner?: string,
   options: { trusted?: boolean } = {},
 ): Promise<Sim2RealEvaluationRecord | null> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.updateEvaluation(id, patch, owner, options);
   ensureWritable();
   return serialized(async () => {
     const ledger = await readLedger();
@@ -2231,21 +2128,10 @@ export async function updateSim2RealEvaluation(
     if (index < 0) return null;
     const current = ledger.evaluations[index];
     const nextStatus = patch.status ?? current.status;
-    if (!EVALUATION_STATUS_TRANSITIONS[current.status]?.includes(nextStatus)) {
-      throw new Sim2RealError('sim2real_evaluation_transition_invalid');
-    }
-    if (
-      current.status !== nextStatus &&
-      (current.status === 'passed' || current.status === 'failed' || current.status === 'invalid')
-    ) {
-      throw new Sim2RealError('sim2real_evaluation_transition_invalid');
-    }
-    // A passed result must come from a server-side evaluator (or a future
-    // signed runner adapter). The public PATCH route never sets `trusted`, so
-    // a caller cannot self-attest arbitrary report fields as release evidence.
-    if (nextStatus === 'passed' && options.trusted !== true) {
-      throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
-    }
+    // Forward-only, terminal-immutable, and `passed` requires a trusted
+    // server-side evaluator. Shared with the PostgreSQL adapter so the public
+    // PATCH route cannot self-attest release evidence on either backend.
+    assertEvaluationStatusTransition(current, nextStatus, { trusted: options.trusted });
     const now = new Date().toISOString();
     const updated: StoredEvaluation = {
       ...current,
@@ -2287,6 +2173,7 @@ export async function getSim2RealLineage(
   input: { runId?: string; artifactId?: string; evaluationId?: string; projectId?: string },
   owner?: string,
 ): Promise<Sim2RealLineage | null> {
+  warnLocalOnlyNamespace('lineage');
   const ledger = await readLedger();
   const ownedRuns = ledger.runs.filter((item) => ownerMatches(item, owner));
   const ownedArtifacts = ledger.artifacts.filter((item) => ownerMatches(item, owner));
@@ -2370,20 +2257,238 @@ export async function getSim2RealLineage(
   };
 }
 
+type SharedGpu = { resource: Sim2RealComputeResource; runnerToken: string };
+let sharedGpus = new Map<string, SharedGpu>();
+let sharedGpuSettings: Array<string | undefined> = [];
+
+function configuredSharedGpus(): ReadonlyMap<string, SharedGpu> {
+  const settings = [
+    platformSetting('RDK_SIM2REAL_SHARED_GPU_POOL_JSON'),
+    platformSetting('RDK_SIM2REAL_SHARED_GPU_URL'),
+    platformSetting('RDK_SIM2REAL_SHARED_GPU_TOKEN'),
+    platformSetting('RDK_SIM2REAL_SHARED_GPU_NAME'),
+  ];
+  if (settings.every((value, index) => value === sharedGpuSettings[index])) return sharedGpus;
+
+  const [poolJson, legacyUrl, legacyToken, legacyName] = settings;
+  const next = new Map<string, SharedGpu>();
+  const endpoints = new Set<string>();
+  function register(input: unknown, preserveLegacyId = false) {
+    if (!input || typeof input !== 'object' || next.size >= 32) return;
+    const { name, runnerUrl, runnerToken } = input as Record<string, unknown>;
+    if (
+      typeof name !== 'string' ||
+      !name.trim() ||
+      name.length > 120 ||
+      /[\u0000-\u001f\u007f]/.test(name) ||
+      typeof runnerUrl !== 'string' ||
+      typeof runnerToken !== 'string' ||
+      !/^[\x21-\x7e]{32,4096}$/.test(runnerToken.trim())
+    )
+      return;
+    let url: string;
+    try {
+      url = normalizeComputeRunnerUrl(runnerUrl.trim(), 'server-runner');
+    } catch {
+      return;
+    }
+    if (endpoints.has(url)) return;
+    endpoints.add(url);
+    // Preserve the ID already stored on runs that used the single-worker setting.
+    if (preserveLegacyId) url = runnerUrl.trim();
+    const id = 'c1a55-' + createHash('sha256').update(url).digest('hex').slice(0, 24);
+    const token = runnerToken.trim();
+    const previous = sharedGpus.get(id);
+    const now = new Date().toISOString();
+    const resource: Sim2RealComputeResource =
+      previous?.runnerToken === token
+        ? { ...previous.resource, name: name.trim() }
+        : {
+            id,
+            name: name.trim(),
+            kind: 'local-gpu',
+            source: 'server-runner',
+            classroomShared: true,
+            runnerUrl: url,
+            status: 'unknown',
+            tokenConfigured: true,
+            createdAt: now,
+            updatedAt: now,
+          };
+    next.set(id, { resource, runnerToken: token });
+  }
+  register(
+    { name: legacyName?.trim() || '课堂共享 GPU', runnerUrl: legacyUrl, runnerToken: legacyToken },
+    true,
+  );
+  if (poolJson) {
+    try {
+      const pool: unknown = JSON.parse(poolJson);
+      if (Array.isArray(pool)) for (const entry of pool.slice(0, 32)) register(entry);
+    } catch {
+      // An invalid pool configuration must not remove the legacy shared resource.
+    }
+  }
+
+  sharedGpuSettings = settings;
+  sharedGpus = next;
+  return sharedGpus;
+}
+
+const sharedGpuHealthChecks = new WeakMap<SharedGpu, Promise<void>>();
+const SHARED_GPU_HEALTH_TTL_MS = 5_000;
+const SHARED_GPU_HEALTH_STALE_MS = 60_000;
+const SHARED_GPU_PROBE_TIMEOUT_MS = 2_500;
+
+async function refreshSharedGpuHealth() {
+  const now = Date.now();
+  const blocking: Promise<void>[] = [];
+  for (const shared of configuredSharedGpus().values()) {
+    const resource = shared.resource;
+    const lastChecked = Date.parse(resource.lastCheckedAt ?? '');
+    const ageMs = Number.isFinite(lastChecked) ? now - lastChecked : Infinity;
+    if (ageMs < SHARED_GPU_HEALTH_TTL_MS) continue;
+    let pending = sharedGpuHealthChecks.get(shared);
+    if (!pending) {
+      const checkedAt = new Date().toISOString();
+      pending = probeComputeWorker(resource.runnerUrl, shared.runnerToken, {
+        timeoutMs: SHARED_GPU_PROBE_TIMEOUT_MS,
+        skipDnsLookup: true,
+      })
+        .then((checked) => {
+          // A user may have actively tested this resource since this probe started.
+          if (shared.resource.lastCheckedAt !== resource.lastCheckedAt) return;
+          shared.resource = {
+            ...shared.resource,
+            ...computeWorkerHealthPatch(checked, checkedAt),
+            updatedAt: new Date().toISOString(),
+          };
+        })
+        .catch(() => undefined)
+        .finally(() => sharedGpuHealthChecks.delete(shared));
+      sharedGpuHealthChecks.set(shared, pending);
+    }
+    // Cold start or >60s expired entries block so callers see live status;
+    // warm entries (5–60s) refresh in the background (stale-while-revalidate)
+    // so one slow/offline shared GPU cannot stall GET /compute-resources.
+    if (ageMs >= SHARED_GPU_HEALTH_STALE_MS) {
+      blocking.push(pending);
+    }
+  }
+  if (blocking.length) await Promise.all(blocking);
+}
+
+const GENERIC_COMPUTE_DEVICE_NAME_RE = /^(cpu|mps|cuda(?::[0-9]{1,3})?)$/i;
+
+type ObservedSharedGpuHardware = { cuda: boolean; gpuName?: string; observedAt: number };
+
+function needsObservedSharedGpuHardware(resource: Sim2RealComputeResource): boolean {
+  return (
+    resource.classroomShared === true &&
+    resource.status === 'online' &&
+    resource.mock === false &&
+    (resource.cuda == null || (resource.cuda === true && !resource.gpuName))
+  );
+}
+
+/**
+ * Legacy workers omit `cuda`/`gpuName` from `/healthz` (`cuda: null`).
+ * Because classroom shared IDs are SHA-256 bound to their `runnerUrl`, we can
+ * safely backfill observed hardware from verified completed non-mock local runs
+ * on that exact ID without ever overriding explicit `/healthz` fields.
+ */
+function collectObservedSharedGpuHardware(
+  runs: readonly Sim2RealRunRecord[],
+  targetIds?: ReadonlySet<string>,
+): Map<string, ObservedSharedGpuHardware> {
+  const observed = new Map<string, ObservedSharedGpuHardware>();
+  for (const run of runs) {
+    const resourceId = run.computeResourceId;
+    if (
+      typeof resourceId !== 'string' ||
+      !resourceId.startsWith('c1a55-') ||
+      (targetIds && !targetIds.has(resourceId)) ||
+      run.backend !== 'local' ||
+      run.relayAgentUrl ||
+      run.status !== 'completed' ||
+      run.mock !== false ||
+      typeof run.metrics?.cuda !== 'boolean'
+    ) {
+      continue;
+    }
+    const parsedTime = Date.parse(run.finishedAt ?? run.createdAt ?? '');
+    const observedAt = Number.isFinite(parsedTime) ? parsedTime : -Infinity;
+    const rawDeviceName = safeComputeHealthText(run.metrics.trainingDeviceName, 160);
+    const gpuName =
+      run.metrics.cuda && rawDeviceName && !GENERIC_COMPUTE_DEVICE_NAME_RE.test(rawDeviceName)
+        ? rawDeviceName
+        : undefined;
+    const previous = observed.get(resourceId);
+    if (
+      !previous ||
+      observedAt > previous.observedAt ||
+      (observedAt === previous.observedAt && !previous.gpuName && Boolean(gpuName))
+    ) {
+      observed.set(resourceId, {
+        cuda: run.metrics.cuda,
+        ...(gpuName ? { gpuName } : {}),
+        observedAt,
+      });
+    }
+  }
+  return observed;
+}
+
+function applyObservedSharedGpuHardware(
+  resource: Sim2RealComputeResource,
+  observed: ObservedSharedGpuHardware | undefined,
+): Sim2RealComputeResource {
+  if (!observed || !needsObservedSharedGpuHardware(resource)) return resource;
+  const cuda = typeof resource.cuda === 'boolean' ? resource.cuda : observed.cuda;
+  const gpuName = resource.gpuName || (cuda === true ? observed.gpuName : undefined);
+  return {
+    ...resource,
+    cuda,
+    ...(gpuName ? { gpuName } : {}),
+  };
+}
+
 export async function listSim2RealComputeResources(
   owner?: string,
+  options: { refreshShared?: boolean } = {},
 ): Promise<Sim2RealComputeResource[]> {
-  const ledger = await readLedger();
-  return (ledger.computeResources ?? [])
+  const [ledger] = await Promise.all([
+    readLedger(),
+    options.refreshShared ? refreshSharedGpuHealth() : undefined,
+  ]);
+  const sharedEntries = [...configuredSharedGpus().values()].map(({ resource }) => resource);
+  const sharedMissingHardware = new Set(
+    sharedEntries.filter(needsObservedSharedGpuHardware).map((resource) => resource.id),
+  );
+  const observedShared = sharedMissingHardware.size
+    ? collectObservedSharedGpuHardware(ledger.runs, sharedMissingHardware)
+    : undefined;
+  const shared = sharedEntries.map((resource) =>
+    copy(applyObservedSharedGpuHardware(resource, observedShared?.get(resource.id))),
+  );
+  const resources = (ledger.computeResources ?? [])
     .filter((item) => ownerMatches(item, owner))
     .slice(0, 100)
     .map((item) => copy(withoutComputeResourcePrivate(item)));
+  return [...shared, ...resources];
 }
 
 export async function getSim2RealComputeResource(
   id: string,
   owner?: string,
 ): Promise<Sim2RealComputeResource | null> {
+  const shared = configuredSharedGpus().get(id);
+  if (shared) {
+    if (!needsObservedSharedGpuHardware(shared.resource)) return copy(shared.resource);
+    const ledger = await readLedger();
+    const observed = collectObservedSharedGpuHardware(ledger.runs, new Set([id])).get(id);
+    return copy(applyObservedSharedGpuHardware(shared.resource, observed));
+  }
   const ledger = await readLedger();
   const found = (ledger.computeResources ?? []).find(
     (item) => item.id === id && ownerMatches(item, owner),
@@ -2395,6 +2500,16 @@ export async function getSim2RealComputeResourceSecret(
   id: string,
   owner?: string,
 ): Promise<{ resource: Sim2RealComputeResource; runnerToken?: string } | null> {
+  const shared = configuredSharedGpus().get(id);
+  if (shared) {
+    if (!needsObservedSharedGpuHardware(shared.resource)) return copy(shared);
+    const ledger = await readLedger();
+    const observed = collectObservedSharedGpuHardware(ledger.runs, new Set([id])).get(id);
+    return copy({
+      ...shared,
+      resource: applyObservedSharedGpuHardware(shared.resource, observed),
+    });
+  }
   const ledger = await readLedger();
   const found = (ledger.computeResources ?? []).find(
     (item) => item.id === id && ownerMatches(item, owner),
@@ -2413,6 +2528,7 @@ export async function createSim2RealComputeResource(
   },
   owner?: string,
 ): Promise<Sim2RealComputeResource> {
+  warnLocalOnlyNamespace('compute-pool');
   ensureWritable();
   return serialized(async () => {
     const ledger = await readLedger();
@@ -2447,12 +2563,38 @@ export async function updateSim2RealComputeResource(
       | 'cuda'
       | 'vramMb'
       | 'maxConcurrentJobs'
+      | 'activeJobs'
+      | 'queuedJobs'
       | 'message'
       | 'lastCheckedAt'
     >
   > & { runnerToken?: string },
   owner?: string,
+  checked?: { runnerUrl: string; runnerToken: string; source?: string },
 ): Promise<Sim2RealComputeResource | null> {
+  const shared = configuredSharedGpus().get(id);
+  if (shared) {
+    // Only the server-side active probe supplies checked coordinates. A client PATCH
+    // cannot change the shared destination, credentials, or attest worker health.
+    if (
+      !checked ||
+      checked.runnerUrl !== shared.resource.runnerUrl ||
+      checked.runnerToken !== shared.runnerToken
+    )
+      return null;
+    shared.resource = {
+      ...shared.resource,
+      ...patch,
+      ...(patch.cuda === false && patch.gpuName === undefined
+        ? { gpuName: undefined, vramMb: undefined }
+        : {}),
+      updatedAt: new Date().toISOString(),
+    };
+    if (!needsObservedSharedGpuHardware(shared.resource)) return copy(shared.resource);
+    const ledger = await readLedger();
+    const observed = collectObservedSharedGpuHardware(ledger.runs, new Set([id])).get(id);
+    return copy(applyObservedSharedGpuHardware(shared.resource, observed));
+  }
   ensureWritable();
   return serialized(async () => {
     const ledger = await readLedger();
@@ -2460,6 +2602,13 @@ export async function updateSim2RealComputeResource(
     const index = resources.findIndex((item) => item.id === id && ownerMatches(item, owner));
     if (index < 0) return null;
     const current = resources[index];
+    if (
+      checked &&
+      (checked.runnerUrl !== current.runnerUrl ||
+        checked.runnerToken !== (current.runnerToken ?? '') ||
+        checked.source !== current.source)
+    )
+      return null;
     const updated: StoredComputeResource = {
       ...current,
       ...copy(patch),
@@ -2468,6 +2617,10 @@ export async function updateSim2RealComputeResource(
         patch.runnerToken !== undefined ? Boolean(patch.runnerToken) : Boolean(current.runnerToken),
       updatedAt: new Date().toISOString(),
     };
+    if (checked && patch.cuda === false) {
+      delete updated.gpuName;
+      delete updated.vramMb;
+    }
     // A worker's health evidence is bound to the exact endpoint and bearer
     // that were tested. Editing either credential invalidates that evidence;
     // retain the operator's configured concurrency cap, but force a fresh
@@ -2490,6 +2643,7 @@ export async function updateSim2RealComputeResource(
 }
 
 export async function deleteSim2RealComputeResource(id: string, owner?: string): Promise<boolean> {
+  warnLocalOnlyNamespace('compute-pool');
   ensureWritable();
   return serialized(async () => {
     const ledger = await readLedger();
@@ -2505,6 +2659,8 @@ export async function getSim2RealModel(
   id: string,
   owner?: string,
 ): Promise<Sim2RealModelRecord | null> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.getModel(id, owner);
   const wanted = String(id ?? '').trim();
   if (!wanted) return null;
   if (wanted === BUILTIN_MICRODUCK_MODEL.id) return copy(BUILTIN_MICRODUCK_MODEL);
@@ -2577,9 +2733,10 @@ export async function createSim2RealModel(
   manifest: Sim2RealModelManifest,
   owner?: string,
 ): Promise<Sim2RealModelRecord> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.createModel(manifest, owner);
   ensureWritable();
-  return serialized(async () => {
-    const ledger = await readLedger();
+  return mutateLedger((ledger) => {
     const duplicate = ledger.models.some(
       (item) =>
         ownerMatches(item, owner) &&
@@ -2593,7 +2750,7 @@ export async function createSim2RealModel(
     ) {
       throw new Sim2RealError('sim2real_model_version_exists');
     }
-    if (ledger.models.length >= MODEL_CAP) {
+    if (quotaReached(ledger.models, owner, MODEL_CAP, MODEL_LEDGER_CAP)) {
       throw new Sim2RealError('sim2real_model_quota_exceeded');
     }
     const now = new Date().toISOString();
@@ -2610,29 +2767,192 @@ export async function createSim2RealModel(
       // history when another tenant writes. The global cap is checked above.
       models: [record, ...ledger.models],
     };
-    await writeLedger(next);
-    void emitSim2RealEvent('model.created', record.id, withoutOwner(record), owner);
-    return copy(withoutOwner(record)) as Sim2RealModelRecord;
+    return {
+      ledger: next,
+      result: copy(withoutOwner(record)) as Sim2RealModelRecord,
+      afterCommit: () => {
+        void emitSim2RealEvent('model.created', record.id, withoutOwner(record), owner);
+      },
+    };
   });
 }
 
 export async function listSim2RealRuns(owner?: string): Promise<Sim2RealRunRecord[]> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.listRuns(owner);
   const ledger = await readLedger();
-  return ledger.runs
-    .filter((item) => ownerMatches(item, owner))
+  return (ledgerReadIndex(ledger).runsByOwner.get(owner ?? '') ?? [])
     .slice(0, PUBLIC_RUN_LIST_CAP)
     .map((item) => copy(withoutRunPrivate(item)));
+}
+
+/** Internal maintenance targets; these ownership references never enter API responses. */
+export async function listActiveLocalWorkerRuns() {
+  const ledger = await readLedger();
+  return ledger.runs
+    .filter(
+      (run) =>
+        run.backend === 'local' &&
+        !run.relayAgentUrl &&
+        run.externalRunId &&
+        run.computeResourceId &&
+        ['queued', 'running', 'cancelling'].includes(run.status),
+    )
+    .map((run) => ({ run: copy(withoutRunPrivate(run)), owner: run.owner }));
+}
+
+/** Internal maintenance targets: queued local reservations still missing an externalRunId. */
+export async function listUnconfirmedLocalWorkerRuns() {
+  const ledger = await readLedger();
+  return ledger.runs
+    .filter(
+      (run) =>
+        run.backend === 'local' &&
+        !run.relayAgentUrl &&
+        !run.externalRunId &&
+        run.status === 'queued' &&
+        !run.finishedAt,
+    )
+    .map((run) => ({
+      run: copy(withoutRunPrivate(run)),
+      owner: run.owner,
+      idempotencyKey: run._idempotencyKey,
+    }));
+}
+
+/** Read a run's internal submission idempotency key for worker-side cancel/reconcile verification. */
+export async function getSim2RealRunIdempotencyKey(
+  runId: string,
+  owner?: string,
+): Promise<string | undefined> {
+  const ledger = await readLedger();
+  const found = ledgerReadIndex(ledger).runsById.get(runId);
+  return found && ownerMatches(found, owner) ? found._idempotencyKey : undefined;
+}
+
+/** Sweep expired crash-window reservations during background maintenance so slots free promptly. */
+export async function sweepStaleActiveRunnerRuns(nowMs = Date.now()): Promise<boolean> {
+  if (!sim2RealStorageInfo().writable) return false;
+  return serialized(async () => {
+    const current = await readLedger();
+    const swept = expireStaleActiveRunnerRuns(current, nowMs);
+    if (!swept.changed) return false;
+    await writeLedger(swept.ledger);
+    return true;
+  });
+}
+
+/**
+ * Internal maintenance targets: recently completed real Worker Runs of the
+ * given tasks that carry a policy digest the platform may still need to
+ * archive. Ownership references never enter API responses.
+ */
+export async function listRecentCompletedPolicyRuns(sinceMs: number, taskIds: readonly string[]) {
+  const ledger = await readLedger();
+  return ledger.runs
+    .filter(
+      (run) =>
+        run.backend === 'local' &&
+        !run.relayAgentUrl &&
+        run.status === 'completed' &&
+        run.mock === false &&
+        run.externalRunId &&
+        run.artifact?.sha256 &&
+        taskIds.includes(run.taskId ?? '') &&
+        Date.parse(run.finishedAt ?? run.createdAt ?? '') >= sinceMs,
+    )
+    .map((run) => ({ run: copy(withoutRunPrivate(run)), owner: run.owner }));
+}
+
+export interface Sim2RealWorkspaceRunSummary {
+  runs: number;
+  activeRuns: number;
+  statuses: {
+    cancelled: number;
+    cancelling: number;
+    ready: number;
+    queued: number;
+    running: number;
+    completed: number;
+    blocked: number;
+    failed: number;
+  };
+  latest: Sim2RealRunRecord | undefined;
+  registeredArtifacts: number;
+  evaluations: number;
+}
+
+export async function summarizeSim2RealWorkspaceRuns(
+  owner?: string,
+): Promise<Sim2RealWorkspaceRunSummary> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.summarizeWorkspaceRuns(owner);
+  const ledger = await readLedger();
+  const index = ledgerReadIndex(ledger);
+  const ownerKey = owner ?? '';
+  const ownerRuns = index.runsByOwner.get(ownerKey) ?? [];
+  const statuses = {
+    cancelled: 0,
+    cancelling: 0,
+    ready: 0,
+    queued: 0,
+    running: 0,
+    completed: 0,
+    blocked: 0,
+    failed: 0,
+  };
+  let latest: StoredRun | undefined;
+  for (const run of ownerRuns) {
+    if (Object.hasOwn(statuses, run.status)) statuses[run.status] += 1;
+    if (!latest || run.createdAt.localeCompare(latest.createdAt) > 0) latest = run;
+  }
+  return {
+    runs: ownerRuns.length,
+    activeRuns: statuses.cancelling + statuses.queued + statuses.running,
+    statuses,
+    latest: latest ? copy(withoutRunPrivate(latest)) : undefined,
+    registeredArtifacts: (index.artifactsByOwner.get(ownerKey) ?? []).length,
+    evaluations: (index.evaluationsByOwner.get(ownerKey) ?? []).length,
+  };
 }
 
 export async function getSim2RealRun(
   id: string,
   owner?: string,
 ): Promise<Sim2RealRunRecord | null> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.getRun(id, owner);
   const wanted = String(id ?? '').trim();
   if (!wanted) return null;
   const ledger = await readLedger();
-  const found = ledger.runs.find((item) => item.id === wanted && ownerMatches(item, owner));
-  return found ? copy(withoutRunPrivate(found)) : null;
+  const found = ledgerReadIndex(ledger).runsById.get(wanted);
+  return found && ownerMatches(found, owner) ? copy(withoutRunPrivate(found)) : null;
+}
+
+export async function lookupSim2RealRun(
+  identifier: string,
+  owner?: string,
+): Promise<{ run: Sim2RealRunRecord | null; ambiguous: boolean }> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.lookupRun(identifier, owner);
+  const wanted = identifier.trim();
+  const ledger = await readLedger();
+  const index = ledgerReadIndex(ledger);
+  const exact = index.runsById.get(wanted);
+  if (exact && ownerMatches(exact, owner)) {
+    return { run: copy(withoutRunPrivate(exact)), ambiguous: false };
+  }
+  if (!/^[a-f0-9][a-f0-9-]{7,34}$/i.test(wanted)) return { run: null, ambiguous: false };
+
+  const prefix = wanted.toLowerCase();
+  const ownerRuns = index.runsByOwner.get(owner ?? '') ?? [];
+  let matched: StoredRun | undefined;
+  for (const item of ownerRuns) {
+    if (typeof item.id !== 'string' || !item.id.toLowerCase().startsWith(prefix)) continue;
+    if (matched) return { run: null, ambiguous: true };
+    matched = item;
+  }
+  return { run: matched ? copy(withoutRunPrivate(matched)) : null, ambiguous: false };
 }
 
 export interface Sim2RealRunIdempotencyMatch {
@@ -2650,7 +2970,7 @@ export interface Sim2RealRunReservation {
 function isActiveRunnerRun(run: Pick<Sim2RealRunRecord, 'backend' | 'status'>): boolean {
   return (
     (run.backend === 'local' || run.backend === 'robogo') &&
-    (run.status === 'queued' || run.status === 'running')
+    ['queued', 'running', 'cancelling'].includes(run.status)
   );
 }
 
@@ -2668,7 +2988,11 @@ function isActiveRunnerRun(run: Pick<Sim2RealRunRecord, 'backend' | 'status'>): 
  */
 function isTerminalRunStatus(status: Sim2RealRunStatus): boolean {
   return (
-    status === 'ready' || status === 'completed' || status === 'blocked' || status === 'failed'
+    status === 'cancelled' ||
+    status === 'ready' ||
+    status === 'completed' ||
+    status === 'blocked' ||
+    status === 'failed'
   );
 }
 
@@ -2707,22 +3031,84 @@ function expireStaleActiveRunnerRuns(
   return changed ? { ledger: { ...ledger, runs }, changed } : { ledger, changed: false };
 }
 
+const HASHED_RUN_FINGERPRINT_RE = /^sha256:[0-9a-f]{64}$/;
+
+/**
+ * Normalize a run idempotency fingerprint into a fixed 71-byte SHA-256 digest.
+ * Earlier releases stored raw JSON.stringify(payload) strings on runs, which
+ * embedded multi-megabyte reference trajectories directly in sim2real.json.
+ * Hashing legacy raw strings on load preserves exact replay and conflict checks
+ * across upgrades while bounding ledger growth.
+ */
+export function normalizeRunRequestFingerprint(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  return HASHED_RUN_FINGERPRINT_RE.test(value)
+    ? value
+    : `sha256:${createHash('sha256').update(value).digest('hex')}`;
+}
+
+function compactStoredRunFingerprint(record: StoredRun): StoredRun {
+  if (!record._requestFingerprint || HASHED_RUN_FINGERPRINT_RE.test(record._requestFingerprint)) {
+    return record;
+  }
+  return {
+    ...record,
+    _requestFingerprint: normalizeRunRequestFingerprint(record._requestFingerprint),
+  };
+}
+
 export async function findSim2RealRunByIdempotency(
   idempotencyKey: string,
   owner?: string,
 ): Promise<Sim2RealRunIdempotencyMatch | null> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.findRunByIdempotency(idempotencyKey, owner);
   const key = String(idempotencyKey ?? '').trim();
   if (!key) return null;
   const ledger = await readLedger();
   const found = ledger.runs.find(
     (item) => item._idempotencyKey === key && ownerMatches(item, owner),
   );
+  const requestFingerprint = normalizeRunRequestFingerprint(found?._requestFingerprint);
   return found
     ? {
         run: copy(withoutRunPrivate(found)),
-        ...(found._requestFingerprint ? { requestFingerprint: found._requestFingerprint } : {}),
+        ...(requestFingerprint ? { requestFingerprint } : {}),
       }
     : null;
+}
+
+/**
+ * Fail fast when an owner has already reached their concurrent local/RoboGo
+ * active-run quota, before invoking external worker health/screening endpoints.
+ * Reaps expired crash-window reservations using the same rule as
+ * reserveSim2RealRun so stale slots never cause false rejections.
+ */
+export async function assertSim2RealActiveRunQuota(
+  owner: string | undefined,
+  maxActiveRuns: number,
+): Promise<void> {
+  warnLocalOnlyNamespace('run-quota');
+  const loaded = await readLedger();
+  const expired = expireStaleActiveRunnerRuns(loaded);
+  let ledger = expired.changed ? expired.ledger : loaded;
+  if (expired.changed && sim2RealStorageInfo().writable) {
+    ledger = await serialized(async () => {
+      const current = await readLedger();
+      const swept = expireStaleActiveRunnerRuns(current);
+      if (!swept.changed) return current;
+      await writeLedger(swept.ledger);
+      return swept.ledger;
+    });
+  }
+  const activeCount = ledger.runs.filter(
+    (item) => ownerMatches(item, owner) && isActiveRunnerRun(item),
+  ).length;
+  if (activeCount >= maxActiveRuns) {
+    throw new Sim2RealError('sim2real_active_run_quota_exceeded', {
+      detail: `当前活跃任务 ${activeCount}/${maxActiveRuns}`,
+    });
+  }
 }
 
 /**
@@ -2746,68 +3132,93 @@ export async function reserveSim2RealRun(
     maxActiveRuns?: number;
   },
 ): Promise<Sim2RealRunReservation> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.reserveRun(input, owner, options);
   ensureWritable();
   const idempotencyKey = String(options.idempotencyKey ?? '').trim();
   if (!idempotencyKey) throw new Sim2RealError('sim2real_run_idempotency_required');
-  return serialized(async () => {
+  const requestFingerprint = normalizeRunRequestFingerprint(options.requestFingerprint);
+  return mutateLedger((loaded) => {
     // A process crash can leave a queued reservation without an external
     // runner id. Reap only that narrow crash window before counting active
     // jobs, otherwise one lost request can permanently consume a quota slot.
     // Persist the sweep even when this call later returns a quota error so a
     // subsequent retry observes the released slot.
-    const loaded = await readLedger();
     const expired = expireStaleActiveRunnerRuns(loaded);
     const ledger = expired.changed ? expired.ledger : loaded;
-    if (expired.changed) await writeLedger(ledger);
-    assertRunLineage(ledger, input, owner);
-    const existing = ledger.runs.find(
-      (item) => item._idempotencyKey === idempotencyKey && ownerMatches(item, owner),
-    );
-    if (existing) {
-      if (
-        options.requestFingerprint &&
-        existing._requestFingerprint &&
-        options.requestFingerprint !== existing._requestFingerprint
-      ) {
-        throw new Sim2RealError('sim2real_run_idempotency_conflict');
+    const sweepLedger = expired.changed ? ledger : undefined;
+    try {
+      assertRunLineage(ledger, input, owner);
+      const existing = ledger.runs.find(
+        (item) => item._idempotencyKey === idempotencyKey && ownerMatches(item, owner),
+      );
+      if (existing) {
+        const existingFingerprint = normalizeRunRequestFingerprint(existing._requestFingerprint);
+        if (
+          requestFingerprint &&
+          existingFingerprint &&
+          requestFingerprint !== existingFingerprint
+        ) {
+          throw new Sim2RealError('sim2real_run_idempotency_conflict');
+        }
+        return {
+          ...(sweepLedger ? { ledger: sweepLedger } : {}),
+          result: { run: copy(withoutRunPrivate(existing)), created: false },
+        };
       }
-      return { run: copy(withoutRunPrivate(existing)), created: false };
-    }
-    const maxActiveRuns = options.maxActiveRuns;
-    if (maxActiveRuns !== undefined) {
-      const activeCount = ledger.runs.filter(
-        (item) => ownerMatches(item, owner) && isActiveRunnerRun(item),
-      ).length;
-      if (activeCount >= maxActiveRuns) {
-        throw new Sim2RealError('sim2real_active_run_quota_exceeded');
+      const maxActiveRuns = options.maxActiveRuns;
+      if (maxActiveRuns !== undefined) {
+        const activeCount = ledger.runs.filter(
+          (item) => ownerMatches(item, owner) && isActiveRunnerRun(item),
+        ).length;
+        if (activeCount >= maxActiveRuns) {
+          throw new Sim2RealError('sim2real_active_run_quota_exceeded', {
+            detail: `当前活跃任务 ${activeCount}/${maxActiveRuns}`,
+          });
+        }
       }
+      const record: StoredRun = {
+        ...copy(input),
+        ...(input.productId
+          ? {}
+          : modelForRunLineage(ledger, input.modelId, owner)?.manifest.robot.id
+            ? { productId: modelForRunLineage(ledger, input.modelId, owner)!.manifest.robot.id }
+            : {}),
+        ...(input.contractId
+          ? {}
+          : modelForRunLineage(ledger, input.modelId, owner)?.manifest.contract.id
+            ? {
+                contractId: modelForRunLineage(ledger, input.modelId, owner)!.manifest.contract.id,
+              }
+            : {}),
+        ...(input.datasetIds ? { datasetIds: normalizeLineageIds(input.datasetIds) } : {}),
+        ...(input.artifactIds ? { artifactIds: normalizeLineageIds(input.artifactIds) } : {}),
+        id: randomUUID(),
+        createdAt: new Date().toISOString(),
+        ...(owner ? { owner } : {}),
+        _idempotencyKey: idempotencyKey,
+        ...(requestFingerprint ? { _requestFingerprint: requestFingerprint } : {}),
+      };
+      if (ledger.runs.length >= RUN_CAP) {
+        throw new Sim2RealError('sim2real_run_quota_exceeded');
+      }
+      return {
+        ledger: { ...ledger, runs: [record, ...ledger.runs] },
+        result: { run: copy(withoutRunPrivate(record)), created: true },
+        afterCommit: () => {
+          void emitSim2RealEvent('run.created', record.id, withoutRunPrivate(record), owner);
+        },
+      };
+    } catch (error) {
+      if (sweepLedger) {
+        return {
+          ledger: sweepLedger,
+          result: undefined as unknown as Sim2RealRunReservation,
+          throwAfterCommit: error,
+        };
+      }
+      throw error;
     }
-    const record: StoredRun = {
-      ...copy(input),
-      ...(input.productId
-        ? {}
-        : modelForRunLineage(ledger, input.modelId, owner)?.manifest.robot.id
-          ? { productId: modelForRunLineage(ledger, input.modelId, owner)!.manifest.robot.id }
-          : {}),
-      ...(input.contractId
-        ? {}
-        : modelForRunLineage(ledger, input.modelId, owner)?.manifest.contract.id
-          ? { contractId: modelForRunLineage(ledger, input.modelId, owner)!.manifest.contract.id }
-          : {}),
-      ...(input.datasetIds ? { datasetIds: normalizeLineageIds(input.datasetIds) } : {}),
-      ...(input.artifactIds ? { artifactIds: normalizeLineageIds(input.artifactIds) } : {}),
-      id: randomUUID(),
-      createdAt: new Date().toISOString(),
-      ...(owner ? { owner } : {}),
-      _idempotencyKey: idempotencyKey,
-      ...(options.requestFingerprint ? { _requestFingerprint: options.requestFingerprint } : {}),
-    };
-    if (ledger.runs.length >= RUN_CAP) {
-      throw new Sim2RealError('sim2real_run_quota_exceeded');
-    }
-    await writeLedger({ ...ledger, runs: [record, ...ledger.runs] });
-    void emitSim2RealEvent('run.created', record.id, withoutRunPrivate(record), owner);
-    return { run: copy(withoutRunPrivate(record)), created: true };
   });
 }
 
@@ -2816,9 +3227,11 @@ export async function createSim2RealRun(
   owner?: string,
   options: { idempotencyKey?: string; requestFingerprint?: string } = {},
 ): Promise<Sim2RealRunRecord> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.createRun(input, owner, options);
   ensureWritable();
-  return serialized(async () => {
-    const ledger = await readLedger();
+  const requestFingerprint = normalizeRunRequestFingerprint(options.requestFingerprint);
+  return mutateLedger((ledger) => {
     assertRunLineage(ledger, input, owner);
     const idempotencyKey = String(options.idempotencyKey ?? '').trim();
     if (idempotencyKey) {
@@ -2826,14 +3239,15 @@ export async function createSim2RealRun(
         (item) => item._idempotencyKey === idempotencyKey && ownerMatches(item, owner),
       );
       if (existing) {
+        const existingFingerprint = normalizeRunRequestFingerprint(existing._requestFingerprint);
         if (
-          options.requestFingerprint &&
-          existing._requestFingerprint &&
-          options.requestFingerprint !== existing._requestFingerprint
+          requestFingerprint &&
+          existingFingerprint &&
+          requestFingerprint !== existingFingerprint
         ) {
           throw new Sim2RealError('sim2real_run_idempotency_conflict');
         }
-        return copy(withoutRunPrivate(existing));
+        return { result: copy(withoutRunPrivate(existing)) };
       }
     }
     const record: StoredRun = {
@@ -2854,14 +3268,18 @@ export async function createSim2RealRun(
       createdAt: new Date().toISOString(),
       ...(owner ? { owner } : {}),
       ...(idempotencyKey ? { _idempotencyKey: idempotencyKey } : {}),
-      ...(options.requestFingerprint ? { _requestFingerprint: options.requestFingerprint } : {}),
+      ...(requestFingerprint ? { _requestFingerprint: requestFingerprint } : {}),
     };
     if (ledger.runs.length >= RUN_CAP) {
       throw new Sim2RealError('sim2real_run_quota_exceeded');
     }
-    await writeLedger({ ...ledger, runs: [record, ...ledger.runs] });
-    void emitSim2RealEvent('run.created', record.id, withoutRunPrivate(record), owner);
-    return copy(withoutRunPrivate(record));
+    return {
+      ledger: { ...ledger, runs: [record, ...ledger.runs] },
+      result: copy(withoutRunPrivate(record)),
+      afterCommit: () => {
+        void emitSim2RealEvent('run.created', record.id, withoutRunPrivate(record), owner);
+      },
+    };
   });
 }
 
@@ -2870,8 +3288,10 @@ type RunPatch = Partial<
     Sim2RealRunRecord,
     | 'status'
     | 'summary'
+    | 'failureDetail'
     | 'launchUrl'
     | 'externalRunId'
+    | 'contractId'
     | 'metrics'
     | 'taskEvaluation'
     | 'evaluation'
@@ -2889,31 +3309,42 @@ export async function updateSim2RealRun(
   patch: RunPatch,
   owner?: string,
 ): Promise<Sim2RealRunRecord | null> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.updateRun(id, patch, owner);
   ensureWritable();
-  return serialized(async () => {
-    const ledger = await readLedger();
+  return mutateLedger((ledger) => {
     const index = ledger.runs.findIndex((item) => item.id === id && ownerMatches(item, owner));
-    if (index < 0) return null;
+    if (index < 0) return { result: null };
     const current = ledger.runs[index];
     // Runner status polling is inherently out of order. Once a run reaches a
     // terminal state, ignore a late active/other status update instead of
     // allowing stale observations to move it backwards in the lifecycle.
     if (
-      isTerminalRunStatus(current.status) &&
+      ((current.status === 'cancelling' && ['running', 'queued'].includes(patch.status ?? '')) ||
+        isTerminalRunStatus(current.status)) &&
       patch.status !== undefined &&
       patch.status !== current.status
     ) {
-      return copy(withoutRunPrivate(current));
+      return { result: copy(withoutRunPrivate(current)) };
     }
     const updated: StoredRun = {
       ...current,
       ...copy(patch),
     };
+    // Avoid rewriting the entire ledger and broadcasting redundant SSE events
+    // when status polls observe identical state under concurrent traffic.
+    if (isDeepStrictEqual(current, updated)) {
+      return { result: copy(withoutRunPrivate(current)) };
+    }
     const runs = [...ledger.runs];
     runs[index] = updated;
-    await writeLedger({ ...ledger, runs });
-    void emitSim2RealEvent('run.updated', updated.id, withoutRunPrivate(updated), owner);
-    return copy(withoutRunPrivate(updated));
+    return {
+      ledger: { ...ledger, runs },
+      result: copy(withoutRunPrivate(updated)),
+      afterCommit: () => {
+        void emitSim2RealEvent('run.updated', updated.id, withoutRunPrivate(updated), owner);
+      },
+    };
   });
 }
 
@@ -2934,22 +3365,25 @@ export async function updateSim2RealRunForReconcile(
   owner?: string,
 ): Promise<Sim2RealRunRecord | null> {
   ensureWritable();
-  return serialized(async () => {
-    const ledger = await readLedger();
+  return mutateLedger((ledger) => {
     const index = ledger.runs.findIndex((item) => item.id === id && ownerMatches(item, owner));
-    if (index < 0) return null;
+    if (index < 0) return { result: null };
     const current = ledger.runs[index];
     const hasExternalRunId = String(current.externalRunId ?? '').trim().length > 0;
-    if (!isActiveRunnerRun(current) || hasExternalRunId) return null;
+    if (!isActiveRunnerRun(current) || hasExternalRunId) return { result: null };
     const updated: StoredRun = {
       ...current,
       ...copy(patch),
     };
     const runs = [...ledger.runs];
     runs[index] = updated;
-    await writeLedger({ ...ledger, runs });
-    void emitSim2RealEvent('run.updated', updated.id, withoutRunPrivate(updated), owner);
-    return copy(withoutRunPrivate(updated));
+    return {
+      ledger: { ...ledger, runs },
+      result: copy(withoutRunPrivate(updated)),
+      afterCommit: () => {
+        void emitSim2RealEvent('run.updated', updated.id, withoutRunPrivate(updated), owner);
+      },
+    };
   });
 }
 
@@ -2972,10 +3406,9 @@ export async function claimSim2RealRunRelay(
   const external = String(externalRunId ?? '').trim();
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$/.test(external)) return null;
   ensureWritable();
-  return serialized(async () => {
-    const ledger = await readLedger();
+  return mutateLedger((ledger) => {
     const index = ledger.runs.findIndex((item) => item.id === id && ownerMatches(item, owner));
-    if (index < 0) return null;
+    if (index < 0) return { result: null };
     const current = ledger.runs[index];
     const hasExternalRunId = String(current.externalRunId ?? '').trim().length > 0;
     if (
@@ -2984,7 +3417,7 @@ export async function claimSim2RealRunRelay(
       !(current.status === 'queued' || current.status === 'running') ||
       hasExternalRunId
     ) {
-      return null;
+      return { result: null };
     }
     const updated: StoredRun = {
       ...current,
@@ -2994,9 +3427,13 @@ export async function claimSim2RealRunRelay(
     };
     const runs = [...ledger.runs];
     runs[index] = updated;
-    await writeLedger({ ...ledger, runs });
-    void emitSim2RealEvent('run.updated', updated.id, withoutRunPrivate(updated), owner);
-    return copy(withoutRunPrivate(updated));
+    return {
+      ledger: { ...ledger, runs },
+      result: copy(withoutRunPrivate(updated)),
+      afterCommit: () => {
+        void emitSim2RealEvent('run.updated', updated.id, withoutRunPrivate(updated), owner);
+      },
+    };
   });
 }
 
@@ -3017,15 +3454,28 @@ function relayArtifactPath(sha256: string): string | null {
 /**
  * Persist an uploaded relay artifact. The digest must already be the
  * server-computed hash of exactly these bytes (callers verify before calling
- * so a mismatch never reaches disk). Idempotent: a second upload of the same
- * content is a no-op.
+ * so a mismatch never reaches disk). Atomic publication keeps concurrent
+ * readers on complete copies during a retry.
  */
 export async function storeSim2RealRelayArtifact(sha256: string, bytes: Buffer): Promise<void> {
   const file = relayArtifactPath(sha256);
   if (!file) throw new Sim2RealError('sim2real_relay_artifact_digest_invalid');
   ensureWritable();
-  await fs.mkdir(relayArtifactDir(), { recursive: true });
-  await fs.writeFile(file, bytes, { mode: 0o600 });
+  const directory = path.dirname(file);
+  await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+  const temporary = path.join(directory, `${randomUUID()}.tmp`);
+  try {
+    const handle = await fs.open(temporary, 'wx', 0o600);
+    try {
+      await handle.writeFile(bytes);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    await fs.rename(temporary, file);
+  } finally {
+    await fs.rm(temporary, { force: true }).catch(() => undefined);
+  }
 }
 
 /**
@@ -3128,6 +3578,7 @@ export async function evaluateSim2RealRun(
   evaluation: Sim2RealEvaluationSummary;
   telemetryRevision: string;
 } | null> {
+  warnLocalOnlyNamespace('run-evaluation');
   ensureWritable();
   return serialized(async () => {
     const ledger = await readLedger();
@@ -3297,9 +3748,37 @@ export async function appendSim2RealTelemetryWithResult(
   },
   owner?: string,
 ): Promise<Sim2RealTelemetryAppendResult> {
+  warnLocalOnlyNamespace('telemetry');
   ensureWritable();
   return serialized(async () => {
     const ledger = await readLedger();
+    const retentionDays = sim2RealTelemetryRetentionDays();
+    const cutoffMs = Date.now() - retentionDays * MS_PER_DAY;
+    const expiredOrphanIds = new Set<string>();
+    let runShard: Promise<TelemetryShardRecord[]> | undefined;
+    const readRunShard = () =>
+      (runShard ??= readTelemetryShard(
+        input.runId,
+        owner,
+        committedTelemetryIds(ledger, input.runId, owner),
+        retentionDays > 0
+          ? (row) => {
+              if (Date.parse(row.receivedAt) < cutoffMs) expiredOrphanIds.add(row.id);
+            }
+          : undefined,
+      ));
+    const compactShard = async (removedIds: ReadonlySet<string>) => {
+      const shard = removedIds.size ? telemetryShardPath(input.runId) : null;
+      if (!shard) return;
+      try {
+        await acquireStorageLease(path.dirname(ledgerPath()));
+        await rewriteTelemetryShardWithout(shard, removedIds);
+      } catch (error) {
+        // The committed index already hides these rows. Their timestamps let
+        // the next ingest or idempotent retry rediscover them after restart.
+        console.warn('[sim2real] telemetry compaction deferred:', redactInternalError(error));
+      }
+    };
     const requestFingerprint = input._requestFingerprint || telemetryRequestFingerprint(input);
     const contentFingerprint = telemetryContentFingerprint(input);
     if (input.idempotencyKey) {
@@ -3317,13 +3796,8 @@ export async function appendSim2RealTelemetryWithResult(
         ) {
           throw new Sim2RealError('sim2real_telemetry_idempotency_conflict');
         }
-        const full = (
-          await readTelemetryShard(
-            input.runId,
-            owner,
-            committedTelemetryIds(ledger, input.runId, owner),
-          )
-        ).find((item) => item.id === existing.id);
+        const full = (await readRunShard()).find((item) => item.id === existing.id);
+        await compactShard(expiredOrphanIds);
         const resolved = full ?? existing;
         return {
           telemetry: copy(withoutTelemetryPrivate(resolved as StoredTelemetry)),
@@ -3350,17 +3824,12 @@ export async function appendSim2RealTelemetryWithResult(
           item.attested === true,
       );
       if (sameSequence) {
-        const full = (
-          await readTelemetryShard(
-            input.runId,
-            owner,
-            committedTelemetryIds(ledger, input.runId, owner),
-          )
-        ).find((item) => item.id === sameSequence.id);
+        const full = (await readRunShard()).find((item) => item.id === sameSequence.id);
         const existingContent =
           sameSequence._contentFingerprint ||
           (full ? telemetryContentFingerprint(full) : undefined);
         if (existingContent === contentFingerprint) {
+          await compactShard(expiredOrphanIds);
           const resolved = full ?? sameSequence;
           return {
             telemetry: copy(withoutTelemetryPrivate(resolved as StoredTelemetry)),
@@ -3379,70 +3848,44 @@ export async function appendSim2RealTelemetryWithResult(
       ...(requestFingerprint ? { _requestFingerprint: requestFingerprint } : {}),
       ...(contentFingerprint ? { _contentFingerprint: contentFingerprint } : {}),
     };
-    // Retention is evaluated before quota accounting.  Otherwise rows that
-    // are about to be removed from this run still consume the owner/run byte
-    // and sample budgets, making an enabled retention policy unable to free
-    // capacity.  Physical pruning remains scoped to the run being appended;
-    // untouched historical runs are reclaimed on their next append (or by the
-    // explicit storage maintenance job).
-    const retentionDays = sim2RealTelemetryRetentionDays();
     const expiredIndexIds =
       retentionDays > 0
-        ? expiredTelemetryIndexIds(
-            ledger,
-            input.runId,
-            owner,
-            Date.now() - retentionDays * MS_PER_DAY,
-          )
+        ? expiredTelemetryIndexIds(ledger, input.runId, owner, cutoffMs)
         : new Set<string>();
-
-    // Quota and timeline checks run over the full chunk history (shard plus
-    // legacy inline rows), not the sample-stripped index rows. Rows selected
-    // for this append's retention prune are excluded from both checks. The
-    // owner-wide pass only feeds the sample/byte quota, so while retention is
-    // disabled the shard-backed share goes through the per-run usage cache
-    // instead of re-reading every shard of every run on each append.
-    const runHistory = (await loadRunTelemetry(input.runId, owner)).filter(
-      (item) => !expiredIndexIds.has(item.id),
-    );
-    const ownerUsageAccumulated = { samples: 0, bytes: 0 };
-    const loadedShardRuns = new Set<string>();
+    const runHistory = (await readRunShard()).filter((item) => !expiredIndexIds.has(item.id));
+    const ownerShardIds = new Map<string, Set<string>>();
+    const otherInline: StoredTelemetry[] = [];
     for (const item of ledger.telemetry) {
       if (!ownerMatches(item, owner)) continue;
-      // Inline rows and shard-backed rows can coexist for a run after an
-      // upgrade/import. Count each inline row, while loading that run's shard
-      // exactly once even when the first index row still carries samples.
-      if (Array.isArray(item.samples) && item.samples.length && !expiredIndexIds.has(item.id)) {
-        const inlineUsage = telemetryUsage([item as unknown as StoredTelemetry]);
-        ownerUsageAccumulated.samples += inlineUsage.samples;
-        ownerUsageAccumulated.bytes += inlineUsage.bytes;
+      if (item.runId === input.runId) {
+        if (Array.isArray(item.samples)) runHistory.push(item as TelemetryShardRecord);
+        continue;
       }
-      if (!loadedShardRuns.has(item.runId)) {
-        loadedShardRuns.add(item.runId);
-        const committed = committedTelemetryIds(ledger, item.runId, owner);
-        const usage =
-          retentionDays === 0
-            ? await telemetryShardUsage(item.runId, owner, committed)
-            : telemetryUsage(
-                (await readTelemetryShard(item.runId, owner, committed)).filter(
-                  (shardItem) =>
-                    ownerMatches(shardItem, owner) && !expiredIndexIds.has(shardItem.id),
-                ),
-              );
-        ownerUsageAccumulated.samples += usage.samples;
-        ownerUsageAccumulated.bytes += usage.bytes;
+      if (Array.isArray(item.samples)) otherInline.push(item);
+      let ids = ownerShardIds.get(item.runId);
+      if (!ids) {
+        ids = new Set();
+        ownerShardIds.set(item.runId, ids);
       }
+      ids.add(item.id);
     }
-    assertTelemetryTimeline(runHistory as unknown as StoredTelemetry[], record, owner);
+    assertTelemetryTimeline(runHistory, record, owner);
     const incomingUsage = telemetryUsage([record]);
-    const runUsage = telemetryUsage(runHistory as unknown as StoredTelemetry[]);
+    const runUsage = telemetryUsage(runHistory);
     if (
       runUsage.samples + incomingUsage.samples > SIM2REAL_TELEMETRY_LIMITS.runSamples ||
       runUsage.bytes + incomingUsage.bytes > SIM2REAL_TELEMETRY_LIMITS.runBytes
     ) {
       throw new Sim2RealError('sim2real_telemetry_quota_exceeded');
     }
-    const ownerUsage = ownerUsageAccumulated;
+    const ownerUsage = telemetryUsage(otherInline);
+    ownerUsage.samples += runUsage.samples;
+    ownerUsage.bytes += runUsage.bytes;
+    for (const [runId, ids] of ownerShardIds) {
+      const usage = await telemetryShardUsage(runId, owner, ids);
+      ownerUsage.samples += usage.samples;
+      ownerUsage.bytes += usage.bytes;
+    }
     if (
       ownerUsage.samples + incomingUsage.samples > SIM2REAL_TELEMETRY_LIMITS.ownerSamples ||
       ownerUsage.bytes + incomingUsage.bytes > SIM2REAL_TELEMETRY_LIMITS.ownerBytes
@@ -3498,14 +3941,9 @@ export async function appendSim2RealTelemetryWithResult(
       evaluations,
       telemetry: [indexRow as StoredTelemetry, ...retainedIndexRows],
     });
-    // The shard is rewritten after the index rows are durable. A crash in
-    // between leaves expired lines the ledger no longer indexes (a read may
-    // still merge them until the next successful prune), never an index row
-    // whose samples no longer exist anywhere.
-    if (expiredIndexIds.size) {
-      const shard = telemetryShardPath(record.runId);
-      if (shard) await rewriteTelemetryShardWithout(shard, expiredIndexIds);
-    }
+    // The durable index is the commit point. Compaction only removes rows
+    // outside that index and can be retried independently.
+    await compactShard(new Set([...expiredIndexIds, ...expiredOrphanIds]));
     void emitSim2RealEvent(
       'telemetry.appended',
       record.runId,
@@ -3535,9 +3973,10 @@ export async function appendSim2RealTelemetry(
 }
 
 export async function listSim2RealDeployments(owner?: string): Promise<Sim2RealDeploymentRecord[]> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.listDeployments(owner);
   const ledger = await readLedger();
-  return ledger.deployments
-    .filter((item) => ownerMatches(item, owner))
+  return (ledgerReadIndex(ledger).deploymentsByOwner.get(owner ?? '') ?? [])
     .slice(0, DEPLOYMENT_CAP)
     .map((item) => copy(withoutDeploymentPrivate(item)));
 }
@@ -3546,9 +3985,11 @@ export async function getSim2RealDeployment(
   id: string,
   owner?: string,
 ): Promise<Sim2RealDeploymentRecord | null> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.getDeployment(id, owner);
   const ledger = await readLedger();
-  const found = ledger.deployments.find((item) => item.id === id && ownerMatches(item, owner));
-  return found ? copy(withoutDeploymentPrivate(found)) : null;
+  const found = ledgerReadIndex(ledger).deploymentsById.get(id);
+  return found && ownerMatches(found, owner) ? copy(withoutDeploymentPrivate(found)) : null;
 }
 
 export interface Sim2RealDeploymentCreateResult {
@@ -3562,68 +4003,15 @@ export async function createSim2RealDeploymentWithResult(
   owner: string | undefined,
   options: { idempotencyKey?: string; requestFingerprint?: string } = {},
 ): Promise<Sim2RealDeploymentCreateResult> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.createDeployment(input, owner, options);
   ensureWritable();
   return serialized(async () => {
     const ledger = await readLedger();
-    if (input.mode !== 'preflight' && (!input.runId || !input.artifactId || !input.evaluationId)) {
-      // A canary/live plan is a release record, not merely a device command.
-      // Require all three first-class lineage anchors so an old embedded-only
-      // run cannot bypass immutable artifact/evaluation provenance.
-      throw new Sim2RealError('sim2real_artifact_lineage_invalid');
-    }
-    if (input.artifactId) {
-      const artifact = ledger.artifacts.find(
-        (item) => item.id === input.artifactId && ownerMatches(item, owner),
-      );
-      if (!artifact || artifact.status !== 'published') {
-        throw new Sim2RealError('sim2real_artifact_lineage_invalid');
-      }
-      if (
-        input.mode !== 'preflight' &&
-        (artifact.modelId !== input.modelId || artifact.runId !== input.runId)
-      ) {
-        throw new Sim2RealError('sim2real_artifact_lineage_invalid');
-      }
-      if (artifact.modelId && artifact.modelId !== input.modelId) {
-        throw new Sim2RealError('sim2real_artifact_lineage_invalid');
-      }
-      if (input.runId && artifact.runId && artifact.runId !== input.runId) {
-        throw new Sim2RealError('sim2real_artifact_lineage_invalid');
-      }
-    }
-    if (input.evaluationId) {
-      const evaluation = ledger.evaluations.find(
-        (item) => item.id === input.evaluationId && ownerMatches(item, owner),
-      );
-      const releaseRun = input.runId
-        ? ledger.runs.find((item) => item.id === input.runId && ownerMatches(item, owner))
-        : undefined;
-      if (
-        evaluation?.stale === true ||
-        (evaluation?.telemetryRevision &&
-          (!releaseRun ||
-            releaseRun.telemetryRevision !== evaluation.telemetryRevision ||
-            releaseRun.evaluationId !== evaluation.id))
-      ) {
-        throw new Sim2RealError('sim2real_evaluation_stale');
-      }
-      if (
-        !evaluation ||
-        evaluation.status !== 'passed' ||
-        (input.mode !== 'preflight' &&
-          (evaluation.attested !== true || evaluation.report?.replay?.attested !== true))
-      ) {
-        // Canary/live are release records: their evaluation must be board-attested.
-        // Preflight enables no actuators, so unattested evidence stays informational.
-        throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
-      }
-      if (evaluation.modelId !== input.modelId || evaluation.runId !== input.runId) {
-        throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
-      }
-      if (input.artifactId && evaluation.artifactId && evaluation.artifactId !== input.artifactId) {
-        throw new Sim2RealError('sim2real_evaluation_lineage_invalid');
-      }
-    }
+    // Release-plan lineage (run + immutable artifact + attested evaluation,
+    // plus the embedded policy digest) is validated by the shared invariants
+    // module so the PostgreSQL adapter cannot relax it.
+    assertDeploymentCreateLineage(input, lineageEntities(ledger, owner));
     const idempotencyKey = String(options.idempotencyKey ?? '').trim();
     if (idempotencyKey) {
       const existing = ledger.deployments.find(
@@ -3672,7 +4060,7 @@ export async function createSim2RealDeploymentWithResult(
       ...(idempotencyKey ? { _idempotencyKey: idempotencyKey } : {}),
       ...(options.requestFingerprint ? { _requestFingerprint: options.requestFingerprint } : {}),
     };
-    if (ledger.deployments.length >= DEPLOYMENT_CAP) {
+    if (quotaReached(ledger.deployments, owner, DEPLOYMENT_CAP, DEPLOYMENT_LEDGER_CAP)) {
       throw new Sim2RealError('sim2real_deployment_quota_exceeded');
     }
     await writeLedger({
@@ -3696,6 +4084,142 @@ export async function createSim2RealDeployment(
   return (await createSim2RealDeploymentWithResult(input, owner)).deployment;
 }
 
+export interface RecordSim2RealBoardRunInput {
+  runId: string;
+  deviceId: string;
+  targetPlatform: string;
+  status: 'completed' | 'failed';
+  policySha256: string;
+  artifactId?: string;
+  summary: string;
+  compatibility: Sim2RealDeploymentRecord['compatibility'];
+  steps: Sim2RealDeploymentRecord['steps'];
+  verification: NonNullable<Sim2RealDeploymentRecord['verification']>;
+  boardRunEvidence: NonNullable<Sim2RealDeploymentRecord['boardRunEvidence']>;
+  executedAt: string;
+}
+
+/**
+ * Persist a verified physical-board execution record (e.g. X5 CPU bundle run)
+ * directly into the durable deployment ledger without relaxing canary/live
+ * release gates. Verifies run ownership, non-mock completion, and exact
+ * policy SHA-256 lineage atomically inside the ledger write queue.
+ */
+export async function recordSim2RealBoardRunDeployment(
+  input: RecordSim2RealBoardRunInput,
+  owner: string | undefined,
+  options: { idempotencyKey?: string; requestFingerprint?: string } = {},
+): Promise<Sim2RealDeploymentCreateResult> {
+  warnLocalOnlyNamespace('board-run');
+  ensureWritable();
+  return serialized(async () => {
+    const ledger = await readLedger();
+    const run = ledger.runs.find((item) => item.id === input.runId && ownerMatches(item, owner));
+    if (!run || run.status !== 'completed' || run.mock === true) {
+      throw new Sim2RealError('sim2real_run_lineage_invalid');
+    }
+    const sha = String(input.policySha256 ?? '')
+      .trim()
+      .toLowerCase();
+    if (!/^[a-f0-9]{64}$/.test(sha) || run.artifact?.sha256?.toLowerCase() !== sha) {
+      throw new Sim2RealError('sim2real_artifact_lineage_invalid');
+    }
+    let artifactId = input.artifactId;
+    if (artifactId) {
+      const artifact = ledger.artifacts.find(
+        (item) => item.id === artifactId && ownerMatches(item, owner),
+      );
+      if (
+        !artifact ||
+        artifact.status === 'revoked' ||
+        artifact.sha256?.toLowerCase() !== sha ||
+        (artifact.runId && artifact.runId !== run.id)
+      ) {
+        throw new Sim2RealError('sim2real_artifact_lineage_invalid');
+      }
+    } else {
+      const matched = ledger.artifacts
+        .filter(
+          (item) =>
+            ownerMatches(item, owner) &&
+            item.runId === run.id &&
+            item.status !== 'revoked' &&
+            item.sha256?.toLowerCase() === sha,
+        )
+        .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0];
+      if (matched) artifactId = matched.id;
+    }
+    const idempotencyKey = String(options.idempotencyKey ?? '').trim();
+    if (idempotencyKey) {
+      const existing = ledger.deployments.find(
+        (item) => item._idempotencyKey === idempotencyKey && ownerMatches(item, owner),
+      );
+      if (existing) {
+        if (
+          options.requestFingerprint &&
+          existing._requestFingerprint &&
+          options.requestFingerprint !== existing._requestFingerprint
+        ) {
+          throw new Sim2RealError('sim2real_deployment_idempotency_conflict');
+        }
+        return { deployment: copy(withoutDeploymentPrivate(existing)), duplicate: true };
+      }
+    }
+    if (quotaReached(ledger.deployments, owner, DEPLOYMENT_CAP, DEPLOYMENT_LEDGER_CAP)) {
+      throw new Sim2RealError('sim2real_deployment_quota_exceeded');
+    }
+    const now = new Date().toISOString();
+    const record: StoredDeployment = {
+      id: randomUUID(),
+      modelId: run.modelId,
+      runId: run.id,
+      ...(artifactId ? { artifactId } : {}),
+      artifactSha256: sha,
+      deviceId: input.deviceId,
+      targetPlatform: input.targetPlatform,
+      mode: 'board-run',
+      status: input.status,
+      summary: input.summary,
+      compatibility: copy(input.compatibility),
+      steps: copy(input.steps),
+      verification: copy(input.verification),
+      boardRunEvidence: copy({
+        ...input.boardRunEvidence,
+        policySha256: sha,
+        attested:
+          input.boardRunEvidence.source === 'board-agent-managed' &&
+          input.boardRunEvidence.attested === true,
+      }),
+      executedAt: input.executedAt,
+      createdAt: now,
+      updatedAt: now,
+      history: [
+        {
+          id: randomUUID(),
+          type: 'board_run_recorded',
+          status: input.status,
+          summary: input.summary,
+          createdAt: now,
+        },
+      ],
+      ...(owner ? { owner } : {}),
+      ...(idempotencyKey ? { _idempotencyKey: idempotencyKey } : {}),
+      ...(options.requestFingerprint ? { _requestFingerprint: options.requestFingerprint } : {}),
+    };
+    await writeLedger({
+      ...ledger,
+      deployments: [record, ...ledger.deployments],
+    });
+    void emitSim2RealEvent(
+      'deployment.created',
+      record.id,
+      withoutDeploymentPrivate(record),
+      owner,
+    );
+    return { deployment: copy(withoutDeploymentPrivate(record)), duplicate: false };
+  });
+}
+
 /**
  * Record the human decision that authorizes a canary/live plan. This changes
  * only the durable control-plane state; a separate board-agent executor must
@@ -3708,6 +4232,8 @@ export async function decideSim2RealDeploymentApproval(
   actor?: string,
   note?: string,
 ): Promise<Sim2RealDeploymentRecord | null> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.decideDeploymentApproval(id, decision, owner, actor, note);
   ensureWritable();
   return serialized(async () => {
     const ledger = await readLedger();
@@ -3737,57 +4263,12 @@ export async function decideSim2RealDeploymentApproval(
         throw new Sim2RealError('sim2real_deployment_transition_invalid');
       }
 
-      // Re-read the evidence graph at the approval boundary. A deployment
-      // plan can sit in pending for hours while a board agent appends newer
-      // telemetry, an evaluator revokes a result, or an artifact is
-      // withdrawn. The release gate stored on the plan is an audit snapshot;
-      // it is not an approval credential. Approval must bind to the current
-      // run/artifact/evaluation rows or fail closed.
-      const approvalRun = ledger.runs.find(
-        (item) => item.id === current.runId && ownerMatches(item, owner),
-      );
-      const approvalArtifact = ledger.artifacts.find(
-        (item) => item.id === current.artifactId && ownerMatches(item, owner),
-      );
-      const approvalEvaluation = ledger.evaluations.find(
-        (item) => item.id === current.evaluationId && ownerMatches(item, owner),
-      );
-      if (
-        approvalEvaluation?.stale === true ||
-        (approvalEvaluation?.telemetryRevision &&
-          (!approvalRun || approvalRun.telemetryRevision !== approvalEvaluation.telemetryRevision))
-      ) {
-        throw new Sim2RealError('sim2real_evaluation_stale');
-      }
-      if (
-        !approvalRun ||
-        !approvalArtifact ||
-        approvalArtifact.status !== 'published' ||
-        approvalArtifact.modelId !== current.modelId ||
-        approvalArtifact.runId !== approvalRun.id ||
-        !approvalEvaluation ||
-        approvalEvaluation.status !== 'passed' ||
-        approvalEvaluation.attested !== true ||
-        approvalEvaluation.report?.replay?.attested !== true ||
-        approvalEvaluation.modelId !== current.modelId ||
-        approvalEvaluation.runId !== approvalRun.id ||
-        approvalRun.evaluationId !== approvalEvaluation.id
-      ) {
-        throw new Sim2RealError('sim2real_deployment_transition_invalid');
-      }
-      const currentGateRun = approvalEvaluation.report
-        ? { ...approvalRun, evaluation: approvalEvaluation.report }
-        : approvalRun;
-      const currentGate = validateRunForDeployment({
-        mode: current.mode,
-        modelId: current.modelId,
-        run: currentGateRun,
-      });
-      if (!currentGate.passed) {
-        throw new Sim2RealError('sim2real_deployment_transition_invalid', {
-          detail: currentGate.errors.join('; '),
-        });
-      }
+      // Re-bind approval to the *current* evidence graph. A plan can sit
+      // pending for hours while telemetry advances, an evaluation is revoked,
+      // or an artifact is withdrawn. The stored `releaseGate` is an audit
+      // snapshot, not an approval credential. Shared invariants keep this
+      // identical in the file ledger and the PostgreSQL adapter.
+      assertDeploymentApprovalEvidence(current, lineageEntities(ledger, owner));
     }
     const now = new Date().toISOString();
     const normalizedActor = String(actor ?? owner ?? '')
@@ -3858,7 +4339,10 @@ export async function updateSim2RealDeployment(
     >
   >,
   owner?: string,
+  options: { expectedStatus?: Sim2RealDeploymentRecord['status'] } = {},
 ): Promise<Sim2RealDeploymentRecord | null> {
+  const external = resolveActiveExternalStoragePort();
+  if (external) return external.updateDeployment(id, patch, owner, options);
   ensureWritable();
   return serialized(async () => {
     const ledger = await readLedger();
@@ -3867,14 +4351,13 @@ export async function updateSim2RealDeployment(
     );
     if (index < 0) return null;
     const current = ledger.deployments[index];
+    if (options.expectedStatus && current.status !== options.expectedStatus) return null;
     // A read-only probe may return after the user cancelled its plan. Never
     // let that late completion resurrect the cancelled lifecycle.
     if (current.status === 'cancelled' && patch.status !== 'cancelled') {
       return copy(withoutDeploymentPrivate(current));
     }
-    if (patch.status && !DEPLOYMENT_STATUS_TRANSITIONS[current.status].includes(patch.status)) {
-      throw new Sim2RealError('sim2real_deployment_transition_invalid');
-    }
+    assertDeploymentStatusTransition(current, patch.status);
     // `ready` is the hand-off point at which an external board executor may
     // act. Preflight plans can become ready after their read-only probe; a
     // canary/live plan must first carry the explicit human approval recorded
@@ -3966,4 +4449,6 @@ export function invalidateSim2RealStoreCacheForTest(): void {
   cache = null;
   readinessCache = null;
   telemetryShardUsageCache.clear();
+  ledgerCommitCount = 0;
+  ledgerDiskFlushCount = 0;
 }

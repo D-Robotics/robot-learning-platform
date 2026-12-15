@@ -76,4 +76,23 @@ describe('station switch registry safety', () => {
     clearStationSwitch('policy');
     expect(stationSwitchEnabled('policy')).toBe(true);
   });
+
+  it('isolates per-owner station switches in multi-user deployments', async () => {
+    await fixture();
+    expect(stationSwitchEnabled('drive', 'alice')).toBe(false);
+    expect(stationSwitchEnabled('drive', 'bob')).toBe(false);
+
+    setStationSwitch('drive', true, 'alice');
+    expect(stationSwitchEnabled('drive', 'alice')).toBe(true);
+    expect(stationSwitchEnabled('drive', 'bob')).toBe(false);
+    expect(stationSwitchEnabled('drive')).toBe(false);
+
+    setStationSwitch('policy', true, 'bob');
+    expect(stationSwitchEnabled('policy', 'bob')).toBe(true);
+    expect(stationSwitchEnabled('policy', 'alice')).toBe(false);
+
+    clearStationSwitch('drive', 'alice');
+    expect(stationSwitchEnabled('drive', 'alice')).toBe(false);
+    expect(stationSwitchEnabled('policy', 'bob')).toBe(true);
+  });
 });

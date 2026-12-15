@@ -1,4 +1,21 @@
+import { originmanReferenceDigest } from './originman-reference-digest.js';
+import { platformSetting } from './platform-config.js';
+import {
+  isOriginmanWorkshopEngine,
+  normalizeOriginmanWorkshopResult,
+} from '../../shared/originman-workshop.js';
+import {
+  originmanReferenceCalibration,
+  ORIGINMAN_REFERENCE_ENGINE,
+  ORIGINMAN_REFERENCE_MAX_COMPOSITION_SECTIONS,
+  ORIGINMAN_REFERENCE_MAX_FRAMES,
+  ORIGINMAN_REFERENCE_MIN_MOTION_FRAMES,
+  ORIGINMAN_REFERENCE_TASK,
+  ORIGINMAN_SOURCE_STANCE,
+  type OriginmanReferenceTrajectory,
+} from '../../shared/originman-reference-training.js';
 import type {
+  Sim2RealCheckpointEvaluationPoint,
   Sim2RealCheckpointRef,
   Sim2RealModelManifest,
   Sim2RealRunArtifactMetadata,
@@ -7,40 +24,54 @@ import type {
   Sim2RealTaskEvaluationEvidence,
   Sim2RealTrainingSpec,
 } from '../../shared/sim2real.js';
+import { ORIGINMAN_DANCE_SECTION_TYPES } from '../../shared/originman-dance-training.js';
+import { createHash } from 'node:crypto';
 import { isIP } from 'node:net';
 import { normalizeLatencyMeasurementStage } from '../../shared/board-rehearsal.js';
 import { SAFE_ARTIFACT_REF } from '../../shared/sim2real.js';
 import { normalizeTaskEvaluationEvidence } from '../../shared/task-evaluation.js';
 import { Sim2RealError } from './sim2real-errors.js';
-import { resolveTaskPack } from '../../scripts/resolve-task-pack.mjs';
+import { hasTaskPack, resolveTaskPack } from '../../scripts/resolve-task-pack.mjs';
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+// Slow classroom tunnels deliver whole-trajectory request bodies at tens of KB per second.
+const LAUNCH_MIN_UPLOAD_BYTES_PER_SECOND = 16_000;
+const LAUNCH_MAX_TIMEOUT_MS = 120_000;
+// A 408 means the Worker closed the request before its body arrived, so nothing ran.
+const LAUNCH_REQUEST_TIMEOUT_RETRIES = 1;
 const MAX_RESPONSE_BYTES = 1_000_000;
 const SAFE_IDEMPOTENCY_KEY = /^[\x21-\x7e]{1,128}$/;
 
 /**
- * Resolve a declarative task pack for the runner payload, best-effort.
+ * Resolve a declarative task pack for the runner payload.
  *
  * The platform, not the engine, owns task/adapter resolution: when the
  * submitted taskId names a pack under tasks/, the merged spec (reward,
  * termination, curriculum, domain randomization, quality gate) is embedded
  * into the request so a worker-side engine trains the declared task instead
- * of whatever default it would pick. Unknown taskIds (RoboGo remote tasks,
- * legacy ids) are left untouched — the extra field is additive and older
- * runners ignore it.
+ * of whatever default it would pick.
+ *
+ * Null only for an id that names no declarative pack (RoboGo remote tasks,
+ * legacy ids): nothing is embedded and the runner keeps its own default. A
+ * pack that exists but does not resolve is thrown — embedding nothing would
+ * make the worker train its default task under the declared task's name.
  */
 export function resolvedTaskPack(taskId?: string): Record<string, unknown> | null {
   if (!taskId || !/^[a-z][a-z0-9_-]{0,63}$/.test(taskId)) return null;
   try {
     const pack = resolveTaskPack(taskId) as unknown as Record<string, unknown>;
     return pack && typeof pack === 'object' ? pack : null;
-  } catch {
+  } catch (error) {
+    if (hasTaskPack(taskId)) throw error;
     return null;
   }
 }
 export interface Sim2RealRobogoRunResult {
-  status: 'queued' | 'running' | 'completed' | 'failed';
+  status: 'queued' | 'running' | 'cancelling' | 'cancelled' | 'completed' | 'failed';
   externalRunId?: string;
+  contractId?: string;
+  /** Latest queue evidence from the worker, kept out of the durable Run. */
+  queue?: { position?: number; queuedAt?: string };
   /** Propagated by the server-side mock worker; never implies a deployable model. */
   mock?: boolean;
   launchUrl?: string;
@@ -51,6 +82,8 @@ export interface Sim2RealRobogoRunResult {
   taskEvaluation?: Sim2RealTaskEvaluationEvidence;
   /** Live training curve points reported by the worker while the engine runs. */
   progress?: Sim2RealRunProgressPoint[];
+  /** Live checkpoint evaluation points reported by the worker during reference training. */
+  checkpointHistory?: Sim2RealCheckpointEvaluationPoint[];
   /** Bounded engine-failure diagnostics reported by local workers. */
   failureDetail?: {
     errorCode?: string;
@@ -196,7 +229,9 @@ function isPrivateNetworkHost(hostname: string): boolean {
 
 function privateHttpsHostAllowed(hostname: string): boolean {
   const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
-  const configured = String(process.env.RDK_SIM2REAL_COMPUTE_ALLOW_PRIVATE_HTTPS_HOSTS ?? '');
+  const configured = String(
+    platformSetting('RDK_SIM2REAL_COMPUTE_ALLOW_PRIVATE_HTTPS_HOSTS') ?? '',
+  );
   return configured
     .split(',')
     .map((item) =>
@@ -213,7 +248,7 @@ export function normalizeRunnerUrl(
   raw: string | undefined,
   options: { localHttp?: boolean } = {},
 ): string {
-  const value = String(raw ?? process.env.RDK_SIM2REAL_ROBOGO_RUNNER_URL ?? '')
+  const value = String(raw ?? platformSetting('RDK_SIM2REAL_ROBOGO_RUNNER_URL') ?? '')
     .trim()
     .replace(/\/+$/, '');
   if (!value) {
@@ -305,7 +340,9 @@ export function isRobogoRunnerConfigured(raw?: string): boolean {
 
 export function isLocalRunnerConfigured(raw?: string): boolean {
   try {
-    normalizeRunnerUrl(raw ?? process.env.RDK_SIM2REAL_LOCAL_RUNNER_URL ?? '', { localHttp: true });
+    normalizeRunnerUrl(raw ?? platformSetting('RDK_SIM2REAL_LOCAL_RUNNER_URL') ?? '', {
+      localHttp: true,
+    });
     return true;
   } catch {
     return false;
@@ -359,6 +396,12 @@ function boundedTimeout(raw: unknown): number {
   return Number.isFinite(value)
     ? Math.min(60_000, Math.max(3_000, Math.round(value)))
     : DEFAULT_TIMEOUT_MS;
+}
+
+/** Two slow uploads (first attempt plus the 408 retry) on top of the base budget. */
+function launchTimeoutForBody(bytes: number): number {
+  const uploadMs = ((2 * bytes) / LAUNCH_MIN_UPLOAD_BYTES_PER_SECOND) * 1000;
+  return Math.round(Math.min(LAUNCH_MAX_TIMEOUT_MS, DEFAULT_TIMEOUT_MS + uploadMs));
 }
 
 async function boundedResponseText(response: Response): Promise<string> {
@@ -487,6 +530,8 @@ function safeDanceMetrics(value: unknown): Sim2RealRunMetrics['originmanDance'] 
     typeof item === 'string' && /^[a-f0-9]{64}$/.test(item);
   const replay = asRecord(source.replay);
   const video = asRecord(source.video);
+  const scene = asRecord(source.sceneProvenance);
+  const usedReference = source.referenceGuided === true;
   const evaluations = (
     Array.isArray(source.evaluations) ? source.evaluations.slice(0, 3) : []
   ).flatMap((item) => {
@@ -498,7 +543,7 @@ function safeDanceMetrics(value: unknown): Sim2RealRunMetrics['originmanDance'] 
         const section = asRecord(entry);
         if (
           typeof section.type !== 'string' ||
-          !['alternating-arms', 'weight-shift', 'squat-rise', 'open-pose'].includes(section.type)
+          !ORIGINMAN_DANCE_SECTION_TYPES.some((type) => type === section.type)
         )
           return [];
         const measurements = Object.fromEntries(
@@ -526,6 +571,12 @@ function safeDanceMetrics(value: unknown): Sim2RealRunMetrics['originmanDance'] 
   });
   return {
     evaluations,
+    ...(usedReference ? { referenceGuided: true } : {}),
+    ...(source.policySelection === 'ppo' ||
+    (usedReference && source.policySelection === 'reference-baseline')
+      ? { policySelection: source.policySelection }
+      : {}),
+    ...(digest(scene.sceneSha256) ? { sceneProvenance: { sceneSha256: scene.sceneSha256 } } : {}),
     ...(typeof source.qualityGatePassed === 'boolean'
       ? { qualityGatePassed: source.qualityGatePassed }
       : {}),
@@ -549,6 +600,291 @@ function safeDanceMetrics(value: unknown): Sim2RealRunMetrics['originmanDance'] 
           },
         }
       : {}),
+  };
+}
+
+function safeReferenceSections(
+  value: unknown,
+  totalFramesExpected: number,
+  totalFramesEvaluated: number,
+) {
+  if (
+    !Array.isArray(value) ||
+    !value.length ||
+    value.length > ORIGINMAN_REFERENCE_MAX_COMPOSITION_SECTIONS
+  )
+    return undefined;
+  const rows: NonNullable<NonNullable<Sim2RealRunMetrics['originmanReference']>['sections']> = [];
+  let sectionFramesExpected = 0;
+  let sectionFramesEvaluated = 0;
+  for (const item of value) {
+    if (!item || typeof item !== 'object') return undefined;
+    const { id, framesExpected, framesEvaluated, completed } = item;
+    if (
+      typeof id !== 'string' ||
+      !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(id) ||
+      !Number.isSafeInteger(framesExpected) ||
+      framesExpected < ORIGINMAN_REFERENCE_MIN_MOTION_FRAMES ||
+      !Number.isSafeInteger(framesEvaluated) ||
+      framesEvaluated < 0 ||
+      framesEvaluated > framesExpected ||
+      typeof completed !== 'boolean'
+    )
+      return undefined;
+    sectionFramesExpected += framesExpected;
+    sectionFramesEvaluated += framesEvaluated;
+    // Transitions are evaluated but are outside the action ranges.
+    if (
+      sectionFramesExpected > totalFramesExpected ||
+      sectionFramesEvaluated > totalFramesEvaluated
+    )
+      return undefined;
+    const row: (typeof rows)[number] = {
+      id,
+      framesExpected,
+      framesEvaluated,
+      completed: completed && framesEvaluated === framesExpected,
+    };
+    for (const [key, maximum] of [
+      ['trackingRmseRad', 20],
+      ['maxTiltDeg', 180],
+      ['squatDescentM', 10],
+    ] as const) {
+      const metric = item[key];
+      if (typeof metric === 'number' && Number.isFinite(metric) && metric >= 0 && metric <= maximum)
+        row[key] = metric;
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
+function safeReferenceMetrics(
+  value: unknown,
+  trainingSteps: number | undefined,
+): Sim2RealRunMetrics['originmanReference'] {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const { replay, video: safeVideo } = safeDanceMetrics(value) ?? {};
+  const rawVideo = (value as Record<string, unknown>).video as Record<string, unknown> | undefined;
+  const video =
+    safeVideo &&
+    rawVideo?.fps === 50 &&
+    typeof rawVideo.durationSeconds === 'number' &&
+    Number.isFinite(rawVideo.durationSeconds) &&
+    rawVideo.durationSeconds > 0 &&
+    rawVideo.durationSeconds <= 241
+      ? { ...safeVideo, fps: rawVideo.fps, durationSeconds: rawVideo.durationSeconds }
+      : undefined;
+  const limits = originmanReferenceCalibration.evaluation;
+  const {
+    framesExpected,
+    framesEvaluated,
+    completed,
+    firstFailedFrame,
+    failure,
+    trackingMaeRad,
+    trackingRmseRad,
+    zeroResidualRmseRad,
+    zeroResidualFramesEvaluated,
+    referenceLeadFrames,
+    uncompensatedRmseRad,
+    policySelection,
+    ppoTrackingRmseRad,
+    ppoFramesEvaluated,
+    ppoStabilityPassed,
+    trajectorySha256,
+    onnxMaxAbsError,
+    sections: rawSections,
+    maxTiltDeg,
+    finalYawDeg,
+    qualityGatePassed,
+    referenceSha256,
+    sceneSha256,
+    stanceProfile,
+    calibrationSha256,
+    checkpointEvaluations,
+    checkpointHistory: rawCheckpointHistory,
+    selectedCheckpointSteps,
+    trainingFramesObserved,
+  } = value as Record<string, unknown>;
+  if (
+    typeof framesExpected !== 'number' ||
+    !Number.isSafeInteger(framesExpected) ||
+    typeof framesEvaluated !== 'number' ||
+    !Number.isSafeInteger(framesEvaluated) ||
+    framesExpected < 50 ||
+    framesExpected > ORIGINMAN_REFERENCE_MAX_FRAMES ||
+    framesEvaluated < 1 ||
+    framesEvaluated > framesExpected ||
+    typeof trackingMaeRad !== 'number' ||
+    !Number.isFinite(trackingMaeRad) ||
+    trackingMaeRad < 0 ||
+    typeof maxTiltDeg !== 'number' ||
+    !Number.isFinite(maxTiltDeg) ||
+    maxTiltDeg < 0 ||
+    maxTiltDeg > 180 ||
+    typeof finalYawDeg !== 'number' ||
+    !Number.isFinite(finalYawDeg) ||
+    Math.abs(finalYawDeg) > 180 ||
+    typeof qualityGatePassed !== 'boolean' ||
+    typeof referenceSha256 !== 'string' ||
+    typeof sceneSha256 !== 'string' ||
+    ![referenceSha256, sceneSha256].every((digest) => /^[a-f0-9]{64}$/.test(digest))
+  )
+    return undefined;
+  const sections = safeReferenceSections(rawSections, framesExpected, framesEvaluated);
+  const parsedFailure = referenceFailure(failure);
+  const hasFailure = Boolean(parsedFailure && Object.keys(parsedFailure).length > 0);
+  const safeFirstFailedFrame =
+    typeof firstFailedFrame === 'number' &&
+    Number.isSafeInteger(firstFailedFrame) &&
+    firstFailedFrame >= 1 &&
+    firstFailedFrame <= framesExpected
+      ? firstFailedFrame
+      : firstFailedFrame === null
+        ? null
+        : undefined;
+  const safeQualityGatePassed =
+    qualityGatePassed &&
+    framesEvaluated === framesExpected &&
+    maxTiltDeg < limits.maxTiltDeg &&
+    Math.abs(finalYawDeg) < limits.maxAbsFinalYawDeg;
+  const safeTrackingRmse =
+    typeof trackingRmseRad === 'number' &&
+    Number.isFinite(trackingRmseRad) &&
+    trackingRmseRad >= 0 &&
+    trackingRmseRad <= 20
+      ? trackingRmseRad
+      : undefined;
+  const safeZeroResidualRmse =
+    typeof zeroResidualRmseRad === 'number' &&
+    Number.isFinite(zeroResidualRmseRad) &&
+    zeroResidualRmseRad >= 0 &&
+    zeroResidualRmseRad <= 20 &&
+    typeof zeroResidualFramesEvaluated === 'number' &&
+    Number.isSafeInteger(zeroResidualFramesEvaluated) &&
+    zeroResidualFramesEvaluated > 0 &&
+    zeroResidualFramesEvaluated <= framesExpected
+      ? zeroResidualRmseRad
+      : undefined;
+  const safePolicySelection =
+    policySelection === 'reference-baseline' || policySelection === 'ppo'
+      ? policySelection
+      : undefined;
+  const derivedGain = (() => {
+    if (
+      safeZeroResidualRmse === undefined ||
+      safeZeroResidualRmse <= 0 ||
+      safeTrackingRmse === undefined
+    ) {
+      return {};
+    }
+    const rmseRatio = Number((safeTrackingRmse / safeZeroResidualRmse).toFixed(6));
+    const improvementPct =
+      safePolicySelection === 'reference-baseline'
+        ? 0
+        : Number(((1 - safeTrackingRmse / safeZeroResidualRmse) * 100).toFixed(4));
+    const quickCheck =
+      typeof trainingSteps === 'number' && trainingSteps > 0 && trainingSteps <= 32_768;
+    const meetsStrictGainGate =
+      safeQualityGatePassed && safePolicySelection === 'ppo' && rmseRatio <= 0.75;
+    const silentFailure =
+      safeQualityGatePassed &&
+      (safePolicySelection === 'reference-baseline' ||
+        (safePolicySelection === 'ppo' && improvementPct <= 0.05));
+    const silentFailureReason = silentFailure
+      ? safePolicySelection === 'reference-baseline'
+        ? ppoStabilityPassed === false
+          ? 'ppo-unstable-fallback'
+          : 'baseline-fallback-zero-gain'
+        : 'ppo-negligible-gain'
+      : undefined;
+    const recommendedForBoard = safeQualityGatePassed && !silentFailure && !quickCheck;
+    return {
+      improvementPct,
+      rmseRatio,
+      rmseGateThreshold: 0.75,
+      meetsStrictGainGate,
+      silentFailure,
+      ...(silentFailureReason ? { silentFailureReason } : {}),
+      recommendedForBoard,
+    };
+  })();
+  return {
+    framesExpected,
+    framesEvaluated,
+    ...(typeof completed === 'boolean' && { completed }),
+    ...(safeFirstFailedFrame !== undefined && { firstFailedFrame: safeFirstFailedFrame }),
+    ...(hasFailure && { failure: parsedFailure }),
+    trackingMaeRad,
+    ...(safeTrackingRmse !== undefined && { trackingRmseRad: safeTrackingRmse }),
+    ...(typeof onnxMaxAbsError === 'number' &&
+      Number.isFinite(onnxMaxAbsError) &&
+      onnxMaxAbsError >= 0 &&
+      onnxMaxAbsError < 1e-6 && { onnxMaxAbsError }),
+    ...(typeof trajectorySha256 === 'string' &&
+      /^[a-f0-9]{64}$/.test(trajectorySha256) && { trajectorySha256 }),
+    ...(typeof referenceLeadFrames === 'number' &&
+      Number.isSafeInteger(referenceLeadFrames) &&
+      referenceLeadFrames >= 0 &&
+      referenceLeadFrames <= 50 && { referenceLeadFrames }),
+    ...(typeof trainingFramesObserved === 'number' &&
+      Number.isSafeInteger(trainingFramesObserved) &&
+      trainingFramesObserved > 0 &&
+      trainingFramesObserved <= framesExpected && { trainingFramesObserved }),
+    ...(typeof uncompensatedRmseRad === 'number' &&
+      Number.isFinite(uncompensatedRmseRad) &&
+      uncompensatedRmseRad >= 0 &&
+      uncompensatedRmseRad <= 20 && { uncompensatedRmseRad }),
+    ...(safeZeroResidualRmse !== undefined && {
+      zeroResidualRmseRad: safeZeroResidualRmse,
+      zeroResidualFramesEvaluated: zeroResidualFramesEvaluated as number,
+    }),
+    ...(safePolicySelection ? { policySelection: safePolicySelection } : {}),
+    ...(typeof ppoTrackingRmseRad === 'number' &&
+      Number.isFinite(ppoTrackingRmseRad) &&
+      ppoTrackingRmseRad >= 0 &&
+      ppoTrackingRmseRad <= 20 &&
+      typeof ppoFramesEvaluated === 'number' &&
+      Number.isSafeInteger(ppoFramesEvaluated) &&
+      ppoFramesEvaluated > 0 &&
+      ppoFramesEvaluated <= framesExpected &&
+      typeof ppoStabilityPassed === 'boolean' && {
+        ppoTrackingRmseRad,
+        ppoFramesEvaluated,
+        ppoStabilityPassed,
+      }),
+    ...(sections && { sections }),
+    maxTiltDeg,
+    finalYawDeg,
+    qualityGatePassed: safeQualityGatePassed,
+    ...derivedGain,
+    referenceSha256,
+    sceneSha256,
+    ...(stanceProfile === ORIGINMAN_SOURCE_STANCE &&
+      typeof calibrationSha256 === 'string' &&
+      /^[a-f0-9]{64}$/.test(calibrationSha256) && { stanceProfile, calibrationSha256 }),
+    ...(typeof checkpointEvaluations === 'number' &&
+    Number.isSafeInteger(checkpointEvaluations) &&
+    checkpointEvaluations >= 1 &&
+    checkpointEvaluations <= 64
+      ? { checkpointEvaluations }
+      : {}),
+    ...(() => {
+      const history = safeCheckpointHistory(rawCheckpointHistory);
+      return history ? { checkpointHistory: history } : {};
+    })(),
+    ...(policySelection === 'reference-baseline' && selectedCheckpointSteps === 0
+      ? { selectedCheckpointSteps }
+      : typeof selectedCheckpointSteps === 'number' &&
+          selectedCheckpointSteps >= 8192 &&
+          selectedCheckpointSteps % 4096 === 0 &&
+          trainingSteps !== undefined &&
+          selectedCheckpointSteps <= trainingSteps
+        ? { selectedCheckpointSteps }
+        : {}),
+    ...(replay && { replay }),
+    ...(video && { video }),
   };
 }
 
@@ -599,8 +935,12 @@ function safeMetrics(value: unknown): Sim2RealRunMetrics | undefined {
     trainingDevice && /^[a-zA-Z0-9][a-zA-Z0-9 ._()+-]{0,95}$/.test(deviceName)
       ? deviceName
       : undefined;
+  const workshop = isOriginmanWorkshopEngine(engine)
+    ? normalizeOriginmanWorkshopResult(source.originmanWorkshop)
+    : undefined;
   const originmanDance =
     engine === 'originman-dance-ppo' ? safeDanceMetrics(source.originmanDance) : undefined;
+  const trainingSteps = bounded('trainingSteps', 1, 10_000_000);
   return {
     contractValid,
     observationSize,
@@ -640,10 +980,12 @@ function safeMetrics(value: unknown): Sim2RealRunMetrics | undefined {
       : { iterations: bounded('iterations', 0, 2_000_000) }),
     ...(physicsBackend == null ? {} : { physicsBackend }),
     ...(engine == null ? {} : { engine }),
+    ...(workshop ? { originmanWorkshop: workshop } : {}),
     ...(originmanDance ? { originmanDance } : {}),
-    ...(bounded('trainingSteps', 1, 10_000_000) == null
-      ? {}
-      : { trainingSteps: bounded('trainingSteps', 1, 10_000_000) }),
+    ...(engine === ORIGINMAN_REFERENCE_ENGINE
+      ? { originmanReference: safeReferenceMetrics(source.originmanReference, trainingSteps) }
+      : {}),
+    ...(trainingSteps == null ? {} : { trainingSteps }),
     ...(trainingDevice ? { trainingDevice } : {}),
     ...(trainingDeviceName ? { trainingDeviceName } : {}),
     ...(bounded('trainChunkMse', 0, 1_000_000) == null
@@ -663,6 +1005,36 @@ function safeMetrics(value: unknown): Sim2RealRunMetrics | undefined {
     ...(typeof source.syntheticData === 'boolean' ? { syntheticData: source.syntheticData } : {}),
     ...(source.cuda === true ? { cuda: true } : source.cuda === false ? { cuda: false } : {}),
   };
+}
+
+function safeCheckpointHistory(value: unknown): Sim2RealCheckpointEvaluationPoint[] | undefined {
+  if (!Array.isArray(value) || value.length === 0) return undefined;
+  const points: Sim2RealCheckpointEvaluationPoint[] = [];
+  for (const raw of value.slice(-64)) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const item = raw as Record<string, unknown>;
+    const steps = Number(item.steps);
+    const trackingRmseRad = Number(item.trackingRmseRad);
+    const maxTiltDeg = Number(item.maxTiltDeg);
+    if (
+      !Number.isSafeInteger(steps) ||
+      steps <= 0 ||
+      !Number.isFinite(trackingRmseRad) ||
+      trackingRmseRad < 0 ||
+      trackingRmseRad > 10
+    ) {
+      continue;
+    }
+    points.push({
+      steps,
+      trackingRmseRad,
+      ...(Number.isFinite(maxTiltDeg) && maxTiltDeg >= 0 && maxTiltDeg <= 180
+        ? { maxTiltDeg }
+        : {}),
+      qualityGatePassed: item.qualityGatePassed === true,
+    });
+  }
+  return points.length ? points : undefined;
 }
 
 function safeProgressPoints(value: unknown): Sim2RealRunProgressPoint[] | undefined {
@@ -689,12 +1061,37 @@ function safeProgressPoints(value: unknown): Sim2RealRunProgressPoint[] | undefi
     }
     lastIteration = iteration;
     const elapsedSeconds = Number(point.elapsedSeconds);
+    const samples = Number(point.episodeSamples);
+    const completed = point.episodeCompleted;
+    const reasons = point.episodeTermination as Sim2RealRunProgressPoint['episodeTermination'];
+    const reasonKeys = ['contact', 'tilt', 'height', 'travel', 'nonfinite', 'unknown'] as const;
+    const outcome =
+      Number.isInteger(samples) &&
+      samples >= 0 &&
+      samples <= 50 &&
+      typeof completed === 'number' &&
+      Number.isInteger(completed) &&
+      completed >= 0 &&
+      reasons &&
+      reasonKeys.every((key) => Number.isInteger(reasons[key]) && reasons[key] >= 0) &&
+      reasonKeys.reduce((count, key) => count + reasons[key], completed) === samples
+        ? {
+            episodeCompleted: completed,
+            episodeTermination: Object.fromEntries(
+              reasonKeys.map((key) => [key, reasons[key]]),
+            ) as Sim2RealRunProgressPoint['episodeTermination'],
+          }
+        : {};
     const at = safeText(point.at, 40);
     points.push({
       iteration,
       totalIterations,
       meanReward,
       recentSuccess,
+      ...outcome,
+      ...(Number.isSafeInteger(samples) &&
+        samples >= 0 &&
+        samples <= 50 && { episodeSamples: samples }),
       ...(Number.isFinite(elapsedSeconds) && elapsedSeconds >= 0 ? { elapsedSeconds } : {}),
       ...(at ? { at } : {}),
     });
@@ -702,7 +1099,7 @@ function safeProgressPoints(value: unknown): Sim2RealRunProgressPoint[] | undefi
   return points.length ? points : undefined;
 }
 
-function parseRunResult(payload: unknown): Sim2RealRobogoRunResult {
+export function parseRunResult(payload: unknown): Sim2RealRobogoRunResult {
   const source =
     payload && typeof payload === 'object' && !Array.isArray(payload)
       ? (payload as Record<string, unknown>)
@@ -719,12 +1116,13 @@ function parseRunResult(payload: unknown): Sim2RealRobogoRunResult {
             requestedStatus === 'succeeded' ||
             requestedStatus === 'done'
           ? 'completed'
-          : requestedStatus === 'failed' ||
-              requestedStatus === 'error' ||
-              requestedStatus === 'cancelled' ||
-              requestedStatus === 'canceled'
-            ? 'failed'
-            : null;
+          : requestedStatus === 'cancelled' || requestedStatus === 'canceled'
+            ? 'cancelled'
+            : requestedStatus === 'cancelling' || requestedStatus === 'canceling'
+              ? 'cancelling'
+              : requestedStatus === 'failed' || requestedStatus === 'error'
+                ? 'failed'
+                : null;
   if (!status) throw new Sim2RealError('sim2real_robogo_runner_status_invalid');
   const launchUrlValue = safeText(source.launchUrl ?? source.url, 500);
   const launchUrl =
@@ -732,7 +1130,10 @@ function parseRunResult(payload: unknown): Sim2RealRobogoRunResult {
   const externalRunId = safeText(source.externalRunId ?? source.runId ?? source.id, 120);
   const validExternalRunId =
     !externalRunId || /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$/.test(externalRunId) ? externalRunId : '';
-  if ((status === 'queued' || status === 'running') && !validExternalRunId) {
+  if (
+    (status === 'queued' || status === 'running' || status === 'cancelling') &&
+    !validExternalRunId
+  ) {
     throw new Sim2RealError('sim2real_robogo_runner_run_id_missing');
   }
   const message =
@@ -748,18 +1149,41 @@ function parseRunResult(payload: unknown): Sim2RealRobogoRunResult {
   // pass; anything else is dropped so a hostile runner cannot bloat the run
   // record or the status response.
   const progress = safeProgressPoints(source.progress);
+  const checkpointHistory = safeCheckpointHistory(source.checkpointHistory);
   const failureDetail = safeFailureDetail(source);
+  const queue: NonNullable<Sim2RealRobogoRunResult['queue']> = {};
+  if (status === 'queued') {
+    const position = source.queuePosition;
+    if (
+      typeof position === 'number' &&
+      Number.isSafeInteger(position) &&
+      position >= 1 &&
+      position <= 1000
+    ) {
+      queue.position = position;
+    }
+    const queuedAt = source.createdAt;
+    if (typeof queuedAt === 'string') {
+      const time = Date.parse(queuedAt);
+      if (time > 0 && time <= Date.now() && new Date(time).toISOString() === queuedAt) {
+        queue.queuedAt = queuedAt;
+      }
+    }
+  }
   // Local workers report the honest device fact at the top level of the job
   // view (job.cuda), not inside metrics. Merge it in so the platform run
   // record can surface GPU usage; only an explicit boolean is trusted.
   const runnerCuda = source.cuda === true || source.cuda === false ? source.cuda : undefined;
+  const contractId = safeText(source.contractId, 120);
   const metricsWithCuda =
     metrics && runnerCuda != null && metrics.cuda == null
       ? { ...metrics, cuda: runnerCuda }
       : metrics;
   return {
     status,
+    ...(Object.keys(queue).length ? { queue } : {}),
     ...(validExternalRunId ? { externalRunId: validExternalRunId } : {}),
+    ...(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$/.test(contractId) ? { contractId } : {}),
     ...(mock !== undefined ? { mock } : {}),
     ...(launchUrl ? { launchUrl } : {}),
     ...(message ? { message } : {}),
@@ -768,6 +1192,7 @@ function parseRunResult(payload: unknown): Sim2RealRobogoRunResult {
     ...(metricsWithCuda ? { metrics: metricsWithCuda } : {}),
     ...(taskEvaluation ? { taskEvaluation } : {}),
     ...(progress ? { progress } : {}),
+    ...(checkpointHistory ? { checkpointHistory } : {}),
     ...(failureDetail ? { failureDetail } : {}),
   };
 }
@@ -806,10 +1231,18 @@ function runnerPayload(
   idempotencyKey?: string,
   demonstrations?: import('../../shared/sim2real.js').Sim2RealDemonstrations,
 ): Record<string, unknown> {
+  let workerTraining = training;
+  if (training?.originmanDance?.compositionMode) {
+    // The composition mode is for the workbench and ledger. Existing workers consume the original recipe schema.
+    const { compositionMode, ...originmanDance } = training.originmanDance;
+    workerTraining = { ...training, originmanDance };
+  }
   const task =
-    taskId === 'originman-dance' && training?.originmanDance
-      ? { id: taskId, originmanDance: training.originmanDance }
-      : resolvedTaskPack(taskId);
+    taskId === 'originman-dance' && workerTraining?.originmanDance
+      ? { id: taskId, originmanDance: workerTraining.originmanDance }
+      : taskId === ORIGINMAN_REFERENCE_TASK
+        ? { id: taskId }
+        : resolvedTaskPack(taskId);
   return {
     accountId,
     schemaVersion: manifest.schemaVersion,
@@ -825,7 +1258,7 @@ function runnerPayload(
     artifacts: manifest.artifacts,
     ...(taskId ? { taskId } : {}),
     ...(task ? { task } : {}),
-    ...(training ? { training } : {}),
+    ...(workerTraining ? { training: workerTraining } : {}),
     ...(demonstrations ? { demonstrations } : {}),
     ...(resumeFrom ? { resumeFrom } : {}),
     ...(idempotencyKey ? { idempotencyKey } : {}),
@@ -863,16 +1296,29 @@ export async function requestRobogoTraining(input: {
   const controller = new AbortController();
   const token = safeToken(
     input.requestToken ||
-      (input.allowEnvironmentToken ? process.env.RDK_SIM2REAL_ROBOGO_TOKEN : '') ||
+      (input.allowEnvironmentToken ? platformSetting('RDK_SIM2REAL_ROBOGO_TOKEN') : '') ||
       '',
   );
   const idempotencyKey = safeIdempotencyKey(input.idempotencyKey);
-  const timeoutMs = boundedTimeout(input.timeoutMs);
+  const body = JSON.stringify(
+    runnerPayload(
+      accountId,
+      input.manifest,
+      input.training,
+      input.resumeFrom,
+      input.taskId,
+      idempotencyKey,
+      input.demonstrations,
+    ),
+  );
+  const timeoutMs =
+    input.timeoutMs === undefined
+      ? launchTimeoutForBody(body.length)
+      : boundedTimeout(input.timeoutMs);
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    let response: Response;
-    try {
-      response = await fetchImpl(url, {
+    const post = () =>
+      fetchImpl(url, {
         method: 'POST',
         signal: controller.signal,
         redirect: 'error',
@@ -882,20 +1328,28 @@ export async function requestRobogoTraining(input: {
           ...(token ? { Authorization: 'Bearer ' + token } : {}),
           ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
           'X-Sim2Real-Account': accountId,
+          ...(input.allowPrivateHttp === true &&
+          input.taskId === ORIGINMAN_REFERENCE_TASK &&
+          input.training?.engine === ORIGINMAN_REFERENCE_ENGINE
+            ? { 'X-RDK-Reference-Trajectory': '1' }
+            : {}),
           'User-Agent': 'RDKStudio/1.0 (+sim2real-runner)',
         },
-        body: JSON.stringify(
-          runnerPayload(
-            accountId,
-            input.manifest,
-            input.training,
-            input.resumeFrom,
-            input.taskId,
-            idempotencyKey,
-            input.demonstrations,
-          ),
-        ),
+        body,
       });
+    let response: Response;
+    try {
+      response = await post();
+      // The retry cannot duplicate a launch: the Worker never read the first body and both
+      // attempts carry the same idempotency key.
+      for (
+        let attempt = 0;
+        response.status === 408 && attempt < LAUNCH_REQUEST_TIMEOUT_RETRIES;
+        attempt++
+      ) {
+        await boundedResponseText(response).catch(() => undefined);
+        response = await post();
+      }
     } catch (error) {
       throw unknownOutcomeError(error);
     }
@@ -944,6 +1398,294 @@ export async function requestRobogoTraining(input: {
   }
 }
 
+function referenceFailure(value: unknown) {
+  const entry = value as Partial<{
+    nonFootContacts: unknown;
+    tilt: { actualDeg: number; limitDeg: number };
+    height: { actualM: number; limitM: number };
+  }> | null;
+  if (!entry || typeof entry !== 'object') return undefined;
+  const names = entry.nonFootContacts;
+  const nonFootContacts =
+    Array.isArray(names) &&
+    names.length > 0 &&
+    names.length <= 64 &&
+    names.every((name) => typeof name === 'string' && /^[\w.-]{1,80}$/.test(name))
+      ? (names as string[])
+      : undefined;
+  const { tilt, height } = entry;
+  return {
+    ...(nonFootContacts && { nonFootContacts }),
+    ...(tilt &&
+      [tilt.actualDeg, tilt.limitDeg].every((n) => Number.isFinite(n) && n >= 0 && n <= 180) &&
+      tilt.actualDeg >= tilt.limitDeg && {
+        tilt: { actualDeg: tilt.actualDeg, limitDeg: tilt.limitDeg },
+      }),
+    ...(height &&
+      [height.actualM, height.limitM].every((n) => Number.isFinite(n) && Math.abs(n) <= 10) &&
+      height.actualM < height.limitM && {
+        height: { actualM: height.actualM, limitM: height.limitM },
+      }),
+  };
+}
+
+export const DEFAULT_ORIGINMAN_SCREEN_BUSY_WAIT_MS = 120_000;
+
+/** Bounded wait for a busy screening slot; `0` restores the old fail-fast 409. */
+export function originmanScreenBusyWaitMs(): number {
+  const raw = String(process.env.RDK_SIM2REAL_SCREEN_BUSY_WAIT_MS ?? '').trim();
+  if (!raw) return DEFAULT_ORIGINMAN_SCREEN_BUSY_WAIT_MS;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) && parsed >= 0 && parsed <= 600_000
+    ? parsed
+    : DEFAULT_ORIGINMAN_SCREEN_BUSY_WAIT_MS;
+}
+
+function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const timer = setTimeout(done, ms);
+    timer.unref?.();
+    function done() {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    }
+    signal?.addEventListener('abort', done, { once: true });
+  });
+}
+
+/**
+ * A Worker screens one trajectory at a time (each ~15 s) and answers 409 while
+ * busy. With a whole class sharing a few Workers, most first clicks used to
+ * bounce with "busy, retry later". Wait for the slot here with jittered
+ * backoff, bounded by `waitMs` and the caller's abort signal, and only report
+ * `busy` once that budget is spent. Every other outcome returns immediately.
+ */
+export async function screenOriginmanReferenceWaitingForSlot(
+  input: Parameters<typeof screenOriginmanReferenceWithWorker>[0],
+  options: { waitMs?: number; signal?: AbortSignal; random?: () => number } = {},
+): ReturnType<typeof screenOriginmanReferenceWithWorker> {
+  const deadline = Date.now() + (options.waitMs ?? originmanScreenBusyWaitMs());
+  const random = options.random ?? Math.random;
+  let discardedRequests = 0;
+  for (let attempt = 0; ; attempt++) {
+    let result: Awaited<ReturnType<typeof screenOriginmanReferenceWithWorker>>;
+    try {
+      result = await screenOriginmanReferenceWithWorker(input);
+    } catch (error) {
+      // A 408 means the Worker closed the request before its body arrived, so nothing was
+      // screened; asking again is safe and rides out a stall on a slow tunnel.
+      const discarded = error instanceof ReferenceScreenWorkerError && error.workerStatus === 408;
+      const remaining = deadline - Date.now();
+      if (!discarded || discardedRequests >= 2 || remaining <= 0 || options.signal?.aborted)
+        throw error;
+      discardedRequests += 1;
+      await abortableDelay(Math.min(remaining, 1_000), options.signal);
+      continue;
+    }
+    if (!('busy' in result) || !result.busy) return result;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0 || options.signal?.aborted) return result;
+    // 0.5–1 s first, growing to 2.5–5 s; jitter spreads a class-wide burst.
+    const ceiling = Math.min(5_000, 1_000 * 2 ** Math.min(attempt, 3));
+    await abortableDelay(Math.min(remaining, ceiling * (0.5 + random() * 0.5)), options.signal);
+    if (options.signal?.aborted) return result;
+  }
+}
+
+export type ReferenceScreenFailureReason =
+  | 'worker_unreachable'
+  | 'worker_timeout'
+  | 'worker_rejected'
+  | 'worker_unavailable'
+  | 'worker_invalid_response';
+
+export interface ReferenceScreenFailure {
+  reason: ReferenceScreenFailureReason;
+  workerStatus?: number;
+}
+
+/** The Worker answered, but not with a screening receipt this server can act on. */
+export class ReferenceScreenWorkerError extends Error {
+  readonly workerStatus?: number;
+
+  constructor(
+    message: string,
+    readonly reason: 'worker_rejected' | 'worker_unavailable' | 'worker_invalid_response',
+    workerStatus?: number,
+  ) {
+    super(message);
+    if (workerStatus !== undefined) this.workerStatus = workerStatus;
+  }
+}
+
+/** Transport errors carry no HTTP status; anything else failed after the Worker replied. */
+export function classifyReferenceScreenFailure(error: unknown): ReferenceScreenFailure {
+  if (error instanceof ReferenceScreenWorkerError)
+    return {
+      reason: error.reason,
+      ...(error.workerStatus !== undefined && { workerStatus: error.workerStatus }),
+    };
+  if (error instanceof TypeError) return { reason: 'worker_unreachable' };
+  if (error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name))
+    return { reason: 'worker_timeout' };
+  return { reason: 'worker_invalid_response' };
+}
+
+export function referenceScreenFailureRetryable(reason: ReferenceScreenFailureReason): boolean {
+  return reason !== 'worker_rejected' && reason !== 'worker_invalid_response';
+}
+
+export function referenceScreenFailureMessage(
+  reason: ReferenceScreenFailureReason,
+  workerStatus?: number,
+): string {
+  const status = workerStatus ? `（HTTP ${workerStatus}）` : '';
+  switch (reason) {
+    case 'worker_unreachable':
+      return '无法连接所选 Worker 的筛查服务。请检查该算力的连接状态，或更换一台支持跟跳的 Worker 后重新提交。';
+    case 'worker_timeout':
+      return '所选 Worker 的筛查在时限内未返回。请检查该算力的负载，或更换 Worker 后重新提交。';
+    case 'worker_rejected':
+      return `所选 Worker 拒绝了筛查请求${status}。请核对该算力登记的访问令牌，或更换 Worker。`;
+    case 'worker_unavailable':
+      return `所选 Worker 的筛查服务返回异常${status}。请检查该 Worker 的状态，或更换 Worker 后重新提交。`;
+    default:
+      return '所选 Worker 返回的筛查回执未通过校验。请更新或更换该 Worker 后重新提交。';
+  }
+}
+
+export async function screenOriginmanReferenceWithWorker(input: {
+  runnerUrl: string;
+  token?: string;
+  accountId: string;
+  resourceId?: string;
+  trajectory: OriginmanReferenceTrajectory;
+  stanceProfile?: typeof ORIGINMAN_SOURCE_STANCE;
+}) {
+  const url = new URL(normalizeComputeRunnerUrl(input.runnerUrl, 'server-runner'));
+  url.pathname = url.pathname.slice(0, -'/train'.length) + '/originman-reference/screen';
+  const token = safeToken(input.token);
+  const serialized = JSON.stringify({
+    ...input.trajectory,
+    ...(input.stanceProfile && { stanceProfile: input.stanceProfile }),
+  });
+  const response = await fetch(url, {
+    method: 'POST',
+    redirect: 'error',
+    signal: AbortSignal.timeout(50_000),
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      'X-Sim2Real-Account': safeAccountId(input.accountId),
+      ...(input.resourceId &&
+        /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(input.resourceId) && {
+          'X-Sim2Real-Screen-Resource': input.resourceId,
+        }),
+      ...(token ? { Authorization: 'Bearer ' + token } : {}),
+    },
+    body: serialized,
+  });
+  const body = await boundedResponseText(response);
+  // A non-JSON body (an nginx error page, a crashed Worker) still classifies by HTTP status.
+  let report: ReturnType<typeof JSON.parse>;
+  try {
+    report = JSON.parse(body);
+  } catch {
+    report = undefined;
+  }
+  if (response.status === 409) return { busy: true } as const;
+  if (!response.ok)
+    throw new ReferenceScreenWorkerError(
+      'reference screen unavailable',
+      response.status === 401 || response.status === 403 ? 'worker_rejected' : 'worker_unavailable',
+      response.status,
+    );
+  if (report?.ok !== true)
+    throw new ReferenceScreenWorkerError(
+      'invalid reference screen response',
+      'worker_invalid_response',
+    );
+  const referenceSha256 = createHash('sha256').update(serialized).digest('hex');
+  if (report.referenceSha256 !== referenceSha256)
+    throw new ReferenceScreenWorkerError(
+      'invalid reference screen receipt',
+      'worker_invalid_response',
+    );
+  if (input.stanceProfile && report.stanceProfile !== input.stanceProfile)
+    return { unsupportedStance: true } as const;
+  const stance = input.stanceProfile ? { stanceProfile: input.stanceProfile } : {};
+  if (typeof report.invalid === 'string') {
+    const violation = report.violation;
+    const validViolation =
+      violation &&
+      input.trajectory.joint_names.includes(violation.joint) &&
+      Number.isSafeInteger(violation.frame) &&
+      violation.frame >= 1 &&
+      violation.frame <= input.trajectory.joint_pos.length &&
+      Number.isSafeInteger(violation.framesOutside) &&
+      violation.framesOutside >= 1 &&
+      violation.framesOutside <= input.trajectory.joint_pos.length &&
+      [violation.targetRad, violation.minRad, violation.maxRad].every(
+        (value) => typeof value === 'number' && Number.isFinite(value) && Math.abs(value) < 100,
+      ) &&
+      violation.minRad <= violation.maxRad;
+    return {
+      ...stance,
+      invalid: safeText(report.invalid, 300),
+      ...(validViolation && {
+        violation: {
+          joint: String(violation.joint),
+          frame: Number(violation.frame),
+          framesOutside: Number(violation.framesOutside),
+          targetRad: Number(violation.targetRad),
+          minRad: Number(violation.minRad),
+          maxRad: Number(violation.maxRad),
+        },
+      }),
+    };
+  }
+  const trajectorySha256 = originmanReferenceDigest(input.trajectory);
+  const gate = report.gate;
+  if (
+    (report.trajectorySha256 !== undefined && report.trajectorySha256 !== trajectorySha256) ||
+    !/^[a-f0-9]{64}$/.test(report.sceneSha256 ?? '') ||
+    !/^[a-f0-9]{64}$/.test(report.calibrationSha256 ?? '') ||
+    gate?.framesExpected !== input.trajectory.joint_pos.length ||
+    !Number.isSafeInteger(gate.framesEvaluated) ||
+    gate.framesEvaluated < 1 ||
+    gate.framesEvaluated > gate.framesExpected ||
+    typeof gate.maxTiltDeg !== 'number' ||
+    !Number.isFinite(gate.maxTiltDeg) ||
+    gate.maxTiltDeg < 0 ||
+    gate.maxTiltDeg > 180 ||
+    typeof gate.completed !== 'boolean' ||
+    (gate.completed
+      ? gate.firstFailedFrame !== null
+      : gate.firstFailedFrame !== gate.framesEvaluated)
+  ) {
+    throw Error('invalid reference screen receipt');
+  }
+  return {
+    ...stance,
+    referenceSha256,
+    trajectorySha256,
+    sceneSha256: String(report.sceneSha256),
+    calibrationSha256: String(report.calibrationSha256),
+    framesExpected: Number(gate.framesExpected),
+    framesEvaluated: Number(gate.framesEvaluated),
+    maxTiltDeg: Number(gate.maxTiltDeg),
+    firstFailedFrame: gate.completed ? null : Number(gate.firstFailedFrame),
+    ...(report.cached === true && { cached: true }),
+    ...(!gate.completed && { failure: referenceFailure(gate.failure) }),
+    passed:
+      gate.completed &&
+      gate.framesEvaluated === gate.framesExpected &&
+      gate.maxTiltDeg < originmanReferenceCalibration.evaluation.maxTiltDeg,
+  };
+}
+
 function statusUrl(rawRunnerUrl: string, externalRunId: string): string {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$/.test(externalRunId)) {
     throw new Sim2RealError('sim2real_robogo_run_id_invalid');
@@ -986,6 +1728,7 @@ export async function requestRobogoTrainingStatus(input: {
   externalRunId: string;
   fetchImpl?: typeof fetch;
   runnerUrl?: string;
+  operation?: 'cancel';
   statusUrl?: string;
   timeoutMs?: number;
   allowPrivateHttp?: boolean;
@@ -1003,14 +1746,14 @@ export async function requestRobogoTrainingStatus(input: {
   const controller = new AbortController();
   const token = safeToken(
     input.requestToken ||
-      (input.allowEnvironmentToken ? process.env.RDK_SIM2REAL_ROBOGO_TOKEN : '') ||
+      (input.allowEnvironmentToken ? platformSetting('RDK_SIM2REAL_ROBOGO_TOKEN') : '') ||
       '',
   );
   const timeoutMs = boundedTimeout(input.timeoutMs);
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetchImpl(url, {
-      method: 'GET',
+    const response = await fetchImpl(input.operation === 'cancel' ? url + '/cancel' : url, {
+      method: input.operation === 'cancel' ? 'POST' : 'GET',
       signal: controller.signal,
       redirect: 'error',
       headers: {

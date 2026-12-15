@@ -1,3 +1,9 @@
+import {
+  ORIGINMAN_REFERENCE_ENGINE,
+  validateOriginmanReferenceTraining,
+  type OriginmanReferenceTraining,
+  type OriginmanMotionProvenance,
+} from './originman-reference-training.js';
 import type {
   ModelArtifactDescriptor,
   ModelArtifactKind,
@@ -8,10 +14,16 @@ import type {
 } from './model-artifacts.js';
 import type { RdkPlatform } from './board-types.js';
 import {
+  isOriginmanWorkshopEngine,
+  normalizeOriginmanWorkshop,
+  type OriginmanWorkshopConfig,
+} from './originman-workshop.js';
+import {
   normalizeOriginmanDanceTraining,
   type OriginmanDanceTraining,
 } from './originman-dance-training.js';
 import type {
+  Sim2RealCheckpointEvaluationPoint,
   Sim2RealEvaluationSummary,
   Sim2RealRunArtifactMetadata,
   Sim2RealRunMetrics,
@@ -20,6 +32,7 @@ import type {
 } from './sim2real-telemetry.js';
 
 export type {
+  Sim2RealCheckpointEvaluationPoint,
   Sim2RealEvaluationSummary,
   Sim2RealReplaySummary,
   Sim2RealRunArtifactMetadata,
@@ -241,7 +254,11 @@ export type Sim2RealTrainingEngine =
   | 'diffusion-policy'
   | 'smolvla'
   | 'isaac-lab'
-  | 'originman-dance-ppo';
+  | 'generic-mjcf-ppo'
+  | 'originman-dance-ppo'
+  | 'originman-recovery'
+  | 'originman-recovery-reflect'
+  | typeof ORIGINMAN_REFERENCE_ENGINE;
 
 export interface Sim2RealTrainingSpec {
   profile: Sim2RealTrainingProfile;
@@ -253,6 +270,7 @@ export interface Sim2RealTrainingSpec {
   algorithm?: Sim2RealTrainingAlgorithm;
   /** Engine the worker must route to; omitted keeps the platform default. */
   engine?: Sim2RealTrainingEngine;
+  originmanWorkshop?: OriginmanWorkshopConfig;
   /** Owner/project-scoped Run whose recorded episodes are used for imitation. */
   demonstrationRunId?: string;
   /** Set by the platform from the accepted source bytes, never from client paths. */
@@ -260,6 +278,17 @@ export interface Sim2RealTrainingSpec {
   /** Explicit protocol smoke only; never a substitute for recorded data. */
   syntheticSmoke?: boolean;
   originmanDance?: OriginmanDanceTraining;
+  originmanReference?: OriginmanReferenceTraining;
+  /** Platform-generated snapshot of the selected choreography. */
+  originmanReferenceComposition?: OriginmanMotionProvenance;
+  /** Only the trajectory metadata is retained in the platform run ledger. */
+  originmanReferenceSummary?: {
+    trainingSteps: number;
+    seed: number;
+    frames: number;
+    fps: 50;
+    trajectorySha256?: string;
+  };
 }
 
 /** Server-resolved, digest-pinned imitation input; never a client file path. */
@@ -419,7 +448,8 @@ export interface Sim2RealCompatibilityView {
   artifactWorkload?: ModelArtifactWorkload;
 }
 
-export type Sim2RealRunStatus = 'ready' | 'queued' | 'running' | 'completed' | 'blocked' | 'failed';
+export type Sim2RealRunStatus =
+  'cancelled' | 'cancelling' | 'ready' | 'queued' | 'running' | 'completed' | 'blocked' | 'failed';
 
 export interface Sim2RealRunRecord {
   id: string;
@@ -491,6 +521,8 @@ export interface Sim2RealRunRecord {
   metrics?: Sim2RealRunMetrics;
   /** Live curve points reported while the run was executing (worker-parsed). */
   progress?: Sim2RealRunProgressPoint[];
+  /** Live checkpoint evaluation RMSE points reported while the run was executing. */
+  checkpointHistory?: Sim2RealCheckpointEvaluationPoint[];
   /** Sanitized Task-Pack eval report used by the server-side release gate. */
   taskEvaluation?: Sim2RealTaskEvaluationEvidence;
   /** Latest platform-side telemetry evaluation; raw samples stay in the ledger. */
@@ -610,7 +642,7 @@ export interface Sim2RealProjectRecord {
   updatedAt: string;
 }
 
-export type Sim2RealDeploymentMode = 'preflight' | 'canary' | 'live';
+export type Sim2RealDeploymentMode = 'preflight' | 'canary' | 'live' | 'board-run';
 export type Sim2RealDeploymentStatus =
   'planned' | 'running' | 'ready' | 'blocked' | 'failed' | 'completed' | 'cancelled';
 export type Sim2RealStepStatus = 'pending' | 'running' | 'completed' | 'blocked' | 'failed';
@@ -630,6 +662,7 @@ export type Sim2RealDeploymentEventType =
   | 'version_switched'
   | 'approval_approved'
   | 'approval_rejected'
+  | 'board_run_recorded'
   | 'updated';
 
 export type Sim2RealDeploymentApprovalStatus = 'pending' | 'approved' | 'rejected';
@@ -661,6 +694,40 @@ export interface Sim2RealDeploymentVerification {
   mock?: boolean;
 }
 
+/** Structured evidence recorded after an operator/agent executes a policy on a physical RDK board. */
+export interface Sim2RealBoardRunEvidence {
+  source:
+    | 'cpu-bundle-cli'
+    | 'studio-ssh'
+    | 'board-agent-cli'
+    | 'board-agent-managed'
+    | 'manual-import'
+    | 'offline-cpu-bundle'
+    | 'board-agent'
+    | 'manual';
+  runner?: string;
+  deviceLabel?: string;
+  policySha256: string;
+  bundleSha256?: string;
+  stopReason: string;
+  frames: number;
+  seconds: number;
+  hz?: number;
+  tiltPeakDeg?: number;
+  tiltLpDeg?: number;
+  alpha?: number;
+  speed?: number;
+  writeHz?: number;
+  writesSent?: number;
+  readPeriodSec?: number;
+  obsAgeStopMs?: number;
+  batteryMv?: number;
+  csvPath?: string;
+  notes?: string;
+  /** True only when directly attested by a managed BoardAgent session; CLI imports are false. */
+  attested: boolean;
+}
+
 export interface Sim2RealDeploymentRecord {
   id: string;
   modelId: string;
@@ -668,6 +735,8 @@ export interface Sim2RealDeploymentRecord {
   runId?: string;
   /** Immutable registry artifact authorized by the release gate. */
   artifactId?: string;
+  /** Exact artifact digest selected for a read-only preflight or verified board run. */
+  artifactSha256?: string;
   /** First-class evaluation evidence used for canary/live planning. */
   evaluationId?: string;
   deviceId: string;
@@ -681,6 +750,8 @@ export interface Sim2RealDeploymentRecord {
   /** Explicit human gate for canary/live execution. */
   approval?: Sim2RealDeploymentApproval;
   verification?: Sim2RealDeploymentVerification;
+  /** Physical board execution evidence attached by POST /deployments/board-runs. */
+  boardRunEvidence?: Sim2RealBoardRunEvidence;
   releaseGate?: {
     passed: boolean;
     checkedAt: string;
@@ -754,13 +825,15 @@ export interface Sim2RealLocalWorkerIntegration {
  */
 export type Sim2RealComputeResourceSource = 'server-runner' | 'local-agent';
 
-/** A user-owned training endpoint registered in the workspace. */
+/** A training endpoint visible in the workspace. */
 export interface Sim2RealComputeResource {
   id: string;
   name: string;
   kind: 'local-gpu';
   /** Defaults to `server-runner` for ledger rows written before this field. */
   source?: Sim2RealComputeResourceSource;
+  /** Declared by the server-administered classroom GPU pool. */
+  classroomShared?: true;
   runnerUrl: string;
   tokenConfigured: boolean;
   status: 'online' | 'offline' | 'unknown';
@@ -770,6 +843,9 @@ export interface Sim2RealComputeResource {
   cuda?: boolean;
   vramMb?: number;
   maxConcurrentJobs?: number;
+  /** Aggregate counts from the last server-side health check. */
+  activeJobs?: number;
+  queuedJobs?: number;
   message?: string;
   lastCheckedAt?: string;
   createdAt: string;
@@ -894,7 +970,11 @@ const ALLOWED_TRAINING_ENGINES = new Set<Sim2RealTrainingEngine>([
   'diffusion-policy',
   'smolvla',
   'isaac-lab',
+  'generic-mjcf-ppo',
   'originman-dance-ppo',
+  'originman-recovery',
+  'originman-recovery-reflect',
+  ORIGINMAN_REFERENCE_ENGINE,
 ]);
 const SAFE_ID = /^[a-z][a-z0-9-]{1,63}$/;
 const SHA256 = /^[a-f0-9]{64}$/i;
@@ -1084,6 +1164,16 @@ export function normalizeTrainingSpec(value: unknown): {
   if (engine && !ALLOWED_TRAINING_ENGINES.has(engine as Sim2RealTrainingEngine)) {
     errors.push('training.engine must be one of ' + [...ALLOWED_TRAINING_ENGINES].join(', '));
   }
+  let originmanWorkshop: OriginmanWorkshopConfig | undefined;
+  if (source.originmanWorkshop !== undefined || isOriginmanWorkshopEngine(engine)) {
+    try {
+      originmanWorkshop = normalizeOriginmanWorkshop(source.originmanWorkshop);
+      if (!isOriginmanWorkshopEngine(engine) || algorithm !== 'sac' || numEnvs !== 4)
+        errors.push('OriginMan Workshop requires a recovery engine, SAC and 4 environments');
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : 'Workshop 配置无效');
+    }
+  }
   const demonstrationRunId = safeText(source.demonstrationRunId, 200);
   if (
     source.demonstrationRunId !== undefined &&
@@ -1108,6 +1198,25 @@ export function normalizeTrainingSpec(value: unknown): {
     errors.push('training.originmanDance requires engine originman-dance-ppo and algorithm ppo');
   if (engine === 'originman-dance-ppo' && (!originmanDance || numEnvs > 64))
     errors.push('originman-dance-ppo requires a dance recipe and 1–64 parallel environments');
+  let originmanReference: OriginmanReferenceTraining | undefined;
+  if (engine === ORIGINMAN_REFERENCE_ENGINE || source.originmanReference !== undefined) {
+    if (
+      engine !== ORIGINMAN_REFERENCE_ENGINE ||
+      algorithm !== 'ppo' ||
+      numEnvs > 64 ||
+      4096 % numEnvs !== 0 ||
+      source.syntheticSmoke !== undefined ||
+      source.demonstrationRunId !== undefined ||
+      rawVideo !== true
+    ) {
+      errors.push('参考轨迹跟跳使用专用 PPO 引擎、1/2/4/8/16/32/64 并行环境和同源评测回放。');
+    }
+    try {
+      originmanReference = validateOriginmanReferenceTraining(source.originmanReference);
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : '参考轨迹参数无效。');
+    }
+  }
   if (errors.length) return { errors };
   return {
     errors,
@@ -1119,9 +1228,11 @@ export function normalizeTrainingSpec(value: unknown): {
       ...(runName ? { runName } : {}),
       ...(algorithm ? { algorithm: algorithm as Sim2RealTrainingAlgorithm } : {}),
       ...(engine ? { engine: engine as Sim2RealTrainingEngine } : {}),
+      ...(originmanWorkshop ? { originmanWorkshop } : {}),
       ...(demonstrationRunId ? { demonstrationRunId } : {}),
       ...(source.syntheticSmoke === true ? { syntheticSmoke: true } : {}),
       ...(originmanDance ? { originmanDance } : {}),
+      ...(originmanReference ? { originmanReference } : {}),
     },
   };
 }
@@ -1142,7 +1253,8 @@ export function applyTaskEngineRecommendation(
   if (
     recommendedEngine === 'mjx-ppo' ||
     recommendedEngine === 'microduck-rl' ||
-    recommendedEngine === 'isaac-lab'
+    recommendedEngine === 'isaac-lab' ||
+    recommendedEngine === 'generic-mjcf-ppo'
   ) {
     return { ...spec, engine: recommendedEngine };
   }

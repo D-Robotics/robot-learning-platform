@@ -147,6 +147,81 @@ describe('Studio bridge without curl uses bounded Python stdlib requests', () =>
     expect(executions[0]).toMatchObject({ code: 0, stderr: '' });
   });
 
+  it('stages >160 KiB /v1/station/policy/upload bodies in small commands (no E2BIG) and honors upload timeout', async () => {
+    // The staged final call removes its own temporary files.
+    symlinkSync('/bin/rm', join(commandPath, 'rm'));
+    const bigPayload = JSON.stringify({
+      filename: 'originman-big.onnx',
+      contentBase64: 'A'.repeat(180 * 1024),
+    });
+    let received = '';
+    requestHandler = (request, response) => {
+      expect(request.url).toBe('/v1/station/policy/upload');
+      expect(request.method).toBe('POST');
+      request.setEncoding('utf8').on('data', (chunk: string) => (received += chunk));
+      request.on('end', () => response.end(JSON.stringify({ ok: true, bytes: received.length })));
+    };
+    await expect(
+      stationAgentFetch('/v1/station/policy/upload', {
+        ...bridgeOptions,
+        method: 'POST',
+        body: bigPayload,
+        timeoutMs: 150_000,
+      }),
+    ).resolves.toEqual({ ok: true, bytes: bigPayload.length });
+    expect(received).toBe(bigPayload);
+    // The Studio host runs each command as ONE `sh -c` argument, and Linux
+    // refuses a single argument above 131072 bytes. Staging keeps every call
+    // far below that, so the upload can no longer fail with E2BIG.
+    expect(executions.length).toBeGreaterThan(1);
+    for (const execution of executions) {
+      expect(execution).toMatchObject({ code: 0, stderr: '' });
+      expect(Buffer.byteLength(execution.command)).toBeLessThan(64 * 1024);
+      expect(execution.command).not.toContain('A'.repeat(64));
+    }
+    const final = executions[executions.length - 1];
+    expect(final.command).toContain('--max-time 150');
+    expect(final.command).toContain('"timeoutSec":150');
+    const stageBase = /\/tmp\/(rdk-bridge-[0-9a-f]{24})\.b64/.exec(executions[0].command)?.[1];
+    expect(stageBase).toBeTruthy();
+    expect(executions[0].command).toContain('set -C; : > ');
+    expect(existsSync(`/tmp/${stageBase}.b64`)).toBe(false);
+    expect(existsSync(`/tmp/${stageBase}.body`)).toBe(false);
+  });
+
+  it('sends nothing and removes the partial file when a staging step fails', async () => {
+    symlinkSync('/bin/rm', join(commandPath, 'rm'));
+    let agentCalls = 0;
+    requestHandler = (_request, response) => {
+      agentCalls += 1;
+      response.end(JSON.stringify({ ok: true }));
+    };
+    const passthrough = vi.mocked(globalThis.fetch).getMockImplementation()!;
+    vi.mocked(globalThis.fetch).mockImplementation(async (url, init) => {
+      const command = JSON.parse(String(init?.body)).command as string;
+      // The second chunk onward is refused the way a Studio host refuses a
+      // failed exec.
+      if (command.includes("printf '%s'") && !command.includes('set -C')) {
+        return new Response(JSON.stringify({ output: '' }), { status: 500 });
+      }
+      return passthrough(url, init);
+    });
+    await expect(
+      stationAgentFetch('/v1/station/policy/upload', {
+        ...bridgeOptions,
+        method: 'POST',
+        body: JSON.stringify({ contentBase64: 'B'.repeat(80 * 1024) }),
+        timeoutMs: 150_000,
+      }),
+    ).resolves.toBeNull();
+    expect(agentCalls).toBe(0);
+    const cleanup = executions.find((execution) => execution.command.startsWith('rm -f '));
+    expect(cleanup).toMatchObject({ code: 0 });
+    const stageBase = /\/tmp\/(rdk-bridge-[0-9a-f]{24})\.b64/.exec(executions[0].command)?.[1];
+    expect(stageBase).toBeTruthy();
+    expect(existsSync(`/tmp/${stageBase}.b64`)).toBe(false);
+  });
+
   it('preserves a 409 JSON safety refusal instead of treating HTTPError as transport failure', async () => {
     requestHandler = (_request, response) => {
       response.writeHead(409, { 'content-type': 'application/json' });
@@ -154,7 +229,10 @@ describe('Studio bridge without curl uses bounded Python stdlib requests', () =>
     };
     await expect(
       stationAgentFetchWithStatus('/v1/station/drive', { ...bridgeOptions, method: 'POST' }),
-    ).resolves.toEqual({ status: 200, payload: { ok: false, error: 'drive_disabled' } });
+    ).resolves.toEqual({ status: 409, payload: { ok: false, error: 'drive_disabled' } });
+    await expect(
+      stationAgentFetch('/v1/station/drive', { ...bridgeOptions, method: 'POST' }),
+    ).resolves.toBeNull();
     expect(executions[0]).toMatchObject({ code: 0, stderr: '' });
   });
 
@@ -282,6 +360,18 @@ describe('Studio bridge without curl uses bounded Python stdlib requests', () =>
     expect(executions).toHaveLength(0);
     expect(fetch).not.toHaveBeenCalled();
   });
+
+  it.each(['/v1/onboarding/preflight', '/v1/station/policy/files'])(
+    'forwards the read-only prerequisite %s and refuses writes to it',
+    async (endpoint) => {
+      await expect(stationAgentFetch(endpoint, bridgeOptions)).resolves.toMatchObject({ ok: true });
+      const calls = executions.length;
+      await expect(
+        stationAgentFetch(endpoint, { ...bridgeOptions, method: 'POST' }),
+      ).resolves.toBeNull();
+      expect(executions).toHaveLength(calls);
+    },
+  );
 });
 
 describe('board-station proxy bounded body handling', () => {
@@ -471,6 +561,26 @@ describe('board-station proxy bounded body handling', () => {
     expect(fetchMock).toHaveBeenCalledWith(
       'http://127.0.0.1:19201/v1/station/status/stream',
       expect.objectContaining({ redirect: 'error' }),
+    );
+  });
+
+  it('allows OriginMan endpoints and extended timeouts in stationAgentFetchWithStatus', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ ok: true, readyForPreflight: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    const res = await stationAgentFetchWithStatus('/v1/station/originman-env/prepare', {
+      baseUrl: 'http://127.0.0.1:19202',
+      method: 'POST',
+      body: JSON.stringify({ stopOriginmanService: true }),
+      timeoutMs: 185_000,
+    });
+    expect(res).toEqual({ status: 200, payload: { ok: true, readyForPreflight: true } });
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:19202/v1/station/originman-env/prepare',
+      expect.objectContaining({ method: 'POST' }),
     );
   });
 });

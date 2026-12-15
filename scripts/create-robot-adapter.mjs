@@ -8,8 +8,9 @@ if (args.includes('--help') || args.includes('-h')) {
   console.log(
     'Usage: npm run create:adapter -- <id> [diff-drive|omni-drive|joint|custom] [displayName]',
   );
+  console.log('Creates adapters/<id>.json, profiles/<id>-profile.json and robots/<id>/pack.json.');
   console.log(
-    'Creates adapters/<id>.json and profiles/<id>-profile.json. Replace CHANGE_ME, then run npm run verify:hardware-profiles.',
+    'Replace CHANGE_ME, then run npm run verify:hardware-profiles and npm run verify:robot-packs.',
   );
   process.exit(0);
 }
@@ -80,16 +81,47 @@ const manifest = {
 
 const adapterPath = path.join('adapters', `${id}.json`);
 const profilePath = path.join('profiles', `${profileId}.json`);
-for (const target of [adapterPath, profilePath]) {
+const packDirectory = path.join('robots', id);
+const packPath = path.join(packDirectory, 'pack.json');
+for (const target of [adapterPath, profilePath, packPath]) {
   if (fs.existsSync(target)) throw new Error(`refusing to overwrite existing file: ${target}`);
 }
-for (const directory of ['adapters', 'profiles']) fs.mkdirSync(directory, { recursive: true });
+for (const directory of ['adapters', 'profiles', packDirectory]) {
+  fs.mkdirSync(directory, { recursive: true });
+}
+
+// A robot is more than one contract: the pack is what the discovery catalog
+// lists, so every scaffolded robot starts as a claimed, template-level pack.
+const wheeled = family === 'diff-drive' || family === 'omni-drive';
+const pack = {
+  schemaVersion: 1,
+  id,
+  displayName,
+  form: wheeled ? 'wheeled' : family === 'joint' ? 'legged' : 'other',
+  adapters: [id],
+  profileId,
+  integration: { kind: 'core' },
+  tasks: [],
+  engines: [],
+  viewer: { kind: 'none' },
+  board: { runtime: wheeled ? 'twist' : family === 'joint' ? 'joint-position-offset' : 'none' },
+  provenance: {
+    kind: 'template',
+    mock: true,
+    note: 'Scaffolded pack. Declare the simulation model, tasks and engines, then run npm run verify:robot-packs.',
+  },
+  verification: { level: 'template', evidence: [] },
+};
 
 const profile = { ...manifest, id: profileId };
 delete profile.hardwareProfileId;
 fs.writeFileSync(adapterPath, `${JSON.stringify(manifest, null, 2)}\n`, { flag: 'wx' });
 fs.writeFileSync(profilePath, `${JSON.stringify(profile, null, 2)}\n`, { flag: 'wx' });
-console.log(`[adapter-scaffold] created ${adapterPath} and ${profilePath}`);
+fs.writeFileSync(packPath, `${JSON.stringify(pack, null, 2)}\n`, { flag: 'wx' });
+console.log(`[adapter-scaffold] created ${adapterPath}, ${profilePath} and ${packPath}`);
 console.log(
   '[adapter-scaffold] template remains mock=true until CHANGE_ME fields are validated on hardware',
+);
+console.log(
+  '[adapter-scaffold] next: describe the simulation model, tasks and engines in the pack, then run npm run verify:robot-packs',
 );

@@ -2,7 +2,53 @@
 
 > 这是给平台运营者/部署服务器使用的文档。最终用户访问网页版时只需要浏览器，不需要安装 Node、Python、CUDA 或 PostgreSQL。
 
-## 1. 运营端本机立即启动（不需要真机或 CUDA）
+已打开工作台的用户可直接查看[使用指引](user-guide.md)。
+
+## 0. 新电脑 30 秒直接体验（免手工装 Node / Python / CUDA）
+
+如果你拿到一台全新电脑（未安装 Node，或 Homebrew 默认装了 Node 25 / Ubuntu 默认装了 Node 20），推荐直接用以下零门槛方式之一：
+
+### 最快方式：在 RDK Studio 里装好插件直接开始（推荐终端用户 / 学员）
+
+1. 打开[插件下载页](https://rdkstudio.d-robotics.cc/robotics-learning/downloads.html)，下载 Studio 通用包（直链：[Studio 通用 ZIP](https://rdkstudio.d-robotics.cc/ducklab-mcp/plugins/rdk-robot-learning-platform-studio-universal-latest.zip)），文件名为 `rdk-robot-learning-platform-<版本>-studio-universal.zip`（内置 Windows x64 与 Apple 芯片 Mac 校验版 Node 24.15.0；源码仓维护者可一行生成：`npm run package:plugin:studio`）。
+2. 解压 ZIP → 打开 **RDK Studio** → **扩展中心 → 添加 → 从目录导入插件** → 选中解压目录并启用。
+3. 在扩展中心的 MCP 页对「rdk-robot-learning-platform」运行「测试连接」。成功后，新建对话说 **「开始 OriginMan Workshop」** 或 **「打开机器人学习工作台」** 即可开始；首次访问个人数据或提交训练时说 **「连接学习平台」** 在右侧页面点一次确认（14 天免登）。
+4. 只有早期 Studio 无法启动 MCP 或需要额外架构运行时时，按包内 `STUDIO-SETUP.md` 使用 `setup-studio-macos.command` / `setup-studio-windows.cmd` 自动完成运行时与连接配置。
+
+### 方式 A：源码目录一键体验（自动准备校验版 Node 24 LTS）
+
+```bash
+# macOS / Linux
+./scripts/quickstart.sh
+```
+
+```powershell
+# Windows PowerShell (x64 / ARM64)
+.\scripts\quickstart.ps1
+```
+
+脚本会自动探测本机已有兼容 Node（`22.22.2+` / `24.15.0+` / `26+`，含 Homebrew / nvm / fnm / volta / 插件缓存）；若未找到，会自动下载官方 `Node 24.15.0` 并严格校验 SHA-256 放入用户私有缓存（**不需要 sudo / 管理员权限，不覆盖系统 Node**），补齐 `.env` 与 `node_modules`，自动避让已占用端口，拉起完整本地体验栈并打开浏览器。仅体检环境不启动服务可加 `--check`（Windows `-Check`）。
+
+### 方式 B：Docker 一键体验（零本机依赖）
+
+```bash
+docker compose up --build
+```
+
+打开 `http://127.0.0.1:18102/?demo=1` 即可体验完整隔离栈（`web` + `mock-worker` + 只读 `board-agent`，内建 `nofile=65536` 与 `/readyz` 健康检查）。如需同时预览 PostgreSQL 表结构迁移，可运行 `docker compose --profile postgres up --build`。
+
+### 方式 C：让本机 AI 插件直连刚启动的本地平台（免云端账号）
+
+体验栈就绪后，终端会打印本机体验地址（默认 `http://127.0.0.1:18102`）。如果希望在 RDK Studio、Qoder、Claude Code、Codex 等宿主里直接试用 MCP 插件，可运行：
+
+```bash
+# macOS（或双击 plugins/rdk-robot-learning-platform/setup-macos.command）
+./plugins/rdk-robot-learning-platform/setup-macos.command --host other --platform-url http://127.0.0.1:18102
+```
+
+也可在另一终端运行 `npm run dev:mcp` 直接以 stdio 启动本地源码版 MCP 服务。
+
+## 1. 运营端本机立即启动（手工步骤，不需要真机或 CUDA）
 
 ```bash
 nvm install && nvm use

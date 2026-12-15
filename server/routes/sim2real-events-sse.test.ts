@@ -6,6 +6,7 @@ import type { Request } from 'express';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
+  closeAllSim2RealSseStreams,
   createSim2RealEventsSseRouter,
   resetSim2RealSseStreamsForTests,
 } from './sim2real-events-sse.js';
@@ -182,5 +183,123 @@ describe('sim2real events SSE router', () => {
     expect(buffer).toContain('run-mine');
     expect(buffer).not.toContain('run-secret');
     tenantStream.destroy();
+  });
+
+  it('closes all active SSE streams cleanly during shutdown without disabling the plugin', async () => {
+    const { server, url } = await startApp(
+      createSim2RealEventsSseRouter({ prefix: '/api/v1/duck' }),
+    );
+    const request = http.get(url('/api/v1/duck/events'), {
+      headers: { accept: 'text/event-stream' },
+    });
+    const response = await new Promise<http.IncomingMessage>((resolve, reject) => {
+      request.on('response', resolve);
+      request.on('error', reject);
+    });
+    expect(response.statusCode).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+
+    const ended = new Promise<void>((resolve) => {
+      response.once('end', resolve);
+      response.once('close', resolve);
+    });
+    response.resume();
+    const closedCount = closeAllSim2RealSseStreams();
+    expect(closedCount).toBe(1);
+    await ended;
+
+    // With SSE streams closed, server.close() completes promptly instead of hanging.
+    const startedAt = Date.now();
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
+      server.closeIdleConnections?.();
+    });
+    expect(Date.now() - startedAt).toBeLessThan(1_000);
+    servers.splice(servers.indexOf(server), 1);
+
+    // The domain-event plugin stays active so a newly opened stream still receives events.
+    const next = await startApp(createSim2RealEventsSseRouter({ prefix: '/api/v1/duck' }));
+    const nextRequest = http.get(next.url('/api/v1/duck/events'), {
+      headers: { accept: 'text/event-stream' },
+    });
+    const nextResponse = await new Promise<http.IncomingMessage>((resolve, reject) => {
+      nextRequest.on('response', resolve);
+      nextRequest.on('error', reject);
+    });
+    expect(nextResponse.statusCode).toBe(200);
+    const emitPromise = (async () => {
+      await new Promise((r) => setTimeout(r, 100));
+      await emitSim2RealEvent('run.updated', 'run-after-close', { status: 'completed' });
+    })();
+    const raw = await collectUntil(nextResponse, (b) => b.includes('run-after-close'));
+    await emitPromise;
+    expect(raw).toContain('run-after-close');
+  });
+
+  describe('classroom capacity', () => {
+    const headerAuth = {
+      ...({} as Sim2RealAuthPort),
+      isMultiUserDeployment: () => true,
+      resolvePrincipal: (request: Request) => {
+        const account = String(request.headers['x-test-account'] ?? '');
+        return account ? { accountId: account } : undefined;
+      },
+      resolveAccessToken: () => undefined,
+    };
+    const open = (url: string, account: string) => {
+      const request = http.get(url, {
+        headers: { accept: 'text/event-stream', 'x-test-account': account },
+      });
+      return new Promise<{ status: number; close: () => void }>((resolve, reject) => {
+        request.on('response', (response) => {
+          response.resume();
+          resolve({ status: response.statusCode ?? 0, close: () => request.destroy() });
+        });
+        request.on('error', reject);
+      });
+    };
+    afterEach(() => {
+      delete process.env.RDK_SIM2REAL_SSE_MAX_STREAMS_PER_ACCOUNT;
+      delete process.env.RDK_SIM2REAL_SSE_MAX_STREAMS;
+    });
+
+    it('serves two tabs each for a 45-student class beyond the old 64-stream ceiling', async () => {
+      const { url } = await startApp(createSim2RealEventsSseRouter({ auth: headerAuth }));
+      const streams = await Promise.all(
+        Array.from({ length: 90 }, (_, index) => open(url('/events'), `student-${index % 45}`)),
+      );
+      try {
+        expect(streams.filter(({ status }) => status === 200)).toHaveLength(90);
+      } finally {
+        for (const stream of streams) stream.close();
+      }
+    });
+
+    it('caps streams per account so one tenant cannot starve the class', async () => {
+      process.env.RDK_SIM2REAL_SSE_MAX_STREAMS_PER_ACCOUNT = '2';
+      const { url } = await startApp(createSim2RealEventsSseRouter({ auth: headerAuth }));
+      const first = await open(url('/events'), 'greedy');
+      const second = await open(url('/events'), 'greedy');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const third = await open(url('/events'), 'greedy');
+      const other = await open(url('/events'), 'neighbour');
+      try {
+        expect([first.status, second.status, third.status, other.status]).toEqual([
+          200, 200, 429, 200,
+        ]);
+      } finally {
+        for (const stream of [first, second, third, other]) stream.close();
+      }
+    });
+
+    it('keeps the process-wide ceiling configurable with a safe fallback', async () => {
+      const { sim2RealSseStreamLimits } = await import('./sim2real-events-sse.js');
+      expect(sim2RealSseStreamLimits()).toEqual({ total: 1024, perAccount: 12 });
+      process.env.RDK_SIM2REAL_SSE_MAX_STREAMS = '2048';
+      process.env.RDK_SIM2REAL_SSE_MAX_STREAMS_PER_ACCOUNT = 'not-a-number';
+      expect(sim2RealSseStreamLimits()).toEqual({ total: 2048, perAccount: 12 });
+      process.env.RDK_SIM2REAL_SSE_MAX_STREAMS = '1';
+      expect(sim2RealSseStreamLimits().total).toBe(1024);
+    });
   });
 });

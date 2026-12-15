@@ -68,6 +68,14 @@ describe('DSH capability handlers', () => {
   it('covers workspace catalog reads and keeps request filters explicit', async () => {
     const { fetchImpl, calls } = fakeLoopback([
       () => ({ status: 200, body: { counts: { projects: 2 }, latest: { run: null } } }),
+      () => ({
+        status: 200,
+        body: {
+          counts: { runs: 201, activeRuns: 1 },
+          runCountScope: 'owner-ledger',
+          runStatuses: { completed: 200, running: 1 },
+        },
+      }),
       () => ({ status: 200, body: { projects: [{ id: 'p1', name: '导航', slug: 'nav' }] } }),
       () => ({ status: 200, body: { datasets: [{ id: 'd1', name: '轨迹', status: 'ready' }] } }),
       () => ({ status: 200, body: { runs: [{ id: 'r1', status: 'completed' }] } }),
@@ -77,6 +85,12 @@ describe('DSH capability handlers', () => {
 
     await expect(handlers.rdk_workspace_summary({}, exec)).resolves.toMatchObject({
       counts: { projects: 2 },
+      runCountScope: 'recent-window',
+    });
+    await expect(handlers.rdk_workspace_summary({}, exec)).resolves.toMatchObject({
+      counts: { runs: 201, activeRuns: 1 },
+      runCountScope: 'owner-ledger',
+      runStatuses: { completed: 200, running: 1 },
     });
     await expect(handlers.rdk_projects_list({}, exec)).resolves.toEqual({
       projects: [{ id: 'p1', name: '导航', slug: 'nav', description: null }],
@@ -88,6 +102,218 @@ describe('DSH capability handlers', () => {
       handlers.rdk_runs_list({ modelId: 'model-a', status: 'completed', limit: 7 }, exec),
     ).resolves.toMatchObject({ runs: [{ id: 'r1', status: 'completed' }] });
     expect(calls.at(-1)?.path).toBe('/api/sim2real/runs?modelId=model-a&status=completed&limit=7');
+  });
+
+  it('lists the robot catalog with its verification levels and never drops the mock flag', async () => {
+    const catalog = {
+      robots: [
+        {
+          id: 'originbot',
+          displayName: 'RDK OriginBot',
+          form: 'wheeled',
+          verificationLevel: 'hardware-verified',
+          mock: false,
+          adapters: ['rdk-originbot'],
+          tasks: ['goal-navigation'],
+          engines: ['starter-ppo'],
+          capabilities: { train: true },
+          evidence: ['docs/evidence/x.json'],
+          internalNote: 'must-not-leak',
+        },
+        {
+          id: 'microduck',
+          displayName: 'MicroDuck',
+          form: 'legged',
+          verificationLevel: 'template',
+          mock: true,
+          adapters: ['microduck-leg'],
+          tasks: [],
+          engines: [],
+          capabilities: { train: false },
+          evidence: [],
+        },
+      ],
+      adaptersWithoutRobotPack: ['orphan-contract'],
+    };
+    const { fetchImpl, calls } = fakeLoopback([
+      () => ({ status: 200, body: catalog }),
+      () => ({ status: 200, body: catalog }),
+      () => ({ status: 503, body: { code: 'SIM2REAL_STORAGE_READ_ONLY' } }),
+    ]);
+    const handlers = createDshCapabilityHandlers({ fetchImpl });
+    const exec = { signal: new AbortController().signal } as never;
+
+    await expect(handlers.rdk_robots_list({ adapterId: 'rdk-originbot' }, exec)).resolves.toEqual({
+      total: 2,
+      robots: [
+        expect.objectContaining({ id: 'originbot', verificationLevel: 'hardware-verified' }),
+        expect.objectContaining({ id: 'microduck', verificationLevel: 'template', mock: true }),
+      ],
+      adaptersWithoutRobotPack: ['orphan-contract'],
+    });
+    expect(calls.at(-1)?.path).toBe('/api/sim2real/catalog/packs?adapterId=rdk-originbot');
+
+    const legged = await handlers.rdk_robots_list({ form: 'legged' }, exec);
+    expect(legged).toMatchObject({ total: 1, robots: [{ id: 'microduck', mock: true }] });
+    expect(JSON.stringify(legged)).not.toContain('must-not-leak');
+    await expect(handlers.rdk_robots_list({}, exec)).rejects.toThrow('机型目录读取失败');
+  });
+
+  it('reads the standard-task scoreboard exactly as the platform ranked it', async () => {
+    const robots = [
+      {
+        rank: 1,
+        robotId: 'pack-a',
+        robotDisplayName: 'Pack A',
+        adapterId: 'rdk-pack-a',
+        taskId: 'pack-a-pose-hold',
+        taskDisplayName: 'Pack A 保持默认站姿',
+        bestRunId: 'run-a-7',
+        evaluatedRuns: 3,
+        engine: 'generic-mjcf-ppo',
+        mock: false,
+        status: 'completed',
+        qualityPassed: true,
+        successRate: 0.9135802469135802,
+        successRateCiLow: 0.8421052631578947,
+        episodes: 81,
+        baselineSuccessRate: 0.1111111111111111,
+        beatsBaseline: true,
+        errorMetric: { name: 'meanFinalPoseErrorRad', value: 0.047213 },
+        finishedAt: '2026-12-12T01:02:03.000Z',
+      },
+      {
+        rank: 2,
+        robotId: 'pack-b',
+        robotDisplayName: 'Pack B',
+        adapterId: 'rdk-pack-b',
+        taskId: 'pack-b-pose-hold',
+        taskDisplayName: 'Pack B 保持默认站姿',
+        bestRunId: 'run-b-2',
+        evaluatedRuns: 1,
+        engine: 'generic-mjcf-ppo',
+        mock: true,
+        status: 'completed',
+        qualityPassed: null,
+        successRate: 0.9135802469135802,
+        successRateCiLow: 0.8421052631578947,
+        episodes: 81,
+        baselineSuccessRate: 0.9135802469135802,
+        beatsBaseline: null,
+        errorMetric: { name: 'meanFinalPoseErrorRad', value: 0.047213 },
+        finishedAt: '2026-12-11T01:02:03.000Z',
+      },
+    ];
+    const scoreboard = {
+      ok: true,
+      total: 1,
+      tasks: [
+        {
+          taskId: 'mjcf-pose-hold',
+          taskDisplayName: '保持默认姿态（通用 MJCF 引擎）',
+          taskPacks: ['pack-a-pose-hold', 'pack-b-pose-hold'],
+          rankingMetric: 'successRateCiLow',
+          rankingDirection: 'higher',
+          robots,
+        },
+      ],
+      runsConsidered: 9,
+      runsWithoutEvaluation: 4,
+    };
+    const { fetchImpl, calls } = fakeLoopback([
+      () => ({ status: 200, body: scoreboard }),
+      () => ({ status: 200, body: scoreboard }),
+      () => ({
+        status: 200,
+        body: { ok: true, total: 0, tasks: [], runsConsidered: 2, runsWithoutEvaluation: 2 },
+      }),
+      () => ({ status: 403, body: { error: 'SIM2REAL_FORBIDDEN' } }),
+      () => ({ status: 401, body: { message: 'login required' } }),
+      // No route code and no route message: the status table and the tool's own wording apply.
+      () => ({ status: 503, body: {} }),
+      () => ({
+        status: 503,
+        body: { code: 'SIM2REAL_STORAGE_READ_ONLY', message: 'ledger is read-only' },
+      }),
+    ]);
+    const handlers = createDshCapabilityHandlers({ fetchImpl });
+    const exec = { signal: new AbortController().signal } as never;
+
+    const all = (await handlers.rdk_scoreboard_get({}, exec)) as {
+      total: number;
+      tasks: Array<{ robots: unknown[] }>;
+      runsConsidered: number;
+      runsWithoutEvaluation: number;
+    };
+    expect(all).toEqual({
+      total: 1,
+      tasks: scoreboard.tasks,
+      runsConsidered: 9,
+      runsWithoutEvaluation: 4,
+    });
+    expect(calls.at(-1)?.method).toBe('GET');
+    expect(calls.at(-1)?.path).toBe('/api/sim2real/tasks/scoreboard');
+
+    // Nothing is rounded, relabelled or decided on the platform's behalf: the
+    // long floats survive verbatim, the mock run stays flagged as mock, and an
+    // undecided quality gate / baseline verdict stays null.
+    expect(all.tasks[0].robots).toEqual(robots);
+    const serialized = JSON.stringify(all);
+    expect(serialized).toContain('0.9135802469135802');
+    expect(serialized).toContain('"mock":true');
+    expect(serialized).toContain('"qualityPassed":null');
+    expect(serialized).toContain('"beatsBaseline":null');
+
+    // The task filter travels as the route's own query parameter.
+    await handlers.rdk_scoreboard_get({ taskId: 'mjcf-pose-hold' }, exec);
+    expect(calls.at(-1)?.path).toBe('/api/sim2real/tasks/scoreboard?taskId=mjcf-pose-hold');
+
+    // A task nobody evaluated is an empty board, not an error.
+    await expect(handlers.rdk_scoreboard_get({ taskId: 'no-such-task' }, exec)).resolves.toEqual({
+      total: 0,
+      tasks: [],
+      runsConsidered: 2,
+      runsWithoutEvaluation: 2,
+    });
+
+    // Upstream failures map through the same table as the neighbouring read tools.
+    await expect(handlers.rdk_scoreboard_get({}, exec)).rejects.toMatchObject({
+      code: 'SIM2REAL_FORBIDDEN',
+      httpStatus: 403,
+      message: '标准任务成绩单读取失败',
+    });
+    await expect(handlers.rdk_scoreboard_get({}, exec)).rejects.toMatchObject({
+      code: 'AUTH_REQUIRED',
+      httpStatus: 401,
+      message: 'login required',
+      recovery: expect.stringContaining('rdk_auth_login'),
+    });
+    await expect(handlers.rdk_scoreboard_get({}, exec)).rejects.toMatchObject({
+      code: 'DSH_CAPABILITY_FAILED',
+      httpStatus: 503,
+      message: '标准任务成绩单读取失败',
+      recovery: expect.stringContaining('rdk_platform_status'),
+    });
+    await expect(handlers.rdk_scoreboard_get({}, exec)).rejects.toMatchObject({
+      code: 'SIM2REAL_STORAGE_READ_ONLY',
+      httpStatus: 503,
+      message: 'ledger is read-only',
+    });
+  });
+
+  it('adds the evidence discipline to the briefing when the scoreboard tool is bound', () => {
+    const briefing = capabilityBriefing({ rdk_scoreboard_get: async () => ({}) });
+    expect(briefing).toContain('rdk_scoreboard_get');
+    // Numbers stay verbatim, a mock run stays labelled and an undecided verdict stays undecided.
+    expect(briefing).toContain('不四舍五入');
+    expect(briefing).toContain('Mock');
+    expect(briefing).toContain('未判定');
+    expect(briefing).toContain('不含真机评测');
+    // The scoreboard is read-only, so it never joins the gated list.
+    expect(briefing).toContain('其余 1 个均为只读');
+    expect(
+      capabilityBriefing({ rdk_workspace_overview: async () => ({ ok: true }) }),
+    ).not.toContain('rdk_scoreboard_get');
   });
 
   it('reads the canonical golden path with owner-scoped filters', async () => {
@@ -403,6 +629,116 @@ describe('DSH capability handlers', () => {
     expect(result.passed).toBe(false);
   });
 
+  it('discovers a connected Studio Desktop device during preflight when overview omits devices, and gives actionable guidance when none exist', async () => {
+    const emptyOverview = {
+      ...overviewPayload,
+      devices: [],
+    };
+    const { fetchImpl, calls } = fakeLoopback([
+      () => ({ status: 200, body: emptyOverview }),
+      () => ({
+        status: 200,
+        body: {
+          ok: true,
+          connections: [],
+          studioDevices: [
+            { id: 'studio-x5-1', status: 'connected', provider: 'studio-desktop-relay' },
+          ],
+          studioDesktop: { state: 'ready' },
+        },
+      }),
+      () => ({
+        status: 201,
+        body: { ok: true, deployment: { id: 'dep-studio-1', status: 'created' } },
+      }),
+      () => ({
+        status: 200,
+        body: { ok: true, preflight: { passed: true, mock: false, checks: [] } },
+      }),
+    ]);
+    const handlers = createDshCapabilityHandlers({ fetchImpl });
+    const okResult = (await handlers.rdk_deployment_preflight({}, {
+      signal: new AbortController().signal,
+    } as never)) as Record<string, unknown>;
+    expect(okResult.deviceId).toBe('studio-x5-1');
+    expect(okResult.passed).toBe(true);
+    expect(calls.some((call) => call.path === '/api/sim2real/device-connections')).toBe(true);
+
+    const { fetchImpl: noBoardFetch } = fakeLoopback([
+      () => ({ status: 200, body: emptyOverview }),
+      () => ({
+        status: 200,
+        body: {
+          ok: true,
+          connections: [],
+          studioDevices: [],
+          studioDesktop: { state: 'disconnected' },
+        },
+      }),
+    ]);
+    const noBoardHandlers = createDshCapabilityHandlers({ fetchImpl: noBoardFetch });
+    await expect(
+      noBoardHandlers.rdk_deployment_preflight({}, {
+        signal: new AbortController().signal,
+      } as never),
+    ).rejects.toMatchObject({
+      code: 'SIM2REAL_NO_BOARD_CONNECTED',
+      message: expect.stringContaining('rdk_deployment_record_board_run'),
+    });
+  });
+
+  it('records physical board run evidence through POST /api/sim2real/deployments/board-runs', async () => {
+    const digest = 'b'.repeat(64);
+    const { fetchImpl, calls } = fakeLoopback([
+      () => ({
+        status: 201,
+        body: {
+          ok: true,
+          duplicate: false,
+          telemetryRecorded: 0,
+          deployment: {
+            id: 'dep-br-1',
+            runId: 'run-ref-9',
+            modelId: 'originman-ref',
+            deviceId: 'x5-usb',
+            mode: 'board-run',
+            status: 'completed',
+            boardRunEvidence: {
+              stopReason: 'trajectory_complete',
+              policySha256: digest,
+              frames: 600,
+              seconds: 12,
+              attested: false,
+            },
+          },
+        },
+      }),
+    ]);
+    const handlers = createDshCapabilityHandlers({ fetchImpl });
+    const res = (await handlers.rdk_deployment_record_board_run(
+      {
+        runId: 'run-ref-9',
+        deviceId: 'x5-usb',
+        policySha256: digest,
+        status: 'completed',
+        stopReason: 'trajectory_complete',
+        frames: 600,
+        seconds: 12,
+        tiltPeakDeg: 9.2,
+        alpha: 0.25,
+        speed: 0.5,
+        writeHz: 25,
+        writesSent: 300,
+      },
+      { signal: new AbortController().signal } as never,
+    )) as Record<string, unknown>;
+    expect(res.deploymentId).toBe('dep-br-1');
+    expect(res.mode).toBe('board-run');
+    expect(res.status).toBe('completed');
+    expect(calls[0].path).toBe('/api/sim2real/deployments/board-runs');
+    expect(calls[0].method).toBe('POST');
+  });
+
   it('fails board stop when either stop route does not confirm', async () => {
     const { fetchImpl } = fakeLoopback([
       () => ({ status: 200, body: { ok: true } }),
@@ -583,5 +919,96 @@ describe('DSH web search tool (free Bing tier)', () => {
     const briefing = capabilityBriefing(handlers);
     expect(briefing).toContain('rdk_web_search');
     expect(briefing).toContain('非官方');
+  });
+
+  it('registers a per-account compute resource through the authenticated route without echoing secrets', async () => {
+    const calls: Array<{
+      path: string;
+      method: string;
+      headers: Record<string, string>;
+      body?: string;
+    }> = [];
+    const auth = createDshAuthChannel();
+    const handlers = createDshCapabilityHandlers({
+      fetchImpl: async (path, init) => {
+        calls.push({
+          path,
+          method: init.method,
+          headers: init.headers,
+          body: init.body,
+        });
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            computeResource: {
+              id: 'cr-5090-1',
+              name: '我的 RTX 5090',
+              source: 'server-runner',
+              runnerUrl: 'https://gpu.example.test/train',
+              status: 'unknown',
+              tokenConfigured: true,
+              maxConcurrentJobs: 2,
+            },
+          }),
+          { status: 201, headers: { 'content-type': 'application/json' } },
+        );
+      },
+    });
+    const secretToken = 't'.repeat(40);
+    const created = (await auth.withAuth(
+      { cookie: 'rdk_sso_web_session=user-a-session', 'x-sim2real-turn-id': 'turn-cr-1' },
+      () =>
+        handlers.rdk_compute_resource_register(
+          {
+            name: '我的 RTX 5090',
+            runnerUrl: 'https://gpu.example.test/train',
+            runnerToken: secretToken,
+            source: 'server-runner',
+            maxConcurrentJobs: 2,
+          },
+          exec,
+        ),
+    )) as Record<string, unknown>;
+    expect(calls).toHaveLength(1);
+    expect(calls[0].path).toBe('/api/sim2real/compute-resources');
+    expect(calls[0].method).toBe('POST');
+    expect(calls[0].headers.cookie).toBe('rdk_sso_web_session=user-a-session');
+    expect(calls[0].headers['idempotency-key']).toContain('turn-cr-1');
+    expect(JSON.parse(calls[0].body ?? '{}')).toMatchObject({
+      name: '我的 RTX 5090',
+      runnerUrl: 'https://gpu.example.test/train',
+      runnerToken: secretToken,
+      source: 'server-runner',
+      maxConcurrentJobs: 2,
+    });
+    expect(created.nextTool).toBe('rdk_compute_resource_test');
+    expect(created.computeResource).toMatchObject({
+      id: 'cr-5090-1',
+      name: '我的 RTX 5090',
+      tokenConfigured: true,
+    });
+    expect(JSON.stringify(created)).not.toContain(secretToken);
+
+    await expect(
+      handlers.rdk_compute_resource_register(
+        { name: 'bad', runnerUrl: 'https://gpu.example.test/train', source: 'robogo' },
+        exec,
+      ),
+    ).rejects.toMatchObject({ code: 'DSH_CAPABILITY_REJECTED' });
+  });
+
+  it('gives stop-loop OriginMan/registry guidance when rdk_artifact_promote hits 404', async () => {
+    const { fetchImpl } = fakeLoopback([
+      () => ({ status: 404, body: { code: 'SIM2REAL_ARTIFACT_NOT_FOUND', message: 'not found' } }),
+    ]);
+    const handlers = createDshCapabilityHandlers({ fetchImpl });
+    const exec = { signal: new AbortController().signal } as never;
+    await expect(
+      handlers.rdk_artifact_promote({ artifactId: 'missing-onnx', status: 'validated' }, exec),
+    ).rejects.toMatchObject({
+      code: 'SIM2REAL_ARTIFACT_NOT_FOUND',
+      httpStatus: 404,
+      recovery: expect.stringMatching(/rdk_x5_bundle_export.*rdk_artifacts_list/),
+    });
   });
 });

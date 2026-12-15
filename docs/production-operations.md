@@ -49,13 +49,11 @@ sudoedit /etc/sim2real-web-runner.env
 ## 一键部署（生产服务器）
 
 `scripts/deploy-sim2real-production.sh` 把发布固化为不可跳过的机器步骤：
-构建 → 组包（dist-server 剔除 engines 与 `engines.*.tmp` 残留 + 全新
-`npm ci --omit=dev` + `reify-deployment-optional-deps.mjs` 补齐 linux/x64
-原生可选依赖——mac 的 npm ci 只装 darwin 变体，缺失会导致 DSH 聊天等
-运行时 require 直接失败，2026-10-10 事故）→ 上传 → 服务端解压并从当前
-release 拷贝 engines（Linux venv 只存在于服务端，绝不能被本地构建覆盖）
-→ **按 systemd ExecStart 逐一预检新 release 的入口文件**（该预检可直接
-拦截"漏 mock-local-worker.mjs"这类事故）→ 切 `current` 软链 → 重启
+构建 → 组包（单独打包引擎源码，上传包不含本机 `node_modules`）→ 上传
+→ 服务端解压，从当前 release 拷贝 engines 并覆盖候选引擎源码。服务端按
+lockfile 执行 `npm ci --omit=dev --include=optional`，再验证 DSH 原生锁模块。
+接下来**按 systemd ExecStart 逐一预检新 release 的入口文件**，然后切换
+`current` 软链并重启
 `sim2real-web` 与 `sim2real-mock-worker` → 健康检查，失败自动回滚到
 上一 release。
 
@@ -64,9 +62,138 @@ scripts/deploy-sim2real-production.sh                # 完整部署 HEAD
 scripts/deploy-sim2real-production.sh --skip-build   # 复用已有构建
 ```
 
-目标主机可用 `DEPLOY_HOST` 覆盖。回滚：把
+目标主机可用 `DEPLOY_HOST` 覆盖；发布验收通过后默认自动保留最近 5 个历史 release（并始终保护当前版本、回滚目标与 systemd 引用的目录，可用 `DEPLOY_KEEP_RELEASES=0` 关闭）。回滚：把
 `/opt/sim2real-web/current` 软链切回上一
-`releases/robot-learning-*` 并重启两个服务（脚本失败时已自动执行）。
+`releases/robot-learning-*` 并重启对应服务（脚本失败时已自动执行）。
+
+Studio 设备发现由标准构建提供。登录后读取 `GET /api/v1/duck/device-connections`，
+核对 `studioDesktop.state` 和当前账号的 `studioDevices`。设备列表同时读取
+`/api/v1/duck/local-bridge/status`，以区分正在连接和仅已登记的设备。
+若 19091 由独立发布的 CPU Worker 占用且同机的 `sim2real-cpu-worker.service` 已停用，
+使用 `DEPLOY_EXTERNAL_CPU_WORKER=1` 执行标准发布。发布会检查实际 Worker 的协议和健康状态。
+同机若装有课堂快检 Worker（`sim2real-starter-worker.service`，19092）或 OriginMan 参考轨迹
+Worker（`sim2real-originman-reference-worker.service`，19188），发布会把它们与 Web、
+mock worker 一起预检、重启并探测健康；回滚时同样一并重启，避免停留在上一版代码。
+
+选中 OriginMan 后，工作台的「舞蹈课堂」进入同域的 `workshop.html`。旧 `#classroom` 书签继续兼容。受扰恢复新实验已关闭。新学员从「开始跟跳练习」进入 `originman-reference.html?mode=preset`，Studio 的参考轨迹跟跳工具使用同一入口。结果页按原 Run ID 读取评测、回放和策略。按节拍训练是进阶练习，使用独立引擎和兼容的 Worker。
+
+发布验收覆盖课堂按钮、游客登录后续接、旧书签跳转、训练记录链接及桌面和窄屏布局。历史受扰恢复实验继续通过原实验或 Run 链接读取。下列环境配置和回归命令用于保留这些实验的仿真和回放能力。
+
+| 配置 | 取值 |
+| --- | --- |
+| `RDK_ORIGINMAN_SIM_PYTHON` | 隔离 Python 环境的解释器绝对路径，按 `engines/originman-straight/requirements-classroom.txt` 安装 |
+| `RDK_ORIGINMAN_SCENE_PATH` | 已校验课堂资产的 `scene/scene.xml` |
+| `RDK_ORIGINMAN_SIM_GL` | 服务端 JPEG 备选渲染使用的 MuJoCo 后端，例如 Linux EGL |
+| `RDK_ORIGINMAN_PREVIEW_PATH` | 同一场景的可选静态 PNG |
+| `ORIGINMAN_REFERENCE_DIR` | 已校验课堂资产的 `reference/` |
+| `RDK_VIDEO_FFMPEG` | 可选的 FFmpeg 路径，浏览器 WebM 兼容回放需要 libvpx |
+
+安装场景和课前媒体后，运行 `python3 engines/originman-straight/verify_classroom_assets.py <资产根目录>` 核对场景、网格和参考视频的 SHA-256。训练 Worker 通过 `RDK_SIM2REAL_TRAIN_ENGINES_JSON` 注册 `originman-recovery`，入口为打包后的 `engines/originman-straight/workshop_adapter.py`，场景使用 `ORIGINMAN_SCENE`。训练环境还需安装与 Worker 执行设备匹配的 PyTorch、Stable Baselines3、ONNX 和 FFmpeg。
+
+用 `scripts/verify-originman-classroom.mjs` 在隔离实例复核历史受扰恢复 Run 的策略摘要、仿真扰动和同源回放。通过 `RDK_CLASSROOM_URL`、`RDK_CLASSROOM_TRAIN_RUN`、`RDK_CLASSROOM_EVAL_RUN`、`RDK_CLASSROOM_POLICY_SHA256` 和 `RDK_CLASSROOM_VIDEO_SHA256` 提供该实例及已校验的实验凭据。
+
+## Studio SSH 安装训练 Worker
+
+标准构建会打包 Worker 安装器、源码下载路由和账号隔离的部署记录，插件提供
+`rdk_development_targets` 的 `list-ssh`、`deploy-compute`、`deployment-status`。
+现有 Worker 仍用 `register-compute`，不重复安装。安装复用用户已连接并共享的
+Studio Local Bridge SSH，不需要平台另存 SSH 密钥。
+
+配置正式 HTTPS `RDK_SIM2REAL_PUBLIC_ORIGIN` 或 `RDK_STUDIO_WEB_PUBLIC_ORIGIN`；
+`RDK_SIM2REAL_PUBLIC_BASE_PATH` 默认为 `/robotics-learning`。下载路由公开提供
+摘要绑定的源码，不含登录态或 Worker token。部署记录在独立存储目录的
+`compute-ssh/` 下，以私有权限保存，恢复时必须保留；账号只能查询自己的部署。
+
+自动安装目前准备 starter-ppo CPU，不包含 CUDA 和 OriginMan 舞蹈环境。
+开发机需要 Linux、Python venv、OpenSSL 和依赖下载网络。平台仍须能访问用户提供的
+Worker `/train` 地址；公网要求 HTTPS，安装不自动创建 TLS 代理、隧道或防火墙规则。
+健康检查通过只说明 Worker 可用，不代表训练质量或实体部署许可。
+
+在独立 Linux 验收机上，干净安装构建后可运行：
+
+```bash
+npm ci
+npm run build
+RDK_SSH_ACCEPTANCE=1 node scripts/accept-studio-ssh-worker.mjs
+```
+
+此验收使用合成 Studio 会话和执行适配器，真实执行固定 SSH 安装程序，安装独立 venv，
+验证插件重启续查、凭据加密、原资源登记及健康检查，跑一次 CPU 训练并核对 ONNX 摘要。
+需要空闲本地端口 18881 和依赖下载网络；结果保存在当前目录的
+`acceptance-report.json`。结束时仅停止本次拥有的 Worker，私有安装目录和隔离台账留作证据。
+它不替代真实 Studio SSH 连接、GPU 或真实开发机部署验收。
+
+## OriginMan 舞蹈独立评测场景
+
+给 `RDK_ORIGINMAN_DANCE_EVAL_BUNDLE_ROOT` 配置私有素材目录。子目录按
+`model/scene.xml` 的完整 SHA-256 命名，每个目录包含完整模型、网格、模型清单和
+`reference.npy`。平台按 Run 台账保存的场景摘要选择并验证素材，历史配置
+`RDK_ORIGINMAN_DANCE_EVAL_BUNDLE` 也须匹配该摘要。保留旧 Run 依赖的场景版本，
+以便服务升级后继续复评。同一场景可以供多个账号读取，策略文件和评测结果仍按账号归属。
+
+按节拍训练根据场景步长把每次动作推进到 20 ms。新 ONNX 写入契约、场景摘要、关节顺序
+和控制频率，独立评测从同一份策略读取这些字段。旧 ONNX 仍按历史的每次动作 20 个物理
+步复评。新编排 Worker 使用含脚部和踝部碰撞网格的场景。该场景下新策略把横向重心和
+双脚位移按每段入口的实测位置计量，整段位移上限仍基于全舞起点。独立评测注册该场景摘要，
+保留原场景用于历史 Run。参考控制器在三档速度完成整套动作后可用来训练 PPO 修正。结果页
+标记最终导出的是 PPO 修正策略还是参考控制器。
+
+## OriginMan 环境包分发
+
+在平台服务器的私有目录放置已审核的 OriginMan 环境 ZIP，由运维账号执行：
+
+```bash
+sudo rdk-originman-publish /path/to/originman-env.zip
+```
+
+发布命令使用 [环境包分发脚本](../scripts/deploy-originman-environment.py)，在平台服务器
+校验包清单，通过指定的 SSH 连接把原始 ZIP 送到训练机。训练机用独立的接收账号重新验证
+压缩包和文件摘要，返回版本、训练场景摘要和标定摘要。两端使用按版本和摘要命名的目录保留
+历史发布，`current-package` 指向最后一次成功发布的环境包。对同一包重试会复用已验证的目录。
+
+运维安装接收端时，使用专用的 SSH 密钥，固定训练机主机密钥，在 `authorized_keys` 中启用
+`restrict` 和固定命令 `deploy-originman-environment.py --root <私有目录> receive`。
+平台端用 `publish --ssh-config <私有配置>` 指向该连接，压缩包与配置均位于 Web 根目录之外。
+
+`current-package` 用于环境包分发。训练 Worker 注册原生环境前需要补齐训练运行时及实际
+使用的参考轨迹，并在隔离环境验证模型接口、短训、导出和回放。按训练引擎的配置切换与验收
+流程启用新环境。已完成 Run 的产物继续通过原记录追溯。
+
+## 管理员后台配置（平台配置视图）
+
+工作台的「平台配置」视图让管理员在页面上修改**平台级运营配置**，保存后立即生效、不需要重启。
+入口默认隐藏，只有 `RDK_SIM2REAL_ADMIN_ACCOUNTS` 列出的 SSO 账号能看到；名单为空时所有人
+都是 403（fail-closed），接口为 `GET/PUT /api/v1/duck/admin/platform-config`。
+
+```bash
+# 逗号分隔的 SSO 账号 id；只发给可信的管理员
+RDK_SIM2REAL_ADMIN_ACCOUNTS=lx199710
+# 可选：配置文件路径，默认 <RDK_SIM2REAL_STORAGE_DIR>/platform-config.json（0600）
+# RDK_SIM2REAL_PLATFORM_CONFIG_FILE=/var/lib/sim2real-web/platform-config.json
+```
+
+页面上的可编辑项覆盖服务端**按请求读取**的全部运营参数；部署绑定（引导 / 认证 / 安全头 /
+存储路径 / 启动期绑定的运行时参数）只读展示，修改它们仍要改服务器环境变量并重启服务。
+每一项旁边都标注当前来源（后台配置 / 服务器环境 / 默认值），后台覆盖过的项可以「恢复默认」。
+
+| 分组 | 配置项（均为 `RDK_SIM2REAL_` 前缀） | 校验与生效 |
+| --- | --- | --- |
+| 并发与保留 | `MAX_ACTIVE_RUNS`、`ACTIVE_RUN_TTL_SECONDS`、`WORKER_LOST_TTL_SECONDS`、`COMPUTE_HEALTH_TTL_SECONDS`、`TELEMETRY_RETENTION_DAYS` | 整数范围与各消费者代码一致；热生效 |
+| 执行资源端点 | `SHARED_GPU_POOL_JSON`、旧版单项 `SHARED_GPU_NAME/_URL/_TOKEN`、`LOCAL_RUNNER_URL/_TOKEN/_MODE`、`ROBOGO_RUNNER_URL/_TOKEN`、`ROBOGO_API_URL`、`BOARD_AGENT_URL/_TOKEN`、`COMPUTE_ALLOW_PRIVATE_HTTPS_HOSTS` | URL 须为不含凭据 / 查询 / 片段的 http(s)；RoboGo Runner 必须 https，BoardAgent 与 MicroDuck 远程必须 https、回环可用 http；令牌至少 32 位可见字符，只写不读，留空保留；允许名单为逗号分隔主机名 / IP，不支持通配 |
+| 仿真与媒体 | `MICRODUCK_URL`、`MICRODUCK_PROXY`、`REQUIRE_MICRODUCK`、`MUJOCO_WEB_URL`、`FFMPEG_PATH` | 开关按各消费者自身的真值规则落为 `1` / `0`；ffmpeg 须为绝对路径 |
+| 智能体与超时 | `DSH_TURN_TIMEOUT_MS`、`AGENT_EXECUTOR_TIMEOUT_MS`、`STUDIO_UPSTREAM_TIMEOUT_MS` | 范围与代码一致（1000–119000 / 1000–60000 / 100–30000） |
+| 板端工位 | `STATION_POLICY_REQUIRE_REHEARSAL` | 驱动 / 策略 / 机械臂总开关在「板端工位」视图热切换，这里只显示其环境默认值 |
+| 审计与台账 | `AUDIT_MAX_BYTES`、`STORAGE_LEASE_STALE_SECONDS` | 1 MiB–512 MiB / 10–86400 秒 |
+| 部署绑定（只读） | 端口、来源、部署形态、限流、日志级别；登录模式、SSO、可信代理、用户中心；HSTS、CSP、遥测签名密钥；数据目录、审计路径、引导项；DSH 运行时 / 模型 / 网关、运维上报 | 按五类分组展示当前值，密钥只显示是否已配置 |
+
+Worker（`RDK_SIM2REAL_TRAIN_*`、`LOCAL_WORKER_*`、`JOB_DIR`、`MAX_CONCURRENT_JOBS*`、`MOCK_*`）
+与 BoardAgent 子进程（`BOARD_AGENT_ENABLE_*`）的环境变量由各自的 systemd 单元管理，不属于平台进程，
+因此不在后台列出。
+
+读取优先级：**后台配置文件 > 服务器环境变量 > 内置默认值**。后台里的空值（例如清空共享 GPU 池
+或某个端点地址）表示显式为空，不会再回落到环境变量；「恢复默认」会删除该项的后台覆盖，回到环境
+变量或默认值。表单只提交被修改的项，未改动的字段保持原有来源。每次保存都会记录操作账号、时间和
+变更前后值（令牌只记单向指纹），文件为原子写入，`platform-config.json` 与台账同目录。
 
 ## 认证配置（studio-cookie 嫁接 · web-cloud 部署）
 

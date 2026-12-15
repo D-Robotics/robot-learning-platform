@@ -29,3 +29,5 @@ required 话题未全部出现时预检失败，`provenance.mock` 必须保持 `
 4. 运行 `node scripts/verify-live-board.mjs`，确认真实数据字段存在后再进行运动 Canary。
 
 平台 UI、认证代理、策略台账、预检和急停通道不需要为新机型复制一套实现。若新机型不是差速底盘，应新增对应动作投影适配器，并保留相同的速度限制、传感器失联停车和急停语义。
+
+适配包描述的是一份策略契约，一台机器人通常有多份契约变体。机型层面的目录、仿真模型与验证等级由机型包承载，见 [`robot-packs.md`](robot-packs.md)；`npm run create:adapter` 会同时生成这两层。

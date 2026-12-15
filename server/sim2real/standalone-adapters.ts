@@ -8,11 +8,22 @@ import type { Sim2RealAuthPort } from './sim2real-auth.js';
 import { principalCan, SIM2REAL_PERMISSIONS } from './sim2real-rbac.js';
 import { studioCookieAuthConfigured } from './studio-cookie-auth.js';
 import { activeTunnelAgentUrl, setTunnelDataDirResolver } from './board-tunnel-manager.js';
+import { platformSetting } from './platform-config.js';
+import { studioDeviceSessionId } from './studio-device-session.js';
+
+import {
+  isStudioDesktopDeviceId,
+  setStudioDesktopBridgeGate,
+  studioDesktopBridge,
+} from './studio-desktop-bridge.js';
+import { studioDesktopRelay } from './studio-desktop-relay.js';
+import { appendDesktopRelayDevices } from './studio-desktop-relay-devices.js';
 
 // Wire the tunnel manager's data-dir resolution to the adapters' own resolver
 // (kept as an explicit init call instead of a direct import so this module
 // stays the single owner of storage paths).
 setTunnelDataDirResolver(resolveDataDir);
+setStudioDesktopBridgeGate(() => !isMultiUserStandaloneAuth());
 
 function isMultiUserStandaloneAuth(): boolean {
   return resolveStandaloneAuthMode() !== 'standalone' || isWebCloudDeployment();
@@ -70,16 +81,22 @@ export function resolveStandaloneAuthMode():
   return studioCookieAuthConfigured() ? 'studio-cookie' : 'standalone';
 }
 
-export const storageRequestContextMiddleware: RequestHandler = (_request, _response, next) =>
-  next();
+export const storageRequestContextMiddleware: RequestHandler = (request, _response, next) => {
+  const capability = request.headers['x-rdk-studio-desktop-token'];
+  studioDesktopBridge.runWithToken(capability, () => {
+    if (capability !== undefined && studioDesktopBridge.configured()) {
+      // The native launcher reads health before opening the browser. Validate its
+      // inherited capability here; no host token is ever placed in a browser URL.
+      void studioDesktopBridge.catalog().then(() => next(), next);
+    } else next();
+  });
+};
 
 /** Baseline hardening applied to every response, including the relaxed
  * MicroDuck surface. These headers are cheap and cannot break a WASM bundle. */
 const PERMISSIONS_POLICY = [
   'accelerometer=()',
-  'ambient-light-sensor=()',
   'autoplay=(self)',
-  'battery=()',
   'camera=()',
   'display-capture=()',
   'encrypted-media=()',
@@ -158,7 +175,7 @@ function isMicroduckSurfacePath(requestPath: unknown): boolean {
  * widened by a malformed URL.
  */
 function microduckRedirectOrigin(): string | null {
-  const raw = String(process.env.RDK_SIM2REAL_MICRODUCK_URL ?? '').trim();
+  const raw = String(platformSetting('RDK_SIM2REAL_MICRODUCK_URL') ?? '').trim();
   if (!raw) return null;
   try {
     const parsed = new URL(raw);
@@ -258,7 +275,7 @@ function contentSecurityPolicy(): string | null {
     process.env[CSP_DISABLE_ENV],
     process.env[CSP_FRAME_SRC_ENV],
     process.env[CSP_CONNECT_SRC_ENV],
-    process.env.RDK_SIM2REAL_MICRODUCK_URL,
+    platformSetting('RDK_SIM2REAL_MICRODUCK_URL'),
   ].join('\u0000');
   if (signature === cachedCspSignature) return cachedCsp;
   cachedCspSignature = signature;
@@ -281,6 +298,7 @@ function contentSecurityPolicy(): string | null {
     // that actually protects the page.
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
+    "media-src 'self' blob:",
     "font-src 'self' data:",
     `connect-src ${connectSources.join(' ')}`,
     "worker-src 'self' blob:",
@@ -354,7 +372,7 @@ export function isSSORequired(): boolean {
     String(process.env.RDK_SIM2REAL_SSO_REQUIRED || process.env.SSO_REQUIRED || '').trim() ===
       '1' ||
     String(process.env.RDK_STUDIO_DEPLOYMENT_PROFILE || '').trim() === 'web-cloud' ||
-    ['trusted-proxy', 'user-center'].includes(
+    ['trusted-proxy', 'user-center', 'studio-cookie'].includes(
       String(process.env.RDK_SIM2REAL_AUTH_MODE || '')
         .trim()
         .toLowerCase(),
@@ -417,6 +435,7 @@ export const sim2RealCsrfMiddleware: RequestHandler = (request, response, next) 
     const configured = String(
       process.env.RDK_SIM2REAL_ALLOWED_ORIGINS ??
         process.env.RDK_SIM2REAL_PUBLIC_ORIGIN ??
+        process.env.RDK_STUDIO_WEB_PUBLIC_ORIGIN ??
         'https://rdkstudio.d-robotics.cc',
     )
       .split(',')
@@ -565,19 +584,27 @@ function normalizedDevice(value: unknown): (Device & { bridgeOwnerKey?: string }
   return normalized;
 }
 
-export async function readDevices(): Promise<Device[]> {
+export async function readDevices(): Promise<Array<Device & { bridgeOwnerKey?: string }>> {
+  const desktop = await studioDesktopBridge.catalog();
+  const desktopIds = new Set(desktop.devices.map((device) => device.id));
   try {
     const raw = await fs.readFile(path.join(resolveDataDir(), 'devices.json'), 'utf8');
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
+    if (!Array.isArray(parsed)) return desktop.devices;
     // A corrupt record must not make the whole overview fail. Keep a bounded
     // registry in memory; the device manager remains the owner of persistence.
-    return parsed
+    const saved = parsed
       .slice(0, 500)
       .map(normalizedDevice)
       .filter((device): device is Device => device !== null);
+    return [
+      ...saved.filter(
+        (device) => !isStudioDesktopDeviceId(device.id) && !desktopIds.has(device.id),
+      ),
+      ...desktop.devices,
+    ];
   } catch {
-    return [];
+    return desktop.devices;
   }
 }
 
@@ -992,7 +1019,7 @@ function parseBoardPreflight(output: string): Record<string, string> {
  * deployment infrastructure, not per-operator state.
  */
 export function boardAgentUrl(): string | null {
-  const raw = String(process.env.RDK_SIM2REAL_BOARD_AGENT_URL ?? '')
+  const raw = String(platformSetting('RDK_SIM2REAL_BOARD_AGENT_URL') ?? '')
     .trim()
     .replace(/\/+$/, '');
   let fromEnv: string | null = null;
@@ -1032,14 +1059,16 @@ export function boardAgentTokenRequired(endpointConfigured = false): boolean {
     String(process.env.NODE_ENV ?? '')
       .trim()
       .toLowerCase() === 'production' || isWebCloudDeployment();
-  const envConfigured = Boolean(String(process.env.RDK_SIM2REAL_BOARD_AGENT_URL ?? '').trim());
+  const envConfigured = Boolean(
+    String(platformSetting('RDK_SIM2REAL_BOARD_AGENT_URL') ?? '').trim(),
+  );
   return production && (endpointConfigured || envConfigured);
 }
 
 /** Return only whether the configured BoardAgent bearer is strong enough for
  * a production service.  The secret itself remains private to the adapter. */
 export function boardAgentTokenConfigured(): boolean {
-  const token = String(process.env.RDK_SIM2REAL_BOARD_AGENT_TOKEN ?? '').trim();
+  const token = String(platformSetting('RDK_SIM2REAL_BOARD_AGENT_TOKEN') ?? '').trim();
   if (token.length < 32 || token.length > 4096 || /[\u0000-\u001f\u007f]/.test(token)) {
     return false;
   }
@@ -1056,6 +1085,7 @@ export function boardAgentTokenConfigured(): boolean {
 
 /** True when a configured endpoint can be used safely by this process. */
 export function boardAgentConnectionReady(): boolean {
+  if (studioDesktopBridge.hasVerifiedLease()) return true;
   const endpoint = boardAgentUrl();
   if (!endpoint) return Boolean(studioBridgeConfiguration());
   return !boardAgentTokenRequired(Boolean(endpoint)) || boardAgentTokenConfigured();
@@ -1075,7 +1105,9 @@ export function studioBridgeConfiguration(): {
   deviceId: string;
   agentPort: number;
 } | null {
-  const origin = safeStudioOrigin(process.env.RDK_SIM2REAL_STUDIO_EXEC_ORIGIN);
+  const origin = safeStudioOrigin(
+    process.env.RDK_SIM2REAL_STUDIO_EXEC_ORIGIN || process.env.RDK_SIM2REAL_STUDIO_ORIGIN,
+  );
   const deviceId = String(process.env.RDK_SIM2REAL_STUDIO_DEVICE_ID ?? '').trim();
   const agentPort = Number(process.env.RDK_SIM2REAL_STUDIO_AGENT_PORT ?? 19100);
   if (!origin) return null;
@@ -1129,7 +1161,9 @@ export const runOnDevice = async (
     Object.prototype.hasOwnProperty.call(options, 'bridgeOwnerKey');
   const requestedBridgeDeviceId = String(options.bridgeDeviceId ?? '').trim();
   const requestedBridgeOwnerKey = String(options.bridgeOwnerKey ?? '').trim();
-  const bridgeTarget = (await readDevices()).find(
+  const relayOwnerFromKey = /^sso:(.+):web$/.exec(requestedBridgeOwnerKey)?.[1];
+  const candidateDevices = appendDesktopRelayDevices(await readDevices(), relayOwnerFromKey);
+  const bridgeTarget = candidateDevices.find(
     (device) =>
       device.id === id &&
       device.connectionMode === 'bridge' &&
@@ -1143,12 +1177,79 @@ export const runOnDevice = async (
   // selecting another tenant's colliding id or silently falling back to a
   // process-wide agent.
   if (bridgeHintProvided && !bridgeTarget) return null;
+  if (bridgeTarget?.bridgeId === 'studio-desktop-relay' && relayOwnerFromKey) {
+    try {
+      const reply = await studioDesktopRelay.request(
+        relayOwnerFromKey,
+        id,
+        {
+          method: 'POST',
+          path: `/v1/devices/${encodeURIComponent(id)}/commands`,
+          body: JSON.stringify({ commands: commands.slice(0, 8) }),
+          agentToken: platformSetting('RDK_SIM2REAL_BOARD_AGENT_TOKEN'),
+        },
+        {
+          timeoutMs: adapterTimeout(options.timeoutMs),
+          signal: options.abortSignal,
+        },
+      );
+      if (
+        !reply ||
+        !('body' in reply) ||
+        reply.status < 200 ||
+        reply.status >= 300 ||
+        !/^application\/json(?:\s*;|$)/i.test(reply.contentType)
+      ) {
+        return null;
+      }
+      const parsed = JSON.parse(reply.body) as Record<string, unknown>;
+      const output = parsed && safeAgentOutput(parsed.output);
+      if (!parsed || !output) return null;
+      return {
+        device: projectBoardAgentDevice(parsed.device, id),
+        output,
+        ...(typeof parsed.exitCode === 'number' && Number.isSafeInteger(parsed.exitCode)
+          ? { exitCode: parsed.exitCode }
+          : {}),
+        ...(typeof parsed.mock === 'boolean' ? { mock: parsed.mock } : {}),
+        ...(typeof parsed.actuatorControl === 'boolean'
+          ? { actuatorControl: parsed.actuatorControl }
+          : {}),
+      };
+    } catch {
+      return null;
+    }
+  }
   // Studio's exec endpoint looks up the native registered id, while the raw
   // discovery id remains the owner-bound reconnect key. Legacy rows retain
   // their historical target when no native id was stored.
-  const studioTargetId = String(
-    bridgeTarget?.studioDeviceId ?? bridgeTarget?.bridgeDeviceId ?? '',
-  ).trim();
+  if (bridgeTarget?.bridgeId === 'studio-desktop') {
+    const result = await studioDesktopBridge.agent(
+      id,
+      `/v1/devices/${encodeURIComponent(id)}/commands`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ commands: commands.slice(0, 8) }),
+        agentToken: platformSetting('RDK_SIM2REAL_BOARD_AGENT_TOKEN'),
+        timeoutMs: adapterTimeout(options.timeoutMs),
+        signal: options.abortSignal,
+      },
+    );
+    const payload = result?.ok ? result.payload : null;
+    const output = payload && safeAgentOutput(payload.output);
+    if (!payload || !output) return null;
+    return {
+      device: projectBoardAgentDevice(payload.device, id),
+      output,
+      ...(typeof payload.exitCode === 'number' && Number.isSafeInteger(payload.exitCode)
+        ? { exitCode: payload.exitCode }
+        : {}),
+      ...(typeof payload.mock === 'boolean' ? { mock: payload.mock } : {}),
+      ...(typeof payload.actuatorControl === 'boolean'
+        ? { actuatorControl: payload.actuatorControl }
+        : {}),
+    };
+  }
   const cookie = String(request?.headers?.cookie || '').trim();
   const studioOrigin = safeStudioOrigin(
     process.env.RDK_SIM2REAL_STUDIO_EXEC_ORIGIN ||
@@ -1160,6 +1261,10 @@ export const runOnDevice = async (
     cookie.length <= MAX_BOARD_AGENT_COOKIE_CHARS && !/[\u0000-\u001f\u007f]/.test(cookie)
       ? cookie
       : '';
+  const studioTargetId = bridgeTarget
+    ? await studioDeviceSessionId(bridgeTarget, studioOrigin, safeCookie, options.abortSignal)
+    : '';
+  if (bridgeTarget && !studioTargetId) return null;
   if (studioTargetId && safeCookie && studioOrigin) {
     const timeoutMs = adapterTimeout(options.timeoutMs);
     const controller = new AbortController();
@@ -1224,7 +1329,7 @@ export const runOnDevice = async (
   const baseUrl = boardAgentUrl();
   if (!baseUrl) return null;
   if (boardAgentTokenRequired(Boolean(baseUrl)) && !boardAgentTokenConfigured()) return null;
-  const token = String(process.env.RDK_SIM2REAL_BOARD_AGENT_TOKEN ?? '').trim();
+  const token = String(platformSetting('RDK_SIM2REAL_BOARD_AGENT_TOKEN') ?? '').trim();
   if (token.length > 4096 || /[\u0000-\u001f\u007f]/.test(token)) return null;
   const timeoutMs = adapterTimeout(options.timeoutMs);
   const controller = new AbortController();
@@ -1308,7 +1413,10 @@ export function createDeviceBoardDetectRouter(
         return;
       }
       const ownerKey = principal?.accountId ? `sso:${principal.accountId}:web` : null;
-      const devices = (await readDevices()) as Array<Device & { bridgeOwnerKey?: string }>;
+      const devices = appendDesktopRelayDevices(
+        (await readDevices()) as Array<Device & { bridgeOwnerKey?: string }>,
+        principal?.accountId,
+      ) as Array<Device & { bridgeOwnerKey?: string }>;
       // Resolve the same owner-scoped row that will be passed to the runner;
       // duplicate bridge ids are valid across tenants and must not make one
       // account accidentally select another account's record.
@@ -1428,7 +1536,7 @@ export function createStandaloneRobogoApiClient(
     allowEnvironmentToken?: boolean;
   } = {},
 ) {
-  const baseUrl = String(process.env.RDK_SIM2REAL_ROBOGO_API_URL || '')
+  const baseUrl = String(platformSetting('RDK_SIM2REAL_ROBOGO_API_URL') || '')
     .trim()
     .replace(/\/+$/, '');
   let parsedBase: URL;
@@ -1488,7 +1596,7 @@ export function createStandaloneRobogoApiClient(
     async request(accountId: string, input: { method: string; path: string; timeoutMs?: number }) {
       const token = String(
         options.requestToken ||
-          (options.allowEnvironmentToken ? process.env.RDK_SIM2REAL_ROBOGO_TOKEN : '') ||
+          (options.allowEnvironmentToken ? platformSetting('RDK_SIM2REAL_ROBOGO_TOKEN') : '') ||
           '',
       ).trim();
       if (!token || token.length > 4096 || /[\u0000-\u001f\u007f]/.test(token)) {

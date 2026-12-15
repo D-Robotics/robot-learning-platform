@@ -14,6 +14,7 @@ import * as path from 'node:path';
 import type { Request, RequestHandler } from 'express';
 
 import type { Sim2RealAuthPort, Sim2RealPrincipal } from './sim2real-auth.js';
+import { platformSetting } from './platform-config.js';
 import { resolveDataDir } from './standalone-adapters.js';
 import { redactInternalError } from './http-helpers.js';
 
@@ -146,7 +147,7 @@ export function normalizeAuditEvent(input: Sim2RealAuditInput): Sim2RealAuditEve
 }
 
 function maxBytes(): number {
-  const raw = Number(process.env.RDK_SIM2REAL_AUDIT_MAX_BYTES ?? DEFAULT_MAX_BYTES);
+  const raw = Number(platformSetting('RDK_SIM2REAL_AUDIT_MAX_BYTES') ?? DEFAULT_MAX_BYTES);
   return Number.isSafeInteger(raw) && raw >= 1 * 1024 * 1024 && raw <= 512 * 1024 * 1024
     ? raw
     : DEFAULT_MAX_BYTES;

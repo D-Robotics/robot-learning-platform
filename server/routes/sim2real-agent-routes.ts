@@ -2,6 +2,7 @@ import { Router, type Request } from 'express';
 
 import { LOCAL_SIM2REAL_AUTH, type Sim2RealAuthPort } from '../sim2real/sim2real-auth.js';
 import { sendApiError } from '../sim2real/http-helpers.js';
+import { platformSetting } from '../sim2real/platform-config.js';
 import {
   createSim2RealAgentPlanVariants,
   legacyConversationReply,
@@ -86,7 +87,7 @@ export const SIM2REAL_AGENT_RESPONSE_TOO_LARGE_ERROR = 'sim2real_agent_response_
 export const SIM2REAL_AGENT_RESPONSE_INVALID_ERROR = 'sim2real_agent_response_invalid';
 
 export function resolveSim2RealAgentExecutorTimeout(
-  raw: unknown = process.env[SIM2REAL_AGENT_EXECUTOR_TIMEOUT_ENV],
+  raw: unknown = platformSetting(SIM2REAL_AGENT_EXECUTOR_TIMEOUT_ENV),
 ): number {
   const text = String(raw ?? '').trim();
   if (!/^\d+$/.test(text)) return SIM2REAL_AGENT_EXECUTOR_DEFAULT_TIMEOUT_MS;
@@ -744,7 +745,7 @@ async function runAgent(
           overview?.integrations?.simulator?.entryUrl;
         const entryUrl = String(
           configuredEntry ||
-            (process.env.RDK_SIM2REAL_MICRODUCK_URL
+            (platformSetting('RDK_SIM2REAL_MICRODUCK_URL')
               ? '/mujoco/microduck-proxy/'
               : '/mujoco/microduck/'),
         );

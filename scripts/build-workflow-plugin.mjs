@@ -71,8 +71,11 @@ for (const name of [
   'dance-evaluation.mjs',
   'dance-iteration.mjs',
   'originman-dance-config.mjs',
+  'originman-motion.mjs',
   'workshop-entry.mjs',
   'development-targets.mjs',
+  'compute-onboarding.mjs',
+  'preflight-doctor.mjs',
   'playback-plan.mjs',
   'mcp-app-resource.mjs',
   'guided-input.mjs',
@@ -80,6 +83,9 @@ for (const name of [
   'robot-onboarding.mjs',
   'qoder-install.mjs',
   'experience.mjs',
+  'experience-formatters.mjs',
+  'experience-tool-catalog.mjs',
+  'experience-originman-handlers.mjs',
   'experience-mcp.mjs',
   'workflow-inspection.mjs',
   'workspace-evidence.mjs',
@@ -87,6 +93,7 @@ for (const name of [
   'short-training.mjs',
   'plugin-auth.mjs',
   'authenticated-core.mjs',
+  'battery-gate.mjs',
   'plugin-errors.mjs',
   'course-setup.mjs',
   'submission-journal.mjs',
@@ -164,7 +171,7 @@ const { name, version, description } = JSON.parse(
   fs.readFileSync(path.join(repoPlugin, 'plugin.json'), 'utf8'),
 );
 const identity = { name, version, description };
-fs.writeFileSync(path.join(out, 'plugin.json'), JSON.stringify(identity, null, 2));
+fs.writeFileSync(path.join(out, 'plugin.json'), JSON.stringify(identity, null, 2) + '\n');
 for (const directory of ['.rdstudio-plugin', '.codex-plugin', '.qoder-plugin']) {
   fs.mkdirSync(path.join(out, directory), { recursive: true });
   fs.writeFileSync(
@@ -179,12 +186,12 @@ for (const directory of ['.rdstudio-plugin', '.codex-plugin', '.qoder-plugin']) 
       },
       null,
       2,
-    ),
+    ) + '\n',
   );
 }
 fs.writeFileSync(
   path.join(out, 'upstream-provenance.json'),
-  JSON.stringify(coreProvenance, null, 2),
+  JSON.stringify(coreProvenance, null, 2) + '\n',
 );
 fs.writeFileSync(
   path.join(out, 'provenance.json'),
@@ -202,7 +209,7 @@ fs.writeFileSync(
     },
     null,
     2,
-  ),
+  ) + '\n',
 );
 fs.copyFileSync(
   path.join(root, 'plugins/rdk-robot-learning-platform/README.md'),
@@ -226,10 +233,11 @@ if (fs.existsSync(windowsResultFile)) {
 }
 const authorizationGate = verifyPluginAuthRelease(out);
 const entries = [];
+const compareAscii = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 function inventory(directory) {
   for (const entry of fs
     .readdirSync(directory, { withFileTypes: true })
-    .sort((a, b) => a.name.localeCompare(b.name))) {
+    .sort((a, b) => compareAscii(a.name, b.name))) {
     const file = path.join(directory, entry.name);
     if (entry.isDirectory()) inventory(file);
     else if (entry.isFile() && file !== path.join(out, 'FILES.sha256'))
@@ -243,7 +251,7 @@ inventory(out);
 fs.writeFileSync(
   path.join(out, 'FILES.sha256'),
   entries
-    .sort(([a], [b]) => a.localeCompare(b))
+    .sort(([a], [b]) => compareAscii(a, b))
     .map(([name, hash]) => `${hash}  ${name}\n`)
     .join(''),
 );

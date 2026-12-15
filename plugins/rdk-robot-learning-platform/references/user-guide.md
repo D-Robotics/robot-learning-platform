@@ -1,8 +1,8 @@
 # RDK Robot Learning Platform 插件使用说明
 
-**版本：0.6.74** · 适用：Qoder、RDK Studio，以及支持 MCP 与 Markdown 链接的 Agent 宿主。
+**版本：1.1.0** · 适用：Qoder、RDK Studio，以及支持 MCP 与 Markdown 链接的 Agent 宿主。
 
-这是通用机器人学习平台的跨宿主插件，支持按机型和任务组织学习流程。OriginMan 舞蹈和受扰恢复是可选任务。
+这是通用机器人学习平台的跨宿主插件，支持按机型和任务组织学习流程。OriginMan Workshop 提供预置舞蹈和动作组自由编排。
 
 本手册说明插件能做什么、如何安装连接、常见任务怎么说、每个 Skill 和 MCP 工具负责什么，以及结果应如何判读。学员日常使用自然语言即可；工具名和 ID 主要供维护者排查。每次操作仍以当前平台实际返回的 `tools/list`、账号权限和运行结果为准。
 
@@ -50,21 +50,9 @@
 
 ## 3. 快速开始
 
-### Workshop：受扰恢复课程
+### OriginMan 舞蹈 Workshop
 
-在新聊天中说：
-
-> 带我开始 Workshop
-
-只说“开始 Workshop”会打开 OriginMan 舞蹈入口。明确选择受扰恢复会打开该课程的新实验准备页，先看讲师参考，再选择算力和预算。明确点击开始后才训练，随后平台对同一策略做仿真评测。页面可以查看训练曲线、基线对比、轮次、日志和回放。
-
-- **继续**：接续当前账号已选实验，查询原 Run；不会重新提交。
-- **看看效果**：直接打开本轮结果和质量证据。
-- **开始新实验 / 改一个参数再试**：保留旧实验，复制成新实验后只调整已确认的变量。
-- **换算力机**：明确说“用「机器名称」开始 Workshop”；新实验才会使用新资源。
-- **暂停后续步骤**：只暂停自动接续，不会取消已经提交的 Worker 任务。
-
-预算选择：8192 步适合确认流程链路，不保证效果；50 万步是正式预算选项，不等于质量通过。自定义预算、seed 或扰动配置须先检查页面展示的配方并确认。
+在新聊天中说「带我开始 OriginMan Workshop」。打开工作台后选择预置舞蹈或自由编排，选共享 GPU 和预算，再确认提交。已有实验从原 Run 查看。
 
 ### OriginMan 强化学习跳舞
 
@@ -81,7 +69,7 @@
 
 插件会沿舞蹈专用 PPO 流程处理，不调用恢复课入口。舞蹈目标范围：每段 4/8/16 拍，80–140 BPM，1–8 段，强度 0.25–1，总长不超过 128 拍；默认 50 万训练步、64 个并行环境。8192 步只用于用户明确要求的链路快检。缺资源、契约或 Worker 引擎证据时停止，不改跑其他任务。
 
-提交后会提供当前 Run 的平台链接；Qoder 可自动打开并置前，其他宿主显示可点击链接。详情页按该 Run ID 读取舞段、训练配置、真实上报曲线和质量门；账号无权访问或记录不存在时明确提示，不切换到“最新 Run”。**训练完成不等于舞蹈质量达标**。只有平台返回同源、绑定本 Run 的视频链接且策略/轨迹摘要匹配时才显示播放器；缺少链接时详情页会明确说明不能播放，不再把“看回放”写成可执行下一步。此舞蹈链路仅仿真，不提供真机部署入口。
+提交后会提供当前 Run 的平台链接；Qoder 可自动打开并置前，其他宿主显示可点击链接。详情页按该 Run ID 读取舞段、训练配置、真实上报曲线和质量门；账号无权访问或记录不存在时明确提示，不切换到“最新 Run”。**训练完成不等于舞蹈质量达标**。只有平台返回同源、绑定本 Run 的视频链接且策略/轨迹摘要匹配时才显示播放器；缺少链接时详情页会明确说明不能播放，不再把“看回放”写成可执行下一步。节拍舞蹈（`dance-v2`）仅支持仿真与 X5 CPU 零致动推理验收；参考跟跳（`reference-v2`）支持导出 RDK X5 CPU 完整部署包并在 RDK Studio 中经板端只读自检与讲师扶机确认后以 50 Hz CPU 模式运行（无需 BPU 量化）。
 
 舞蹈跑完后，可以问「这轮下一步怎么调」或「第 3 段怎么调」。插件会在原 Run 的标称节拍下核对逐段指标和门槛，给出一个可预览的奖励实验，或指出先要补看哪项证据。采用建议时先核对改动，再确认开始新一轮。复测时比较同一舞段和节拍，并检查其他段是否退步。
 
@@ -109,6 +97,7 @@ Run 详情页和舞蹈 MP4 接口随平台服务发布。平台返回经过核�
 | 看我的机器 | “查看我的开发机” | 分开列出算力机与 RDK 板卡 |
 | 测试某台算力机 | “检查算力机「GPU 名称」” | 对明确资源做健康测试；不会偷偷换机器 |
 | 连接某块板卡 | “连接板卡「设备名称」” | 建立受控连接/SSH 隧道并探测 BoardAgent；连接本身不会启动策略 |
+| 跟跳结果上 RDK X5 自检与运行 | “把刚训好的跟跳部署到已连接的 RDK X5 上并先做自检” | 自动拉取并校验 X5 CPU 部署包、传板跑完 50 Hz 纯推理与电池/IMU/舵机自检后停下等讲师扶机确认 |
 | 托管数据文件 | “上传数据集” / “下载托管数据集” | 打开证据与记录，在平台上传原文件或下载已托管版本 |
 | 管理项目和数据 | “列出项目和数据集” / “登记这批轨迹的数据集信息” | 项目/数据集台账、数据来源与 ID |
 | 检查或登记模型 | “检查这个模型能否用于 X5” / “登记已验证模型” | manifest 校验；登记前仍需业务门禁 |
@@ -218,12 +207,16 @@ Skill 是按任务使用的操作说明，不是权限提升。实际工具、�
 | `rdk_originman_course_brief` / `rdk_originman_training_choice` | 课程预算/完成标准说明；手动高级训练预算选择。 |
 | `rdk_learning_guide` | 新手逐轮选任务、编舞、算力和预算，保留真机目标与已知选项。 |
 | `rdk_originman_dance_draft` / `rdk_originman_dance_train` | 整理有界舞段配置；校验后提交独立 PPO 仿真训练。 |
+| `rdk_originman_reference_track` | 打开 OriginMan 参考轨迹跟跳，导入 50 Hz NPZ / JSON 或加载示例；传原 Run ID 打开评测、回放和 ONNX 下载。 |
+| `rdk_originman_motion_import` | 直接导入本地 `.d6a` / `.npz` / `.json` 自定义动作到平台校验留存，或列出已导入动作并生成参考跟跳训练参数。 |
+| `rdk_originman_board_env` | 体检、准备 RDK X5 运行环境（`onnxruntime`、`originman.service`、串口与 BoardAgent 能力），以及在 RDK Studio 连板后一键直装/升级板端 `rdk-board-agent`（`deploy-agent` / `export-agent-bundle`）。 |
+| `rdk_originman_board_calibrate` | 对 X5 暂存部署包执行 18 路零致动被动标定读取，并在确认后安全写回 `joint_map.json` 及自动复检。 |
+| `rdk_originman_board_run` / `rdk_originman_board_status` / `rdk_originman_board_stop` | 凭 `preflightToken` 与人工扶机 `confirm="YES"` 平台托管启动 X5 真机运行（`safe`/`staged`/`full`）、实时查询状态并自动回写台账，以及随时急停。 |
+| `rdk_x5_closed_loop` / `rdk_originman_simulator` | 启动 X5 真板推理驱动的 MuJoCo 闭环舞蹈回放，以及联动 OriginMan 3D 互动仿真试跑策略。 |
 | `rdk_workshop` | Workshop 开始、继续、查看结果统一入口；页面选择预算，不直接提交。 |
 | `rdk_development_targets` | 查看算力机和板卡，测试算力机或连接明确板卡。 |
 | `rdk_classroom_guide` / `rdk_robot_onboarding_guide` / `rdk_robot_acceptance_assess` | 课堂分步提问、新机器人指南和验收字段覆盖检查。 |
 | `rdk_auth_login` / `rdk_auth_switch_account` / `rdk_auth_status` / `rdk_auth_logout` | 登录、切换、查看和退出插件账号连接。 |
-| `rdk_originman_train` / `rdk_originman_evaluate` | OriginMan 受扰恢复高级训练和原策略同源评测。 |
-| `rdk_originman_short_train` / `rdk_originman_short_evaluate` | 固定配方的仿真快检和同源评测。 |
 | `rdk_training_wait` | 对已提交 Run 等待到终态或一个有界时间窗口。 |
 | `rdk_experiment_remember` / `rdk_experiment_resume` | 保存明确实验 Run 引用并按该引用恢复；不会查找或替换为全局最新。 |
 | `rdk_originman_evaluation_read` | 读取指定 OriginMan 评测结果和来源。 |

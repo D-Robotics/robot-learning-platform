@@ -190,14 +190,27 @@ export function createUserCenterDirectLoginRouter(options?: {
       return;
     }
 
-    const cookieValue = createUserCenterSessionCookieValue(principal, sessionSecret);
-    const maxAge = Math.floor(
-      Number(process.env.RDK_SIM2REAL_UC_SESSION_TTL_MS ?? 12 * 60 * 60 * 1000) / 1000,
+    const rawTtl = Number(process.env.RDK_SIM2REAL_UC_SESSION_TTL_MS);
+    const ttlMs =
+      Number.isFinite(rawTtl) && rawTtl >= 60_000 && rawTtl <= 30 * 24 * 60 * 60 * 1000
+        ? Math.floor(rawTtl)
+        : 12 * 60 * 60 * 1000;
+    const cookieValue = createUserCenterSessionCookieValue(
+      principal,
+      sessionSecret,
+      Date.now(),
+      ttlMs,
     );
+    const maxAge = Math.floor(ttlMs / 1000);
+    const forwardedProto = String(request.headers['x-forwarded-proto'] ?? '')
+      .split(',')[0]
+      ?.trim()
+      .toLowerCase();
+    const isSecure = request.protocol === 'https' || forwardedProto === 'https';
     response.setHeader(
       'set-cookie',
       `${USER_CENTER_SESSION_COOKIE}=${cookieValue}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${
-        request.protocol === 'https' ? '; Secure' : ''
+        isSecure ? '; Secure' : ''
       }`,
     );
     response.json({

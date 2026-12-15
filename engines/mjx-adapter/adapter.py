@@ -851,33 +851,10 @@ def build_mjcf(physics_dt, workspace_bound=0.0, obstacle_count=0):
     # mocap_pos inside the vmap'd step; the analytic circle judgment stays
     # authoritative for task termination so the quality gate remains
     # cross-engine comparable with the starter.
-    wheels = _originbot.wheel_bodies_template()
-    base = _originbot.BASE
-    chassis = base["chassisSize"]
-    bound = float(workspace_bound) if workspace_bound else 0.0
-    walls = _walls_xml(bound + _WALL_MARGIN) if bound > 0.0 else ""
-    obstacles = ""
-    if obstacle_count > 0:
-        obstacles = "\n      ".join(
-            '<body name="obs_{i}" mocap="true" pos="0 0 {z}">'
-            '<geom name="obs_geom_{i}" type="sphere" size="{r}"/></body>'.format(
-                i=i, z=_OBSTACLE_CENTER_Z, r=_OBSTACLE_GEOM_RADIUS,
-            )
-            for i in range(obstacle_count)
-        )
-    return MJCF_TEMPLATE.format(
-        TIMESTEP=repr(float(physics_dt)),
-        BASE_HEIGHT=repr(REST_HEIGHT),
-        CHASSIS_SIZE="{} {} {}".format(chassis[0], chassis[1], chassis[2]),
-        CHASSIS_MASS=float(base["chassisMass"]),
-        WALLS=walls,
-        OBSTACLES=obstacles,
-        WHEEL_BODIES=wheels,
-        CASTER='<geom name="caster" pos="{x} 0 {z}" type="sphere" size="{s}" mass="{m}" friction="0.02 0.005 0.001"/>'.format(
-            x=_originbot.CASTER["posX"], z=-0.115, s=_originbot.CASTER["size"], m=_originbot.CASTER["mass"]),
-        WHEEL_ACTUATORS=_originbot.wheel_actuators(
-            "wheel_first", forcerange=float(_originbot.WHEELS["maxTorque"])
-        ),
+    return _originbot.build_training_mjcf(
+        physics_dt,
+        workspace_bound=workspace_bound,
+        obstacle_count=obstacle_count,
     )
 
 

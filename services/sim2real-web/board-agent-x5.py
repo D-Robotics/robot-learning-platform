@@ -18,6 +18,9 @@ Wire contract (identical to services/sim2real-web/local-board-agent.mjs):
   GET  /v1/station/policy/files          list staged policies (name/size)
   POST /v1/station/policy/upload         stage one SHA-256-verified ONNX (gated)
   POST /v1/station/originman-dance-cpu-rehearsal  isolated OriginMan ONNX inference
+  GET  /v1/station/originman/teleop      OriginMan Mode A teleop status (read-only)
+  POST /v1/station/originman/teleop      OriginMan Mode A high-level teleop (gated)
+  POST /v1/station/originman/teleop/stop OriginMan Mode A emergency stop (always on)
   POST /v1/station/policy/load           load a policies/ ONNX (gated)
   POST /v1/station/policy/start          begin policy-driven motion (gated)
   POST /v1/station/policy/reset          clear a sticky fault (gated)
@@ -56,18 +59,22 @@ statvfs, `ros2 topic list` (bounded), hobot_usb_cam device probe.
 import base64
 import hashlib
 import hmac
+import io
 import ipaddress
 import json
 import math
 import os
 import re
+import secrets
 import shutil
 import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 # The board bundle is deployed as a flat directory (the filename contains a
@@ -133,6 +140,1639 @@ MAX_EMPTY_BODY_BYTES = 4 * 1024
 # Policy upload ceiling: one bounded ONNX at a time, base64-inflated. Matches
 # the runtime's 50 MB model limit with headroom for JSON encoding.
 MAX_POLICY_BODY_BYTES = 68 * 1024 * 1024
+MAX_ORIGINMAN_BUNDLE_BODY_BYTES = 12 * 1024 * 1024
+MAX_ORIGINMAN_BUNDLE_ZIP_BYTES = 8 * 1024 * 1024
+MAX_ORIGINMAN_BUNDLE_UNZIPPED_BYTES = 24 * 1024 * 1024
+MAX_ORIGINMAN_BUNDLE_FILES = 64
+ORIGINMAN_BUNDLE_DIR = (
+    os.environ.get(
+        "RDK_SIM2REAL_BOARD_AGENT_ORIGINMAN_BUNDLE_DIR",
+        "/root/rdk-board-agent/originman-bundles",
+    ).strip()
+    or "/root/rdk-board-agent/originman-bundles"
+)
+ORIGINMAN_FALLBACK_BUNDLE_DIR = "/var/lib/rdk-board-agent/originman-bundles"
+ORIGINMAN_PY_PACKAGES_DIR = (
+    os.environ.get(
+        "RDK_SIM2REAL_BOARD_AGENT_PY_PACKAGES_DIR",
+        "/var/lib/rdk-board-agent/py-packages",
+    ).strip()
+    or "/var/lib/rdk-board-agent/py-packages"
+)
+if os.path.isdir(ORIGINMAN_PY_PACKAGES_DIR) and ORIGINMAN_PY_PACKAGES_DIR not in sys.path:
+    sys.path.append(ORIGINMAN_PY_PACKAGES_DIR)
+_ROS2_SETUP_CANDIDATES = (
+    "/opt/tros/humble/setup.bash",
+    "/opt/tros/setup.bash",
+    "/opt/ros/humble/setup.bash",
+    "/opt/ros/foxy/setup.bash",
+)
+_SAFE_RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$")
+_SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
+
+
+def _find_ros2_setup_script():
+    tros_setup = globals().get("TROS_SETUP", "/opt/tros/humble/setup.bash")
+    seen = set()
+    for candidate in (tros_setup, *_ROS2_SETUP_CANDIDATES):
+        if not candidate or candidate in seen:
+            continue
+        seen.add(candidate)
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+def _originman_extra_python_paths(py_packages_dir=None):
+    pkg_dir = os.path.abspath(py_packages_dir) if py_packages_dir else ORIGINMAN_PY_PACKAGES_DIR
+    py_mm = f"{sys.version_info.major}.{sys.version_info.minor}"
+    candidates = [
+        pkg_dir,
+        f"/usr/local/lib/python{py_mm}/dist-packages",
+        "/usr/local/lib/python3.10/dist-packages",
+        "/usr/local/lib/python3.12/dist-packages",
+        "/usr/lib/python3/dist-packages",
+        "/opt/hiwonder",
+        f"/home/sunrise/.local/lib/python{py_mm}/site-packages",
+        f"/root/.local/lib/python{py_mm}/site-packages",
+    ]
+    out = []
+    for path in candidates:
+        if path and path not in out and os.path.isdir(path):
+            out.append(path)
+    return out
+
+
+def _originman_subprocess_env(base_env=None, py_packages_dir=None):
+    env = dict(os.environ if base_env is None else base_env)
+    pkg_dir = os.path.abspath(py_packages_dir) if py_packages_dir else ORIGINMAN_PY_PACKAGES_DIR
+    if pkg_dir and os.path.isdir(pkg_dir):
+        existing = [p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p]
+        if pkg_dir not in existing:
+            existing.append(pkg_dir)
+            env["PYTHONPATH"] = os.pathsep.join(existing)
+    return env
+
+
+def _resolve_originman_bundle_root(bundle_root=None):
+    if bundle_root:
+        return os.path.abspath(bundle_root)
+    primary = os.path.abspath(ORIGINMAN_BUNDLE_DIR)
+    try:
+        os.makedirs(primary, mode=0o700, exist_ok=True)
+        if os.access(primary, os.W_OK):
+            return primary
+    except OSError:
+        pass
+    fallback = os.path.abspath(ORIGINMAN_FALLBACK_BUNDLE_DIR)
+    fallback_parent = os.path.dirname(fallback)
+    if (
+        fallback != primary
+        and os.path.isdir(fallback_parent)
+        and os.access(fallback_parent, os.W_OK)
+    ):
+        try:
+            os.makedirs(fallback, mode=0o700, exist_ok=True)
+            if os.access(fallback, os.W_OK):
+                return fallback
+        except OSError:
+            pass
+    return primary
+
+
+def _originman_run_csv_path(session_id):
+    runtime_dir = os.environ.get("RDK_BOARD_RUNTIME_DIR", "/var/lib/rdk-board-agent/runtime").strip()
+    if runtime_dir and os.path.isdir(runtime_dir) and os.access(runtime_dir, os.W_OK):
+        return os.path.join(runtime_dir, f"originman-run-{session_id}.csv")
+    return os.path.join(tempfile.gettempdir(), f"originman-run-{session_id}.csv")
+
+
+ORIGINMAN_PREFLIGHT_TOKEN_TTL_SEC = 600
+ORIGINMAN_CAPABILITIES = [
+    "stage-preflight",
+    "calibrate",
+    "live-run",
+    "live-status",
+    "live-stop",
+    "env-check",
+    "env-prepare",
+    "numpy-onnx-fallback",
+    "env-service-start",
+    "env-install-opencv",
+]
+_originman_lock = threading.Lock()
+_originman_hw_busy = False
+_originman_stop_epoch = 0
+_originman_preflight_tokens = {}
+_originman_last_calibration = {}
+_originman_run_proc = None
+_originman_run_thread = None
+_originman_run_state = {
+    "state": "idle",
+    "active": False,
+    "sessionId": None,
+    "runId": None,
+    "mode": None,
+    "policySha256": None,
+    "stagedDir": None,
+    "startedAt": None,
+    "endedAt": None,
+    "exitCode": None,
+    "stopReason": None,
+    "stopRequested": False,
+    "csvPath": None,
+    "summary": None,
+    "boardRunPayload": None,
+    "recentOutput": [],
+    "runConfig": None,
+}
+
+
+def _iso_utc(ts=None):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() if ts is None else ts))
+
+
+def _originman_teleop_active():
+    ctrl = _originman_teleop_controller
+    if ctrl is None:
+        return False
+    try:
+        snap = ctrl.status()
+        return bool(snap.get("leaseActive") or snap.get("direction") or snap.get("activeGesture"))
+    except Exception:
+        return False
+
+
+def _reset_originman_teleop():
+    global _originman_teleop_controller
+    with _originman_teleop_lock:
+        ctrl = _originman_teleop_controller
+        _originman_teleop_controller = None
+    if ctrl is not None:
+        try:
+            ctrl.shutdown()
+        except Exception:
+            pass
+
+
+def _originman_run_active():
+    global _originman_run_proc
+    with _originman_lock:
+        if _originman_run_proc is not None and _originman_run_proc.poll() is None:
+            return True
+        # Self-heal stale active flags if the child exited before the monitor cleared state.
+        if _originman_run_proc is not None and _originman_run_proc.poll() is not None:
+            _originman_run_proc = None
+            if _originman_run_state.get("active") is True:
+                _originman_run_state["active"] = False
+                if _originman_run_state.get("state") == "running":
+                    _originman_run_state["state"] = "failed"
+                    _originman_run_state["stopReason"] = (
+                        _originman_run_state.get("stopReason") or "stale-process-reaped"
+                    )
+                    _originman_run_state["endedAt"] = _iso_utc()
+        return False
+
+
+def _try_reserve_originman_hw():
+    """Atomically reserve exclusive access to OriginMan serial/bundle operations.
+
+    Returns ``(True, stop_epoch)`` on success or ``(False, 0)`` if any live run,
+    concurrent stage/calibrate/start, policy runtime, drive, or teleop is active.
+    """
+    global _originman_hw_busy, _originman_run_proc
+    if _policy_runtime_alive() or drive_status().get("active") or _originman_teleop_active():
+        return False, 0
+    with _originman_lock:
+        if _originman_run_proc is not None and _originman_run_proc.poll() is None:
+            return False, 0
+        if _originman_run_proc is not None and _originman_run_proc.poll() is not None:
+            _originman_run_proc = None
+        if _originman_hw_busy:
+            return False, 0
+        _originman_hw_busy = True
+        return True, _originman_stop_epoch
+
+
+def _release_originman_hw():
+    global _originman_hw_busy
+    with _originman_lock:
+        _originman_hw_busy = False
+
+
+def _originman_bundle_dir_for_run(run_id, bundle_root=None):
+    clean = str(run_id or "").strip()
+    if not _SAFE_RUN_ID_RE.match(clean):
+        return None, None
+    base_dir = _resolve_originman_bundle_root(bundle_root)
+    safe_dir_name = "originman-cpu-" + re.sub(r"[^A-Za-z0-9_.-]+", "-", clean)[:48]
+    target_dir = os.path.join(base_dir, safe_dir_name)
+    if os.path.dirname(os.path.abspath(target_dir)) != base_dir:
+        return None, None
+    return base_dir, target_dir
+
+
+def _prune_originman_tokens_locked(now=None):
+    ts = time.time() if now is None else now
+    expired = [k for k, v in _originman_preflight_tokens.items() if v.get("expiresAtEpoch", 0) <= ts]
+    for k in expired:
+        _originman_preflight_tokens.pop(k, None)
+    if len(_originman_preflight_tokens) > 16:
+        ordered = sorted(
+            _originman_preflight_tokens.items(),
+            key=lambda kv: kv[1].get("issuedAtEpoch", 0),
+        )
+        for k, _ in ordered[:-16]:
+            _originman_preflight_tokens.pop(k, None)
+
+
+def _issue_originman_preflight_token(run_id, staged_dir, bundle_sha, policy_sha):
+    now = time.time()
+    expires = now + ORIGINMAN_PREFLIGHT_TOKEN_TTL_SEC
+    token = secrets.token_hex(24)
+    record = {
+        "runId": run_id,
+        "stagedDir": staged_dir,
+        "bundleSha256": bundle_sha,
+        "policySha256": policy_sha,
+        "issuedAtEpoch": now,
+        "expiresAtEpoch": expires,
+        "issuedAt": _iso_utc(now),
+        "expiresAt": _iso_utc(expires),
+    }
+    with _originman_lock:
+        _prune_originman_tokens_locked(now)
+        _originman_preflight_tokens[token] = record
+    return token, record["expiresAt"]
+
+
+def _validate_originman_preflight_token(token, run_id, expected_policy_sha=None):
+    raw = str(token or "").strip()
+    if not raw:
+        return False, "ORIGINMAN_RUN_PREFLIGHT_REQUIRED", None
+    now = time.time()
+    with _originman_lock:
+        _prune_originman_tokens_locked(now)
+        rec = _originman_preflight_tokens.get(raw)
+        if rec is None:
+            return False, "ORIGINMAN_RUN_PREFLIGHT_EXPIRED", None
+        rec = dict(rec)
+    if rec.get("runId") != run_id:
+        return False, "ORIGINMAN_RUN_PREFLIGHT_RUN_MISMATCH", None
+    if expected_policy_sha and not hmac.compare_digest(
+        str(rec.get("policySha256") or "").lower(), str(expected_policy_sha).strip().lower()
+    ):
+        return False, "ORIGINMAN_RUN_POLICY_MISMATCH", None
+    staged_dir = rec.get("stagedDir") or ""
+    manifest_path = os.path.join(staged_dir, "manifest.json")
+    runner_path = os.path.join(staged_dir, "act_onnx.py")
+    if not (os.path.isdir(staged_dir) and os.path.isfile(manifest_path) and os.path.isfile(runner_path)):
+        return False, "ORIGINMAN_BUNDLE_NOT_STAGED", None
+    policy_path = os.path.join(staged_dir, "policy.onnx")
+    if os.path.isfile(policy_path):
+        with open(policy_path, "rb") as handle:
+            actual_policy_sha = hashlib.sha256(handle.read()).hexdigest()
+        if not hmac.compare_digest(actual_policy_sha, str(rec.get("policySha256") or "").lower()):
+            return False, "ORIGINMAN_RUN_POLICY_TAMPERED", None
+    return True, None, rec
+
+
+def _invalidate_originman_tokens_for_run(run_id):
+    with _originman_lock:
+        stale = [k for k, v in _originman_preflight_tokens.items() if v.get("runId") == run_id]
+        for k in stale:
+            _originman_preflight_tokens.pop(k, None)
+
+
+def _refresh_bundle_sha256sums(target_dir, filenames):
+    sums_path = os.path.join(target_dir, "SHA256SUMS.txt")
+    if not os.path.isfile(sums_path):
+        return
+    updated_hashes = {}
+    for name in filenames:
+        fpath = os.path.join(target_dir, name)
+        if os.path.isfile(fpath):
+            with open(fpath, "rb") as handle:
+                updated_hashes[name] = hashlib.sha256(handle.read()).hexdigest()
+    if not updated_hashes:
+        return
+    with open(sums_path, "r", encoding="utf-8") as handle:
+        lines = handle.read().splitlines()
+    out_lines = []
+    seen = set()
+    for line in lines:
+        parts = line.strip().split(None, 1)
+        if len(parts) == 2:
+            rel = parts[1].lstrip("*").strip()
+            if rel in updated_hashes:
+                out_lines.append(f"{updated_hashes[rel]}  {rel}")
+                seen.add(rel)
+                continue
+        out_lines.append(line)
+    for rel, digest in updated_hashes.items():
+        if rel not in seen:
+            out_lines.append(f"{digest}  {rel}")
+    atomic_write_text(sums_path, "\n".join(out_lines) + "\n")
+
+
+def _parse_preflight_output(stdout_text):
+    for line in reversed((stdout_text or "").splitlines()):
+        stripped = line.strip()
+        for prefix, passed in (("PREFLIGHT_PASS ", True), ("PREFLIGHT_FAIL ", False)):
+            if stripped.startswith(prefix):
+                try:
+                    parsed = json.loads(stripped[len(prefix):])
+                    if isinstance(parsed, dict):
+                        return passed, parsed
+                except ValueError:
+                    pass
+    return False, None
+
+
+def _parse_tagged_json(stdout_text, tags):
+    for line in reversed((stdout_text or "").splitlines()):
+        stripped = line.strip()
+        for prefix, flag in tags:
+            if stripped.startswith(prefix):
+                try:
+                    parsed = json.loads(stripped[len(prefix):])
+                    if isinstance(parsed, dict):
+                        return flag, parsed
+                except ValueError:
+                    pass
+    return None, None
+
+
+def stage_and_preflight_originman_cpu_bundle(
+    payload,
+    bundle_root=None,
+    python_bin=None,
+    timeout_sec=25,
+):
+    """Verify, atomically extract, and run strictly read-only `--preflight` on an OriginMan X5 CPU bundle.
+
+    Never passes `--confirm YES` and never triggers motor actuation.
+    """
+    if not isinstance(payload, dict):
+        return {"ok": False, "error": "ORIGINMAN_BUNDLE_INVALID_PAYLOAD"}
+    reserved, _ = _try_reserve_originman_hw()
+    if not reserved:
+        return {"ok": False, "error": "ORIGINMAN_BUNDLE_BOARD_BUSY"}
+    try:
+        return _stage_and_preflight_originman_cpu_bundle_reserved(
+            payload, bundle_root=bundle_root, python_bin=python_bin, timeout_sec=timeout_sec
+        )
+    finally:
+        _release_originman_hw()
+
+
+def _stage_and_preflight_originman_cpu_bundle_reserved(
+    payload,
+    bundle_root=None,
+    python_bin=None,
+    timeout_sec=25,
+):
+    run_id = str(payload.get("runId") or "").strip()
+    bundle_sha = str(payload.get("bundleSha256") or "").strip().lower()
+    policy_sha = str(payload.get("policySha256") or "").strip().lower()
+    raw_b64 = payload.get("bytesBase64")
+    if (
+        not _SAFE_RUN_ID_RE.match(run_id)
+        or not _SHA256_RE.match(bundle_sha)
+        or not _SHA256_RE.match(policy_sha)
+        or not isinstance(raw_b64, str)
+        or not raw_b64.strip()
+    ):
+        return {"ok": False, "error": "ORIGINMAN_BUNDLE_INVALID_ARGUMENTS"}
+    try:
+        zip_bytes = base64.b64decode(raw_b64, validate=True)
+    except Exception:
+        return {"ok": False, "error": "ORIGINMAN_BUNDLE_INVALID_BASE64"}
+    if not zip_bytes or len(zip_bytes) > MAX_ORIGINMAN_BUNDLE_ZIP_BYTES:
+        return {"ok": False, "error": "ORIGINMAN_BUNDLE_TOO_LARGE"}
+    actual_bundle_sha = hashlib.sha256(zip_bytes).hexdigest()
+    if not hmac.compare_digest(actual_bundle_sha, bundle_sha):
+        return {"ok": False, "error": "ORIGINMAN_BUNDLE_SHA256_MISMATCH"}
+
+    extracted_files = []
+    total_uncompressed = 0
+    try:
+        with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+            infos = zf.infolist()
+            if not infos or len(infos) > MAX_ORIGINMAN_BUNDLE_FILES:
+                return {"ok": False, "error": "ORIGINMAN_BUNDLE_INVALID_ARCHIVE"}
+            seen_names = set()
+            for info in infos:
+                if info.is_dir():
+                    continue
+                # Reject symlinks, absolute paths, drive letters, and traversal segments.
+                unix_mode = info.external_attr >> 16
+                if stat.S_ISLNK(unix_mode):
+                    return {"ok": False, "error": "ORIGINMAN_BUNDLE_UNSAFE_ARCHIVE"}
+                member = info.filename.replace("\\", "/")
+                if member.startswith("/") or ":" in member:
+                    return {"ok": False, "error": "ORIGINMAN_BUNDLE_UNSAFE_ARCHIVE"}
+                parts = member.split("/")
+                if any(p in ("", ".", "..") for p in parts):
+                    return {"ok": False, "error": "ORIGINMAN_BUNDLE_UNSAFE_ARCHIVE"}
+                if member in seen_names:
+                    return {"ok": False, "error": "ORIGINMAN_BUNDLE_UNSAFE_ARCHIVE"}
+                seen_names.add(member)
+                data = zf.read(info)
+                total_uncompressed += len(data)
+                if total_uncompressed > MAX_ORIGINMAN_BUNDLE_UNZIPPED_BYTES:
+                    return {"ok": False, "error": "ORIGINMAN_BUNDLE_TOO_LARGE"}
+                extracted_files.append((member, data, unix_mode))
+    except zipfile.BadZipFile:
+        return {"ok": False, "error": "ORIGINMAN_BUNDLE_INVALID_ARCHIVE"}
+
+    by_name = {name: data for name, data, _ in extracted_files}
+    if "manifest.json" not in by_name or "act_onnx.py" not in by_name:
+        return {"ok": False, "error": "ORIGINMAN_BUNDLE_INCOMPLETE"}
+    try:
+        manifest = json.loads(by_name["manifest.json"].decode("utf-8"))
+    except Exception:
+        return {"ok": False, "error": "ORIGINMAN_BUNDLE_INVALID_MANIFEST"}
+    if (
+        not isinstance(manifest, dict)
+        or manifest.get("runId") != run_id
+        or str(manifest.get("policySha256") or "").lower() != policy_sha
+    ):
+        return {"ok": False, "error": "ORIGINMAN_BUNDLE_MANIFEST_MISMATCH"}
+
+    base_dir = _resolve_originman_bundle_root(bundle_root)
+    safe_dir_name = "originman-cpu-" + re.sub(r"[^A-Za-z0-9_.-]+", "-", run_id)[:48]
+    target_dir = os.path.join(base_dir, safe_dir_name)
+    try:
+        os.makedirs(base_dir, mode=0o700, exist_ok=True)
+        staging_dir = tempfile.mkdtemp(prefix=".stage-originman-", dir=base_dir)
+    except OSError as exc:
+        return {"ok": False, "error": "ORIGINMAN_BUNDLE_STAGE_FAILED", "detail": str(exc)}
+    try:
+        for member, data, unix_mode in extracted_files:
+            dest = os.path.join(staging_dir, *member.split("/"))
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            with open(dest, "wb") as handle:
+                handle.write(data)
+            if member == "act_onnx.py" or (unix_mode & 0o111):
+                os.chmod(dest, 0o755)
+            else:
+                os.chmod(dest, 0o644)
+        backup_dir = None
+        if os.path.exists(target_dir):
+            backup_dir = tempfile.mkdtemp(prefix=".prev-originman-", dir=base_dir)
+            os.rmdir(backup_dir)
+            os.rename(target_dir, backup_dir)
+        try:
+            os.rename(staging_dir, target_dir)
+        except Exception:
+            if backup_dir and os.path.exists(backup_dir):
+                os.rename(backup_dir, target_dir)
+            raise
+        if backup_dir and os.path.exists(backup_dir):
+            shutil.rmtree(backup_dir, ignore_errors=True)
+    except Exception as exc:
+        shutil.rmtree(staging_dir, ignore_errors=True)
+        return {"ok": False, "error": "ORIGINMAN_BUNDLE_STAGE_FAILED", "detail": str(exc)}
+
+    runner_path = os.path.join(target_dir, "act_onnx.py")
+    py = python_bin or sys.executable or "python3"
+    try:
+        proc = subprocess.run(
+            [py, runner_path, "--bundle", target_dir, "--preflight"],
+            capture_output=True,
+            text=True,
+            timeout=timeout_sec,
+            check=False,
+            env=_originman_subprocess_env(),
+        )
+    except subprocess.TimeoutExpired:
+        return {
+            "ok": False,
+            "error": "ORIGINMAN_BUNDLE_PREFLIGHT_TIMEOUT",
+            "staged": True,
+            "stagedDir": target_dir,
+            "motorsTouched": False,
+            "motionAuthorized": False,
+            "authorizesDeployment": False,
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "error": "ORIGINMAN_BUNDLE_PREFLIGHT_EXEC_FAILED",
+            "detail": str(exc),
+            "staged": True,
+            "stagedDir": target_dir,
+            "motorsTouched": False,
+            "motionAuthorized": False,
+            "authorizesDeployment": False,
+        }
+
+    preflight_passed, preflight_report = _parse_preflight_output(proc.stdout)
+    passed_ok = bool(preflight_passed and proc.returncode == 0)
+    preflight_token = None
+    preflight_token_expires = None
+    if passed_ok:
+        preflight_token, preflight_token_expires = _issue_originman_preflight_token(
+            run_id, target_dir, actual_bundle_sha, policy_sha
+        )
+    else:
+        _invalidate_originman_tokens_for_run(run_id)
+    short_id = run_id[:8]
+    next_safe = (
+        f"cd {target_dir} && python3 act_onnx.py --bundle . --safe --confirm YES "
+        f"--csv /tmp/run-safe-{short_id}.csv"
+    )
+    response = {
+        "ok": True,
+        "staged": True,
+        "stagedDir": target_dir,
+        "runId": run_id,
+        "bundleSha256": actual_bundle_sha,
+        "policySha256": policy_sha,
+        "bytes": len(zip_bytes),
+        "fileCount": len(extracted_files),
+        "preflightPassed": passed_ok,
+        "preflightExitCode": int(proc.returncode),
+        "preflight": preflight_report
+        or {
+            "ok": False,
+            "mode": "preflight",
+            "motorsTouched": False,
+            "blockers": ["preflight_unparseable_output"],
+            "stderr": (proc.stderr or "")[-600:],
+        },
+        "motorsTouched": False,
+        "motionAuthorized": False,
+        "authorizesDeployment": False,
+        "nextSafeCommand": next_safe,
+    }
+    if preflight_token:
+        response["preflightToken"] = preflight_token
+        response["preflightTokenExpiresAt"] = preflight_token_expires
+    return response
+
+
+def calibrate_originman_cpu_bundle(
+    payload,
+    bundle_root=None,
+    python_bin=None,
+    timeout_sec=25,
+):
+    """Read-only passive servo calibration check or validated joint_map.json update.
+
+    Never sends motor actuation commands (`motorsTouched` is always False).
+    """
+    if not isinstance(payload, dict):
+        return {"ok": False, "error": "ORIGINMAN_CALIBRATE_INVALID_PAYLOAD"}
+    reserved, _ = _try_reserve_originman_hw()
+    if not reserved:
+        return {"ok": False, "error": "ORIGINMAN_BUNDLE_BOARD_BUSY"}
+    try:
+        return _calibrate_originman_cpu_bundle_reserved(
+            payload, bundle_root=bundle_root, python_bin=python_bin, timeout_sec=timeout_sec
+        )
+    finally:
+        _release_originman_hw()
+
+
+def _calibrate_originman_cpu_bundle_reserved(
+    payload,
+    bundle_root=None,
+    python_bin=None,
+    timeout_sec=25,
+):
+    run_id = str(payload.get("runId") or "").strip()
+    action = str(payload.get("action") or "check").strip().lower()
+    if action not in ("check", "apply"):
+        return {"ok": False, "error": "ORIGINMAN_CALIBRATE_INVALID_ACTION"}
+    _, target_dir = _originman_bundle_dir_for_run(run_id, bundle_root=bundle_root)
+    if not target_dir or not os.path.isdir(target_dir):
+        return {"ok": False, "error": "ORIGINMAN_BUNDLE_NOT_STAGED"}
+    runner_path = os.path.join(target_dir, "act_onnx.py")
+    manifest_path = os.path.join(target_dir, "manifest.json")
+    joint_map_path = os.path.join(target_dir, "joint_map.json")
+    if not (os.path.isfile(runner_path) and os.path.isfile(manifest_path) and os.path.isfile(joint_map_path)):
+        return {"ok": False, "error": "ORIGINMAN_BUNDLE_INCOMPLETE"}
+    try:
+        with open(manifest_path, "r", encoding="utf-8") as handle:
+            manifest = json.load(handle)
+        with open(joint_map_path, "r", encoding="utf-8") as handle:
+            joint_map = json.load(handle)
+    except Exception as exc:
+        return {"ok": False, "error": "ORIGINMAN_BUNDLE_INVALID_MANIFEST", "detail": str(exc)}
+    py = python_bin or sys.executable or "python3"
+    serial_dev = str(payload.get("serial") or "/dev/ttyS1").strip() or "/dev/ttyS1"
+    if not re.match(r"^/dev/[A-Za-z0-9_./-]{1,64}$", serial_dev):
+        return {"ok": False, "error": "ORIGINMAN_CALIBRATE_INVALID_SERIAL"}
+
+    if action == "check":
+        try:
+            proc = subprocess.run(
+                [py, runner_path, "--bundle", target_dir, "--serial", serial_dev, "--calibrate-scale-check"],
+                capture_output=True,
+                text=True,
+                timeout=timeout_sec,
+                check=False,
+                env=_originman_subprocess_env(),
+            )
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "error": "ORIGINMAN_CALIBRATE_TIMEOUT", "motorsTouched": False}
+        except Exception as exc:
+            return {"ok": False, "error": "ORIGINMAN_CALIBRATE_EXEC_FAILED", "detail": str(exc), "motorsTouched": False}
+        ok_flag, parsed = _parse_tagged_json(
+            proc.stdout,
+            (("CALIBRATION_REPORT ", True), ("CALIBRATION_FAIL ", False)),
+        )
+        if not parsed or ok_flag is False or proc.returncode != 0:
+            return {
+                "ok": False,
+                "action": "check",
+                "runId": run_id,
+                "stagedDir": target_dir,
+                "motorsTouched": False,
+                "motionAuthorized": False,
+                "error": (parsed or {}).get("error") or "ORIGINMAN_CALIBRATE_FAILED",
+                "detail": (parsed or {}).get("detail") or (proc.stderr or "")[-400:],
+                "report": parsed,
+            }
+        neutral_pwm = {}
+        for jname, entry in (parsed.get("joints") or {}).items():
+            if isinstance(entry, dict) and entry.get("measuredPwmZero") is not None:
+                neutral_pwm[jname] = float(entry["measuredPwmZero"])
+        with _originman_lock:
+            _originman_last_calibration[run_id] = {
+                "checkedAt": _iso_utc(),
+                "stagedDir": target_dir,
+                "neutralPwm": neutral_pwm,
+                "report": parsed,
+            }
+        return {
+            "ok": True,
+            "action": "check",
+            "runId": run_id,
+            "stagedDir": target_dir,
+            "motorsTouched": False,
+            "motionAuthorized": False,
+            "report": parsed,
+        }
+
+    # action == "apply": fail-closed zero-actuation update to joint_map.json
+    joints_cfg = joint_map.get("joints") if isinstance(joint_map, dict) else None
+    if not isinstance(joints_cfg, dict):
+        return {"ok": False, "error": "ORIGINMAN_CALIBRATE_INVALID_JOINT_MAP", "motorsTouched": False}
+    use_latest = bool(payload.get("useLatestCheck"))
+    overrides = payload.get("pwmZeroOverrides")
+    posed_pwm = payload.get("posedPwm") if isinstance(payload.get("posedPwm"), dict) else {}
+    posed_rad = payload.get("posedRad") if isinstance(payload.get("posedRad"), dict) else {}
+    for label, mapping in (("posedPwm", posed_pwm), ("posedRad", posed_rad)):
+        for jname, raw_val in mapping.items():
+            if jname not in joints_cfg or not isinstance(joints_cfg[jname], dict):
+                return {
+                    "ok": False,
+                    "error": "ORIGINMAN_CALIBRATE_UNKNOWN_JOINT",
+                    "detail": f"Unknown joint in {label}: {jname}",
+                    "motorsTouched": False,
+                }
+            if isinstance(raw_val, bool) or not isinstance(raw_val, (int, float)) or not math.isfinite(raw_val):
+                return {"ok": False, "error": "ORIGINMAN_CALIBRATE_INVALID_VALUE", "motorsTouched": False}
+    neutral_pwm = {}
+    if use_latest:
+        with _originman_lock:
+            cached = _originman_last_calibration.get(run_id)
+        if not cached or not cached.get("neutralPwm"):
+            return {
+                "ok": False,
+                "error": "ORIGINMAN_CALIBRATE_NO_CHECK_SNAPSHOT",
+                "detail": "请先执行 action=check 被动读取 18 路舵机零位，再应用校准。",
+                "motorsTouched": False,
+            }
+        neutral_pwm.update(cached["neutralPwm"])
+    if overrides is not None:
+        if not isinstance(overrides, dict) or not overrides:
+            return {"ok": False, "error": "ORIGINMAN_CALIBRATE_INVALID_OVERRIDES", "motorsTouched": False}
+        neutral_pwm.update(overrides)
+    if not neutral_pwm:
+        return {
+            "ok": False,
+            "error": "ORIGINMAN_CALIBRATE_EMPTY",
+            "detail": "请提供 pwmZeroOverrides 或设置 useLatestCheck=true。",
+            "motorsTouched": False,
+        }
+    validated_neutral = {}
+    for jname, raw_val in neutral_pwm.items():
+        if jname not in joints_cfg or not isinstance(joints_cfg[jname], dict):
+            return {
+                "ok": False,
+                "error": "ORIGINMAN_CALIBRATE_UNKNOWN_JOINT",
+                "detail": f"Unknown joint: {jname}",
+                "motorsTouched": False,
+            }
+        if isinstance(raw_val, bool) or not isinstance(raw_val, (int, float)) or not math.isfinite(raw_val):
+            return {"ok": False, "error": "ORIGINMAN_CALIBRATE_INVALID_VALUE", "motorsTouched": False}
+        val = float(raw_val)
+        raw_base = joints_cfg[jname].get("pwm_zero")
+        base_zero = 500.0 if raw_base is None else float(raw_base)
+        if val < 0.0 or val > 1000.0 or abs(val - base_zero) > 180.0:
+            return {
+                "ok": False,
+                "error": "ORIGINMAN_CALIBRATE_OUT_OF_RANGE",
+                "detail": f"{jname} pwm_zero={val} exceeds safe bounds around {base_zero}",
+                "motorsTouched": False,
+            }
+        validated_neutral[jname] = val
+    neutral_pwm = validated_neutral
+
+    meas_fd, meas_path = tempfile.mkstemp(prefix=".cal-meas-", suffix=".json", dir=target_dir)
+    out_fd, out_path = tempfile.mkstemp(prefix=".cal-jm-", suffix=".json", dir=target_dir)
+    os.close(out_fd)
+    try:
+        with os.fdopen(meas_fd, "w", encoding="utf-8") as handle:
+            json.dump({"neutral_pwm": neutral_pwm, "posed_pwm": posed_pwm, "posed_rad": posed_rad}, handle)
+        proc = subprocess.run(
+            [
+                py,
+                runner_path,
+                "--bundle",
+                target_dir,
+                "--apply-calibration",
+                meas_path,
+                "--write-joint-map",
+                out_path,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=timeout_sec,
+            check=False,
+            env=_originman_subprocess_env(),
+        )
+        ok_flag, cal_out = _parse_tagged_json(
+            proc.stdout,
+            (("CALIBRATION_WRITTEN ", True), ("CALIBRATION_REFUSED ", False)),
+        )
+        if not ok_flag or proc.returncode != 0 or not os.path.isfile(out_path):
+            return {
+                "ok": False,
+                "action": "apply",
+                "runId": run_id,
+                "stagedDir": target_dir,
+                "motorsTouched": False,
+                "motionAuthorized": False,
+                "error": (cal_out or {}).get("error") or "ORIGINMAN_CALIBRATE_APPLY_FAILED",
+                "report": (cal_out or {}).get("report"),
+            }
+        backup_path = os.path.join(target_dir, "joint_map.json.pre-cal.bak")
+        if not os.path.exists(backup_path):
+            shutil.copy2(joint_map_path, backup_path)
+        os.chmod(out_path, 0o644)
+        os.replace(out_path, joint_map_path)
+        out_path = None
+        try:
+            _refresh_bundle_sha256sums(target_dir, ["joint_map.json"])
+        except Exception as exc:
+            if os.path.exists(backup_path):
+                shutil.copy2(backup_path, joint_map_path)
+            return {
+                "ok": False,
+                "action": "apply",
+                "runId": run_id,
+                "stagedDir": target_dir,
+                "motorsTouched": False,
+                "motionAuthorized": False,
+                "error": "ORIGINMAN_CALIBRATE_SHA_REFRESH_FAILED",
+                "detail": str(exc),
+            }
+    finally:
+        if meas_path and os.path.exists(meas_path):
+            try:
+                os.unlink(meas_path)
+            except OSError:
+                pass
+        if out_path and os.path.exists(out_path):
+            try:
+                os.unlink(out_path)
+            except OSError:
+                pass
+
+    # Re-run read-only --preflight to re-verify bundle integrity and mint a fresh token.
+    _invalidate_originman_tokens_for_run(run_id)
+    try:
+        pf_proc = subprocess.run(
+            [py, runner_path, "--bundle", target_dir, "--serial", serial_dev, "--preflight"],
+            capture_output=True,
+            text=True,
+            timeout=timeout_sec,
+            check=False,
+            env=_originman_subprocess_env(),
+        )
+        pf_passed, pf_report = _parse_preflight_output(pf_proc.stdout)
+        passed_ok = bool(pf_passed and pf_proc.returncode == 0)
+    except Exception as exc:
+        passed_ok = False
+        pf_report = {"ok": False, "error": str(exc), "motorsTouched": False}
+
+    policy_sha = str(manifest.get("policySha256") or "").lower()
+    fresh_token = None
+    fresh_expires = None
+    if passed_ok and _SHA256_RE.match(policy_sha):
+        fresh_token, fresh_expires = _issue_originman_preflight_token(
+            run_id, target_dir, str(manifest.get("bundleSha256") or ""), policy_sha
+        )
+    res = {
+        "ok": True,
+        "action": "apply",
+        "runId": run_id,
+        "stagedDir": target_dir,
+        "motorsTouched": False,
+        "motionAuthorized": False,
+        "calibration": cal_out,
+        "preflightPassed": passed_ok,
+        "preflight": pf_report,
+    }
+    if fresh_token:
+        res["preflightToken"] = fresh_token
+        res["preflightTokenExpiresAt"] = fresh_expires
+    return res
+
+
+def _stop_originman_systemd_service():
+    try:
+        proc = subprocess.run(
+            ["systemctl", "stop", "originman.service"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        return proc.returncode == 0, (proc.stderr or proc.stdout or "").strip()
+    except Exception as exc:
+        return False, str(exc)
+
+
+def _start_originman_systemd_service():
+    try:
+        proc = subprocess.run(
+            ["systemctl", "start", "originman.service"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        return proc.returncode == 0, (proc.stderr or proc.stdout or "").strip()
+    except Exception as exc:
+        return False, str(exc)
+
+
+def _probe_originman_systemd_active():
+    try:
+        proc = subprocess.run(
+            ["systemctl", "is-active", "originman.service"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        out = (proc.stdout or "").strip().lower()
+        if out == "active":
+            return True
+        if out in ("inactive", "failed", "deactivating", "unknown", ""):
+            return False
+        return None
+    except Exception:
+        return None
+
+
+def _infer_exit_stop_reason(recent_output, exit_code):
+    """Extract human-actionable pre-motion refusal reasons when act_onnx exits before ACT_STOP."""
+    for line in reversed(recent_output or ()):
+        s = str(line or "").strip()
+        if s.startswith("BATTERY_LOW"):
+            return "battery_low:" + s[:120]
+        if s.startswith("REF_NOT_UPRIGHT"):
+            return "ref_not_upright:" + s[:120]
+        if s.startswith("REFUSED"):
+            return "preflight_refused:" + s[:120]
+    if exit_code == 6:
+        return "battery_low"
+    if exit_code == 7:
+        return "ref_not_upright"
+    if exit_code == 5:
+        return "imu_read_failed"
+    return f"exit-{exit_code}"
+
+
+def _build_managed_board_run_payload(summary, run_id, policy_sha, device_id, notes, csv_path, exit_code, recent_output=None):
+    merged = dict(summary) if isinstance(summary, dict) else {}
+    nested = merged.get("boardRunPayload") if isinstance(merged.get("boardRunPayload"), dict) else {}
+    data = {**merged, **nested}
+    status_val = data.get("status")
+    if status_val not in ("completed", "aborted", "stopped", "failed"):
+        reason = str(data.get("stopReason") or data.get("reason") or "").lower()
+        if reason in ("completed", "normal", "done", "finished", "dance_end", "time_limit") and exit_code == 0:
+            status_val = "completed"
+        elif "stop" in reason or "interrupt" in reason or "sigint" in reason:
+            status_val = "stopped"
+        elif exit_code == 0:
+            status_val = "completed"
+        else:
+            status_val = "failed"
+    if exit_code != 0 and status_val == "completed":
+        status_val = "failed"
+    raw_reason = data.get("stopReason") or data.get("reason")
+    if exit_code != 0 and (not raw_reason or str(raw_reason).lower() == "completed"):
+        stop_reason = _infer_exit_stop_reason(recent_output, exit_code)
+    else:
+        stop_reason = str(
+            raw_reason
+            or ("completed" if status_val == "completed" else _infer_exit_stop_reason(recent_output, exit_code))
+        )
+    payload = {
+        "runId": str(data.get("runId") or run_id),
+        "policySha256": str(data.get("policySha256") or policy_sha).lower(),
+        "status": status_val,
+        "stopReason": stop_reason,
+        "targetPlatform": str(data.get("targetPlatform") or "rdk-x5"),
+        "source": "board-agent-managed",
+        "runner": str(data.get("runner") or "act_onnx.py"),
+        "csvPath": str(data.get("csvPath") or csv_path or ""),
+    }
+    for key, alt in (
+        ("frames", "frames"),
+        ("seconds", "seconds"),
+        ("hz", "hz"),
+        ("tiltPeakDeg", "tilt_peak"),
+        ("tiltLpDeg", "tilt_lp_peak"),
+        ("alpha", "alpha"),
+        ("speed", "speed"),
+        ("writeHz", "write_hz"),
+        ("writesSent", "writes_sent"),
+        ("readPeriodSec", "read_period"),
+        ("obsAgeStopMs", "obs_age_stop_ms"),
+        ("batteryMv", "battery_mv"),
+    ):
+        val = data.get(key)
+        if val is None:
+            val = data.get(alt)
+        if val is not None and not isinstance(val, bool) and isinstance(val, (int, float)) and math.isfinite(val):
+            payload[key] = val
+    if device_id:
+        payload["deviceId"] = device_id
+    if notes:
+        payload["notes"] = notes
+    return payload
+
+
+def start_originman_cpu_bundle_run(
+    payload,
+    bundle_root=None,
+    python_bin=None,
+    service_stopper=None,
+    service_probe=None,
+):
+    """Start a managed, spotter-confirmed OriginMan act_onnx.py run on RDK X5.
+
+    Requires confirm == 'YES' and an active, non-expired preflightToken bound to
+    the exact staged runId and policySha256. Never allows concurrent motion.
+    """
+    global _originman_run_proc, _originman_run_thread
+    if not isinstance(payload, dict):
+        return {"ok": False, "error": "ORIGINMAN_RUN_INVALID_PAYLOAD"}
+    run_id = str(payload.get("runId") or "").strip()
+    if not _SAFE_RUN_ID_RE.match(run_id):
+        return {"ok": False, "error": "ORIGINMAN_RUN_INVALID_RUN_ID"}
+    if str(payload.get("confirm") or "").strip() != "YES":
+        return {
+            "ok": False,
+            "error": "ORIGINMAN_RUN_CONFIRM_REQUIRED",
+            "detail": "真机运行前必须确认现场扶稳机器人并明确传入 confirm='YES'。",
+        }
+    mode = str(payload.get("mode") or "safe").strip().lower()
+    if mode not in ("safe", "staged", "full"):
+        return {"ok": False, "error": "ORIGINMAN_RUN_INVALID_MODE"}
+    reserved, start_stop_epoch = _try_reserve_originman_hw()
+    if not reserved:
+        return {"ok": False, "error": "ORIGINMAN_BUNDLE_BOARD_BUSY"}
+    try:
+        ok_tok, tok_err, tok_rec = _validate_originman_preflight_token(
+            payload.get("preflightToken"), run_id, payload.get("policySha256")
+        )
+        if not ok_tok or not tok_rec:
+            return {
+                "ok": False,
+                "error": tok_err or "ORIGINMAN_RUN_PREFLIGHT_REQUIRED",
+                "detail": "请先通过 stage-preflight 只读自检取得有效自检令牌，再确认启动真机运行。",
+            }
+
+        probe_fn = service_probe or _probe_originman_systemd_active
+        stop_service = bool(payload.get("stopOriginmanService"))
+        if probe_fn() is True:
+            if stop_service:
+                stopper = service_stopper or _stop_originman_systemd_service
+                stopped, detail = stopper()
+                if not stopped:
+                    return {
+                        "ok": False,
+                        "error": "ORIGINMAN_SERVICE_STOP_FAILED",
+                        "detail": detail or "无法停止 originman.service",
+                    }
+                _reset_originman_teleop()
+            else:
+                return {
+                    "ok": False,
+                    "error": "ORIGINMAN_SERVICE_ACTIVE",
+                    "detail": "originman.service 正在占用 /dev/ttyS1；请先停止该服务或显式传入 stopOriginmanService=true。",
+                }
+
+        target_dir = tok_rec["stagedDir"]
+        policy_sha = tok_rec["policySha256"]
+        runner_path = os.path.join(target_dir, "act_onnx.py")
+        py = python_bin or sys.executable or "python3"
+        session_id = "om-" + secrets.token_hex(8)
+        csv_path = _originman_run_csv_path(session_id)
+        device_id = str(payload.get("deviceId") or "").strip()[:160]
+        notes = str(payload.get("notes") or "").strip()[:500]
+
+        cmd = [py, runner_path, "--bundle", target_dir]
+        if mode == "safe":
+            cmd.append("--safe")
+        elif mode == "staged":
+            cmd.extend(["--alpha", "0.6", "--speed", "1.0"])
+        else:
+            cmd.extend(["--alpha", "1.0", "--speed", "1.0"])
+        cmd.extend(["--confirm", "YES", "--csv", csv_path])
+
+        requested_seconds = None
+        for field, flag, lo, hi in (
+            ("seconds", "--seconds", 1.0, 300.0),
+            ("writeHz", "--write-hz", 10.0, 50.0),
+            ("readPeriod", "--read-period", 0.02, 0.2),
+            ("tiltStop", "--tilt-stop", 10.0, 45.0),
+        ):
+            val = payload.get(field)
+            if val is not None:
+                if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+                    return {"ok": False, "error": f"ORIGINMAN_RUN_INVALID_{field.upper()}"}
+                clamped = max(lo, min(hi, float(val)))
+                if field == "seconds":
+                    requested_seconds = clamped
+                cmd.extend([flag, str(clamped)])
+        if device_id:
+            cmd.append(f"--device-id={device_id}")
+        if notes:
+            cmd.append(f"--notes={notes}")
+
+        # Abort before spawning if an operator E-STOP arrived during service stop or validation.
+        with _originman_lock:
+            if _originman_stop_epoch != start_stop_epoch:
+                return {
+                    "ok": False,
+                    "error": "ORIGINMAN_RUN_ABORTED_BY_ESTOP",
+                    "detail": "启动窗口内收到急停指令，已取消启动真机进程。",
+                }
+
+        started_epoch = time.time()
+        started_iso = _iso_utc(started_epoch)
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+                cwd=target_dir,
+                env=_originman_subprocess_env(),
+                start_new_session=True,
+            )
+        except Exception as exc:
+            return {"ok": False, "error": "ORIGINMAN_RUN_SPAWN_FAILED", "detail": str(exc)}
+
+        # Re-check E-STOP epoch right after Popen before publishing the active process handle.
+        estop_raced = False
+        with _originman_lock:
+            if _originman_stop_epoch != start_stop_epoch:
+                estop_raced = True
+            else:
+                _originman_run_proc = proc
+                _originman_run_state.clear()
+                _originman_run_state.update(
+                    {
+                        "state": "running",
+                        "active": True,
+                        "sessionId": session_id,
+                        "runId": run_id,
+                        "mode": mode,
+                        "policySha256": policy_sha,
+                        "stagedDir": target_dir,
+                        "startedAt": started_iso,
+                        "startedAtEpoch": started_epoch,
+                        "endedAt": None,
+                        "exitCode": None,
+                        "stopReason": None,
+                        "stopRequested": False,
+                        "csvPath": csv_path,
+                        "summary": None,
+                        "boardRunPayload": None,
+                        "recentOutput": [],
+                        "runConfig": None,
+                    }
+                )
+        if estop_raced:
+            try:
+                if hasattr(os, "killpg"):
+                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                else:
+                    proc.kill()
+            except Exception:
+                pass
+            try:
+                proc.wait(timeout=1.5)
+            except Exception:
+                pass
+            return {
+                "ok": False,
+                "error": "ORIGINMAN_RUN_ABORTED_BY_ESTOP",
+                "detail": "启动瞬间收到急停指令，已立即终止真机进程。",
+            }
+    finally:
+        _release_originman_hw()
+
+    watchdog_sec = (requested_seconds or 300.0) + 45.0
+
+    def _on_watchdog_timeout():
+        with _originman_lock:
+            still_this = (
+                _originman_run_proc is proc
+                and _originman_run_state.get("sessionId") == session_id
+                and proc.poll() is None
+            )
+        if still_this:
+            stop_originman_cpu_bundle_run("watchdog-timeout")
+
+    watchdog_timer = threading.Timer(watchdog_sec, _on_watchdog_timeout)
+    watchdog_timer.daemon = True
+    watchdog_timer.start()
+
+    def _monitor():
+        global _originman_run_proc
+        parsed_stop = None
+        parsed_cfg = None
+        try:
+            if proc.stdout is not None:
+                for raw_line in proc.stdout:
+                    line = raw_line.rstrip("\r\n")
+                    with _originman_lock:
+                        buf = _originman_run_state.setdefault("recentOutput", [])
+                        buf.append(line)
+                        if len(buf) > 40:
+                            del buf[:-40]
+                    stripped = line.strip()
+                    if stripped.startswith("RUN_CONFIG "):
+                        try:
+                            parsed_cfg = json.loads(stripped[len("RUN_CONFIG "):])
+                            with _originman_lock:
+                                _originman_run_state["runConfig"] = parsed_cfg
+                        except ValueError:
+                            pass
+                    elif stripped.startswith("ACT_STOP "):
+                        try:
+                            parsed_stop = json.loads(stripped[len("ACT_STOP "):])
+                        except ValueError:
+                            pass
+        finally:
+            watchdog_timer.cancel()
+            exit_code = proc.wait()
+            with _originman_lock:
+                recent_snapshot = list(_originman_run_state.get("recentOutput") or [])
+            summary = None
+            sidecar = csv_path + ".summary.json"
+            if os.path.isfile(sidecar):
+                try:
+                    with open(sidecar, "r", encoding="utf-8") as handle:
+                        summary = json.load(handle)
+                except Exception:
+                    summary = None
+            if summary is None and isinstance(parsed_stop, dict):
+                summary = parsed_stop
+            board_payload = _build_managed_board_run_payload(
+                summary, run_id, policy_sha, device_id, notes, csv_path, exit_code, recent_output=recent_snapshot
+            )
+            with _originman_lock:
+                stop_req = bool(_originman_run_state.get("stopRequested"))
+                if stop_req:
+                    final_state = "stopped"
+                    board_payload["status"] = "stopped"
+                    if not board_payload.get("stopReason") or board_payload["stopReason"] == "completed":
+                        board_payload["stopReason"] = _originman_run_state.get("stopReason") or "operator-stop"
+                elif exit_code == 0 and board_payload.get("status") == "completed":
+                    final_state = "completed"
+                elif board_payload.get("status") in ("aborted", "stopped"):
+                    final_state = "stopped"
+                else:
+                    final_state = "failed"
+                    board_payload["status"] = "failed"
+                    if not board_payload.get("stopReason") or board_payload["stopReason"] == "completed":
+                        board_payload["stopReason"] = _infer_exit_stop_reason(recent_snapshot, exit_code)
+                _originman_run_state.update(
+                    {
+                        "state": final_state,
+                        "active": False,
+                        "endedAt": _iso_utc(),
+                        "exitCode": int(exit_code),
+                        "stopReason": board_payload.get("stopReason"),
+                        "summary": summary,
+                        "boardRunPayload": board_payload,
+                    }
+                )
+                if _originman_run_proc is proc:
+                    _originman_run_proc = None
+            # Fail-closed: invalidate preflight token on any fault/stop so operator
+            # must re-preflight before retrying; keep valid within TTL only on clean completion.
+            if final_state != "completed":
+                _invalidate_originman_tokens_for_run(run_id)
+
+    thread = threading.Thread(target=_monitor, name=f"originman-run-{session_id}", daemon=True)
+    with _originman_lock:
+        _originman_run_thread = thread
+    thread.start()
+    return {
+        "ok": True,
+        "started": True,
+        "state": "running",
+        "sessionId": session_id,
+        "runId": run_id,
+        "mode": mode,
+        "policySha256": policy_sha,
+        "stagedDir": target_dir,
+        "startedAt": started_iso,
+        "csvPath": csv_path,
+        "motionAuthorized": True,
+    }
+
+
+def originman_cpu_bundle_status(bundle_root=None):
+    """Read-only snapshot of OriginMan live execution state and staged bundles."""
+    base_dir = _resolve_originman_bundle_root(bundle_root)
+    staged_runs = []
+    if os.path.isdir(base_dir):
+        try:
+            for name in sorted(os.listdir(base_dir)):
+                if not name.startswith("originman-cpu-"):
+                    continue
+                mpath = os.path.join(base_dir, name, "manifest.json")
+                if os.path.isfile(mpath):
+                    try:
+                        with open(mpath, "r", encoding="utf-8") as handle:
+                            m = json.load(handle)
+                        staged_runs.append(
+                            {
+                                "runId": m.get("runId") or name[len("originman-cpu-"):],
+                                "policySha256": m.get("policySha256"),
+                                "dir": os.path.join(base_dir, name),
+                            }
+                        )
+                    except Exception:
+                        pass
+        except OSError:
+            pass
+    now = time.time()
+    with _originman_lock:
+        _prune_originman_tokens_locked(now)
+        snap = dict(_originman_run_state)
+        snap["recentOutput"] = list(_originman_run_state.get("recentOutput") or [])
+        started_epoch = snap.pop("startedAtEpoch", None)
+        active = _originman_run_proc is not None and _originman_run_proc.poll() is None
+        snap["active"] = active
+        if active and isinstance(started_epoch, (int, float)):
+            snap["elapsedSec"] = round(max(0.0, now - started_epoch), 2)
+        active_tokens = [
+            {"runId": rec.get("runId"), "expiresAt": rec.get("expiresAt")}
+            for rec in _originman_preflight_tokens.values()
+        ]
+    return {
+        "ok": True,
+        **snap,
+        "stagedBundles": staged_runs,
+        "activePreflightTokens": active_tokens,
+        "originmanCapabilities": list(ORIGINMAN_CAPABILITIES),
+    }
+
+
+def stop_originman_cpu_bundle_run(reason="operator-stop"):
+    """Always-on emergency stop for any active OriginMan act_onnx.py process or teleop."""
+    global _originman_stop_epoch
+    with _originman_lock:
+        _originman_stop_epoch += 1
+        proc = _originman_run_proc
+        thread = _originman_run_thread
+        was_running = proc is not None and proc.poll() is None
+        if was_running:
+            _originman_run_state["stopRequested"] = True
+            _originman_run_state["stopReason"] = str(reason or "operator-stop")
+    if _originman_teleop_controller is not None:
+        try:
+            _originman_teleop_controller.emergency_stop(str(reason or "operator-stop"))
+        except Exception:
+            pass
+    if was_running and proc is not None:
+        def _signal_group(sig):
+            try:
+                if hasattr(os, "killpg"):
+                    os.killpg(os.getpgid(proc.pid), sig)
+                    return
+            except Exception:
+                pass
+            if sig == signal.SIGKILL:
+                proc.kill()
+            elif sig == signal.SIGTERM:
+                proc.terminate()
+            else:
+                proc.send_signal(sig)
+
+        try:
+            _signal_group(signal.SIGINT)
+            proc.wait(timeout=2.0)
+        except subprocess.TimeoutExpired:
+            try:
+                _signal_group(signal.SIGTERM)
+                proc.wait(timeout=1.0)
+            except subprocess.TimeoutExpired:
+                try:
+                    _signal_group(signal.SIGKILL)
+                    proc.wait(timeout=1.0)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=1.5)
+    snap = originman_cpu_bundle_status()
+    return {
+        "ok": True,
+        "wasRunning": was_running,
+        "stopReason": str(reason or "operator-stop"),
+        "status": snap,
+    }
+
+
+def originman_env_check(bundle_root=None, python_bin=None, service_probe=None, py_packages_dir=None):
+    """Read-only diagnostics for OriginMan X5 runtime readiness."""
+    model = read_file("/proc/device-tree/model").replace("\x00", "").strip()
+    is_x5 = bool(re.search(r"\bRDK\s*X5\b", model, re.IGNORECASE))
+    py = python_bin or sys.executable or "python3"
+    extra_paths = _originman_extra_python_paths(py_packages_dir=py_packages_dir)
+    probe_code = (
+        "import importlib.util, json, sys\n"
+        f"for p in {json.dumps(extra_paths)}:\n"
+        "  if p not in sys.path: sys.path.append(p)\n"
+        "def mod_ver(name):\n"
+        "  if importlib.util.find_spec(name) is None: return None\n"
+        "  try:\n"
+        "    m = __import__(name)\n"
+        "    return getattr(m, '__version__', 'installed')\n"
+        "  except Exception as e:\n"
+        "    return 'error:' + str(e)[:80]\n"
+        "print(json.dumps({"
+        "'pythonVersion': sys.version.split()[0],"
+        "'numpy': mod_ver('numpy'),"
+        "'onnxruntime': mod_ver('onnxruntime'),"
+        "'cv2': mod_ver('cv2'),"
+        "'hiwonderSdk': bool(importlib.util.find_spec('ros_robot_controller_sdk') or importlib.util.find_spec('hiwonder'))"
+        "}))\n"
+    )
+    py_info = {
+        "pythonVersion": sys.version.split()[0],
+        "numpy": None,
+        "onnxruntime": None,
+        "cv2": None,
+        "hiwonderSdk": False,
+    }
+    try:
+        proc = subprocess.run(
+            [py, "-c", probe_code],
+            capture_output=True,
+            text=True,
+            timeout=8,
+            check=False,
+            env=_originman_subprocess_env(py_packages_dir=py_packages_dir),
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            parsed = json.loads(proc.stdout.strip().splitlines()[-1])
+            if isinstance(parsed, dict):
+                py_info.update(parsed)
+    except Exception:
+        pass
+    serial_exists = os.path.exists("/dev/ttyS1")
+    serial_rw_ok = bool(serial_exists and os.access("/dev/ttyS1", os.R_OK | os.W_OK))
+    probe_fn = service_probe or _probe_originman_systemd_active
+    service_active = probe_fn()
+    base_dir = _resolve_originman_bundle_root(bundle_root)
+    bundle_dir_writable = False
+    disk_free_mb = None
+    try:
+        os.makedirs(base_dir, mode=0o700, exist_ok=True)
+        bundle_dir_writable = os.access(base_dir, os.W_OK)
+        disk_free_mb = int(shutil.disk_usage(base_dir).free // (1024 * 1024))
+    except OSError:
+        bundle_dir_writable = False
+    has_numpy = bool(py_info.get("numpy")) and not str(py_info.get("numpy")).startswith("error:")
+    has_ort = bool(py_info.get("onnxruntime")) and not str(py_info.get("onnxruntime")).startswith("error:")
+    has_cv2 = bool(
+        CV2_AVAILABLE or (py_info.get("cv2") and not str(py_info.get("cv2")).startswith("error:"))
+    )
+    camera_devices = find_camera_device()
+    ros2_setup = _find_ros2_setup_script()
+    ros2_available = bool(shutil.which("ros2") or ros2_setup)
+    inference_mode = "onnxruntime" if has_ort else ("numpy-mlp-fallback" if has_numpy else "unavailable")
+    zero_extra_deps_ready = bool(has_numpy)
+
+    # Built-in pure-NumPy ONNX engine covers OriginMan MLP & reference-dance
+    # policies at 50 Hz with <5e-6 float32 parity, so missing onnxruntime is
+    # no longer a hard blocker when numpy is available.
+    blockers = []
+    if not has_numpy:
+        blockers.append("numpy_missing")
+    if service_active is True:
+        blockers.append("originman_service_active")
+    if not serial_exists:
+        blockers.append("serial_device_missing")
+    elif not serial_rw_ok:
+        blockers.append("serial_permission_denied")
+    if not bundle_dir_writable:
+        blockers.append("bundle_dir_unwritable")
+    if disk_free_mb is not None and disk_free_mb < 100:
+        blockers.append("low_disk_space")
+
+    optional_hints = []
+    if has_numpy and not has_ort:
+        optional_hints.append("onnxruntime_optional_for_mlp")
+    if camera_devices and not has_cv2:
+        optional_hints.append("cv2_missing_for_camera_pip")
+    if not py_info.get("hiwonderSdk"):
+        optional_hints.append("hiwonder_sdk_missing")
+
+    teleop_blockers = []
+    if service_active is False:
+        teleop_blockers.append("originman_service_stopped")
+    if not ros2_available:
+        teleop_blockers.append("ros2_unavailable")
+
+    return {
+        "ok": True,
+        "boardModel": model,
+        "isX5": is_x5,
+        "pythonBin": py,
+        "pythonVersion": py_info.get("pythonVersion"),
+        "numpy": py_info.get("numpy"),
+        "onnxruntime": py_info.get("onnxruntime"),
+        "inferenceMode": inference_mode,
+        "zeroExtraDepsReady": zero_extra_deps_ready,
+        "cv2": py_info.get("cv2") or ("installed" if CV2_AVAILABLE else None),
+        "cv2Available": has_cv2,
+        "cameraDevices": camera_devices,
+        "ros2Available": ros2_available,
+        "ros2Setup": ros2_setup,
+        "hiwonderSdk": bool(py_info.get("hiwonderSdk")),
+        "serialDevice": "/dev/ttyS1",
+        "serialDevicePresent": serial_exists,
+        "serialPermissionOk": serial_rw_ok,
+        "originmanServiceActive": service_active,
+        "bundleDir": base_dir,
+        "bundleDirWritable": bundle_dir_writable,
+        "diskFreeMb": disk_free_mb,
+        "capabilities": list(ORIGINMAN_CAPABILITIES),
+        "blockers": blockers,
+        "optionalHints": optional_hints,
+        "readyForPreflight": len(blockers) == 0,
+        "readyForTeleop": len(teleop_blockers) == 0,
+        "teleopBlockers": teleop_blockers,
+    }
+
+
+def originman_env_prepare(
+    payload,
+    bundle_root=None,
+    python_bin=None,
+    service_stopper=None,
+    service_starter=None,
+    service_probe=None,
+    pip_runner=None,
+    py_packages_dir=None,
+):
+    """Execute explicitly requested, bounded OriginMan X5 environment fixes."""
+    global CV2_AVAILABLE
+    if not isinstance(payload, dict):
+        return {"ok": False, "error": "ORIGINMAN_ENV_INVALID_PAYLOAD"}
+    if payload.get("stopOriginmanService") is True and payload.get("startOriginmanService") is True:
+        return {"ok": False, "error": "ORIGINMAN_ENV_CONFLICTING_SERVICE_ACTION"}
+    if _originman_run_active() or _originman_hw_busy or _policy_runtime_alive() or drive_status().get("active") or _originman_teleop_active():
+        return {"ok": False, "error": "ORIGINMAN_BUNDLE_BOARD_BUSY"}
+    actions = []
+    errors = []
+    py = python_bin or sys.executable or "python3"
+    if payload.get("stopOriginmanService") is True:
+        stopper = service_stopper or _stop_originman_systemd_service
+        stopped, detail = stopper()
+        actions.append({"action": "stopOriginmanService", "ok": bool(stopped), "detail": detail})
+        if stopped:
+            _reset_originman_teleop()
+        else:
+            errors.append("stop_originman_service_failed")
+    if payload.get("startOriginmanService") is True:
+        starter = service_starter or _start_originman_systemd_service
+        started, detail = starter()
+        actions.append({"action": "startOriginmanService", "ok": bool(started), "detail": detail})
+        if started:
+            _reset_originman_teleop()
+        else:
+            errors.append("start_originman_service_failed")
+
+    def _resolve_pip_target_dir():
+        candidate = os.path.abspath(py_packages_dir) if py_packages_dir else ORIGINMAN_PY_PACKAGES_DIR
+        # Under systemd ProtectSystem=strict, /usr/local is read-only and Debian/Ubuntu
+        # Python enforces PEP 668; install into our writable root-only py-packages tree.
+        if py_packages_dir is None and pip_runner is not None:
+            return None
+        parent = os.path.dirname(candidate)
+        if os.path.isdir(candidate) and os.access(candidate, os.W_OK):
+            return candidate
+        if os.path.isdir(parent) and os.access(parent, os.W_OK):
+            try:
+                os.makedirs(candidate, mode=0o755, exist_ok=True)
+                return candidate
+            except OSError:
+                return None
+        return None
+
+    def _run_pip(action_name, package_spec, offline_pkg, error_code):
+        wheel_dir = str(payload.get("wheelDir") or "").strip()
+        target_dir = _resolve_pip_target_dir()
+        target_args = ["--target", target_dir, "--upgrade"] if target_dir else []
+        if wheel_dir:
+            abs_w = os.path.abspath(wheel_dir)
+            allowed_roots = ("/tmp/", "/root/", "/var/lib/rdk-board-agent/")
+            if not any(abs_w.startswith(prefix) for prefix in allowed_roots) or not os.path.isdir(abs_w):
+                return {"ok": False, "error": "ORIGINMAN_ENV_INVALID_WHEEL_DIR"}
+            cmd = [py, "-m", "pip", "install", *target_args, "--no-index", "--find-links", abs_w, offline_pkg]
+        else:
+            cmd = [
+                py,
+                "-m",
+                "pip",
+                "install",
+                *target_args,
+                "-i",
+                "https://pypi.tuna.tsinghua.edu.cn/simple",
+                package_spec,
+            ]
+        if pip_runner is not None:
+            ok_pip, detail = pip_runner(cmd)
+        else:
+            try:
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180, check=False)
+                ok_pip = proc.returncode == 0
+                detail = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[-600:]
+            except Exception as exc:
+                ok_pip = False
+                detail = str(exc)
+        if ok_pip and target_dir and os.path.isdir(target_dir) and target_dir not in sys.path:
+            sys.path.append(target_dir)
+        actions.append({"action": action_name, "ok": bool(ok_pip), "detail": detail})
+        if not ok_pip:
+            errors.append(error_code)
+        return None
+
+    if payload.get("installOnnxruntime") is True:
+        err = _run_pip("installOnnxruntime", "onnxruntime<1.22", "onnxruntime", "install_onnxruntime_failed")
+        if err is not None:
+            return err
+    if payload.get("installOpencv") is True:
+        err = _run_pip(
+            "installOpencv",
+            "opencv-python-headless",
+            "opencv-python-headless",
+            "install_opencv_failed",
+        )
+        if err is not None:
+            return err
+        if "install_opencv_failed" not in errors:
+            try:
+                import cv2 as _cv2_probe  # noqa: F401
+
+                CV2_AVAILABLE = True
+            except Exception:
+                pass
+    env_snap = originman_env_check(
+        bundle_root=bundle_root,
+        python_bin=py,
+        service_probe=service_probe,
+        py_packages_dir=py_packages_dir,
+    )
+    return {
+        "ok": len(errors) == 0,
+        "actionsExecuted": actions,
+        "errors": errors,
+        "env": env_snap,
+    }
 STATUS_INTERVAL_MS = 1000
 CAMERA_INTERVAL_MS = 200
 MAX_STREAM_CLIENTS = 4
@@ -447,7 +2087,7 @@ def ros_topics_cached():
 _drive_state = {
     "linear": 0.0,
     "angular": 0.0,
-    "until": 0.0,     # absolute deadline (time.time()); 0 = idle
+    "until": 0.0,     # absolute monotonic deadline; 0 = idle
     "lastCmdAt": 0.0,
     "active": False,
     "lastStopReason": "idle",
@@ -525,7 +2165,7 @@ def drive_status():
             "active": _drive_state["active"],
             "linear": _drive_state["linear"],
             "angular": _drive_state["angular"],
-            "remainingMs": max(0, int((_drive_state["until"] - time.time()) * 1000))
+            "remainingMs": max(0, int((_drive_state["until"] - time.monotonic()) * 1000))
             if _drive_state["active"] else 0,
             "lastStopReason": _drive_state["lastStopReason"],
             "published": _drive_state["published"],
@@ -535,7 +2175,7 @@ def drive_status():
         }
 
 
-def _write_drive_yaml(linear, angular):
+def _write_drive_yaml(linear, angular, expires_monotonic=0.0):
     content = (
         "linear:\n"
         f"  x: {linear}\n"
@@ -545,6 +2185,7 @@ def _write_drive_yaml(linear, angular):
         "  x: 0.0\n"
         "  y: 0.0\n"
         f"  z: {angular}\n"
+        f"expires_monotonic: {expires_monotonic}\n"
     )
     # board_ipc uses a random O_EXCL temp inode, validates the private parent
     # and target, fsyncs both file and directory, and rejects symlinks.
@@ -596,17 +2237,12 @@ def _start_drive_publisher():
         pass
     if not os.path.exists(DRIVE_PUBLISHER_SCRIPT):
         return False
-    # The command file must exist BEFORE the publisher starts, otherwise its
-    # first cycles publish nothing and motion starts late.
+    # A publisher must start with a fresh zero command, including after a
+    # crash or a failed write during emergency stop.
     try:
-        command_exists = secure_exists(DRIVE_COMMAND_FILE)
+        _write_drive_yaml(0.0, 0.0)
     except OSError:
-        command_exists = False
-    if not command_exists:
-        try:
-            _write_drive_yaml(0.0, 0.0)
-        except OSError:
-            return False
+        return False
     try:
         _drive_proc = subprocess.Popen(
             [
@@ -664,14 +2300,17 @@ def _stop_drive_publisher():
         except (OSError, subprocess.TimeoutExpired):
             try:
                 _drive_proc.kill()
-            except OSError:
-                pass
+                _drive_proc.wait(timeout=1)
+            except (OSError, subprocess.TimeoutExpired):
+                if _drive_proc.poll() is None:
+                    return False
         _drive_proc = None
     for path in (DRIVE_COMMAND_FILE, DRIVE_PUBLISHER_READY):
         try:
             secure_unlink(path)
         except OSError:
             pass
+    return True
 
 
 def _finite_number(value):
@@ -693,6 +2332,39 @@ def _finite_number(value):
 # commands and best-effort returns home. The arm's own physical e-stop stays
 # the final safety floor.
 ARM_ENABLED = os.environ.get("RDK_SIM2REAL_BOARD_AGENT_ENABLE_ARM", "").strip() == "1"
+ORIGINMAN_TELEOP_ENABLED = (
+    os.environ.get("RDK_SIM2REAL_BOARD_AGENT_ENABLE_ORIGINMAN_TELEOP", "").strip() == "1"
+)
+_originman_teleop_lock = threading.Lock()
+_originman_teleop_controller = None
+
+
+def _get_originman_teleop():
+    global _originman_teleop_controller
+    with _originman_teleop_lock:
+        if _originman_teleop_controller is None:
+            from board_originman_teleop import OriginmanTeleopController
+
+            _originman_teleop_controller = OriginmanTeleopController(
+                enabled=ORIGINMAN_TELEOP_ENABLED,
+            )
+        return _originman_teleop_controller
+
+
+def originman_teleop_status():
+    return _get_originman_teleop().status()
+
+
+def originman_teleop_command(payload):
+    return _get_originman_teleop().handle(payload)
+
+
+def originman_teleop_emergency_stop(reason="operator-emergency-stop"):
+    return _get_originman_teleop().emergency_stop(reason)
+
+
+def originman_teleop_capability():
+    return ["originman-teleop"] if ORIGINMAN_TELEOP_ENABLED else ["originman-teleop-status"]
 ARM_PREFLIGHT_ENABLED = (
     os.environ.get("RDK_SIM2REAL_BOARD_AGENT_ENABLE_ARM_PREFLIGHT", "1").strip() != "0"
 )
@@ -903,15 +2575,15 @@ def drive_command(linear, angular, duration_sec):
         # Re-capture now AFTER the (possibly multi-second) readiness
         # handshake: the motion window must start when the wheels can
         # actually receive it, not when the API call arrived.
-        now = time.time()
+        now = time.monotonic()
         if now - _drive_state["lastCmdAt"] < DRIVE_MIN_INTERVAL_MS / 1000.0:
             return False, "rate-limited"
-        _write_drive_yaml(round(linear, 3), round(angular, 3))
-        _drive_log(f"yaml written, window until {now + duration_sec:.3f}")
+        deadline = now + duration_sec
+        _write_drive_yaml(round(linear, 3), round(angular, 3), deadline)
         _drive_state.update({
             "linear": linear,
             "angular": angular,
-            "until": now + duration_sec,
+            "until": deadline,
             "lastCmdAt": now,
             "active": True,
             "lastStopReason": "driving",
@@ -921,22 +2593,27 @@ def drive_command(linear, angular, duration_sec):
 
 
 def drive_stop(reason="operator-stop"):
-    """Immediately zero the command file and mark idle. The publisher keeps
-    re-publishing zero speed (harmless) until the watchdog sweeper kills it."""
-    _drive_log(f"STOP reason={reason} active={_drive_state.get('active')}")
+    """Request zero output even when drive is disabled."""
     with _drive_lock:
-        try:
-            _write_drive_yaml(0.0, 0.0)
-        except OSError:
-            pass
-        _drive_state.update({
-            "linear": 0.0,
-            "angular": 0.0,
-            "active": False,
-            "until": 0.0,
-            "lastStopReason": reason,
-        })
-        return True
+        return _drive_stop_locked(reason)
+
+
+def _drive_stop_locked(reason):
+    _drive_log(f"STOP reason={reason} active={_drive_state['active']}")
+    try:
+        _write_drive_yaml(0.0, 0.0)
+    except OSError:
+        if not _stop_drive_publisher():
+            _drive_state["lastStopReason"] = "stop-unconfirmed"
+            return False
+    _drive_state.update({
+        "linear": 0.0,
+        "angular": 0.0,
+        "active": False,
+        "until": 0.0,
+        "lastStopReason": reason,
+    })
+    return True
 
 
 def _drive_watchdog_loop():
@@ -948,12 +2625,8 @@ def _drive_watchdog_loop():
     while True:
         time.sleep(0.2)
         with _drive_lock:
-            active = _drive_state["active"]
-            deadline = _drive_state["until"]
-            expired = active and time.time() > deadline
-        if expired:
-            _drive_log(f"watchdog expired at {time.time():.3f} deadline {deadline:.3f}")
-            drive_stop("window-expired")
+            if _drive_state["active"] and time.monotonic() >= _drive_state["until"]:
+                _drive_stop_locked("window-expired")
 
 
 def _start_drive_watchdog():
@@ -1623,7 +3296,11 @@ AGENT_ENV_FILE = os.environ.get(
 AGENT_UNIT_NAME = os.environ.get(
     "RDK_SIM2REAL_BOARD_AGENT_UNIT", "rdk-board-agent.service"
 )
-_CONFIG_SWITCHES = ("RDK_SIM2REAL_BOARD_AGENT_ENABLE_DRIVE", "RDK_SIM2REAL_BOARD_AGENT_ENABLE_POLICY")
+_CONFIG_SWITCHES = (
+    "RDK_SIM2REAL_BOARD_AGENT_ENABLE_DRIVE",
+    "RDK_SIM2REAL_BOARD_AGENT_ENABLE_POLICY",
+    "RDK_SIM2REAL_BOARD_AGENT_ENABLE_ORIGINMAN_TELEOP",
+)
 
 
 def config_status():
@@ -1646,6 +3323,7 @@ def config_status():
         "switches": {
             "RDK_SIM2REAL_BOARD_AGENT_ENABLE_DRIVE": MOTION_SWITCH_ENABLED,
             "RDK_SIM2REAL_BOARD_AGENT_ENABLE_POLICY": POLICY_ENABLED,
+            "RDK_SIM2REAL_BOARD_AGENT_ENABLE_ORIGINMAN_TELEOP": ORIGINMAN_TELEOP_ENABLED,
         },
         "restartable": env_present and os.path.isdir("/run/systemd/system"),
     }
@@ -1674,6 +3352,9 @@ def _config_apply(desired):
         if _drive_state["active"]:
             return {"ok": False, "error": "motion-active",
                     "message": "运动窗口进行中，拒绝重启；等待窗口结束或先急停。"}
+    if _originman_run_active() or _originman_hw_busy or _originman_teleop_active():
+        return {"ok": False, "error": "motion-active",
+                "message": "OriginMan 策略或遥操正在运行，拒绝重启；请先急停或等待运行结束。"}
     expected_uid = 0 if os.geteuid() == 0 else os.geteuid()
     try:
         env_info = os.lstat(AGENT_ENV_FILE)
@@ -2229,7 +3910,8 @@ class Handler(BaseHTTPRequestHandler):
                 "service": "rdk-x5-board-agent",
                 "capabilities": ["read-only-preflight", "originbot-onboarding", "host-station"]
                 + (["constrained-drive"] if DRIVE_ENABLED else [])
-                + arm_capability(),
+                + arm_capability()
+                + originman_teleop_capability(),
                 "stationCommands": [{"id": c["id"], "label": c["label"]} for c in STATION_COMMANDS],
                 "actuatorControl": MOTION_SWITCH_ENABLED,
                 "actuatorPolicy": _actuator_policy(),
@@ -2246,6 +3928,7 @@ class Handler(BaseHTTPRequestHandler):
                     "cv2": CV2_AVAILABLE,
                 },
                 "drive": drive_status(),
+                "originmanCapabilities": list(ORIGINMAN_CAPABILITIES),
             })
             return
         if path == "/v1/onboarding/preflight":
@@ -2265,11 +3948,28 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"ok": True, "arm": arm_status(),
                              "capabilities": arm_capability()})
             return
+        if path == "/v1/station/originman/teleop":
+            self._json(200, {
+                "ok": True,
+                "teleop": originman_teleop_status(),
+                "camera": {
+                    "devices": find_camera_device(),
+                    "cv2": CV2_AVAILABLE,
+                },
+                "capabilities": originman_teleop_capability(),
+            })
+            return
         if path == "/v1/station/policy":
             self._json(200, {"ok": True, "policy": policy_status()})
             return
         if path == "/v1/station/policy/files":
             self._json(200, policy_list())
+            return
+        if path == "/v1/station/originman-cpu-bundle/status":
+            self._json(200, originman_cpu_bundle_status())
+            return
+        if path == "/v1/station/originman-env":
+            self._json(200, originman_env_check())
             return
         if path == "/v1/config":
             self._json(200, config_status())
@@ -2354,12 +4054,20 @@ class Handler(BaseHTTPRequestHandler):
             if not self._require_empty_body():
                 self._json(400, {"ok": False, "error": "BOARD_AGENT_BODY_NOT_ALLOWED"})
                 return
-            # Emergency stop is always accepted — even when drive is disabled
-            # — so the UI stop button never has a failure mode.
-            drive_stop("operator-emergency-stop")
+            drive_stopped = drive_stop("operator-emergency-stop")
             policy_stop("operator-emergency-stop")
-            self._json(200, {"ok": True, "drive": drive_status(),
-                             "note": "zero-speed frame published; chassis watchdog enforces rest"})
+            stop_originman_cpu_bundle_run("operator-emergency-stop")
+            if _originman_teleop_controller is not None:
+                _originman_teleop_controller.emergency_stop("operator-emergency-stop")
+            self._json(200 if drive_stopped else 503, {
+                "ok": drive_stopped,
+                "drive": drive_status(),
+                **({"note": "zero output requested; check motion feedback for physical rest"}
+                   if drive_stopped else {
+                       "error": "BOARD_AGENT_DRIVE_STOP_UNCONFIRMED",
+                       "message": "Could not confirm zero command or publisher shutdown.",
+                   }),
+            })
             return
         if path == "/v1/station/policy/stop":
             if not self._require_empty_body():
@@ -2367,9 +4075,14 @@ class Handler(BaseHTTPRequestHandler):
                 return
             # Same always-on stance as drive/stop: stopping is never refused.
             res = policy_stop("operator-stop")
-            drive_stop("operator-stop")  # belt-and-braces zero the canary too
-            self._json(200, {"ok": True, "stop": res, "policy": policy_status(),
-                             "note": "policy output zeroed; chassis watchdog enforces rest"})
+            drive_stopped = drive_stop("operator-stop")
+            stop_originman_cpu_bundle_run("operator-stop")
+            if _originman_teleop_controller is not None:
+                _originman_teleop_controller.emergency_stop("operator-stop")
+            self._json(200 if drive_stopped else 503, {
+                "ok": drive_stopped, "stop": res, "policy": policy_status(),
+                **({} if drive_stopped else {"error": "BOARD_AGENT_DRIVE_STOP_UNCONFIRMED"}),
+            })
             return
         if path == "/v1/station/policy/load":
             payload = self._read_json()
@@ -2422,6 +4135,32 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200 if res.get("ok") else 409, {"ok": res.get("ok", True),
                                                         "policy": policy_status()})
             return
+        if path == "/v1/station/originman/teleop":
+            payload = self._read_json()
+            if not isinstance(payload, dict):
+                self._json(400, {"ok": False, "error": "BOARD_AGENT_INVALID_JSON"})
+                return
+            op = payload.get("operation")
+            if op not in ("status", "stop") and (
+                _originman_run_active()
+                or _originman_hw_busy
+                or _policy_runtime_alive()
+                or drive_status().get("active")
+            ):
+                self._json(409, {"ok": False, "error": "ORIGINMAN_BUNDLE_BOARD_BUSY"})
+                return
+            status_code, result = originman_teleop_command(payload)
+            self._json(status_code, result)
+            return
+        if path == "/v1/station/originman/teleop/stop":
+            if not self._require_empty_body():
+                self._json(400, {"ok": False, "error": "BOARD_AGENT_BODY_NOT_ALLOWED"})
+                return
+            if _originman_run_active():
+                stop_originman_cpu_bundle_run("operator-emergency-stop")
+            status_code, result = originman_teleop_emergency_stop("operator-emergency-stop")
+            self._json(status_code, result)
+            return
         if path == "/v1/station/originman-dance-cpu-rehearsal":
             from board_originman_dance_cpu import MAX_REQUEST_BYTES, rehearse
 
@@ -2433,11 +4172,109 @@ class Handler(BaseHTTPRequestHandler):
             if not re.search(r"\bRDK\s*X5\b", model, re.IGNORECASE):
                 self._json(409, {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_X5_REQUIRED"})
                 return
-            if _policy_runtime_alive() or drive_status().get("active"):
+            if _policy_runtime_alive() or drive_status().get("active") or _originman_run_active() or _originman_hw_busy:
                 self._json(409, {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_BOARD_BUSY"})
                 return
             result = rehearse(payload)
             self._json(200 if result.get("ok") else 409, {**result, "boardModel": model})
+            return
+        if path == "/v1/station/originman-cpu-bundle/stage-preflight":
+            payload = self._read_json_bounded(MAX_ORIGINMAN_BUNDLE_BODY_BYTES)
+            if payload is None:
+                self._json(400, {"ok": False, "error": "BOARD_AGENT_INVALID_JSON"})
+                return
+            model = read_file("/proc/device-tree/model").replace("\x00", "").strip()
+            if not re.search(r"\bRDK\s*X5\b", model, re.IGNORECASE):
+                self._json(409, {"ok": False, "error": "ORIGINMAN_BUNDLE_X5_REQUIRED"})
+                return
+            if _policy_runtime_alive() or drive_status().get("active") or _originman_run_active():
+                self._json(409, {"ok": False, "error": "ORIGINMAN_BUNDLE_BOARD_BUSY"})
+                return
+            result = stage_and_preflight_originman_cpu_bundle(payload)
+            self._json(200 if result.get("ok") else 409, {**result, "boardModel": model})
+            return
+        if path == "/v1/station/originman-cpu-bundle/calibrate":
+            payload = self._read_json()
+            if not isinstance(payload, dict):
+                self._json(400, {"ok": False, "error": "BOARD_AGENT_INVALID_JSON"})
+                return
+            model = read_file("/proc/device-tree/model").replace("\x00", "").strip()
+            if not re.search(r"\bRDK\s*X5\b", model, re.IGNORECASE):
+                self._json(409, {"ok": False, "error": "ORIGINMAN_BUNDLE_X5_REQUIRED"})
+                return
+            if _policy_runtime_alive() or drive_status().get("active") or _originman_run_active():
+                self._json(409, {"ok": False, "error": "ORIGINMAN_BUNDLE_BOARD_BUSY"})
+                return
+            result = calibrate_originman_cpu_bundle(payload)
+            self._json(200 if result.get("ok") else 409, {**result, "boardModel": model})
+            return
+        if path == "/v1/station/originman-cpu-bundle/run":
+            payload = self._read_json()
+            if not isinstance(payload, dict):
+                self._json(400, {"ok": False, "error": "BOARD_AGENT_INVALID_JSON"})
+                return
+            model = read_file("/proc/device-tree/model").replace("\x00", "").strip()
+            if not re.search(r"\bRDK\s*X5\b", model, re.IGNORECASE):
+                self._json(409, {"ok": False, "error": "ORIGINMAN_BUNDLE_X5_REQUIRED"})
+                return
+            result = start_originman_cpu_bundle_run(payload)
+            self._json(200 if result.get("ok") else 409, {**result, "boardModel": model})
+            return
+        if path == "/v1/station/originman-cpu-bundle/stop":
+            if not self._require_empty_body():
+                self._json(400, {"ok": False, "error": "BOARD_AGENT_BODY_NOT_ALLOWED"})
+                return
+            result = stop_originman_cpu_bundle_run("operator-stop")
+            self._json(200, result)
+            return
+        if path == "/v1/station/originman-env/prepare":
+            payload = self._read_json()
+            if not isinstance(payload, dict):
+                self._json(400, {"ok": False, "error": "BOARD_AGENT_INVALID_JSON"})
+                return
+            model = read_file("/proc/device-tree/model").replace("\x00", "").strip()
+            if not re.search(r"\bRDK\s*X5\b", model, re.IGNORECASE):
+                self._json(409, {"ok": False, "error": "ORIGINMAN_BUNDLE_X5_REQUIRED"})
+                return
+            result = originman_env_prepare(payload)
+            self._json(200 if result.get("ok") else 409, {**result, "boardModel": model})
+            return
+        if path == "/v1/station/originman-dance-cpu-rehearsal/session/start":
+            from board_originman_dance_cpu import MAX_REQUEST_BYTES, start_session
+
+            payload = self._read_json_bounded(MAX_REQUEST_BYTES)
+            if payload is None:
+                self._json(400, {"ok": False, "error": "BOARD_AGENT_INVALID_JSON"})
+                return
+            model = read_file("/proc/device-tree/model").replace("\x00", "").strip()
+            if not re.search(r"\bRDK\s*X5\b", model, re.IGNORECASE):
+                self._json(409, {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_X5_REQUIRED"})
+                return
+            if _policy_runtime_alive() or drive_status().get("active") or _originman_run_active() or _originman_hw_busy:
+                self._json(409, {"ok": False, "error": "ORIGINMAN_DANCE_REHEARSAL_BOARD_BUSY"})
+                return
+            result = start_session(payload)
+            self._json(200 if result.get("ok") else 409, {**result, "boardModel": model})
+            return
+        if path == "/v1/station/originman-dance-cpu-rehearsal/session/step":
+            from board_originman_dance_cpu import MAX_STEP_REQUEST_BYTES, step_session
+
+            payload = self._read_json_bounded(MAX_STEP_REQUEST_BYTES)
+            if payload is None:
+                self._json(400, {"ok": False, "error": "BOARD_AGENT_INVALID_JSON"})
+                return
+            result = step_session(payload)
+            self._json(200 if result.get("ok") else 409, result)
+            return
+        if path == "/v1/station/originman-dance-cpu-rehearsal/session/close":
+            from board_originman_dance_cpu import MAX_STEP_REQUEST_BYTES, close_session
+
+            payload = self._read_json_bounded(MAX_STEP_REQUEST_BYTES)
+            if payload is None:
+                self._json(400, {"ok": False, "error": "BOARD_AGENT_INVALID_JSON"})
+                return
+            result = close_session(payload)
+            self._json(200 if result.get("ok") else 409, result)
             return
         if path == "/v1/station/policy/upload":
             # Bounded body (a whole base64'd ONNX), token-gated, and verified
@@ -2750,6 +4587,14 @@ def main():
         # wait on children here — the policy runtime zeroes its own outputs on
         # SIGTERM, and any synchronous wait (policy_stop's ack, DDS teardown)
         # burns the unit's stop budget before os._exit can run.
+        if _originman_run_proc is not None and _originman_run_proc.poll() is None:
+            try:
+                _originman_run_proc.send_signal(signal.SIGINT)
+            except OSError:
+                try:
+                    _originman_run_proc.terminate()
+                except OSError:
+                    pass
         for child in (_policy_proc, _telemetry_proc, _drive_proc):
             if child is not None and child.poll() is None:
                 try:
@@ -2786,6 +4631,7 @@ def main():
     finally:
         server.server_close()
         policy_stop("agent-shutdown")
+        stop_originman_cpu_bundle_run("agent-shutdown")
         if _telemetry_proc is not None and _telemetry_proc.poll() is None:
             try:
                 _telemetry_proc.terminate()
@@ -2793,6 +4639,8 @@ def main():
                 pass
         if DRIVE_ENABLED:
             drive_stop("agent-shutdown")
+        if _originman_teleop_controller is not None:
+            _originman_teleop_controller.shutdown()
 
 
 if __name__ == "__main__":

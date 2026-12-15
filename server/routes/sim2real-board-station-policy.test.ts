@@ -7,7 +7,10 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createDeviceConnection } from '../sim2real/board-tunnel-manager.js';
+import { studioDesktopRelay } from '../sim2real/studio-desktop-relay.js';
 import { registerSim2RealBoardStationRoutes } from './sim2real-board-station-routes.js';
+import { createSim2RealRouter } from './sim2real-routes.js';
 
 const originalAgentUrl = process.env.RDK_SIM2REAL_BOARD_AGENT_URL;
 const originalAgentToken = process.env.RDK_SIM2REAL_BOARD_AGENT_TOKEN;
@@ -46,6 +49,8 @@ function buildRouter(
       run: unknown,
       owner?: string,
     ) => Promise<{ bytes: Buffer; sha256: string } | null>;
+    buildOriginmanCpuBundle?: unknown;
+    recordManagedBoardRun?: unknown;
   } = {},
 ) {
   const router = {} as Router;
@@ -75,6 +80,12 @@ function buildRouter(
     resolveDeviceAgentUrl: deps.resolveDeviceAgentUrl,
     ...(deps.getRun ? { getRun: deps.getRun as never } : {}),
     ...(deps.fetchRunArtifact ? { fetchRunArtifact: deps.fetchRunArtifact as never } : {}),
+    ...(deps.buildOriginmanCpuBundle
+      ? { buildOriginmanCpuBundle: deps.buildOriginmanCpuBundle as never }
+      : {}),
+    ...(deps.recordManagedBoardRun
+      ? { recordManagedBoardRun: deps.recordManagedBoardRun as never }
+      : {}),
   });
   return router;
 }
@@ -863,5 +874,875 @@ describe('OriginMan dance CPU rehearsal', () => {
       statusCode: 502,
       body: { error: 'ORIGINMAN_DANCE_REHEARSAL_RECEIPT_MISMATCH' },
     });
+  });
+
+  it('rehearses a Workshop reference-v2 ONNX from the ankle-mesh scene and rejects unknown scenes', async () => {
+    const meshScene = 'bfc52f6ebd4ecdb81f1e62dc4ec337c268aff3f89760c29ebafcab33c94cd7f8';
+    const referenceContract = 'custom-policy-originman-reference-v2';
+    const referenceRun = {
+      id: 'reference-run',
+      status: 'completed',
+      taskId: 'originman-reference-track',
+      contractId: referenceContract,
+      training: { engine: 'originman-reference-ppo' },
+      artifact: { format: 'onnx', sha256, deployable: false },
+      metrics: {
+        engine: 'originman-reference-ppo',
+        contractValid: true,
+        observationSize: 78,
+        actionSize: 18,
+        originmanReference: { sceneSha256: meshScene, gate: { completed: true } },
+      },
+    };
+    const board = mockAgent(200, {
+      ...boardReceipt,
+      contractId: referenceContract,
+      sceneSha256: meshScene,
+    });
+    const router = (candidate = referenceRun) =>
+      buildRouter({
+        getRun: async () => candidate,
+        fetchRunArtifact: async () => ({ bytes, sha256 }),
+        resolveDeviceAgentUrl: linked,
+      });
+    const ok = await call(routeHandler(router(), 'post', path), {
+      method: 'POST',
+      query: { deviceId: 'x5-real-001' },
+      body: { runId: referenceRun.id },
+    });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.body).toMatchObject({
+      ok: true,
+      runId: referenceRun.id,
+      contractId: referenceContract,
+      sceneSha256: meshScene,
+      authorizesDeployment: false,
+      motionAuthorized: false,
+    });
+    expect(board).toHaveBeenCalledTimes(1);
+
+    const unknownScene = await call(
+      routeHandler(
+        router({
+          ...referenceRun,
+          metrics: { ...referenceRun.metrics, originmanReference: { sceneSha256: 'f'.repeat(64) } },
+        }),
+        'post',
+        path,
+      ),
+      { method: 'POST', query: { deviceId: 'x5-real-001' }, body: { runId: referenceRun.id } },
+    );
+    expect(unknownScene.statusCode).toBe(409);
+    expect(unknownScene.body).toMatchObject({
+      error: 'ORIGINMAN_DANCE_REHEARSAL_RUN_INCOMPATIBLE',
+    });
+  });
+});
+
+describe('OriginMan X5 CPU bundle stage & read-only preflight', () => {
+  const path = '/api/sim2real/board-station/originman-cpu-bundle/stage-preflight';
+  const bundleBytes = Buffer.from('PK-originman-bundle-fixture');
+  const bundleSha256 = createHash('sha256').update(bundleBytes).digest('hex');
+  const policySha256 = 'e'.repeat(64);
+  const trajectorySha256 = 'f'.repeat(64);
+  const run = {
+    id: 'ref-stage-run',
+    status: 'completed',
+    taskId: 'originman-reference-track',
+    contractId: 'custom-policy-originman-reference-v2',
+    training: { engine: 'originman-reference-ppo' },
+    artifact: { format: 'onnx', sha256: policySha256, deployable: false },
+  };
+  const linked = () => 'http://127.0.0.1:19101';
+  const buildBundle = vi.fn(async () => ({
+    ok: true as const,
+    filename: `originman-x5-cpu-${run.id}.zip`,
+    bytes: bundleBytes,
+    sha256: bundleSha256,
+    policySha256,
+    trajectorySha256,
+    frames: 918,
+  }));
+
+  it('forwards verified bundle bytes over the selected X5 tunnel and verifies zero-actuation receipt', async () => {
+    const board = mockAgent(200, {
+      ok: true,
+      staged: true,
+      stagedDir: '/root/rdk-board-agent/originman-bundles/originman-cpu-ref-stage-run',
+      runId: run.id,
+      bundleSha256,
+      policySha256,
+      bytes: bundleBytes.length,
+      fileCount: 8,
+      preflightPassed: true,
+      preflightExitCode: 0,
+      preflight: { ok: true, motorsTouched: false, batteryMv: 13120, blockers: [] },
+      motorsTouched: false,
+      motionAuthorized: false,
+      authorizesDeployment: false,
+      nextSafeCommand: 'cd /root/... && python3 act_onnx.py --bundle . --safe --confirm YES',
+    });
+    const router = buildRouter({
+      getRun: async () => run,
+      buildOriginmanCpuBundle: buildBundle as never,
+      resolveDeviceAgentUrl: linked,
+    });
+    const res = await call(routeHandler(router, 'post', path), {
+      method: 'POST',
+      query: { deviceId: 'x5-real-001' },
+      body: { runId: run.id },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toMatchObject({
+      ok: true,
+      staged: true,
+      preflightPassed: true,
+      runId: run.id,
+      deviceId: 'x5-real-001',
+      bundleSha256,
+      policySha256,
+      motorsTouched: false,
+      motionAuthorized: false,
+      authorizesDeployment: false,
+    });
+    expect(board).toHaveBeenCalledExactlyOnceWith(
+      'http://127.0.0.1:19101/v1/station/originman-cpu-bundle/stage-preflight',
+      expect.objectContaining({ method: 'POST' }),
+    );
+  });
+
+  it('requires an active tunnel, reports 409 when board agent is old (404), and rejects mismatched receipts', async () => {
+    const noTunnel = await call(
+      routeHandler(
+        buildRouter({ getRun: async () => run, buildOriginmanCpuBundle: buildBundle as never }),
+        'post',
+        path,
+      ),
+      { method: 'POST', query: { deviceId: 'x5-real-001' }, body: { runId: run.id } },
+    );
+    expect(noTunnel.statusCode).toBe(503);
+    expect(noTunnel.body).toMatchObject({ error: 'ORIGINMAN_BUNDLE_TUNNEL_REQUIRED' });
+
+    mockAgent(404, { ok: false, error: 'BOARD_AGENT_NOT_FOUND' });
+    const oldAgent = await call(
+      routeHandler(
+        buildRouter({
+          getRun: async () => run,
+          buildOriginmanCpuBundle: buildBundle as never,
+          resolveDeviceAgentUrl: linked,
+        }),
+        'post',
+        path,
+      ),
+      { method: 'POST', query: { deviceId: 'x5-real-001' }, body: { runId: run.id } },
+    );
+    expect(oldAgent.statusCode).toBe(409);
+    expect(oldAgent.body).toMatchObject({ error: 'ORIGINMAN_BUNDLE_AGENT_UPGRADE_REQUIRED' });
+
+    mockAgent(200, {
+      ok: true,
+      staged: true,
+      runId: run.id,
+      bundleSha256: '0'.repeat(64),
+      policySha256,
+      motorsTouched: false,
+      motionAuthorized: false,
+      authorizesDeployment: false,
+    });
+    const tampered = await call(
+      routeHandler(
+        buildRouter({
+          getRun: async () => run,
+          buildOriginmanCpuBundle: buildBundle as never,
+          resolveDeviceAgentUrl: linked,
+        }),
+        'post',
+        path,
+      ),
+      { method: 'POST', query: { deviceId: 'x5-real-001' }, body: { runId: run.id } },
+    );
+    expect(tampered.statusCode).toBe(502);
+    expect(tampered.body).toMatchObject({ error: 'ORIGINMAN_BUNDLE_RECEIPT_MISMATCH' });
+  });
+});
+
+describe('OriginMan X5 managed env, calibration, run, status auto-ledger, and emergency stop', () => {
+  const linked = () => 'http://127.0.0.1:19101';
+  const policySha256 = 'c'.repeat(64);
+  const passingRun = {
+    id: 'ref-live-001',
+    status: 'completed',
+    mock: false,
+    taskId: 'originman-reference-track',
+    contractId: 'custom-policy-originman-reference-v2',
+    training: { engine: 'originman-reference-ppo' },
+    artifact: { format: 'onnx', sha256: policySha256, deployable: false },
+    metrics: { originmanReference: { qualityGatePassed: true, recommendedForBoard: true } },
+  };
+
+  it('originman-env checks board readiness and reports agentUpgradeRequired on 404', async () => {
+    const noTunnel = await call(
+      routeHandler(buildRouter(), 'get', '/api/sim2real/board-station/originman-env'),
+      { query: { deviceId: 'x5-real-001' } },
+    );
+    expect(noTunnel.statusCode).toBe(503);
+    expect(noTunnel.body).toMatchObject({ error: 'ORIGINMAN_ENV_TUNNEL_REQUIRED' });
+
+    mockAgent(200, {
+      ok: true,
+      pythonVersion: '3.10.12',
+      onnxruntime: '1.19.2',
+      originmanServiceActive: false,
+      serialDevicePresent: true,
+      readyForPreflight: true,
+      blockers: [],
+    });
+    const ok = await call(
+      routeHandler(
+        buildRouter({ resolveDeviceAgentUrl: linked }),
+        'get',
+        '/api/sim2real/board-station/originman-env',
+      ),
+      { query: { deviceId: 'x5-real-001' } },
+    );
+    expect(ok.statusCode).toBe(200);
+    expect(ok.body).toMatchObject({
+      ok: true,
+      deviceId: 'x5-real-001',
+      agentUpgradeRequired: false,
+      readyForPreflight: true,
+    });
+
+    mockAgent(404, { ok: false, error: 'NOT_FOUND' });
+    const oldAgent = await call(
+      routeHandler(
+        buildRouter({ resolveDeviceAgentUrl: linked }),
+        'get',
+        '/api/sim2real/board-station/originman-env',
+      ),
+      { query: { deviceId: 'x5-real-001' } },
+    );
+    expect(oldAgent.statusCode).toBe(200);
+    expect(oldAgent.body).toMatchObject({
+      ok: true,
+      agentUpgradeRequired: true,
+      blockers: ['board_agent_upgrade_required'],
+    });
+  });
+
+  it('originman-env/prepare requires an action and forwards stop/install requests', async () => {
+    const empty = await call(
+      routeHandler(
+        buildRouter({ resolveDeviceAgentUrl: linked }),
+        'post',
+        '/api/sim2real/board-station/originman-env/prepare',
+      ),
+      { method: 'POST', query: { deviceId: 'x5-real-001' }, body: {} },
+    );
+    expect(empty.statusCode).toBe(400);
+    expect(empty.body).toMatchObject({ error: 'ORIGINMAN_ENV_ACTION_REQUIRED' });
+
+    const fetchMock = mockAgent(200, {
+      ok: true,
+      actionsExecuted: ['stop_originman_service', 'install_onnxruntime'],
+      env: { readyForPreflight: true, blockers: [] },
+    });
+    const ok = await call(
+      routeHandler(
+        buildRouter({ resolveDeviceAgentUrl: linked }),
+        'post',
+        '/api/sim2real/board-station/originman-env/prepare',
+      ),
+      {
+        method: 'POST',
+        query: { deviceId: 'x5-real-001' },
+        body: { stopOriginmanService: true, installOnnxruntime: true, wheelDir: '/tmp/wheels' },
+      },
+    );
+    expect(ok.statusCode).toBe(200);
+    expect(ok.body).toMatchObject({ ok: true, deviceId: 'x5-real-001' });
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:19101/v1/station/originman-env/prepare',
+      expect.objectContaining({ method: 'POST' }),
+    );
+
+    const conflict = await call(
+      routeHandler(
+        buildRouter({ resolveDeviceAgentUrl: linked }),
+        'post',
+        '/api/sim2real/board-station/originman-env/prepare',
+      ),
+      {
+        method: 'POST',
+        query: { deviceId: 'x5-real-001' },
+        body: { stopOriginmanService: true, startOriginmanService: true },
+      },
+    );
+    expect(conflict.statusCode).toBe(400);
+    expect(conflict.body).toMatchObject({ error: 'ORIGINMAN_ENV_CONFLICTING_SERVICE_ACTION' });
+
+    const startMock = mockAgent(200, {
+      ok: true,
+      actionsExecuted: [
+        { action: 'startOriginmanService', ok: true, detail: 'started' },
+        { action: 'installOpencv', ok: true, detail: 'installed' },
+      ],
+      env: { originmanServiceActive: true, cv2Available: true, readyForTeleop: true },
+    });
+    const started = await call(
+      routeHandler(
+        buildRouter({ resolveDeviceAgentUrl: linked }),
+        'post',
+        '/api/sim2real/board-station/originman-env/prepare',
+      ),
+      {
+        method: 'POST',
+        query: { deviceId: 'x5-real-001' },
+        body: { startOriginmanService: true, installOpencv: true },
+      },
+    );
+    expect(started.statusCode).toBe(200);
+    expect(started.body).toMatchObject({ ok: true, deviceId: 'x5-real-001' });
+    const sentBody = JSON.parse(
+      String((startMock.mock.calls.at(-1)?.[1] as { body?: string })?.body),
+    );
+    expect(sentBody).toMatchObject({
+      stopOriginmanService: false,
+      startOriginmanService: true,
+      installOnnxruntime: false,
+      installOpencv: true,
+    });
+  });
+
+  it('originman-cpu-bundle/calibrate validates arguments and forwards check/apply', async () => {
+    const bad = await call(
+      routeHandler(
+        buildRouter({ resolveDeviceAgentUrl: linked }),
+        'post',
+        '/api/sim2real/board-station/originman-cpu-bundle/calibrate',
+      ),
+      {
+        method: 'POST',
+        query: { deviceId: 'x5-real-001' },
+        body: { runId: 'ref-live-001', action: 'wipe' },
+      },
+    );
+    expect(bad.statusCode).toBe(400);
+    expect(bad.body).toMatchObject({ error: 'ORIGINMAN_CALIBRATE_INVALID_ARGUMENTS' });
+
+    mockAgent(200, {
+      ok: true,
+      action: 'apply',
+      motorsTouched: false,
+      preflightPassed: true,
+      preflightToken: 'tok-fresh-01',
+    });
+    const ok = await call(
+      routeHandler(
+        buildRouter({ resolveDeviceAgentUrl: linked, getRun: async () => passingRun }),
+        'post',
+        '/api/sim2real/board-station/originman-cpu-bundle/calibrate',
+      ),
+      {
+        method: 'POST',
+        query: { deviceId: 'x5-real-001' },
+        body: { runId: 'ref-live-001', action: 'apply', useLatestCheck: true },
+      },
+    );
+    expect(ok.statusCode).toBe(200);
+    expect(ok.body).toMatchObject({
+      ok: true,
+      preflightPassed: true,
+      preflightToken: 'tok-fresh-01',
+      runId: 'ref-live-001',
+    });
+  });
+
+  it('originman-cpu-bundle/run enforces confirm=YES, preflightToken, mode, and quality gate', async () => {
+    const runPath = '/api/sim2real/board-station/originman-cpu-bundle/run';
+    const router = buildRouter({ resolveDeviceAgentUrl: linked, getRun: async () => passingRun });
+
+    const noConfirm = await call(routeHandler(router, 'post', runPath), {
+      method: 'POST',
+      query: { deviceId: 'x5-real-001' },
+      body: { runId: passingRun.id, preflightToken: 'tok-1', mode: 'safe' },
+    });
+    expect(noConfirm.statusCode).toBe(400);
+    expect(noConfirm.body).toMatchObject({ error: 'ORIGINMAN_RUN_CONFIRM_REQUIRED' });
+
+    const noToken = await call(routeHandler(router, 'post', runPath), {
+      method: 'POST',
+      query: { deviceId: 'x5-real-001' },
+      body: { runId: passingRun.id, confirm: 'YES', mode: 'safe' },
+    });
+    expect(noToken.statusCode).toBe(400);
+    expect(noToken.body).toMatchObject({ error: 'ORIGINMAN_RUN_PREFLIGHT_REQUIRED' });
+
+    const badMode = await call(routeHandler(router, 'post', runPath), {
+      method: 'POST',
+      query: { deviceId: 'x5-real-001' },
+      body: { runId: passingRun.id, confirm: 'YES', preflightToken: 'tok-1', mode: 'turbo' },
+    });
+    expect(badMode.statusCode).toBe(400);
+    expect(badMode.body).toMatchObject({ error: 'ORIGINMAN_RUN_INVALID_MODE' });
+
+    const failedGateRouter = buildRouter({
+      resolveDeviceAgentUrl: linked,
+      getRun: async () => ({
+        ...passingRun,
+        metrics: { originmanReference: { qualityGatePassed: false } },
+      }),
+    });
+    const gateBlocked = await call(routeHandler(failedGateRouter, 'post', runPath), {
+      method: 'POST',
+      query: { deviceId: 'x5-real-001' },
+      body: { runId: passingRun.id, confirm: 'YES', preflightToken: 'tok-1', mode: 'safe' },
+    });
+    expect(gateBlocked.statusCode).toBe(409);
+    expect(gateBlocked.body).toMatchObject({ error: 'ORIGINMAN_RUN_QUALITY_GATE_FAILED' });
+
+    const fetchMock = mockAgent(200, {
+      ok: true,
+      started: true,
+      sessionId: 'sess-001',
+      mode: 'safe',
+    });
+    const started = await call(routeHandler(router, 'post', runPath), {
+      method: 'POST',
+      query: { deviceId: 'x5-real-001' },
+      body: {
+        runId: passingRun.id,
+        confirm: 'YES',
+        preflightToken: 'tok-1',
+        mode: 'safe',
+        stopOriginmanService: true,
+      },
+    });
+    expect(started.statusCode).toBe(200);
+    expect(started.body).toMatchObject({ ok: true, sessionId: 'sess-001', runId: passingRun.id });
+    const sentBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body ?? '{}'));
+    expect(sentBody).toMatchObject({
+      runId: passingRun.id,
+      policySha256,
+      preflightToken: 'tok-1',
+      confirm: 'YES',
+      mode: 'safe',
+      stopOriginmanService: true,
+    });
+  });
+
+  it('originman-cpu-bundle/status & stop auto-record terminal runs into ledger and support legacy stop fallback', async () => {
+    const recordManagedBoardRun = vi.fn(async () => ({
+      deploymentId: 'dep-auto-001',
+      duplicate: false,
+      status: 'completed',
+    }));
+    const router = buildRouter({
+      resolveDeviceAgentUrl: linked,
+      recordManagedBoardRun,
+    });
+
+    // Active run should NOT trigger auto-record
+    mockAgent(200, {
+      ok: true,
+      active: true,
+      state: 'running',
+      sessionId: 'sess-001',
+      runId: passingRun.id,
+    });
+    const activeRes = await call(
+      routeHandler(router, 'get', '/api/sim2real/board-station/originman-cpu-bundle/status'),
+      { query: { deviceId: 'x5-real-001' } },
+    );
+    expect(activeRes.statusCode).toBe(200);
+    expect(recordManagedBoardRun).not.toHaveBeenCalled();
+
+    // Terminal completed run triggers idempotent auto-record
+    const boardRunPayload = {
+      source: 'board-agent-managed',
+      runId: passingRun.id,
+      policySha256,
+      status: 'completed',
+      stopReason: 'done',
+      frames: 450,
+    };
+    mockAgent(200, {
+      ok: true,
+      active: false,
+      state: 'completed',
+      sessionId: 'sess-001',
+      runId: passingRun.id,
+      boardRunPayload,
+    });
+    const doneRes = await call(
+      routeHandler(router, 'get', '/api/sim2real/board-station/originman-cpu-bundle/status'),
+      { query: { deviceId: 'x5-real-001' } },
+    );
+    expect(doneRes.statusCode).toBe(200);
+    expect(doneRes.body).toMatchObject({
+      ok: true,
+      state: 'completed',
+      autoRecordedDeployment: { deploymentId: 'dep-auto-001', duplicate: false },
+    });
+    expect(recordManagedBoardRun).toHaveBeenCalledOnce();
+
+    // Emergency stop also auto-records nested terminal status
+    recordManagedBoardRun.mockClear();
+    mockAgent(200, {
+      ok: true,
+      wasRunning: true,
+      status: {
+        active: false,
+        state: 'stopped',
+        sessionId: 'sess-002',
+        boardRunPayload: { ...boardRunPayload, status: 'stopped', stopReason: 'operator_stop' },
+      },
+    });
+    const stopRes = await call(
+      routeHandler(router, 'post', '/api/sim2real/board-station/originman-cpu-bundle/stop'),
+      { method: 'POST', query: { deviceId: 'x5-real-001' } },
+    );
+    expect(stopRes.statusCode).toBe(200);
+    expect(stopRes.body).toMatchObject({
+      ok: true,
+      wasRunning: true,
+      autoRecordedDeployment: { deploymentId: 'dep-auto-001' },
+    });
+    expect(recordManagedBoardRun).toHaveBeenCalledOnce();
+
+    // Legacy 404 stop falls back to /v1/station/policy/stop
+    vi.restoreAllMocks();
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: false }), {
+          status: 404,
+          headers: { 'content-type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true, stopped: true }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+    const legacyStop = await call(
+      routeHandler(router, 'post', '/api/sim2real/board-station/originman-cpu-bundle/stop'),
+      { method: 'POST', query: { deviceId: 'x5-real-001' } },
+    );
+    expect(legacyStop.statusCode).toBe(200);
+    expect(legacyStop.body).toMatchObject({ ok: true, legacyStopFallback: true });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(fetchSpy.mock.calls[1]?.[0]).toBe('http://127.0.0.1:19101/v1/station/policy/stop');
+  });
+
+  it('legacy E-STOP 404 fallback returns 502 (never fake 200) when BoardAgent is unreachable, and /run requires deviceId + finite params', async () => {
+    const router = buildRouter({ resolveDeviceAgentUrl: linked, getRun: async () => passingRun });
+    // 1. /run without deviceId must fail closed (400).
+    const noDev = await call(
+      routeHandler(router, 'post', '/api/sim2real/board-station/originman-cpu-bundle/run'),
+      {
+        method: 'POST',
+        query: {},
+        body: { runId: passingRun.id, preflightToken: 'tok-1', confirm: 'YES', mode: 'safe' },
+      },
+    );
+    expect(noDev.statusCode).toBe(400);
+    expect(noDev.body).toMatchObject({ error: 'ORIGINMAN_RUN_DEVICE_REQUIRED' });
+
+    // 2. /run rejects non-finite numeric overrides (400).
+    const badNum = await call(
+      routeHandler(router, 'post', '/api/sim2real/board-station/originman-cpu-bundle/run'),
+      {
+        method: 'POST',
+        query: { deviceId: 'x5-real-001' },
+        body: {
+          runId: passingRun.id,
+          preflightToken: 'tok-1',
+          confirm: 'YES',
+          mode: 'safe',
+          seconds: Number.NaN,
+        },
+      },
+    );
+    expect(badNum.statusCode).toBe(400);
+    expect(badNum.body).toMatchObject({ error: 'ORIGINMAN_RUN_INVALID_PARAMETER' });
+
+    // 3. /run propagates BoardAgent 409 detail into message so MCP clients never swallow it.
+    mockAgent(409, {
+      ok: false,
+      error: 'ORIGINMAN_SERVICE_ACTIVE',
+      detail: '串口被 originman.service 占用',
+    });
+    const busy = await call(
+      routeHandler(router, 'post', '/api/sim2real/board-station/originman-cpu-bundle/run'),
+      {
+        method: 'POST',
+        query: { deviceId: 'x5-real-001' },
+        body: { runId: passingRun.id, preflightToken: 'tok-1', confirm: 'YES', mode: 'safe' },
+      },
+    );
+    expect(busy.statusCode).toBe(409);
+    expect(busy.body).toMatchObject({
+      error: 'ORIGINMAN_SERVICE_ACTIVE',
+      message: '串口被 originman.service 占用',
+    });
+
+    // 4. Legacy 404 E-STOP fallback returns 502 ORIGINMAN_BUNDLE_BOARD_UNREACHABLE when fallback fetch fails.
+    vi.restoreAllMocks();
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: false, error: 'not-found' }), {
+          status: 404,
+          headers: { 'content-type': 'application/json' },
+        }),
+      )
+      .mockRejectedValueOnce(new Error('ECONNREFUSED'));
+    const failedFallback = await call(
+      routeHandler(router, 'post', '/api/sim2real/board-station/originman-cpu-bundle/stop'),
+      { method: 'POST', query: { deviceId: 'x5-real-001' } },
+    );
+    expect(failedFallback.statusCode).toBe(502);
+    expect(failedFallback.body).toMatchObject({
+      ok: false,
+      error: 'ORIGINMAN_BUNDLE_BOARD_UNREACHABLE',
+    });
+  });
+});
+
+describe('Route B: RDK Studio relay OriginMan flow and saved SSH device visibility', () => {
+  it('routes OriginMan env, stage-preflight, run, status, and stop over studioDesktopRelay without an SSH tunnel', async () => {
+    const studioId = `studio-${'b'.repeat(24)}`;
+    const studioDevice = {
+      id: studioId,
+      name: 'Studio OriginMan X5',
+      status: 'connected',
+      boardPlatform: 'rdk-x5',
+      boardModel: 'D-Robotics RDK X5 V1.0',
+      connectionMode: 'bridge',
+      bridgeId: 'studio-desktop-relay',
+    } as never;
+    const bundleBytes = Buffer.from('PK\x03\x04studio-relay-bundle');
+    const bundleSha256 = createHash('sha256').update(bundleBytes).digest('hex');
+    const policySha256 = 'e'.repeat(64);
+    const run = {
+      id: 'ref-studio-relay-001',
+      status: 'completed',
+      mock: false,
+      taskId: 'originman-reference-track',
+      contractId: 'custom-policy-originman-reference-v2',
+      training: { engine: 'originman-reference-ppo' },
+      artifact: { format: 'onnx', sha256: policySha256, deployable: false },
+      metrics: { originmanReference: { qualityGatePassed: true, recommendedForBoard: true } },
+    };
+    const buildBundle = vi.fn().mockResolvedValue({
+      ok: true,
+      filename: 'originman-cpu-bundle-ref-studio-relay-001.zip',
+      bytes: bundleBytes,
+      sha256: bundleSha256,
+      policySha256,
+      manifest: { runId: run.id, policySha256 },
+    });
+
+    const router = {} as Router;
+    router.stack = [];
+    router.get = (path: string, ...handlers: Handler[]) => {
+      router.stack.push({
+        route: { path, methods: { get: true }, stack: handlers.map((h) => ({ handle: h })) },
+      } as never);
+      return router;
+    };
+    router.post = (path: string, ...handlers: Handler[]) => {
+      router.stack.push({
+        route: { path, methods: { post: true }, stack: handlers.map((h) => ({ handle: h })) },
+      } as never);
+      return router;
+    };
+    router.put = (path: string, ...handlers: Handler[]) => {
+      router.stack.push({
+        route: { path, methods: { put: true }, stack: handlers.map((h) => ({ handle: h })) },
+      } as never);
+      return router;
+    };
+    delete process.env.RDK_SIM2REAL_BOARD_AGENT_URL;
+    registerSim2RealBoardStationRoutes(router, {
+      auth: {
+        isMultiUserDeployment: () => true,
+        resolvePrincipal: () => ({ accountId: 'alice', roles: ['owner'] }),
+      } as never,
+      requestOwner: () => 'alice',
+      visibleDevices: async () => [studioDevice],
+      hasDesktopRelay: (owner) => Boolean(owner && studioDesktopRelay.devices(owner).length > 0),
+      getRun: (async () => run) as never,
+      buildOriginmanCpuBundle: buildBundle as never,
+    });
+
+    // Fail closed when Studio desktop relay has no active session — never fall back to global URL.
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const noRelay = await call(
+      routeHandler(router, 'get', '/api/sim2real/board-station/originman-env'),
+      { query: { deviceId: studioId } },
+    );
+    expect(noRelay.statusCode).toBe(503);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+
+    const session = studioDesktopRelay.register('alice', [
+      { id: studioId, name: 'Studio OriginMan X5', status: 'connected' },
+    ]);
+    const receivedPaths: string[] = [];
+    let stopRelayLoop = false;
+    const pump = (async () => {
+      while (!stopRelayLoop) {
+        const cmd = await studioDesktopRelay.poll('alice', session.sessionId, session.sessionToken);
+        if (!cmd) continue;
+        receivedPaths.push(`${cmd.method} ${cmd.path}`);
+        const replyByPath: Record<string, unknown> = {
+          '/v1/station/originman-env': {
+            ok: true,
+            inferenceMode: 'numpy-mlp-fallback',
+            zeroExtraDepsReady: true,
+            readyForPreflight: true,
+            blockers: [],
+          },
+          '/v1/station/originman-cpu-bundle/stage-preflight': {
+            ok: true,
+            staged: true,
+            preflightPassed: true,
+            runId: run.id,
+            bundleSha256,
+            policySha256,
+            stagedDir: '/root/rdk-board-agent/originman-bundles/originman-cpu-ref-studio-relay-001',
+            motorsTouched: false,
+            motionAuthorized: false,
+            authorizesDeployment: false,
+            preflightToken: 'tok-studio-relay-123456',
+          },
+          '/v1/station/originman-cpu-bundle/run': {
+            ok: true,
+            started: true,
+            sessionId: 'om-studio-1',
+            runId: run.id,
+            mode: 'safe',
+            motionAuthorized: true,
+          },
+          '/v1/station/originman-cpu-bundle/status': {
+            ok: true,
+            active: true,
+            state: 'running',
+            sessionId: 'om-studio-1',
+            runId: run.id,
+          },
+          '/v1/station/originman-cpu-bundle/stop': {
+            ok: true,
+            wasRunning: true,
+            status: { active: false, state: 'stopped', sessionId: 'om-studio-1' },
+          },
+        };
+        studioDesktopRelay.complete(
+          'alice',
+          session.sessionId,
+          session.sessionToken,
+          cmd.requestId,
+          {
+            ok: true,
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify(replyByPath[cmd.path] ?? { ok: true }),
+          },
+        );
+      }
+    })();
+
+    try {
+      const envRes = await call(
+        routeHandler(router, 'get', '/api/sim2real/board-station/originman-env'),
+        { query: { deviceId: studioId } },
+      );
+      expect(envRes.statusCode).toBe(200);
+      expect(envRes.body).toMatchObject({ ok: true, readyForPreflight: true, deviceId: studioId });
+
+      const stageRes = await call(
+        routeHandler(
+          router,
+          'post',
+          '/api/sim2real/board-station/originman-cpu-bundle/stage-preflight',
+        ),
+        { method: 'POST', query: { deviceId: studioId }, body: { runId: run.id } },
+      );
+      expect(stageRes.statusCode).toBe(200);
+      expect(stageRes.body).toMatchObject({
+        ok: true,
+        staged: true,
+        preflightPassed: true,
+        deviceId: studioId,
+      });
+
+      const runRes = await call(
+        routeHandler(router, 'post', '/api/sim2real/board-station/originman-cpu-bundle/run'),
+        {
+          method: 'POST',
+          query: { deviceId: studioId },
+          body: {
+            runId: run.id,
+            preflightToken: 'tok-studio-relay-123456',
+            confirm: 'YES',
+            mode: 'safe',
+          },
+        },
+      );
+      expect(runRes.statusCode).toBe(200);
+      expect(runRes.body).toMatchObject({ ok: true, sessionId: 'om-studio-1', deviceId: studioId });
+
+      const statusRes = await call(
+        routeHandler(router, 'get', '/api/sim2real/board-station/originman-cpu-bundle/status'),
+        { query: { deviceId: studioId } },
+      );
+      expect(statusRes.statusCode).toBe(200);
+      expect(statusRes.body).toMatchObject({ ok: true, active: true, sessionId: 'om-studio-1' });
+
+      const stopRes = await call(
+        routeHandler(router, 'post', '/api/sim2real/board-station/originman-cpu-bundle/stop'),
+        { method: 'POST', query: { deviceId: studioId } },
+      );
+      expect(stopRes.statusCode).toBe(200);
+      expect(stopRes.body).toMatchObject({ ok: true, wasRunning: true });
+
+      expect(receivedPaths).toEqual([
+        'GET /v1/station/originman-env',
+        'POST /v1/station/originman-cpu-bundle/stage-preflight',
+        'POST /v1/station/originman-cpu-bundle/run',
+        'GET /v1/station/originman-cpu-bundle/status',
+        'POST /v1/station/originman-cpu-bundle/stop',
+      ]);
+    } finally {
+      stopRelayLoop = true;
+      studioDesktopRelay.closeAll();
+      await pump.catch(() => {});
+    }
+  });
+
+  it('merges saved SSH device connections (board-*) into /api/sim2real/board-station/devices', async () => {
+    const created = await createDeviceConnection({
+      label: 'Lab OriginMan X5',
+      host: '192.168.127.10',
+      port: 22,
+      username: 'root',
+      profile: 'rdk-x5-originbot-real.json',
+    });
+    expect('error' in created).toBe(false);
+    if ('error' in created) return;
+    const router = createSim2RealRouter({});
+    const res = await call(routeHandler(router, 'get', '/api/sim2real/board-station/devices'));
+    expect(res.statusCode).toBe(200);
+    const devices = (res.body as { devices?: Array<Record<string, unknown>> }).devices ?? [];
+    expect(devices).toContainEqual(
+      expect.objectContaining({
+        id: created.id,
+        name: 'Lab OriginMan X5',
+        boardPlatform: 'rdk-x5',
+        connectionMode: 'direct',
+      }),
+    );
   });
 });

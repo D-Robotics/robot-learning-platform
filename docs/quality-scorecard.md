@@ -43,6 +43,20 @@
   （双开关、双钳制、急停恒可用）+ 平台代理 + agent 工具 + API 契约。真机验收
   清单见 [`arm-drive.md`](arm-drive.md)——完成前不宣称 D6A 闭环可用。
 
+## 2026-12 增量（教室高并发加固、模块化拆解与插件韧性）
+
+- **单实例 30–50 并发教室承载能力已实证（`npm run verify:concurrency`）**：
+  - 存储层落地持久化 Group Commit 写合并、`updateSim2RealRun` 无变更写/SSE 抑制、租约 15 秒新鲜窗口刷新节流（外部冲突/损坏仍实时 fail-closed），以及基于不可变快照的 `WeakMap` 惰性读写索引（ID 查 `O(1)`、租户列表 `O(ownerRows)`）；同步抽出 [`ledger-schema.ts`](../server/sim2real/ledger-schema.ts) 与六边形存储边界 [`storage-port.ts`](../server/sim2real/storage-port.ts)（便于对接 `db/postgres/`）。
+  - 服务端补齐 `GET /runs/:id` 与 X5 CPU 部署包（异步 `deflateRaw`）`SingleFlight`、舞蹈评测/`ffmpeg`/DSH 有界信号量排队、OriginMan/MuJoCo 仿真会话可配扩容（32/48）、教室单出口 NAT IP 静态资源免扣限流、高频 HTML 缓存、SSH 探测缓存、监听 `backlog=511`、systemd `LimitNOFILE=65536` 与 Nginx 65s Keep-Alive 生产模板默认配置。
+  - 从 `sim2real-routes.ts` 拆出独立模块 [`sim2real-studio-bridge.ts`](../server/routes/sim2real-studio-bridge.ts) 与 [`sim2real-preflight-helpers.ts`](../server/routes/sim2real-preflight-helpers.ts)（净减 666 行），从 `experience-mcp.mjs` 拆出 [`experience-formatters.mjs`](../plugins/rdk-robot-learning-platform/scripts/experience-formatters.mjs)，从 `app.js` 拆出 [`workbench-catalog.js`](../services/sim2real-web/public/workbench-catalog.js)。
+  - 落齐 `RDK_SIM2REAL_STORAGE_READ_ONLY=1` / `RDK_SIM2REAL_STANDBY_MODE=1` 热备只读语义与 `services/sim2real-web/ha/` 两阶段零停机滚动发布，补齐 [`postgres-storage-port.ts`](../server/sim2real/postgres-storage-port.ts) + [`003_control_plane_ledger.sql`](../db/postgres/003_control_plane_ledger.sql) PostgreSQL 多写者适配器与 [`demo-sim2real-seed.mjs`](../scripts/demo-sim2real-seed.mjs) 开箱示例闭环。
+  - 插件侧补齐只读非板端 `GET`/`HEAD` 瞬时 `429` 按 `Retry-After` 退避重试、高频只读接口 `SingleFlight` 合并、`rdk_training_wait` ±20% 轮询抖动及面向中小模型的 `RDK_MCP_TOOLSETS=compact`（27 工具精简档）。
+  - **2026-12-03 架构收口加固（ADR `D-007`）**：
+    - `Sim2RealStoragePort` 正式接入 `services/sim2real-web/server.ts` 启动/关闭链与 `sim2real-store.ts` 全量控制面读写（配置 `postgres` 但未初始化时严格 fail-closed），`003_control_plane_ledger.sql` 启用 `FORCE ROW LEVEL SECURITY`，并经 `npm run verify:postgres-drill` 在本地真实 PostgreSQL 16.14 上实测通过双 Express 并发多写者、非超级用户 RLS 租户隔离（0 泄露）与不可变签名对象存储跨版本回滚（演练收据归档于 [`docs/evidence/postgres-object-rollback-rehearsal-2026-12-03.json`](evidence/postgres-object-rollback-rehearsal-2026-12-03.json)，标明 `production: false`）。
+    - 三大巨石硬拆解 + 棘轮锁死（`npm run verify:layers`）：`sim2real-routes.ts`（8,001 → 2,751 行，预算 ≤ 2,850，拆出 7 个领域路由/调度模块含 `originman-run-media-routes.ts`、`sim2real-run-dispatch.ts`、`sim2real-runs-routes.ts`）、`app.js`（15,266 → 8,271 行，预算 ≤ 8,400，拆出 `workbench-core.js` 纳入 Vitest 覆盖率及 4 个视图模块含 `workbench-records-view.js`）、`experience-mcp.mjs`（5,369 → 3,625 行，预算 ≤ 3,750，拆出 `experience-tool-catalog.mjs` 与 `experience-originman-handlers.mjs` 并支持 `RDK_MCP_TOOLSETS=core-only`）。
+    - 补齐第二机型现场证据一键采集/脱敏/审计工具链（`scripts/archive-field-evidence.mjs`、`npm run verify:field-evidence`）、对齐根包与插件版本号为 `0.7.43`、新增根目录 `NOTICE`、裁剪 68 个未直接引用的 `@deepseek-ai/*` 顶层声明（89 → 21，锁文件净减 183 包，生产依赖 `npm audit --omit=dev --audit-level=low` 归零），并落地隔离守卫与 [`docs/dsh-dependency-assessment.md`](dsh-dependency-assessment.md)。
+  - 剩余硬件现场项（第二台实体机型在线实采入档、生产云端对象存储跨版本回滚演练与法务最终确认 `NOTICE` 主体全称）仍按 `release-checklist.md` 如实保留为待现场补证，绝不以 mock 或本地演练替代。
+
 ## 验收命令
 
 ```bash

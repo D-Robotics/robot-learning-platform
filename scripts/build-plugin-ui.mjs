@@ -11,6 +11,8 @@ export function embedUiAssets(template, css, source) {
   const script = source.replace(/<\/script/gi, '<\\/script');
   const shell = template
     .replace(/<link rel="stylesheet"[^>]+>/g, '')
+    .replace(/<script\s+src="\.\/theme-boot\.js[^"]*"><\/script>/g, '')
+    .replace(/<button\s+class="page-theme-toggle"[^>]*>[\s\S]*?<\/button>/g, '')
     .replace(/^[ \t]+$/gm, '')
     .replace(
       '<script type="module" src="./experiment-page.mjs"></script>',

@@ -22,10 +22,28 @@ import { createUserCenterDirectLoginRouter } from './user-center-direct.js';
 import type { VerifiedUserCenterJwt } from './user-center-jwt.js';
 
 export const USER_CENTER_SESSION_COOKIE = 'rdk_sim2real_uc_session';
+export const USER_CENTER_RETURN_TO_COOKIE = 'rdk_sim2real_uc_return_to';
 export const USER_CENTER_LOGIN_PATH = '/api/sim2real/auth/uc/login';
 export const USER_CENTER_LOGOUT_PATH = '/api/sim2real/auth/uc/logout';
 const SESSION_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 const MIN_SECRET_LENGTH = 32;
+
+function sanitizeUserCenterReturnTo(raw: unknown, base: string): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (
+    !trimmed ||
+    trimmed.length > 512 ||
+    !trimmed.startsWith('/') ||
+    trimmed.startsWith('//') ||
+    trimmed.includes('\\') ||
+    /[\r\n\0]/.test(trimmed)
+  ) {
+    return null;
+  }
+  if (base && trimmed !== base && !trimmed.startsWith(`${base}/`)) return null;
+  return trimmed;
+}
 
 export type UserCenterAuthConfig = {
   ssoBase: string;
@@ -84,13 +102,15 @@ export function createUserCenterSessionCookieValue(
   principal: { accountId: string; displayName?: string; email?: string },
   sessionSecret: string,
   nowMs = Date.now(),
+  ttlMs = SESSION_TTL_MS,
 ): string {
+  const safeTtlMs = Number.isFinite(ttlMs) && ttlMs > 0 ? ttlMs : SESSION_TTL_MS;
   const payload = Buffer.from(
     JSON.stringify({
       sub: principal.accountId,
       name: principal.displayName ?? '',
       email: principal.email ?? '',
-      exp: Math.floor(nowMs / 1000) + Math.floor(SESSION_TTL_MS / 1000),
+      exp: Math.floor(nowMs / 1000) + Math.floor(safeTtlMs / 1000),
     }),
   ).toString('base64url');
   return `${payload}.${hmacSign(payload, sessionSecret)}`;
@@ -135,11 +155,45 @@ function readCookie(request: Request, name: string): string {
   return '';
 }
 
+const SAFE_HOST_HEADER_RE =
+  /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*|\[[0-9A-Fa-f:]+\])(?::\d{1,5})?$/;
+
+function resolveSafeOriginHost(request: Request): string {
+  const hostHeader = String(request.headers['x-forwarded-host'] ?? request.headers.host ?? '')
+    .split(',')[0]
+    ?.trim();
+  if (hostHeader && SAFE_HOST_HEADER_RE.test(hostHeader)) {
+    try {
+      const parsed = new URL(`https://${hostHeader}`);
+      if (parsed.host) return parsed.host;
+    } catch {
+      // Fall back to request.hostname when port or IPv6 syntax is invalid.
+    }
+  }
+  const fallback = String(request.hostname || 'localhost').trim();
+  return SAFE_HOST_HEADER_RE.test(fallback) ? fallback : 'localhost';
+}
+
+function resolvePublicBaseFromEnv(): string {
+  const raw = String(process.env.RDK_SIM2REAL_PUBLIC_BASE_PATH ?? '')
+    .trim()
+    .replace(/\/+$/, '');
+  return raw && raw.startsWith('/') ? raw : '';
+}
+
+function resolveCallbackRoutePath(callbackPath: string, base: string): string {
+  return base && callbackPath.startsWith(`${base}/`)
+    ? callbackPath.slice(base.length)
+    : callbackPath;
+}
+
 export type UserCenterAuth = Sim2RealAuthPort & {
   mode: 'user-center';
   loginPath: string;
   logoutPath: string;
   loginUrl: string;
+  /** Pre-middleware verifying Authorization: Bearer JWT into an in-request session cookie. */
+  bearerMiddleware: import('express').RequestHandler;
   /** Registers the OAuth2 login/callback/logout routes on an Express router. */
   registerRoutes: (router: import('express').Router) => void;
 };
@@ -183,12 +237,34 @@ export function createUserCenterAuth(options?: {
     return { accountId, displayName, email };
   };
 
+  const bearerMiddleware: import('express').RequestHandler = (request, _response, next) => {
+    void (async () => {
+      try {
+        const header = String(request.headers.authorization ?? '').trim();
+        if (header.startsWith('Bearer ') && !readCookie(request, USER_CENTER_SESSION_COOKIE)) {
+          const verified = await docsVerify(header.slice(7).trim()).catch(() => null);
+          const principal = verified ? principalFromVerified(verified) : null;
+          if (principal) {
+            const session = createUserCenterSessionCookieValue(principal, sessionSecret);
+            request.headers.cookie = request.headers.cookie
+              ? `${request.headers.cookie}; ${USER_CENTER_SESSION_COOKIE}=${session}`
+              : `${USER_CENTER_SESSION_COOKIE}=${session}`;
+          }
+        }
+      } catch {
+        // 认证预处理失败按未认证继续，由 resolvePrincipal fail closed。
+      }
+      next();
+    })();
+  };
+
   const auth: UserCenterAuth = {
     mode: 'user-center',
     loginPath: USER_CENTER_LOGIN_PATH,
     logoutPath: USER_CENTER_LOGOUT_PATH,
     isMultiUserDeployment: () => true,
     loginUrl: USER_CENTER_LOGIN_PATH,
+    bearerMiddleware,
     resolveAccessToken: (request) => {
       const header = String(request.headers.authorization ?? '').trim();
       return header.startsWith('Bearer ') ? header.slice(7).trim() : null;
@@ -216,28 +292,29 @@ export function createUserCenterAuth(options?: {
           void direct.postSession(request, response);
         });
       }
-      // Bearer → session 预中间件：API 客户端用 User Center access token 时，
-      // 验签通过后把等价会话注入本请求的 cookie 头，同步 resolvePrincipal
-      // 即可读取。验签失败不注入（fail closed）。
-      router.use(async (request, _response, next) => {
-        try {
-          const header = String(request.headers.authorization ?? '').trim();
-          if (header.startsWith('Bearer ') && !readCookie(request, USER_CENTER_SESSION_COOKIE)) {
-            const verified = await docsVerify(header.slice(7).trim()).catch(() => null);
-            const principal = verified ? principalFromVerified(verified) : null;
-            if (principal) {
-              const session = createUserCenterSessionCookieValue(principal, sessionSecret);
-              request.headers.cookie = request.headers.cookie
-                ? `${request.headers.cookie}; ${USER_CENTER_SESSION_COOKIE}=${session}`
-                : `${USER_CENTER_SESSION_COOKIE}=${session}`;
-            }
-          }
-        } catch {
-          // 认证预处理失败按未认证继续，由 resolvePrincipal fail closed。
-        }
-        next();
-      });
-      router.get(USER_CENTER_LOGIN_PATH, (_request, response) => {
+      // Bearer → session 预中间件：若组合根尚未提前挂载，此处兜底挂载（幂等：
+      // 已注入 cookie 时直接跳过）。
+      router.use(bearerMiddleware);
+      const resolvePublicBase = (): string => resolvePublicBaseFromEnv();
+      const requestIsHttps = (request: Request): boolean => {
+        const forwarded = String(request.headers['x-forwarded-proto'] ?? '')
+          .split(',')[0]
+          ?.trim()
+          .toLowerCase();
+        return request.protocol === 'https' || forwarded === 'https';
+      };
+      const resolveCallbackPaths = () => {
+        const base = resolvePublicBase();
+        const routePath = resolveCallbackRoutePath(config.callbackPath, base);
+        const publicCallbackPath =
+          base && !config.callbackPath.startsWith(`${base}/`)
+            ? `${base}${config.callbackPath}`
+            : config.callbackPath;
+        return { base, routePath, publicCallbackPath, landingPath: base ? `${base}/` : '/' };
+      };
+      const callbackPaths = resolveCallbackPaths();
+
+      router.get(USER_CENTER_LOGIN_PATH, (request, response) => {
         if (!userCenterAuthConfigured()) {
           response.status(503).json({
             ok: false,
@@ -247,15 +324,20 @@ export function createUserCenterAuth(options?: {
           });
           return;
         }
+        const { base, publicCallbackPath } = resolveCallbackPaths();
         const state = crypto.randomBytes(16).toString('base64url');
-        const redirectUri = new URL(config.callbackPath, `https://${_request.hostname}`).toString();
-        // state 同时写入短效 HttpOnly cookie，回调时双向校验防 CSRF。
-        response.setHeader(
-          'set-cookie',
-          `rdk_sim2real_uc_state=${state}; Path=${config.callbackPath}; Max-Age=600; HttpOnly; SameSite=Lax${
-            _request.protocol === 'https' ? '; Secure' : ''
-          }`,
-        );
+        const originHost = resolveSafeOriginHost(request);
+        const redirectUri = new URL(publicCallbackPath, `https://${originHost}`).toString();
+        const secure = requestIsHttps(request) ? '; Secure' : '';
+        const returnTo = sanitizeUserCenterReturnTo(request.query.returnTo, base);
+        // state 与可选同源 returnTo 同时写入短效 HttpOnly cookie，回调时双向校验防 CSRF / 开放重定向。
+        const cookies = [
+          `rdk_sim2real_uc_state=${state}; Path=${publicCallbackPath}; Max-Age=600; HttpOnly; SameSite=Lax${secure}`,
+          returnTo
+            ? `${USER_CENTER_RETURN_TO_COOKIE}=${encodeURIComponent(returnTo)}; Path=${publicCallbackPath}; Max-Age=600; HttpOnly; SameSite=Lax${secure}`
+            : `${USER_CENTER_RETURN_TO_COOKIE}=; Path=${publicCallbackPath}; Max-Age=0; HttpOnly; SameSite=Lax${secure}`,
+        ];
+        response.setHeader('set-cookie', cookies);
         const authorizeUrl = new URL('/oauth2/authorize', config.ssoBase);
         authorizeUrl.searchParams.set('response_type', 'code');
         authorizeUrl.searchParams.set('client_id', config.clientId);
@@ -264,7 +346,7 @@ export function createUserCenterAuth(options?: {
         response.redirect(302, authorizeUrl.toString());
       });
 
-      router.get(config.callbackPath, (request, response) => {
+      router.get(callbackPaths.routePath, (request, response) => {
         const code = String(request.query.code || '');
         const state = String(request.query.state || '');
         const stateCookie = readCookie(request, 'rdk_sim2real_uc_state');
@@ -272,7 +354,17 @@ export function createUserCenterAuth(options?: {
           response.status(400).send('登录验证失败：state 校验不通过。');
           return;
         }
-        const redirectUri = new URL(config.callbackPath, `https://${request.hostname}`).toString();
+        const { base, publicCallbackPath, landingPath } = resolveCallbackPaths();
+        let decodedReturnTo = '';
+        try {
+          const rawReturnCookie = readCookie(request, USER_CENTER_RETURN_TO_COOKIE);
+          if (rawReturnCookie) decodedReturnTo = decodeURIComponent(rawReturnCookie);
+        } catch {
+          decodedReturnTo = '';
+        }
+        const safeReturnTo = sanitizeUserCenterReturnTo(decodedReturnTo, base);
+        const originHost = resolveSafeOriginHost(request);
+        const redirectUri = new URL(publicCallbackPath, `https://${originHost}`).toString();
         void tokenExchange(
           new URL('/oauth2/token', config.ssoBase).toString(),
           new URLSearchParams({
@@ -303,26 +395,28 @@ export function createUserCenterAuth(options?: {
               response.status(401).send('登录验证失败：token 缺少用户标识。');
               return;
             }
+            const secure = requestIsHttps(request) ? '; Secure' : '';
             const cookieValue = createUserCenterSessionCookieValue(principal, sessionSecret);
             response.setHeader('set-cookie', [
-              `${USER_CENTER_SESSION_COOKIE}=${cookieValue}; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}; HttpOnly; SameSite=Lax${
-                request.protocol === 'https' ? '; Secure' : ''
-              }`,
-              'rdk_sim2real_uc_state=; Path=/; Max-Age=0; HttpOnly',
+              `${USER_CENTER_SESSION_COOKIE}=${cookieValue}; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}; HttpOnly; SameSite=Lax${secure}`,
+              `rdk_sim2real_uc_state=; Path=${publicCallbackPath}; Max-Age=0; HttpOnly; SameSite=Lax${secure}`,
+              `${USER_CENTER_RETURN_TO_COOKIE}=; Path=${publicCallbackPath}; Max-Age=0; HttpOnly; SameSite=Lax${secure}`,
             ]);
-            response.redirect(302, '/');
+            response.redirect(302, safeReturnTo ?? landingPath);
           })
           .catch(() => {
             response.status(502).send('登录验证未完成：User Center 暂时不可用。');
           });
       });
 
-      router.get(USER_CENTER_LOGOUT_PATH, (_request, response) => {
+      router.get(USER_CENTER_LOGOUT_PATH, (request, response) => {
+        const { landingPath } = resolveCallbackPaths();
+        const secure = requestIsHttps(request) ? '; Secure' : '';
         response.setHeader(
           'set-cookie',
-          `${USER_CENTER_SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`,
+          `${USER_CENTER_SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${secure}`,
         );
-        response.redirect(302, '/');
+        response.redirect(302, landingPath);
       });
     },
   };
@@ -340,12 +434,12 @@ export function registerUserCenterUnavailableRoutes(router: import('express').Ro
   const unavailable = (_request: Request, response: import('express').Response): void => {
     response.status(404).json({ ok: false, error: 'SIM2REAL_USER_CENTER_AUTH_UNAVAILABLE' });
   };
-  router.get(USER_CENTER_LOGIN_PATH, unavailable);
-  router.get(
+  const base = resolvePublicBaseFromEnv();
+  const rawCallbackPath =
     String(process.env.RDK_SIM2REAL_UC_CALLBACK_PATH || '/api/sim2real/auth/uc/callback')
       .trim()
-      .replace(/\/+$/, '') || '/api/sim2real/auth/uc/callback',
-    unavailable,
-  );
+      .replace(/\/+$/, '') || '/api/sim2real/auth/uc/callback';
+  router.get(USER_CENTER_LOGIN_PATH, unavailable);
+  router.get(resolveCallbackRoutePath(rawCallbackPath, base), unavailable);
   router.get(USER_CENTER_LOGOUT_PATH, unavailable);
 }

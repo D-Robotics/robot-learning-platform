@@ -101,7 +101,7 @@ try {
         state.authStarts++;
         return json({
           ...login,
-          verificationUrl: origin + '/api/sso/plugin/authorize?id=' + login.id,
+          verificationUrl: origin + '/robotics-learning/api/sso/plugin/authorize?id=' + login.id,
           userCode: login.id.slice(0, 8).toUpperCase(),
           expiresAt: Date.now() + 300000,
         });
@@ -118,12 +118,20 @@ try {
             })
           : json({ status: 'pending' }, 202);
       }
-      if (route === '/api/sso/me')
-        return json({ user: req.headers.cookie === cookie ? { id: 'classroom-fixture' } : null });
+      if (route === '/api/sso/session')
+        return req.headers.cookie === cookie
+          ? json({ ok: true, identity: { accountId: 'classroom-fixture' } })
+          : json({ ok: false, error: 'SIM2REAL_AUTH_REQUIRED' }, 401);
       if (route === '/healthz') return json({ ready: true, degraded: [] });
       if (req.headers.cookie !== cookie) return json({ error: 'LOGIN_REQUIRED' }, 401);
       if (route === '/api/v1/duck/auth/session')
         return json({ authenticated: true, accountId: 'classroom-fixture' });
+      if (route === '/api/v1/duck/originman-motion/catalog')
+        return json({ ok: true, presets: [{ id: 'fixture-preset' }], motions: [] });
+      if (route === '/api/v1/duck/originman-motion/preview' && req.method === 'POST') {
+        assert.deepEqual(body, { presetId: 'fixture-preset' });
+        return json({ ok: true, preview: { frames: 200, seconds: 4, trajectorySha256: hash } });
+      }
       if (route === '/api/v1/duck/workshop-sessions' && req.method === 'GET')
         return json({
           ok: true,
@@ -329,6 +337,11 @@ try {
   assert.equal((await call('rdk_auth_status')).authenticated, true);
   assert.equal((await call('rdk_auth_login', { openBrowser: false })).authenticated, true);
   assert.equal(state.authStarts, 1);
+  const library = await call('rdk_originman_motion_library');
+  assert.equal(library.presets[0].id, 'fixture-preset');
+  const motion = await call('rdk_originman_motion_preview', { presetId: 'fixture-preset' });
+  assert.equal(motion.preview.trajectorySha256, hash);
+  assert.equal(state.writes.length, 0);
   const targets = await call('rdk_development_targets');
   assert.equal(targets.compute[0].id, 'worker-fixture');
   assert.equal(targets.boards[0].id, 'board-fixture');
@@ -350,114 +363,44 @@ try {
   assert.equal(fresh.submission.training, false);
   const continued = await call('rdk_workshop', { intent: 'continue' });
   assert.equal(continued.contextId, 'ws-owned-fixture');
-  assert.equal(new URL(continued.links.workshop).searchParams.get('course'), 'recovery');
+  const history = new URL(continued.links.workshop);
+  assert.match(history.pathname, /experiment\.html$/);
+  assert.equal(history.searchParams.get('context'), 'ws-owned-fixture');
   assert.equal(continued.submission.training, false);
   assert.equal(state.writes.length, 0);
   const guide = await call('rdk_experience_guide');
-  const contextId = guide.shortTraining.operation.contextId;
-  const train = await call('rdk_originman_short_train', {
-    contextId,
-    computeResourceId: 'worker-fixture',
-  });
-  assert.equal(train.submission.runId, 'train-fixture');
-  assert.equal(train.recipeSource.newModelRegistered, true);
-  assert.equal(state.writes.length, 1);
-  assert.equal(state.historyRequests, 0);
-  assert.equal(state.models.length, 1);
-  if (failureCase) {
-    const failed = await call('rdk_training_wait', { runId: train.submission.runId });
-    assert.equal(failed.status, 'failed');
-    assert.equal(failed.stopWorkflow, true);
-    await assert.rejects(
-      call('rdk_originman_short_train', {
-        contextId,
-        computeResourceId: 'worker-fixture',
-      }),
-      /绑定原Run/,
-    );
-    await assert.rejects(
-      call('rdk_training_submit', { sourceRunId: train.submission.runId }),
-      /绑定原Run/,
-    );
-    await assert.rejects(call('rdk_originman_short_evaluate', { contextId }), /绑定原Run/);
-    assert.equal(state.writes.length, 1);
-    console.log(
-      JSON.stringify({
-        passed: true,
-        fixtureOnly: true,
-        failureGuardPassed: true,
-        trainingSubmissions: 1,
-        evaluationSubmissions: 0,
-        failedContextAndBoundRawSubmitBlocked: true,
-      }),
-    );
-  } else {
-    assert.equal(
-      (await call('rdk_training_wait', { runId: train.submission.runId })).status,
-      'completed',
-    );
-    await client.close();
-    client = open();
-    await init();
-    assert.equal((await call('rdk_auth_status')).authenticated, true);
-    const repeated = await call('rdk_originman_short_train', {
-      contextId,
-      computeResourceId: 'worker-fixture',
-    });
-    assert.equal(repeated.alreadySubmitted, true);
-    assert.equal(state.writes.length, 1);
-    const evaluation = await call('rdk_originman_short_evaluate', { contextId });
-    assert.equal(evaluation.submission.runId, 'eval-fixture');
-    assert.equal((await call('rdk_training_wait', { runId: 'eval-fixture' })).status, 'completed');
-    const result = await call('rdk_experiment_resume', { contextId });
-    assert.equal(result.association.executionVerified, true);
-    assert.equal(result.quality.clearGain, false);
-    assert.equal(result.playback.state, 'recorded');
-    assert.equal(result.playback.verifiedInPlayer, false);
-    assert.equal(
-      result.links.video,
-      origin + '/robotics-learning/api/v1/duck/runs/eval-fixture/workshop-video?format=webm',
-    );
-    assert.equal(state.mediaRequests, 0);
-    await call('rdk_originman_short_evaluate', { contextId });
-    assert.equal(state.writes.length, 2);
-    await client.close();
-    client = open();
-    await init();
-    const restored = await call('rdk_experiment_resume', { contextId });
-    assert.equal(restored.training.runId, 'train-fixture');
-    assert.equal(restored.evaluation.runId, 'eval-fixture');
-    await assert.rejects(call('rdk_replay_video', { runId: 'eval-fixture' }), /OriginMan评测视频/);
-    assert.equal(state.writes.length, 2);
-    state.brokenDigest = true;
-    await assert.rejects(call('rdk_experiment_resume', { contextId }), /摘要/);
-    assert.equal(state.writes.length, 2);
-    console.log(
-      JSON.stringify({
-        passed: true,
-        fixtureOnly: true,
-        realLearningVerified: false,
-        realVideoPlaybackVerified: false,
-        version: result.pluginRuntime.version,
-        toolCount: catalog.tools.length,
-        firstLogin: true,
-        authorizationSurvivedMcpRestart: true,
-        confirmationCodesIssued: state.authStarts,
-        firstCourseModelRegistered: true,
-        historyRequired: false,
-        trainingSubmissions: 1,
-        evaluationSubmissions: 1,
-        restartRecovery: true,
-        resumedCourseRejectsTelemetryRender: true,
-        repeatSubmissionPrevented: true,
-        parentAndDigestVerified: true,
-        changedDigestRejected: true,
-        qualityNotOverclaimed: true,
-        videoLinkCorrect: true,
-        mediaNotFetchedByPlugin: true,
-      }),
-    );
-  }
+  assert.equal(guide.course.entryTool, 'rdk_workshop');
+  assert.equal(guide.shortTraining, undefined);
+  await assert.rejects(
+    call('rdk_workshop', { intent: 'new', course: 'recovery' }),
+    /受扰恢复课程已关闭新建/,
+  );
+  assert.ok(
+    !catalog.tools.some(({ name }) => /^(rdk_originman_(?:short_)?(?:train|evaluate))$/.test(name)),
+  );
+  await assert.rejects(
+    call('rdk_originman_short_train', { contextId: 'retired-fixture' }),
+    /未知工具/,
+  );
+  assert.equal(state.writes.length, 0);
+  assert.equal(state.mediaRequests, 0);
+  await client.close();
+  client = open();
+  await init();
+  assert.equal((await call('rdk_auth_status')).authenticated, true);
+  assert.equal((await call('rdk_workshop', { intent: 'continue' })).contextId, 'ws-owned-fixture');
+  console.log(
+    JSON.stringify({
+      passed: true,
+      fixtureOnly: true,
+      toolCount: catalog.tools.length,
+      authorizationSurvivedMcpRestart: true,
+      danceOnlyNewWorkshop: true,
+      historicalExperimentAccessible: true,
+      retiredTrainingHidden: true,
+      submissions: state.writes.length,
+    }),
+  );
 } finally {
   await client?.close();
   if (server) {

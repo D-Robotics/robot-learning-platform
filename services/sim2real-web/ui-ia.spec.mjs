@@ -6,7 +6,17 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const html = fs.readFileSync(path.join(here, 'public', 'index.html'), 'utf8');
-const app = fs.readFileSync(path.join(here, 'public', 'app.js'), 'utf8');
+const app = [
+  'workbench-core.js',
+  'workbench-promotion-view.js',
+  'workbench-telemetry-view.js',
+  'workbench-station-view.js',
+  'workbench-records-view.js',
+  'app.js',
+]
+  .map((name) => fs.readFileSync(path.join(here, 'public', name), 'utf8'))
+  .join('\n');
+const catalog = fs.readFileSync(path.join(here, 'public', 'workbench-catalog.js'), 'utf8');
 const onboarding = fs.readFileSync(path.join(here, 'public', 'onboarding.js'), 'utf8');
 const agentChat = fs.readFileSync(path.join(here, 'public', 'agent-chat.js'), 'utf8');
 // The eleven style layers were merged into tokens.css (custom properties only)
@@ -41,8 +51,35 @@ const markupSummary = assertMarkupInvariants(html);
 
 assert.match(html, /<option value="dance" selected>舞蹈编排 · PPO（默认）<\/option>/);
 assert.match(html, /<option value="originman">OriginMan · 人形机器人<\/option>/);
-assert.match(html, /<option value="originman-dance" selected>舞蹈编排 · PPO（默认）<\/option>/);
+assert.match(html, /id="originman-reference-workbench"/);
+assert.match(html, /<option value="preset" selected>预置舞蹈<\/option>/);
+assert.match(html, /<option value="blocks">动作组自由编排<\/option>/);
+assert.match(html, /<option value="upload">导入自己的轨迹<\/option>/);
+assert.doesNotMatch(
+  html,
+  /id="originman-(?:goal-editor|training-goal|dance-preset|submit-dance)"/,
+  'legacy beat-based OriginMan dance form must stay retired from the main workbench',
+);
+assert.doesNotMatch(
+  html,
+  /href="\.\/originman-reference\.html/,
+  'main workbench must keep reference choreography in-page instead of splitting into a second HTML page',
+);
 assert.match(app, /OriginMan 模板尚未载入。请先选择「舞蹈编排 · PPO」/);
+
+assert.match(
+  html,
+  /<section[^>]+id="evaluation-empty"[^>]+aria-labelledby="evaluation-empty-title"/,
+);
+assert.match(
+  html,
+  /id="evaluation-empty-import"[\s\S]+id="evaluation-empty-demo"[\s\S]+id="evaluation-empty-run"/,
+);
+assert.match(
+  html,
+  /<details[^>]+id="station-studio-entry"[\s\S]+<details[^>]+id="station-address-entry"/,
+);
+assert.match(html, /<details[^>]+id="station-connection-diagnostics"[^>]+hidden/);
 
 // ---- accessibility anchors ----
 // Every labelled region must resolve to a real heading. A stale aria-labelledby
@@ -76,6 +113,11 @@ assert.match(
   html,
   /role="menuitemcheckbox"[^>]*aria-checked="false"/,
   'notification menu item must expose the checkbox state with aria-checked',
+);
+assert.match(
+  html,
+  /<a[^>]*role="menuitem"[^>]*href="\.\/downloads\.html"[^>]*>下载 Studio 学习插件<\/a>/,
+  'the workbench sends learners to the plugin download page',
 );
 assert.match(
   html,
@@ -171,13 +213,24 @@ const targets = [...html.matchAll(/data-view-target="([^"]+)"/g)].map((match) =>
 
 assert.deepEqual(
   viewNames,
-  ['overview', 'simulate', 'train', 'resources', 'evaluate', 'deploy', 'records', 'station'],
-  'workflow views: management concerns are separated from the learning loop',
+  [
+    'overview',
+    'robots',
+    'simulate',
+    'train',
+    'resources',
+    'evaluate',
+    'deploy',
+    'records',
+    'station',
+    'admin',
+  ],
+  'workflow views: management concerns are separated from the learning loop; the robot catalog sits with the workspace views; platform config is admin-only',
 );
 assert.deepEqual(
   [...sections].sort(),
   [...viewNames].sort(),
-  'each workflow view must have a rendered section',
+  'workflow views must have rendered sections',
 );
 assert.deepEqual(
   [...new Set(targets)].sort(),
@@ -186,7 +239,11 @@ assert.deepEqual(
 );
 
 const navItems = [...html.matchAll(/class="nav-item(?:\s[^"]*)?"/g)].length;
-assert.equal(navItems, 8, 'sidebar nav: workspace + build strategy + delivery + evidence center');
+assert.equal(
+  navItems,
+  10,
+  'sidebar nav: workspace (overview + robot catalog) + build strategy + delivery + evidence center + admin-only platform config',
+);
 const navLabels = [
   ...html.matchAll(/class="nav-item(?:\s[^"]*)?"[\s\S]*?<strong>([^<]+)<\/strong>/g),
 ].map((m) => m[1]);
@@ -194,6 +251,7 @@ assert.deepEqual(
   navLabels,
   [
     '项目概况',
+    '机型目录',
     'Agent 助手',
     '数据与仿真',
     '训练与策略',
@@ -201,8 +259,9 @@ assert.deepEqual(
     '设备与发布',
     '证据与记录',
     '执行资源',
+    '平台配置',
   ],
-  'sidebar nav labels must match the three-group IA',
+  'sidebar nav labels must match the three-group IA plus the admin-only platform config entry',
 );
 const navGroups = [...html.matchAll(/class="nav-label">([^<]+)<\/div>/g)].map((m) => m[1]);
 assert.deepEqual(
@@ -377,30 +436,77 @@ assert.match(
 assert.match(html, /id="agent-chat-close"/, 'Agent drawer must expose an explicit close action');
 assert.match(html, /id="agent-chat-backdrop"/, 'Agent drawer must expose a dismissible backdrop');
 
-// ---- onboarding ----
-assert.match(html, /onboarding\.js/, 'workspace must load the guided onboarding layer');
-assert.match(onboarding, /const steps = \[/, 'onboarding must define guided steps');
-assert.match(onboarding, /最佳实践/, 'onboarding must include practical guidance');
-assert.match(onboarding, /localStorage/, 'onboarding completion must persist locally');
+// ---- usage guide ----
+assert.match(html, /onboarding\.js/, 'workspace must load the usage guide');
+const usageGuide = html.match(/<dialog[^>]*id="usage-guide"[^>]*>[\s\S]*?<\/dialog>/)?.[0] || '';
+assert.match(
+  usageGuide,
+  /aria-labelledby="usage-guide-title"/,
+  'usage guide has an accessible name',
+);
+assert.match(usageGuide, /method="dialog"/, 'usage guide has an explicit native close action');
+assert.doesNotMatch(
+  usageGuide,
+  /OriginMan|originman|workshop\.html/,
+  'the general guide contains shared workflows',
+);
+assert.doesNotMatch(
+  html.match(/<div[^>]*id="top-menu-list"[^>]*>[\s\S]*?<\/a>\s*<\/div>/)?.[0] || '',
+  /受扰恢复课堂|workshop\.html/,
+  'the global menu has no classroom shortcut',
+);
+assert.doesNotMatch(
+  html,
+  /data-view-section="classroom"|id="originman-(?:configure-recovery|recovery-class|workshop)"|value="recovery"/,
+);
+assert.equal(
+  [
+    ...html.matchAll(
+      /class="nav-subitem"[^>]*data-view-target="simulate"[^>]*data-flow-child="simulate"/g,
+    ),
+  ].length,
+  1,
+  'all robot profiles retain one shared sidebar simulation entry',
+);
+for (const destination of [
+  'simulate/simulate',
+  'train/prepare',
+  'evaluate/evaluation-run',
+  'station/devices',
+  'deploy/preflight',
+  'resources',
+]) {
+  assert.ok(
+    usageGuide.includes(`href="#${destination}"`),
+    `usage guide links directly to ${destination}`,
+  );
+}
 assert.match(
   onboarding,
-  /在左侧产品选择器选择要使用的机器人、仿真器或硬件适配器/,
-  'onboarding step 01 must explain generic product selection',
+  /guide\.showModal\(\)/,
+  'the modal guide uses native focus and background handling',
 );
 assert.match(
-  onboarding,
-  /view: 'station', kicker: '02/,
-  'onboarding step 02 must open the station page for server and device setup',
+  usageGuide,
+  /usage-route-grid[\s\S]*usage-glossary[\s\S]*usage-guide-agent-walkthrough/,
+  'usage guide must provide start-point routes, concept glossary, and Agent walkthrough',
 );
 assert.match(
-  onboarding,
-  /view: 'simulate', kicker: '03/,
-  'onboarding step 03 must open the simulate page for the OriginBot task',
+  html,
+  /id="onboarding-help-button"[\s\S]{0,200}aria-controls="usage-guide"/,
+  'topbar must expose a persistent guide trigger button',
 );
+for (const tipView of ['train', 'evaluate', 'deploy', 'resources', 'station']) {
+  assert.match(
+    html,
+    new RegExp(`data-view-tip="${tipView}"`),
+    `complex view "${tipView}" must include a dismissible inline tip bar`,
+  );
+}
 assert.match(
-  onboarding,
-  /view: 'simulate', kicker: '04/,
-  'onboarding step 04 must open the simulate page for recording',
+  html,
+  /class="deploy-readonly-note"/,
+  'deploy view must highlight NO MOTOR read-only safety above actions',
 );
 
 // ---- a11y baseline ----
@@ -436,6 +542,14 @@ assert.doesNotMatch(
   'the overview duplicate command bar (context/quick-actions/agent card) must stay removed',
 );
 assert.match(html, /id="run-detail-dialog"/, 'runs must have a detail surface');
+assert.match(
+  html,
+  /id="records-recent" hidden[\s\S]*?id="records-recent-open"[\s\S]*?id="history-list"/,
+);
+assert.match(
+  app,
+  /runResultSection\('run-result-evaluation'[\s\S]*?runResultSection\('run-result-replay'[\s\S]*?runResultSection\('run-result-artifact'/,
+);
 assert.match(html, /id="sim-action-list"/, 'simulation must show the manifest action library');
 assert.equal(
   (html.match(/data-record-tab="(?:all|run|deploy|artifact|telemetry)"/g) || []).length,
@@ -452,18 +566,207 @@ assert.match(app, /function renderWorkflowProgress\(\)/);
 assert.match(app, /function openRecordDetails\(record\)/);
 assert.match(app, /function renderActionLibrary\(\)/);
 assert.match(app, /simulator\.controls/, 'action library must consume the manifest control map');
+const catalogTag = html.indexOf('./workbench-catalog.js');
+assert.ok(
+  catalogTag !== -1 && appTag !== -1 && catalogTag < appTag,
+  'workbench-catalog.js must load BEFORE app.js: app.js reads RDK_WORKBENCH_CATALOG synchronously',
+);
+for (const mod of [
+  './workbench-core.js',
+  './workbench-promotion-view.js',
+  './workbench-telemetry-view.js',
+  './workbench-station-view.js',
+  './workbench-robots-view.js',
+]) {
+  const modTag = html.indexOf(mod);
+  assert.ok(modTag !== -1 && modTag < appTag, `${mod} must load BEFORE app.js`);
+}
+// ---- 机型目录（robot catalog）----
+// A read-only catalog with exactly one action. It lists exactly the robots the
+// server reports and must never describe one the server did not send. The
+// static anchors below keep that honest before any browser runs: all four
+// states (not loaded, loading, empty, failed) exist in markup, the failure
+// state carries a next step and a retry action, the 3D replay link is gated on
+// a model the platform can actually open, the "开始训练" button is gated on the
+// server's own `robotTraining` verdict (never on capabilities), and the module
+// has no HTML sink and no hardcoded robots.
+const robotsView = fs.readFileSync(path.join(here, 'public', 'workbench-robots-view.js'), 'utf8');
+const robotsStart = html.indexOf('data-view-section="robots"');
+const robotsEnd = html.indexOf('data-view-section="simulate"');
+assert.ok(
+  robotsStart !== -1 && robotsEnd > robotsStart,
+  'the robots view sits before the simulate view',
+);
+const robotsMarkup = html.slice(robotsStart, robotsEnd);
+for (const id of [
+  'robot-catalog-panel',
+  'robot-catalog-state',
+  'robot-catalog-toolbar',
+  'robot-catalog-form',
+  'robot-catalog-level',
+  'robot-catalog-status',
+  'robot-catalog-loading',
+  'robot-catalog-list',
+  'robot-catalog-empty',
+  'robot-catalog-empty-title',
+  'robot-catalog-empty-note',
+  'robot-catalog-clear-filter',
+  'robot-catalog-error',
+  'robot-catalog-error-message',
+  'robot-catalog-warnings',
+  'robot-catalog-warning-list',
+  'robot-unclaimed-status',
+  'robot-unclaimed-list',
+]) {
+  assert.match(html, new RegExp('id="' + id + '"'), `robot catalog must expose #${id}`);
+}
+assert.doesNotMatch(
+  robotsMarkup,
+  /\son\w+\s*=|\sstyle=|<script|javascript:/i,
+  'robot catalog markup carries no inline script, handler or style (CSP script-src self)',
+);
+assert.match(
+  robotsMarkup,
+  /<ul[^>]*id="robot-catalog-list"[^>]*aria-label="机型列表"/,
+  'the robot list must be an explicitly labelled list',
+);
+assert.match(
+  robotsMarkup,
+  /id="robot-catalog-status"[^>]*role="status"[^>]*aria-live="polite"/,
+  'catalog load results must be announced to assistive technology',
+);
+assert.match(
+  robotsMarkup,
+  /id="robot-catalog-error"[^>]*role="alert"[^>]*hidden/,
+  'the catalog failure state must be a pre-rendered alert, not a blank panel',
+);
+assert.match(
+  robotsMarkup,
+  /id="robot-catalog-error-message"[\s\S]*?\/healthz[\s\S]*?data-robot-catalog-reload[^>]*>重试/,
+  'the catalog failure state must name a next step and a retry action',
+);
+assert.match(
+  robotsMarkup,
+  /id="robot-catalog-empty"[^>]*hidden[\s\S]*?id="robot-catalog-clear-filter"/,
+  'the catalog empty state must exist in markup with a clear-filter action',
+);
+assert.match(
+  robotsMarkup,
+  /id="robot-unclaimed-status"[\s\S]*?id="robot-unclaimed-list"/,
+  'the catalog must surface contracts that no robot pack claims',
+);
+assert.match(
+  html,
+  /class="nav-item" type="button" data-view-target="robots"[\s\S]{0,200}<strong>机型目录<\/strong>/,
+  'the robot catalog is reachable from primary (sidebar) navigation',
+);
+// `body .depth-led .sidebar { display: none }` applies from 1081px up, so on a
+// desktop the top menu is the only persistent navigation besides the top nav.
+assert.match(
+  html,
+  /id="top-menu-list"[\s\S]{0,1200}?role="menuitem" data-view-target="robots">\s*机型目录\s*<\/button>/,
+  'the desktop shell hides the sidebar: the top menu must expose the robot catalog too',
+);
+assert.match(
+  robotsView,
+  /root\.SimRobotsView = api/,
+  'workbench-robots-view.js must publish globalThis.SimRobotsView for app.js',
+);
+assert.match(
+  robotsView,
+  /CATALOG_ENDPOINT = '\/v1\/duck\/catalog\/packs'/,
+  'the catalog view must read the read-only discovery endpoint',
+);
+assert.match(
+  robotsView,
+  /payload\.ok !== true/,
+  'a non-ok catalog payload must be reported as an error, never drawn as an empty catalog',
+);
+assert.match(
+  robotsView,
+  /robot\.simulation\.modelState === 'available'/,
+  'the 3D replay link must be gated on a simulation model the platform can open',
+);
+assert.match(
+  robotsView,
+  /`\$\{VIEWER_PAGE\}\?robot=\$\{encodeURIComponent\(/,
+  'the 3D replay link must encode the robot id',
+);
+assert.match(
+  robotsView,
+  /value\.entry === TRAINING_OFFERED_ENTRY && text\(value\.taskId\)/,
+  'the training button must be gated on the server robotTraining verdict, never on capabilities',
+);
+assert.match(
+  robotsView,
+  /robot\.training\.offered/,
+  'every robot that is not offered training must state where training really starts',
+);
+assert.doesNotMatch(
+  robotsView,
+  /innerHTML|outerHTML|insertAdjacentHTML|document\.write/,
+  'the robot catalog must not route server strings through an HTML sink',
+);
+assert.doesNotMatch(
+  robotsView,
+  /OriginMan|OriginBot|MicroDuck|Nexus|D6A|S100/,
+  'the robot catalog must not hardcode robot names: every robot comes from the API',
+);
+for (const label of ['模板级（未验证）', '契约验证级', '真机验证级']) {
+  assert.ok(robotsView.includes(`'${label}'`), `verification wording must not overclaim: ${label}`);
+}
+assert.ok(
+  robotsView.includes("'Mock · 非真机数据'"),
+  'mock robots must carry an explicit mock badge',
+);
+assert.match(
+  robotsView,
+  /adaptersWithoutRobotPack/,
+  'the catalog must consume unclaimed contracts',
+);
 assert.match(
   app,
+  /wanted === 'robots' && globalThis\.SimRobotsView/,
+  'app.js must lazy-load the robot catalog when the view is entered',
+);
+assert.match(
+  app,
+  /request\(globalThis\.SimRobotsView\.CATALOG_ENDPOINT\)/,
+  'the catalog must reuse the app.js request helper (base path, auth gate, error mapping)',
+);
+assert.match(
+  app,
+  /startTraining: async \(\{ robotId \}\) => \{[\s\S]{0,400}?request\('\/v1\/duck\/runs'/,
+  'catalog training must be submitted through the app.js request helper, not a bare fetch',
+);
+assert.match(
+  app,
+  /async function openRobotPackTraining\(run\)/,
+  'a run started from the catalog must open on the same progress card as a manual submission',
+);
+for (const selector of [
+  '.robot-catalog-list',
+  '.robot-catalog-card',
+  '.robot-catalog-chip',
+  '.robot-catalog-error',
+]) {
+  assert.ok(
+    cssIa.includes(`${selector} {`) || cssIa.includes(`${selector},`),
+    `robot catalog style ${selector} must exist in the merged app.css`,
+  );
+}
+assert.match(
+  catalog,
   /kick-left.*keys: \['Q'\]/,
   'MicroDuck template must publish the Q left-kick binding',
 );
 assert.match(
-  app,
+  catalog,
   /kick-right.*keys: \['E'\]/,
   'MicroDuck template must publish the E right-kick binding',
 );
 assert.doesNotMatch(
-  app,
+  catalog + '\n' + app,
   /keys: \['ArrowUp', 'ArrowDown', 'A', 'E', 'Space'\]/,
   'the old A/E/Space mapping must not regress into the public template',
 );
@@ -605,7 +908,7 @@ assert.match(
 );
 assert.match(
   app,
-  /headers: \{ 'Idempotency-Key': requestKey \}/,
+  /headers: \{ 'Idempotency-Key': state\.deploymentRequest\.requestKey \}/,
   'deployment plans must be idempotent',
 );
 assert.match(
@@ -617,6 +920,11 @@ assert.match(app, /function refreshActiveRuns\(\)/, 'active runs must refresh fr
 assert.match(app, /sim2real\/runs\/.*encodeURIComponent\(run\.id\)/, 'run status must be polled');
 assert.match(app, /dataset\.action === 'import-telemetry'/);
 assert.match(app, /data-release-step/);
+assert.match(
+  html,
+  /id="deploy-source"[\s\S]*?id="device-select"[\s\S]*?id="deploy-checks"[\s\S]*?id="deploy-release-entry"/,
+);
+assert.match(app, /runId: source\.runId, artifactSha256: source\.artifactSha256/);
 assert.match(app, /sim2real\/overview\?productId=/, 'overview must be product-aware');
 assert.match(app, /taskId: state\.taskId/);
 assert.doesNotMatch(
@@ -688,7 +996,7 @@ assert.match(
 );
 assert.match(
   app,
-  /function renderRunMetricCards\(record\)/,
+  /function renderRunMetricCards\(metrics, definitions = RUN_METRIC_CARDS\)/,
   'run detail must render readable metric cards',
 );
 assert.match(
@@ -760,30 +1068,143 @@ assert.ok(
 );
 
 const workshopPage = fs.readFileSync(path.join(here, 'public/workshop.html'), 'utf8');
-assert.match(workshopPage, /<nav class="workshop-progress" aria-label="课程进度">/);
-for (const stage of ['reference', 'budget', 'execution', 'result'])
-  assert.match(workshopPage, new RegExp('id="workshop-step-' + stage + '"'));
-assert.match(workshopPage, /id="go-results"/);
-assert.match(workshopPage, /<summary>自定义训练参数<\/summary>/);
-assert.match(workshopPage, /id="budget-presets"[\s\S]*?id="start-quick"[\s\S]*?id="start-formal"/);
-assert.match(workshopPage, /id="play-reference"/);
-for (const id of [
-  'start-quick',
-  'start-formal',
-  'go-recovery-counts',
-  'go-replay',
-  'workshop-retry',
-  'custom-recipe',
-  'pause-workshop',
-  'history-list',
-  'workshop-login',
-  'open-run-details',
-  'workshop-setup',
-  'workshop-compute',
-  'workshop-compute-check',
-  'workshop-recovery',
-  'refresh-original-workshop',
-  'result-frame',
-])
+const originmanReferencePage = fs.readFileSync(
+  path.join(here, 'public/originman-reference.html'),
+  'utf8',
+);
+const originmanReferenceHeader = originmanReferencePage.match(
+  /<header class="experiment-header">([\s\S]*?)<\/header>/,
+);
+assert.ok(originmanReferenceHeader, 'reference tracking must provide a return link');
+assert.deepEqual(
+  Array.from(originmanReferenceHeader[1].matchAll(/<a href="([^"]+)">/g), ([, href]) => href),
+  ['./?robot=originman#simulate'],
+  'reference tracking must return directly to the merged OriginMan Dance Studio inside the main workbench',
+);
+assert.match(originmanReferencePage, /id="reference-redirect-only"/);
+assert.match(originmanReferencePage, /id="reference-redirect-link"/);
+assert.match(workshopPage, /OriginMan 舞蹈 Workshop/);
+for (const id of ['dance-reference-video', 'dance-budget-quick', 'dance-budget-formal'])
   assert.match(workshopPage, new RegExp('id="' + id + '"'));
+assert.doesNotMatch(workshopPage, /受扰恢复|course=recovery|id="workshop-main"|<canvas\b/);
 assert.doesNotMatch(workshopPage, /\son\w+\s*=|javascript:/i);
+
+// ---- desktop topbar account / navigation / simulation discoverability ----
+const topActionsHtml = html.slice(
+  html.indexOf('<div class="top-actions">'),
+  html.indexOf('</header>', html.indexOf('<div class="top-actions">')),
+);
+assert.match(
+  topActionsHtml,
+  /id="account-menu-wrap"[\s\S]*?id="account-avatar"[\s\S]*?id="login-link"/,
+  'signed-in account avatar menu and guest login link must live in visible .top-actions, not hidden .topbar-context',
+);
+assert.doesNotMatch(
+  cssApp,
+  /body\.is-guest\s+\.auth-gate:not\(:has\(\[aria-expanded=['"]true['"]\]\)\)\s*\{\s*display:\s*none/,
+  'guest auth-gate banner must stay visible so visitors can open the SSO form directly',
+);
+assert.match(html, /id="topbar-project-create"/, 'desktop topbar must expose a New Project button');
+assert.match(html, /id="top-menu-admin"/, 'desktop top menu must expose the admin config entry');
+assert.match(
+  html,
+  /id="originman-sim-switch-card"[\s\S]*?data-switch-sim-product="microduck"[\s\S]*?data-switch-sim-product="originbot"/,
+  'OriginMan classroom must offer one-click switching to interactive 3D simulation & recording products',
+);
+assert.doesNotMatch(
+  cssApp,
+  /body\[data-product-no-sim=['"]true['"]\]\s+#studio-nav-simulate/,
+  'switching robot products must keep the topbar navigation count stable',
+);
+assert.match(
+  html,
+  /<a class="brand"[\s\S]{0,300}<strong>学习工作台<\/strong>/,
+  'workbench brand must stay distinct from the RDK Studio main shell',
+);
+
+// ---- plugin download page: the Studio universal package first, the base package folded below for other MCP hosts ----
+const downloadsPage = fs.readFileSync(path.join(here, 'public/downloads.html'), 'utf8');
+assert.match(
+  downloadsPage,
+  /<script type="module" src="\.\/downloads-page\.mjs[^"]*"><\/script>/,
+  'the download page loads its behaviour from an external module',
+);
+assert.doesNotMatch(
+  downloadsPage,
+  /<script(?![^>]*\ssrc=)[^>]*>[^<]*\S|\son\w+\s*=|javascript:/i,
+  'the download page has no inline script or handler attribute (CSP script-src self)',
+);
+assert.deepEqual(
+  [...downloadsPage.matchAll(/data-package="([^"]+)"/g)].map((match) => match[1]),
+  ['universal', 'base'],
+  'the download page leads with the Studio universal package and lists the base package second',
+);
+assert.match(
+  downloadsPage,
+  /<section[^>]*data-package="universal"[\s\S]*?<\/section>\s*<details[^>]*data-package="base"[^>]*hidden/,
+  'the base package stays folded under the universal package until the manifest lists it',
+);
+const downloadsCard =
+  downloadsPage.match(/<section[^>]*data-package="universal"[\s\S]*?<\/section>/)?.[0] ?? '';
+assert.ok(downloadsCard, 'download page must offer the universal package');
+assert.match(
+  downloadsCard,
+  /href="https:\/\/rdkstudio\.d-robotics\.cc\/ducklab-mcp\/plugins\/rdk-robot-learning-platform-studio-universal-latest\.zip"/,
+  'download works before the manifest loads',
+);
+assert.match(downloadsCard, /data-field="version"/);
+assert.match(downloadsCard, /data-field="sha256"/);
+assert.match(downloadsPage, /开始 OriginMan Workshop/, 'install steps use the entry Studio routes');
+assert.doesNotMatch(
+  downloadsPage,
+  /Apple 芯片专用包/,
+  'the retired Apple-silicon-only package is not offered on the download page',
+);
+assert.match(
+  downloadsPage,
+  /setup-qoder-macos\.command/,
+  'the folded base package section explains the Qoder installer',
+);
+assert.match(
+  downloadsPage,
+  /id="downloads-status"[^>]*role="status"/,
+  'manifest failures are announced',
+);
+assert.equal((downloadsPage.match(/<h1/g) || []).length, 1, 'download page has one h1');
+
+// ---- plugin download page: RDK Camera AI is a separate plugin from RDK Robot Learning ----
+assert.match(
+  downloadsPage,
+  /<script type="module" src="\.\/camera-ai-downloads\.mjs[^"]*"><\/script>/,
+  'the RDK Camera AI card loads its behaviour from its own external module',
+);
+const cameraAiCard =
+  downloadsPage.match(/<section[^>]*data-camera-ai[^>]*>[\s\S]*?<\/section>/)?.[0] ?? '';
+assert.ok(cameraAiCard, 'the download page offers RDK Camera AI as its own card');
+assert.match(
+  cameraAiCard,
+  /href="https:\/\/rdkstudio\.d-robotics\.cc\/ducklab-mcp\/plugins\/rdk-camera-ai-latest\.zip"/,
+  'RDK Camera AI download works before its manifest loads',
+);
+assert.match(cameraAiCard, /data-camera-field="version"/);
+assert.match(cameraAiCard, /data-camera-field="sha256"/);
+assert.match(
+  cameraAiCard,
+  /开启视觉 Workshop/,
+  'RDK Camera AI install steps use its own entry phrase',
+);
+assert.doesNotMatch(
+  cameraAiCard,
+  /OriginMan|rdk-robot-learning-platform|data-package=|data-copy/,
+  'the RDK Camera AI card never points at RDK Robot Learning or shares its controls',
+);
+assert.doesNotMatch(
+  downloadsCard,
+  /Camera AI|视觉 Workshop|rdk-camera-workshop/,
+  'the RDK Robot Learning card never points at RDK Camera AI',
+);
+assert.match(
+  downloadsPage,
+  /data-camera-status[^>]*role="status"/,
+  'RDK Camera AI manifest failures are announced separately',
+);

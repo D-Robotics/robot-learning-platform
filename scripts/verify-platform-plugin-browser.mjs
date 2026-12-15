@@ -161,12 +161,12 @@ export async function verifyBrowserJourney({ trainBC = false, defaultOutput } = 
         throw error;
       }
       const playwright = await loadBrowser();
+      const chromiumExecutable =
+        process.env.RDK_CHROMIUM_PATH || process.env.RDK_PLAYWRIGHT_CHROMIUM_EXECUTABLE;
       try {
         browser = await playwright.chromium.launch({
           headless: true,
-          ...(process.env.RDK_CHROMIUM_PATH
-            ? { executablePath: process.env.RDK_CHROMIUM_PATH }
-            : {}),
+          ...(chromiumExecutable ? { executablePath: chromiumExecutable } : {}),
           args: ['--enable-webgl', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
         });
       } catch {
@@ -213,8 +213,9 @@ export async function verifyBrowserJourney({ trainBC = false, defaultOutput } = 
       assert.equal(runs.body.runs.length, 0);
       return { serviceReady: true, freshLedger: true, isolatedPort: true, assetsMounted: true };
     });
-    const config = JSON.parse(await fs.readFile(path.join(pluginRoot, 'mcp.json'), 'utf8'))
-      .mcpServers['duck-lab'];
+    const config = JSON.parse(
+      await fs.readFile(path.join(pluginRoot, 'mcp/source-checkout.example.json'), 'utf8'),
+    ).mcpServers['duck-lab'];
     const child = service(
       'raw-browser-plugin',
       config.command,

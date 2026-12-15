@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "id": "originman",
+  "displayName": "OriginMan 人形机器人",
+  "description": "由 OriginMan 扩展层承载的人形机器人：3D 仿真、舞蹈训练、参考动作跟踪、X5 CPU 部署包与 Mode A 遥操。",
+  "form": "humanoid",
+  "adapters": [],
+  "integration": { "kind": "extension", "layer": "extension:originman" },
+  "simulation": {
+    "engine": "mujoco",
+    "model": {
+      "source": "upstream",
+      "fetch": "场景资产按 production-operations.md 安装，训练 Worker 通过 ORIGINMAN_SCENE 指定；本仓库不分发场景网格。"
+    }
+  },
+  "tasks": [],
+  "engines": ["originman-dance-ppo", "originman-recovery", "originman-reference-ppo"],
+  "viewer": { "kind": "custom", "id": "originman-live-studio" },
+  "board": {
+    "runtime": "extension",
+    "note": "X5 CPU 部署包与 Mode A 遥操由扩展层提供；任务与评测由扩展层定义，不在 tasks/ 目录。"
+  },
+  "mcp": { "toolset": "originman" },
+  "provenance": {
+    "kind": "real",
+    "mock": false,
+    "note": "契约经 MuJoCo 仿真核对；真机遥操与板端推理的现场证据尚未归档，故不计入真机验证级。"
+  },
+  "verification": { "level": "contract-verified", "evidence": [] }
+}

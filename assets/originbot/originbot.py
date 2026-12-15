@@ -24,6 +24,90 @@ WHEEL_RADIUS = float(WHEELS["radius"])
 TRACK_WIDTH = float(WHEELS["trackWidth"])
 WHEEL_KV = float(WHEELS["servoKv"])
 MAX_WHEEL_SPEED = float(WHEELS["maxWheelSpeed"])
+REST_HEIGHT = WHEEL_RADIUS - float(WHEELS["offsetZ"])
+
+_TRAINING_MJCF_TEMPLATE = """
+<mujoco model="mjx-goalnav">
+  <compiler angle="radian" autolimits="true"/>
+  <option timestep="{TIMESTEP}" gravity="0 0 -9.81" integrator="implicitfast"/>
+  <worldbody>
+    <geom name="floor" type="plane" size="12 12 0.1"/>
+    {WALLS}
+    {OBSTACLES}
+    <body name="base" pos="0 0 {BASE_HEIGHT}">
+      <freejoint name="base_free"/>
+      <geom name="chassis" type="box" size="{CHASSIS_SIZE}" mass="{CHASSIS_MASS}" friction="0.1"/>
+      {WHEEL_BODIES}
+      {CASTER}
+    </body>
+  </worldbody>
+  <actuator>
+    {WHEEL_ACTUATORS}
+  </actuator>
+</mujoco>
+"""
+
+_WALL_QUATS = {
+    "x+": "0.7071 0 -0.7071 0",   # normal -x
+    "x-": "0.7071 0 0.7071 0",    # normal +x
+    "y+": "0.7071 0.7071 0 0",    # normal -y
+    "y-": "0.7071 -0.7071 0 0",   # normal +y
+}
+_WALL_MARGIN = 0.05
+_OBSTACLE_GEOM_RADIUS = 0.15
+_OBSTACLE_CENTER_Z = _OBSTACLE_GEOM_RADIUS
+
+
+def _walls_xml(inset):
+    """Four inward-normal walls at ±inset; probe-verified to block the robot."""
+    positions = {
+        "x+": (inset, 0.0), "x-": (-inset, 0.0),
+        "y+": (0.0, inset), "y-": (0.0, -inset),
+    }
+    return "\n      ".join(
+        '<geom name="wall_{axis}" type="plane" size="6 6 0.1" pos="{x} {y} 0" quat="{q}"/>'.format(
+            axis=axis, x=x, y=y, q=_WALL_QUATS[axis],
+        )
+        for axis, (x, y) in positions.items()
+    )
+
+
+def build_training_mjcf(physics_dt, workspace_bound=0.0, obstacle_count=0):
+    """Shared calibrated OriginBot training MJCF (no JAX/torch dependency).
+
+    Used by mjx-adapter, mjlab-rsl-rl-adapter, dm-control-adapter, and
+    visual-ppo so every physics engine compiles the exact same calibrated
+    3-point-stance robot and force-limited wheel servos without pulling in
+    unrelated ML frameworks.
+    """
+    wheels = wheel_bodies_template()
+    chassis = BASE["chassisSize"]
+    bound = float(workspace_bound) if workspace_bound else 0.0
+    walls = _walls_xml(bound + _WALL_MARGIN) if bound > 0.0 else ""
+    obstacles = ""
+    if obstacle_count > 0:
+        obstacles = "\n      ".join(
+            '<body name="obs_{i}" mocap="true" pos="0 0 {z}">'
+            '<geom name="obs_geom_{i}" type="sphere" size="{r}"/></body>'.format(
+                i=i, z=_OBSTACLE_CENTER_Z, r=_OBSTACLE_GEOM_RADIUS,
+            )
+            for i in range(obstacle_count)
+        )
+    return _TRAINING_MJCF_TEMPLATE.format(
+        TIMESTEP=repr(float(physics_dt)),
+        BASE_HEIGHT=repr(REST_HEIGHT),
+        CHASSIS_SIZE="{} {} {}".format(chassis[0], chassis[1], chassis[2]),
+        CHASSIS_MASS=float(BASE["chassisMass"]),
+        WALLS=walls,
+        OBSTACLES=obstacles,
+        WHEEL_BODIES=wheels,
+        CASTER='<geom name="caster" pos="{x} 0 {z}" type="sphere" size="{s}" mass="{m}" friction="0.02 0.005 0.001"/>'.format(
+            x=CASTER["posX"], z=-0.115, s=CASTER["size"], m=CASTER["mass"]
+        ),
+        WHEEL_ACTUATORS=wheel_actuators(
+            "wheel_first", forcerange=float(WHEELS["maxTorque"])
+        ),
+    )
 
 
 def _wheel_body(side, offset_y):

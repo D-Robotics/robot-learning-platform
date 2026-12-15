@@ -178,6 +178,7 @@ try {
       cwd: root,
       env: process.env,
       stdio: 'inherit',
+      windowsHide: true,
     });
     child.once('error', (error) => {
       console.error(`[rdk-platform-plugin] MCP could not start: ${error.message}`);

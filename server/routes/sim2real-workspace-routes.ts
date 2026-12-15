@@ -43,12 +43,16 @@ import {
 } from '../sim2real/sim2real-store.js';
 import { registerHostedDatasetRoutes } from './sim2real-hosted-dataset-routes.js';
 import { HOSTED_DATASET_SCHEME } from '../sim2real/hosted-dataset.js';
+import { compareRuns } from '../sim2real/run-comparison.js';
+import { buildTaskScoreboards } from '../sim2real/task-scoreboard.js';
+import { loadOpenPackCatalog } from '../sim2real/pack-catalog.js';
 import { sendApiError, wrapAsync } from '../sim2real/http-helpers.js';
 import { deriveRdkGoldenPath } from '../../shared/rdk-golden-path.js';
 
 type WorkspaceDeps = {
   requestOwner: (request: Request, response: Response) => string | undefined | null;
   storageError: (request: Request, response: Response, error: unknown, scope: string) => void;
+  signDanceVideoToken?: (runId: string, owner: string | undefined, videoSha256: string) => string;
 };
 
 export type Sim2RealArtifactCatalogRecord = {
@@ -108,8 +112,12 @@ export function buildArtifactCatalog(input: {
   runs: Awaited<ReturnType<typeof listSim2RealRuns>>;
   datasets: Awaited<ReturnType<typeof listSim2RealDatasets>>;
   deployments: Awaited<ReturnType<typeof listSim2RealDeployments>>;
+  owner?: string;
+  signDanceVideoToken?: (runId: string, owner: string | undefined, videoSha256: string) => string;
+  registeredRunDigests?: Set<string>;
 }): Sim2RealArtifactCatalogRecord[] {
   const records: Sim2RealArtifactCatalogRecord[] = [];
+  const modelById = new Map(input.models.map((model) => [model.id, model]));
   for (const model of input.models) {
     for (const artifact of model.manifest.artifacts ?? []) {
       records.push({
@@ -141,6 +149,87 @@ export function buildArtifactCatalog(input: {
         taskId: run.taskId,
         uri: run.checkpoint.artifactRef,
         metadata: { iteration: run.checkpoint.iteration, experimentId: run.experimentId },
+      });
+    }
+    if (
+      run.status === 'completed' &&
+      run.artifact &&
+      (run.artifact.sha256 || run.artifact.artifactRef)
+    ) {
+      const digestKey = run.artifact.sha256 ? `${run.id}:${run.artifact.sha256}` : '';
+      if (!digestKey || !input.registeredRunDigests?.has(digestKey)) {
+        const canDirectDownload =
+          run.backend === 'local' &&
+          run.mock !== true &&
+          Boolean(run.externalRunId || run.artifact.sha256);
+        const resolvedContractId =
+          run.contractId ?? modelById.get(run.modelId)?.manifest.contract.id;
+        const isOriginmanRefV2 =
+          run.taskId === 'originman-reference-track' &&
+          resolvedContractId === 'custom-policy-originman-reference-v2' &&
+          run.metrics?.originmanReference?.qualityGatePassed !== false;
+        records.push({
+          id: `run-artifact:${run.id}:${run.artifact.artifactId}`,
+          type: 'artifact',
+          name: run.artifact.artifactId || 'policy.onnx',
+          status: run.status,
+          createdAt: run.finishedAt ?? run.createdAt,
+          modelId: run.modelId,
+          runId: run.id,
+          projectId: run.projectId,
+          taskId: run.taskId,
+          format: run.artifact.format,
+          uri: canDirectDownload
+            ? `./api/sim2real/runs/${encodeURIComponent(run.id)}/artifact`
+            : run.artifact.artifactRef,
+          sizeBytes: run.artifact.sizeBytes,
+          metadata: {
+            source: 'run',
+            artifactId: run.artifact.artifactId,
+            artifactRef: run.artifact.artifactRef,
+            kind: run.artifact.kind,
+            runtime: run.artifact.runtime,
+            workload: run.artifact.workload,
+            sha256: run.artifact.sha256,
+            deployable: run.artifact.deployable === true,
+            ...(isOriginmanRefV2
+              ? {
+                  cpuBundleUri: `./api/v1/duck/runs/${encodeURIComponent(run.id)}/originman-cpu-bundle`,
+                }
+              : {}),
+          },
+        });
+      }
+    }
+    const simVideo =
+      run.taskId === 'originman-reference-track'
+        ? run.metrics?.originmanReference?.video
+        : run.metrics?.originmanDance?.video;
+    if (run.status === 'completed' && simVideo?.sha256 && simVideo.file === 'dance-replay.mp4') {
+      const signedUri = input.signDanceVideoToken
+        ? `./api/v1/duck/runs/${encodeURIComponent(run.id)}/dance-video?token=${encodeURIComponent(input.signDanceVideoToken(run.id, input.owner, simVideo.sha256))}`
+        : undefined;
+      records.push({
+        id: `dance-video:${run.id}`,
+        type: 'recording',
+        name: `${run.label || `仿真回放 ${run.id.slice(0, 8)}`} · 回放视频`,
+        status: run.status,
+        createdAt: run.finishedAt ?? run.createdAt,
+        modelId: run.modelId,
+        runId: run.id,
+        projectId: run.projectId,
+        taskId: run.taskId,
+        format: 'mp4',
+        uri: `./api/v1/duck/runs/${encodeURIComponent(run.id)}/dance-video`,
+        sizeBytes: simVideo.sizeBytes,
+        metadata: {
+          source: 'simulation-video',
+          sha256: simVideo.sha256,
+          fps: simVideo.fps,
+          durationSeconds: simVideo.durationSeconds,
+          policySha256: simVideo.policySha256,
+          ...(signedUri ? { signedUri } : {}),
+        },
       });
     }
     const replay = run.evaluation?.replay;
@@ -639,6 +728,8 @@ export function registerSim2RealWorkspaceRoutes(
         return;
       }
       const runs = ids.length ? all.filter((item) => ids.includes(item.id)) : all.slice(0, 20);
+      const metric = cleanText(request.query.metric, 40) || undefined;
+      const report = compareRuns(runs, { metric });
       response.json({
         ok: true,
         projectId: project.id,
@@ -651,6 +742,91 @@ export function registerSim2RealWorkspaceRoutes(
           createdAt: run.createdAt,
           metrics: run.metrics ?? null,
         })),
+        rankingMetric: report.rankingMetric,
+        rankingMetricLabel: report.rankingMetricLabel,
+        rankingDirection: report.rankingDirection,
+        ranking: report.rows,
+        bestRunId: report.bestRunId,
+        summary: report.summary,
+      });
+    }),
+  );
+
+  // Account-scoped cross-project run comparison & leaderboard (works for any robot/task/engine).
+  router.get(
+    api('/runs/compare'),
+    wrapAsync(async (request, response) => {
+      const owner = deps.requestOwner(request, response);
+      if (owner === null) return;
+      response.setHeader('Cache-Control', 'no-store');
+      const all = await listSim2RealRuns(owner);
+      const ids = cleanText(request.query.runIds, 1_024)
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean);
+      if (ids.length > 20) {
+        sendApiError(response, 400, 'SIM2REAL_TOO_MANY_RUNS', '一次最多比较 20 个运行。', {
+          retryable: false,
+        });
+        return;
+      }
+      const taskId = cleanText(request.query.taskId, 80).toLowerCase();
+      const modelId = cleanText(request.query.modelId, 120).toLowerCase();
+      const projectId = cleanText(request.query.projectId, 120);
+      const rawLimit = Number(request.query.limit ?? 20);
+      const limit = Number.isFinite(rawLimit)
+        ? Math.max(1, Math.min(20, Math.trunc(rawLimit)))
+        : 20;
+      const filtered = ids.length
+        ? all.filter((item) => ids.includes(item.id))
+        : all
+            .filter(
+              (item) =>
+                (!taskId || (item.taskId ?? '').toLowerCase() === taskId) &&
+                (!modelId || item.modelId.toLowerCase() === modelId) &&
+                (!projectId || item.projectId === projectId),
+            )
+            .slice(0, limit);
+      const metric = cleanText(request.query.metric, 40) || undefined;
+      const report = compareRuns(filtered, { metric });
+      response.json({
+        ok: true,
+        total: filtered.length,
+        rankingMetric: report.rankingMetric,
+        rankingMetricLabel: report.rankingMetricLabel,
+        rankingDirection: report.rankingDirection,
+        ranking: report.rows,
+        bestRunId: report.bestRunId,
+        summary: report.summary,
+      });
+    }),
+  );
+
+  // Standard-task scoreboard: runs are grouped by the kind of their task pack,
+  // and each robot is ranked by its best evaluated run. Read-only; every
+  // number is archived evaluation evidence.
+  router.get(
+    api('/tasks/scoreboard'),
+    wrapAsync(async (request, response) => {
+      const owner = deps.requestOwner(request, response);
+      if (owner === null) return;
+      response.setHeader('Cache-Control', 'no-store');
+      const taskId = cleanText(request.query.taskId, 80).toLowerCase();
+      const catalog = loadOpenPackCatalog();
+      const report = buildTaskScoreboards(await listSim2RealRuns(owner), {
+        robots: catalog.robots,
+        taskNames: new Map(catalog.taskPacks.map((task) => [task.id, task.displayName])),
+        taskKinds: new Map(catalog.taskPacks.map((task) => [task.id, task.kind])),
+      });
+      const tasks = taskId
+        ? report.tasks.filter((task) => task.taskId.toLowerCase() === taskId)
+        : report.tasks;
+      response.json({
+        ok: true,
+        total: tasks.length,
+        tasks,
+        runsConsidered: report.runsConsidered,
+        runsWithoutEvaluation: report.runsWithoutEvaluation,
       });
     }),
   );
@@ -693,6 +869,53 @@ export function registerSim2RealWorkspaceRoutes(
       });
       response.setHeader('Cache-Control', 'no-store');
       response.json({ ok: true, goldenPath: snapshot });
+    }),
+  );
+
+  const WORKBENCH_VIEWS: Record<string, { label: string; fragment: string; entryPath?: string }> = {
+    overview: { label: '工作台', fragment: '#overview' },
+    simulate: { label: '数据与仿真', fragment: '#simulate' },
+    train: { label: '训练与策略', fragment: '#train' },
+    evaluate: { label: '评测与证据', fragment: '#evaluate' },
+    deploy: { label: '设备与发布', fragment: '#deploy' },
+    resources: { label: '执行资源', fragment: '#resources' },
+    records: { label: '证据与记录', fragment: '#records' },
+    station: { label: '设备与发布', fragment: '#station' },
+    classroom: {
+      label: 'OriginMan 舞蹈 Workshop',
+      fragment: '#classroom',
+      entryPath: '/workshop.html?course=dance',
+    },
+  };
+
+  router.get(
+    api('/workbench'),
+    wrapAsync(async (request, response) => {
+      const owner = deps.requestOwner(request, response);
+      if (owner === null) return;
+      response.setHeader('Cache-Control', 'no-store');
+      const rawView = cleanText(request.query.view, 64).toLowerCase().replace(/^#/, '');
+      const view = rawView || 'overview';
+      const entry = WORKBENCH_VIEWS[view];
+      if (!entry) {
+        sendApiError(
+          response,
+          400,
+          'SIM2REAL_INVALID_WORKBENCH_VIEW',
+          `不支持的工作台视图「${rawView}」，可选：${Object.keys(WORKBENCH_VIEWS).join(' / ')}。`,
+          { retryable: false },
+        );
+        return;
+      }
+      response.json({
+        ok: true,
+        workbench: {
+          view,
+          label: entry.label,
+          fragment: entry.fragment,
+          ...(entry.entryPath ? { entryPath: entry.entryPath } : {}),
+        },
+      });
     }),
   );
 
@@ -741,9 +964,54 @@ export function registerSim2RealWorkspaceRoutes(
       const limit = Number.isFinite(rawLimit)
         ? Math.max(1, Math.min(500, Math.trunc(rawLimit)))
         : 200;
+      const runById = new Map(runs.map((run) => [run.id, run]));
+      const modelById = new Map(models.map((model) => [model.id, model]));
+      const registeredRunDigests = new Set(
+        registryArtifacts
+          .filter((item) => item.runId && item.sha256)
+          .map((item) => `${item.runId}:${item.sha256}`),
+      );
+      const enrichedRegistry = registryArtifacts.map((item) => {
+        const base = registryArtifactCatalogRecord(item);
+        const parentRun = item.runId ? runById.get(item.runId) : undefined;
+        if (!parentRun || parentRun.status !== 'completed' || parentRun.mock === true) return base;
+        const canDirectDownload =
+          parentRun.backend === 'local' && Boolean(parentRun.externalRunId || item.sha256);
+        const resolvedContractId =
+          parentRun.contractId ?? modelById.get(parentRun.modelId)?.manifest.contract.id;
+        const isOriginmanRefV2 =
+          parentRun.taskId === 'originman-reference-track' &&
+          resolvedContractId === 'custom-policy-originman-reference-v2' &&
+          parentRun.metrics?.originmanReference?.qualityGatePassed !== false;
+        return {
+          ...base,
+          ...(parentRun.projectId ? { projectId: parentRun.projectId } : {}),
+          ...(parentRun.taskId ? { taskId: parentRun.taskId } : {}),
+          ...(canDirectDownload
+            ? { uri: `./api/sim2real/runs/${encodeURIComponent(parentRun.id)}/artifact` }
+            : {}),
+          metadata: {
+            ...base.metadata,
+            ...(canDirectDownload ? { artifactRef: item.ref } : {}),
+            ...(isOriginmanRefV2
+              ? {
+                  cpuBundleUri: `./api/v1/duck/runs/${encodeURIComponent(parentRun.id)}/originman-cpu-bundle`,
+                }
+              : {}),
+          },
+        };
+      });
       const all = [
-        ...buildArtifactCatalog({ models, runs, datasets, deployments }),
-        ...registryArtifacts.map(registryArtifactCatalogRecord),
+        ...buildArtifactCatalog({
+          models,
+          runs,
+          datasets,
+          deployments,
+          owner,
+          signDanceVideoToken: deps.signDanceVideoToken,
+          registeredRunDigests,
+        }),
+        ...enrichedRegistry,
       ].sort(
         (a, b) => Date.parse(b.updatedAt ?? b.createdAt) - Date.parse(a.updatedAt ?? a.createdAt),
       );
@@ -924,7 +1192,11 @@ export function registerSim2RealWorkspaceRoutes(
           owner,
         );
         if (!artifact) {
-          response.status(404).json({ ok: false, error: 'SIM2REAL_ARTIFACT_NOT_FOUND' });
+          response.status(404).json({
+            ok: false,
+            error: 'SIM2REAL_ARTIFACT_NOT_FOUND',
+            message: '当前账号下没有这条制品登记记录。请使用制品库中已登记版本的 ID。',
+          });
           return;
         }
         response.json({ ok: true, artifact });

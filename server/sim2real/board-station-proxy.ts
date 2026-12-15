@@ -1,9 +1,15 @@
+import { randomBytes } from 'node:crypto';
 import {
   boardAgentTokenConfigured,
   boardAgentTokenRequired,
   boardAgentUrl,
+  isWebCloudDeployment,
+  resolveStandaloneAuthMode,
   safeStudioOrigin,
 } from './standalone-adapters.js';
+import { platformSetting } from './platform-config.js';
+import { studioDesktopRelay } from './studio-desktop-relay.js';
+import { isStudioDesktopDeviceId, studioDesktopBridge } from './studio-desktop-bridge.js';
 
 /**
  * Bounded HTTP client for the host-station (上位机) BoardAgent surface.
@@ -77,6 +83,7 @@ export interface StationAgentFetchOptions {
   baseUrl?: string;
   /** Cancellation of the owning Studio bridge stream. */
   signal?: AbortSignal;
+  desktopRelayOwner?: string;
   /** Bind a mutation to the selected device tunnel, without a bridge/global fallback. */
   deviceTunnelOnly?: boolean;
 }
@@ -188,10 +195,107 @@ async function boundedJsonObject(response: Response): Promise<Record<string, unk
  * for the whole exchange, so a stalled body is cut off like a stalled
  * connect. Transport failures (DNS, timeout, redirect, abort) return null.
  */
+/** Legacy memory leases are single-user only. An explicit relay scope, even empty,
+ * cannot choose this transport; a cloud/multi-user refusal must remain a refusal.
+ */
+function legacyDesktopAllowed(options: { deviceId?: string; desktopRelayOwner?: string }): boolean {
+  return (
+    !Object.prototype.hasOwnProperty.call(options, 'desktopRelayOwner') &&
+    isStudioDesktopDeviceId(options.deviceId) &&
+    resolveStandaloneAuthMode() === 'standalone' &&
+    !isWebCloudDeployment() &&
+    studioDesktopBridge.configured() &&
+    studioDesktopBridge.hasVerifiedLease()
+  );
+}
+function stationTimeout(pathname: string, value?: number): number {
+  if (
+    pathname === '/v1/station/policy/upload' ||
+    pathname === '/v1/station/originman-env/prepare'
+  ) {
+    return Math.min(Math.max(Number(value) || 120_000, 500), 190_000);
+  }
+  if (
+    pathname === '/v1/station/originman-cpu-bundle/stage-preflight' ||
+    pathname === '/v1/station/originman-cpu-bundle/calibrate'
+  ) {
+    return Math.min(Math.max(Number(value) || 45_000, 500), 65_000);
+  }
+  return Math.min(Math.max(Number(value) || 5000, 500), 30_000);
+}
+async function desktopAgentReply(pathname: string, options: StationAgentFetchOptions) {
+  const owner = options.desktopRelayOwner;
+  const id = options.deviceId;
+  if (
+    !id ||
+    !isStudioDesktopDeviceId(id) ||
+    typeof owner !== 'string' ||
+    !owner ||
+    owner.trim() !== owner
+  )
+    return null;
+  try {
+    if (!studioDesktopRelay.has(owner, id)) return null;
+    const token = String(platformSetting('RDK_SIM2REAL_BOARD_AGENT_TOKEN') ?? '').trim();
+    return await studioDesktopRelay.request(
+      owner,
+      id,
+      {
+        method: options.method ?? 'GET',
+        path: pathname,
+        ...(options.body !== undefined ? { body: options.body } : {}),
+        ...(token ? { agentToken: token } : {}),
+      },
+      { timeoutMs: stationTimeout(pathname, options.timeoutMs), signal: options.signal },
+    );
+  } catch {
+    return null;
+  }
+}
+async function desktopAgentJson(
+  pathname: string,
+  options: StationAgentFetchOptions,
+): Promise<StationAgentJson | null> {
+  const reply = await desktopAgentReply(pathname, options);
+  if (
+    !reply ||
+    !('body' in reply) ||
+    !/^application\/json(?:\s*;|$)/i.test(reply.contentType) ||
+    Buffer.byteLength(reply.body) > MAX_STATION_JSON_BYTES
+  )
+    return null;
+  try {
+    // Reuse the same object-only streaming budget as direct BoardAgent responses.
+    const payload = await boundedJsonObject(
+      new Response(reply.body, { headers: { 'content-type': reply.contentType } }),
+    );
+    return { ok: reply.status >= 200 && reply.status < 300, status: reply.status, payload };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * One bounded agent round-trip: connect, forward the bearer token, then read
+ * the body through the streaming budget above. The abort timer stays armed
+ * for the whole exchange, so a stalled body is cut off like a stalled
+ * connect. Transport failures (DNS, timeout, redirect, abort) return null.
+ */
 async function stationAgentJson(
   pathname: string,
   options: StationAgentFetchOptions = {},
 ): Promise<StationAgentJson | null> {
+  if (!options.deviceTunnelOnly && isStudioDesktopDeviceId(options.deviceId)) {
+    // Reserved local-board IDs never fall back to direct/legacy transports after relay refusal.
+    if (!legacyDesktopAllowed(options)) return desktopAgentJson(pathname, options);
+    return studioDesktopBridge.agent(options.deviceId!, pathname, {
+      method: options.method,
+      body: options.body,
+      timeoutMs: options.timeoutMs,
+      signal: options.signal,
+      agentToken: platformSetting('RDK_SIM2REAL_BOARD_AGENT_TOKEN'),
+    });
+  }
   const tunnel = loopbackBaseUrlOverride(options.baseUrl);
   if (options.deviceTunnelOnly && !tunnel) return null;
   const baseUrl = tunnel ?? boardAgentUrl();
@@ -204,13 +308,10 @@ async function stationAgentJson(
   if (baseUrl && boardAgentTokenRequired(Boolean(baseUrl)) && !boardAgentTokenConfigured()) {
     return null;
   }
-  // 15s default for state reads; policy staging moves a whole base64'd ONNX
-  // through one request and legitimately needs the higher ceiling.
-  const isPolicyUpload = pathname === '/v1/station/policy/upload';
-  const timeoutMs = isPolicyUpload
-    ? Math.min(Math.max(Number(options.timeoutMs) || 120_000, 500), 180_000)
-    : Math.min(Math.max(Number(options.timeoutMs) || 5000, 500), 15_000);
-  const token = String(process.env.RDK_SIM2REAL_BOARD_AGENT_TOKEN ?? '').trim();
+  // Policy staging, OriginMan bundle stage-preflight/calibrate, and env prepare
+  // legitimately exceed the 30s default ceiling used for fast status reads.
+  const timeoutMs = stationTimeout(pathname, options.timeoutMs);
+  const token = String(platformSetting('RDK_SIM2REAL_BOARD_AGENT_TOKEN') ?? '').trim();
   const direct = baseUrl
     ? stationAgentDirectUrl(baseUrl, pathname, options, token, timeoutMs)
     : null;
@@ -266,7 +367,9 @@ function shellQuote(value: string): string {
 }
 
 function studioBridgeConfig(): { origin: string; deviceId: string; agentPort: number } | null {
-  const origin = safeStudioBridgeOrigin(process.env.RDK_SIM2REAL_STUDIO_EXEC_ORIGIN);
+  const origin = safeStudioBridgeOrigin(
+    process.env.RDK_SIM2REAL_STUDIO_EXEC_ORIGIN || process.env.RDK_SIM2REAL_STUDIO_ORIGIN,
+  );
   const deviceId = String(process.env.RDK_SIM2REAL_STUDIO_DEVICE_ID ?? '').trim();
   const agentPort = Number(process.env.RDK_SIM2REAL_STUDIO_AGENT_PORT ?? 19100);
   if (!origin || (deviceId && !/^[A-Za-z0-9._:-]{1,160}$/.test(deviceId))) {
@@ -278,21 +381,26 @@ function studioBridgeConfig(): { origin: string; deviceId: string; agentPort: nu
 
 // Minimal boards may have Python but no curl. Read the whole bounded response
 // before writing stdout so a transport error cannot become a partial frame.
+// Large request bodies (e.g. /v1/station/policy/upload) travel via stdin rather
+// than argv so Linux's 128 KiB MAX_ARG_STRLEN ceiling never triggers E2BIG.
 const STUDIO_BRIDGE_PYTHON_REQUEST = `import base64,json,signal,sys,urllib.error,urllib.request
 class NoRedirect(urllib.request.HTTPRedirectHandler):
  def redirect_request(self,req,fp,code,msg,headers,newurl):
   raise ValueError("redirect refused")
 try:
  config=json.loads(sys.argv[1])
- signal.alarm(12)
+ timeout_sec=max(12,int(config.get("timeoutSec",12)))
+ signal.alarm(timeout_sec)
  headers={"Accept":"image/jpeg" if config["snapshot"] else "application/json"}
  if config["token"]: headers["Authorization"]="Bearer "+config["token"]
- data=config["body"].encode("utf-8") if config["body"] is not None else None
+ body_len=config.get("bodyLen")
+ data=sys.stdin.buffer.read(int(body_len)) if body_len is not None else None
+ if data is not None and len(data)!=int(body_len): raise ValueError("truncated body")
  if data is not None: headers["Content-Type"]="application/json"
  request=urllib.request.Request(config["url"],data=data,headers=headers,method=config["method"])
  opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
  try:
-  response=opener.open(request,timeout=12)
+  response=opener.open(request,timeout=timeout_sec)
  except urllib.error.HTTPError as error:
   if config["snapshot"]: raise
   response=error
@@ -306,12 +414,42 @@ try:
   sys.stdout.buffer.write(base64.b64encode(payload))
  else:
   if not isinstance(json.loads(payload),dict): raise ValueError("invalid JSON")
-  sys.stdout.buffer.write(payload)
+  sys.stdout.buffer.write(payload+("\\n__RDK_HTTP_STATUS__:"+str(getattr(response,"status",200))).encode("ascii"))
 except Exception:
  sys.stderr.write("board agent request failed\\n")
  sys.exit(1)
 finally:
  signal.alarm(0)`;
+
+function uniqueHeredocDelimiter(body: string, prefix: string): string {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const marker = `__${prefix}_${randomBytes(8).toString('hex')}__`;
+    if (!body.includes(marker)) return marker;
+  }
+  return `__${prefix}_${Date.now().toString(36)}_${randomBytes(12).toString('hex')}__`;
+}
+
+function studioBridgePythonCommandBase(
+  pathname: string,
+  options: StationAgentFetchOptions,
+  token: string,
+  agentPort: number,
+  snapshot = false,
+  timeoutSec = 12,
+): string {
+  const hasBody = options.body !== undefined;
+  const bodyLen = hasBody ? Buffer.byteLength(options.body as string, 'utf8') : null;
+  const config = JSON.stringify({
+    url: `http://127.0.0.1:${agentPort}${pathname}`,
+    method: options.method ?? 'GET',
+    bodyLen,
+    token,
+    snapshot,
+    timeoutSec: Math.max(12, Math.ceil(timeoutSec)),
+    maxBytes: snapshot ? MAX_STATION_SNAPSHOT_BYTES : MAX_STATION_JSON_BYTES,
+  });
+  return `PYTHONIOENCODING=utf-8 PYTHONUTF8=1 python3 -c ${shellQuote(STUDIO_BRIDGE_PYTHON_REQUEST)} ${shellQuote(config)}`;
+}
 
 function studioBridgePythonCommand(
   pathname: string,
@@ -319,16 +457,120 @@ function studioBridgePythonCommand(
   token: string,
   agentPort: number,
   snapshot = false,
+  timeoutSec = 12,
 ): string {
-  const config = JSON.stringify({
-    url: `http://127.0.0.1:${agentPort}${pathname}`,
-    method: options.method ?? 'GET',
-    body: options.body ?? null,
+  const base = studioBridgePythonCommandBase(
+    pathname,
+    options,
     token,
+    agentPort,
     snapshot,
-    maxBytes: snapshot ? MAX_STATION_SNAPSHOT_BYTES : MAX_STATION_JSON_BYTES,
-  });
-  return `python3 -c ${shellQuote(STUDIO_BRIDGE_PYTHON_REQUEST)} ${shellQuote(config)}`;
+    timeoutSec,
+  );
+  if (options.body === undefined) return base;
+  const delimiter = uniqueHeredocDelimiter(options.body as string, 'RDK_PY_BODY');
+  return `${base} <<'${delimiter}'\n${options.body as string}\n${delimiter}`;
+}
+
+const MAX_CURL_INLINE_BODY_BYTES = 32 * 1024;
+
+// The Studio host runs one command through a shell, and Linux caps a single
+// argv element at 131072 bytes. A body above the inline budget therefore never
+// travels inside the command: it is staged as base64 chunks, one small exec
+// call each, and the final call decodes the staged file and sends it. `set -C`
+// keeps a guessed file name from following a pre-existing symlink.
+const STUDIO_BRIDGE_STAGE_CHUNK_BYTES = 48 * 1024;
+const STUDIO_BRIDGE_STAGE_DECODE_PYTHON =
+  "import base64,sys;sys.stdout.buffer.write(base64.b64decode(open(sys.argv[1],'rb').read()))";
+
+function studioBridgeStageCommand(stagePath: string, chunk: string, create: boolean): string {
+  if (!chunk || !/^[A-Za-z0-9+/=]+$/.test(chunk)) {
+    throw new Error('studio bridge staging chunk must be non-empty base64');
+  }
+  return create
+    ? `umask 077; set -C; : > ${shellQuote(stagePath)} && printf '%s' ${shellQuote(chunk)} >> ${shellQuote(stagePath)}`
+    : `umask 077; printf '%s' ${shellQuote(chunk)} >> ${shellQuote(stagePath)}`;
+}
+
+function studioBridgeStageCleanupCommand(stagePath: string): string {
+  return `rm -f ${shellQuote(`${stagePath}.b64`)} ${shellQuote(`${stagePath}.body`)}`;
+}
+
+function studioBridgeStagedCommand(
+  pathname: string,
+  options: StationAgentFetchOptions,
+  token: string,
+  agentPort: number,
+  timeoutMs = 12_000,
+  stagePath: string,
+): string {
+  const method = shellQuote(options.method ?? 'GET');
+  const timeoutSec = Math.max(12, Math.ceil(timeoutMs / 1000));
+  const auth = token ? ` -H ${shellQuote(`Authorization: Bearer ${token}`)}` : '';
+  const url = shellQuote(`http://127.0.0.1:${agentPort}${pathname}`);
+  const encoded = shellQuote(`${stagePath}.b64`);
+  const decoded = shellQuote(`${stagePath}.body`);
+  const cleanup = studioBridgeStageCleanupCommand(stagePath);
+  const python = studioBridgePythonCommandBase(
+    pathname,
+    options,
+    token,
+    agentPort,
+    false,
+    timeoutSec,
+  );
+  return [
+    'umask 077; decode_rc=0',
+    `if command -v base64 >/dev/null 2>&1; then base64 -d < ${encoded} > ${decoded} || decode_rc=$?`,
+    `else python3 -c ${shellQuote(STUDIO_BRIDGE_STAGE_DECODE_PYTHON)} ${encoded} > ${decoded} || decode_rc=$?; fi`,
+    `if [ "$decode_rc" != 0 ] || [ ! -s ${decoded} ]; then ${cleanup}; exit 78; fi`,
+    'if command -v curl >/dev/null 2>&1; then',
+    `  curl --silent --show-error --max-time ${timeoutSec} -w '\\n__RDK_HTTP_STATUS__:%{http_code}' -X ${method}${auth} -H ${shellQuote('Accept: application/json')} -H ${shellQuote('Content-Type: application/json')} --data-binary @${decoded} ${url}; rc=$?`,
+    'else',
+    `  ${python} < ${decoded}; rc=$?`,
+    'fi',
+    cleanup,
+    'exit $rc',
+  ].join('\n');
+}
+
+function studioBridgePathAllowed(pathname: string, method: string): boolean {
+  const allowed = new Set([
+    '/healthz',
+    '/v1/onboarding/preflight',
+    '/v1/station/policy/files',
+    '/v1/station/status',
+    '/v1/station/commands',
+    '/v1/station/drive',
+    '/v1/station/drive/stop',
+    '/v1/station/policy',
+    '/v1/station/policy/upload',
+    '/v1/station/policy-infer',
+    '/v1/station/policy/load',
+    '/v1/station/policy/start',
+    '/v1/station/policy/reset',
+    '/v1/station/policy/stop',
+    '/v1/station/originman-env',
+    '/v1/station/originman-env/prepare',
+    '/v1/station/originman-cpu-bundle/stage-preflight',
+    '/v1/station/originman-cpu-bundle/calibrate',
+    '/v1/station/originman-cpu-bundle/run',
+    '/v1/station/originman-cpu-bundle/status',
+    '/v1/station/originman-cpu-bundle/stop',
+    '/v1/station/originman-dance-cpu-rehearsal',
+    '/v1/station/originman-dance-cpu-rehearsal/session/start',
+    '/v1/station/originman-dance-cpu-rehearsal/session/step',
+    '/v1/station/originman-dance-cpu-rehearsal/session/close',
+    '/v1/station/originman/teleop',
+    '/v1/station/originman/teleop/stop',
+  ]);
+  if (!allowed.has(pathname)) return false;
+  if (
+    ['/v1/onboarding/preflight', '/v1/station/policy/files'].includes(pathname) &&
+    method !== 'GET'
+  )
+    return false;
+  return true;
 }
 
 function studioBridgeCommand(
@@ -336,29 +578,28 @@ function studioBridgeCommand(
   options: StationAgentFetchOptions,
   token: string,
   agentPort: number,
+  timeoutMs = 12_000,
 ): string | null {
-  const allowed = new Set([
-    '/healthz',
-    '/v1/station/status',
-    '/v1/station/commands',
-    '/v1/station/drive',
-    '/v1/station/drive/stop',
-    '/v1/station/policy',
-    '/v1/station/policy/load',
-    '/v1/station/policy/start',
-    '/v1/station/policy/reset',
-    '/v1/station/policy/stop',
-  ]);
-  if (!allowed.has(pathname)) return null;
   const method = options.method ?? 'GET';
-  const body = options.body ? ` --data ${shellQuote(options.body)}` : '';
+  if (!studioBridgePathAllowed(pathname, method)) return null;
+  const timeoutSec = Math.max(12, Math.ceil(timeoutMs / 1000));
   const auth = token ? ` -H ${shellQuote(`Authorization: Bearer ${token}`)}` : '';
+  const url = shellQuote(`http://127.0.0.1:${agentPort}${pathname}`);
+  const bodyBytes = options.body !== undefined ? Buffer.byteLength(options.body, 'utf8') : 0;
+  // A body above the inline budget is staged by the caller; it must never be
+  // built into this single command (see STUDIO_BRIDGE_STAGE_CHUNK_BYTES).
+  if (bodyBytes > MAX_CURL_INLINE_BODY_BYTES) return null;
   // Do not use curl --fail: a 409 from BoardAgent is a deliberate safety
   // refusal (for example, drive/policy switches are off) and its JSON body
-  // must reach the browser intact.
-  const curl = `curl --silent --show-error --max-time 12 -X ${shellQuote(method)}${auth} -H ${shellQuote('Accept: application/json')}${body} ${shellQuote(`http://127.0.0.1:${agentPort}${pathname}`)}`;
-  const python = studioBridgePythonCommand(pathname, options, token, agentPort);
-  return `if command -v curl >/dev/null 2>&1; then ${curl}; else ${python}; fi`;
+  // must reach the browser intact. Append the real HTTP status sentinel so
+  // 401/403/409/500 responses never masquerade as HTTP 200.
+  const body =
+    options.body !== undefined
+      ? ` -H ${shellQuote('Content-Type: application/json')} --data-binary ${shellQuote(options.body)}`
+      : '';
+  const curl = `curl --silent --show-error --max-time ${timeoutSec} -w '\\n__RDK_HTTP_STATUS__:%{http_code}' -X ${shellQuote(method)}${auth} -H ${shellQuote('Accept: application/json')}${body} ${url}`;
+  const python = studioBridgePythonCommand(pathname, options, token, agentPort, false, timeoutSec);
+  return `if command -v curl >/dev/null 2>&1; then\n${curl}\nelse\n${python}\nfi`;
 }
 
 function studioBridgeSnapshotCommand(token: string, agentPort: number): string {
@@ -376,21 +617,15 @@ function studioBridgeSnapshotCommand(token: string, agentPort: number): string {
   return `if command -v curl >/dev/null 2>&1; then ${curl}; else ${python}; fi`;
 }
 
-async function studioBridgeAgentJson(
-  pathname: string,
-  options: StationAgentFetchOptions,
-  token: string,
-  timeoutMs: number,
-): Promise<StationAgentJson | null> {
-  const config = studioBridgeConfig();
-  const deviceId = String(options.deviceId || config?.deviceId || '').trim();
-  const cookie = safeStudioBridgeCookie(options.cookieHeader);
-  const requestOrigin = studioBridgeRequestOrigin();
-  if (!config || !deviceId || !cookie || !requestOrigin) return null;
-  const command = studioBridgeCommand(pathname, options, token, config.agentPort);
-  if (!command) return null;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+/** One command execution on the Studio host. Transport failures return null. */
+async function studioBridgeExec(
+  config: NonNullable<ReturnType<typeof studioBridgeConfig>>,
+  deviceId: string,
+  cookie: string,
+  requestOrigin: string,
+  command: string,
+  signal: AbortSignal,
+): Promise<{ status: number; output: string } | null> {
   try {
     const response = await fetch(
       `${config.origin}/api/devices/${encodeURIComponent(deviceId)}/exec`,
@@ -403,32 +638,123 @@ async function studioBridgeAgentJson(
           origin: requestOrigin,
         },
         body: JSON.stringify({ command }),
-        signal: options.signal
-          ? AbortSignal.any([controller.signal, options.signal])
-          : controller.signal,
+        signal,
         redirect: 'error',
       },
     );
     const outer = await boundedJsonObject(response);
-    if (!response.ok || !outer) return { ok: false, status: response.status, payload: null };
-    const output = typeof outer.output === 'string' ? outer.output.trim() : '';
-    if (!output) return { ok: false, status: response.status, payload: null };
+    if (!response.ok || !outer) return { status: response.status, output: '' };
+    return {
+      status: response.status,
+      output: typeof outer.output === 'string' ? outer.output.trim() : '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function studioBridgeAgentJson(
+  pathname: string,
+  options: StationAgentFetchOptions,
+  token: string,
+  timeoutMs: number,
+): Promise<StationAgentJson | null> {
+  const config = studioBridgeConfig();
+  const deviceId = String(options.deviceId || config?.deviceId || '').trim();
+  const cookie = safeStudioBridgeCookie(options.cookieHeader);
+  const requestOrigin = studioBridgeRequestOrigin();
+  const bodyBytes = options.body !== undefined ? Buffer.byteLength(options.body, 'utf8') : 0;
+  const staged = bodyBytes > MAX_CURL_INLINE_BODY_BYTES;
+  if (!config || !deviceId || !cookie || !requestOrigin) return null;
+  if (!staged && !studioBridgeCommand(pathname, options, token, config.agentPort, timeoutMs)) {
+    return null;
+  }
+  if (staged && !studioBridgePathAllowed(pathname, options.method ?? 'GET')) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const signal = options.signal
+    ? AbortSignal.any([controller.signal, options.signal])
+    : controller.signal;
+  try {
+    let finalCommand: string | null = staged
+      ? null
+      : studioBridgeCommand(pathname, options, token, config.agentPort, timeoutMs);
+    if (staged) {
+      const stageBase = `/tmp/rdk-bridge-${randomBytes(12).toString('hex')}`;
+      const encoded = Buffer.from(options.body as string, 'utf8').toString('base64');
+      let ready = true;
+      let stageStatus = 0;
+      for (let offset = 0; offset < encoded.length; offset += STUDIO_BRIDGE_STAGE_CHUNK_BYTES) {
+        const step = await studioBridgeExec(
+          config,
+          deviceId,
+          cookie,
+          requestOrigin,
+          studioBridgeStageCommand(
+            `${stageBase}.b64`,
+            encoded.slice(offset, offset + STUDIO_BRIDGE_STAGE_CHUNK_BYTES),
+            offset === 0,
+          ),
+          signal,
+        );
+        if (!step) {
+          ready = false;
+          break;
+        }
+        if (step.status !== 200) {
+          ready = false;
+          stageStatus = step.status;
+          break;
+        }
+      }
+      if (!ready) {
+        await studioBridgeExec(
+          config,
+          deviceId,
+          cookie,
+          requestOrigin,
+          studioBridgeStageCleanupCommand(stageBase),
+          signal,
+        );
+        return stageStatus ? { ok: false, status: stageStatus, payload: null } : null;
+      }
+      finalCommand = studioBridgeStagedCommand(
+        pathname,
+        options,
+        token,
+        config.agentPort,
+        timeoutMs,
+        stageBase,
+      );
+    }
+    if (!finalCommand) return null;
+    const result = await studioBridgeExec(
+      config,
+      deviceId,
+      cookie,
+      requestOrigin,
+      finalCommand,
+      signal,
+    );
+    if (!result) return null;
+    const rawOutput = result.output;
+    if (!rawOutput) return { ok: false, status: result.status, payload: null };
+    const statusMatch = /\r?\n__RDK_HTTP_STATUS__:(\d{3})$/.exec(rawOutput);
+    const agentStatus = statusMatch ? Number(statusMatch[1]) : result.status;
+    const output = statusMatch ? rawOutput.slice(0, statusMatch.index).trim() : rawOutput;
+    if (!output) return { ok: false, status: agentStatus, payload: null };
     let payload: unknown;
     try {
       payload = JSON.parse(output);
     } catch {
-      return { ok: false, status: response.status, payload: null };
+      return { ok: false, status: agentStatus, payload: null };
     }
+    const isObject = Boolean(payload && typeof payload === 'object' && !Array.isArray(payload));
     return {
-      ok: Boolean(payload && typeof payload === 'object' && !Array.isArray(payload)),
-      status: response.status,
-      payload:
-        payload && typeof payload === 'object' && !Array.isArray(payload)
-          ? (payload as Record<string, unknown>)
-          : null,
+      ok: isObject && agentStatus >= 200 && agentStatus < 300,
+      status: agentStatus,
+      payload: isObject ? (payload as Record<string, unknown>) : null,
     };
-  } catch {
-    return null;
   } finally {
     clearTimeout(timer);
   }
@@ -526,10 +852,118 @@ export async function stationAgentFetchStream(
     lifetimeMs?: number;
     cookieHeader?: string;
     deviceId?: string;
+    desktopRelayOwner?: string;
+    signal?: AbortSignal;
     /** Loopback tunnel URL for a web-managed per-device connection. */
     baseUrl?: string;
   } = {},
 ): Promise<ReadableStream<Uint8Array>> {
+  if (isStudioDesktopDeviceId(options.deviceId)) {
+    const deviceId = options.deviceId!;
+    const useLegacy = legacyDesktopAllowed(options);
+    const useRelay =
+      !useLegacy &&
+      typeof options.desktopRelayOwner === 'string' &&
+      Boolean(options.desktopRelayOwner) &&
+      studioDesktopRelay.has(options.desktopRelayOwner, deviceId);
+    if (!useLegacy && !useRelay) throw new Error('station desktop relay stream unavailable');
+    if (!['/v1/station/status/stream', '/v1/station/camera.mjpeg'].includes(pathname)) {
+      throw new Error('invalid desktop station stream path');
+    }
+    const abort = new AbortController();
+    const signal = options.signal ? AbortSignal.any([abort.signal, options.signal]) : abort.signal;
+    const deadline = Date.now() + Math.min(Math.max(options.lifetimeMs ?? 900000, 1000), 3600000);
+    const encoder = new TextEncoder();
+    const camera = pathname === '/v1/station/camera.mjpeg';
+    const read = async () => {
+      if (useRelay) {
+        if (camera) {
+          const reply = await desktopAgentReply('/v1/station/camera.snapshot', {
+            timeoutMs: options.timeoutMs,
+            deviceId,
+            desktopRelayOwner: options.desktopRelayOwner,
+            signal,
+          });
+          if (!reply || !('bodyBase64' in reply) || reply.contentType !== 'image/jpeg') {
+            throw new Error('desktop relay camera unavailable');
+          }
+          const frame = new Uint8Array(Buffer.from(reply.bodyBase64, 'base64'));
+          return [
+            encoder.encode(
+              `--rdk-board-station-frame\r\ncontent-type: image/jpeg\r\ncontent-length: ${frame.byteLength}\r\n\r\n`,
+            ),
+            frame,
+            encoder.encode('\r\n'),
+          ];
+        }
+        const result = await desktopAgentJson('/v1/station/status', {
+          timeoutMs: options.timeoutMs,
+          deviceId,
+          desktopRelayOwner: options.desktopRelayOwner,
+          signal,
+        });
+        if (!result?.ok) throw new Error('desktop relay station unavailable');
+        return [encoder.encode(`${JSON.stringify(result.payload)}\n`)];
+      }
+      const request = {
+        timeoutMs: options.timeoutMs,
+        agentToken: platformSetting('RDK_SIM2REAL_BOARD_AGENT_TOKEN'),
+        signal,
+      };
+      if (camera) {
+        const frame = await studioDesktopBridge.snapshot(deviceId, request);
+        if (!frame) throw new Error('desktop camera unavailable');
+        return [
+          encoder.encode(
+            `--rdk-board-station-frame\r\ncontent-type: image/jpeg\r\ncontent-length: ${frame.byteLength}\r\n\r\n`,
+          ),
+          frame,
+          encoder.encode('\r\n'),
+        ];
+      }
+      const result = await studioDesktopBridge.agent(deviceId, '/v1/station/status', request);
+      if (!result?.ok) throw new Error('desktop station unavailable');
+      return [encoder.encode(`${JSON.stringify(result.payload)}\n`)];
+    };
+    // Probe before returning headers, so an unavailable camera remains an HTTP error.
+    let pending: Uint8Array[] | null = await read();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let wake: (() => void) | undefined;
+    return new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        if (signal.aborted) return;
+        if (Date.now() >= deadline) {
+          controller.close();
+          abort.abort();
+          return;
+        }
+        try {
+          if (!pending) {
+            await new Promise<void>((resolve) => {
+              wake = resolve;
+              timer = setTimeout(resolve, camera ? 500 : 1000);
+            });
+            if (signal.aborted) return;
+            pending = await read();
+          }
+          if (signal.aborted) return;
+          for (const chunk of pending) controller.enqueue(chunk);
+          pending = null;
+        } catch (error) {
+          if (!signal.aborted) controller.error(error);
+          abort.abort();
+        } finally {
+          if (timer) clearTimeout(timer);
+          wake = undefined;
+        }
+      },
+      cancel() {
+        abort.abort();
+        if (timer) clearTimeout(timer);
+        wake?.();
+      },
+    });
+  }
   // A connected device can have its own SSH loopback tunnel. Prefer that
   // explicitly supplied URL, while retaining the process-wide BoardAgent
   // endpoint for legacy deployments and the Studio bridge fallback.
@@ -542,7 +976,7 @@ export async function stationAgentFetchStream(
     Math.max(Number(options.lifetimeMs) || 15 * 60 * 1000, 1000),
     60 * 60 * 1000,
   );
-  const token = String(process.env.RDK_SIM2REAL_BOARD_AGENT_TOKEN ?? '').trim();
+  const token = String(platformSetting('RDK_SIM2REAL_BOARD_AGENT_TOKEN') ?? '').trim();
   const bridgeCookie = safeStudioBridgeCookie(options.cookieHeader);
   const bridgeConfig = !baseUrl ? studioBridgeConfig() : null;
   const bridgeOrigin = bridgeConfig ? studioBridgeRequestOrigin() : null;

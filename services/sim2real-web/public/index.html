@@ -13,14 +13,16 @@
          no inline) that resolves the theme (stored → OS → dark) and classes
          <html> before the stylesheets parse, so the first paint carries the
          right scheme. app.js exposes the toggle on top of these globals. -->
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <script src="./theme-boot.js?v=2"></script>
     <!-- Two stylesheets: tokens.css owns every custom property, app.css owns
          every rule. They were eleven layers merged in load order; the cascade
          is preserved exactly (verified by a full pixel diff of 62 viewport x
          theme x view screenshots). See services/sim2real-web/ui-layout-invariants.mjs
          for the guards that keep new overrides from re-introducing layering. -->
-    <link rel="stylesheet" href="./tokens.css?v=3" />
-    <link rel="stylesheet" href="./app.css?v=57" />
+    <link rel="stylesheet" href="./tokens.css?v=4" />
+    <link rel="stylesheet" href="./app.css?v=84" />
+    <link rel="stylesheet" href="./originman-scene.css?v=6" />
   </head>
   <body>
     <a class="skip-link" href="#main-content">跳到主要内容</a>
@@ -42,17 +44,130 @@
         >
           <span aria-hidden="true">☰</span>
         </button>
-        <a class="brand" href="./" aria-label="RDK Robot Learning Studio 首页">
+        <a class="brand" href="./" aria-label="RDK Robot Learning 学习工作台首页">
           <span class="brand-mark">D</span>
           <span
-            ><span class="brand-kicker">RDK ROBOT LEARNING PLATFORM</span
-            ><strong>Robot Learning Workbench</strong></span
+            ><span class="brand-kicker">RDK ROBOT LEARNING</span
+            ><strong>学习工作台</strong></span
           >
         </a>
+        <div class="studio-robot-switcher">
+          <span class="studio-robot-dot" aria-hidden="true"></span>
+          <select id="topbar-product-select" aria-label="切换机器人设备">
+            <option value="originman">OriginMan · 人形</option>
+            <option value="microduck">MicroDuck · 双足</option>
+            <option value="originbot">OriginBot · 小车</option>
+            <option value="rdk-duck">RDK Duck · X5</option>
+            <option value="custom">通用 RDK 设备</option>
+          </select>
+        </div>
+        <div class="studio-project-switcher" id="topbar-project-wrap">
+          <select id="topbar-project-select" aria-label="切换当前项目">
+            <option value="">全部项目</option>
+          </select>
+          <button
+            class="studio-project-add"
+            id="topbar-project-create"
+            type="button"
+            aria-label="新建项目"
+            title="新建项目"
+          >＋</button>
+        </div>
+        <nav class="studio-topnav" aria-label="主导航">
+          <button class="studio-nav-link is-active" type="button" data-view-target="overview">总览</button>
+          <button class="studio-nav-link" id="studio-nav-simulate" type="button" data-view-target="simulate">课堂</button>
+          <button class="studio-nav-link" type="button" data-view-target="train">训练</button>
+          <button class="studio-nav-link" type="button" data-view-target="evaluate">评测</button>
+          <button class="studio-nav-link" id="studio-nav-real" type="button" data-view-target="deploy" data-smart-real-device="true">真机</button>
+        </nav>
         <div class="topbar-context">
           <strong id="current-project-name" class="sr-only">MicroDuck · X5 Starter</strong
           ><span class="account-pill" id="account-status" hidden></span
-          ><div class="account-menu-wrap" id="account-menu-wrap" hidden
+          ><span class="context-divider" id="account-divider" hidden></span
+          ><span class="service-pill" id="service-pill"
+            ><i class="status-dot"></i><span id="service-status">连接中</span></span
+          >
+        </div>
+        <div class="top-actions">
+          <button class="button button-ghost studio-agent-btn" type="button" data-agent-open title="打开 Agent 任务助手">
+            <span aria-hidden="true">✦</span><span>Agent</span>
+          </button>
+          <button class="cmdk-trigger" id="command-palette-trigger" type="button" title="命令面板（⌘K）">
+            <kbd>⌘K</kbd><span class="sr-only">命令</span>
+          </button>
+          <button
+            class="button button-ghost studio-guide-btn"
+            id="onboarding-help-button"
+            type="button"
+            aria-haspopup="dialog"
+            aria-controls="usage-guide"
+            aria-label="打开快速上手指引与术语速查"
+            title="快速上手指引与术语速查"
+          >
+            <span aria-hidden="true">?</span>
+          </button>
+          <button class="button button-ghost" id="theme-toggle" type="button" aria-label="切换主题" title="切换主题"><span aria-hidden="true">◐</span></button>
+          <div class="top-menu" data-top-menu>
+            <button
+              class="button"
+              id="top-menu-button"
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded="false"
+              title="工作区设置与工具"
+            >
+              更多 <span aria-hidden="true">⌄</span>
+            </button>
+            <div class="top-menu-list" role="menu" id="top-menu-list" hidden>
+              <button class="top-menu-item top-menu-mobile-only" type="button" role="menuitem" id="top-menu-cmdk">
+                快速打开（命令面板）
+              </button>
+              <button class="top-menu-item top-menu-mobile-only" type="button" role="menuitem" id="top-menu-onboarding">
+                新手指引
+              </button>
+              <!-- 桌面端（≥1081px）depth-led 外壳隐藏侧栏，这个菜单就是机型目录在
+                   宽屏上的主导航入口；窄屏则走侧栏抽屉里的同名条目。 -->
+              <button class="top-menu-item" type="button" role="menuitem" data-view-target="robots">
+                机型目录
+              </button>
+              <button class="top-menu-item" type="button" role="menuitem" data-view-target="station">
+                设备控制台
+              </button>
+              <button class="top-menu-item" type="button" role="menuitem" data-view-target="deploy">
+                预检与发布
+              </button>
+              <button class="top-menu-item" type="button" role="menuitem" data-view-target="records">
+                证据与记录
+              </button>
+              <button class="top-menu-item" type="button" role="menuitem" data-view-target="resources">
+                执行资源（算力）
+              </button>
+              <button class="top-menu-item" id="top-menu-admin" type="button" role="menuitem" data-view-target="admin" hidden>
+                平台配置（管理员）
+              </button>
+              <hr class="top-menu-sep" />
+              <button class="top-menu-item" type="button" role="menuitemcheckbox" id="notify-toggle" aria-checked="false">
+                系统通知 · 关
+              </button>
+              <button class="top-menu-item" type="button" role="menuitem" id="refresh-button">
+                刷新工作区
+              </button>
+              <button class="top-menu-item" type="button" role="menuitem" id="preflight-doctor-open" aria-haspopup="dialog" aria-controls="preflight-doctor-dialog">
+                全链路一键体检
+              </button>
+              <button class="top-menu-item" type="button" role="menuitemcheckbox" id="live-sync-follow-toggle" aria-checked="false">
+                Studio 实时跟随 · 关
+              </button>
+              <a class="top-menu-item" role="menuitem" href="./downloads.html">下载 Studio 学习插件</a>
+              <button class="top-menu-item" id="top-menu-guide" type="button" role="menuitem" aria-haspopup="dialog" aria-controls="usage-guide">使用指引</button>
+              <div class="top-menu-item top-menu-account" id="account-menu-item" hidden>
+                <span class="top-menu-account-k">账号</span>
+                <span id="account-name" class="top-menu-account-name"></span>
+              </div>
+              <a class="top-menu-item" role="menuitem" id="logout-link" hidden>退出登录</a>
+            </div>
+          </div>
+          <div class="account-menu-wrap" id="account-menu-wrap" hidden
             ><button
               class="account-avatar"
               id="account-avatar"
@@ -75,50 +190,13 @@
                 >退出登录</button
               ></div
             ></div
-          ><span class="context-divider" id="account-divider" hidden></span
-          ><span class="service-pill" id="service-pill"
-            ><i class="status-dot"></i><span id="service-status">连接中</span></span
           >
-        </div>
-        <div class="top-actions">
-          <button class="cmdk-trigger" id="command-palette-trigger" type="button" title="命令面板（⌘K）">
-            <kbd>⌘K</kbd><span>命令</span>
-          </button>
-          <button class="button button-ghost" id="theme-toggle" type="button" aria-label="切换主题" title="切换主题"><span aria-hidden="true">◐</span></button>
-          <button class="button button-ghost" id="onboarding-help-button" type="button" title="重新打开新手指引">新手指引</button>
-          <div class="top-menu" data-top-menu>
-            <button
-              class="button button-ghost"
-              id="top-menu-button"
-              type="button"
-              aria-haspopup="menu"
-              aria-expanded="false"
-              title="工作区设置与工具"
-            >
-              更多 <span aria-hidden="true">⌄</span>
-            </button>
-            <div class="top-menu-list" role="menu" id="top-menu-list" hidden>
-              <button class="top-menu-item" type="button" role="menuitemcheckbox" id="notify-toggle" aria-checked="false">
-                通知关
-              </button>
-              <button class="top-menu-item" type="button" role="menuitem" id="refresh-button">
-                刷新工作区
-              </button>
-              <div class="top-menu-item top-menu-account" id="account-menu-item" hidden>
-                <span class="top-menu-account-k">账号</span>
-                <span id="account-name" class="top-menu-account-name"></span>
-              </div>
-              <a class="top-menu-item" role="menuitem" id="logout-link" hidden>退出登录</a>
-            </div>
-          </div>
           <a
             class="button button-primary"
             id="login-link"
-            href="/rdkstudio/"
-            target="_blank"
-            rel="noreferrer"
+            href="./login"
             hidden
-            >登录工作区</a
+            >登录</a
           >
         </div>
       </header>
@@ -129,12 +207,12 @@
           <div class="sidebar-project">
             <div class="sidebar-project-heading">
               <span class="sidebar-project-icon" aria-hidden="true">◇</span>
-              <strong id="sidebar-product-name">MicroDuck</strong>
+              <strong id="sidebar-product-name">OriginMan</strong>
             </div>
             <select id="product-select" aria-label="选择产品线">
+                <option value="originman">OriginMan · 人形机器人</option>
                 <option value="microduck">MicroDuck · 官方参考</option>
                 <option value="originbot">OriginBot · X5 真机</option>
-                <option value="originman">OriginMan · 人形机器人</option>
                 <option value="rdk-duck">RDK Duck · X5 产品</option>
                 <option value="custom">通用 RDK 设备 · 自定义契约</option>
             </select>
@@ -163,14 +241,17 @@
             <button class="nav-item is-active" type="button" data-view-target="overview" aria-current="page">
               <span class="nav-index" aria-hidden="true">◇</span><span><strong>项目概况</strong><small>项目、机器人、任务与进度</small></span>
             </button>
+            <button class="nav-item" type="button" data-view-target="robots">
+              <span class="nav-index" aria-hidden="true">▤</span><span><strong>机型目录</strong><small>支持的机器人、能力、验证等级与训练入口</small></span>
+            </button>
             <button class="nav-item" type="button" data-agent-open>
-              <span class="nav-index" aria-hidden="true">✦</span><span><strong>Agent 助手</strong><small>用自然语言执行受控操作</small></span>
+              <span class="nav-index" aria-hidden="true">✦</span><span><strong>Agent 助手</strong><small>浮层对话 · 执行受控操作 ↗</small></span>
             </button>
           </nav>
           <div class="sidebar-divider sidebar-divider-compact"></div>
           <div class="nav-label">构建策略</div>
           <nav class="workflow-nav workflow-nav-hierarchical" aria-label="策略构建流程">
-            <details class="sidebar-nav-group" data-sidebar-group="build-data" open>
+            <details class="sidebar-nav-group" data-sidebar-group="build-data">
               <summary class="nav-item nav-item-parent"><span class="nav-index">01</span><span><strong>数据与仿真</strong><small>任务、场景与轨迹</small></span><i aria-hidden="true">⌄</i></summary>
               <div class="nav-subitems">
                 <button class="nav-subitem" type="button" data-view-target="simulate" data-flow-child="simulate">仿真与录制</button>
@@ -178,7 +259,7 @@
               </div>
             </details>
             <details class="sidebar-nav-group" data-sidebar-group="build-policy">
-              <summary class="nav-item nav-item-parent"><span class="nav-index">02</span><span><strong>训练与策略</strong><small>模型 · 配置 · 训练 Run</small></span><i aria-hidden="true">⌄</i></summary>
+              <summary class="nav-item nav-item-parent"><span class="nav-index">02</span><span><strong>训练与策略</strong><small>模型 · 配置 · 进度</small></span><i aria-hidden="true">⌄</i></summary>
               <div class="nav-subitems">
                 <button class="nav-subitem" type="button" data-view-target="train" data-flow-child="prepare" data-train-step="1">模型与契约</button>
                 <button class="nav-subitem" type="button" data-view-target="train" data-flow-child="configure" data-train-step="2">训练配置</button>
@@ -186,7 +267,7 @@
               </div>
             </details>
             <details class="sidebar-nav-group" data-sidebar-group="build-evaluation">
-              <summary class="nav-item nav-item-parent"><span class="nav-index">03</span><span><strong>评测与证据</strong><small>对比 · 回放 · 可追溯结果</small></span><i aria-hidden="true">⌄</i></summary>
+              <summary class="nav-item nav-item-parent"><span class="nav-index">03</span><span><strong>评测与证据</strong><small>对比 · 回放 · 证据</small></span><i aria-hidden="true">⌄</i></summary>
               <div class="nav-subitems">
                 <button class="nav-subitem" type="button" data-view-target="evaluate" data-flow-child="evaluation-run">发起评测</button>
                 <button class="nav-subitem" type="button" data-view-target="evaluate" data-flow-child="comparison">结果对比</button>
@@ -197,8 +278,8 @@
           <div class="sidebar-divider sidebar-divider-compact"></div>
           <div class="nav-label">交付到设备</div>
           <nav class="workflow-nav workflow-nav-hierarchical" aria-label="设备交付流程">
-            <details class="sidebar-nav-group" data-sidebar-group="delivery" open>
-              <summary class="nav-item nav-item-parent"><span class="nav-index">04</span><span><strong>设备与发布</strong><small>设备 · 预检 · 上线 · 反馈</small></span><i aria-hidden="true">⌄</i></summary>
+            <details class="sidebar-nav-group" data-sidebar-group="delivery">
+              <summary class="nav-item nav-item-parent"><span class="nav-index">04</span><span><strong>设备与发布</strong><small>设备 · 预检 · 上线</small></span><i aria-hidden="true">⌄</i></summary>
               <div class="nav-subitems">
                 <button class="nav-subitem" type="button" data-view-target="station" data-flow-child="devices">设备管理</button>
                 <button class="nav-subitem" type="button" data-view-target="deploy" data-flow-child="preflight">预检与发布</button>
@@ -209,8 +290,9 @@
           <div class="sidebar-divider sidebar-divider-compact"></div>
           <div class="nav-label">证据中心</div>
           <nav class="workflow-nav" aria-label="证据与资源">
-            <button class="nav-item" type="button" data-view-target="records"><span class="nav-index" aria-hidden="true">▦</span><span><strong>证据与记录</strong><small>Dataset、Run、Artifact、评测与遥测</small></span></button>
+            <button class="nav-item" type="button" data-view-target="records"><span class="nav-index" aria-hidden="true">▦</span><span><strong>证据与记录</strong><small>数据集、Run 与遥测</small></span></button>
             <button class="nav-item" type="button" data-view-target="resources"><span class="nav-index" aria-hidden="true">▣</span><span><strong>执行资源</strong><small>本机、远程与云端算力</small></span></button>
+            <button class="nav-item" type="button" data-view-target="admin" id="nav-admin" hidden><span class="nav-index" aria-hidden="true">⚙</span><span><strong>平台配置</strong><small>仅管理员：配额、算力端点、超时与部署绑定</small></span></button>
           </nav>
           <div class="sidebar-bottom">
             <div class="safety-mini">
@@ -228,8 +310,8 @@
                auth wall; the full login form opens on demand. -->
           <section class="auth-gate" id="auth-gate" hidden>
             <div class="auth-gate-banner">
-              <strong class="auth-gate-banner-title">游客模式</strong>
-              <span class="auth-gate-banner-copy">仿真可以直接试玩；保存训练记录和连接真机时再登录。</span>
+              <strong class="auth-gate-banner-title">游客试玩</strong>
+              <span class="auth-gate-banner-copy">仿真与示例回放可直接体验；保存训练记录或连接真机时再登录。</span>
               <button
                 class="button button-ghost button-small"
                 id="auth-gate-toggle"
@@ -237,9 +319,9 @@
                 aria-expanded="false"
                 aria-controls="auth-gate-panel"
               >
-                登录 / 展开表单
+                展开登录表单
               </button>
-              <a class="auth-gate-banner-link" id="auth-gate-banner-login" href="/rdkstudio/" target="_blank" rel="noreferrer">打开完整登录页 ↗</a>
+              <a class="auth-gate-banner-link" id="auth-gate-banner-login" href="./login">完整登录页 →</a>
             </div>
             <div class="auth-gate-panel" id="auth-gate-panel" hidden>
               <strong class="auth-gate-title">登录 RDK 账号</strong>
@@ -301,8 +383,8 @@
                     我已在 Studio 登录，重新加载
                   </button>
                 </div>
-                <a class="auth-gate-fallback" id="auth-login-button" href="/rdkstudio/" target="_blank" rel="noreferrer">
-                  改用 RDK Studio 登录页 ↗
+                <a class="auth-gate-fallback" id="auth-login-button" href="./login">
+                  前往完整登录页 →
                 </a>
               </form>
             </div>
@@ -380,45 +462,111 @@
             </div>
           </section>
 
+          <section class="studio-guest-gate" id="studio-guest-gate" hidden aria-labelledby="studio-guest-gate-title">
+            <div class="studio-guest-gate-card">
+              <h2 id="studio-guest-gate-title">登录后解锁完整工程能力</h2>
+              <p id="studio-guest-gate-copy">登录 RDK 账号后可提交强化学习训练、保存评测证据并连接真机。</p>
+              <ul class="studio-guest-gate-list" id="studio-guest-gate-list">
+                <li>自动绑定当前机型默认契约，直接配置步数与算力开训</li>
+                <li>实时查看奖励曲线、视频回放并导出可部署 ONNX 策略</li>
+                <li>只读预检保护板卡，安全推进灰度与正式发布</li>
+              </ul>
+              <div class="studio-guest-gate-actions">
+                <button class="button button-primary" id="studio-guest-login-btn" type="button">登录工作区 →</button>
+                <button class="button button-ghost" id="studio-guest-play-btn" type="button">返回体验 OriginMan 舞蹈课堂</button>
+              </div>
+              <button class="studio-guest-peek" id="studio-guest-peek-btn" type="button">仍要浏览只读界面</button>
+            </div>
+          </section>
+
           <section
             class="view-section"
             data-view-section="overview"
             aria-labelledby="overview-title"
           >
             <div class="section-heading section-heading-lean">
-              <div class="overview-page-title"><h2 id="overview-title">通用机器人学习工作台</h2><p>按机型和任务选择仿真录制、策略训练或评测回放。需要真机时，从部署预检开始。</p></div>
+              <div class="overview-page-title"><h2 id="overview-title">机器人学习工作台</h2><p>仿真录制、策略训练、评测对比与 RDK 真机部署。</p></div>
               <span class="section-caption" id="hero-updated">—</span>
             </div>
-            <div class="next-card">
-              <div class="next-card-main">
-                <span class="next-badge">下一步</span>
-                <h3 id="next-action-title">从一个动作任务开始</h3>
-                <p id="next-action-copy">选一个任务，先在仿真里跑起来。</p>
-                <button
-                  class="button button-primary"
-                  id="next-action-button"
-                  type="button"
-                  data-view-target="simulate"
-                >
-                  进入仿真与录制 →
-                </button>
+            <div class="studio-hero-grid">
+              <div class="next-card">
+                <div class="next-card-main">
+                  <span class="next-badge">下一步</span>
+                  <span class="studio-hero-tag" id="studio-hero-robot-tag">OriginMan · 人形机器人</span>
+                  <h3 id="next-action-title">OriginMan 舞蹈课堂</h3>
+                  <p id="next-action-copy">先看教学回放，再选择一支预置舞蹈跑一次快检训练，直接查看评测与 ONNX 策略。</p>
+                  <div class="next-card-actions">
+                    <button
+                      class="button button-primary"
+                      id="next-action-button"
+                      type="button"
+                      data-view-target="simulate"
+                    >
+                      打开舞蹈课堂 →
+                    </button>
+                    <button class="button button-ghost" id="studio-hero-secondary" type="button" data-view-target="train">配置训练</button>
+                    <button class="button button-ghost" id="overview-recent-run" type="button" hidden>打开最近运行</button>
+                  </div>
+                  <div class="studio-hero-specs" id="studio-hero-specs">
+                    <span><strong id="studio-spec-1-val">10 套</strong><small id="studio-spec-1-lbl">示范动作</small></span>
+                    <span><strong id="studio-spec-2-val">50 Hz</strong><small id="studio-spec-2-lbl">物理回放</small></span>
+                    <span><strong id="studio-spec-3-val">ONNX</strong><small id="studio-spec-3-lbl">策略导出</small></span>
+                  </div>
+                </div>
+              </div>
+              <div class="studio-media-stage" id="studio-hero-stage">
+                <div class="studio-media-video-wrap" id="studio-hero-video-wrap">
+                  <div class="studio-media-head">
+                    <span class="studio-media-pill" id="studio-hero-media-badge">交替摆臂 · 100 BPM</span>
+                    <button class="studio-media-link" type="button" data-view-target="simulate">全部 10 套动作 →</button>
+                  </div>
+                  <video
+                    id="studio-hero-video"
+                    autoplay
+                    muted
+                    loop
+                    playsinline
+                    preload="metadata"
+                    poster="./originman-dance-references/alternating-arms/poster.jpg"
+                    src="./originman-dance-references/alternating-arms/replay.mp4"
+                    aria-label="OriginMan 人形机器人仿真演示"
+                  ></video>
+                  <div class="studio-motion-bar" role="group" aria-label="切换 OriginMan 示范动作">
+                    <button class="studio-motion-chip is-active" type="button" data-studio-motion="alternating-arms" data-studio-label="交替摆臂 · 100 BPM">交替摆臂</button>
+                    <button class="studio-motion-chip" type="button" data-studio-motion="arms-overhead" data-studio-label="双臂上举 · 100 BPM">双臂上举</button>
+                    <button class="studio-motion-chip" type="button" data-studio-motion="single-arm-wave" data-studio-label="单臂挥手 · 100 BPM">单臂挥手</button>
+                    <button class="studio-motion-chip" type="button" data-studio-motion="alternating-knee-lift" data-studio-label="交替抬膝 · 100 BPM">交替抬膝</button>
+                    <button class="studio-motion-chip" type="button" data-studio-motion="squat-rise" data-studio-label="下蹲起立 · 100 BPM">下蹲起立</button>
+                  </div>
+                </div>
+                <div class="studio-media-alt" id="studio-hero-alt" hidden>
+                  <span class="studio-media-pill" id="studio-hero-alt-badge">MuJoCo WebGL · 50 Hz</span>
+                  <h4 id="studio-hero-alt-title">MicroDuck 3D 物理仿真</h4>
+                  <p id="studio-hero-alt-copy">无需登录即可在浏览器里试跑参考策略并录制 JSONL 轨迹。</p>
+                  <div class="studio-alt-tasks" id="studio-hero-alt-tasks">
+                    <button class="studio-motion-chip" type="button" data-studio-alt-task="walk">行走</button>
+                    <button class="studio-motion-chip" type="button" data-studio-alt-task="turn">转向</button>
+                    <button class="studio-motion-chip" type="button" data-studio-alt-task="kick">踢球</button>
+                    <button class="studio-motion-chip" type="button" data-studio-alt-task="recover">自恢复</button>
+                  </div>
+                </div>
               </div>
             </div>
             <section class="first-run-path panel" aria-labelledby="first-run-path-title" id="onboard-card">
               <div class="onboard-card-bar">
-                <h2 id="first-run-path-title">上手 · 走完第一个闭环</h2>
+                <h2 id="first-run-path-title">学习闭环</h2>
                 <div class="onboard-meter" aria-hidden="true"><i id="onboard-fill"></i></div>
                 <span class="onboard-count" id="onboard-count">— / 4</span>
               </div>
               <ol class="onboard-list" id="onboard-list">
                 <li class="onboard-item" data-onboard-step="simulate">
                   <span class="onboard-item-no">01</span><span class="onboard-item-dot"></span>
-                  <div class="onboard-item-body"><strong>在仿真中验证</strong><span>运行 MicroDuck 仿真，录制一段可回放轨迹</span></div>
+                  <div class="onboard-item-body"><strong>在仿真中验证</strong><span>运行 MicroDuck 仿真并录制轨迹</span></div>
                   <div class="onboard-item-meta" data-onboard-meta></div>
                 </li>
                 <li class="onboard-item" data-onboard-step="train">
                   <span class="onboard-item-no">02</span><span class="onboard-item-dot"></span>
-                  <div class="onboard-item-body"><strong>发起第一次训练</strong><span>用 starter 模板提交 PPO 任务，跟踪奖励曲线</span></div>
+                  <div class="onboard-item-body"><strong>发起第一次训练</strong><span>使用内置入门模板发起强化学习训练，跟踪奖励曲线</span></div>
                   <div class="onboard-item-meta" data-onboard-meta></div>
                 </li>
                 <li class="onboard-item" data-onboard-step="evaluate">
@@ -432,21 +580,6 @@
                   <div class="onboard-item-meta" data-onboard-meta></div>
                 </li>
               </ol>
-            </section>
-            <section class="platform-scorecard panel" aria-labelledby="platform-scorecard-title">
-              <div class="platform-scorecard-heading">
-                <div><span class="eyebrow">平台健康度</span><h2 id="platform-scorecard-title">研发闭环评分</h2><p>把“能演示”与“能上真机”分开显示，下一步始终有据可依。</p></div>
-                <div class="platform-scorecard-total"><strong id="platform-score-total">—</strong><span>/ 10 软件门槛</span></div>
-              </div>
-              <div class="platform-scorecard-grid" id="platform-scorecard-grid" aria-live="polite"><span class="empty-inline">正在检查契约、训练、评测和设备证据…</span></div>
-              <div class="platform-scorecard-foot"><span id="platform-scorecard-note">真实 X5 运动证据和签名制品会单独计入现场验收。</span><button type="button" class="button button-ghost button-small" data-view-target="records">查看证据记录 →</button></div>
-            </section>
-            <section class="platform-scorecard panel" aria-labelledby="research-loop-title">
-              <div class="platform-scorecard-heading">
-                <div><span class="eyebrow">研究反馈回路</span><h2 id="research-loop-title">闭环指标</h2><p>发起、时延、自主度与边际收益——检验研究回路是否越转越快。</p></div>
-              </div>
-              <div class="platform-scorecard-grid" id="research-loop-grid" aria-live="polite"><span class="empty-inline">正在汇总近 30 天的闭环指标…</span></div>
-              <div class="platform-scorecard-foot"><span id="research-loop-note">口径：近 30 天；发起方未标记的记录不计入占比分母；免审批链长为会话内内存口径。</span></div>
             </section>
             <section class="project-workspace panel" id="project-workspace" aria-labelledby="project-workspace-title">
               <div class="panel-heading panel-heading-lean project-workspace-heading">
@@ -478,6 +611,24 @@
                 <div class="workspace-recent-list" id="workspace-recent-list" aria-live="polite"><span class="empty-inline">加载项目活动…</span></div>
               </div>
             </section>
+            <details class="model-details-fold panel" id="project-readiness">
+              <summary><span class="overview-environment-toggle" aria-hidden="true"><i>⌄</i></span><span><strong>项目就绪度</strong><small>证据完成度与近 30 天的训练指标</small></span></summary>
+              <section class="platform-scorecard panel" aria-labelledby="platform-scorecard-title">
+                <div class="platform-scorecard-heading">
+                  <div><h2 id="platform-scorecard-title">证据完成度</h2><p>按当前工作区已保存的评测、制品和设备检查结果计算。</p></div>
+                  <div class="platform-scorecard-total"><strong id="platform-score-total">—</strong><span>/ 10</span></div>
+                </div>
+                <div class="platform-scorecard-grid" id="platform-scorecard-grid" aria-live="polite"><span class="empty-inline">正在检查契约、训练、评测和设备证据…</span></div>
+                <div class="platform-scorecard-foot"><span id="platform-scorecard-note">真实 X5 运动证据和签名制品会单独计入现场验收。</span><button type="button" class="button button-ghost button-small" data-view-target="records">查看证据记录 →</button></div>
+              </section>
+              <section class="platform-scorecard panel" aria-labelledby="research-loop-title">
+                <div class="platform-scorecard-heading">
+                  <div><span class="eyebrow">研究反馈回路</span><h2 id="research-loop-title">闭环指标</h2><p>发起、时延、自主度与边际收益——检验研究回路是否越转越快。</p></div>
+                </div>
+                <div class="platform-scorecard-grid" id="research-loop-grid" aria-live="polite"><span class="empty-inline">正在汇总近 30 天的闭环指标…</span></div>
+                <div class="platform-scorecard-foot"><span id="research-loop-note">统计范围：近 30 天（不含未标记发起方的记录；连续免审批次数仅统计当前会话）。</span></div>
+              </section>
+            </details>
             <details class="overview-environment" id="overview-environment">
               <summary>
                 <span class="overview-environment-icon" aria-hidden="true">⌘</span>
@@ -560,8 +711,8 @@
             </div>
             <form class="agent-chat-composer" id="agent-chat-form">
               <div class="agent-image-controls">
-                <label class="agent-image-picker"><span>选择图片</span><input id="agent-chat-image" type="file" accept="image/png,image/jpeg" aria-label="选择一张 PNG 或 JPEG 图片" aria-describedby="agent-image-status" disabled /></label>
-                <label class="agent-image-model-label" for="agent-image-model">看图模型<select id="agent-image-model" disabled></select></label>
+                <label class="button button-ghost button-small file-input-button agent-image-picker"><span>选择图片</span><input id="agent-chat-image" type="file" accept="image/png,image/jpeg" aria-label="选择一张 PNG 或 JPEG 图片" aria-describedby="agent-image-status" disabled /></label>
+                <label class="agent-image-model-label" for="agent-image-model"><span>看图模型</span><select id="agent-image-model" disabled></select></label>
                 <span class="agent-image-status" id="agent-image-status" role="status">正在确认看图配置…</span>
               </div>
               <div class="agent-image-preview" id="agent-image-preview" hidden>
@@ -576,12 +727,167 @@
             </form>
           </section>
 
+          <!-- 机型目录：展示服务端机型包（GET /api/v1/duck/catalog/packs），并按服务端
+               给出的 robotTraining 判定提供「开始训练」入口。
+               未读取 / 读取中 / 为空 / 读取失败 四种状态都是下面的静态标记；
+               workbench-robots-view.js 只切换 hidden 并填充列表，读取失败时
+               不会用示例数据代替真实目录。 -->
+          <section
+            class="view-section"
+            data-view-section="robots"
+            hidden
+            aria-labelledby="flow-context-title"
+          >
+            <div class="studio-view-subbar studio-subview-back">
+              <button class="button button-ghost button-small" type="button" data-view-target="overview" data-i18n="← 返回总览">← 返回总览</button>
+              <div class="training-plans-actions">
+                <button class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="simulate" data-i18n="仿真与录制 ↗">仿真与录制 ↗</button>
+                <button class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="records" data-i18n="证据与记录 ↗">证据与记录 ↗</button>
+              </div>
+            </div>
+            <div class="records-layout records-single">
+              <article class="panel robot-catalog-panel" id="robot-catalog-panel" aria-labelledby="robot-catalog-title" aria-busy="false">
+                <div class="panel-heading panel-heading-lean">
+                  <span><small data-i18n="目录与训练入口">目录与训练入口</small><h2 id="robot-catalog-title" data-i18n="平台支持的机器人">平台支持的机器人</h2></span>
+                  <span id="robot-catalog-state" class="state-badge state-neutral" data-i18n="未读取">未读取</span>
+                </div>
+                <p class="small-note" data-i18n="目录由服务端按机型包汇总；数据来自 <code>GET /api/v1/duck/catalog/packs</code>。训练入口同样由服务端判定（<code>robotTraining</code>）：只有平台能直接训练的机型才显示「开始训练」，其余机型写明训练从哪里开始。验证等级取自机型包的声明与归档证据，页面不自行推断：模板级（未验证）= 尚无任何预检或仿真核对；契约验证级 = 契约经板卡预检或仿真核对；真机验证级 = 有已归档的真机现场证据。">目录由服务端按机型包汇总；数据来自 <code>GET /api/v1/duck/catalog/packs</code>。训练入口同样由服务端判定（<code>robotTraining</code>）：只有平台能直接训练的机型才显示「开始训练」，其余机型写明训练从哪里开始。验证等级取自机型包的声明与归档证据，页面不自行推断：模板级（未验证）= 尚无任何预检或仿真核对；契约验证级 = 契约经板卡预检或仿真核对；真机验证级 = 有已归档的真机现场证据。</p>
+                <div class="robot-catalog-toolbar" id="robot-catalog-toolbar" role="group" aria-label="机型筛选" data-i18n-aria-label="机型筛选" hidden>
+                  <label class="field-label robot-catalog-filter"><span data-i18n="形态">形态</span>
+                    <select id="robot-catalog-form"></select>
+                  </label>
+                  <label class="field-label robot-catalog-filter"><span data-i18n="验证等级">验证等级</span>
+                    <select id="robot-catalog-level"></select>
+                  </label>
+                  <label class="field-label robot-catalog-filter"><span data-i18n="语言">语言</span>
+                    <select id="robot-catalog-lang" data-i18n-locked>
+                      <option value="zh-CN">中文</option>
+                      <option value="en">English</option>
+                    </select>
+                  </label>
+                  <button class="button button-ghost button-small" id="robot-catalog-reload" type="button" data-robot-catalog-reload data-i18n="重新读取">重新读取</button>
+                </div>
+                <p class="small-note" id="robot-catalog-status" role="status" aria-live="polite" data-i18n="机型目录尚未读取，因此这里没有显示任何机型。正常情况下进入本页会自动读取；若一直停在这句话，说明目录脚本没有载入，请刷新页面。">机型目录尚未读取，因此这里没有显示任何机型。正常情况下进入本页会自动读取；若一直停在这句话，说明目录脚本没有载入，请刷新页面。</p>
+                <p class="robot-catalog-loading" id="robot-catalog-loading" data-i18n="正在从服务端读取机型包目录，读取完成后在此列出机型。" hidden>正在从服务端读取机型包目录，读取完成后在此列出机型。</p>
+                <div class="robot-catalog-empty" id="robot-catalog-empty" hidden>
+                  <p id="robot-catalog-empty-title"></p>
+                  <p class="small-note" id="robot-catalog-empty-note"></p>
+                  <button class="button button-ghost button-small" id="robot-catalog-clear-filter" type="button" data-i18n="清除筛选" hidden>清除筛选</button>
+                </div>
+                <div class="robot-catalog-error" id="robot-catalog-error" role="alert" hidden>
+                  <strong data-i18n="机型目录读取失败">机型目录读取失败</strong>
+                  <p id="robot-catalog-error-message"></p>
+                  <p data-i18n="在读取成功之前，这里不会显示任何机型，也不会用示例数据代替。下一步：确认服务在线（<code>/healthz</code>）后点「重试」；如果刚新增机型包或修改了 <code>RDK_ROBOT_PACKS_DIR</code>，请先重启服务再重试。">在读取成功之前，这里不会显示任何机型，也不会用示例数据代替。下一步：确认服务在线（<code>/healthz</code>）后点「重试」；如果刚新增机型包或修改了 <code>RDK_ROBOT_PACKS_DIR</code>，请先重启服务再重试。</p>
+                  <button class="button button-ghost button-small" type="button" data-robot-catalog-reload data-i18n="重试">重试</button>
+                </div>
+                <div class="robot-catalog-warnings" id="robot-catalog-warnings" hidden>
+                  <p class="small-note" data-i18n="服务端提示（目录仍可用，但以下问题被如实返回）">服务端提示（目录仍可用，但以下问题被如实返回）</p>
+                  <ul id="robot-catalog-warning-list"></ul>
+                </div>
+                <ul class="robot-catalog-list" id="robot-catalog-list" aria-label="机型列表" data-i18n-aria-label="机型列表"></ul>
+                <section class="sim-context-panel robot-catalog-unclaimed" aria-labelledby="robot-unclaimed-title">
+                  <h3 id="robot-unclaimed-title" class="robot-catalog-subheading" data-i18n="尚未归入机型的契约">尚未归入机型的契约</h3>
+                  <p class="small-note" id="robot-unclaimed-status" data-i18n="目录读取后，这里列出已登记但还没有机型包认领的契约。">目录读取后，这里列出已登记但还没有机型包认领的契约。</p>
+                  <ul class="robot-catalog-id-list" id="robot-unclaimed-list"></ul>
+                </section>
+                <!-- 标准任务成绩单：GET /api/v1/duck/tasks/scoreboard（按账号、只读）。每个任务是一个
+                     具名分组，组内是有序排名（名次就是信息，所以用 ol）。整块在服务端答复前保持隐藏：
+                     未接通读取入口或匿名（401）时不显示、不报错；读取中 / 为空 / 读取失败三种状态
+                     是下面的静态标记，由 workbench-robots-view.js 切换 hidden 并填充排名。 -->
+                <section class="sim-context-panel robot-scoreboard" id="robot-scoreboard" aria-labelledby="robot-scoreboard-title" aria-busy="false" hidden>
+                  <h3 id="robot-scoreboard-title" class="robot-catalog-subheading" data-i18n="标准任务成绩单">标准任务成绩单</h3>
+                  <p class="small-note" data-i18n="同一个标准任务下，每台机型按自己最好的一次评测运行排名。数据来自 <code>GET /api/v1/duck/tasks/scoreboard</code>（按当前账号统计，进入本页时读取）。真实训练运行排在 Mock 运行之前，质量门通过的运行排在其余之前，再比较成功率下界与任务误差（越小越好）。成功率下界取评测归档的置信下界（通用 MJCF 引擎为成功率的 95% Wilson 区间下界）。「基线」是该运行自带的对照评测（零动作或固定种子的基线策略），证据不足以区分时如实写「与基线无法区分」。成绩单读取的是训练运行自带的仿真评测证据，不含真机评测；页面不估算、不补全任何数字。">同一个标准任务下，每台机型按自己最好的一次评测运行排名。数据来自 <code>GET /api/v1/duck/tasks/scoreboard</code>（按当前账号统计，进入本页时读取）。真实训练运行排在 Mock 运行之前，质量门通过的运行排在其余之前，再比较成功率下界与任务误差（越小越好）。成功率下界取评测归档的置信下界（通用 MJCF 引擎为成功率的 95% Wilson 区间下界）。「基线」是该运行自带的对照评测（零动作或固定种子的基线策略），证据不足以区分时如实写「与基线无法区分」。成绩单读取的是训练运行自带的仿真评测证据，不含真机评测；页面不估算、不补全任何数字。</p>
+                  <p class="small-note" id="robot-scoreboard-status" role="status" aria-live="polite"></p>
+                  <p class="robot-catalog-loading" id="robot-scoreboard-loading" data-i18n="正在读取标准任务成绩单，读取完成后在此按任务列出排名。" hidden>正在读取标准任务成绩单，读取完成后在此按任务列出排名。</p>
+                  <div class="robot-catalog-empty" id="robot-scoreboard-empty" hidden>
+                    <p id="robot-scoreboard-empty-title" data-i18n="还没有带评测证据的训练运行。">还没有带评测证据的训练运行。</p>
+                    <p class="small-note" id="robot-scoreboard-empty-note" data-i18n="训练运行完成并归档评测证据后，对应机型会出现在它所做任务的排名里；还没有评测证据的运行不计入。">训练运行完成并归档评测证据后，对应机型会出现在它所做任务的排名里；还没有评测证据的运行不计入。</p>
+                  </div>
+                  <div class="robot-catalog-error" id="robot-scoreboard-error" role="alert" hidden>
+                    <strong data-i18n="成绩单读取失败">成绩单读取失败</strong>
+                    <p id="robot-scoreboard-error-message"></p>
+                    <p data-i18n="在读取成功之前，这里不会显示任何排名，也不会用示例数据代替。下一步：确认服务在线（<code>/healthz</code>）后点「重试读取成绩单」。">在读取成功之前，这里不会显示任何排名，也不会用示例数据代替。下一步：确认服务在线（<code>/healthz</code>）后点「重试读取成绩单」。</p>
+                    <button class="button button-ghost button-small" type="button" data-robot-scoreboard-reload data-i18n="重试读取成绩单">重试读取成绩单</button>
+                  </div>
+                  <div class="robot-catalog-warnings" id="robot-scoreboard-warnings" hidden>
+                    <p class="small-note" data-i18n="以下问题被如实返回（成绩单其余部分仍然可用）">以下问题被如实返回（成绩单其余部分仍然可用）</p>
+                    <ul id="robot-scoreboard-warning-list"></ul>
+                  </div>
+                  <div class="robot-scoreboard-tasks" id="robot-scoreboard-tasks"></div>
+                </section>
+              </article>
+            </div>
+          </section>
+
           <section
             class="view-section"
             data-view-section="simulate"
             hidden
             aria-labelledby="flow-context-title"
           >
+            <div class="studio-originman-view" id="studio-originman-dance" hidden>
+              <div class="studio-originman-stage">
+                <div class="studio-media-head">
+                  <span class="studio-media-pill" id="studio-dance-title">交替摆臂 · 100 BPM · 4 拍</span>
+                  <a class="studio-media-link" href="./originman-dance-references/index.html">回放目录 ↗</a>
+                </div>
+                <video
+                  id="studio-dance-video"
+                  controls
+                  playsinline
+                  preload="metadata"
+                  poster="./originman-dance-references/alternating-arms/poster.jpg"
+                  src="./originman-dance-references/alternating-arms/replay.mp4"
+                  aria-label="OriginMan 舞蹈动作仿真回放"
+                ></video>
+                <div class="studio-motion-bar" role="group" aria-label="选择 OriginMan 示范动作">
+                  <button class="studio-motion-chip is-active" type="button" data-dance-studio-motion="alternating-arms" data-dance-studio-label="交替摆臂 · 100 BPM · 4 拍">交替摆臂</button>
+                  <button class="studio-motion-chip" type="button" data-dance-studio-motion="arms-overhead" data-dance-studio-label="双臂上举 · 100 BPM · 4 拍">双臂上举</button>
+                  <button class="studio-motion-chip" type="button" data-dance-studio-motion="single-arm-wave" data-dance-studio-label="单臂挥手 · 100 BPM · 4 拍">单臂挥手</button>
+                  <button class="studio-motion-chip" type="button" data-dance-studio-motion="alternating-knee-lift" data-dance-studio-label="交替抬膝 · 100 BPM · 4 拍">交替抬膝</button>
+                  <button class="studio-motion-chip" type="button" data-dance-studio-motion="squat-rise" data-dance-studio-label="下蹲起立 · 100 BPM · 4 拍">下蹲起立</button>
+                  <button class="studio-motion-chip" type="button" data-dance-studio-motion="cross-and-open" data-dance-studio-label="交叉展开 · 100 BPM · 4 拍">交叉展开</button>
+                  <button class="studio-motion-chip" type="button" data-dance-studio-motion="open-pose" data-dance-studio-label="张开姿态 · 100 BPM · 4 拍">张开姿态</button>
+                  <button class="studio-motion-chip" type="button" data-dance-studio-motion="side-lean" data-dance-studio-label="侧倾 · 100 BPM · 4 拍">侧倾</button>
+                  <button class="studio-motion-chip" type="button" data-dance-studio-motion="side-tap" data-dance-studio-label="侧点步 · 100 BPM · 4 拍">侧点步</button>
+                  <button class="studio-motion-chip" type="button" data-dance-studio-motion="weight-shift" data-dance-studio-label="重心转移 · 100 BPM · 4 拍">重心转移</button>
+                </div>
+              </div>
+              <aside class="studio-originman-rail">
+                <div class="panel studio-originman-card">
+                  <h3>自然语言编舞与 RL 训练</h3>
+                  <p class="small-note">一句话生成可真机落地的编舞序列，支持增量改舞、3D 预览、自动物理筛查、RTX 5090 强化学习与 RDK X5 一键托管落地。</p>
+                  <div class="studio-originman-actions">
+                    <button class="button button-primary button-block" type="button" data-studio-dance-train="quick">快检跟跳 · 8,192 步 →</button>
+                    <button class="button button-ghost button-block" type="button" data-studio-dance-train="formal">正式长训 · 50 万步 →</button>
+                  </div>
+                </div>
+                <div class="panel studio-originman-card">
+                  <h3>进入核心编舞主线</h3>
+                  <p class="small-note">自然语言编排、动作库微调、RL 续训与真机落地都在同一闭环完成。</p>
+                  <div class="studio-originman-links">
+                    <a class="studio-originman-link" href="./?robot=originman&amp;mode=blocks&amp;focus=nl#train/configure" data-studio-reference-mode="blocks" data-studio-reference-focus="nl"><strong>自然语言编舞与持续改舞（推荐）</strong><span>一句话生成真机稳态舞段，支持多轮自然语言精细微调 →</span></a>
+                    <a class="studio-originman-link" href="./?robot=originman&amp;mode=preset#train/configure" data-studio-reference-mode="preset"><strong>预置舞蹈跟跳</strong><span>从 23 支分级预置舞蹈快速开始并 3D 预览 →</span></a>
+                    <a class="studio-originman-link" href="./?robot=originman&amp;mode=blocks#train/configure" data-studio-reference-mode="blocks"><strong>动作组自由编排</strong><span>按真机安全分级挑选 96 动作拼接序列与曲线抽检 →</span></a>
+                    <a class="studio-originman-link" href="./?robot=originman&amp;mode=upload#train/configure" data-studio-reference-mode="upload"><strong>导入参考轨迹</strong><span>上传 50 Hz NPZ / JSON 并做物理筛查 →</span></a>
+                  </div>
+                </div>
+                <div class="panel studio-originman-card studio-sim-switch-card" id="originman-sim-switch-card">
+                  <h3>切换其他机型仿真场</h3>
+                  <p class="small-note">OriginMan 已在下方提供原版 21-STL 3D 实时操控与 50 Hz 录制工作台；如需体验其他机型，可一键切换。</p>
+                  <div class="studio-sim-switch-actions">
+                    <button class="button button-ghost button-small" type="button" data-switch-sim-product="microduck">MicroDuck 3D 操控与录制 →</button>
+                    <button class="button button-ghost button-small" type="button" data-switch-sim-product="originbot">OriginBot 小车仿真 →</button>
+                  </div>
+                </div>
+              </aside>
+              <section class="originman-sim-studio" id="originman-sim-studio" aria-label="OriginMan 3D 实时仿真操控与录制工作台"></section>
+              <details class="originman-creative-drawer" id="originman-creative-drawer">
+                <summary>可选：从外部素材导入自定义动作（视频动捕 / BGM 卡点 / .d6a / Keypose）</summary>
+                <p class="small-note originman-creative-drawer-note">核心训练主线推荐直接使用上方「自然语言编舞与持续改舞」；如需从本地视频、音乐、原厂 .d6a 动作组或关键帧提取 50 Hz 轨迹，可展开下方素材工坊导入。</p>
+                <section class="originman-creative-lab" id="originman-creative-lab" aria-label="OriginMan 动作创作工坊"></section>
+              </details>
+            </div>
             <div class="module-step-strip" aria-label="仿真工作流">
               <div class="module-step is-current"><span>01</span><div><strong>任务与场景</strong><small>选择动作任务和模型</small></div></div>
               <div class="module-step"><span>02</span><div><strong>仿真运行</strong><small>观察动作和实时状态</small></div></div>
@@ -628,6 +934,7 @@
                     </button>
                     <button class="button button-ghost button-small" type="button" data-view-target="station">去连接设备</button>
                     <button class="button button-ghost button-small" type="button" data-view-target="deploy">去选择设备</button>
+                    <button class="button button-ghost button-small" type="button" data-switch-sim-product="microduck">体验 MicroDuck 3D 仿真 →</button>
                     </div>
                     <a
                       id="simulator-gate-install"
@@ -663,7 +970,7 @@
               <details class="panel guide-panel workspace-inspector" open>
                 <summary class="workspace-inspector-summary">
                   <span><small>Inspector</small><strong>任务与动作设置</strong></span>
-                  <span class="workspace-inspector-toggle">展开 <i aria-hidden="true">⌄</i></span>
+                  <span class="workspace-inspector-toggle"><span class="inspector-toggle-open">展开</span><span class="inspector-toggle-close">收起</span> <i aria-hidden="true">⌄</i></span>
                 </summary>
                 <div class="sim-context-panel">
                   <label class="field-label" for="task-select">当前动作任务</label>
@@ -714,16 +1021,31 @@
           <section
             class="view-section"
             data-view-section="train"
-            data-active-train-module="run"
+            data-active-train-module="config"
             hidden
             aria-labelledby="flow-context-title"
           >
             <p class="mobile-desktop-hint" role="note">手机端适合查看训练进度、审批与结果；训练参数配置建议在桌面端完成。</p>
-            <div class="submodule-tabs" role="tablist" aria-label="训练与策略模块">
-              <button class="submodule-tab" type="button" role="tab" id="train-tab-contract" aria-controls="contract-fold" aria-selected="false" data-train-module-tab="contract">模型与契约<small>Manifest 与兼容性</small></button>
-              <button class="submodule-tab" type="button" role="tab" id="train-tab-config" aria-controls="train-module-config" aria-selected="false" data-train-module-tab="config">训练配置<small>算法、算力与续训</small></button>
-              <button class="submodule-tab is-active" type="button" role="tab" id="train-tab-run" aria-controls="train-module-run-model" aria-selected="true" data-train-module-tab="run">Run 与进度<small>提交任务与实时曲线</small></button>
-
+            <div class="studio-view-subbar">
+              <div class="submodule-tabs" role="tablist" aria-label="训练与策略模块">
+                <button class="submodule-tab is-active" type="button" role="tab" id="train-tab-config" aria-controls="train-module-config" aria-selected="true" data-train-module-tab="config">训练配置<small>算法、算力与续训</small></button>
+                <button class="submodule-tab" type="button" role="tab" id="train-tab-run" aria-controls="train-module-run-model" aria-selected="false" data-train-module-tab="run">Run 与进度<small>提交任务与实时曲线</small></button>
+                <button class="submodule-tab" type="button" role="tab" id="train-tab-contract" aria-controls="contract-fold" aria-selected="false" data-train-module-tab="contract">模型契约（高级）<small>Manifest 与兼容性</small></button>
+              </div>
+              <button class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="resources">算力资源 ↗</button>
+            </div>
+            <div class="view-tip-bar" data-view-tip="train" role="note">
+              <span class="view-tip-badge" aria-hidden="true">指南</span>
+              <p class="view-tip-text">新手建议：标准机型已内置默认模型，先用「快检 / 冒烟」跑通链路并看回放，再提高至正式步数。</p>
+              <div class="view-tip-actions">
+                <button
+                  class="button button-ghost button-small"
+                  type="button"
+                  data-tip-ask-agent
+                  data-tip-prompt="请结合当前选中的机型，帮我推荐合适的训练档位、步数预算和可用算力，并说明提交训练的步骤。"
+                >✦ 问 Agent</button>
+                <button class="view-tip-dismiss" type="button" data-tip-dismiss title="隐藏所有页内引导条（可从顶栏 ? 随时恢复）">不再提示</button>
+              </div>
             </div>
             <details class="panel contract-fold" id="contract-fold" data-train-module="contract" role="tabpanel" aria-labelledby="train-tab-contract">
               <summary>
@@ -741,18 +1063,18 @@
                   <select id="originman-contract-template" aria-label="选择训练任务契约">
                     <option value="dance" selected>舞蹈编排 · PPO（默认）</option>
                     <option value="">请选择其他任务</option>
-                    <option value="recovery">受扰恢复 · SAC</option>
                   </select>
                   <button class="button button-primary button-small" id="originman-use-contract" type="button" disabled>使用所选任务契约</button>
                 </div>
                 <p class="small-note" id="originman-contract-status" role="status"></p>
+                <p class="small-note"><button class="button button-ghost button-small" type="button" data-originman-configure>前往参考动作库编舞与舵机标定 →</button></p>
               </section>
                 <div class="panel-heading panel-heading-lean"><h2>登记模型版本</h2>
                   <small class="panel-tip" id="contract-panel-tip">推荐：载入当前产品模板 → 登记版本</small>
                 </div>
                 <div class="editor-actions">
                   <button
-                      class="button button-primary button-small"
+                      class="button button-ghost button-small"
                       id="template-button"
                       type="button"
                     >
@@ -799,7 +1121,7 @@
                     <span class="overview-environment-toggle" aria-hidden="true"><i>⌄</i></span>
                     <span>
                       <strong>契约检查清单</strong>
-                      <small>登记时自动校验；不满足时登记被拒绝（FAIL-CLOSED）</small>
+                      <small>登记时自动校验；不满足条件将阻止登记</small>
                     </span>
                   </summary>
                   <ul class="contract-check-list">
@@ -848,47 +1170,7 @@
                     </button>
                   </div>
                 </div>
-                <details class="model-details-fold" id="model-details-fold">
-                  <summary>
-                    <span class="overview-environment-toggle" aria-hidden="true"><i>⌄</i></span>
-                    <span>
-                      <strong>契约与参考制品</strong>
-                      <small>查看输入输出和兼容性；训练权重在对应 Run 中查看</small>
-                    </span>
-                  </summary>
-                  <div class="model-details-body">
-                    <div class="model-summary" id="model-summary">
-                      <div class="empty-inline">等待模型台账加载</div>
-                    </div>
-                    <div class="artifact-list" id="artifact-list"></div>
-                    <div class="compatibility-list" id="compatibility-list"></div>
-                  </div>
-                </details>
-                <section id="originman-run-actions" aria-label="OriginMan 训练与运行记录" hidden>
-                  <div class="model-actions">
-                    <button class="button button-primary button-small" id="originman-configure-training" type="button">准备训练配置</button>
-                    <button class="button button-primary button-small" id="originman-submit-dance" type="button" hidden>提交本轮舞蹈训练</button>
-                    <button class="button button-ghost button-small" id="originman-recovery-class" type="button" hidden>打开受扰恢复课堂</button>
-                  </div>
-                  <p class="small-note" id="originman-run-action-hint" role="status"></p>
-                  <div class="model-actions">
-                    <label class="field-label" for="originman-run-select">选择训练 Run</label>
-                    <select id="originman-run-select"><option value="">请选择 Run</option></select>
-                    <a class="button button-ghost button-small" id="originman-run-open" hidden>查看本轮评测、制品与回放</a>
-                  </div>
-                  <p class="small-note" id="originman-run-selection-hint" role="status"></p>
-                </section>
-                <div class="model-actions">
-                  <button class="button button-ghost" id="browser-run-button" type="button">
-                    浏览器回放</button
-                  ><button class="button button-primary" id="local-run-button" type="button">
-                    发起本地强化学习训练</button
-                  ><button class="button button-ghost" id="robogo-run-button" type="button">
-                    登记 RoboGo 训练
-                  </button>
-                </div>
-                <p class="action-block-hint" id="run-action-hint" role="status" aria-live="polite">选择模型后可提交训练或回放。</p>
-                <div class="run-progress-card" id="run-progress-card" hidden>
+                <div class="run-progress-card" id="run-progress-card" tabindex="-1" aria-labelledby="run-progress-title" hidden>
                   <div class="run-progress-heading">
                     <div>
                       <strong id="run-progress-title">等待训练任务</strong>
@@ -942,66 +1224,320 @@
                   <div class="run-progress-warning" id="run-progress-warning" hidden>
                     Mock 只验证协议和台账，不会生成可部署模型。
                   </div>
-                  <button
-                    class="button button-ghost button-small"
-                    id="run-progress-detail"
-                    type="button"
-                  >
-                    查看运行详情 →
+                  <div class="training-plans-actions">
+                    <button class="button button-primary button-small" id="run-progress-replay" type="button" hidden>查看本次回放</button>
+                    <button class="button button-ghost button-small" id="run-progress-detail" type="button">运行详情与制品</button>
+                  </div>
+                  <p class="small-note" id="run-progress-replay-note" hidden></p>
+                </div>
+                <details class="model-details-fold" id="model-details-fold">
+                  <summary>
+                    <span class="overview-environment-toggle" aria-hidden="true"><i>⌄</i></span>
+                    <span>
+                      <strong>契约与参考制品</strong>
+                      <small>查看输入输出和兼容性；训练权重在对应 Run 中查看</small>
+                    </span>
+                  </summary>
+                  <div class="model-details-body">
+                    <div class="model-summary" id="model-summary">
+                      <div class="empty-inline">等待模型台账加载</div>
+                    </div>
+                    <div class="artifact-list" id="artifact-list"></div>
+                    <div class="compatibility-list" id="compatibility-list"></div>
+                  </div>
+                </details>
+                <section id="originman-run-actions" aria-label="OriginMan 训练与运行记录" hidden>
+                  <div class="model-actions">
+                    <button class="button button-primary button-small" id="originman-configure-training" type="button">用参考动作库编舞并配置训练</button>
+                  </div>
+                  <p class="small-note" id="originman-run-action-hint" role="status"></p>
+                  <div class="model-actions">
+                    <label class="field-label" for="originman-run-select">选择训练 Run</label>
+                    <select id="originman-run-select"><option value="">请选择 Run</option></select>
+                    <a class="button button-ghost button-small" id="originman-run-open" hidden>查看本轮评测、制品与回放</a>
+                  </div>
+                  <p class="small-note" id="originman-run-selection-hint" role="status"></p>
+                </section>
+                <div class="model-actions">
+                  <button class="button button-ghost" id="browser-run-button" type="button">
+                    浏览器回放</button
+                  ><button class="button button-primary" id="local-run-button" type="button">
+                    发起本地强化学习训练</button
+                  ><button class="button button-ghost" id="robogo-run-button" type="button">
+                    登记 RoboGo 训练
                   </button>
                 </div>
+                <p class="action-block-hint" id="run-action-hint" role="status" aria-live="polite">选择模型后可提交训练或回放。</p>
                 <details class="training-controls" id="train-module-config" data-train-module="config" role="tabpanel" aria-labelledby="train-tab-config">
                   <summary>训练参数与续训</summary>
-                  <div class="panel-heading panel-heading-lean config-module-heading"><h2>训练配置</h2><small class="panel-tip">选算法、档位与算力；提交后在「Run 与进度」看曲线和日志</small></div>
-                  <section class="training-plans dance-goal" id="originman-goal-editor" aria-label="训练目标" hidden>
-                    <label class="field-label" for="originman-training-goal">训练目标</label>
-                    <select id="originman-training-goal">
-                      <option value="originman-dance" selected>舞蹈编排 · PPO（默认）</option>
-                      <option value="">请选择目标</option>
-                    </select>
-                    <div id="originman-dance-fields" hidden>
-                      <div class="dance-goal-fields">
-                        <label>舞段名称 <input id="originman-dance-title" maxlength="80" value="左右交替摆臂"></label>
-                        <label>节奏（BPM） <input id="originman-dance-bpm" type="number" min="80" max="140" step="any" value="100"></label>
-                        <label>训练步数 <input id="originman-dance-steps" type="number" min="8192" max="2000000" step="1" value="8192" aria-describedby="originman-dance-budget-help"></label>
-                        <label>并行仿真环境 <input id="originman-dance-num-envs" type="number" min="1" max="64" step="1" value="64"></label>
-                        <label>随机种子 <input id="originman-dance-seed" type="number" min="0" max="2147483647" step="1" value="7"></label>
+                  <div class="panel-heading panel-heading-lean config-module-heading">
+                    <div><h2>训练参数</h2><small class="panel-tip" id="training-config-context">正在读取模型和任务…</small></div>
+                    <div id="training-config-submit-panel">
+                      <div class="training-plans-actions">
+                        <button class="button button-primary" id="training-config-submit" type="button" disabled>检查并提交训练</button>
+                        <button class="button button-ghost button-small" id="training-config-options" type="button">更换模型或训练方式</button>
                       </div>
-                      <p class="small-note" id="originman-dance-budget-help">8192 步用于快检。可以用 500000 步做正式训练，动作表现以评测为准。</p>
-                      <div id="originman-dance-sections"></div>
-                      <button class="button button-ghost button-small" id="originman-dance-add" type="button">添加舞段</button>
-                      <p class="small-note" id="originman-dance-error" aria-live="polite"></p>
-                      <p class="small-note">下方选择支持舞蹈训练的算力。设好后可保存方案，或到「Run 与进度」确认提交。</p>
+                      <p class="small-note" id="training-config-submit-hint" role="status"></p>
                     </div>
-                  </section>
-                  <section class="training-plans" id="training-plans" aria-label="训练方案">
-                    <div class="training-plans-actions">
-                      <div class="training-plans-picker">
-                        <label class="field-label" for="training-plan-select">训练方案</label>
-                        <select id="training-plan-select"><option value="">选择已保存方案</option></select>
-                      </div>
-                      <button class="button button-ghost button-small" id="training-plan-load" type="button" disabled>加载</button>
-                      <button class="button button-primary button-small" id="training-plan-save" type="button">保存为新方案</button>
-                      <button class="button button-ghost button-small" id="training-plan-copy" type="button" disabled>另存为</button>
-                      <button class="button button-ghost button-small" id="training-plan-new" type="button" hidden>取消选中</button>
-                    </div>
-                    <p class="small-note training-plans-status" id="training-plan-status" role="status">保存后可在工作台和 Studio 对话中加载。</p>
-                    <dialog class="training-plans-dialog" id="training-plan-dialog" aria-labelledby="training-plan-dialog-title">
-                      <form id="training-plan-form">
-                        <h2 id="training-plan-dialog-title">保存训练方案</h2>
-                        <label class="field-label" for="training-plan-name">方案名称</label>
-                        <input class="training-plans-name" id="training-plan-name" type="text" maxlength="64" required autofocus placeholder="例如 PPO 快检">
-                        <p class="small-note">只保存当前参数。开始训练需单独提交。</p>
-                        <p id="training-plan-form-error" role="alert"></p>
-                        <div class="training-plans-actions">
-                          <button class="button button-ghost button-small" id="training-plan-cancel" type="button">取消</button>
-                          <button class="button button-primary button-small" id="training-plan-confirm" type="submit">确认保存</button>
+                  </div>
+                  <section class="originman-ref-workbench" id="originman-reference-workbench" aria-label="OriginMan 参考动作库编舞与跟跳训练" hidden>
+                    <p id="reference-login" class="originman-ref-login" role="status" hidden>
+                      <a id="reference-login-link" class="button button-ghost button-small" href="./login">登录后可选择算力并提交跟跳训练</a>
+                    </p>
+                    <section id="reference-nl-card" class="originman-ref-card originman-nl-card" aria-labelledby="reference-nl-heading">
+                      <div class="originman-ref-head">
+                        <div>
+                          <h3 id="reference-nl-heading">自然语言编舞与持续改舞</h3>
+                          <p class="small-note">一句话从零编排，或对当前舞段连续发指令迭代（如“放慢更稳”“第 2 段换挥臂”“结尾加鞠躬”），自动匹配真机稳态动作并实时 3D 预览。</p>
                         </div>
+                        <span id="reference-nl-tier-pill" class="originman-tier-badge" data-tier="tier1">T1 真机首秀推荐</span>
+                      </div>
+                      <div id="reference-handoff-banner" class="originman-handoff-banner" role="status" hidden></div>
+                      <div class="originman-nl-input-row">
+                        <label class="originman-ref-field originman-ref-field-grow" for="reference-nl-prompt">
+                          <span>自然语言编舞 / 改舞指令</span>
+                          <input id="reference-nl-prompt" type="text" maxlength="240" placeholder="例如：编一段 15 秒真机首秀迎宾舞，开头打招呼，中间欢呼摆臂，结尾鞠躬致谢" />
+                        </label>
+                      </div>
+                      <div class="originman-nl-chips" role="group" aria-label="自然语言编舞快捷指令">
+                        <button type="button" class="button button-ghost button-small originman-nl-chip" data-nl-prompt="帮我编一段 15 秒真机首秀迎宾舞，开头打招呼，中间双臂高举挥臂，结尾鞠躬致谢">真机首秀迎宾舞（15秒稳站）</button>
+                        <button type="button" class="button button-ghost button-small originman-nl-chip" data-nl-prompt="编一段 18 秒活力节奏律动舞，包含挥手、挥臂、原地踏步和欢呼，结尾鞠躬">活力节奏律动 + 致谢</button>
+                        <button type="button" class="button button-ghost button-small originman-nl-chip" data-nl-prompt="编一段 15 秒帅气功夫武术套路，包含寸拳、上勾拳、挥臂横扫，结尾抱拳收势">功夫武术套路</button>
+                        <button type="button" class="button button-ghost button-small originman-nl-chip" data-nl-prompt="把当前舞蹈再放慢更稳一点，拉长过渡，去掉易摔动作">放慢更稳 / 稳态优化</button>
+                        <button type="button" class="button button-ghost button-small originman-nl-chip" data-nl-prompt="结尾加个鞠躬致谢">结尾加鞠躬致谢</button>
+                      </div>
+                      <div class="originman-nl-controls">
+                        <label class="originman-nl-toggle" for="reference-nl-real-safe">
+                          <input id="reference-nl-real-safe" type="checkbox" checked />
+                          <span>真机稳态优先（自动过滤 T3 高摔倒风险动作，过渡 ≥ 0.50s）</span>
+                        </label>
+                        <div class="originman-ref-actions">
+                          <button id="reference-nl-apply" class="button button-primary button-small" type="button">自然语言生成 / 修改并 3D 预览</button>
+                          <button id="reference-nl-train" class="button button-ghost button-small" type="button">生成并直接启动训练 →</button>
+                        </div>
+                      </div>
+                      <div id="reference-nl-feedback" class="originman-nl-feedback" role="status" aria-live="polite" hidden></div>
+                    </section>
+                    <div class="originman-ref-card" role="region" aria-labelledby="reference-mode-heading">
+                      <div class="originman-ref-head">
+                        <div>
+                          <h3 id="reference-mode-heading">参考动作库编舞</h3>
+                          <p class="small-note">选择预置舞蹈、从动作库自由编排，或导入 50 Hz 轨迹。预览并校验后即可在下方选择算力提交训练。</p>
+                        </div>
+                        <span id="reference-motion-source" class="originman-ref-meta" role="status"></span>
+                      </div>
+                      <div class="originman-ref-row">
+                        <label class="originman-ref-field" for="reference-mode">
+                          <span>编排方式</span>
+                          <select id="reference-mode">
+                            <option value="preset" selected>预置舞蹈</option>
+                            <option value="blocks">动作组自由编排</option>
+                            <option value="upload">导入自己的轨迹</option>
+                          </select>
+                        </label>
+                        <button id="reference-motion-retry" class="button button-ghost button-small" type="button" hidden>重新加载动作库</button>
+                      </div>
+                      <div id="reference-motion-panel">
+                        <div id="reference-motion-presets" class="originman-ref-row">
+                          <label class="originman-ref-field originman-ref-field-grow" for="reference-motion-preset">
+                            <span>预置舞蹈</span>
+                            <select id="reference-motion-preset" disabled></select>
+                          </label>
+                          <span id="reference-preset-tier" class="originman-tier-badge" data-tier="tier1" hidden></span>
+                          <button id="reference-motion-show-preset" class="button button-ghost button-small" type="button" disabled>看整支仿真</button>
+                          <button id="reference-motion-train-preset" class="button button-primary button-small" type="button" disabled>用这支训练</button>
+                        </div>
+                        <div id="reference-motion-blocks" class="originman-ref-stack" hidden>
+                          <div class="originman-ref-row">
+                            <label class="originman-ref-field originman-ref-field-grow" for="reference-motion-search">
+                              <span>搜索动作</span>
+                              <input id="reference-motion-search" type="search" placeholder="按名称或分类筛选动作" disabled />
+                            </label>
+                            <label class="originman-ref-field" for="reference-motion-category">
+                              <span>分类</span>
+                              <select id="reference-motion-category" disabled><option value="">全部分类</option></select>
+                            </label>
+                          </div>
+                          <p id="reference-motion-matches" class="small-note" role="status" hidden></p>
+                          <div class="originman-ref-row">
+                            <label class="originman-ref-field originman-ref-field-grow" for="reference-motion-action">
+                              <span>动作</span>
+                              <select id="reference-motion-action" disabled></select>
+                            </label>
+                            <button id="reference-motion-show-action" class="button button-ghost button-small" type="button" disabled>看这个动作</button>
+                            <button id="reference-motion-add" class="button button-primary button-small" type="button" disabled>添加到编排</button>
+                          </div>
+                        </div>
+                        <section id="motion-playback" class="motion-playback" aria-labelledby="motion-playback-title" hidden>
+                          <h4 id="motion-playback-title">仿真预览</h4>
+                          <p role="status" aria-live="polite" class="small-note"></p>
+                          <canvas aria-label="OriginMan 三维仿真画面" hidden></canvas>
+                          <div class="motion-playback-controls" hidden>
+                            <button class="button button-ghost button-small" type="button">播放</button>
+                            <input type="range" min="0" max="0" step="0.02" aria-label="仿真预览进度" />
+                            <output aria-label="当前播放时间"></output>
+                            <label class="originman-ref-inline">倍速 <select><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option></select></label>
+                            <button class="button button-ghost button-small" type="button" data-view-angle="35">正侧视角</button>
+                            <button class="button button-ghost button-small" type="button" data-view-angle="125">背侧视角</button>
+                            <button class="button button-ghost button-small" type="button" data-playback-xray aria-pressed="false">力学 X 光</button>
+                            <button class="button button-ghost button-small" type="button" data-playback-head aria-pressed="false">头部跟拍</button>
+                          </div>
+                          <div id="motion-playback-train-bar" class="originman-ref-actions" hidden>
+                            <button id="motion-playback-train" class="button button-primary button-small" type="button">用这支训练</button>
+                          </div>
+                        </section>
+                        <div id="reference-motion-draft" class="originman-ref-stack" hidden>
+                          <ol id="reference-motion-sequence" class="originman-ref-sequence" aria-label="动作编排顺序"></ol>
+                          <p id="reference-motion-draft-status" class="small-note" role="status"></p>
+                          <details id="reference-motion-unavailable" class="originman-ref-details" hidden>
+                            <summary id="reference-motion-unavailable-summary">暂不可训练的素材</summary>
+                            <ul id="reference-motion-unavailable-list"></ul>
+                          </details>
+                          <div class="originman-ref-row">
+                            <label class="originman-ref-field" for="reference-motion-bpm">
+                              <span>估算拍数用 BPM</span>
+                              <input id="reference-motion-bpm" type="number" min="80" max="140" value="100" aria-describedby="reference-motion-timing-hint" />
+                            </label>
+                            <label class="originman-ref-field" for="reference-motion-transition">
+                              <span>最短过渡秒数</span>
+                              <input id="reference-motion-transition" type="number" min="0" max="2" step="0.02" value="0.4" aria-describedby="reference-motion-timing-hint" />
+                            </label>
+                          </div>
+                          <p id="reference-motion-timing-hint" class="small-note">BPM 仅用于换算拍数，不会改变动作快慢；最短过渡秒数用于相邻动作之间的平滑衔接，速度超限时会自动拉长。</p>
+                        </div>
+                        <p id="reference-motion-estimate" class="small-note"></p>
+                        <div class="originman-ref-actions">
+                          <button id="reference-motion-prepare" class="button button-primary button-small" type="button" disabled>校验编排并准备训练</button>
+                        </div>
+                        <p id="reference-motion-status" class="small-note" role="status" aria-live="polite"></p>
+                        <details id="reference-motion-result" class="originman-ref-details originman-ref-curve-box" hidden>
+                          <summary id="reference-motion-result-summary">查看单关节曲线（可选 · 不影响训练）<span id="reference-motion-summary-meta" class="originman-ref-curve-meta"></span></summary>
+                          <div class="originman-ref-curve-body">
+                            <p id="reference-motion-curve-hint" class="small-note">仅用于抽检动作幅度与过渡是否顺滑，切换这里不会改变训练内容（训练会自动学习全部关节）。</p>
+                            <label class="originman-ref-field" for="reference-motion-joint">
+                              <span>抽检关节</span>
+                              <select id="reference-motion-joint" aria-describedby="reference-motion-curve-hint"></select>
+                            </label>
+                            <div class="originman-ref-curve-frame">
+                              <svg id="reference-motion-curve" viewBox="0 0 400 110" preserveAspectRatio="none" role="img" aria-label="所选关节的目标角度随时间变化曲线">
+                                <line class="originman-ref-curve-zero" x1="5" y1="55" x2="395" y2="55" vector-effect="non-scaling-stroke"></line>
+                                <path data-curve-line fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>
+                              </svg>
+                              <div class="originman-ref-curve-axis" aria-hidden="true">
+                                <span>0 秒</span>
+                                <span>虚线为站姿基准（0°）</span>
+                                <span id="reference-motion-duration"></span>
+                              </div>
+                            </div>
+                            <p id="reference-motion-range" class="small-note"></p>
+                          </div>
+                        </details>
+                      </div>
+                    </div>
+                    <section id="reference-import-section" class="originman-ref-card" aria-labelledby="reference-import-heading" hidden>
+                      <h3 id="reference-import-heading">导入参考轨迹</h3>
+                      <p id="reference-format" class="small-note">支持 50 Hz 的 NPZ 或 JSON。关节位置使用相对站姿的弧度，速度使用弧度/秒。</p>
+                      <div class="originman-ref-row">
+                        <input id="reference-file" type="file" accept=".npz,.json" aria-label="选择参考轨迹文件" aria-describedby="reference-format" disabled />
+                      </div>
+                      <div class="originman-ref-actions">
+                        <button id="reference-example" class="button button-ghost button-small" type="button" disabled>加载示例摆臂</button>
+                        <button id="reference-example-download" class="button button-ghost button-small" type="button" disabled>下载示例 JSON</button>
+                      </div>
+                      <details class="originman-ref-details">
+                        <summary>拼接片段与慢放</summary>
+                        <p class="small-note">按加入顺序拼接，片段之间加入 0.4 秒平滑过渡。慢放后仍以 50 Hz 保存，并重新计算关节速度。</p>
+                        <div class="originman-ref-row">
+                          <label class="originman-ref-field" for="reference-append">
+                            <span>追加轨迹片段</span>
+                            <input id="reference-append" type="file" accept=".npz,.json" disabled />
+                          </label>
+                        </div>
+                        <ol id="reference-clips" aria-label="片段顺序"></ol>
+                        <div class="originman-ref-row">
+                          <label class="originman-ref-field" for="reference-speed">
+                            <span>轨迹速度</span>
+                            <select id="reference-speed" disabled>
+                              <option value="1">原速</option>
+                              <option value="0.75">0.75 倍速</option>
+                              <option value="0.5">0.5 倍速</option>
+                            </select>
+                          </label>
+                          <button id="reference-export" class="button button-ghost button-small" type="button" disabled>下载当前轨迹 JSON</button>
+                        </div>
+                      </details>
+                      <p id="reference-status" class="small-note" role="status" aria-live="polite">正在读取任务配置。</p>
+                      <p id="reference-error" class="originman-ref-error" role="alert" hidden></p>
+                    </section>
+                    <section class="originman-ref-card" aria-labelledby="reference-training-heading">
+                      <h3 id="reference-training-heading">训练与评测</h3>
+                      <form id="reference-form" class="originman-ref-stack">
+                        <div class="originman-ref-row">
+                          <label class="originman-ref-field originman-ref-field-grow" for="reference-worker">
+                            <span>训练 Worker</span>
+                            <select id="reference-worker" required aria-describedby="reference-worker-hint"><option value="">请选择</option></select>
+                          </label>
+                          <button id="reference-worker-check" class="button button-ghost button-small" type="button" disabled>检查连接</button>
+                          <button id="reference-worker-refresh" class="button button-ghost button-small" type="button" disabled>刷新负载</button>
+                        </div>
+                        <div class="originman-ref-row">
+                          <label class="originman-ref-field originman-ref-field-grow" for="reference-steps">
+                            <span>预算</span>
+                            <select id="reference-steps" aria-describedby="reference-budget-hint">
+                              <option value="8192">快检 · 8,192 步</option>
+                              <option value="65536">标准 · 65,536 步</option>
+                              <option value="503808">正式长训 · 50 万步（503,808）</option>
+                              <option value="1998848">整支长训 · 1,998,848 步</option>
+                            </select>
+                          </label>
+                          <label class="originman-ref-field" for="reference-envs">
+                            <span>并行环境</span>
+                            <select id="reference-envs" aria-describedby="reference-budget-hint">
+                              <option>1</option><option>2</option><option>4</option><option>8</option>
+                              <option>16</option><option>32</option><option>64</option>
+                            </select>
+                          </label>
+                        </div>
+                        <p id="reference-budget-hint" class="small-note" role="status">首次体验建议先选「快检」跑通流程，正式出效果再选「标准」或「长训」；并行环境数会随所选算力自动匹配，通常无需改动。</p>
+                        <p id="reference-worker-hint" class="small-note" role="status"></p>
+                        <p id="reference-compute-link" class="small-note" hidden><a href="./?robot=originman#resources">打开执行资源</a></p>
+                        <p id="reference-worker-suggestion-panel" hidden><button id="reference-worker-suggestion" class="button button-primary button-small" type="button"></button></p>
+                        <details id="reference-screen-details" class="originman-ref-details">
+                          <summary>提前筛查或定位问题</summary>
+                          <p class="small-note">训练前会自动检查轨迹。这里也可以提前查看关节超限和首个失败帧。</p>
+                          <div class="originman-ref-actions">
+                            <button id="reference-screen-current" class="button button-ghost button-small" type="button" disabled>筛查当前轨迹</button>
+                            <button id="reference-screen-cancel" class="button button-ghost button-small" type="button" hidden>取消筛查</button>
+                          </div>
+                          <p id="reference-screen-file-control" class="originman-ref-field">
+                            <label for="reference-screen-files">批量筛查轨迹（最多 8 个文件）</label>
+                            <input id="reference-screen-files" type="file" accept=".npz,.json" multiple disabled />
+                          </p>
+                          <p id="reference-screen-status" class="small-note" role="status" aria-live="polite"></p>
+                          <ul id="reference-screen-results" class="originman-ref-screen-list" aria-label="物理筛查结果"></ul>
+                        </details>
+                        <p class="small-note">标准与长训每 32,768 步评测一次，并用评测最佳的检查点生成回放和策略。预置和自由编排跑完所选预算。上传轨迹达标后可提前结束。</p>
+                        <p id="reference-screen-blocker" class="originman-ref-error" role="status" hidden>当前轨迹未通过所选 Worker 的物理筛查。请调整轨迹或重新筛查后再提交。</p>
+                        <p id="reference-training-error" class="originman-ref-error" role="alert" hidden></p>
+                        <div class="originman-ref-actions">
+                          <button id="reference-submit" class="button button-primary" type="submit" disabled>开始仿真训练</button>
+                        </div>
+                        <p id="reference-submit-hint" class="small-note" role="status"></p>
                       </form>
-                    </dialog>
+                    </section>
+                    <details class="originman-ref-details">
+                      <summary>本体资料与实测标定来源</summary>
+                      <p id="reference-calibration" class="small-note"></p>
+                      <div class="originman-case-table">
+                        <table>
+                          <caption>参考文件顺序与舵机对应关系</caption>
+                          <thead><tr><th scope="col">顺序</th><th scope="col">关节</th><th scope="col">舵机通道</th><th scope="col">站姿 PWM</th><th scope="col">方向</th><th scope="col">方向证据</th></tr></thead>
+                          <tbody id="reference-joints"></tbody>
+                        </table>
+                      </div>
+                    </details>
                   </section>
-
-                  <div class="training-grid"><div class="training-field-group" role="group" aria-labelledby="training-group-basic">
+                  <div class="training-grid"><div class="training-field-group" id="training-basic-settings" role="group" aria-labelledby="training-group-basic">
                       <div class="training-group-title" id="training-group-basic">训练设置</div>
                       <label class="field-label" for="training-profile">训练档位<small class="profile-pref-note" data-training-profile-note hidden>已按你上次的选择预选</small></label
                     ><select id="training-profile" aria-label="选择训练档位">
@@ -1009,6 +1545,7 @@
                       <option value="low-vram">低显存 · 64 环境起步</option>
                       <option value="standard" selected>标准 · 1024 环境</option>
                       <option value="high-vram">高显存 · 4096 环境</option></select
+                    ><p class="small-note train-field-hint">首次跑通建议选「冒烟」，确认回放正常后再切「标准」或「高显存」。</p
                     ><label class="field-label" for="training-algorithm">算法</label
                     ><select id="training-algorithm" aria-label="选择强化学习算法">
                       <option value="ppo" selected>PPO · 在策略</option>
@@ -1036,11 +1573,16 @@
                       <optgroup label="研究栈 · 上游原生">
                         <option value="isaac-lab">Isaac Lab · CUDA 主机（含 sim2sim）</option>
                       </optgroup></select
-                    ><label class="field-label" for="compute-resource-select">训练资源</label
-                    ><select id="compute-resource-select" aria-label="选择 GPU 训练资源">
-                      <option value="">服务端默认本地 Worker</option>
-                    </select
                     >
+                    <div id="training-resource-slot">
+                      <div id="training-resource-field" class="training-plans-picker">
+                        <label class="field-label" for="compute-resource-select">训练资源</label>
+                        <select id="compute-resource-select" aria-label="选择训练资源">
+                          <option value="">使用已配置的本地 Worker</option>
+                        </select>
+                        <button class="button button-ghost button-small" id="originman-check-compute" type="button" hidden>检查所选 Worker</button>
+                      </div>
+                    </div>
                     </div>
                     <div class="training-field-group" id="training-demonstrations" hidden role="group" aria-labelledby="training-group-demonstrations">
                       <div class="training-group-title" id="training-group-demonstrations">示教轨迹</div>
@@ -1050,24 +1592,30 @@
                       <label class="field-label"><input id="training-synthetic-smoke" type="checkbox">仅合成冒烟（只允许冒烟档位，不使用示教数据）</label>
                       <button class="button button-ghost button-small" type="button" data-view-target="evaluate" data-flow-child="evaluation-run">去录制或导入示教 →</button>
                     </div>
-                    <div class="training-field-group" role="group" aria-labelledby="training-group-resume">
-                      <div class="training-group-title" id="training-group-resume">续训（可选）</div>
-                      <label class="field-label" for="resume-checkpoint-id"
-                      >续训 checkpoint</label
-                    ><input
-                      id="resume-checkpoint-id"
-                      type="text"
-                      placeholder="checkpoint-1500"
-                      autocomplete="off"
-                    /><label class="field-label" for="resume-artifact-ref"
-                      >续训制品引用</label
-                    ><input
-                      id="resume-artifact-ref"
-                      type="text"
-                      placeholder="artifact://model/checkpoint-1500"
-                      autocomplete="off"
-                    />
-                    </div>
+                    <details class="train-advanced-fold training-resume-fold" id="training-resume-fold">
+                      <summary>
+                        <strong>高级 · 续训与指定 Checkpoint</strong>
+                        <small>首次训练无需填写；从已有权重继续时展开</small>
+                      </summary>
+                      <div class="training-field-group" role="group" aria-labelledby="training-group-resume">
+                        <div class="training-group-title" id="training-group-resume">续训（可选）</div>
+                        <label class="field-label" for="resume-checkpoint-id"
+                        >续训 checkpoint</label
+                      ><input
+                        id="resume-checkpoint-id"
+                        type="text"
+                        placeholder="checkpoint-1500"
+                        autocomplete="off"
+                      /><label class="field-label" for="resume-artifact-ref"
+                        >续训制品引用</label
+                      ><input
+                        id="resume-artifact-ref"
+                        type="text"
+                        placeholder="artifact://model/checkpoint-1500"
+                        autocomplete="off"
+                      />
+                      </div>
+                    </details>
                     <div class="engine-capability-note" id="engine-capability-note" hidden>
                       <span class="engine-capability-name" id="engine-capability-name"></span>
                       <span class="engine-capability-badges" id="engine-capability-badges"></span>
@@ -1075,6 +1623,32 @@
                     </div>
                     <p class="small-note task-engine-mismatch-note" id="task-engine-mismatch-note" hidden></p>
                   </div>
+                  <section class="training-plans" id="training-plans" aria-label="训练方案">
+                    <div class="training-plans-actions">
+                      <div class="training-plans-picker">
+                        <label class="field-label" for="training-plan-select">训练方案</label>
+                        <select id="training-plan-select"><option value="">选择已保存方案</option></select>
+                      </div>
+                      <button class="button button-ghost button-small" id="training-plan-load" type="button" disabled>加载</button>
+                      <button class="button button-ghost button-small" id="training-plan-save" type="button">保存为新方案</button>
+                      <button class="button button-ghost button-small" id="training-plan-copy" type="button" disabled>另存为</button>
+                      <button class="button button-ghost button-small" id="training-plan-new" type="button" hidden>取消选中</button>
+                    </div>
+                    <p class="small-note training-plans-status" id="training-plan-status" role="status">保存后可在工作台和 Studio 对话中加载。</p>
+                    <dialog class="training-plans-dialog" id="training-plan-dialog" aria-labelledby="training-plan-dialog-title">
+                      <form id="training-plan-form">
+                        <h2 id="training-plan-dialog-title">保存训练方案</h2>
+                        <label class="field-label" for="training-plan-name">方案名称</label>
+                        <input class="training-plans-name" id="training-plan-name" type="text" maxlength="64" required autofocus placeholder="例如 PPO 快检">
+                        <p class="small-note">只保存当前参数。开始训练需单独提交。</p>
+                        <p id="training-plan-form-error" role="alert"></p>
+                        <div class="training-plans-actions">
+                          <button class="button button-ghost button-small" id="training-plan-cancel" type="button">取消</button>
+                          <button class="button button-primary button-small" id="training-plan-confirm" type="submit">确认保存</button>
+                        </div>
+                      </form>
+                    </dialog>
+                  </section>
                 </details>
               </article>
 
@@ -1087,11 +1661,27 @@
             hidden
             aria-labelledby="flow-context-title"
           >
-            <div class="submodule-tabs" role="tablist" aria-label="评测与证据模块">
-              <button class="submodule-tab is-active" type="button" role="tab" id="eval-tab-run" aria-controls="evaluation-run-panel" data-view-target="evaluate" data-flow-child="evaluation-run">发起评测<small>指标 · 仿真对照</small></button>
-              <button class="submodule-tab" type="button" role="tab" id="eval-tab-comparison" aria-controls="evaluation-comparison-panel" data-view-target="evaluate" data-flow-child="comparison">结果对比<small>最近 Run 趋势</small></button>
+            <div class="studio-view-subbar">
+              <div class="submodule-tabs" role="tablist" aria-label="评测与证据模块">
+                <button class="submodule-tab is-active" type="button" role="tab" id="eval-tab-run" aria-controls="evaluation-run-panel" data-view-target="evaluate" data-flow-child="evaluation-run">发起评测<small>指标 · 仿真对照</small></button>
+                <button class="submodule-tab" type="button" role="tab" id="eval-tab-comparison" aria-controls="evaluation-comparison-panel" data-view-target="evaluate" data-flow-child="comparison">结果对比<small>最近 Run 趋势</small></button>
+              </div>
+              <button class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="records">全部记录与证据 ↗</button>
             </div>
-            <div class="evaluation-banner">
+            <div class="view-tip-bar" data-view-tip="evaluate" role="note">
+              <span class="view-tip-badge" aria-hidden="true">指南</span>
+              <p class="view-tip-text">先核对多轮成功率与跌倒率，再点「逐帧回放」确认动作细节；没有训练记录也可直接导入 JSONL 轨迹回放。</p>
+              <div class="view-tip-actions">
+                <button
+                  class="button button-ghost button-small"
+                  type="button"
+                  data-tip-ask-agent
+                  data-tip-prompt="请帮我解读当前评测页面的关键指标，并判断最近一次训练是否满足进入只读预检的条件。"
+                >✦ 问 Agent</button>
+                <button class="view-tip-dismiss" type="button" data-tip-dismiss title="隐藏所有页内引导条（可从顶栏 ? 随时恢复）">不再提示</button>
+              </div>
+            </div>
+            <div class="evaluation-banner" id="evaluation-banner" hidden>
               <div class="evaluation-status-mark" id="eval-status-mark">○</div>
               <div>
                 <strong id="eval-run-status">尚未产生评测结果</strong>
@@ -1108,33 +1698,20 @@
                 查看运行记录 →
               </button>
             </div>
-            <div class="evaluation-empty" id="evaluation-empty" hidden>
-              <div class="evaluation-empty-card">
-                <div class="evaluation-empty-head">
-                  <strong>还没有可评测的数据</strong>
-                  <span>页面只展示真实结果，没有数据时不摆空面板占位。</span>
-                </div>
-                <ol class="evaluation-empty-steps">
-                  <li>
-                    <span class="evaluation-empty-step-index">01</span>
-                    <div><strong>发起一次训练或回放</strong><small>训练完成后，指标和运行记录会自动出现在这里</small></div>
-                  </li>
-                  <li>
-                    <span class="evaluation-empty-step-index">02</span>
-                    <div><strong>导入一段遥测证据</strong><small>X5 Agent 或浏览器录制的 JSONL，本地解析不上传</small></div>
-                  </li>
-                  <li>
-                    <span class="evaluation-empty-step-index">03</span>
-                    <div><strong>对比仿真与真机</strong><small>指标卡、效果对比和逐帧回放在有数据后展开</small></div>
-                  </li>
-                </ol>
-                <div class="evaluation-empty-actions">
-                  <button class="button button-ghost" id="evaluation-empty-import" type="button">导入遥测 JSONL</button>
-                  <button class="button button-ghost" data-view-target="train" type="button">去发起训练</button>
-                </div>
+            <section class="evaluation-empty-card" id="evaluation-empty" aria-labelledby="evaluation-empty-title" hidden>
+              <div class="evaluation-empty-head">
+                <h2 id="evaluation-empty-title">还没有评测记录</h2>
+                <p id="evaluation-empty-description">导入一段已有轨迹，或先用示例熟悉回放。</p>
               </div>
-            </div>
-            <div class="evaluation-grid" id="evaluation-run-panel" role="tabpanel" aria-labelledby="eval-tab-run">
+              <div class="evaluation-empty-actions">
+                <button class="button button-primary" id="evaluation-empty-import" type="button">导入轨迹</button>
+                <button class="button button-ghost" id="evaluation-empty-demo" type="button">看回放示例</button>
+                <button class="button button-ghost" id="evaluation-empty-run" type="button">去配置训练</button>
+              </div>
+              <p class="small-note">支持板卡或浏览器录制的 JSONL（≤32 MiB），文件在浏览器内解析。</p>
+              <p class="small-note" id="evaluation-empty-error" role="status" hidden></p>
+            </section>
+            <div class="evaluation-grid" id="evaluation-run-panel" hidden role="tabpanel" aria-labelledby="eval-tab-run">
               <article class="panel metrics-panel">
                 <div class="panel-heading panel-heading-lean"><h2>关键指标</h2>
                 </div>
@@ -1151,7 +1728,7 @@
                 <p class="small-note" id="eval-metrics-note">指标由训练 worker 或 X5 Agent 回写。</p>
               </article>
               <details class="panel comparison-panel workspace-inspector">
-                <summary class="panel-heading panel-heading-lean workspace-inspector-summary"><span><small>Inspector</small><h2>效果对比</h2></span><span class="workspace-inspector-toggle">展开 <i aria-hidden="true">⌄</i></span></summary>
+                <summary class="panel-heading panel-heading-lean workspace-inspector-summary"><span><small>Inspector</small><h2>效果对比</h2></span><span class="workspace-inspector-toggle"><span class="inspector-toggle-open">展开</span><span class="inspector-toggle-close">收起</span> <i aria-hidden="true">⌄</i></span></summary>
                 <div class="comparison-chart" aria-label="仿真与真机效果对比">
                   <div class="chart-row">
                     <span>仿真</span>
@@ -1176,8 +1753,7 @@
               </details>
               <details class="panel originbot-compare-panel workspace-inspector" id="originbot-compare-panel">
                 <summary class="panel-heading panel-heading-lean workspace-inspector-summary"><span><small>Inspector</small><h2>真机实时对照</h2></span>
-                  <a class="panel-caption" id="originbot-dashboard-link" href="./originbot-dashboard.html" target="_blank" rel="noreferrer">完整看板 ↗</a>
-                  <span class="workspace-inspector-toggle">展开 <i aria-hidden="true">⌄</i></span>
+                  <span class="workspace-inspector-toggle"><span class="inspector-toggle-open">展开</span><span class="inspector-toggle-close">收起</span> <i aria-hidden="true">⌄</i></span>
                 </summary>
                 <div class="originbot-compare-body">
                   <div class="originbot-compare-metrics" id="originbot-compare-metrics">
@@ -1188,12 +1764,13 @@
                   </div>
                   <p class="small-note" id="ob-compare-note">
                     上位机页可看实时流；此处为 2 秒轮询快照。bringup 未运行时如实显示「无数据」，不合成。
+                    <a class="panel-caption" id="originbot-dashboard-link" href="./originbot-dashboard.html" target="_blank" rel="noreferrer">完整看板 ↗</a>
                   </p>
                 </div>
               </details>
             </div>
             <div class="evaluation-evidence">
-            <article class="panel run-comparison-panel" id="evaluation-comparison-panel" role="tabpanel" aria-labelledby="eval-tab-comparison">
+            <article class="panel run-comparison-panel" id="evaluation-comparison-panel" hidden role="tabpanel" aria-labelledby="eval-tab-comparison">
               <div class="panel-heading panel-heading-lean">
                 <div><h2 id="run-comparison-title">最近实验对比</h2><p class="panel-subtitle">用同一模型的最近 Run 快速判断趋势</p></div>
                 <span class="panel-caption" id="run-comparison-caption">最近 5 次</span>
@@ -1250,13 +1827,13 @@
             </article>
 
             </div>
-            <section class="panel run-inspector-panel" aria-label="逐帧诊断与同步对照">
+            <section class="panel run-inspector-panel" id="evaluation-inspector" hidden aria-label="逐帧诊断与同步对照">
               <rdk-run-inspector id="run-inspector"></rdk-run-inspector>
             </section>
-            <details class="panel telemetry-panel workspace-inspector" aria-labelledby="telemetry-title" open>
+            <details class="panel telemetry-panel workspace-inspector" id="evaluation-telemetry" aria-labelledby="telemetry-title" hidden open>
               <summary class="panel-heading panel-heading-lean workspace-inspector-summary"><span><small>Inspector</small><h2 id="telemetry-title">遥测回放与证据</h2></span>
                 <span class="state-badge state-neutral" id="telemetry-state">尚未导入</span>
-                <span class="workspace-inspector-toggle">展开 <i aria-hidden="true">⌄</i></span>
+                <span class="workspace-inspector-toggle"><span class="inspector-toggle-open">展开</span><span class="inspector-toggle-close">收起</span> <i aria-hidden="true">⌄</i></span>
               </summary>
               <div class="telemetry-intro">
                 <p>导入 X5 Agent 或浏览器录制的 JSONL（单文件 ≤32 MiB），本地解析、不上传。</p>
@@ -1288,14 +1865,14 @@
                   ><span id="telemetry-timeline-end">0.00s</span>
                 </div>
               </div>
-              <div class="replay-player" id="replay-player" aria-label="逐帧回放播放器">
-                <div class="replay-player-heading"><strong>逐帧回放</strong><span id="replay-status">选择一个运行记录后加载</span></div>
+              <div class="replay-player" id="replay-player" tabindex="-1" role="region" aria-label="逐帧回放播放器">
+                <div class="replay-player-heading"><strong>逐帧回放</strong><span id="replay-status" role="status">选择一个运行记录后加载</span></div>
                 <div class="replay-player-controls">
                   <select id="replay-run-select" aria-label="选择要回放的运行"></select>
                   <button class="button button-primary button-small" id="replay-load-button" type="button">加载回放</button>
                   <button class="button button-ghost button-small" id="replay-play-button" type="button" disabled>▶ 播放</button>
                   <button class="button button-ghost button-small" id="replay-stop-button" type="button" disabled>■ 停止</button>
-                  <label class="replay-speed">倍速 <select id="replay-speed-select"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
+                  <label class="replay-speed">倍速 <select id="replay-speed-select"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
                 </div>
                 <input id="replay-seek" type="range" min="0" max="0" value="0" step="1" disabled aria-label="回放进度" />
                 <div class="replay-player-meta"><span id="replay-frame-label">0 / 0 帧</span><span id="replay-time-label">0.00s</span></div>
@@ -1431,7 +2008,7 @@
                 >
               </div>
             </details>
-            <div class="evaluation-next">
+            <div class="evaluation-next" id="evaluation-next" hidden>
               <span class="next-line" id="evaluation-next-line"></span>
               <strong id="evaluation-next-title">下一步：通过评测后生成 X5 预检计划</strong>
               <button
@@ -1453,38 +2030,66 @@
             hidden
             aria-labelledby="flow-context-title"
           >
-            <div class="submodule-tabs" role="tablist" aria-label="设备与发布模块">
-              <button class="submodule-tab is-active" type="button" role="tab" id="deploy-tab-preflight" aria-controls="preflight-panel" data-view-target="deploy" data-flow-child="preflight">预检与发布<small>只读预检 · NO MOTOR</small></button>
-              <button class="submodule-tab" type="button" role="tab" aria-controls="feedback-panel" data-view-target="deploy" data-flow-child="feedback">运行反馈与回滚<small>上线闸门 · 时间线</small></button>
+            <div class="studio-view-subbar">
+              <div class="submodule-tabs" role="tablist" aria-label="设备与发布模块">
+                <button class="submodule-tab is-active" type="button" role="tab" id="deploy-tab-preflight" aria-controls="preflight-panel" data-view-target="deploy" data-flow-child="preflight">预检与发布<small>只读预检 · 不驱动电机</small></button>
+                <button class="submodule-tab" type="button" role="tab" id="deploy-tab-feedback" aria-controls="feedback-panel" data-view-target="deploy" data-flow-child="feedback">运行反馈与回滚<small>上线闸门 · 时间线</small></button>
+              </div>
+              <button class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="station">设备控制台 ↗</button>
+            </div>
+            <div class="view-tip-bar" data-view-tip="deploy" role="note">
+              <span class="view-tip-badge" aria-hidden="true">安全</span>
+              <p class="view-tip-text">按 ① 探测板型 → ② 生成预检计划 → ③ 执行只读预检 顺序推进；全程只读校验，绝不触发任何电机。</p>
+              <div class="view-tip-actions">
+                <button
+                  class="button button-ghost button-small"
+                  type="button"
+                  data-tip-ask-agent
+                  data-tip-prompt="请帮我检查当前模型与目标板卡是否满足只读预检和上线闸门条件，列出还缺少的步骤。"
+                >✦ 问 Agent</button>
+                <button class="view-tip-dismiss" type="button" data-tip-dismiss title="隐藏所有页内引导条（可从顶栏 ? 随时恢复）">不再提示</button>
+              </div>
             </div>
             <div class="deploy-layout">
               <article class="panel board-panel" id="preflight-panel" role="tabpanel" aria-labelledby="deploy-tab-preflight">
-                <div class="panel-heading panel-heading-lean"><h2>设备预检</h2>
-                  <span class="deploy-safe" lang="en" title="No motor: 只读预检，不会驱动电机">NO MOTOR</span>
+                <div class="panel-heading panel-heading-lean"><h2 tabindex="-1" id="deploy-preflight-title">设备与制品预检</h2>
+                  <span class="deploy-safe">只读检查</span>
                 </div>
-                <div class="deploy-device-select">
-                  <label class="field-label" for="device-select">目标板卡</label>
-                  <select id="device-select" aria-label="选择板卡"></select>
+                <div class="deploy-target-grid">
+                  <div class="deploy-source" id="deploy-source" hidden>
+                    <h3 id="deploy-source-title">本次制品</h3>
+                    <p id="deploy-source-name"></p>
+                    <p class="small-note deploy-source-meta" id="deploy-source-identity"></p>
+                    <button type="button" class="button button-ghost button-small" id="deploy-open-run">返回运行详情</button>
+                  </div>
+                  <div class="deploy-device-select">
+                    <label class="field-label" for="device-select">目标板卡</label>
+                    <select id="device-select" aria-label="选择板卡"></select>
+                    <div class="board-summary" id="board-summary">
+                      <div class="empty-inline">正在读取板卡状态</div>
+                    </div>
+                  </div>
                 </div>
-                <div class="board-summary" id="board-summary">
-                  <div class="empty-inline">没有可用板卡；先在设备管理中登记</div>
+                <ol class="deploy-checks" id="deploy-checks" aria-label="预检步骤"></ol>
+                <div class="deploy-readonly-note" role="note">
+                  <span class="deploy-safe-badge">NO MOTOR</span>
+                  <span>全程只读、绝不给电机上电：按下方 <strong>① → ② → ③</strong> 顺序完成体检，全部通过后再查 <strong>④ 发布条件</strong>。</span>
                 </div>
-                <div class="board-actions">
+                <p class="deploy-action-hint" id="deploy-action-hint" role="status" aria-live="polite">先选择模型和目标板卡，再按 ① 探测板型 → ② 生成预检计划。</p>
+                <div class="board-actions deploy-preflight-actions">
                   <button class="button button-ghost" id="detect-button" type="button">
-                    探测板型</button
-                  ><button class="button button-primary" id="plan-button" type="button">
-                    生成预检计划</button
-                  ><button class="button button-ghost" id="preflight-button" type="button">
-                    执行只读预检
-                  </button>
+                    ① 探测板型</button>
+                  <button class="button button-primary" id="plan-button" type="button">② 生成预检计划</button>
+                  <button class="button button-ghost" id="preflight-button" type="button">③ 执行只读预检</button>
+                  <button class="button button-ghost" id="deploy-release-entry" type="button">④ 查看发布条件</button>
                 </div>
-                <p class="deploy-action-hint" id="deploy-action-hint" role="status" aria-live="polite">先选择模型和目标板卡，再生成只读预检计划。</p>
                 <p class="small-note">
-                  预检只读取架构、系统目录和磁盘信息；不会下发模型、启动节点或驱动电机。
+                  预检读取板端环境并核对制品兼容性。制品下发和设备运行仍须走独立审批。
                 </p>
               </article>
-              <details class="panel deploy-flow-panel workspace-inspector" id="feedback-panel">
-                <summary class="panel-heading panel-heading-lean workspace-inspector-summary"><span><small>Inspector</small><h2>上线闸门</h2></span><span class="panel-caption" id="deploy-flow-caption">按证据推进</span><span class="workspace-inspector-toggle">展开 <i aria-hidden="true">⌄</i></span></summary>
+              <details class="panel deploy-flow-panel workspace-inspector" id="feedback-panel" role="tabpanel" aria-labelledby="deploy-tab-feedback">
+                <summary class="panel-heading panel-heading-lean workspace-inspector-summary"><span><small>Inspector</small><h2>上线闸门</h2></span><span class="panel-caption" id="deploy-flow-caption">按证据推进</span><span class="workspace-inspector-toggle"><span class="inspector-toggle-open">展开</span><span class="inspector-toggle-close">收起</span> <i aria-hidden="true">⌄</i></span></summary>
+                <p class="small-note deploy-source-meta" id="deploy-release-identity" hidden></p>
                 <div class="release-steps">
                   <div class="release-step is-ready" data-release-step="contract">
                     <span class="release-step-index">01</span>
@@ -1502,7 +2107,7 @@
                   </div>
                   <div class="release-step is-locked" data-release-step="canary">
                     <span class="release-step-index">04</span>
-                    <div><strong>受控 Canary</strong><small>需要人工安全确认和双开关</small></div>
+                    <div><strong>灰度试运行（Canary）</strong><small>需要人工安全确认和双开关</small></div>
                   </div>
                   <div class="release-step is-locked" data-release-step="live">
                     <span class="release-step-index">05</span>
@@ -1551,11 +2156,31 @@
             hidden
             aria-labelledby="flow-context-title"
           >
+            <div class="studio-view-subbar studio-subview-back">
+              <button class="button button-ghost button-small" type="button" data-view-target="train">← 返回训练与策略</button>
+              <div class="training-plans-actions">
+                <button class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="records">证据与记录 ↗</button>
+                <button class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="station">设备控制台 ↗</button>
+              </div>
+            </div>
+            <div class="view-tip-bar" data-view-tip="resources" role="note">
+              <span class="view-tip-badge" aria-hidden="true">指南</span>
+              <p class="view-tip-text">2 步极简接入本机 GPU：① 复制安装命令在终端运行一次 → ② 点击「自动发现本机 Agent」保存即可。</p>
+              <div class="view-tip-actions">
+                <button
+                  class="button button-ghost button-small"
+                  type="button"
+                  data-tip-ask-agent
+                  data-tip-prompt="请检查我当前可见的训练算力资源状态，如果没有在线 GPU 请告诉我最省事的接入步骤。"
+                >✦ 问 Agent</button>
+                <button class="view-tip-dismiss" type="button" data-tip-dismiss title="隐藏所有页内引导条（可从顶栏 ? 随时恢复）">不再提示</button>
+              </div>
+            </div>
             <div class="records-layout records-single">
               <details class="panel robogo-panel workspace-inspector" id="train-module-run-robogo">
                 <summary class="panel-heading panel-heading-lean workspace-inspector-summary"><span><small>Inspector</small><h2>算力后端</h2></span>
                   <span id="robogo-state-badge" class="state-badge state-neutral">检查中</span>
-                  <span class="workspace-inspector-toggle">展开 <i aria-hidden="true">⌄</i></span>
+                  <span class="workspace-inspector-toggle"><span class="inspector-toggle-open">展开</span><span class="inspector-toggle-close">收起</span> <i aria-hidden="true">⌄</i></span>
                 </summary>
                 <div class="backend-choice">
                   <div class="backend-choice-card is-primary">
@@ -1590,14 +2215,26 @@
                   >
                 </div>
               </details>
-              <article class="panel compute-resources-panel">
+              <article class="panel compute-resources-panel" id="compute-resources-panel" tabindex="-1">
                 <div class="panel-heading panel-heading-lean">
-                  <div><h2>我的 GPU 训练资源</h2><p class="panel-caption">支持本机 CPU/GPU、SSH 远端服务器和平台 Runner。首次使用可以点击“获取安装命令”，用户只需在自己的终端执行一次；网页随后通过 127.0.0.1 连接 Agent，核心服务器不会接触用户本地 GPU。</p></div>
+                  <div><h2>我的 GPU 训练资源</h2><p class="panel-caption">支持本机 CPU/GPU、SSH 远端服务器和平台 Runner。首次使用可点击“获取安装命令”，只需在你的终端执行一次；网页随后通过 127.0.0.1 连接本机 Agent，核心服务器不会接触你的本地 GPU。</p></div>
                   <span id="compute-resource-count" class="state-badge state-neutral">0 个</span>
                 </div>
-                <div id="compute-resource-list" class="compute-resource-list"><p class="empty-inline">还没有接入 GPU。添加后可在上方训练资源中选择。</p></div>
+                <div id="compute-resource-list" class="compute-resource-list"><p class="empty-inline">还没有接入 GPU。按下方 2 步极简接入后，可在「训练配置」的训练资源下拉框中选用。</p></div>
+                <div class="quick-connect-card" aria-label="2 步快速接入本机 GPU">
+                  <div class="quick-connect-head">
+                    <strong>2 步极简接入（本机 CPU / GPU）</strong>
+                    <span class="small-note">网页仅通过 127.0.0.1 与本机 Agent 通信，无需手填地址</span>
+                  </div>
+                  <div class="quick-connect-actions">
+                    <button class="button button-primary button-small" type="button" id="compute-resource-install">① 复制安装命令</button>
+                    <button class="button button-ghost button-small" type="button" id="compute-resource-autodetect">② 自动发现本机 Agent</button>
+                    <span id="compute-resource-form-status" class="small-note" role="status"></span>
+                  </div>
+                  <pre id="compute-resource-install-command" class="compute-resource-install-command" hidden></pre>
+                </div>
                 <details class="compute-resource-add">
-                  <summary>添加 GPU 或连接远程资源 <small>首次使用或新增 Runner</small></summary>
+                  <summary>高级 · 手动配置 Runner 地址或远程 SSH GPU <small>运维 / 自定义节点</small></summary>
                 <form id="compute-resource-form" class="compute-resource-form">
                   <input id="compute-resource-editing-id" type="hidden" />
                   <div class="compute-resource-form-grid">
@@ -1606,9 +2243,8 @@
                     <label class="field-label">访问令牌<input id="compute-resource-token" type="password" autocomplete="new-password" placeholder="可选" /></label>
                     <label class="field-label">并发任务<input id="compute-resource-concurrency" type="number" min="1" max="32" value="1" /></label>
                   </div>
-                  <div class="compute-resource-form-actions"><button class="button button-ghost button-small" type="button" id="compute-resource-install">获取安装命令</button><button class="button button-ghost button-small" type="button" id="compute-resource-autodetect">自动发现本机 Agent</button><button class="button button-primary button-small" type="submit" id="compute-resource-save">添加 GPU</button><button class="button button-ghost button-small" type="button" id="compute-resource-cancel" hidden>取消编辑</button><span id="compute-resource-form-status" class="small-note" role="status"></span></div>
-                  <pre id="compute-resource-install-command" class="compute-resource-install-command" hidden></pre>
-                  <details class="compute-resource-remote-connect"><summary>连接远程 GPU 服务器（SSH）</summary><div class="compute-resource-remote-grid"><label class="field-label">服务器地址<input id="compute-resource-ssh-host" placeholder="gpu.example.com 或 192.168.1.20" /></label><label class="field-label">SSH 用户<input id="compute-resource-ssh-user" value="root" /></label><label class="field-label">SSH 端口<input id="compute-resource-ssh-port" type="number" min="1" max="65535" value="22" /></label><label class="field-label">远程 Agent 端口<input id="compute-resource-remote-port" type="number" min="1" max="65535" value="19091" /></label><label class="field-label">Worker Token<input id="compute-resource-remote-token" type="password" autocomplete="new-password" /></label><label class="field-label">资源名称<input id="compute-resource-ssh-name" placeholder="我的远程 GPU" /></label></div><button class="button button-ghost button-small" type="button" id="compute-resource-ssh-connect">通过 Agent 建立 SSH 连接</button><span class="small-note">服务器需要已安装 Worker，SSH 密钥由用户电脑上的 Agent 使用；不保存 SSH 密码。</span></details>
+                  <div class="compute-resource-form-actions"><button class="button button-primary button-small" type="submit" id="compute-resource-save">添加 GPU</button><button class="button button-ghost button-small" type="button" id="compute-resource-cancel" hidden>取消编辑</button></div>
+                  <details class="compute-resource-remote-connect"><summary>连接远程 GPU 服务器（SSH）</summary><div class="compute-resource-remote-grid"><label class="field-label">服务器地址<input id="compute-resource-ssh-host" placeholder="gpu.example.com 或 192.168.1.20" /></label><label class="field-label">SSH 用户<input id="compute-resource-ssh-user" value="root" /></label><label class="field-label">SSH 端口<input id="compute-resource-ssh-port" type="number" min="1" max="65535" value="22" /></label><label class="field-label">远程 Agent 端口<input id="compute-resource-remote-port" type="number" min="1" max="65535" value="19091" /></label><label class="field-label">Worker Token<input id="compute-resource-remote-token" type="password" autocomplete="new-password" /></label><label class="field-label">资源名称<input id="compute-resource-ssh-name" placeholder="我的远程 GPU" /></label></div><div class="compute-resource-remote-actions"><button class="button button-ghost button-small" type="button" id="compute-resource-ssh-connect">通过 Agent 建立 SSH 连接</button><span class="small-note">服务器需要已安装 Worker，SSH 密钥由用户电脑上的 Agent 使用；不保存 SSH 密码。</span></div></details>
                 </form>
                 </details>
               </article>
@@ -1621,9 +2257,16 @@
             hidden
             aria-labelledby="flow-context-title"
           >
+            <div class="studio-view-subbar studio-subview-back">
+              <button class="button button-ghost button-small" type="button" data-view-target="evaluate">← 返回评测</button>
+              <div class="training-plans-actions">
+                <button class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="resources">执行资源 ↗</button>
+                <button class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="station">设备控制台 ↗</button>
+              </div>
+            </div>
             <div class="records-layout records-single">
               <article class="panel history-panel">
-                <div class="panel-heading panel-heading-lean"><h2>全部证据与记录</h2>
+                <div class="panel-heading panel-heading-lean"><h2 id="records-panel-title">全部证据与记录</h2>
                   <span class="panel-caption" id="records-count">最近 30 条</span>
                 </div>
                 <div class="records-toolbar" role="toolbar" aria-label="记录筛选">
@@ -1669,12 +2312,35 @@
                     遥测
                     </button>
                   </div>
+                  <select id="record-status-filter" aria-label="按状态筛选记录">
+                    <option value="all" selected>全部状态</option>
+                    <option value="active">运行中</option>
+                    <option value="completed">已完成 / 达标</option>
+                    <option value="failed">失败 / 已取消</option>
+                  </select>
                   <input
                     id="record-search"
                     type="search"
-                    placeholder="搜索任务、Run、模型、状态或设备"
+                    placeholder="搜索任务、运行编号、模型或状态"
                     aria-label="搜索记录"
                   />
+                  <button
+                    class="button button-ghost button-small"
+                    id="records-compare-toggle"
+                    type="button"
+                    aria-expanded="false"
+                  >
+                    多轮对比与排行
+                  </button>
+                </div>
+                <div class="records-compare-panel" id="records-compare-panel" hidden></div>
+                <div class="records-recent" id="records-recent" hidden>
+                  <div class="records-recent-copy">
+                    <span class="small-note">最近完成的运行</span>
+                    <strong id="records-recent-title"></strong>
+                    <span class="small-note" id="records-recent-meta"></span>
+                  </div>
+                  <button class="button button-primary button-small" id="records-recent-open" type="button">查看本次结果</button>
                 </div>
                 <div class="history-list" id="history-list">
                   <div class="empty-state">还没有运行记录。先打开仿真或发起一次训练。</div>
@@ -1690,73 +2356,94 @@
             aria-labelledby="flow-context-title"
           >
             <p class="mobile-desktop-hint" role="note">手机端适合查看设备状态与日志；实时画面和安全控制建议使用桌面端。</p>
-            <div class="submodule-tabs" role="tablist" aria-label="设备控制台模块">
-              <button id="station-tab-devices" aria-controls="station-device-manager" class="submodule-tab is-active" type="button" role="tab" aria-selected="true" data-station-module-tab="devices">设备连接<small>Bridge、板卡与能力</small></button>
-              <button id="station-tab-telemetry" aria-controls="station-module-telemetry-status station-module-telemetry-camera" class="submodule-tab" type="button" role="tab" aria-selected="false" data-station-module-tab="telemetry">遥测概览<small>状态、相机与话题</small></button>
-              <button id="station-tab-control" aria-controls="station-switch-panel station-drive-panel" class="submodule-tab" type="button" role="tab" aria-selected="false" data-station-module-tab="control">安全控制<small>开关、急停与低速控制</small></button>
-              <button id="station-tab-policy" aria-controls="station-policy-panel" class="submodule-tab" type="button" role="tab" aria-selected="false" data-station-module-tab="policy">策略运行时<small>制品加载与策略状态</small></button>
-              <button id="station-tab-diagnostics" aria-controls="station-module-diagnostics-command" class="submodule-tab" type="button" role="tab" aria-selected="false" data-station-module-tab="diagnostics">诊断命令<small>TROS 与系统检查</small></button>
+            <div class="studio-view-subbar">
+              <div class="submodule-tabs" role="tablist" aria-label="设备控制台模块">
+                <button id="station-tab-devices" aria-controls="station-device-manager" class="submodule-tab is-active" type="button" role="tab" aria-selected="true" data-station-module-tab="devices">设备连接<small>Bridge、板卡与能力</small></button>
+                <button id="station-tab-telemetry" aria-controls="station-module-telemetry-status station-module-telemetry-camera" class="submodule-tab" type="button" role="tab" aria-selected="false" data-station-module-tab="telemetry">遥测概览<small>状态、相机与话题</small></button>
+                <button id="station-tab-control" aria-controls="station-switch-panel station-drive-panel" class="submodule-tab" type="button" role="tab" aria-selected="false" data-station-module-tab="control">安全控制<small>开关、急停与低速控制</small></button>
+                <button id="station-tab-policy" aria-controls="station-policy-panel" class="submodule-tab" type="button" role="tab" aria-selected="false" data-station-module-tab="policy">策略运行时<small>制品加载与策略状态</small></button>
+                <button id="station-tab-diagnostics" aria-controls="station-module-diagnostics-command" class="submodule-tab" type="button" role="tab" aria-selected="false" data-station-module-tab="diagnostics">诊断命令<small>TROS 与系统检查</small></button>
+              </div>
+              <div class="training-plans-actions">
+                <button class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="records">证据与记录 ↗</button>
+                <button class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="resources">执行资源 ↗</button>
+                <button class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="deploy">预检与发布 ↗</button>
+              </div>
+            </div>
+            <div class="view-tip-bar" data-view-tip="station" role="note">
+              <span class="view-tip-badge" aria-hidden="true">指南</span>
+              <p class="view-tip-text">推荐先在 RDK Studio 连好板卡后点「刷新设备列表」自动同步；也可生成配对脚本在板卡终端跑一次。空格键随时急停。</p>
+              <div class="view-tip-actions">
+                <button
+                  class="button button-ghost button-small"
+                  type="button"
+                  data-tip-ask-agent
+                  data-tip-prompt="请帮我检查当前板卡连接与健康状态，如果离线请给出最快的配对和排查步骤。"
+                >✦ 问 Agent</button>
+                <button class="view-tip-dismiss" type="button" data-tip-dismiss title="隐藏所有页内引导条（可从顶栏 ? 随时恢复）">不再提示</button>
+              </div>
             </div>
             <div class="station-notice" id="station-notice" role="status" aria-live="polite" hidden>
-              上位机未就绪：未配置板端 agent 或板卡设备。
+              请先连接设备。
             </div>
             <article role="tabpanel" aria-labelledby="station-tab-devices" class="panel station-device-manager" id="station-device-manager" data-station-module="devices">
-              <div class="panel-heading panel-heading-lean"><h2>设备管理</h2>
-                <span class="panel-caption">平台内添加 · 受控连接 · 状态可追踪</span>
-              </div>
-              <p class="station-drive-note" id="station-device-manager-note">
-                在平台内登记板卡并建立受控连接：设备档案、连接状态、心跳、
-                能力检查和后续预检都在本页完成。
-              </p>
-              <div class="station-studio-connect">
-                <div><strong>原生连接设备</strong><small>填写板卡地址并添加，平台会建立受控隧道并读取设备状态。</small></div>
-              </div>
-              <p class="station-device-ssh-hint" id="station-device-ssh-path"><strong>路径 A · 网页内配对</strong>：SSH 可密码登录的板卡，填下表一次完成设备档案与受控隧道。</p>
-              <div class="station-device-add" id="station-device-add">
-                <label for="station-device-host">板卡 IP / 主机名
-                  <input type="text" id="station-device-host" placeholder="例如 board-host.example.internal" spellcheck="false" autocomplete="off" />
-                </label>
-                <label for="station-device-user" data-station-ssh-field>SSH 用户
-                  <input type="text" id="station-device-user" value="root" spellcheck="false" autocomplete="off" />
-                </label>
-                <label for="station-device-password" data-station-ssh-field>SSH 密码（仅本次配对）
-                  <input type="password" id="station-device-password" placeholder="不会保存" autocomplete="new-password" />
-                </label>
-                <label for="station-device-port" data-station-ssh-field>SSH 端口
-                  <input type="number" id="station-device-port" value="22" min="1" max="65535" />
-                </label>
-                <label for="station-device-label">备注（可选）
-                  <input type="text" id="station-device-label" placeholder="OriginBot 演示机" maxlength="120" />
-                </label>
-                <label for="station-device-profile">设备档案
-                  <select id="station-device-profile"><option value="microduck-x5">MicroDuck · X5</option><option value="originbot-x5">OriginBot · X5</option><option value="custom">通用 RDK / 自定义设备</option></select>
-                  <small class="station-device-profile-note" id="station-device-profile-note">按当前产品线自动推荐，可手动改成板端实际档案。</small>
-                </label>
-                <label for="station-device-transport">连接方式
-                  <select id="station-device-transport"><option value="ssh">SSH 隧道</option><option value="bridge">Local Bridge（已配对设备）</option></select>
-                  <small class="station-device-transport-note" id="station-device-transport-note">服务器直连板卡时使用；密码只用于本次建档。</small>
-                </label>
-                <button class="button station-device-add-btn" type="button" id="station-device-add-btn">
-                  添加设备与能力档案
-                </button>
-                <button class="button button-primary station-device-script-btn" type="button" id="station-device-script-btn">生成一键配对脚本（路径 B）</button>
-              </div>
-              <div class="station-connect-script" id="station-connect-script" hidden>
-                <div><strong>首次配对脚本（路径 B）</strong><small>在可访问板卡的终端粘贴运行一次；运行后设备会自动出现在下方列表（本页约每 3 秒刷新），配对完成后的连接、检测和预检均在平台内完成。脚本含一次性配对凭据，请勿转发。</small></div>
-                <textarea id="station-connect-script-text" readonly aria-label="设备连接脚本"></textarea>
-                <button class="button button-ghost button-small" type="button" id="station-connect-script-copy">复制脚本</button>
-              </div>
-              <p class="station-device-ssh-hint" id="station-device-pairing-hint" hidden></p>
-              <div class="station-device-list" id="station-device-list">
-                <span class="station-topic-empty" id="station-device-list-empty">尚未添加设备。</span>
-              </div>
-              <p class="station-device-ssh-hint" id="station-bridge-hint">
-                如果已连接 RDK Studio Local Bridge，设备会在上方板卡选择器中直接出现；无需在这里重复添加 SSH。
-              </p>
-              <p class="station-device-ssh-hint" id="station-device-ssh-hint">
-                提示：RDK Studio 场景不需要填写 SSH。下方 SSH 仅用于服务器能直接访问板卡的独立部署，
-                需要服务器已有密钥或 ssh-agent。
-              </p>
+              <div class="panel-heading panel-heading-lean"><h2>连接设备</h2></div>
+              <p class="station-entry-status" id="station-device-manager-note" role="status">正在查找工作区设备…</p>
+              <details class="station-entry-option" id="station-studio-entry" name="station-connection-method">
+                <summary><strong>① 推荐 · 从 RDK Studio 网页版自动同步</strong><small>复用同账号网页版 Local Bridge，免填 IP / SSH</small></summary>
+                <div class="station-entry-body">
+                  <p>在 RDK Studio 网页版通过「本地 Bridge」连接板卡后回到这里点刷新，设备会变为「Bridge 在线」并自动同步。</p>
+                  <p class="station-device-ssh-hint">提示：RDK Studio 桌面客户端的本机直连（USB / SSH）不会自动同步到网页端。如需连接插在本机电脑上的板卡（如 192.168.127.10），请展开下方「② 本地 Bridge 配对脚本 / 独立直连」生成配对脚本并在本机电脑终端运行一次。</p>
+                  <button class="button button-primary button-small" id="station-device-refresh" type="button">刷新设备列表</button>
+                </div>
+              </details>
+              <details class="station-entry-option" id="station-address-entry" name="station-connection-method">
+                <summary><strong>② 本地 Bridge 配对脚本 / 独立直连</strong><small>本机 Type-C / 内网板卡优先用配对脚本（与 RDK Studio 网页版联动）</small></summary>
+                <div class="station-entry-body">
+                  <p class="station-device-ssh-hint" id="station-device-ssh-path">本机 Type-C（如 192.168.127.10）或局域网板卡：填写 IP、SSH 用户与密码后点「生成配对脚本」，在能访问板卡的本机电脑终端（需 Node.js 22+）运行一次即可上线并与 RDK Studio 网页版联动。「添加直连设备」仅适用于服务器与板卡直接网络互通且已配置免密 SSH 密钥的独立部署（不使用密码框）。</p>
+                  <div class="station-device-add" id="station-device-add">
+                    <label for="station-device-host">板卡 IP / 主机名
+                      <input type="text" id="station-device-host" placeholder="例如 192.168.127.10" spellcheck="false" autocomplete="off" aria-describedby="station-device-pairing-hint" />
+                    </label>
+                    <label for="station-device-user">SSH 用户
+                      <input type="text" id="station-device-user" value="root" spellcheck="false" autocomplete="off" />
+                    </label>
+                    <label for="station-device-password">SSH 密码（仅配对脚本用）
+                      <input type="password" id="station-device-password" placeholder="仅用于生成配对脚本，不保存" autocomplete="new-password" />
+                    </label>
+                    <label for="station-device-port">SSH 端口
+                      <input type="number" id="station-device-port" value="22" min="1" max="65535" />
+                    </label>
+                    <label for="station-device-label">备注（可选）
+                      <input type="text" id="station-device-label" placeholder="OriginMan 演示机" maxlength="120" />
+                    </label>
+                    <label for="station-device-profile">设备档案
+                      <select id="station-device-profile"><option value="microduck-x5">MicroDuck · X5</option><option value="originbot-x5">OriginBot · X5</option><option value="originman-x5">OriginMan · X5</option><option value="rdk-duck-x5">RDK Duck · X5</option><option value="custom">通用 RDK / 自定义设备</option></select>
+                      <small class="station-device-profile-note" id="station-device-profile-note">按当前产品线自动推荐，可手动改成板端实际档案。</small>
+                    </label>
+                    <div class="station-device-add-actions">
+                      <button class="button button-primary station-device-script-btn" type="button" id="station-device-script-btn">生成配对脚本（推荐）</button>
+                      <button class="button button-ghost station-device-add-btn" type="button" id="station-device-add-btn">
+                        添加直连设备（免密 SSH）
+                      </button>
+                    </div>
+                  </div>
+                  <div class="station-connect-script" id="station-connect-script" hidden>
+                    <div><strong>本机 Local Bridge 配对脚本</strong><small>在能访问板卡的本机电脑终端（Mac / Linux / WSL，需 Node.js 22+）粘贴运行一次，请勿在断网板卡内运行。启动后 3 秒内设备会在本页变为「Bridge 在线」，并同步到 RDK Studio 网页版；运行期间保持终端开启。脚本含一次性配对凭据（5 分钟有效），请勿转发。</small></div>
+                    <textarea id="station-connect-script-text" readonly aria-label="设备连接脚本"></textarea>
+                    <button class="button button-ghost button-small" type="button" id="station-connect-script-copy">复制脚本</button>
+                  </div>
+                  <p class="station-device-ssh-hint" id="station-device-pairing-hint" role="status" hidden></p>
+                </div>
+              </details>
+              <div class="station-device-list" id="station-device-list" hidden></div>
+              <details class="station-entry-option station-entry-diagnostics" id="station-connection-diagnostics" hidden>
+                <summary><strong>连接诊断</strong></summary>
+                <div class="station-entry-body">
+                  <p id="station-board-diagnostic" hidden></p>
+                  <p id="station-discovery-diagnostic" hidden></p>
+                </div>
+              </details>
             </article>
             <div class="station-layout">
               <article id="station-module-telemetry-status" role="tabpanel" aria-labelledby="station-tab-telemetry" class="panel station-status-panel" data-station-module="telemetry">
@@ -1868,7 +2555,7 @@
               <details class="panel station-camera-panel workspace-inspector" id="station-module-telemetry-camera" data-station-module="telemetry" role="tabpanel" aria-labelledby="station-tab-telemetry">
                 <summary class="panel-heading panel-heading-lean workspace-inspector-summary"><span><small>Inspector</small><h2>板载相机</h2></span>
                   <span class="panel-caption">MJPEG 流（只读）</span>
-                  <span class="workspace-inspector-toggle">展开 <i aria-hidden="true">⌄</i></span>
+                  <span class="workspace-inspector-toggle"><span class="inspector-toggle-open">展开</span><span class="inspector-toggle-close">收起</span> <i aria-hidden="true">⌄</i></span>
                 </summary>
                 <div class="station-camera-frame">
                   <img
@@ -1900,8 +2587,8 @@
                 <div class="station-switch-rows" id="station-switch-rows">
                   <div class="station-switch-row">
                     <div class="station-switch-info">
-                      <strong>平台 · 驱动金丝雀</strong>
-                      <span class="station-switch-sub">RDK_SIM2REAL_STATION_DRIVE_ENABLED（运行时覆盖）</span>
+                      <strong>平台 · 驱动保护开关</strong>
+                      <span class="station-switch-sub" title="环境变量：RDK_SIM2REAL_STATION_DRIVE_ENABLED">允许网页端发送低速试运行指令（支持运行时切换）</span>
                     </div>
                     <button class="button station-switch-toggle" type="button" id="station-switch-drive" data-switch="drive" aria-pressed="false">
                       开启
@@ -1909,8 +2596,8 @@
                   </div>
                   <div class="station-switch-row">
                     <div class="station-switch-info">
-                      <strong>平台 · 策略运行时</strong>
-                      <span class="station-switch-sub">RDK_SIM2REAL_STATION_POLICY_ENABLED（运行时覆盖）</span>
+                      <strong>平台 · 策略运行时开关</strong>
+                      <span class="station-switch-sub" title="环境变量：RDK_SIM2REAL_STATION_POLICY_ENABLED">允许网页端启停板端推理策略（支持运行时切换）</span>
                     </div>
                     <button class="button station-switch-toggle" type="button" id="station-switch-policy" data-switch="policy" aria-pressed="false">
                       开启
@@ -1935,13 +2622,11 @@
               </article>
 
               <article role="tabpanel" aria-labelledby="station-tab-control" class="panel station-drive-panel" id="station-drive-panel" data-station-module="control">
-                <div class="panel-heading panel-heading-lean"><h2>运动 Canary</h2>
+                <div class="panel-heading panel-heading-lean"><h2>受限运动试运行</h2>
                   <span class="panel-caption">受限驱动 · 双开关 · 速度/时限钳制</span>
                 </div>
-                <p class="station-drive-note" id="station-drive-note">
-                  未启用。受限驱动需要平台与板端两个开关同时开启
-                  （RDK_SIM2REAL_STATION_DRIVE_ENABLED / RDK_SIM2REAL_BOARD_AGENT_ENABLE_DRIVE）；
-                  急停始终可用。
+                <p class="station-drive-note" id="station-drive-note" title="需同时开启 RDK_SIM2REAL_STATION_DRIVE_ENABLED 与 RDK_SIM2REAL_BOARD_AGENT_ENABLE_DRIVE">
+                  未启用。受限低速试运行需要平台侧与板端侧驱动开关同时开启；急停始终可用。
                 </p>
                 <div class="station-control-contract" aria-label="运动控制契约">
                   <div><span>动作映射</span><strong id="station-control-path">策略动作 → /cmd_vel</strong></div>
@@ -2000,11 +2685,8 @@
                 <div class="panel-heading panel-heading-lean"><h2>策略运行时</h2>
                   <span class="panel-caption">ONNX 推理 · 三重开关 · 同一受限通道</span>
                 </div>
-                <p class="station-drive-note" id="station-policy-note">
-                  未启用。策略运动需要平台策略开关、平台驱动开关、板端驱动与策略开关全部开启
-                  （RDK_SIM2REAL_STATION_POLICY_ENABLED / RDK_SIM2REAL_STATION_DRIVE_ENABLED /
-                  RDK_SIM2REAL_BOARD_AGENT_ENABLE_DRIVE / RDK_SIM2REAL_BOARD_AGENT_ENABLE_POLICY）；
-                  策略停止始终可用。
+                <p class="station-drive-note" id="station-policy-note" title="需同时开启四项开关：RDK_SIM2REAL_STATION_POLICY_ENABLED / RDK_SIM2REAL_STATION_DRIVE_ENABLED / RDK_SIM2REAL_BOARD_AGENT_ENABLE_DRIVE / RDK_SIM2REAL_BOARD_AGENT_ENABLE_POLICY">
+                  未启用。策略运动需要平台策略开关、平台驱动开关与板端驱动/策略开关全部开启（悬停查看环境变量名）；策略停止始终可用。
                 </p>
                 <div class="station-policy-controls" id="station-policy-controls" hidden>
                   <div class="station-policy-stage" id="station-policy-stage">
@@ -2013,10 +2695,12 @@
                       <input
                         type="text"
                         id="station-policy-stage-run"
-                        placeholder="训练 runId（如 run-2026-…）"
+                        list="station-policy-stage-runs"
+                        placeholder="选择或输入已完成训练的 runId"
                         spellcheck="false"
                         autocomplete="off"
                       />
+                      <datalist id="station-policy-stage-runs"></datalist>
                       <button class="button button-quiet station-policy-stage-btn" type="button" id="station-policy-stage-btn">
                         下发制品到板端
                       </button>
@@ -2162,7 +2846,81 @@
               </article>
             </div>
           </section>
+          <section
+            class="view-section"
+            data-view-section="admin"
+            hidden
+            aria-labelledby="flow-context-title"
+          >
+            <div class="studio-view-subbar studio-subview-back">
+              <button class="button button-ghost button-small" type="button" data-view-target="overview">← 返回总览</button>
+              <div class="training-plans-actions">
+                <button class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="resources">执行资源 ↗</button>
+              </div>
+            </div>
+            <div class="records-layout records-single">
+              <article class="panel" aria-labelledby="platform-config-title">
+                <div class="panel-heading panel-heading-lean">
+                  <span><small>仅管理员</small><h2 id="platform-config-title">平台配置</h2></span>
+                  <span id="platform-config-state" class="state-badge state-neutral" role="status">加载中</span>
+                </div>
+                <p class="small-note">这里的配置对全部账号立即生效，不需要重启服务。保存前会逐项校验；令牌留空表示保留当前值，「恢复默认」会撤销该项的后台覆盖、回到服务器环境或默认值。</p>
+                <form id="platform-config-form" novalidate>
+                  <div class="platform-config-groups" id="platform-config-groups"></div>
+                  <section class="sim-context-panel" aria-labelledby="platform-config-pool-title">
+                    <h3 id="platform-config-pool-title" class="field-label">课堂共享 GPU 池</h3>
+                    <div id="platform-config-pool" class="platform-config-pool"></div>
+                    <button class="button button-ghost button-small" type="button" id="platform-config-pool-add">添加共享 GPU</button>
+                  </section>
+                  <details class="sim-context-panel" aria-labelledby="platform-config-legacy-title">
+                    <summary id="platform-config-legacy-title" class="field-label">单项共享 GPU（旧版 · 建议优先使用上方共享 GPU 池）</summary>
+                    <div class="platform-config-grid" id="platform-config-legacy"></div>
+                  </details>
+                  <div class="model-actions">
+                    <button class="button button-primary" type="submit" id="platform-config-save">保存并生效</button>
+                    <button class="button button-ghost" type="button" id="platform-config-reload">重新读取</button>
+                  </div>
+                  <p class="small-note" id="platform-config-message" role="status" aria-live="polite"></p>
+                  <ul class="small-note" id="platform-config-errors" hidden></ul>
+                </form>
+              </article>
+              <article class="panel" aria-labelledby="platform-readonly-title">
+                <div class="panel-heading panel-heading-lean"><span><small>只读</small><h2 id="platform-readonly-title">部署绑定</h2></span></div>
+                <p class="small-note">这些项在服务器环境变量里配置，修改后需要重启服务才生效；后台只展示当前值，密钥不回显。Worker（RDK_SIM2REAL_TRAIN_*、LOCAL_WORKER_*、JOB_DIR、MAX_CONCURRENT_JOBS*、MOCK_*）与 BoardAgent 子进程（BOARD_AGENT_ENABLE_*）的环境变量由各自的 systemd 单元配置，不在此处管理。</p>
+                <div id="platform-config-readonly"></div>
+              </article>
+              <article class="panel" aria-labelledby="platform-audit-title">
+                <div class="panel-heading panel-heading-lean"><span><small>审计</small><h2 id="platform-audit-title">变更记录</h2></span></div>
+                <ol class="platform-config-audit" id="platform-config-audit"></ol>
+              </article>
+            </div>
+          </section>
         </main>
+        <aside class="usage-manual" id="usage-manual" aria-labelledby="usage-manual-title" hidden>
+          <header class="usage-manual-header">
+            <h2 id="usage-manual-title" tabindex="-1">图文使用手册</h2>
+            <button class="button button-ghost button-small" id="usage-manual-close" type="button" aria-label="关闭使用手册">× 关闭</button>
+          </header>
+          <div class="usage-manual-tools">
+            <label for="usage-manual-chapter">目录</label>
+            <select id="usage-manual-chapter" disabled>
+              <option value="">跳转到章节…</option>
+            </select>
+            <div class="usage-manual-actions" role="group" aria-label="前往工作台页面">
+              <a href="#simulate/simulate">仿真与录制</a>
+              <a href="#train/configure">训练配置</a>
+              <a href="#train/submit">Run 与进度</a>
+              <a href="#evaluate/evaluation-run">评测回放</a>
+              <a href="#station/devices">设备连接</a>
+              <a href="#deploy/preflight">预检发布</a>
+            </div>
+          </div>
+          <div class="usage-manual-scroll" id="usage-manual-scroll">
+            <p id="usage-manual-status" role="status" hidden></p>
+            <button class="button button-ghost button-small" id="usage-manual-retry" type="button" hidden>重新加载</button>
+            <article id="usage-manual-content"></article>
+          </div>
+        </aside>
       </div>
       <footer class="footer">
         <span>RDK Robot Learning Platform · Robot Learning Workbench</span
@@ -2180,9 +2938,12 @@
         <div>
           <div class="run-detail-title-row"><h2 id="run-detail-title">运行详情</h2><span class="state-badge state-neutral" id="run-detail-status">—</span></div>
         </div>
-        <button class="button button-ghost button-small" id="run-detail-close" type="button">
-          关闭
-        </button>
+        <div class="training-plans-actions">
+          <a class="button button-primary button-small" id="run-detail-open-full" href="./run-detail.html" target="_blank" rel="noopener noreferrer" hidden>新窗口打开完整运行页 ↗</a>
+          <button class="button button-ghost button-small" id="run-detail-close" type="button">
+            关闭
+          </button>
+        </div>
       </div>
       <div id="run-detail-body" class="run-detail-body">
         <div class="empty-inline">选择一条运行记录查看详情。</div>
@@ -2195,7 +2956,7 @@
         </div>
       </div>
       <div class="run-detail-body">
-        <p class="confirm-run-note" id="confirm-action-note" style="white-space: pre-line"></p>
+        <p class="confirm-run-note" id="confirm-action-note"></p>
         <div class="run-detail-grid" id="confirm-action-details" hidden></div>
         <div class="confirm-run-actions">
           <button class="button button-ghost" id="confirm-action-cancel" type="button">取消</button
@@ -2266,6 +3027,115 @@
       <span class="agent-floating-pulse" aria-hidden="true"></span>
     </button>
     <div class="agent-chat-backdrop" id="agent-chat-backdrop" hidden></div>
+    <dialog class="onboarding-card" id="usage-guide" aria-labelledby="usage-guide-title" aria-describedby="usage-guide-intro">
+      <header class="onboarding-card-top">
+        <div>
+          <h2 id="usage-guide-title" tabindex="-1" autofocus>快速上手指引</h2>
+          <p id="usage-guide-intro">按你的硬件起点选一条路线，或展开术语速查；老手可一键关掉页内引导条，专注专业工作台。</p>
+        </div>
+        <div class="onboarding-card-controls">
+          <button class="button button-ghost button-small usage-manual-open" id="usage-manual-open" type="button" aria-controls="usage-manual">完整图文手册 ↗</button>
+          <form method="dialog">
+            <button class="button button-ghost button-small" type="submit" aria-label="关闭使用指引">×</button>
+          </form>
+        </div>
+      </header>
+      <section class="usage-routes" aria-label="按当前起点选择路线">
+        <div class="usage-section-label">按你的起点分流</div>
+        <div class="usage-route-grid">
+          <a class="usage-route-card" href="#simulate/simulate">
+            <span class="usage-route-tag">无硬件 · 3 分钟</span>
+            <strong>先体验仿真与回放</strong>
+            <p>免配置，直接在浏览器看机器人动作回放或录制示例轨迹。</p>
+          </a>
+          <a class="usage-route-card" href="#train/configure">
+            <span class="usage-route-tag">有电脑 / GPU</span>
+            <strong>训出自己的 ONNX 策略</strong>
+            <p>用内置默认模型先跑「快检」验证链路，再切正式步数出效果。</p>
+          </a>
+          <a class="usage-route-card" href="#station/devices">
+            <span class="usage-route-tag">有 RDK 板卡</span>
+            <strong>连接板卡并安全预检</strong>
+            <p>接入 X5 / S600 后先跑只读预检（不触碰电机），过闸门再上线。</p>
+          </a>
+        </div>
+      </section>
+      <div class="usage-section-label">标准 4 步工程闭环（输入 → 产出）</div>
+      <div class="usage-guide-grid">
+        <section class="usage-guide-task">
+          <div class="usage-guide-step-head">
+            <span class="usage-guide-step-num">01</span>
+            <h3>仿真与轨迹准备</h3>
+          </div>
+          <span class="usage-guide-io">输入：任务 / 示范动作 → 产出：可回放轨迹</span>
+          <p>在仿真或课堂里预览动作并录制轨迹；已有外部数据时，也可直接去评测页导入 JSONL。</p>
+          <a class="usage-guide-cta" href="#simulate/simulate">打开仿真与课堂 →</a>
+        </section>
+        <section class="usage-guide-task">
+          <div class="usage-guide-step-head">
+            <span class="usage-guide-step-num">02</span>
+            <h3>配置并提交训练</h3>
+          </div>
+          <span class="usage-guide-io">输入：模型契约 + 算力 → 产出：ONNX 策略</span>
+          <p>标准机型已内置默认模型，直接选档位与算力开训；自定义机型可在<a href="#train/prepare">模型契约</a>调整，缺节点时先去<a href="#resources">算力资源</a>接入。</p>
+          <a class="usage-guide-cta" href="#train/configure">进入训练配置 →</a>
+        </section>
+        <section class="usage-guide-task">
+          <div class="usage-guide-step-head">
+            <span class="usage-guide-step-num">03</span>
+            <h3>评测与逐帧回放</h3>
+          </div>
+          <span class="usage-guide-io">输入：训练 Run → 产出：评测证据与回放</span>
+          <p>对比多轮训练的成功率、奖励曲线与跌倒率，支持逐帧检查遥测回放并导出 ONNX 策略。</p>
+          <a class="usage-guide-cta" href="#evaluate/evaluation-run">查看评测与回放 →</a>
+        </section>
+        <section class="usage-guide-task">
+          <div class="usage-guide-step-head">
+            <span class="usage-guide-step-num">04</span>
+            <h3>真机连接与只读预检</h3>
+          </div>
+          <span class="usage-guide-io">输入：目标板卡 + 制品 → 产出：只读预检收据</span>
+          <p>先在<a href="#station/devices">设备连接</a>接入 RDK 板卡，再执行只读预检（全程不驱动电机），全部通过后受控上线。</p>
+          <a class="usage-guide-cta" href="#deploy/preflight">前往预检与发布 →</a>
+        </section>
+      </div>
+      <details class="usage-glossary" id="usage-glossary">
+        <summary>
+          <strong>核心概念速查</strong>
+          <small>Manifest · 快检 vs 正式训练 · ONNX · 只读预检 · 双开关急停</small>
+        </summary>
+        <dl class="usage-glossary-list">
+          <div>
+            <dt>Manifest 契约</dt>
+            <dd>机器人的「接口体检表」，明确观测维度、关节动作顺序与控制频率，防止策略与本体错配。</dd>
+          </div>
+          <div>
+            <dt>快检 vs 正式训练</dt>
+            <dd>快检（如 8,192 步或冒烟档）几分钟验证配置、算力与回放链路；确认无误后再投正式步数追效果。</dd>
+          </div>
+          <div>
+            <dt>ONNX 策略</dt>
+            <dd>通用推理模型格式；本平台运控策略支持板端 CPU 单线程 50 Hz 运行，无需额外编译即可部署验收。</dd>
+          </div>
+          <div>
+            <dt>只读预检（NO MOTOR）</dt>
+            <dd>真机上线前的安全体检，只读取板型、运行时与文件校验和，绝不给任何执行器上电。</dd>
+          </div>
+          <div>
+            <dt>双开关与急停</dt>
+            <dd>实体控制必须同时开启「驱动开关 + 策略开关」，随时按空格键或点右下角急停即可零速保护。</dd>
+          </div>
+        </dl>
+      </details>
+      <footer class="usage-guide-foot">
+        <div class="usage-guide-foot-meta">
+          <span><kbd>⌘K</kbd> 跳转页面</span>
+          <button class="usage-restore-tips" id="usage-restore-tips" type="button" hidden>恢复页内引导条</button>
+        </div>
+        <button class="button button-primary button-small" id="usage-guide-agent-walkthrough" type="button">✦ 让 Agent 带我走一遍</button>
+      </footer>
+    </dialog>
+
     <!--
       Keep these as classic scripts instead of ES modules.  The standalone
       artifact is also opened directly from file:// during demos/review.  A
@@ -2281,12 +3151,40 @@
     -->
     <script defer src="./telemetry-core.js?v=duck-lab-32"></script>
     <script defer src="./run-inspector-core.js?v=2"></script>
-    <script defer src="./run-inspector.js?v=3"></script>
-    <script defer src="./training-plans.js?v=5"></script>
-    <script defer src="./app.js?v=duck-lab-81"></script>
+    <script defer src="./run-inspector.js?v=5"></script>
+    <script defer src="./training-plans.js?v=10"></script>
+    <script type="module" src="./originman-reference-bridge.mjs?v=7"></script>
+    <script type="module" src="./originman-live-studio.mjs?v=1"></script>
+    <script type="module" src="./originman-creative-lab.mjs?v=2"></script>
+    <script defer src="./workbench-catalog.js?v=1"></script>
+    <script defer src="./workbench-core.js?v=1"></script>
+    <script defer src="./workbench-promotion-view.js?v=1"></script>
+    <script defer src="./workbench-telemetry-view.js?v=1"></script>
+    <script defer src="./workbench-station-view.js?v=1"></script>
+    <script defer src="./workbench-records-view.js?v=1"></script>
+    <script defer src="./i18n.js?v=1"></script>
+    <script defer src="./i18n/en/robots-view.js?v=1"></script>
+    <script defer src="./workbench-robots-view.js?v=2"></script>
+    <dialog class="doctor-dialog" id="preflight-doctor-dialog" aria-labelledby="preflight-doctor-title">
+      <div class="doctor-dialog-shell">
+        <header class="doctor-dialog-head">
+          <h2 id="preflight-doctor-title">全链路一键体检</h2>
+          <div class="doctor-dialog-actions">
+            <button class="button button-ghost button-small" id="preflight-doctor-refresh" type="button">重新体检</button>
+            <form method="dialog">
+              <button class="button button-ghost button-small" type="submit" aria-label="关闭全链路体检">×</button>
+            </form>
+          </div>
+        </header>
+        <div class="doctor-dialog-body" id="preflight-doctor-body"></div>
+      </div>
+    </dialog>
+    <div class="live-sync-toast" id="live-sync-toast" role="status" aria-live="polite" hidden></div>
+    <script defer src="./app.js?v=ux-overhaul-19"></script>
+    <script type="module" src="./live-sync-client.mjs?v=1"></script>
     <script defer src="./visualization-enhancements.js?v=viz-1"></script>
     <script defer src="./capability-workbench.js?v=1"></script>
-    <script defer src="./agent-chat.js?v=agent-19"></script>
-    <script defer src="./onboarding.js?v=onboarding-7"></script>
+    <script defer src="./agent-chat.js?v=agent-22"></script>
+    <script defer src="./onboarding.js?v=onboarding-13"></script>
   </body>
 </html>
