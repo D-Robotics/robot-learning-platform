@@ -318,7 +318,7 @@ const messages = {
     '仅仿真': 'Simulation only',
     '# 1) 板端解压并执行零致动自检（SHA256 + 内置纯 NumPy 50Hz ONNX 推理免装 onnxruntime + 硬件只读）': '# 1) Unpack on the board and run the zero-actuation self-check (SHA256 + built-in pure NumPy 50Hz ONNX inference with no onnxruntime install needed + read-only hardware)',
     '# 2) 若提示 originman_service_active，先停服务再复检': '# 2) If originman_service_active is reported, stop the service first and re-check',
-    '# 3) 现场扶机确认后，先跑谨慎档 --safe（alpha=0.25, speed=0.5）': '# 3) After on-site spotter confirmation, run the cautious mode --safe first (alpha=0.25, speed=0.5)',
+    '# 3) 现场扶机确认后，先跑谨慎档 --safe（alpha=0.25, speed=0.5）': '# 3) After on-site steadying confirmation, run the cautious mode --safe first (alpha=0.25, speed=0.5)',
     '# 4) 跑完后把终端 ACT_STOP 行或 /tmp/run-safe-{shortId}.csv.summary.json 粘贴到下方登记台账': '# 4) When finished, paste the terminal ACT_STOP line or /tmp/run-safe-{shortId}.csv.summary.json below to record it in the ledger',
     '真机迁移需核对同源评测、已发布制品、目标设备和部署预检。': 'Moving to the real robot requires checking the same-source evaluation, published artifacts, target device, and deployment preflight.',
     '当前策略采用 X5 CPU 直接推理（无需 BPU 编译），尚未登记为受控自动加载的可部署制品；可下载上方 X5 CPU 完整部署包由讲师现场扶机确认启动，或连接实体 X5 执行零致动推理时延验收。': 'The current policy runs X5 CPU inference directly (no BPU compilation needed) and is not yet registered as a deployable artifact for controlled auto-loading; download the full X5 CPU deployment package above and have an instructor spot the robot on site to start it, or connect a physical X5 to run the zero-actuation inference latency acceptance.',

@@ -17,7 +17,7 @@
     '切换明暗主题': 'Toggle light/dark theme',
     'OriginMan 舞蹈 Workshop': 'OriginMan Dance Workshop',
     '挑选示范动作预览物理回放，用预置舞蹈或自由编排发起训练，直接导出评测报告与 ONNX 策略。': 'Pick a demonstration motion to preview the physics replay, start training with a preset dance or free choreography, and export evaluation reports and ONNX policies directly.',
-    '开始跟跳练习': 'Start reference tracking practice',
+    '开始跟跳练习': 'Start follow-along practice',
     '查看训练记录': 'View training records',
     '交替摆臂 · OriginMan 仿真回放': 'Alternating Arm Swings · OriginMan simulation replay',
     '100 BPM · 4 拍': '100 BPM · 4 beats',

@@ -27,7 +27,7 @@
     '服务未返回 JSON；请检查登录状态和连接。': 'The service did not return JSON; please check your sign-in status and connection.',
     '响应的运行编号与当前记录不一致，无法加载回放。': 'The run ID in the response does not match the current record; the replay cannot be loaded.',
     '，最大倾角 {value}°': ', max tilt {value}°',
-    '参考跟跳仿真已完成 {value}/{value2} 帧{rmse}{tilt}；该历史 Run 暂无逐帧遥测采样，请打开任务报告查看仿真视频与分段评测。': 'Reference jump-following simulation completed {value}/{value2} frames{rmse}{tilt}; this historical Run has no per-frame telemetry samples yet, so open the task report to view the simulation video and segmented evaluation.',
+    '参考跟跳仿真已完成 {value}/{value2} 帧{rmse}{tilt}；该历史 Run 暂无逐帧遥测采样，请打开任务报告查看仿真视频与分段评测。': 'Reference follow-along simulation completed {value}/{value2} frames{rmse}{tilt}; this historical Run has no per-frame telemetry samples yet, so open the task report to view the simulation video and segmented evaluation.',
     'Run {runId} 没有含有效时间戳的原始遥测，不能绘制诊断。': 'Run {runId} has no raw telemetry with valid timestamps, so diagnostics cannot be plotted.',
     '先选择一个 Run。': 'Select a Run first.',
     '所选 Run 不属于当前项目或产品的可选列表。': 'The selected Run is not in the selectable list for the current project or product.',

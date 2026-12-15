@@ -49,7 +49,7 @@ const messages = {
     '请重新导入参考轨迹。': 'Import the reference trajectory again.',
     '正在检查所选算力。': 'Checking the selected compute resource.',
     '正在刷新算力负载。': 'Refreshing the compute resource load.',
-    'Worker 已连接，跟跳引擎还不可用。请在执行资源中核对引擎配置。': 'The Worker is connected but the reference tracking engine is not available yet. Check the engine configuration under Execution resources.',
+    'Worker 已连接，跟跳引擎还不可用。请在执行资源中核对引擎配置。': 'The Worker is connected but the follow-along engine is not available yet. Check the engine configuration under Execution resources.',
     'Worker 连接失败，请检查执行资源配置。': 'The Worker connection failed; check the execution resource configuration.',
     '无法刷新负载，已保留上次查询结果。': 'The load cannot be refreshed; the last query result is kept.',
     '参考文件大小不能超过 16 MiB。': 'The reference file cannot exceed 16 MiB.',
@@ -74,7 +74,7 @@ const messages = {
     '{note}已返回 {tested}/{entriesLength} 项，通过 {passed} 项。': '{note}{tested}/{entriesLength} returned, {passed} passed.',
     '筛查已取消，': 'Screening cancelled; ',
     '当前轨迹': 'Current trajectory',
-    'OriginMan · 参考轨迹跟跳': 'OriginMan · Reference tracking',
+    'OriginMan · 参考轨迹跟跳': 'OriginMan · Follow-along',
     '平台未返回 Run ID。请保留本页再试。': 'The platform returned no Run ID. Keep this page and try again.',
     '本次提交的筛查结果': 'Screening result of this submission',
     '连接中断，暂未确认是否提交成功。用当前配置再次提交会找回同一任务。': 'The connection was interrupted, so the submission is not confirmed yet. Submitting again with the same configuration finds the same task.',
@@ -90,7 +90,7 @@ const messages = {
     '最近实验': 'the latest experiment',
     '已载入上一轮诊断优化编排，点击「校验编排并准备训练」或继续自然语言微调。': 'The choreography optimised by the last diagnosis is loaded; click "Validate choreography and prepare training" or keep refining it in natural language.',
     'OriginMan 创意轨迹': 'OriginMan creative trajectory',
-    '{label} · 已就绪（{frames} 帧 @50Hz）。登录后即可自动校验并提交跟跳训练。': '{label} · ready ({frames} frames @50Hz). After signing in it is validated automatically and reference tracking training can be submitted.',
+    '{label} · 已就绪（{frames} 帧 @50Hz）。登录后即可自动校验并提交跟跳训练。': '{label} · ready ({frames} frames @50Hz). After signing in it is validated automatically and follow-along training can be submitted.',
 };
 if (globalThis.SimI18n) globalThis.SimI18n.register('en', messages);
 
