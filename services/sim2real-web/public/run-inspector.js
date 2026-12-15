@@ -2,6 +2,17 @@
  * Loaded by a classic script after run-inspector-core.js. The host supplies
  * project-scoped runs/manifests and its mounted API prefix through configure().
  */
+// Message lookup keyed by the Chinese source; see i18n.js. Without the
+// runtime the source is shown as written, placeholders filled.
+function uiText(source, params) {
+  const runtime = globalThis.SimI18n;
+  if (runtime && typeof runtime.t === 'function') return runtime.t(source, params);
+  return params
+    ? source.replace(/\{([A-Za-z_]\w*)\}/g, (whole, name) =>
+        Object.hasOwn(params, name) ? String(params[name]) : whole,
+    )
+    : source;
+}
 (function () {
   'use strict';
   const core = globalThis.RdkRunInspectorCore;
@@ -26,14 +37,17 @@
     return `${Number(value).toFixed(3)}s`;
   }
   function title(run) {
-    const label = run.label || run.summary || run.taskId || run.id || '本地遥测';
+    const label = run.label || run.summary || run.taskId || run.id || uiText('本地遥测');
     return run.id ? `${label} · ${String(run.id).slice(0, 8)}` : label;
   }
   function dimensionLabel(dimension) {
     const raw = String(dimension.name || '');
-    const readable = raw
-      .replace(/^observation\[(\d+)\]$/, '观测通道 #$1')
-      .replace(/^action\[(\d+)\]$/, '动作通道 #$1');
+    const channel = /^(observation|action)\[(\d+)\]$/.exec(raw);
+    const readable = !channel
+      ? raw
+      : channel[1] === 'observation'
+        ? uiText('观测通道 #{index}', { index: channel[2] })
+        : uiText('动作通道 #{index}', { index: channel[2] });
     return dimension.unit ? `${readable} · ${dimension.unit}` : readable;
   }
 
@@ -63,9 +77,9 @@
       if (this.built) return;
       this.built = true;
       this.classList.add('rdk-run-inspector');
-      this.heading = node('h3', '', 'Run 诊断');
+      this.heading = node('h3', '', uiText('Run 诊断'));
       this.note = node('p', 'small-note');
-      this.status = node('p', 'small-note', '选择一个有原始遥测的 Run，或导入本地遥测。');
+      this.status = node('p', 'small-note', uiText('选择一个有原始遥测的 Run，或导入本地遥测。'));
       this.status.setAttribute('role', 'status');
       this.toolbar = node('div', 'run-inspector-toolbar');
       const selectRun = (label) => {
@@ -76,9 +90,9 @@
         this.toolbar.append(wrapper);
         return { wrapper, select };
       };
-      this.first = selectRun('诊断 Run');
-      this.second = selectRun('对照 Run');
-      this.loadButton = button('加载诊断', () => {
+      this.first = selectRun(uiText('诊断 Run'));
+      this.second = selectRun(uiText('对照 Run'));
+      this.loadButton = button(uiText('加载诊断'), () => {
         void this.load(
           this.first.select.value,
           this.options.mode === 'compare' ? this.second.select.value : '',
@@ -86,11 +100,11 @@
       });
       this.toolbar.append(this.loadButton);
       this.clock = node('div', 'run-inspector-clock');
-      this.playButton = button('播放', () => (this.playing ? this.pause() : this.play()));
-      const back = button('上一采样点', () => this.step(-1));
-      const forward = button('下一采样点', () => this.step(1));
+      this.playButton = button(uiText('播放'), () => (this.playing ? this.pause() : this.play()));
+      const back = button(uiText('上一采样点'), () => this.step(-1));
+      const forward = button(uiText('下一采样点'), () => this.step(1));
       this.speed = node('select');
-      this.speed.setAttribute('aria-label', '回放速度');
+      this.speed.setAttribute('aria-label', uiText('回放速度'));
       for (const value of [0.25, 0.5, 1, 2, 4]) {
         const option = node('option', '', `${value}×`);
         option.value = String(value);
@@ -104,7 +118,7 @@
         forward,
         this.speed,
         this.position,
-        button('下载当前 Run CSV', () => this.exportCsv()),
+        button(uiText('下载当前 Run CSV'), () => this.exportCsv()),
       );
       this.scrub = node('input');
       this.scrub.type = 'range';
@@ -112,7 +126,7 @@
       this.scrub.max = '0';
       this.scrub.step = '0.001';
       this.scrub.value = '0';
-      this.scrub.setAttribute('aria-label', '统一经过时间：相机、奖励、观测、动作与事件');
+      this.scrub.setAttribute('aria-label', uiText('统一经过时间：相机、奖励、观测、动作与事件'));
       this.scrub.addEventListener('input', () => {
         this.pause();
         this.seek(Number(this.scrub.value));
@@ -161,7 +175,7 @@
         this.elapsed = 0;
         this.panes.replaceChildren();
         this.loadButton.disabled = false;
-        this.status.textContent = '项目或产品已切换，请重新选择 Run。';
+        this.status.textContent = uiText('项目或产品已切换，请重新选择 Run。');
       }
       for (const { select } of [this.first, this.second]) {
         const previous = select.value;
@@ -169,7 +183,7 @@
         const empty = node(
           'option',
           '',
-          select === this.second.select ? '不加载对照 Run' : '请选择 Run',
+          select === this.second.select ? uiText('不加载对照 Run') : uiText('请选择 Run'),
         );
         empty.value = '';
         select.append(empty);
@@ -192,10 +206,10 @@
       this.note.hidden = fixed;
       this.toolbar.hidden = fixed;
       this.second.wrapper.hidden = !compare;
-      this.heading.textContent = compare ? '两 Run 同步对照' : '单 Run 诊断';
+      this.heading.textContent = compare ? uiText('两 Run 同步对照') : uiText('单 Run 诊断');
       this.note.textContent = compare
-        ? '按各自首个记录时间对齐经过时间；使用当时或之前的真实采样，不插值、不推断因果，也不将不同契约的同维序号当成同一信号。'
-        : '相机、奖励、原始观测与动作、事件共用记录时间。原始数据不会被替换为默认值；显示不能替代来源验证。';
+        ? uiText('按各自首个记录时间对齐经过时间；使用当时或之前的真实采样，不插值、不推断因果，也不将不同契约的同维序号当成同一信号。')
+        : uiText('相机、奖励、原始观测与动作、事件共用记录时间。原始数据不会被替换为默认值；显示不能替代来源验证。');
       if (remount && this.tracks.length) this.mountPanes();
     }
 
@@ -207,7 +221,7 @@
         signal,
       });
       if (!(response.headers.get('content-type') || '').includes('application/json'))
-        throw new Error('服务未返回 JSON；请检查登录状态和连接。');
+        throw new Error(uiText('服务未返回 JSON；请检查登录状态和连接。'));
       const payload = await response.json();
       if (!response.ok)
         throw new Error(payload.message || payload.error || `HTTP ${response.status}`);
@@ -223,18 +237,18 @@
       const run = detail.run || detail;
       const replyRunId = this.options.fixedRun ? replay.runId : replay.runId ?? runId;
       if (run.id !== runId || replyRunId !== runId)
-        throw new Error('响应的运行编号与当前记录不一致，无法加载回放。');
+        throw new Error(uiText('响应的运行编号与当前记录不一致，无法加载回放。'));
       const prepared = core.prepareFrames(replay.frames);
       if (!prepared.frames.length) {
         const ref = replay.referenceReplay;
         if (ref) {
           const rmse = Number.isFinite(ref.trackingRmseRad) ? `，RMSE ${ref.trackingRmseRad.toFixed(4)} rad` : '';
-          const tilt = Number.isFinite(ref.maxTiltDeg) ? `，最大倾角 ${ref.maxTiltDeg.toFixed(1)}°` : '';
+          const tilt = Number.isFinite(ref.maxTiltDeg) ? uiText('，最大倾角 {value}°', { value: ref.maxTiltDeg.toFixed(1) }) : '';
           throw new Error(
-            `参考跟跳仿真已完成 ${ref.framesEvaluated ?? '—'}/${ref.framesExpected ?? '—'} 帧${rmse}${tilt}；该历史 Run 暂无逐帧遥测采样，请打开任务报告查看仿真视频与分段评测。`,
+            uiText('参考跟跳仿真已完成 {value}/{value2} 帧{rmse}{tilt}；该历史 Run 暂无逐帧遥测采样，请打开任务报告查看仿真视频与分段评测。', { value: ref.framesEvaluated ?? '—', value2: ref.framesExpected ?? '—', rmse, tilt }),
           );
         }
-        throw new Error(`Run ${runId} 没有含有效时间戳的原始遥测，不能绘制诊断。`);
+        throw new Error(uiText('Run {runId} 没有含有效时间戳的原始遥测，不能绘制诊断。', { runId }));
       }
       const summary = replay.replay || {};
       // /replay returns provenance inside its replay summary. Keep an explicit
@@ -262,16 +276,16 @@
     async load(runId, compareRunId = '') {
       this.build();
       if (!runId) {
-        this.status.textContent = '先选择一个 Run。';
+        this.status.textContent = uiText('先选择一个 Run。');
         return false;
       }
       const allowed = new Set((this.options.runs || []).map((run) => String(run.id)));
       if (!allowed.has(String(runId)) || (compareRunId && !allowed.has(String(compareRunId)))) {
-        this.status.textContent = '所选 Run 不属于当前项目或产品的可选列表。';
+        this.status.textContent = uiText('所选 Run 不属于当前项目或产品的可选列表。');
         return false;
       }
       if (compareRunId === runId) {
-        this.status.textContent = '请选择两个不同的 Run。';
+        this.status.textContent = uiText('请选择两个不同的 Run。');
         return false;
       }
       this.pause();
@@ -281,7 +295,7 @@
       const ids = [runId, ...(compareRunId && compareRunId !== runId ? [compareRunId] : [])];
       this.pendingRunIds = ids;
       this.loadButton.disabled = true;
-      this.status.textContent = '正在读取所选 Run 原始数据…';
+      this.status.textContent = uiText('正在读取所选 Run 原始数据…');
       try {
         const tracks = await Promise.all(
           ids.map((id) => this.readTrack(id, this.controller.signal)),
@@ -292,7 +306,7 @@
         this.limit = Math.max(...tracks.map((track) => core.duration(track.frames)));
         this.first.select.value = runId;
         this.second.select.value = compareRunId;
-        this.status.textContent = `已载入 ${tracks.length} 个 Run；${tracks.map((track) => `${track.frames.length} 帧${track.dropped ? `，跳过 ${track.dropped} 条无有效时间戳记录` : ''}`).join(' / ')}。`;
+        this.status.textContent = uiText('已载入 {tracksLength} 个 Run；{value}。', { tracksLength: tracks.length, value: tracks.map((track) => uiText('{framesLength} 帧{value}', { framesLength: track.frames.length, value: track.dropped ? uiText('，跳过 {dropped} 条无有效时间戳记录', { dropped: track.dropped }) : '' })).join(' / ') });
         this.mountPanes();
         this.seek(0);
         this.dispatchEvent(
@@ -304,7 +318,7 @@
         return true;
       } catch (error) {
         if (generation === this.generation && error.name !== 'AbortError')
-          this.status.textContent = `加载失败：${error.message}。${this.tracks.length ? '保留上次已加载数据。' : ''}`;
+          this.status.textContent = uiText('加载失败：{message}。{value}', { message: error.message, value: this.tracks.length ? uiText('保留上次已加载数据。') : '' });
         return false;
       } finally {
         if (generation === this.generation) {
@@ -323,13 +337,13 @@
       this.loadButton.disabled = false;
       const prepared = core.prepareFrames(input.samples);
       if (!prepared.frames.length) {
-        this.status.textContent = '本地文件没有含有效时间戳的原始遥测。';
+        this.status.textContent = uiText('本地文件没有含有效时间戳的原始遥测。');
         return false;
       }
       this.tracks = [
         {
           ...prepared,
-          run: { modelId: input.modelId, summary: input.fileName || '本地遥测' },
+          run: { modelId: input.modelId, summary: input.fileName || uiText('本地遥测') },
           manifest: this.options.manifests?.[input.modelId] || {},
           replay: { source: input.source },
           local: true,
@@ -337,7 +351,7 @@
       ];
       this.limit = core.duration(prepared.frames);
       this.elapsed = 0;
-      this.status.textContent = `已载入本地 ${prepared.frames.length} 帧；来源未验证，未创建 Run${prepared.dropped ? `；跳过 ${prepared.dropped} 条无时间戳记录` : ''}。`;
+      this.status.textContent = uiText('已载入本地 {framesLength} 帧；来源未验证，未创建 Run{value}。', { framesLength: prepared.frames.length, value: prepared.dropped ? uiText('；跳过 {dropped} 条无时间戳记录', { dropped: prepared.dropped }) : '' });
       this.mountPanes();
       this.seek(0);
       this.dispatchEvent(
@@ -361,7 +375,7 @@
       this.elapsed = 0;
       this.panes.replaceChildren();
       this.loadButton.disabled = false;
-      this.status.textContent = '诊断已清除；请选择 Run 或导入本地遥测。';
+      this.status.textContent = uiText('诊断已清除；请选择 Run 或导入本地遥测。');
       this.updateClock();
     }
 
@@ -381,17 +395,17 @@
       root.append(node('h4', '', title(track.run)));
       const mock = track.run.mock === true || track.replay.source === 'demo-fixture';
       const provenance = mock
-        ? '演示数据 · 不能证明真实设备'
+        ? uiText('演示数据 · 不能证明真实设备')
         : track.local
-          ? '本地导入 · 来源未验证'
+          ? uiText('本地导入 · 来源未验证')
           : track.replay.attested === true
-            ? '服务器标注受信来源 · 可视化不替代发布门'
-            : '来源未验证 · 可供审阅';
+            ? uiText('服务器标注受信来源 · 可视化不替代发布门')
+            : uiText('来源未验证 · 可供审阅');
       root.append(
         node(
           'p',
           'small-note',
-          `${provenance} · ${track.run.id || '尚未绑定 Run'} · ${track.frames.length} 帧`,
+          uiText('{provenance} · {value} · {framesLength} 帧', { provenance, value: track.run.id || uiText('尚未绑定 Run'), framesLength: track.frames.length }),
         ),
       );
       const instant = node('p', 'small-note');
@@ -400,7 +414,7 @@
       camera.width = 1;
       camera.height = 1;
       camera.setAttribute('role', 'img');
-      camera.setAttribute('aria-label', '记录的相机画面');
+      camera.setAttribute('aria-label', uiText('记录的相机画面'));
       const cameraNote = node('p', 'small-note');
       root.append(camera, cameraNote);
       const pane = {
@@ -433,11 +447,11 @@
       pane.parts = parts;
       root.append(parts);
       const raw = node('details', 'run-inspector-raw');
-      raw.append(node('summary', '', '当前采样原始观测 / 动作'));
+      raw.append(node('summary', '', uiText('当前采样原始观测 / 动作')));
       const table = node('table', 'record-table');
       const head = node('thead');
       const header = node('tr');
-      ['信号', '单位', '值'].forEach((label) => header.append(node('th', '', label)));
+      [uiText('信号'), uiText('单位'), uiText('值')].forEach((label) => header.append(node('th', '', label)));
       head.append(header);
       const body = node('tbody');
       table.append(head, body);
@@ -450,9 +464,9 @@
       root.append(raw);
       const eventBox = node('details', 'run-inspector-events');
       const events = core.events(track.frames);
-      eventBox.append(node('summary', '', `事件（${events.length}）· 点击跳转`));
+      eventBox.append(node('summary', '', uiText('事件（{eventsLength}）· 点击跳转', { eventsLength: events.length })));
       if (!events.length)
-        eventBox.append(node('p', 'small-note', '当前回放没有记录 done / fall / 生命周期事件。'));
+        eventBox.append(node('p', 'small-note', uiText('当前回放没有记录 done / fall / 生命周期事件。')));
       for (const event of events)
         eventBox.append(
           button(`${seconds(event.elapsed)} · ${event.label}`, () => {
@@ -470,20 +484,20 @@
       const heading = node(
         'strong',
         '',
-        field === 'reward' ? '奖励' : field === 'observation' ? '观测信号' : '动作信号',
+        field === 'reward' ? uiText('奖励') : field === 'observation' ? uiText('观测信号') : uiText('动作信号'),
       );
       host.append(heading);
       let select;
       if (dims) {
         select = node('select');
-        select.setAttribute('aria-label', `${title(pane.track.run)} ${field} 维度`);
+        select.setAttribute('aria-label', uiText('{value} {field} 维度', { value: title(pane.track.run), field }));
         for (const dim of dims) {
           const option = node('option', '', dimensionLabel(dim));
           option.value = String(dim.index);
           select.append(option);
         }
         if (!dims.length) {
-          select.append(node('option', '', '未记录该向量'));
+          select.append(node('option', '', uiText('未记录该向量')));
           select.disabled = true;
         }
         host.append(select);
@@ -493,7 +507,7 @@
       canvas.height = 160;
       canvas.tabIndex = 0;
       canvas.setAttribute('role', 'img');
-      canvas.setAttribute('aria-label', `${field} 按实际时间的信号曲线，点击定位`);
+      canvas.setAttribute('aria-label', uiText('{field} 按实际时间的信号曲线，点击定位', { field }));
       const detail = node('p', 'small-note');
       host.append(canvas, detail);
       const chart = { host, canvas, detail, field, dims, select, pane };
@@ -536,10 +550,10 @@
     chartDetail(chart, elapsed) {
       const selected = core.sampleAtElapsed(chart.pane.track.frames, elapsed);
       const dim = chart.dims?.[Number(chart.select?.value) || 0];
-      const label = dim ? dimensionLabel(dim) : '奖励';
+      const label = dim ? dimensionLabel(dim) : uiText('奖励');
       chart.detail.textContent = selected.sample
-        ? `${label} = ${number(this.value(chart, selected.sample))} · 采样 t=${seconds(selected.sample.t)} · 经过 ${seconds(selected.sample.t - chart.pane.track.frames[0].t)}`
-        : `${label} · ${selected.ended ? '该 Run 在当前经过时间已结束' : '无采样'}`;
+        ? uiText('{label} = {value} · 采样 t={value2} · 经过 {value3}', { label, value: number(this.value(chart, selected.sample)), value2: seconds(selected.sample.t), value3: seconds(selected.sample.t - chart.pane.track.frames[0].t) })
+        : `${label} · ${selected.ended ? uiText('该 Run 在当前经过时间已结束') : uiText('无采样')}`;
     }
 
     drawChart(chart) {
@@ -568,7 +582,7 @@
       ctx.font = '12px sans-serif';
       ctx.fillStyle = color('--muted-strong');
       if (!chart.hasValues) {
-        ctx.fillText('源数据未记录此信号，不补绘曲线', 50, 70);
+        ctx.fillText(uiText('源数据未记录此信号，不补绘曲线'), 50, 70);
         this.chartDetail(chart, this.elapsed);
         return;
       }
@@ -618,46 +632,46 @@
       const selected = core.sampleAtElapsed(track.frames, this.elapsed);
       const sample = selected.sample;
       pane.instant.textContent = sample
-        ? `经过 ${seconds(this.elapsed)} · 实际采样 t=${seconds(sample.t)} · 第 ${selected.index + 1} 帧 · 采样距播放头 ${seconds(Math.max(0, track.frames[0].t + this.elapsed - sample.t))}`
-        : '该 Run 在当前经过时间已结束，没有对应采样。';
+        ? uiText('经过 {value} · 实际采样 t={value2} · 第 {value3} 帧 · 采样距播放头 {value4}', { value: seconds(this.elapsed), value2: seconds(sample.t), value3: selected.index + 1, value4: seconds(Math.max(0, track.frames[0].t + this.elapsed - sample.t)) })
+        : uiText('该 Run 在当前经过时间已结束，没有对应采样。');
       const camera = core.cameraAtElapsed(track.frames, this.elapsed);
       const cameraSource = camera?.frame.cameraFrame;
       if (!cameraSource) {
         pane.camera.hidden = true;
         pane.lastCamera = null;
         pane.cameraNote.textContent = selected.ended
-          ? '该 Run 已结束，不显示其他时刻的相机画面。'
+          ? uiText('该 Run 已结束，不显示其他时刻的相机画面。')
           : pane.hasCamera
-            ? '当前时刻尚无已记录的相机帧；不提前显示未来画面。'
-            : '该运行未记录相机帧（向量观测）；没有可显示的图像。';
+            ? uiText('当前时刻尚无已记录的相机帧；不提前显示未来画面。')
+            : uiText('该运行未记录相机帧（向量观测）；没有可显示的图像。');
       } else {
         try {
           if (pane.lastCamera !== camera.frame) {
             const raw = atob(cameraSource.data);
             const bytes = Uint8Array.from(raw, (character) => character.charCodeAt(0));
             const rgba = core.cameraRgba(cameraSource, bytes);
-            if (!rgba) throw new Error('相机格式或几何不合法');
+            if (!rgba) throw new Error(uiText('相机格式或几何不合法'));
             pane.camera.width = cameraSource.width;
             pane.camera.height = cameraSource.height;
             const ctx = pane.camera.getContext('2d');
-            if (!ctx) throw new Error('画布不可用');
+            if (!ctx) throw new Error(uiText('画布不可用'));
             const image = ctx.createImageData(cameraSource.width, cameraSource.height);
             image.data.set(rgba);
             ctx.putImageData(image, 0, 0);
             pane.lastCamera = camera.frame;
           }
           pane.camera.hidden = false;
-          pane.cameraNote.textContent = `相机 t=${seconds(camera.frame.t)} · 帧龄 ${seconds(camera.age)}${camera.index !== selected.index ? ' · 此前最近帧，非本采样点' : ''} · ${cameraSource.encoding}`;
+          pane.cameraNote.textContent = uiText('相机 t={value} · 帧龄 {value2}{value3} · {encoding}', { value: seconds(camera.frame.t), value2: seconds(camera.age), value3: camera.index !== selected.index ? uiText(' · 此前最近帧，非本采样点') : '', encoding: cameraSource.encoding });
         } catch (error) {
           pane.camera.hidden = true;
           pane.lastCamera = null;
-          pane.cameraNote.textContent = `相机帧无法解码：${error.message}；不保留旧画面。`;
+          pane.cameraNote.textContent = uiText('相机帧无法解码：{message}；不保留旧画面。', { message: error.message });
         }
       }
       const parts = core.rewardParts(sample);
       pane.parts.textContent = parts.length
-        ? '源数据奖励分项：' + parts.map((part) => `${part.name}=${number(part.value)}`).join(' · ')
-        : '源数据未记录奖励分项；只能查看总奖励，不能推断各项贡献。';
+        ? uiText('源数据奖励分项：{value}', { value: parts.map((part) => `${part.name}=${number(part.value)}`).join(' · ') })
+        : uiText('源数据未记录奖励分项；只能查看总奖励，不能推断各项贡献。');
       if (pane.rawDetails.open && pane.lastRaw !== sample) {
         pane.lastRaw = sample;
         pane.raw.replaceChildren();
@@ -670,7 +684,7 @@
             const row = node('tr');
             row.append(
               node('td', '', dim.name),
-              node('td', '', dim.unit || '未声明'),
+              node('td', '', dim.unit || uiText('未声明')),
               node('td', '', rawValue === null ? '—' : String(rawValue)),
             );
             pane.raw.append(row);
@@ -678,7 +692,7 @@
         }
         if (!pane.raw.children.length) {
           const row = node('tr');
-          const cell = node('td', '', '当前采样没有观测或动作向量。');
+          const cell = node('td', '', uiText('当前采样没有观测或动作向量。'));
           cell.colSpan = 3;
           row.append(cell);
           pane.raw.append(row);
@@ -719,7 +733,7 @@
       this.scrub.disabled = !this.tracks.length || this.limit <= 0;
       this.position.textContent = `${seconds(this.elapsed)} / ${seconds(this.limit)}`;
       this.playButton.disabled = !this.tracks.length || this.limit <= 0;
-      this.playButton.textContent = this.playing ? '暂停' : '播放';
+      this.playButton.textContent = this.playing ? uiText('暂停') : uiText('播放');
     }
 
     pause() {
