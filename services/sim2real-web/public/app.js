@@ -1270,11 +1270,16 @@ function renderWorkspaceNotices(items) {
     const copy = document.createElement('div');
     copy.className = 'workspace-notice-copy';
     const title = document.createElement('strong');
-    title.textContent = String(item.title || uiText('平台通知'));
+    // Notice titles and details are written by the server in Chinese; they are data, not page copy.
+    const serverTitle =
+      typeof item.title === 'string' && item.title.trim() ? item.title : '';
+    title.textContent = String(serverTitle || uiText('平台通知'));
+    if (serverTitle) title.lang = 'zh-CN';
     copy.append(title);
     if (item.detail) {
       const detail = document.createElement('span');
       detail.textContent = String(item.detail);
+      detail.lang = 'zh-CN';
       copy.append(detail);
     }
     row.append(icon, copy);
@@ -1282,6 +1287,7 @@ function renderWorkspaceNotices(items) {
     if (version) row.dataset.platformVersion = version;
     if (version && state.noticeFirstVersion && state.noticeFirstVersion !== version) {
       row.classList.add('is-changed');
+      title.removeAttribute('lang');
       title.textContent = uiText('平台已更新到 {version}', { version });
       const reload = document.createElement('button');
       reload.type = 'button';

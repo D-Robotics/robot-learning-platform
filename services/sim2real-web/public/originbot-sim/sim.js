@@ -143,6 +143,10 @@ function uiText(source, params) {
     const event = $('event');
     if (!event) return;
     event.textContent = message;
+    // The server's own messages are Chinese data rather than page copy; say so while the page is English.
+    if (document.documentElement.getAttribute('data-ui-lang') === 'en' && /[\u4e00-\u9fff]/.test(message))
+      event.lang = 'zh-CN';
+    else event.removeAttribute('lang');
     event.classList.remove('ok', 'warn');
     if (tone) event.classList.add(tone);
   }
