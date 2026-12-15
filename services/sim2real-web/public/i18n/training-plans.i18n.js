@@ -1,0 +1,53 @@
+// English messages for `training-plans.js`, keyed by the Chinese source; see i18n.js.
+// Keys are refreshed with `npm run i18n -- dump <file>`; translations are written here.
+(function (root) {
+  'use strict';
+  const messages = {
+    '左右交替摆臂': 'Alternating left-right arm swings',
+    '左右换重心': 'Left-right weight shift',
+    '下蹲起身': 'Squat and stand',
+    '展开定格': 'Spread and hold',
+    '单臂挥手': 'One-arm wave',
+    '双臂上举': 'Raise both arms',
+    '胸前交叉展开': 'Cross at chest and open',
+    '左右侧身': 'Lean left and right',
+    '交替抬膝': 'Alternating knee lifts',
+    '侧点步收回': 'Side tap and return',
+    '节奏变换与定格': 'Tempo change and freeze',
+    '{name} {beats} 拍': '{name} · {beats} beats',
+    '第 {section} 段': 'Section {section}',
+    '请填写作品名称，选择每段动作并检查节奏、步数、并行环境、种子和强度。': 'Enter a title for your work, choose a motion for each section, and check the tempo, steps, parallel environments, seed, and intensity.',
+    '动作组': 'Motion group',
+    '请选择动作': 'Select a motion',
+    '拍数': 'Beats',
+    '强度（0.25–1）': 'Intensity (0.25–1)',
+    '上移': 'Move up',
+    '下移': 'Move down',
+    '移除这段': 'Remove this section',
+    '请先登录工作区后再保存训练方案': 'Sign in to the workspace before saving a training plan',
+    '保存修改': 'Save changes',
+    '保存为新方案': 'Save as new plan',
+    '请登录后管理训练方案。': 'Sign in to manage training plans.',
+    '训练方案暂时不可用。': 'Training plans are temporarily unavailable.',
+    '选择已保存方案': 'Select a saved plan',
+    '暂无已保存方案': 'No saved plans yet',
+    '请先完成舞蹈目标配置。': 'Finish the dance goal configuration first.',
+    '续训需要同时填写 checkpoint 和制品引用。': 'Resumed training requires both the checkpoint and the artifact reference.',
+    '方案中的训练选项当前不可用，已保留表单原值。': 'Some training options in the plan are currently unavailable; the original form values were kept.',
+    'OriginMan 舞蹈 · PPO': 'OriginMan dance · PPO',
+    '已加载「{name}」。调整后可保存修改或另存为。': 'Loaded "{name}". After adjusting, save the changes or save it as a new plan.',
+    '「{name}」有未保存的修改。': '"{name}" has unsaved changes.',
+    '另存为训练方案': 'Save as training plan',
+    '保存训练方案修改': 'Save training plan changes',
+    '保存训练方案': 'Save training plan',
+    '{name} 副本': '{name} (copy)',
+    '已取消选中方案。保存会创建一套新方案。': 'Plan deselected. Saving will create a new plan.',
+    '已保存「{name}」。训练需在「Run 与进度」单独提交。': 'Saved "{name}". Training is submitted separately under "Run & progress".',
+    '已填入快检的步数，可以修改。先练习提交和查看结果。': 'Filled in the step count for a quick check; you can change it. Practice submitting and viewing results first.',
+    '已填入正式实验的步数，可以修改。动作效果以本轮评测为准。': 'Filled in the step count for a formal experiment; you can change it. Motion quality is judged by this round\'s evaluation.',
+    '未取得本次舞蹈 Run 的训练配置。': 'Could not get the training configuration for this dance Run.',
+    '已复制本轮参数。可修改并保存为新方案，再到「Run 与进度」提交。': 'Copied this round\'s parameters. Edit and save as a new plan, then submit under "Run & progress".',
+  };
+  if (typeof module === 'object' && module.exports) module.exports = messages;
+  if (root.SimI18n) root.SimI18n.register('en', messages);
+})(typeof globalThis !== 'undefined' ? globalThis : window);

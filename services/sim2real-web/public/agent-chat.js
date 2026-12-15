@@ -1,3 +1,14 @@
+// Message lookup keyed by the Chinese source; see i18n.js. Without the
+// runtime the source is shown as written, placeholders filled.
+function uiText(source, params) {
+  const runtime = globalThis.SimI18n;
+  if (runtime && typeof runtime.t === 'function') return runtime.t(source, params);
+  return params
+    ? source.replace(/\{([A-Za-z_]\w*)\}/g, (whole, name) =>
+        Object.hasOwn(params, name) ? String(params[name]) : whole,
+    )
+    : source;
+}
 (function () {
 const $ = (id) => document.getElementById(id);
 const messages = $('agent-chat-messages');
@@ -17,15 +28,15 @@ const imageThumbnail = $('agent-image-thumbnail');
 const imageName = $('agent-image-name');
 const imageRemove = $('agent-image-remove');
 const imageDisclosure = $('agent-image-disclosure');
-const submitDefaultLabel = submitButton?.textContent.trim() || '发送任务 ↗';
+const submitDefaultLabel = submitButton?.textContent.trim() || uiText('发送任务 ↗');
 const IMAGE_LIMITS = { bytes: 4_194_304, dimension: 4096, pixels: 8_000_000 };
 let imageConfig = null;
-let imageConfigNote = '正在确认看图配置…';
+let imageConfigNote = uiText('正在确认看图配置…');
 let imageDraft = null;
 let imageReading = false;
 let imageGeneration = 0;
 let imageSelectionController = null;
-let runtimeLabel = '可规划 · 真机操作需确认';
+let runtimeLabel = uiText('可规划 · 真机操作需确认');
 const HISTORY_KEY = 'rdk-sim2real-agent-history-v1';
 const SESSIONS_KEY = 'rdk-sim2real-agent-sessions-v1';
 // A turn the server is still running outlives the page (refresh keeps the
@@ -35,7 +46,7 @@ const PENDING_TURN_POLL_MS = 1500;
 const PENDING_TURN_MAX_WAIT_MS = 10 * 60_000;
 const SESSIONS_CAP = 12;
 const SESSION_MESSAGES_CAP = 24;
-const SESSION_TITLES = { pending: '待执行', running: '执行中', completed: '已完成', partial: '部分完成', failed: '失败', blocked: '已阻断' };
+const SESSION_TITLES = { pending: uiText('待执行'), running: uiText('执行中'), completed: uiText('已完成'), partial: uiText('部分完成'), failed: uiText('失败'), blocked: uiText('已阻断') };
 const SIMULATOR_ALLOWED_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'w', 'a', 's', 'd', 'q', 'e', 'f', 'r', 'g', 'c', 'm', 'b', ' ']);
 const simulatorBridge = { frame: null, ready: false, recording: false, events: [], connectedAt: null, startedAt: 0, downloadUrl: '', downloadName: '', videoUrl: '', videoName: '', recorder: null, videoError: '' };
 let activeTaskController = null;
@@ -56,7 +67,7 @@ function updateImageControls() {
   if (imageRemove) imageRemove.disabled = busy;
   if (submitButton && !busy) {
     submitButton.disabled = imageReading;
-    submitButton.textContent = imageDraft ? '发送文字＋图片 ↗' : submitDefaultLabel;
+    submitButton.textContent = imageDraft ? uiText('发送文字＋图片 ↗') : submitDefaultLabel;
   }
   if (imagePreview) imagePreview.hidden = !imageDraft;
   if (imageThumbnail) {
@@ -67,7 +78,7 @@ function updateImageControls() {
   if (imageDisclosure) {
     imageDisclosure.hidden = !imageDraft;
     imageDisclosure.textContent = imageDraft
-      ? `点击发送后，图片与文字会交给 ${imageModel?.value || '所选看图模型'}。`
+      ? uiText('点击发送后，图片与文字会交给 {model}。', { model: imageModel?.value || uiText('所选看图模型') })
       : '';
   }
 }
@@ -103,8 +114,8 @@ function configureImageInput(capabilities) {
   }
   if (imageModel && imageConfig?.models.includes(selected)) imageModel.value = selected;
   imageConfigNote = imageConfig
-    ? `单张 PNG/JPEG · 最多 ${Number((imageConfig.bytes / 1_048_576).toFixed(2))} MiB · 选择后预览，点击发送才交给模型`
-    : '未配置可用的看图模型。仍可发送文字任务。';
+    ? uiText('单张 PNG/JPEG · 最多 {megabytes} MiB · 选择后预览，点击发送才交给模型', { megabytes: Number((imageConfig.bytes / 1_048_576).toFixed(2)) })
+    : uiText('未配置可用的看图模型。仍可发送文字任务。');
   if (!imageConfig) clearPendingImage();
   else { imageNotice(imageConfigNote); updateImageControls(); }
 }
@@ -119,7 +130,7 @@ function readImageFile(file, signal) {
       reject(new DOMException('The operation was aborted', 'AbortError'));
     };
     reader.onload = () => { cleanup(); resolve(String(reader.result || '')); };
-    reader.onerror = () => { cleanup(); reject(new Error('图片读取失败，请重新选择。')); };
+    reader.onerror = () => { cleanup(); reject(new Error(uiText('图片读取失败，请重新选择。'))); };
     signal.addEventListener('abort', abort, { once: true });
     reader.readAsDataURL(file);
   });
@@ -135,7 +146,7 @@ function decodeImageDimensions(preview, signal) {
       reject(new DOMException('The operation was aborted', 'AbortError'));
     };
     decoder.onload = () => { cleanup(); resolve({ width: decoder.naturalWidth, height: decoder.naturalHeight }); };
-    decoder.onerror = () => { cleanup(); reject(new Error('无法解码这张图片，请选择有效的 PNG 或 JPEG。')); };
+    decoder.onerror = () => { cleanup(); reject(new Error(uiText('无法解码这张图片，请选择有效的 PNG 或 JPEG。'))); };
     signal.addEventListener('abort', abort, { once: true });
     decoder.src = preview;
   });
@@ -152,29 +163,29 @@ imagePicker?.addEventListener('change', () => {
   const controller = new AbortController();
   imageSelectionController = controller;
   imageReading = true;
-  imageNotice('正在读取图片…');
+  imageNotice(uiText('正在读取图片…'));
   updateImageControls();
   void (async () => {
-    if (files.length !== 1) throw new Error('每条消息只支持一张图片。');
-    if (!config.mediaTypes.includes(file.type)) throw new Error('只支持 PNG 和 JPEG 图片。');
-    if (!Number.isSafeInteger(file.size) || file.size < 1 || file.size > config.bytes) throw new Error('图片超过大小限制，请缩小后重新选择。');
+    if (files.length !== 1) throw new Error(uiText('每条消息只支持一张图片。'));
+    if (!config.mediaTypes.includes(file.type)) throw new Error(uiText('只支持 PNG 和 JPEG 图片。'));
+    if (!Number.isSafeInteger(file.size) || file.size < 1 || file.size > config.bytes) throw new Error(uiText('图片超过大小限制，请缩小后重新选择。'));
     const preview = await readImageFile(file, controller.signal);
     const prefix = `data:${file.type};base64,`;
-    if (!preview.startsWith(prefix)) throw new Error('图片编码无效，请重新选择。');
+    if (!preview.startsWith(prefix)) throw new Error(uiText('图片编码无效，请重新选择。'));
     const base64 = preview.slice(prefix.length);
-    if (!base64 || base64.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) throw new Error('图片编码无效，请重新选择。');
+    if (!base64 || base64.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) throw new Error(uiText('图片编码无效，请重新选择。'));
     const bytes = atob(base64);
-    if (btoa(bytes) !== base64) throw new Error('图片编码无效，请重新选择。');
+    if (btoa(bytes) !== base64) throw new Error(uiText('图片编码无效，请重新选择。'));
     const png = bytes.startsWith('\x89PNG\r\n\x1a\n');
     const jpeg = bytes.startsWith('\xff\xd8\xff');
-    if (bytes.length !== file.size || bytes.length > config.bytes || (file.type === 'image/png' ? !png : !jpeg)) throw new Error('图片内容与格式不匹配，请重新选择。');
+    if (bytes.length !== file.size || bytes.length > config.bytes || (file.type === 'image/png' ? !png : !jpeg)) throw new Error(uiText('图片内容与格式不匹配，请重新选择。'));
     const { width, height } = await decodeImageDimensions(preview, controller.signal);
-    if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1 || width > config.dimension || height > config.dimension || width * height > config.pixels) throw new Error(`图片尺寸过大，请缩小至每边 ${config.dimension} 像素以内，且不超过 ${config.pixels / 1_000_000} 百万像素。`);
+    if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1 || width > config.dimension || height > config.dimension || width * height > config.pixels) throw new Error(uiText('图片尺寸过大，请缩小至每边 {dimension} 像素以内，且不超过 {megapixels} 百万像素。', { dimension: config.dimension, megapixels: config.pixels / 1_000_000 }));
     if (generation !== imageGeneration || controller.signal.aborted) return;
-    imageDraft = { generation, mediaType: file.type, base64, preview, bytes: bytes.length, name: String(file.name || '图片').slice(0, 120).replace(/\p{Cc}/gu, ''), width, height };
-    imageNotice(`已选择 ${width} × ${height} 图片。`);
+    imageDraft = { generation, mediaType: file.type, base64, preview, bytes: bytes.length, name: String(file.name || uiText('图片')).slice(0, 120).replace(/\p{Cc}/gu, ''), width, height };
+    imageNotice(uiText('已选择 {width} × {height} 图片。', { width, height }));
   })().catch((error) => {
-    if (generation === imageGeneration && !controller.signal.aborted) imageNotice(error.message || '图片无法使用，请重新选择。', true);
+    if (generation === imageGeneration && !controller.signal.aborted) imageNotice(error.message || uiText('图片无法使用，请重新选择。'), true);
   }).finally(() => {
     if (generation !== imageGeneration) return;
     imageReading = false;
@@ -192,14 +203,14 @@ function bridgeStatus() {
   row.dataset.agentBridge = '1';
   row.className = 'agent-bridge-status';
   row.textContent = simulatorBridge.ready
-    ? `仿真控制桥：同源已连接${simulatorBridge.recording ? ` · 录制中 · ${simulatorBridge.events.length} 个事件` : ''}`
-    : '仿真控制桥：等待仿真器就绪…';
+    ? uiText('仿真控制桥：同源已连接{recording}', { recording: simulatorBridge.recording ? uiText(' · 录制中 · {eventsLength} 个事件', { eventsLength: simulatorBridge.events.length }) : '' })
+    : uiText('仿真控制桥：等待仿真器就绪…');
   evidence.append(row);
   if (simulatorBridge.downloadUrl) {
     const link = document.createElement('a');
     link.href = simulatorBridge.downloadUrl;
     link.download = simulatorBridge.downloadName;
-    link.textContent = `下载 Agent 轨迹（${simulatorBridge.events.length} 条）`;
+    link.textContent = uiText('下载 Agent 轨迹（{eventsLength} 条）', { eventsLength: simulatorBridge.events.length });
     link.className = 'agent-recording-download';
     link.dataset.agentRecording = '1';
     evidence.append(link);
@@ -208,13 +219,13 @@ function bridgeStatus() {
     const link = document.createElement('a');
     link.href = simulatorBridge.videoUrl;
     link.download = simulatorBridge.videoName;
-    link.textContent = '下载仿真视频（WebM）';
+    link.textContent = uiText('下载仿真视频（WebM）');
     link.dataset.agentRecording = '1';
     evidence.append(link);
   } else if (simulatorBridge.videoError) {
     const note = document.createElement('span');
     note.dataset.agentRecording = '1';
-    note.textContent = `视频录制：${simulatorBridge.videoError}`;
+    note.textContent = uiText('视频录制：{videoError}', { videoError: simulatorBridge.videoError });
     evidence.append(note);
   }
 }
@@ -226,13 +237,13 @@ function setAgentBusy(busy, label = '') {
     submitButton.disabled = busy;
     submitButton.setAttribute('aria-busy', busy ? 'true' : 'false');
     submitButton.dataset.defaultLabel ||= submitDefaultLabel;
-    submitButton.textContent = busy ? (label || '执行中…') : submitButton.dataset.defaultLabel;
+    submitButton.textContent = busy ? (label || uiText('执行中…')) : submitButton.dataset.defaultLabel;
   }
   if (stopButton) { stopButton.hidden = !busy; stopButton.disabled = false; }
   if (input) input.disabled = busy;
   if (runtimeStatus) {
     runtimeStatus.classList.toggle('is-busy', busy);
-    runtimeStatus.textContent = busy ? (label || '任务执行中…') : runtimeLabel;
+    runtimeStatus.textContent = busy ? (label || uiText('任务执行中…')) : runtimeLabel;
   }
   updateImageControls();
 }
@@ -270,18 +281,18 @@ async function refreshRuntimeStatus() {
     configureImageInput(capabilities);
     renderCapabilityCatalog(capabilities);
     if (capabilities?.runtime === 'dsh' && capabilities?.dsh?.initialized) {
-      runtimeLabel = '实时 Agent · 真机操作需确认';
+      runtimeLabel = uiText('实时 Agent · 真机操作需确认');
     } else if (capabilities?.runtime === 'dsh-configured') {
-      runtimeLabel = 'Agent 正在初始化 · 真机操作需确认';
+      runtimeLabel = uiText('Agent 正在初始化 · 真机操作需确认');
     } else {
-      runtimeLabel = '计划器可用 · 真机操作需确认';
+      runtimeLabel = uiText('计划器可用 · 真机操作需确认');
     }
     if (runtimeStatus && !runtimeStatus.classList.contains('is-busy')) {
       runtimeStatus.textContent = runtimeLabel;
     }
   } catch {
     imageConfig = null;
-    imageConfigNote = '看图配置暂时无法读取。仍可发送文字任务。';
+    imageConfigNote = uiText('看图配置暂时无法读取。仍可发送文字任务。');
     clearPendingImage();
     // The status badge is advisory; the submit path still surfaces the
     // authoritative DSH/legacy result and error message.
@@ -299,7 +310,7 @@ function removeTypingIndicator() {
   }
 }
 
-function showTypingIndicator(label = '正在思考…') {
+function showTypingIndicator(label = uiText('正在思考…')) {
   removeTypingIndicator();
   if (!messages) return;
   const node = document.createElement('div');
@@ -322,14 +333,14 @@ function showTypingIndicator(label = '正在思考…') {
     if (!activeTypingNode) return;
     const seconds = Math.round((Date.now() - startedAt) / 1000);
     text.textContent =
-      seconds >= 20 ? `${label} ${seconds}s（复杂问题可能需要 1-2 分钟）` : `${label} ${seconds}s`;
+      seconds >= 20 ? uiText('{label} {seconds}s（复杂问题可能需要 1-2 分钟）', { label, seconds }) : `${label} ${seconds}s`;
     followMessagesBottom();
   }, 1000);
 }
 
 function renderAgentError(error, retryable = true, lastMessage = '', turnId = '', retrySnapshot = null) {
-  const message = error instanceof Error ? error.message : String(error || '未知错误');
-  const node = addMessage('agent', `任务未完成：${message}${retryable ? ' 可以重试。' : ''}`);
+  const message = error instanceof Error ? error.message : String(error || uiText('未知错误'));
+  const node = addMessage('agent', uiText('任务未完成：{message}{retry}', { message, retry: retryable ? uiText(' 可以重试。') : '' }));
   // Recovery must be one click: the user's instruction was already consumed
   // by the failed submit, so the error message carries it back as a retry
   // action instead of forcing a retype.
@@ -337,23 +348,23 @@ function renderAgentError(error, retryable = true, lastMessage = '', turnId = ''
     const retry = document.createElement('button');
     retry.type = 'button';
     retry.className = 'button button-ghost button-small agent-retry';
-    retry.textContent = '重试这条指令';
+    retry.textContent = uiText('重试这条指令');
     retry.addEventListener('click', () => {
       if (activeTaskController || imageReading) return;
       if (retrySnapshot && activeSessionId !== retrySnapshot.sessionId) return;
       if (retrySnapshot) {
         if (imageDraft && imageDraft !== retrySnapshot.image) {
-          imageNotice('当前已选择另一张图片，请先移除它，再重试原指令。', true);
+          imageNotice(uiText('当前已选择另一张图片，请先移除它，再重试原指令。'), true);
           return;
         }
         if (retrySnapshot.image) {
           if (!imageConfig?.models.includes(retrySnapshot.model)) {
-            imageNotice('原看图模型当前不可用，请重新选择模型并发送。', true);
+            imageNotice(uiText('原看图模型当前不可用，请重新选择模型并发送。'), true);
             return;
           }
           imageDraft = retrySnapshot.image;
           if (imageModel) imageModel.value = retrySnapshot.model;
-          imageNotice('已恢复原图片，正在重试原指令。');
+          imageNotice(uiText('已恢复原图片，正在重试原指令。'));
           updateImageControls();
         }
       }
@@ -451,7 +462,7 @@ function startSimulatorRecording() {
   simulatorBridge.recording = true;
   try {
     const canvas = simulatorBridge.frame.contentDocument.querySelector('canvas');
-    if (!canvas?.captureStream || typeof MediaRecorder === 'undefined') throw new Error('当前浏览器不支持画面录制；轨迹仍可下载');
+    if (!canvas?.captureStream || typeof MediaRecorder === 'undefined') throw new Error(uiText('当前浏览器不支持画面录制；轨迹仍可下载'));
     const stream = canvas.captureStream(30);
     const chunks = [];
     const mimeType = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find((type) => MediaRecorder.isTypeSupported(type));
@@ -462,7 +473,7 @@ function startSimulatorRecording() {
       if (chunks.length) {
         simulatorBridge.videoUrl = URL.createObjectURL(new Blob(chunks, { type: recorder.mimeType || 'video/webm' }));
         simulatorBridge.videoName = `simulator-agent-${new Date().toISOString().replace(/[:.]/g, '-')}.webm`;
-      } else simulatorBridge.videoError = '未收到画面帧；请重试';
+      } else simulatorBridge.videoError = uiText('未收到画面帧；请重试');
       bridgeStatus();
     };
     recorder.start(200);
@@ -600,16 +611,16 @@ function persistSession(record) {
 function sanitizeTaskCard(run) {
   if (!run || typeof run !== 'object') return null;
   return {
-    goal: String(run.goal || run.intent || '').slice(0, 200) || 'Agent 任务',
+    goal: String(run.goal || run.intent || '').slice(0, 200) || uiText('Agent 任务'),
     status: String(run.status || 'pending'),
     steps: (Array.isArray(run.steps) ? run.steps : []).slice(0, 20).map((item) => ({
       id: String(item?.id || 'step'),
-      label: String(item?.label || item?.tool || '执行步骤').slice(0, 120),
+      label: String(item?.label || item?.tool || uiText('执行步骤')).slice(0, 120),
       status: String(item?.status || 'pending'),
       detail: item?.detail ? String(item.detail).slice(0, 300) : '',
     })),
     evidence: (Array.isArray(run.evidence) ? run.evidence : []).slice(0, 10).map((item) => ({
-      label: String(item?.label || '证据').slice(0, 80),
+      label: String(item?.label || uiText('证据')).slice(0, 80),
       value: String(item?.value || '—').slice(0, 200),
       href: safeAgentHref(item?.href),
     })),
@@ -637,15 +648,15 @@ function renderRestoredTaskCard(task) {
   const head = document.createElement('div');
   head.className = 'agent-task-head';
   const goal = document.createElement('strong');
-  goal.textContent = String(task.goal || 'Agent 任务');
+  goal.textContent = String(task.goal || uiText('Agent 任务'));
   const badge = document.createElement('span');
   badge.className = 'agent-task-badge agent-task-badge-' + (task.status || 'pending');
-  badge.textContent = SESSION_TITLES[task.status] || task.status || '待执行';
+  badge.textContent = SESSION_TITLES[task.status] || task.status || uiText('待执行');
   head.append(goal, badge);
   card.append(head);
   const note = document.createElement('div');
   note.className = 'agent-task-restored-note';
-  note.textContent = '历史任务卡（只读回放，不能续跑）';
+  note.textContent = uiText('历史任务卡（只读回放，不能续跑）');
   card.append(note);
   const list = document.createElement('ol');
   list.className = 'agent-task-steps';
@@ -653,9 +664,9 @@ function renderRestoredTaskCard(task) {
     const row = document.createElement('li');
     row.dataset.stepStatus = String(item.status || 'pending');
     const label = document.createElement('span');
-    label.textContent = String(item.label || '执行步骤');
+    label.textContent = String(item.label || uiText('执行步骤'));
     const state = document.createElement('em');
-    state.textContent = item.detail || SESSION_TITLES[item.status] || item.status || '待执行';
+    state.textContent = item.detail || SESSION_TITLES[item.status] || item.status || uiText('待执行');
     row.append(label, state);
     list.append(row);
   }
@@ -665,7 +676,7 @@ function renderRestoredTaskCard(task) {
     box.className = 'agent-task-evidence';
     for (const item of task.evidence) {
       const row = document.createElement(item.href ? 'a' : 'span');
-      row.textContent = `${String(item.label || '证据')}：${String(item.value || '—')}${item.href ? ' ↗' : ''}`;
+      row.textContent = uiText('{label}：{value}{link}', { label: String(item.label || uiText('证据')), value: String(item.value || '—'), link: item.href ? ' ↗' : '' });
       if (item.href) row.href = item.href;
       box.append(row);
     }
@@ -737,17 +748,17 @@ function stripDshPreamble(text) {
 }
 
 const DSH_TOOL_LABELS = {
-  rdk_workspace_overview: '读取工作区总览',
-  rdk_device_discover: '发现设备',
-  rdk_device_connect: '连接设备',
-  rdk_board_health: '读取板端健康',
-  rdk_training_submit: '提交训练',
-  rdk_training_status: '查询训练状态',
-  platform_run_lookup: '平台实时查询 Run',
-  rdk_simulator_open: '打开仿真',
-  rdk_evaluation_summarize: '汇总评测',
-  rdk_deployment_preflight: '部署预检',
-  rdk_board_stop: '停止板端',
+  rdk_workspace_overview: uiText('读取工作区总览'),
+  rdk_device_discover: uiText('发现设备'),
+  rdk_device_connect: uiText('连接设备'),
+  rdk_board_health: uiText('读取板端健康'),
+  rdk_training_submit: uiText('提交训练'),
+  rdk_training_status: uiText('查询训练状态'),
+  platform_run_lookup: uiText('平台实时查询 Run'),
+  rdk_simulator_open: uiText('打开仿真'),
+  rdk_evaluation_summarize: uiText('汇总评测'),
+  rdk_deployment_preflight: uiText('部署预检'),
+  rdk_board_stop: uiText('停止板端'),
 };
 
 // A compact tool timeline for DSH replies: what the model called and whether
@@ -763,7 +774,7 @@ function renderDshToolTrail(trail) {
   box.className = 'agent-dsh-trail';
   const summary = document.createElement('summary');
   const failed = items.filter((item) => !item.ok).length;
-  summary.textContent = `工具调用 ${items.length} 次${failed ? ` · ${failed} 次失败` : ''}`;
+  summary.textContent = uiText('工具调用 {itemsLength} 次{failedNote}', { itemsLength: items.length, failedNote: failed ? uiText(' · {failed} 次失败', { failed }) : '' });
   box.append(summary);
   for (const item of items) {
     const row = document.createElement('span');
@@ -783,7 +794,7 @@ function renderDshReasoning(reasoning) {
   const box = document.createElement('details');
   box.className = 'agent-dsh-reasoning';
   const summary = document.createElement('summary');
-  summary.textContent = '思考过程';
+  summary.textContent = uiText('思考过程');
   const body = document.createElement('p');
   body.textContent = text.slice(0, 8_000);
   box.append(summary, body);
@@ -795,19 +806,19 @@ function renderDshReply(dsh) {
   const provenance = document.createElement('small');
   provenance.className = 'agent-message-provenance';
   const usage = Number(dsh.usage?.totalTokens);
-  const usageLabel = Number.isFinite(usage) && usage > 0 ? ` · 本轮约 ${usage} tokens` : '';
+  const usageLabel = Number.isFinite(usage) && usage > 0 ? uiText(' · 本轮约 {usage} tokens', { usage }) : '';
   // The workspace-evidence hint only fits turns where tools actually ran; a
   // plain prose reply (self-introduction, capability tour) has no evidence to
   // check and the boilerplate only adds noise.
   const liveRunQuery = dsh.toolTrail?.some((step) => step.name === 'platform_run_lookup');
-  provenance.textContent = liveRunQuery ? '平台实时查询' : dsh.toolTrail?.length
-    ? `Agent 生成 · 依据见工具调用与执行证据${usageLabel}`
-    : `Agent 生成${usageLabel}`;
+  provenance.textContent = liveRunQuery ? uiText('平台实时查询') : dsh.toolTrail?.length
+    ? uiText('Agent 生成 · 依据见工具调用与执行证据{usageLabel}', { usageLabel })
+    : uiText('Agent 生成{usageLabel}', { usageLabel });
   node?.append(provenance);
   if (node && liveRunQuery && typeof dsh.policyDownload === 'string' && /^\/(?:[a-z0-9_-]+\/)*api\/v1\/duck\/runs\/[a-f0-9-]{8,36}\/artifact$/i.test(dsh.policyDownload)) {
     const download = document.createElement('a');
     download.href = dsh.policyDownload;
-    download.textContent = '下载本轮策略（ONNX）';
+    download.textContent = uiText('下载本轮策略（ONNX）');
     node.append(download);
   }
   const trail = renderDshToolTrail(dsh.toolTrail);
@@ -825,7 +836,7 @@ function renderDshApproval(approval) {
   visibleDshApprovals.add(id);
   const node = addMessage(
     'agent',
-    `需要确认：Agent 请求执行「${DSH_TOOL_LABELS[approval.toolName] || approval.toolName || '受控操作'}」。${approval.reason || '该操作可能改变训练、设备或部署状态。'}`,
+    uiText('需要确认：Agent 请求执行「{tool}」。{reason}', { tool: DSH_TOOL_LABELS[approval.toolName] || approval.toolName || uiText('受控操作'), reason: approval.reason || uiText('该操作可能改变训练、设备或部署状态。') }),
   );
   if (!node) return;
   node.classList.add('agent-dsh-approval');
@@ -834,11 +845,11 @@ function renderDshApproval(approval) {
   const approve = document.createElement('button');
   approve.type = 'button';
   approve.className = 'button button-primary button-small';
-  approve.textContent = '批准一次';
+  approve.textContent = uiText('批准一次');
   const reject = document.createElement('button');
   reject.type = 'button';
   reject.className = 'button button-ghost button-small';
-  reject.textContent = '拒绝';
+  reject.textContent = uiText('拒绝');
   const finish = async (decision) => {
     approve.disabled = true;
     reject.disabled = true;
@@ -848,7 +859,7 @@ function renderDshApproval(approval) {
         body: JSON.stringify({ decision }),
       });
       const paragraph = node.querySelector('p');
-      if (paragraph) paragraph.textContent = decision === 'approve' ? '已批准，Agent 将继续执行。' : '已拒绝，Agent 将停止该操作。';
+      if (paragraph) paragraph.textContent = decision === 'approve' ? uiText('已批准，Agent 将继续执行。') : uiText('已拒绝，Agent 将停止该操作。');
       actions.remove();
     } catch (error) {
       approve.disabled = false;
@@ -933,8 +944,10 @@ function addMessage(role, text, persist = true) {
   if (!messages) return null;
   const node = document.createElement('div');
   node.className = `agent-chat-message agent-chat-message-${role}`;
-  node.innerHTML = `<strong>${role === 'user' ? '你' : 'Agent'}</strong><p></p>`;
-  const paragraph = node.querySelector('p');
+  const who = document.createElement('strong');
+  who.textContent = role === 'user' ? uiText('你') : 'Agent';
+  const paragraph = document.createElement('p');
+  node.append(who, paragraph);
   const source = String(text ?? '');
   // renderAgentMarkup 首行先做全量 HTML 转义，再注入受控 Markdown 子集
   // 标签（strong/code/ul/ol/li/br）；source 永远不进入未转义路径。
@@ -945,17 +958,17 @@ function addMessage(role, text, persist = true) {
     const copy = document.createElement('button');
     copy.type = 'button';
     copy.className = 'agent-message-copy';
-    copy.textContent = '复制';
-    copy.setAttribute('aria-label', '复制 Agent 回复');
+    copy.textContent = uiText('复制');
+    copy.setAttribute('aria-label', uiText('复制 Agent 回复'));
     copy.addEventListener('click', async () => {
       try {
         if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
         await navigator.clipboard.writeText(source);
-        copy.textContent = '已复制';
-        window.setTimeout(() => { copy.textContent = '复制'; }, 1_500);
+        copy.textContent = uiText('已复制');
+        window.setTimeout(() => { copy.textContent = uiText('复制'); }, 1_500);
       } catch {
-        copy.textContent = '无法复制';
-        window.setTimeout(() => { copy.textContent = '复制'; }, 1_500);
+        copy.textContent = uiText('无法复制');
+        window.setTimeout(() => { copy.textContent = uiText('复制'); }, 1_500);
       }
     });
     actions.append(copy);
@@ -975,7 +988,7 @@ function addMessage(role, text, persist = true) {
 // separate chat bubbles, one card per task carries the goal, live checklist,
 // progress bar, and result evidence. The chat stays a chat; the task lives
 // in a bounded, glanceable artifact.
-const STATUS_LABELS = { pending: '待执行', running: '执行中', completed: '完成', partial: '部分完成 · 需处理', failed: '失败', blocked: '已阻断' };
+const STATUS_LABELS = { pending: uiText('待执行'), running: uiText('执行中'), completed: uiText('完成'), partial: uiText('部分完成 · 需处理'), failed: uiText('失败'), blocked: uiText('已阻断') };
 
 function renderTaskCard(run) {
   const card = document.createElement('div');
@@ -989,10 +1002,10 @@ function renderTaskCard(run) {
   const head = document.createElement('div');
   head.className = 'agent-task-head';
   const goal = document.createElement('strong');
-  goal.textContent = String(run.goal || run.intent || 'Agent 任务');
+  goal.textContent = String(run.goal || run.intent || uiText('Agent 任务'));
   const badge = document.createElement('span');
   badge.className = `agent-task-badge agent-task-badge-${displayStatus || 'pending'}`;
-  badge.textContent = ({ queued: '排队中', running: `${done}/${steps.length} 步`, completed: '已完成', partial: '部分完成 · 需处理', failed: '失败', blocked: '已阻断' }[displayStatus] || displayStatus || '排队中');
+  badge.textContent = ({ queued: uiText('排队中'), running: uiText('{done}/{stepsLength} 步', { done, stepsLength: steps.length }), completed: uiText('已完成'), partial: uiText('部分完成 · 需处理'), failed: uiText('失败'), blocked: uiText('已阻断') }[displayStatus] || displayStatus || uiText('排队中'));
   head.append(goal, badge);
 
   const bar = document.createElement('div');
@@ -1015,7 +1028,7 @@ function renderTaskCard(run) {
     marker.className = 'agent-step-dot';
     marker.setAttribute('aria-hidden', 'true');
     const label = document.createElement('span');
-    label.textContent = String(item.label || item.tool || '执行步骤');
+    label.textContent = String(item.label || item.tool || uiText('执行步骤'));
     const state = document.createElement('em');
     state.textContent = item.detail || STATUS_LABELS[item.status] || item.status || STATUS_LABELS.pending;
     row.append(marker, label, state);
@@ -1029,7 +1042,7 @@ function renderTaskCard(run) {
     for (const item of run.evidence) {
       const href = safeAgentHref(item.href);
       const row = document.createElement(href ? 'a' : 'span');
-      row.textContent = `${String(item.label || '证据')}：${String(item.value || '—')}${href ? ' ↗' : ''}`;
+      row.textContent = uiText('{label}：{value}{link}', { label: String(item.label || uiText('证据')), value: String(item.value || '—'), link: href ? ' ↗' : '' });
       if (href) row.href = href;
       box.append(row);
     }
@@ -1048,7 +1061,7 @@ function updateTaskCard(card, run) {
   const done = steps.filter((item) => item.status === 'completed').length;
   const percent = steps.length ? Math.round((done / steps.length) * 100) : 0;
   const badge = card.querySelector('.agent-task-badge');
-  if (badge) badge.textContent = ({ queued: '排队中', running: `${done}/${steps.length} 步`, completed: '已完成', failed: '失败', blocked: '已阻断' }[run.status] || run.status || '排队中');
+  if (badge) badge.textContent = ({ queued: uiText('排队中'), running: uiText('{done}/{stepsLength} 步', { done, stepsLength: steps.length }), completed: uiText('已完成'), failed: uiText('失败'), blocked: uiText('已阻断') }[run.status] || run.status || uiText('排队中'));
   const bar = card.querySelector('.agent-task-progress');
   if (bar) {
     bar.setAttribute('aria-valuenow', String(percent));
@@ -1074,7 +1087,7 @@ function updateTaskCard(card, run) {
     for (const item of run.evidence) {
       const href = safeAgentHref(item.href);
       const row = document.createElement(href ? 'a' : 'span');
-      row.textContent = `${String(item.label || '证据')}：${String(item.value || '—')}${href ? ' ↗' : ''}`;
+      row.textContent = uiText('{label}：{value}{link}', { label: String(item.label || uiText('证据')), value: String(item.value || '—'), link: href ? ' ↗' : '' });
       if (href) row.href = href;
       box.append(row);
     }
@@ -1125,7 +1138,7 @@ function pollPendingTurn(turnId, waitedMs, options = {}) {
           if (next > PENDING_TURN_MAX_WAIT_MS) {
             clearPendingTurn();
             if (indicator) removeTypingIndicator();
-            addMessage('agent', '恢复等待超时；本轮可能仍在后台完成，稍后可在会话里重试提问。');
+            addMessage('agent', uiText('恢复等待超时；本轮可能仍在后台完成，稍后可在会话里重试提问。'));
             return;
           }
           setTimeout(() => pollPendingTurn(turnId, next, options), PENDING_TURN_POLL_MS);
@@ -1139,14 +1152,14 @@ function pollPendingTurn(turnId, waitedMs, options = {}) {
         }
         addMessage(
           'agent',
-          `刷新前的那轮没有完成：${payload?.message || payload?.error || '未知原因'}`,
+          uiText('刷新前的那轮没有完成：{reason}', { reason: payload?.message || payload?.error || uiText('未知原因') }),
         );
       })
       .catch(() => {
         // 404 means server restart or expiry: the answer is genuinely gone.
         clearPendingTurn();
         if (indicator) removeTypingIndicator();
-        addMessage('agent', '刷新前的回答未能保留（服务已重启或轮次过期），请重新提问。');
+        addMessage('agent', uiText('刷新前的回答未能保留（服务已重启或轮次过期），请重新提问。'));
       });
   };
   setTimeout(poll, 0);
@@ -1155,7 +1168,7 @@ function pollPendingTurn(turnId, waitedMs, options = {}) {
 function reattachPendingTurn() {
   const turnId = readPendingTurnId();
   if (!turnId || !messages) return;
-  addMessage('agent', '正在恢复刷新前的回答…', false);
+  addMessage('agent', uiText('正在恢复刷新前的回答…'), false);
   pollPendingTurn(turnId, 0, { indicator: true });
 }
 
@@ -1166,7 +1179,7 @@ function renderSessionTranscript(record) {
       addMessage(item.role === 'user' ? 'user' : 'agent', String(item.text || ''), false),
     );
   } else {
-    addMessage('agent', '这个会话还没有消息。', false);
+    addMessage('agent', uiText('这个会话还没有消息。'), false);
   }
   if (record.task && record.task.status) renderRestoredTaskCard(record.task);
 }
@@ -1181,7 +1194,7 @@ function startFreshSession(list) {
   // (older format or manual editing) is trimmed, not just on next persist.
   writeSessions(readSessions());
   messages?.replaceChildren();
-  addMessage('agent', '新的对话已开始。告诉我你要完成什么？', false);
+  addMessage('agent', uiText('新的对话已开始。告诉我你要完成什么？'), false);
   renderSessionRail(list);
 }
 
@@ -1199,12 +1212,12 @@ function openSession(session, list) {
 function exportActiveSession() {
   const record = readSessions().find((item) => item.id === activeSessionId);
   if (!record) {
-    addMessage('agent', '当前还没有可导出的对话。');
+    addMessage('agent', uiText('当前还没有可导出的对话。'));
     return;
   }
   const payload = JSON.stringify({
     exportedAt: new Date().toISOString(),
-    title: record.title || 'Agent 对话',
+    title: record.title || uiText('Agent 对话'),
     messages: record.messages,
     task: record.task,
   }, null, 2);
@@ -1227,8 +1240,8 @@ function renderSessionRail(list) {
     const item = document.createElement('button');
     item.type = 'button';
     item.className = 'agent-session-item';
-    item.textContent = String(session.title || '未命名对话');
-    item.title = '打开本地历史会话（含任务卡回放）';
+    item.textContent = String(session.title || uiText('未命名对话'));
+    item.title = uiText('打开本地历史会话（含任务卡回放）');
     item.addEventListener('click', () => openSession(session, list));
     list.append(item);
   }
@@ -1266,7 +1279,7 @@ function initSessionRail() {
         id: 'sess-legacy-' + Math.random().toString(36).slice(2, 8),
         createdAt: new Date().toISOString(),
         adoptedLegacy: true,
-        title: legacyHistory.find((entry) => entry.role === 'user')?.text?.slice(0, 20) || '最近一次对话',
+        title: legacyHistory.find((entry) => entry.role === 'user')?.text?.slice(0, 20) || uiText('最近一次对话'),
         messages: sanitizeSessionMessages(legacyHistory),
         task: null,
         dshSessionId: '',
@@ -1333,7 +1346,7 @@ function choosePlanVariant(variants, fallbackPlan) {
     node.className = 'agent-plan-picker';
     const intro = document.createElement('div');
     intro.className = 'agent-plan-picker-intro';
-    intro.textContent = '同一目标有几种执行方式，选一种开始（默认完整执行）：';
+    intro.textContent = uiText('同一目标有几种执行方式，选一种开始（默认完整执行）：');
     node.append(intro);
     const list = document.createElement('div');
     list.className = 'agent-plan-picker-list';
@@ -1342,7 +1355,7 @@ function choosePlanVariant(variants, fallbackPlan) {
       if (settled) return;
       settled = true;
       node.querySelectorAll('button').forEach((button) => { button.disabled = true; });
-      if (cancelled) node.replaceChildren(intro), (intro.textContent = '已取消：未执行任何步骤。');
+      if (cancelled) node.replaceChildren(intro), (intro.textContent = uiText('已取消：未执行任何步骤。'));
       node.classList.add('is-answered');
       resolve(plan);
     };
@@ -1353,9 +1366,9 @@ function choosePlanVariant(variants, fallbackPlan) {
       option.className =
         'agent-plan-option' + (variant.key === 'thorough' ? ' is-default' : '');
       const label = document.createElement('strong');
-      label.textContent = String(variant.label || variant.key || '备选计划');
+      label.textContent = String(variant.label || variant.key || uiText('备选计划'));
       const meta = document.createElement('small');
-      meta.textContent = `${(variant.plan.steps || []).length} 步 · ${String(variant.plan.safety || 'read-only')}`;
+      meta.textContent = uiText('{steps} 步 · {safety}', { steps: (variant.plan.steps || []).length, safety: String(variant.plan.safety || 'read-only') });
       const why = document.createElement('span');
       why.textContent = String(variant.rationale || '');
       option.append(label, meta, why);
@@ -1366,7 +1379,7 @@ function choosePlanVariant(variants, fallbackPlan) {
     const cancel = document.createElement('button');
     cancel.type = 'button';
     cancel.className = 'button button-ghost button-small agent-plan-cancel';
-    cancel.textContent = '先不执行';
+    cancel.textContent = uiText('先不执行');
     cancel.addEventListener('click', () => finish(null, true));
     node.append(list, cancel);
     messages?.appendChild(node);
@@ -1388,19 +1401,19 @@ function chooseExecutionApproval(plan, signal) {
     node.className = 'agent-approval-card';
     node.setAttribute('role', 'alertdialog');
     const title = document.createElement('strong');
-    title.textContent = '执行前需要你的明确批准';
+    title.textContent = uiText('执行前需要你的明确批准');
     const detail = document.createElement('p');
-    detail.textContent = `这项计划包含 ${protectedSteps.length} 个会产生资源或证据影响的步骤：${protectedSteps.map((step) => String(step.label || step.tool || '受控操作')).join('、')}。`;
+    detail.textContent = uiText('这项计划包含 {steps} 个会产生资源或证据影响的步骤：{labels}。', { steps: protectedSteps.length, labels: protectedSteps.map((step) => String(step.label || step.tool || uiText('受控操作'))).join(uiText('、')) });
     const actions = document.createElement('div');
     actions.className = 'agent-approval-actions';
     const approve = document.createElement('button');
     approve.type = 'button';
     approve.className = 'button button-primary button-small';
-    approve.textContent = '批准并执行';
+    approve.textContent = uiText('批准并执行');
     const cancel = document.createElement('button');
     cancel.type = 'button';
     cancel.className = 'button button-ghost button-small';
-    cancel.textContent = '暂不执行';
+    cancel.textContent = uiText('暂不执行');
     let settled = false;
     const finish = (approved) => {
       if (settled) return;
@@ -1408,7 +1421,7 @@ function chooseExecutionApproval(plan, signal) {
       approve.disabled = true;
       cancel.disabled = true;
       node.classList.add(approved ? 'is-approved' : 'is-cancelled');
-      if (!approved) detail.textContent = '已取消：没有提交受控执行请求。';
+      if (!approved) detail.textContent = uiText('已取消：没有提交受控执行请求。');
       resolve(approved);
     };
     approve.addEventListener('click', () => finish(true));
@@ -1426,7 +1439,7 @@ function renderPlan(plan) {  planCard.replaceChildren();
   const title = document.createElement('div');
   title.className = 'agent-plan-title';
   const goal = document.createElement('strong');
-  goal.textContent = String(plan.goal || '待执行任务');
+  goal.textContent = String(plan.goal || uiText('待执行任务'));
   const safety = document.createElement('span');
   safety.className = 'state-badge state-neutral';
   safety.textContent = String(plan.safety || 'read-only');
@@ -1438,16 +1451,17 @@ function renderPlan(plan) {  planCard.replaceChildren();
     const dot = document.createElement('span');
     dot.className = 'agent-step-dot';
     const label = document.createElement('span');
-    label.textContent = String(item.label || item.tool || '执行步骤');
+    label.textContent = String(item.label || item.tool || uiText('执行步骤'));
     const status = document.createElement('em');
-    status.textContent = item.status === 'pending' ? '待执行' : String(item.status || '待执行');
+    status.textContent = item.status === 'pending' ? uiText('待执行') : String(item.status || uiText('待执行'));
     row.append(dot, label, status);
     list.append(row);
   }
   const rationale = document.createElement('p');
   rationale.className = 'agent-rationale';
-  rationale.innerHTML = '<b>执行摘要：</b>';
-  rationale.append(document.createTextNode(String(plan.rationale || '按任务依赖顺序执行受控工具。')));
+  const heading = document.createElement('b');
+  heading.textContent = uiText('执行摘要：');
+  rationale.append(heading, document.createTextNode(String(plan.rationale || uiText('按任务依赖顺序执行受控工具。'))));
   planCard.append(title, rationale, list);
 }
 
@@ -1467,22 +1481,22 @@ function renderRun(run) {
     row.classList.toggle('is-running', item.status === 'running');
     row.classList.toggle('is-failed', item.status === 'failed');
     const state = row.querySelector('em');
-    state.textContent = item.detail || ({ pending: '待执行', running: '执行中', completed: '完成', failed: '失败', blocked: '已阻断' }[item.status] || item.status);
+    state.textContent = item.detail || ({ pending: uiText('待执行'), running: uiText('执行中'), completed: uiText('完成'), failed: uiText('失败'), blocked: uiText('已阻断') }[item.status] || item.status);
   });
   evidence.replaceChildren();
   if (!run.evidence.length) {
     const empty = document.createElement('span');
     empty.className = 'empty-inline';
-    empty.textContent = '工具执行后显示证据…';
+    empty.textContent = uiText('工具执行后显示证据…');
     evidence.append(empty);
   } else {
     const heading = document.createElement('strong');
-    heading.textContent = '执行证据';
+    heading.textContent = uiText('执行证据');
     evidence.append(heading);
     for (const item of run.evidence) {
       const href = safeAgentHref(item.href);
       const row = document.createElement(href ? 'a' : 'span');
-      row.textContent = `${String(item.label || '证据')}：${String(item.value || '—')}${href ? ' ↗' : ''}`;
+      row.textContent = uiText('{label}：{value}{link}', { label: String(item.label || uiText('证据')), value: String(item.value || '—'), link: href ? ' ↗' : '' });
       if (href) row.href = href;
       evidence.append(row);
     }
@@ -1491,14 +1505,14 @@ function renderRun(run) {
   if (!run.events?.length) {
     const empty = document.createElement('span');
     empty.className = 'empty-inline';
-    empty.textContent = '工具事件会实时显示在这里';
+    empty.textContent = uiText('工具事件会实时显示在这里');
     eventLog.append(empty);
     return;
   }
   const recent = run.events.slice(-4);
   const hidden = run.events.length - recent.length;
   const eventHeading = document.createElement('strong');
-  eventHeading.textContent = '工具调用时间线';
+  eventHeading.textContent = uiText('工具调用时间线');
   eventLog.append(eventHeading);
   for (const item of recent) {
     const row = document.createElement('div');
@@ -1513,7 +1527,9 @@ function renderRun(run) {
   if (hidden > 0) {
     const more = document.createElement('details');
     more.className = 'agent-event-more';
-    more.innerHTML = `<summary>展开全部 ${run.events.length} 条</summary>`;
+    const summary = document.createElement('summary');
+    summary.textContent = uiText('展开全部 {count} 条', { count: run.events.length });
+    more.append(summary);
     for (const item of run.events.slice(0, -4)) {
       const row = document.createElement('div');
       row.className = `agent-event agent-event-${item.type}`;
@@ -1546,7 +1562,7 @@ async function runTask(message, signal, turnId, imageSnapshot = null) {
   // disabled runtime (503) falls back to the guarded legacy planner.
   let stopApprovalPolling = () => {};
   try {
-    setAgentBusy(true, '模型思考与工具执行中…');
+    setAgentBusy(true, uiText('模型思考与工具执行中…'));
     stopApprovalPolling = startDshApprovalPolling(signal);
     // The server keeps this turn running even if the page refreshes; the key
     // below is how the reloaded drawer finds and renders the answer.
@@ -1566,7 +1582,7 @@ async function runTask(message, signal, turnId, imageSnapshot = null) {
     if (dsh?.ok && dsh.text) {
       if (imageSnapshot) {
         const accepted = dsh.imageAccepted;
-        if (!accepted || accepted.mediaType !== imageSnapshot.image.mediaType || accepted.bytes !== imageSnapshot.image.bytes || !Number.isSafeInteger(accepted.width) || !Number.isSafeInteger(accepted.height) || accepted.width < 1 || accepted.height < 1 || accepted.width > IMAGE_LIMITS.dimension || accepted.height > IMAGE_LIMITS.dimension || accepted.width * accepted.height > IMAGE_LIMITS.pixels) throw new Error('服务没有确认图片已送入模型，请重试。');
+        if (!accepted || accepted.mediaType !== imageSnapshot.image.mediaType || accepted.bytes !== imageSnapshot.image.bytes || !Number.isSafeInteger(accepted.width) || !Number.isSafeInteger(accepted.height) || accepted.width < 1 || accepted.height < 1 || accepted.width > IMAGE_LIMITS.dimension || accepted.height > IMAGE_LIMITS.dimension || accepted.width * accepted.height > IMAGE_LIMITS.pixels) throw new Error(uiText('服务没有确认图片已送入模型，请重试。'));
       }
       if (typeof dsh.sessionId === 'string') persistActiveDshSession(dsh.sessionId);
       clearPendingTurn();
@@ -1574,7 +1590,7 @@ async function runTask(message, signal, turnId, imageSnapshot = null) {
       renderDshReply(dsh);
       return { text: stripDshPreamble(dsh.text), toolTrail: dsh.toolTrail };
     }
-    if (imageSnapshot) throw new Error('看图请求没有返回有效答复，请重试。');
+    if (imageSnapshot) throw new Error(uiText('看图请求没有返回有效答复，请重试。'));
   } catch (error) {
     if (error?.name === 'AbortError') {
       cancelDetachedTurn(turnId);
@@ -1597,14 +1613,14 @@ async function runTask(message, signal, turnId, imageSnapshot = null) {
   let plan = response?.plan;
   const variants = Array.isArray(response?.variants) ? response.variants : [];
   if (!plan && variants.length) plan = variants.find((item) => item?.key === 'thorough')?.plan;
-  if (!plan || !Array.isArray(plan.steps) || !plan.steps.length || plan.steps.some((item) => !item || typeof item !== 'object')) throw new Error('服务没有返回有效的可执行计划');
+  if (!plan || !Array.isArray(plan.steps) || !plan.steps.length || plan.steps.some((item) => !item || typeof item !== 'object')) throw new Error(uiText('服务没有返回有效的可执行计划'));
   // Plan diversity (Bakusevych #2): when the server offers alternative ways to
   // reach the same goal, the operator picks one instead of accepting the
   // first plan as final. The pause is client-side only — execute stays a
   // separate, operator-visible action either way.
   if (variants.length > 1) plan = await choosePlanVariant(variants, plan);
   if (!plan) {
-    addMessage('agent', '已取消：未提交执行请求，可随时重新发起。');
+    addMessage('agent', uiText('已取消：未提交执行请求，可随时重新发起。'));
     return;
   }
   if (plan.steps.some((item) => item.tool === 'simulator.open')) {
@@ -1612,15 +1628,15 @@ async function runTask(message, signal, turnId, imageSnapshot = null) {
     $('simulator-frame')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
   renderPlan(plan);
-  addMessage('agent', `收到，按 ${plan.steps.length} 步执行：${plan.steps.map((item) => item.label).join(' → ')}。`);
+  addMessage('agent', uiText('收到，按 {stepsLength} 步执行：{labels}。', { stepsLength: plan.steps.length, labels: plan.steps.map((item) => item.label).join(' → ') }));
   const approved = await chooseExecutionApproval(plan, signal);
   if (!approved) {
-    addMessage('agent', signal?.aborted ? '已停止等待，未提交执行请求。' : '已取消：未提交执行请求，可随时重新发起。');
+    addMessage('agent', signal?.aborted ? uiText('已停止等待，未提交执行请求。') : uiText('已取消：未提交执行请求，可随时重新发起。'));
     return;
   }
   const execution = await api('/sim2real/agent/execute', { method: 'POST', signal, body: JSON.stringify({ plan, approved: true }) });
   const run = execution?.run;
-  if (!run?.id || !Array.isArray(run.steps) || run.steps.some((item) => !item || typeof item !== 'object')) throw new Error('服务没有返回有效的运行记录');
+  if (!run?.id || !Array.isArray(run.steps) || run.steps.some((item) => !item || typeof item !== 'object')) throw new Error(uiText('服务没有返回有效的运行记录'));
   renderRun(run);
   const taskCard = renderTaskCard(run);
   // A live task belongs to the session in flight: snapshot it so reopening
@@ -1644,17 +1660,17 @@ async function runTask(message, signal, turnId, imageSnapshot = null) {
       // The message is surfaced to the operator, so the cause is kept instead of
       // flattened away: this is the terminal failure after four attempts, and
       // the original request/HTTP error is what makes it diagnosable.
-      if (transientFailures >= 4) throw new Error(`运行状态获取失败：${error.message}`, { cause: error });
-      if (runtimeStatus) runtimeStatus.textContent = `等待运行状态…（重试 ${transientFailures}/3）`;
+      if (transientFailures >= 4) throw new Error(uiText('运行状态获取失败：{message}', { message: error.message }), { cause: error });
+      if (runtimeStatus) runtimeStatus.textContent = uiText('等待运行状态…（重试 {transientFailures}/3）', { transientFailures });
       continue;
     }
-    if (!result?.run || !Array.isArray(result.run.steps) || result.run.steps.some((item) => !item || typeof item !== 'object')) throw new Error('运行状态响应无效');
+    if (!result?.run || !Array.isArray(result.run.steps) || result.run.steps.some((item) => !item || typeof item !== 'object')) throw new Error(uiText('运行状态响应无效'));
     renderRun(result.run);
     updateTaskCard(taskCard, result.run);
     const runningStep = result.run.steps.find((item) => item.status === 'running');
     if (runningStep && runningStep.label !== lastStepLabel) {
       lastStepLabel = runningStep.label;
-      if (runtimeStatus) runtimeStatus.textContent = `正在执行：${runningStep.label}…`;
+      if (runtimeStatus) runtimeStatus.textContent = uiText('正在执行：{label}…', { label: runningStep.label });
     }
     if (terminal.has(result.run.status)) {
       if (activeSessionId) {
@@ -1668,25 +1684,25 @@ async function runTask(message, signal, turnId, imageSnapshot = null) {
       }
       if (result.run.status === 'completed') {
         const links = (result.run.evidence || []).filter((item) => item.href).length;
-        addMessage('agent', links ? '任务完成，证据卡片里可直接跳转运行记录。' : '任务完成。');
+        addMessage('agent', links ? uiText('任务完成，证据卡片里可直接跳转运行记录。') : uiText('任务完成。'));
       } else {
         const completed = (result.run.steps || []).filter((item) => item.status === 'completed').length;
-        addMessage('agent', completed > 0 ? '任务部分完成：已完成的证据已保留，请按任务卡中的失败步骤处理后再重试。' : `任务结束：${STATUS_LABELS[result.run.status] || result.run.status}`);
+        addMessage('agent', completed > 0 ? uiText('任务部分完成：已完成的证据已保留，请按任务卡中的失败步骤处理后再重试。') : uiText('任务结束：{status}', { status: STATUS_LABELS[result.run.status] || result.run.status }));
       }
       return;
     }
   }
-  throw new Error('任务执行超过 2 分钟，已停止等待；可到运行记录查看后台状态');
+  throw new Error(uiText('任务执行超过 2 分钟，已停止等待；可到运行记录查看后台状态'));
 }
 
 form?.addEventListener('submit', (event) => {
   event.preventDefault();
   if (activeTaskController) return;
-  if (imageReading) { imageNotice('图片仍在读取，请稍后发送。', true); return; }
+  if (imageReading) { imageNotice(uiText('图片仍在读取，请稍后发送。'), true); return; }
   const message = input.value.trim();
-  if (!message) { if (imageDraft) imageNotice('请补充要询问这张图片的问题，再发送。', true); return; }
+  if (!message) { if (imageDraft) imageNotice(uiText('请补充要询问这张图片的问题，再发送。'), true); return; }
   if (imageDraft && (!imageConfig || !imageConfig.models.includes(imageModel?.value))) {
-    imageNotice('看图模型暂不可用，请配置后重试。', true);
+    imageNotice(uiText('看图模型暂不可用，请配置后重试。'), true);
     return;
   }
   const capabilityId = input.dataset.agentCapabilityId || '';
@@ -1703,14 +1719,14 @@ form?.addEventListener('submit', (event) => {
   if (snapshot.image && userMessage) {
     const note = document.createElement('span');
     note.className = 'agent-image-message';
-    note.textContent = `上传图片：${snapshot.image.name} · 看图模型：${snapshot.model}`;
+    note.textContent = uiText('上传图片：{name} · 看图模型：{model}', { name: snapshot.image.name, model: snapshot.model });
     userMessage.append(note);
   }
   const controller = new AbortController();
   activeTaskController = controller;
   const isCurrentTurn = () => activeTaskController === controller && activeSessionId === snapshot.sessionId;
   activeTaskTurnId = turnId;
-  setAgentBusy(true, '正在生成计划…');
+  setAgentBusy(true, uiText('正在生成计划…'));
   if (capabilityId) capabilityWorkbench?.started(capabilityId);
   void runTask(message, controller.signal, turnId, snapshot.image ? snapshot : null)
     .then((outcome) => {
@@ -1723,7 +1739,7 @@ form?.addEventListener('submit', (event) => {
       if (capabilityId) capabilityWorkbench?.failed(capabilityId, error);
       if (error?.name === 'AbortError') {
         if (snapshot.image && activeSessionId === snapshot.sessionId && !input.value) input.value = message;
-        addMessage('agent', '已停止等待。若任务已经提交到后台，它仍可能继续运行，请到运行记录查看状态。');
+        addMessage('agent', uiText('已停止等待。若任务已经提交到后台，它仍可能继续运行，请到运行记录查看状态。'));
         return;
       }
       renderAgentError(error, true, message, turnId, snapshot);
@@ -1745,7 +1761,7 @@ stopButton?.addEventListener('click', () => {
   cancelDetachedTurn(activeTaskTurnId);
   activeTaskController.abort();
   stopButton.disabled = true;
-  if (runtimeStatus) runtimeStatus.textContent = '正在停止等待…';
+  if (runtimeStatus) runtimeStatus.textContent = uiText('正在停止等待…');
 });
 
 // The conversation lives in a drawer so it remains available without taking
@@ -1785,7 +1801,7 @@ function setAgentDrawer(open) {
   panel.setAttribute('aria-hidden', open ? 'false' : 'true');
   panel.tabIndex = -1;
   launcher?.setAttribute('aria-expanded', open ? 'true' : 'false');
-  launcher?.setAttribute('aria-label', open ? '关闭 Agent 对话' : '打开 Agent 对话');
+  launcher?.setAttribute('aria-label', open ? uiText('关闭 Agent 对话') : uiText('打开 Agent 对话'));
   if (backdrop) backdrop.hidden = !open;
   if (open) {
     window.setTimeout(() => {
@@ -1854,41 +1870,42 @@ $('agent-entry-button')?.addEventListener('click', () => {
 // contract between the two classic scripts.
 // Example prompts adapt to the active robot and view so the slide-over Copilot
 // drawer feels context-aware instead of showing a static generic list.
+// `prompt` is what the chip sends to the agent, so it is a value, not copy.
 const EXAMPLE_PROMPTS = [
-  { capability: '解释状态', prompt: '检查 X5 板卡状态和磁盘用量' },
-  { capability: '生成计划', prompt: '帮我生成只读部署预检计划' },
-  { capability: '执行操作', prompt: '跑一轮 GPU 冒烟训练并跟踪结果' },
-  { capability: '留存证据', prompt: '汇总最近一次训练的评测证据' },
+  { capability: uiText('解释状态'), prompt: '检查 X5 板卡状态和磁盘用量' }, // i18n-protocol: sent to the agent as the prompt
+  { capability: uiText('生成计划'), prompt: '帮我生成只读部署预检计划' }, // i18n-protocol: sent to the agent as the prompt
+  { capability: uiText('执行操作'), prompt: '跑一轮 GPU 冒烟训练并跟踪结果' }, // i18n-protocol: sent to the agent as the prompt
+  { capability: uiText('留存证据'), prompt: '汇总最近一次训练的评测证据' }, // i18n-protocol: sent to the agent as the prompt
 ];
 function contextPromptsForCurrentView() {
   const product = document.body.dataset.product || 'originman';
   const view = document.body.dataset.activeView || 'overview';
   if (product === 'originman' && (view === 'overview' || view === 'simulate')) {
     return [
-      { capability: '课堂引导', prompt: '对比 OriginMan 快检与正式实验的区别' },
-      { capability: '检查算力', prompt: '检查支持 OriginMan 舞蹈训练的 Worker 状态' },
-      { capability: '生成计划', prompt: '规划一轮 OriginMan 舞蹈训练与回放评测' },
+      { capability: uiText('课堂引导'), prompt: '对比 OriginMan 快检与正式实验的区别' }, // i18n-protocol: sent to the agent as the prompt
+      { capability: uiText('检查算力'), prompt: '检查支持 OriginMan 舞蹈训练的 Worker 状态' }, // i18n-protocol: sent to the agent as the prompt
+      { capability: uiText('生成计划'), prompt: '规划一轮 OriginMan 舞蹈训练与回放评测' }, // i18n-protocol: sent to the agent as the prompt
     ];
   }
   if (view === 'train' || view === 'resources') {
     return [
-      { capability: '参数建议', prompt: '推荐当前机型的训练档位与步数预算' },
-      { capability: '算力诊断', prompt: '检查本地与远程训练 Worker 的可用状态' },
-      { capability: '执行操作', prompt: '跑一轮 GPU 冒烟训练并跟踪结果' },
+      { capability: uiText('参数建议'), prompt: '推荐当前机型的训练档位与步数预算' }, // i18n-protocol: sent to the agent as the prompt
+      { capability: uiText('算力诊断'), prompt: '检查本地与远程训练 Worker 的可用状态' }, // i18n-protocol: sent to the agent as the prompt
+      { capability: uiText('执行操作'), prompt: '跑一轮 GPU 冒烟训练并跟踪结果' }, // i18n-protocol: sent to the agent as the prompt
     ];
   }
   if (view === 'station' || view === 'deploy') {
     return [
-      { capability: '解释状态', prompt: '检查 X5 板卡状态和磁盘用量' },
-      { capability: '生成计划', prompt: '帮我生成只读部署预检计划' },
-      { capability: '安全检查', prompt: '上线到真机前必须满足哪些安全闸门？' },
+      { capability: uiText('解释状态'), prompt: '检查 X5 板卡状态和磁盘用量' }, // i18n-protocol: sent to the agent as the prompt
+      { capability: uiText('生成计划'), prompt: '帮我生成只读部署预检计划' }, // i18n-protocol: sent to the agent as the prompt
+      { capability: uiText('安全检查'), prompt: '上线到真机前必须满足哪些安全闸门？' }, // i18n-protocol: sent to the agent as the prompt
     ];
   }
   if (view === 'evaluate' || view === 'records') {
     return [
-      { capability: '留存证据', prompt: '汇总最近一次训练的评测证据' },
-      { capability: '结果对比', prompt: '对比最近两轮 Run 的成功率与跌倒率变化' },
-      { capability: '生成计划', prompt: '基于当前评测结果判断是否可以进入预检' },
+      { capability: uiText('留存证据'), prompt: '汇总最近一次训练的评测证据' }, // i18n-protocol: sent to the agent as the prompt
+      { capability: uiText('结果对比'), prompt: '对比最近两轮 Run 的成功率与跌倒率变化' }, // i18n-protocol: sent to the agent as the prompt
+      { capability: uiText('生成计划'), prompt: '基于当前评测结果判断是否可以进入预检' }, // i18n-protocol: sent to the agent as the prompt
     ];
   }
   return EXAMPLE_PROMPTS;
@@ -1903,7 +1920,7 @@ function renderContextPromptChips() {
     const chip = document.createElement('button');
     chip.type = 'button';
     chip.className = 'agent-prompt-chip';
-    chip.title = '点击直接发送';
+    chip.title = uiText('点击直接发送');
     const cap = document.createElement('strong');
     cap.textContent = capability;
     const task = document.createElement('span');
@@ -1920,7 +1937,7 @@ function renderContextPromptChips() {
 if (composer) {
   promptChipsContainer = document.createElement('div');
   promptChipsContainer.className = 'agent-prompt-chips';
-  promptChipsContainer.setAttribute('aria-label', 'Agent 能力与示例任务');
+  promptChipsContainer.setAttribute('aria-label', uiText('Agent 能力与示例任务'));
   composer.before(promptChipsContainer);
   renderContextPromptChips();
 }
