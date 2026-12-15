@@ -1,5 +1,4 @@
 agent-chat.js
-app.js
 capability-workbench.js
 dance-iterations.html
 dance-iterations.mjs

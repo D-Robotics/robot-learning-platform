@@ -2472,14 +2472,14 @@ function renderSelects() {
       currentValue,
     );
   }
-  setText('model-count', models.length + uiText(' 个 ') + selectedProductProfile().displayName + uiText(' 模型'));
-  setText('device-count', devices.length + uiText(' 块板卡'));
+  setText('model-count', uiText('{count} 个 {name} 模型', { count: models.length, name: selectedProductProfile().displayName }));
+  setText('device-count', uiText('{count} 块板卡', { count: devices.length }));
   renderProjectContext();
 }
 
 function renderComputeResources() {
   const resources = state.overview?.computeResources || [];
-  setText('compute-resource-count', resources.length + uiText(' 个'));
+  setText('compute-resource-count', uiText('{count} 个', { count: resources.length }));
   const list = $('compute-resource-list');
   if (!list) return;
   list.replaceChildren();
