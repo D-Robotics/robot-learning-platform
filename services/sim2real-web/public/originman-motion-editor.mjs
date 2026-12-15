@@ -1,3 +1,4 @@
+import { t as tr } from './i18n/originman-motion-editor.i18n.mjs';
 import { mountMotionPlayback } from './originman-motion-playback.mjs?v=2';
 import {
   classifyOriginmanSafetyTier,
@@ -9,35 +10,35 @@ const RAD_TO_DEG = 180 / Math.PI;
 const STATIC_SPAN_RAD = 0.01;
 
 const ORIGINMAN_JOINT_GROUPS = [
-  { id: 'head', label: '头部' },
-  { id: 'left-arm', label: '左臂' },
-  { id: 'right-arm', label: '右臂' },
-  { id: 'left-leg', label: '左腿' },
-  { id: 'right-leg', label: '右腿' },
-  { id: 'other', label: '其他关节' },
+  { id: 'head', label: tr('头部') },
+  { id: 'left-arm', label: tr('左臂') },
+  { id: 'right-arm', label: tr('右臂') },
+  { id: 'left-leg', label: tr('左腿') },
+  { id: 'right-leg', label: tr('右腿') },
+  { id: 'other', label: tr('其他关节') },
 ];
 
 const ORIGINMAN_JOINT_INFO = {
-  head_pan: { label: '头部左右转', group: 'head' },
-  head_tilt: { label: '头部俯仰', group: 'head' },
-  l_sho_pitch: { label: '左肩前后摆', group: 'left-arm' },
-  l_sho_roll: { label: '左肩侧抬', group: 'left-arm' },
-  l_el: { label: '左肘', group: 'left-arm' },
-  l_hand: { label: '左手', group: 'left-arm' },
-  r_sho_pitch: { label: '右肩前后摆', group: 'right-arm' },
-  r_sho_roll: { label: '右肩侧抬', group: 'right-arm' },
-  r_el: { label: '右肘', group: 'right-arm' },
-  r_hand: { label: '右手', group: 'right-arm' },
-  l_hip_roll: { label: '左髋侧摆', group: 'left-leg' },
-  l_hip_pitch: { label: '左髋前后摆', group: 'left-leg' },
-  l_knee: { label: '左膝', group: 'left-leg' },
-  l_ank_pitch: { label: '左踝俯仰', group: 'left-leg' },
-  l_ank_roll: { label: '左踝侧倾', group: 'left-leg' },
-  r_hip_roll: { label: '右髋侧摆', group: 'right-leg' },
-  r_hip_pitch: { label: '右髋前后摆', group: 'right-leg' },
-  r_knee: { label: '右膝', group: 'right-leg' },
-  r_ank_pitch: { label: '右踝俯仰', group: 'right-leg' },
-  r_ank_roll: { label: '右踝侧倾', group: 'right-leg' },
+  head_pan: { label: tr('头部左右转'), group: 'head' },
+  head_tilt: { label: tr('头部俯仰'), group: 'head' },
+  l_sho_pitch: { label: tr('左肩前后摆'), group: 'left-arm' },
+  l_sho_roll: { label: tr('左肩侧抬'), group: 'left-arm' },
+  l_el: { label: tr('左肘'), group: 'left-arm' },
+  l_hand: { label: tr('左手'), group: 'left-arm' },
+  r_sho_pitch: { label: tr('右肩前后摆'), group: 'right-arm' },
+  r_sho_roll: { label: tr('右肩侧抬'), group: 'right-arm' },
+  r_el: { label: tr('右肘'), group: 'right-arm' },
+  r_hand: { label: tr('右手'), group: 'right-arm' },
+  l_hip_roll: { label: tr('左髋侧摆'), group: 'left-leg' },
+  l_hip_pitch: { label: tr('左髋前后摆'), group: 'left-leg' },
+  l_knee: { label: tr('左膝'), group: 'left-leg' },
+  l_ank_pitch: { label: tr('左踝俯仰'), group: 'left-leg' },
+  l_ank_roll: { label: tr('左踝侧倾'), group: 'left-leg' },
+  r_hip_roll: { label: tr('右髋侧摆'), group: 'right-leg' },
+  r_hip_pitch: { label: tr('右髋前后摆'), group: 'right-leg' },
+  r_knee: { label: tr('右膝'), group: 'right-leg' },
+  r_ank_pitch: { label: tr('右踝俯仰'), group: 'right-leg' },
+  r_ank_roll: { label: tr('右踝侧倾'), group: 'right-leg' },
 };
 
 function formatSignedDegrees(rad) {
@@ -53,27 +54,27 @@ export function formatOriginmanAngle(rad) {
 }
 
 const ORIGINMAN_LINK_LABELS = {
-  body_link: '机身',
-  head_pan_link: '头部',
-  head_tilt_link: '头部',
-  l_sho_pitch_link: '左肩',
-  l_sho_roll_link: '左肩',
-  l_el_link: '左肘',
-  l_hand_link: '左手',
-  r_sho_pitch_link: '右肩',
-  r_sho_roll_link: '右肩',
-  r_el_link: '右肘',
-  r_hand_link: '右手',
-  l_hip_roll_link: '左髋',
-  l_hip_pitch_link: '左髋',
-  l_knee_link: '左膝',
-  l_ank_pitch_link: '左踝',
-  l_ank_roll_link: '左脚',
-  r_hip_roll_link: '右髋',
-  r_hip_pitch_link: '右髋',
-  r_knee_link: '右膝',
-  r_ank_pitch_link: '右踝',
-  r_ank_roll_link: '右脚',
+  body_link: tr('机身'),
+  head_pan_link: tr('头部'),
+  head_tilt_link: tr('头部'),
+  l_sho_pitch_link: tr('左肩'),
+  l_sho_roll_link: tr('左肩'),
+  l_el_link: tr('左肘'),
+  l_hand_link: tr('左手'),
+  r_sho_pitch_link: tr('右肩'),
+  r_sho_roll_link: tr('右肩'),
+  r_el_link: tr('右肘'),
+  r_hand_link: tr('右手'),
+  l_hip_roll_link: tr('左髋'),
+  l_hip_pitch_link: tr('左髋'),
+  l_knee_link: tr('左膝'),
+  l_ank_pitch_link: tr('左踝'),
+  l_ank_roll_link: tr('左脚'),
+  r_hip_roll_link: tr('右髋'),
+  r_hip_pitch_link: tr('右髋'),
+  r_knee_link: tr('右膝'),
+  r_ank_pitch_link: tr('右踝'),
+  r_ank_roll_link: tr('右脚'),
 };
 
 export function describeOriginmanLink(name) {
@@ -96,8 +97,8 @@ export function describeOriginmanJoint(name) {
   }
   return {
     raw,
-    label: raw || '未知关节',
-    display: raw || '未知关节',
+    label: raw || tr('未知关节'),
+    display: raw || tr('未知关节'),
     group: 'other',
     known: false,
   };
@@ -111,12 +112,12 @@ export function formatJointOptionLabel(track, { isMostActive = false } = {}) {
   const span = Math.max(0, max - min);
   if (span < STATIC_SPAN_RAD) {
     const staticTag = Math.abs(min) < STATIC_SPAN_RAD && Math.abs(max) < STATIC_SPAN_RAD
-      ? '保持站姿'
-      : '固定角度 ' + formatSignedDegrees((min + max) / 2);
+      ? tr('保持站姿')
+      : tr('固定角度 {angle}', { angle: formatSignedDegrees((min + max) / 2) });
     return info.display + ' · ' + staticTag;
   }
   const spanDeg = Math.max(1, Math.round(span * RAD_TO_DEG));
-  return info.display + ' · ' + (isMostActive ? '摆幅最大 ' : '摆幅 ') + spanDeg + '°';
+  return info.display + ' · ' + (isMostActive ? tr('摆幅最大 ') : tr('摆幅 ')) + spanDeg + '°';
 }
 
 export function formatJointRangeSummary(track) {
@@ -125,35 +126,42 @@ export function formatJointRangeSummary(track) {
   const max = Number(track?.max);
   if (!Number.isFinite(min) || !Number.isFinite(max)) return '';
   const span = Math.max(0, max - min);
-  const radRange = min.toFixed(3) + ' 至 ' + max.toFixed(3) + ' rad';
   if (span < STATIC_SPAN_RAD) {
     if (Math.abs(min) < STATIC_SPAN_RAD && Math.abs(max) < STATIC_SPAN_RAD) {
-      return info.label + '在此动作中基本保持站姿（0°，' + radRange + '）。';
+      return tr('{label}在此动作中基本保持站姿（0°，{min} 至 {max} rad）。', { label: info.label, min: min.toFixed(3), max: max.toFixed(3) });
     }
     const hold = (min + max) / 2;
-    return info.label + '在此动作中基本保持固定角度：' + formatSignedDegrees(hold) +
-      '（' + hold.toFixed(3) + ' rad，相对站姿）。';
+    return tr('{label}在此动作中基本保持固定角度：{angle}（{hold} rad，相对站姿）。', {
+      label: info.label,
+      angle: formatSignedDegrees(hold),
+      hold: hold.toFixed(3),
+    });
   }
-  return info.label + '角度范围：' + formatSignedDegrees(min) + ' 至 ' + formatSignedDegrees(max) +
-    '（' + radRange + '，相对站姿）。';
+  return tr('{label}角度范围：{min} 至 {max}（{minRad} 至 {maxRad} rad，相对站姿）。', {
+    label: info.label,
+    min: formatSignedDegrees(min),
+    max: formatSignedDegrees(max),
+    minRad: min.toFixed(3),
+    maxRad: max.toFixed(3),
+  });
 }
 
 const PRESET_TIERS = [
   {
     id: 'quick',
-    label: '入门快检（4–12 秒）',
+    label: tr('入门快检（4–12 秒）'),
     matches: (seconds) => Number.isFinite(seconds) && seconds < 14,
     sortBySeconds: true,
   },
   {
     id: 'standard',
-    label: '标准编排套路（14–35 秒 · 推荐主力）',
+    label: tr('标准编排套路（14–35 秒 · 推荐主力）'),
     matches: (seconds) => !Number.isFinite(seconds) || (seconds >= 14 && seconds < 45),
     sortBySeconds: true,
   },
   {
     id: 'long',
-    label: '完整长曲目（45 秒以上 · 进阶）',
+    label: tr('完整长曲目（45 秒以上 · 进阶）'),
     matches: (seconds) => Number.isFinite(seconds) && seconds >= 45,
     sortBySeconds: false,
   },
@@ -162,15 +170,15 @@ const PRESET_TIERS = [
 export function formatPresetOptionLabel({ displayName, seconds, bpm: tempo, referenceMode }) {
   const name = String(displayName ?? '').trim();
   const sec = Number(seconds);
-  const duration = Number.isFinite(sec) ? sec.toFixed(1) + ' 秒' : '';
+  const duration = Number.isFinite(sec) ? sec.toFixed(1) + tr(' 秒') : '';
   if (referenceMode === 'timing-preserved') {
-    const adaptedTag = /仿真适配/.test(name) ? '' : ' · 仿真适配';
+    const adaptedTag = /仿真适配/.test(name) ? '' : tr(' · 仿真适配');
     return [name + adaptedTag, duration].filter(Boolean).join(' · ');
   }
   if (referenceMode === 'source-exact') {
     return [name, duration].filter(Boolean).join(' · ');
   }
-  const approx = Number.isFinite(sec) ? '约 ' + sec.toFixed(1) + ' 秒' : '';
+  const approx = Number.isFinite(sec) ? tr('约 {seconds} 秒', { seconds: sec.toFixed(1) }) : '';
   const bpmTag = Number.isFinite(Number(tempo)) ? tempo + ' BPM' : '';
   return [name, approx, bpmTag].filter(Boolean).join(' · ');
 }
@@ -262,9 +270,9 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
       } else {
         storage.removeItem(draftKey);
       }
-      draftStatus.textContent = blocks.length ? '编排草稿已保存在此设备。' : '';
+      draftStatus.textContent = blocks.length ? tr('编排草稿已保存在此设备。') : '';
     } catch {
-      draftStatus.textContent = '此设备无法保存草稿。请保持此页面打开。';
+      draftStatus.textContent = tr('此设备无法保存草稿。请保持此页面打开。');
     }
   }
 
@@ -288,14 +296,14 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
         input.value = String(value);
         if (!input.validity.valid) input.value = initialValue;
       }
-      if (blocks.length) draftStatus.textContent = '已恢复草稿。开始训练前请重新校验编排。';
+      if (blocks.length) draftStatus.textContent = tr('已恢复草稿。开始训练前请重新校验编排。');
       if (blocks.length !== saved.blocks.length) {
-        draftStatus.textContent = '草稿中有动作已不可用。请核对恢复的编排，再校验后提交。';
+        draftStatus.textContent = tr('草稿中有动作已不可用。请核对恢复的编排，再校验后提交。');
       }
       renderSequence();
       if (mode.value === 'blocks') invalidate();
     } catch {
-      draftStatus.textContent = '未能读取此设备上的草稿。';
+      draftStatus.textContent = tr('未能读取此设备上的草稿。');
     }
   }
 
@@ -321,29 +329,31 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
     const tooShort = count === 1 && frames < FPS;
     const onlyPoses = count > 0 && blocks.every(({ motion }) => motion.poseOnly);
     estimate.textContent = mode.value === 'blocks' && count
-      ? count + ' 段 · 至少 ' + (frames / FPS).toFixed(2) + ' 秒（以预览为准）' : '';
+      ? count + tr(' 段 · 至少 ') + (frames / FPS).toFixed(2) + tr(' 秒（以预览为准）') : '';
     estimate.dataset.invalidDuration = String(tooLong || tooShort || onlyPoses);
     setPrepareState();
     if (mode.value === 'blocks' && count > 0) {
-      if (onlyPoses) status.textContent = '请搭配至少一个动态动作。';
-      else if (tooShort) status.textContent = '至少需要 1 秒，请增加片段或重复次数。';
-      else if (tooLong) status.textContent = '超过 ' + maxSeconds + ' 秒，请减少动作或重复次数。';
+      if (onlyPoses) status.textContent = tr('请搭配至少一个动态动作。');
+      else if (tooShort) status.textContent = tr('至少需要 1 秒，请增加片段或重复次数。');
+      else if (tooLong) status.textContent = tr('超过 {maxSeconds} 秒，请减少动作或重复次数。', { maxSeconds });
     }
     changed();
   }
 
   const searchable = (value) => value.normalize('NFKC').trim().toLowerCase();
+  // Synonyms expand what the user typed; they are matched against motion ids and
+  // names exactly as the catalog sends them, so they are patterns, not copy.
   const SEARCH_SYNONYMS = [
-    [['挥手', '招手', '问好', '迎宾', '你好', 'greet', 'hello'], ['wave', '打招呼', '挥动', '挥臂']],
-    [['鞠躬', '致谢', '谢幕', '拜年', '拱手', '行礼', '敬礼', 'salute'], ['bow', '鞠躬', '收势']],
-    [['欢呼', '举手', '高举', '托举', '庆祝', '加油', 'cheer', 'raise'], ['toulan_0', '高举', '托举', '抬手']],
-    [['功夫', '武术', '出拳', '冲拳', '咏春', '拳法', 'kungfu', 'punch', 'fist'], ['wing_chun', 'uppercut', '寸拳', '双拳']],
-    [['扭腰', '扭髋', '摇摆', '律动', 'sway', 'groove'], ['twist', '扭转']],
-    [['深蹲', '蹲下', '下蹲', '屈膝', 'crouch'], ['squat', '下蹲', '屈膝']],
-    [['踢腿', '射门', '踢球', '单腿', 'kick'], ['kick', 'shot', '前踢']],
-    [['踏步', '走步', '迈步', 'march', 'walk'], ['stepping', '踏步', '小步']],
-    [['推掌', '前推', '伸手', '抓', 'push', 'reach'], ['toulan_b', 'grab', '前推', '前伸']],
-    [['定格', '立正', '静止', '站姿', 'hold', 'pose'], ['stand', '定格', '站立']],
+    [['挥手', '招手', '问好', '迎宾', '你好', 'greet', 'hello'], ['wave', '打招呼', '挥动', '挥臂']], // i18n-protocol
+    [['鞠躬', '致谢', '谢幕', '拜年', '拱手', '行礼', '敬礼', 'salute'], ['bow', '鞠躬', '收势']], // i18n-protocol
+    [['欢呼', '举手', '高举', '托举', '庆祝', '加油', 'cheer', 'raise'], ['toulan_0', '高举', '托举', '抬手']], // i18n-protocol
+    [['功夫', '武术', '出拳', '冲拳', '咏春', '拳法', 'kungfu', 'punch', 'fist'], ['wing_chun', 'uppercut', '寸拳', '双拳']], // i18n-protocol
+    [['扭腰', '扭髋', '摇摆', '律动', 'sway', 'groove'], ['twist', '扭转']], // i18n-protocol
+    [['深蹲', '蹲下', '下蹲', '屈膝', 'crouch'], ['squat', '下蹲', '屈膝']], // i18n-protocol
+    [['踢腿', '射门', '踢球', '单腿', 'kick'], ['kick', 'shot', '前踢']], // i18n-protocol
+    [['踏步', '走步', '迈步', 'march', 'walk'], ['stepping', '踏步', '小步']], // i18n-protocol
+    [['推掌', '前推', '伸手', '抓', 'push', 'reach'], ['toulan_b', 'grab', '前推', '前伸']], // i18n-protocol
+    [['定格', '立正', '静止', '站姿', 'hold', 'pose'], ['stand', '定格', '站立']], // i18n-protocol
   ];
   const expandQueryTokens = (rawQuery) => {
     const tokens = rawQuery.split(/[,\uFF0C\u3001;\uFF1B\s]+/).filter(Boolean);
@@ -384,25 +394,25 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
     action.replaceChildren(...motions.map((motion) => {
       const tier = classifyOriginmanSafetyTier(motion);
       return new Option(
-        '[' + tier.shortLabel + '] ' + motion.displayName + ' · ' + motion.category + (motion.poseOnly ? ' · 定格' : '') + (motion.clipped ? ' · 已限幅' : ''),
+        '[' + tier.shortLabel + '] ' + motion.displayName + ' · ' + motion.category + (motion.poseOnly ? tr(' · 定格') : '') + (motion.clipped ? tr(' · 已限幅') : ''),
         motion.id,
       );
     }));
-    if (!motions.length) action.add(new Option('没有可添加的动作', ''));
+    if (!motions.length) action.add(new Option(tr('没有可添加的动作'), ''));
     if (motions.some(({ id }) => id === selection)) action.value = selection;
     matches.hidden = !filtered;
     matches.textContent = query
       ? motions.length || unavailable.length
-        ? '找到 ' + motions.length + ' 个可用动作，' + unavailable.length + ' 个暂不可训练的素材。'
-        : '没有匹配的动作。请缩短关键词或选择「全部分类」。'
-      : category.value ? '此分类有 ' + motions.length + ' 个可用动作。' : '';
+        ? tr('找到 {motionsLength} 个可用动作，{unavailableLength} 个暂不可训练的素材。', { motionsLength: motions.length, unavailableLength: unavailable.length })
+        : tr('没有匹配的动作。请缩短关键词或选择「全部分类」。')
+      : category.value ? tr('此分类有 {motionsLength} 个可用动作。', { motionsLength: motions.length }) : '';
     unavailablePanel.hidden = unavailable.length === 0;
     if (query && unavailable.length && !motions.length) unavailablePanel.open = true;
-    unavailableSummary.textContent = '暂不可训练的素材（' + unavailable.length + '）';
+    unavailableSummary.textContent = tr('暂不可训练的素材（{unavailableLength}）', { unavailableLength: unavailable.length });
     unavailableList.replaceChildren(...unavailable.map(({ displayName, reason }) => {
       const row = document.createElement('li');
       row.textContent = displayName + ' · ' +
-        (reason === 'joint-limit' ? '超过关节限位' : '仿真稳定性未通过');
+        (reason === 'joint-limit' ? tr('超过关节限位') : tr('仿真稳定性未通过'));
       return row;
     }));
     setCatalogControls();
@@ -412,7 +422,7 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
     sequence.replaceChildren(...blocks.map((block, index) => {
       const row = document.createElement('li');
       const title = document.createElement('span');
-      title.textContent = block.motion.displayName + (block.motion.poseOnly ? '（定格）' : '') + (block.motion.clipped ? '（已限幅）' : '') + ' ';
+      title.textContent = block.motion.displayName + (block.motion.poseOnly ? tr('（定格）') : '') + (block.motion.clipped ? tr('（已限幅）') : '') + ' ';
       const tier = classifyOriginmanSafetyTier(block.motion);
       const badge = document.createElement('em');
       badge.className = 'originman-tier-badge';
@@ -421,7 +431,7 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
       badge.title = tier.badgeLabel + '：' + tier.hint;
       const repeats = document.createElement('input');
       Object.assign(repeats, { type: 'number', min: '1', max: '8', value: block.repeats, disabled: locked });
-      repeats.setAttribute('aria-label', '第 ' + (index + 1) + ' 段重复次数');
+      repeats.setAttribute('aria-label', tr('第 {index} 段重复次数', { index: (index + 1) }));
       const updateRepeats = () => {
         if (!repeats.value || !repeats.validity.valid || Number(repeats.value) === block.repeats) return;
         block.repeats = Number(repeats.value);
@@ -441,7 +451,7 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
           textContent: name,
           disabled: locked || disabled,
         });
-        control.setAttribute('aria-label', '第 ' + (index + 1) + ' 段' + name);
+        control.setAttribute('aria-label', tr('第 {index} 段{name}', { index: (index + 1), name }));
         control.addEventListener('click', () => {
           onClick();
           renderSequence();
@@ -453,9 +463,9 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
       };
       const move = (target) => { [blocks[index], blocks[target]] = [blocks[target], blocks[index]]; };
       row.append(title, badge, repeats,
-        button('上移', index === 0, () => move(index - 1)),
-        button('下移', index === blocks.length - 1, () => move(index + 1)),
-        button('移除', false, () => blocks.splice(index, 1)));
+        button(tr('上移'), index === 0, () => move(index - 1)),
+        button(tr('下移'), index === blocks.length - 1, () => move(index + 1)),
+        button(tr('移除'), false, () => blocks.splice(index, 1)));
       return row;
     }));
     setCatalogControls();
@@ -477,7 +487,7 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
     if (loading || catalog) return;
     loading = true;
     retry.hidden = true;
-    catalogSource.textContent = '正在读取动作库…';
+    catalogSource.textContent = tr('正在读取动作库…');
     const applySelection = (selection) => {
       if (!catalog || !selection) return;
       if (mode.value === 'preset' && catalog.presets.some(({ id }) => id === selection.presetId)) {
@@ -512,8 +522,8 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
     try {
       catalog = await api('originman-motion/catalog');
       catalogSource.textContent = catalog.catalogSource === 'built-in-example'
-        ? '当前提供教学示例。已有动作文件可在「导入自己的轨迹」中使用。'
-        : catalog.presets.length + ' 支预置 · ' + catalog.motions.length + ' 个动作';
+        ? tr('当前提供教学示例。已有动作文件可在「导入自己的轨迹」中使用。')
+        : catalog.presets.length + tr(' 支预置 · ') + catalog.motions.length + tr(' 个动作');
       const presetGroups = groupOriginmanPresets(catalog.presets);
       if (presetGroups.length > 1) {
         preset.replaceChildren(
@@ -549,9 +559,9 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
       syncPresetTier();
       preset.addEventListener('change', syncPresetTier);
       const categories = [...new Set(catalog.motions.map((item) => item.category))];
-      category.replaceChildren(new Option('全部分类', ''), ...categories.map((item) => new Option(item, item)));
+      category.replaceChildren(new Option(tr('全部分类'), ''), ...categories.map((item) => new Option(item, item)));
       restoreDraft();
-      if (!catalog.presets.length && mode.value === 'preset') status.textContent = '当前动作库没有预置。';
+      if (!catalog.presets.length && mode.value === 'preset') status.textContent = tr('当前动作库没有预置。');
       populateActions();
       applySelection(initialSelection);
       initialSelection = undefined;
@@ -559,7 +569,7 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
       setPrepareState();
       if (restoreFocus && !isUpload()) (mode.value === 'preset' ? preset : search).focus();
     } catch (error) {
-      catalogSource.textContent = error instanceof TypeError ? '暂时无法读取动作库。' : error.message;
+      catalogSource.textContent = error instanceof TypeError ? tr('暂时无法读取动作库。') : error.message;
       retry.hidden = false;
       if (restoreFocus && !isUpload()) retry.focus();
     } finally {
@@ -605,7 +615,7 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
         ? 'M 5 ' + (55 - 47 * values[0] / scale) + ' L 395 ' + (55 - 47 * values[0] / scale)
         : '';
     path?.setAttribute('d', d);
-    curve.setAttribute('aria-label', info.label + '目标角度随时间变化曲线');
+    curve.setAttribute('aria-label', info.label + tr('目标角度随时间变化曲线'));
     byId('motion-range').textContent = formatJointRangeSummary(track);
   }
 
@@ -643,7 +653,7 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
     if ('open' in result) result.open = false;
     if (summaryMeta) summaryMeta.textContent = '';
     if (durationLabel) durationLabel.textContent = '';
-    status.textContent = '正在校验、拼接并预览…';
+    status.textContent = tr('正在校验、拼接并预览…');
     changed();
     try {
       const response = await api('originman-motion/preview', selected);
@@ -661,25 +671,23 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
       const topTrack = preview.joints[mostActive];
       const topSpan = topTrack ? Math.max(0, Number(topTrack.max) - Number(topTrack.min)) : 0;
       if (summaryMeta) {
-        const countTag = '共 ' + preview.joints.length + ' 关节';
+        const countTag = tr('共 {jointsLength} 关节', { jointsLength: preview.joints.length });
         summaryMeta.textContent = topTrack && topSpan >= STATIC_SPAN_RAD
-          ? ' · ' + countTag + '，摆幅最大：' + describeOriginmanJoint(topTrack.name).label + ' ' +
-            Math.max(1, Math.round(topSpan * RAD_TO_DEG)) + '°'
-          : ' · ' + countTag + '（当前基本保持站姿）';
+          ? tr(' · {countTag}，摆幅最大：{label} {spanDeg}°', { countTag, label: describeOriginmanJoint(topTrack.name).label, spanDeg: Math.max(1, Math.round(topSpan * RAD_TO_DEG)) })
+          : tr(' · {countTag}（当前基本保持站姿）', { countTag });
       }
       if (durationLabel && Number.isFinite(Number(preview.seconds))) {
-        durationLabel.textContent = Number(preview.seconds).toFixed(1) + ' 秒';
+        durationLabel.textContent = Number(preview.seconds).toFixed(1) + tr(' 秒');
       }
-      const length = preview.seconds.toFixed(2) + ' 秒 · ' + preview.frames + ' 帧';
-      status.textContent = '已校验通过 · ' + (preview.referenceMode === 'source-exact'
-        ? length + ' · 保留交付轨迹的原始采样和节奏。'
+      const length = preview.seconds.toFixed(2) + tr(' 秒 · ') + preview.frames + tr(' 帧');
+      status.textContent = tr('已校验通过 · {detail}', { detail: (preview.referenceMode === 'source-exact'
+        ? length + tr(' · 保留交付轨迹的原始采样和节奏。')
         : preview.referenceMode === 'timing-preserved'
-          ? length + ' · 保留交付节奏，动作幅度按仿真场景适配。'
-          : length + ' · 约 ' + preview.beats.toFixed(1) + ' 拍。');
+          ? length + tr(' · 保留交付节奏，动作幅度按仿真场景适配。')
+          : length + tr(' · 约 ') + preview.beats.toFixed(1) + tr(' 拍。')) });
       if (preview.adjustedTransitions?.length) {
         const count = preview.adjustedTransitions.length;
-        status.textContent += ' 为满足关节速度上限，已延长 ' + count + ' 处过渡，共增加 ' +
-          preview.extraTransitionSeconds.toFixed(2) + ' 秒。';
+        status.textContent += tr(' 为满足关节速度上限，已延长 {count} 处过渡，共增加 {seconds} 秒。', { count, seconds: preview.extraTransitionSeconds.toFixed(2) });
       }
       result.hidden = false;
       plot();

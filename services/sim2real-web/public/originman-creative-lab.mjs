@@ -13,6 +13,7 @@
  * materials so the robot matches the Live Sim Studio, Training Evolution, and Replay views.
  */
 
+import { t } from './i18n/originman-creative-lab.i18n.mjs';
 import {
   computeOriginmanFK,
   fkToMujocoBodies,
@@ -36,17 +37,17 @@ import {
 } from './originman-creative-decks.mjs';
 
 export const CREATIVE_DEPLOYABLE_DECKS = Object.freeze([
-  { id: 'pose-capture', label: '📹 视频/摄像头扒舞' },
-  { id: 'bgm-choreo', label: '🎵 BGM 卡点编舞' },
-  { id: 'd6a-lab', label: '💾 .d6a 物理焕新' },
-  { id: 'keypose', label: '🕺 关键帧摆 Pose' },
+  { id: 'pose-capture', label: t('📹 视频/摄像头扒舞') },
+  { id: 'bgm-choreo', label: t('🎵 BGM 卡点编舞') },
+  { id: 'd6a-lab', label: t('💾 .d6a 物理焕新') },
+  { id: 'keypose', label: t('🕺 关键帧摆 Pose') },
 ]);
 
 const CREATIVE_HEAD_PREVIEW_MODES = Object.freeze([
-  { id: 'off', label: '锁定归中（对齐 18 维训练契约）' },
-  { id: 'beat-nod', label: '节拍点头（仅预览 / 选配伴随轨）' },
-  { id: 'follow-arm', label: '跟随摆臂（仅预览 / 选配伴随轨）' },
-  { id: 'pointer-track', label: '盯紧鼠标（仅预览）' },
+  { id: 'off', label: t('锁定归中（对齐 18 维训练契约）') },
+  { id: 'beat-nod', label: t('节拍点头（仅预览 / 选配伴随轨）') },
+  { id: 'follow-arm', label: t('跟随摆臂（仅预览 / 选配伴随轨）') },
+  { id: 'pointer-track', label: t('盯紧鼠标（仅预览）') },
 ]);
 
 function packBodyStress(jointStress) {
@@ -102,21 +103,21 @@ export function mountOriginmanCreativeLab({
   // --- Build Stage UI ---
   const stageCanvas = el(doc, 'canvas', {
     className: 'originman-creative-canvas',
-    'aria-label': 'OriginMan 3D 动作创作预览画布（原版 21-STL）',
+    'aria-label': t('OriginMan 3D 动作创作预览画布（原版 21-STL）'),
   });
   const stageFallback = el(doc, 'p', {
     className: 'originman-creative-fallback',
     hidden: true,
-    text: '正在初始化 OriginMan 原版 21-STL 3D 预览…（若当前浏览器未开启 WebGL2，仍可生成、柔化并导出 50Hz 轨迹送训）',
+    text: t('正在初始化 OriginMan 原版 21-STL 3D 预览…（若当前浏览器未开启 WebGL2，仍可生成、柔化并导出 50Hz 轨迹送训）'),
   });
   const stageBadge = el(doc, 'div', {
     className: 'originman-creative-stage-badge',
-    text: `${trajectoryLabel} · 50 Hz · 原版 21-STL`,
+    text: t('{trajectoryLabel} · 50 Hz · 原版 21-STL', { trajectoryLabel }),
   });
   const ghostDeltaBadge = el(doc, 'div', {
     className: 'originman-creative-ghost-badge',
     hidden: true,
-    text: '幽灵参考叠影已开启',
+    text: t('幽灵参考叠影已开启'),
   });
 
   const stageBox = el(
@@ -144,7 +145,7 @@ export function mountOriginmanCreativeLab({
     type: 'button',
     className: 'button button-ghost button-small',
     'aria-pressed': 'false',
-    text: '🔬 力学 X 光',
+    text: t('🔬 力学 X 光'),
     onClick: () => setXRay(!xrayEnabled),
   });
 
@@ -152,16 +153,16 @@ export function mountOriginmanCreativeLab({
     type: 'button',
     className: 'button button-ghost button-small',
     'aria-pressed': 'false',
-    text: '👻 幽灵参考叠影',
+    text: t('👻 幽灵参考叠影'),
     onClick: () => setGhost(!ghostEnabled),
   });
 
   const headSelect = el(
     doc,
     'select',
-    { 'aria-label': '选择 2 自由度头部预览模式' },
+    { 'aria-label': t('选择 2 自由度头部预览模式') },
     CREATIVE_HEAD_PREVIEW_MODES.map((m) =>
-      el(doc, 'option', { value: m.id, text: `头部预览：${m.label}`, selected: m.id === 'off' }),
+      el(doc, 'option', { value: m.id, text: t('头部预览：{label}', { label: m.label }), selected: m.id === 'off' }),
     ),
   );
   headSelect.addEventListener('change', () => {
@@ -173,10 +174,10 @@ export function mountOriginmanCreativeLab({
   const playBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    text: '暂停',
+    text: t('暂停'),
     onClick: () => {
       playing = !playing;
-      playBtn.textContent = playing ? '暂停' : '播放';
+      playBtn.textContent = playing ? t('暂停') : t('播放');
     },
   });
 
@@ -186,20 +187,20 @@ export function mountOriginmanCreativeLab({
     max: String(Math.max(1, trajectory.joint_pos.length - 1)),
     value: '0',
     className: 'originman-creative-scrubber',
-    'aria-label': '动作时间轴进度',
+    'aria-label': t('动作时间轴进度'),
     onInput: () => {
       currentFrame = Number(scrubber.value) || 0;
       keyposeStatic = null;
-      stageBadge.textContent = `${trajectoryLabel} · ${trajectory.joint_pos.length} 帧 @50Hz`;
+      stageBadge.textContent = t('{trajectoryLabel} · {frames} 帧 @50Hz', { trajectoryLabel, frames: trajectory.joint_pos.length });
       renderSingleFrame();
     },
   });
 
   const camButtons = [
-    ['quarter', '斜侧'],
-    ['front', '正面'],
-    ['side', '侧面'],
-    ['top', '俯视'],
+    ['quarter', t('斜侧')],
+    ['front', t('正面')],
+    ['side', t('侧面')],
+    ['top', t('俯视')],
   ].map(([preset, label]) =>
     el(doc, 'button', {
       type: 'button',
@@ -213,33 +214,33 @@ export function mountOriginmanCreativeLab({
   const telemetryStrip = el(doc, 'div', {
     className: 'originman-creative-telemetry',
     role: 'status',
-    text: 'CoM 余量：-- · 头部：锁定归中（对齐 18 维训练） · 帧 0/250',
+    text: t('CoM 余量：-- · 头部：锁定归中（对齐 18 维训练） · 帧 0/250'),
   });
 
   const sendStatus = el(doc, 'p', {
     className: 'small-note',
     role: 'status',
-    text: '训练契约覆盖 18 维全身关节（头部自动归零）；经 GPU 训练通过质量门后可导出 RDK X5 CPU 真机部署包。',
+    text: t('训练契约覆盖 18 维全身关节（头部自动归零）；经 GPU 训练通过质量门后可导出 RDK X5 CPU 真机部署包。'),
   });
 
   const sendToTrainBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-primary button-small',
-    text: '送入参考轨迹跟跳训练 →',
+    text: t('送入参考轨迹跟跳训练 →'),
     onClick: async () => {
       if (!trajectory?.joint_pos?.length) return;
       const handler = onSendToTraining || win.__rdkImportOriginmanTrajectory;
       if (typeof handler === 'function') {
-        sendStatus.textContent = `正在把「${trajectoryLabel}」（${trajectory.joint_pos.length} 帧 @50Hz）导入训练配置与物理筛查…`;
+        sendStatus.textContent = t('正在把「{trajectoryLabel}」（{frames} 帧 @50Hz）导入训练配置与物理筛查…', { trajectoryLabel, frames: trajectory.joint_pos.length });
         try {
           await handler(trajectory, trajectoryLabel, { headTrack, report: activeReport });
-          sendStatus.textContent = `已导入「${trajectoryLabel}」到参考轨迹跟跳工作台，可直接做物理筛查并启动 RTX 5090 训练。`;
+          sendStatus.textContent = t('已导入「{trajectoryLabel}」到参考轨迹跟跳工作台，可直接做物理筛查并启动 RTX 5090 训练。', { trajectoryLabel });
         } catch (err) {
-          sendStatus.textContent = `导入提示：${err.message}`;
+          sendStatus.textContent = t('导入提示：{message}', { message: err.message });
         }
       } else {
         triggerDownloadJson(doc, trajectory, 'originman-creative-trajectory-50hz.json');
-        sendStatus.textContent = '已导出标准 50Hz 轨迹 JSON，可在「训练配置 → 导入参考轨迹」上传。';
+        sendStatus.textContent = t('已导出标准 50Hz 轨迹 JSON，可在「训练配置 → 导入参考轨迹」上传。');
       }
     },
   });
@@ -247,23 +248,23 @@ export function mountOriginmanCreativeLab({
   const exportTrajBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    text: '导出 50Hz 参考轨迹 JSON',
+    text: t('导出 50Hz 参考轨迹 JSON'),
     onClick: () => {
       if (!trajectory) return;
       triggerDownloadJson(doc, trajectory, `originman-${activeDeck}-50hz.json`);
-      sendStatus.textContent = `已导出 ${trajectory.joint_pos.length} 帧 50Hz 标准参考轨迹（头部通道已按 18 维训练契约归零）。`;
+      sendStatus.textContent = t('已导出 {frames} 帧 50Hz 标准参考轨迹（头部通道已按 18 维训练契约归零）。', { frames: trajectory.joint_pos.length });
     },
   });
 
   const exportHeadBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    text: '导出头部实验副轨（未接真机 PWM）',
-    title: '仅导出独立 JSON 副轨供板端二次开发；当前 78→18 策略与 act_onnx.py 仅驱动 18 路身体总线舵机，不含 PWM1/PWM2 头部。',
+    text: t('导出头部实验副轨（未接真机 PWM）'),
+    title: t('仅导出独立 JSON 副轨供板端二次开发；当前 78→18 策略与 act_onnx.py 仅驱动 18 路身体总线舵机，不含 PWM1/PWM2 头部。'),
     onClick: () => {
       const sidecar = headTrack || headCtrl.synthesizeTrack(trajectory);
       triggerDownloadJson(doc, sidecar, `originman-${activeDeck}-head-track.json`);
-      sendStatus.textContent = `已导出 2-DOF 头部实验副轨（${sidecar.head_pan.length} 帧；说明：当前 act_onnx.py 尚未接入头部 PWM1/PWM2，仅作扩展数据留档）。`;
+      sendStatus.textContent = t('已导出 2-DOF 头部实验副轨（{head_panLength} 帧；说明：当前 act_onnx.py 尚未接入头部 PWM1/PWM2，仅作扩展数据留档）。', { head_panLength: sidecar.head_pan.length });
     },
   });
 
@@ -294,15 +295,15 @@ export function mountOriginmanCreativeLab({
     trajectory = nextTraj;
     rawTrajectory = opts.rawTrajectory || nextTraj;
     headTrack = opts.headTrack || null;
-    trajectoryLabel = opts.label || 'OriginMan 创作轨迹';
+    trajectoryLabel = opts.label || t('OriginMan 创作轨迹');
     activeReport = opts.report || null;
     keyposeStatic = null;
     currentFrame = 0;
     playing = true;
-    playBtn.textContent = '暂停';
+    playBtn.textContent = t('暂停');
     scrubber.max = String(Math.max(1, trajectory.joint_pos.length - 1));
     scrubber.value = '0';
-    stageBadge.textContent = `${trajectoryLabel} · ${trajectory.joint_pos.length} 帧 @50Hz`;
+    stageBadge.textContent = t('{trajectoryLabel} · {frames} 帧 @50Hz', { trajectoryLabel, frames: trajectory.joint_pos.length });
     if (opts.bpm) headCtrl.setBpm(opts.bpm);
     if (opts.enableGhost) setGhost(true);
     if (opts.enableXRay) setXRay(true);
@@ -322,7 +323,7 @@ export function mountOriginmanCreativeLab({
       currentFrame = 0;
       keyposeStatic = null;
       playing = true;
-      playBtn.textContent = '暂停';
+      playBtn.textContent = t('暂停');
     },
     setHeadMode: (mode, bpm) => {
       const valid = CREATIVE_HEAD_PREVIEW_MODES.some((m) => m.id === mode) ? mode : 'off';
@@ -333,15 +334,15 @@ export function mountOriginmanCreativeLab({
     pushLivePose: (joints, face) => {
       if (face) headCtrl.setFaceTarget(face.faceX, face.faceY, face.confidence);
       const fk = computeOriginmanFK(joints);
-      keyposeStatic = { pose: joints, fk, rawPose: null, label: '摄像头实时采集' };
-      stageBadge.textContent = '摄像头实时采集 · 21-STL';
+      keyposeStatic = { pose: joints, fk, rawPose: null, label: t('摄像头实时采集') };
+      stageBadge.textContent = t('摄像头实时采集 · 21-STL');
       keyposeDirty = true;
       renderSingleFrame();
       keyposeDirty = false;
     },
-    showKeypose: (pose, fk, rawPose = null, label = '当前编辑姿态') => {
+    showKeypose: (pose, fk, rawPose = null, label = t('当前编辑姿态')) => {
       keyposeStatic = { pose, fk, rawPose, label };
-      stageBadge.textContent = `关键帧摆 Pose · ${label}`;
+      stageBadge.textContent = t('关键帧摆 Pose · {label}', { label });
       keyposeDirty = true;
       if (rawPose) setGhost(true);
       void ensureRenderer().then(() => {
@@ -381,8 +382,8 @@ export function mountOriginmanCreativeLab({
     deckContainer.replaceChildren(decks[deckId].panel);
     stageBadge.textContent =
       deckId === 'keypose'
-        ? '关键帧摆 Pose · 当前编辑姿态'
-        : `${trajectoryLabel} · ${trajectory.joint_pos.length} 帧 @50Hz`;
+        ? t('关键帧摆 Pose · 当前编辑姿态')
+        : t('{trajectoryLabel} · {frames} 帧 @50Hz', { trajectoryLabel, frames: trajectory.joint_pos.length });
     if (isContainerVisible()) {
       void ensureRenderer().then(() => {
         decks[deckId].onEnter?.();
@@ -394,7 +395,7 @@ export function mountOriginmanCreativeLab({
   const navBar = el(
     doc,
     'div',
-    { className: 'originman-creative-nav', role: 'group', 'aria-label': 'OriginMan 动作创作方式切换' },
+    { className: 'originman-creative-nav', role: 'group', 'aria-label': t('OriginMan 动作创作方式切换') },
     CREATIVE_DEPLOYABLE_DECKS.map((item) => {
       const btn = el(doc, 'button', {
         type: 'button',
@@ -422,10 +423,10 @@ export function mountOriginmanCreativeLab({
         doc,
         'div',
         {},
-        el(doc, 'h3', { id: 'originman-creative-lab-title', text: 'OriginMan 动作创作工坊' }),
+        el(doc, 'h3', { id: 'originman-creative-lab-title', text: t('OriginMan 动作创作工坊') }),
         el(doc, 'p', {
           className: 'small-note',
-          text: '4 种可真机落地的 50 Hz 动作创作方式：产出的标准关节轨迹均可一键送入 RTX 5090 强化学习训练并导出 RDK X5 部署包。',
+          text: t('4 种可真机落地的 50 Hz 动作创作方式：产出的标准关节轨迹均可一键送入 RTX 5090 强化学习训练并导出 RDK X5 部署包。'),
         }),
       ),
       navBar,
@@ -596,16 +597,16 @@ export function mountOriginmanCreativeLab({
       const tSec = performance.now() / 1000;
       const head =
         headCtrl.getMode() === 'off'
-          ? { pan: 0, tilt: 0, eyeColor: 0x38bdf8, label: '锁定归中（18 维契约）' }
+          ? { pan: 0, tilt: 0, eyeColor: 0x38bdf8, label: t('锁定归中（18 维契约）') }
           : headCtrl.step({ dt: 0.02, time: tSec, joints: pose });
       const rawFk = ghostEnabled && rawPose ? computeOriginmanFK(rawPose) : null;
       applyPoseToRenderer({ fk, joints: pose, rawFk, rawJoints: rawPose, head, tSec });
       if (ghostEnabled && rawPose) {
-        ghostDeltaBadge.textContent = '幽灵叠影：蓝透明 = 找平前原 Pose · 实体 = 平衡修正后';
+        ghostDeltaBadge.textContent = t('幽灵叠影：蓝透明 = 找平前原 Pose · 实体 = 平衡修正后');
       }
       telemetryStrip.textContent =
-        `CoM 余量：${(fk.comMarginM * 100).toFixed(1)} cm` +
-        `（${fk.stability === 'safe' ? '稳态' : fk.stability === 'warn' ? '临界' : '偏出预警'}）· 头部：${head.label}`;
+        t('CoM 余量：{marginCm} cm', { marginCm: (fk.comMarginM * 100).toFixed(1) }) +
+        t('（{stability}）· 头部：{label}', { stability: fk.stability === 'safe' ? t('稳态') : fk.stability === 'warn' ? t('临界') : t('偏出预警'), label: head.label });
       return;
     }
 
@@ -617,13 +618,13 @@ export function mountOriginmanCreativeLab({
     const tSec = idx / ORIGINMAN_FPS;
     const head =
       headCtrl.getMode() === 'off'
-        ? { pan: 0, tilt: 0, eyeColor: 0x38bdf8, label: '锁定归中（18 维契约）' }
+        ? { pan: 0, tilt: 0, eyeColor: 0x38bdf8, label: t('锁定归中（18 维契约）') }
         : headTrack && headCtrl.getMode() === 'beat-nod' && idx < headTrack.head_pan.length
           ? {
               pan: headTrack.head_pan[idx],
               tilt: headTrack.head_tilt[idx],
               eyeColor: 0xc084fc,
-              label: `头部伴随轨 · ${idx + 1}/${frames.length}`,
+              label: t('头部伴随轨 · {index}/{framesLength}', { index: idx + 1, framesLength: frames.length }),
             }
           : headCtrl.step({ dt: 0.02, time: tSec, joints });
 
@@ -645,16 +646,16 @@ export function mountOriginmanCreativeLab({
       const diffDeg = ((maxDiff * 180) / Math.PI).toFixed(1);
       ghostDeltaBadge.textContent =
         maxDiff > 0.005
-          ? `幽灵对比：当前帧最大平衡修正 ${maxJoint} ${diffDeg}°（蓝透明=原始轨迹）`
-          : '幽灵参考叠影已开启（柔化或找平后可看蓝实差异）';
+          ? t('幽灵对比：当前帧最大平衡修正 {maxJoint} {diffDeg}°（蓝透明=原始轨迹）', { maxJoint, diffDeg })
+          : t('幽灵参考叠影已开启（柔化或找平后可看蓝实差异）');
     }
 
     applyPoseToRenderer({ fk, joints, rawFk, rawJoints, head, tSec });
 
     scrubber.value = String(idx);
     telemetryStrip.textContent =
-      `帧 ${idx + 1}/${frames.length}（${tSec.toFixed(2)}s）· CoM 余量 ${(fk.comMarginM * 100).toFixed(1)} cm · ` +
-      `${fk.stability === 'safe' ? '绿灯稳态' : fk.stability === 'warn' ? '黄灯临界' : '红灯偏心'} · 头部：${head.label}`;
+      t('帧 {index}/{framesLength}（{seconds}s）· CoM 余量 {marginCm} cm · ', { index: idx + 1, framesLength: frames.length, seconds: tSec.toFixed(2), marginCm: (fk.comMarginM * 100).toFixed(1) }) +
+      t('{stability} · 头部：{label}', { stability: fk.stability === 'safe' ? t('绿灯稳态') : fk.stability === 'warn' ? t('黄灯临界') : t('红灯偏心'), label: head.label });
   }
 
   function loop(now) {

@@ -3,6 +3,7 @@
  * Pure DOM creation via el() — zero innerHTML interpolation.
  */
 
+import { t as tr } from './i18n/originman-creative-panels.i18n.mjs';
 import {
   autoBalancePose,
   compileKeyposeTimeline,
@@ -38,11 +39,11 @@ import { drawWaveformBars, el, triggerDownloadBlob, triggerDownloadDataUrl } fro
 
 /** Deck 1: Video / Webcam One-Click Dance Retargeting -> Reference Tracking */
 export function buildPoseCaptureDeck(doc, ctx) {
-  const status = el(doc, 'p', { className: 'small-note', role: 'status', text: '选择内置示范动作快速体验，或上传 5–15 秒短视频 / 开启摄像头实时采集并重定向。' });
+  const status = el(doc, 'p', { className: 'small-note', role: 'status', text: tr('选择内置示范动作快速体验，或上传 5–15 秒短视频 / 开启摄像头实时采集并重定向。') });
   const presetSelect = el(
     doc,
     'select',
-    { 'aria-label': '选择内置示范动作' },
+    { 'aria-label': tr('选择内置示范动作') },
     VIRAL_DANCE_RETARGET_PRESETS.map((p) => el(doc, 'option', { value: p.id, text: p.label })),
   );
 
@@ -69,30 +70,30 @@ export function buildPoseCaptureDeck(doc, ctx) {
       webcamStream = null;
     }
     videoEl.srcObject = null;
-    camBtn.textContent = '开启摄像头实时扒舞';
+    camBtn.textContent = tr('开启摄像头实时扒舞');
     if (compile && webcamFrames.length >= 4) {
       const res = buildCapturedTrajectory(webcamFrames, { captureFps: 15, soften: false });
       ctx.loadTrajectory(res.raw.trajectory, {
-        label: '摄像头实时扒舞轨迹',
+        label: tr('摄像头实时扒舞轨迹'),
         rawTrajectory: res.raw.trajectory,
         headTrack: res.headTrack,
         report: res.raw.report,
       });
-      status.textContent = `摄像头录制完成：${res.raw.report.frames} 帧（${res.raw.report.durationSeconds} 秒），最小重心余量 ${res.raw.report.minMarginCm} cm。`;
+      status.textContent = tr('摄像头录制完成：{frames} 帧（{durationSeconds} 秒），最小重心余量 {minMarginCm} cm。', { frames: res.raw.report.frames, durationSeconds: res.raw.report.durationSeconds, minMarginCm: res.raw.report.minMarginCm });
     }
   }
 
   const camBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    text: '开启摄像头实时扒舞',
+    text: tr('开启摄像头实时扒舞'),
     onClick: async () => {
       if (webcamStream) {
         stopWebcam(true);
         return;
       }
       if (!navigator.mediaDevices?.getUserMedia) {
-        status.textContent = '当前浏览器环境不支持摄像头采集，可上传本地视频或点击内置示范动作。';
+        status.textContent = tr('当前浏览器环境不支持摄像头采集，可上传本地视频或点击内置示范动作。');
         return;
       }
       try {
@@ -102,8 +103,8 @@ export function buildPoseCaptureDeck(doc, ctx) {
         previewWrap.hidden = false;
         webcamFrames = [];
         prevLuma = null;
-        camBtn.textContent = '停止录制并生成 50Hz 轨迹';
-        status.textContent = '摄像头已开启：对着镜头摆臂/跳舞 3–10 秒，头部追踪已联动！';
+        camBtn.textContent = tr('停止录制并生成 50Hz 轨迹');
+        status.textContent = tr('摄像头已开启：对着镜头摆臂/跳舞 3–10 秒，头部追踪已联动！');
         ctx.setHeadMode('face-track');
         webcamTimer = setInterval(() => {
           if (!webcamStream || videoEl.readyState < 2 || !probeCtx) return;
@@ -121,7 +122,7 @@ export function buildPoseCaptureDeck(doc, ctx) {
         }, 66);
       } catch (err) {
         stopWebcam(false);
-        status.textContent = `无法打开摄像头：${err.message || '权限未授予'}。可上传本地短视频或使用内置示范动作。`;
+        status.textContent = tr('无法打开摄像头：{reason}。可上传本地短视频或使用内置示范动作。', { reason: err.message || tr('权限未授予') });
       }
     },
   });
@@ -129,7 +130,7 @@ export function buildPoseCaptureDeck(doc, ctx) {
   const fileInput = el(doc, 'input', {
     type: 'file',
     accept: 'video/*',
-    'aria-label': '上传本地短视频扒舞',
+    'aria-label': tr('上传本地短视频扒舞'),
     onChange: async () => {
       const file = fileInput.files?.[0];
       fileInput.value = '';
@@ -138,29 +139,29 @@ export function buildPoseCaptureDeck(doc, ctx) {
       const url = URL.createObjectURL(file);
       previewWrap.hidden = false;
       videoEl.src = url;
-      status.textContent = `正在解析「${file.name}」并逐帧重定向到 OriginMan 20 关节…`;
+      status.textContent = tr('正在解析「{name}」并逐帧重定向到 OriginMan 20 关节…', { name: file.name });
       try {
         await new Promise((resolve, reject) => {
           videoEl.onloadedmetadata = resolve;
-          videoEl.onerror = () => reject(new Error('视频解码失败'));
+          videoEl.onerror = () => reject(new Error(tr('视频解码失败')));
         });
         const res = await extractTrajectoryFromVideoElement(videoEl, {
           maxDurationSec: 12,
           sampleFps: 15,
           onProgress: (p, lm) => {
             drawSkeletonOverlay(overlayCtx, overlayCanvas.width, overlayCanvas.height, lm);
-            status.textContent = `正在扒舞重定向：${Math.round(p * 100)}%`;
+            status.textContent = tr('正在扒舞重定向：{percent}%', { percent: Math.round(p * 100) });
           },
         });
         ctx.loadTrajectory(res.raw.trajectory, {
-          label: `视频扒舞 · ${file.name}`,
+          label: tr('视频扒舞 · {name}', { name: file.name }),
           rawTrajectory: res.raw.trajectory,
           headTrack: res.headTrack,
           report: res.raw.report,
         });
-        status.textContent = `扒舞完成：${res.raw.report.frames} 帧（${res.raw.report.durationSeconds} 秒），最小 CoM 余量 ${res.raw.report.minMarginCm} cm。可点击「一键柔化修重心」并开启幽灵叠影对比。`;
+        status.textContent = tr('扒舞完成：{frames} 帧（{durationSeconds} 秒），最小 CoM 余量 {minMarginCm} cm。可点击「一键柔化修重心」并开启幽灵叠影对比。', { frames: res.raw.report.frames, durationSeconds: res.raw.report.durationSeconds, minMarginCm: res.raw.report.minMarginCm });
       } catch (err) {
-        status.textContent = `视频解析失败：${err.message}`;
+        status.textContent = tr('视频解析失败：{message}', { message: err.message });
       } finally {
         URL.revokeObjectURL(url);
       }
@@ -170,7 +171,7 @@ export function buildPoseCaptureDeck(doc, ctx) {
   const runPresetBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-primary button-small',
-    text: '加载示范动作并 3D 预演',
+    text: tr('加载示范动作并 3D 预演'),
     onClick: () => {
       const res = synthesizeViralRetargetPreset(presetSelect.value);
       ctx.loadTrajectory(res.raw.trajectory, {
@@ -179,30 +180,30 @@ export function buildPoseCaptureDeck(doc, ctx) {
         headTrack: res.headTrack,
         report: res.raw.report,
       });
-      status.textContent = `已重定向「${res.preset.label}」：${res.raw.report.frames} 帧 @50Hz，最小 CoM 余量 ${res.raw.report.minMarginCm} cm。`;
+      status.textContent = tr('已重定向「{label}」：{frames} 帧 @50Hz，最小 CoM 余量 {minMarginCm} cm。', { label: res.preset.label, frames: res.raw.report.frames, minMarginCm: res.raw.report.minMarginCm });
     },
   });
 
   const softenBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    text: '一键柔化修重心（叠幽灵对比）',
+    text: tr('一键柔化修重心（叠幽灵对比）'),
     onClick: () => {
       const current = ctx.getCurrentTrajectory();
       if (!current) {
-        status.textContent = '请先加载示范动作或上传短视频。';
+        status.textContent = tr('请先加载示范动作或上传短视频。');
         return;
       }
       const rawRef = ctx.getRawTrajectory() || current;
       const softened = softenTrajectoryForBalance(rawRef, { strength: 0.72 });
       ctx.loadTrajectory(softened.trajectory, {
-        label: `${ctx.getCurrentLabel()} · 柔化平衡版`,
+        label: tr('{label} · 柔化平衡版', { label: ctx.getCurrentLabel() }),
         rawTrajectory: rawRef,
         headTrack: ctx.getCurrentHeadTrack(),
         report: softened.report,
         enableGhost: true,
       });
-      status.textContent = `已完成柔化修重心：最小 CoM 余量提升至 ${softened.report.minMarginCm} cm，已开启蓝幽灵参考对比（可按需打开力学 X 光）。`;
+      status.textContent = tr('已完成柔化修重心：最小 CoM 余量提升至 {minMarginCm} cm，已开启蓝幽灵参考对比（可按需打开力学 X 光）。', { minMarginCm: softened.report.minMarginCm });
     },
   });
 
@@ -210,8 +211,8 @@ export function buildPoseCaptureDeck(doc, ctx) {
     doc,
     'div',
     { className: 'originman-deck-body' },
-    el(doc, 'h4', { text: '视频 / 摄像头扒舞 → 50 Hz 参考轨迹' }),
-    el(doc, 'p', { className: 'small-note', text: '本地纯前端轮廓重定向（零外部 CDN），直接产出 50 Hz 标准关节轨迹并送入 RTX 5090 物理筛查与 PPO 闭环训练。' }),
+    el(doc, 'h4', { text: tr('视频 / 摄像头扒舞 → 50 Hz 参考轨迹') }),
+    el(doc, 'p', { className: 'small-note', text: tr('本地纯前端轮廓重定向（零外部 CDN），直接产出 50 Hz 标准关节轨迹并送入 RTX 5090 物理筛查与 PPO 闭环训练。') }),
     el(doc, 'div', { className: 'originman-deck-row' }, presetSelect, runPresetBtn),
     el(doc, 'div', { className: 'originman-deck-row' }, fileInput, camBtn),
     el(doc, 'div', { className: 'originman-deck-row' }, softenBtn),
@@ -228,13 +229,13 @@ export function buildPoseCaptureDeck(doc, ctx) {
 
 /** Deck 2: BGM Beat-Synced Auto-Choreographer + Synchronized Audio-Video MV */
 export function buildBgmChoreoDeck(doc, ctx) {
-  const status = el(doc, 'p', { className: 'small-note', role: 'status', text: '选择内置节拍或上传本地 MP3/WAV，自动识别 BPM 与副歌重拍生成 50 Hz 舞蹈轨迹并送训。' });
-  const waveCanvas = el(doc, 'canvas', { width: 360, height: 68, className: 'originman-wave-canvas', 'aria-label': 'BGM 音频能量与副歌区间波形' });
-  const sectionList = el(doc, 'ol', { className: 'originman-section-pills', 'aria-label': '自动卡点舞段结构' });
+  const status = el(doc, 'p', { className: 'small-note', role: 'status', text: tr('选择内置节拍或上传本地 MP3/WAV，自动识别 BPM 与副歌重拍生成 50 Hz 舞蹈轨迹并送训。') });
+  const waveCanvas = el(doc, 'canvas', { width: 360, height: 68, className: 'originman-wave-canvas', 'aria-label': tr('BGM 音频能量与副歌区间波形') });
+  const sectionList = el(doc, 'ol', { className: 'originman-section-pills', 'aria-label': tr('自动卡点舞段结构') });
   const presetSelect = el(
     doc,
     'select',
-    { 'aria-label': '选择内置电音节拍' },
+    { 'aria-label': tr('选择内置电音节拍') },
     SYNTH_BGM_PRESETS.map((p) => el(doc, 'option', { value: p.id, text: p.label })),
   );
 
@@ -246,7 +247,7 @@ export function buildBgmChoreoDeck(doc, ctx) {
 
   function ensureAudioCtx() {
     const AudioCtor = globalThis.AudioContext || globalThis.webkitAudioContext;
-    if (!AudioCtor) throw new Error('当前浏览器不支持 Web Audio API。');
+    if (!AudioCtor) throw new Error(tr('当前浏览器不支持 Web Audio API。'));
     if (!audioCtx) audioCtx = new AudioCtor();
     if (audioCtx.state === 'suspended') void audioCtx.resume();
     return audioCtx;
@@ -270,25 +271,25 @@ export function buildBgmChoreoDeck(doc, ctx) {
       ...choreo.sections.map((s) =>
         el(doc, 'li', {
           className: s.inChorus ? 'is-chorus' : '',
-          text: `${s.index}. ${s.label}${s.inChorus ? ' ★副歌' : ''} (${s.beats}拍)`,
+          text: tr('{index}. {label}{chorusTag} ({beats}拍)', { index: s.index, label: s.label, chorusTag: s.inChorus ? tr(' ★副歌') : '', beats: s.beats }),
         }),
       ),
     );
     ctx.setHeadMode('beat-nod', choreo.bpm);
     ctx.loadTrajectory(choreo.trajectory, {
-      label: `BGM 卡点 · ${label} (${choreo.bpm} BPM)`,
+      label: tr('BGM 卡点 · {label} ({bpm} BPM)', { label, bpm: choreo.bpm }),
       rawTrajectory: choreo.trajectory,
       headTrack: choreo.headTrack,
       report: choreo.report,
       bpm: choreo.bpm,
     });
-    status.textContent = `识别到 ${analysis.bpm} BPM（副歌 ${analysis.chorusStartSec}–${analysis.chorusEndSec}s），已自动拼装 ${choreo.sections.length} 段卡点编舞（可一键送入 GPU 训练）。`;
+    status.textContent = tr('识别到 {bpm} BPM（副歌 {chorusStartSec}–{chorusEndSec}s），已自动拼装 {sectionsLength} 段卡点编舞（可一键送入 GPU 训练）。', { bpm: analysis.bpm, chorusStartSec: analysis.chorusStartSec, chorusEndSec: analysis.chorusEndSec, sectionsLength: choreo.sections.length });
   }
 
   const synthBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-primary button-small',
-    text: '生成内置 BGM 卡点编舞',
+    text: tr('生成内置 BGM 卡点编舞'),
     onClick: async () => {
       try {
         const ac = ensureAudioCtx();
@@ -297,7 +298,7 @@ export function buildBgmChoreoDeck(doc, ctx) {
         const analysis = await analyzeAudioBuffer(buffer);
         applyAnalysis(analysis, buffer, preset.label);
       } catch (err) {
-        status.textContent = `音频合成失败：${err.message}`;
+        status.textContent = tr('音频合成失败：{message}', { message: err.message });
       }
     },
   });
@@ -305,19 +306,19 @@ export function buildBgmChoreoDeck(doc, ctx) {
   const audioInput = el(doc, 'input', {
     type: 'file',
     accept: 'audio/*',
-    'aria-label': '上传本地 BGM 音频文件',
+    'aria-label': tr('上传本地 BGM 音频文件'),
     onChange: async () => {
       const file = audioInput.files?.[0];
       audioInput.value = '';
       if (!file) return;
-      status.textContent = `正在解码「${file.name}」并检测 BPM 与副歌重拍…`;
+      status.textContent = tr('正在解码「{name}」并检测 BPM 与副歌重拍…', { name: file.name });
       try {
         const ac = ensureAudioCtx();
         const buf = await ac.decodeAudioData(await file.arrayBuffer());
         const analysis = await analyzeAudioBuffer(buf);
         applyAnalysis(analysis, buf, file.name);
       } catch (err) {
-        status.textContent = `音频解析失败：${err.message}`;
+        status.textContent = tr('音频解析失败：{message}', { message: err.message });
       }
     },
   });
@@ -325,10 +326,10 @@ export function buildBgmChoreoDeck(doc, ctx) {
   const playAudioBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    text: '音画同步试听',
+    text: tr('音画同步试听'),
     onClick: () => {
       if (!activeBuffer) {
-        status.textContent = '请先生成内置 BGM 或上传音频文件。';
+        status.textContent = tr('请先生成内置 BGM 或上传音频文件。');
         return;
       }
       stopAudio();
@@ -339,29 +340,29 @@ export function buildBgmChoreoDeck(doc, ctx) {
       src.start(0);
       activeAudioSource = src;
       ctx.restartPlayback();
-      status.textContent = '正在与原曲音频同步播放 3D 卡点舞蹈…';
+      status.textContent = tr('正在与原曲音频同步播放 3D 卡点舞蹈…');
     },
   });
 
   const exportMvBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    text: '导出带声预览视频',
+    text: tr('导出带声预览视频'),
     onClick: async () => {
       if (activeRecorder) {
         activeRecorder.stop();
         return;
       }
       if (!activeBuffer || !activeAnalysis) {
-        status.textContent = '请先生成 BGM 卡点编舞再录制 MV。';
+        status.textContent = tr('请先生成 BGM 卡点编舞再录制 MV。');
         return;
       }
       stopAudio();
       const ac = ensureAudioCtx();
       const dur = Math.min(activeAnalysis.durationSec || 8, ctx.getCurrentDurationSec() || 8);
       ctx.restartPlayback();
-      exportMvBtn.textContent = '停止并保存 MV';
-      status.textContent = `正在同步混流 3D 舞台画面与原曲音频（${dur.toFixed(1)} 秒）…`;
+      exportMvBtn.textContent = tr('停止并保存 MV');
+      status.textContent = tr('正在同步混流 3D 舞台画面与原曲音频（{seconds} 秒）…', { seconds: dur.toFixed(1) });
       try {
         activeRecorder = startStageMvRecording({
           canvas: ctx.getStageCanvas(),
@@ -372,12 +373,12 @@ export function buildBgmChoreoDeck(doc, ctx) {
         });
         const { blob, ext } = await activeRecorder.finished;
         triggerDownloadBlob(doc, blob, `originman-bgm-mv-${activeAnalysis.bpm}bpm.${ext}`);
-        status.textContent = `带声预览视频已导出（${(blob.size / 1024).toFixed(0)} KB，.${ext}）。`;
+        status.textContent = tr('带声预览视频已导出（{kilobytes} KB，.{ext}）。', { kilobytes: (blob.size / 1024).toFixed(0), ext });
       } catch (err) {
-        status.textContent = `视频录制未完成：${err.message}`;
+        status.textContent = tr('视频录制未完成：{message}', { message: err.message });
       } finally {
         activeRecorder = null;
-        exportMvBtn.textContent = '导出带声预览视频';
+        exportMvBtn.textContent = tr('导出带声预览视频');
       }
     },
   });
@@ -386,8 +387,8 @@ export function buildBgmChoreoDeck(doc, ctx) {
     doc,
     'div',
     { className: 'originman-deck-body' },
-    el(doc, 'h4', { text: 'BGM 自动卡点编舞 → 50 Hz 参考轨迹' }),
-    el(doc, 'p', { className: 'small-note', text: 'Web Audio 实时检测 BPM 与副歌高能段，自动生成 50 Hz 节拍舞段，一键送入跟跳训练并导出 X5 部署包。' }),
+    el(doc, 'h4', { text: tr('BGM 自动卡点编舞 → 50 Hz 参考轨迹') }),
+    el(doc, 'p', { className: 'small-note', text: tr('Web Audio 实时检测 BPM 与副歌高能段，自动生成 50 Hz 节拍舞段，一键送入跟跳训练并导出 X5 部署包。') }),
     el(doc, 'div', { className: 'originman-deck-row' }, presetSelect, synthBtn),
     el(doc, 'div', { className: 'originman-deck-row' }, audioInput),
     waveCanvas,
@@ -413,21 +414,21 @@ export function buildBgmChoreoDeck(doc, ctx) {
 
 /** Deck 3: Legacy .d6a ActionGroup Physics Rejuvenation Lab */
 export function buildD6aLabDeck(doc, ctx) {
-  const status = el(doc, 'p', { className: 'small-note', role: 'status', text: '上传真实 OriginMan / 幻尔 .d6a 动作组（纯前端 SQLite3 解析），或加载内置经典 .d6a 体验物理焕新。' });
+  const status = el(doc, 'p', { className: 'small-note', role: 'status', text: tr('上传真实 OriginMan / 幻尔 .d6a 动作组（纯前端 SQLite3 解析），或加载内置经典 .d6a 体验物理焕新。') });
   const sampleSelect = el(
     doc,
     'select',
-    { 'aria-label': '选择内置经典 .d6a 动作' },
+    { 'aria-label': tr('选择内置经典 .d6a 动作') },
     ORIGINMAN_SAMPLE_D6A_PACKS.map((p) => el(doc, 'option', { value: p.id, text: p.name })),
   );
   const speedSelect = el(
     doc,
     'select',
-    { 'aria-label': '动作节奏倍率' },
+    { 'aria-label': tr('动作节奏倍率') },
     [
-      el(doc, 'option', { value: '0.75', text: '0.75× 稳健慢放' }),
-      el(doc, 'option', { value: '1', text: '1.0× 原速', selected: true }),
-      el(doc, 'option', { value: '1.25', text: '1.25× 动感加速' }),
+      el(doc, 'option', { value: '0.75', text: tr('0.75× 稳健慢放') }),
+      el(doc, 'option', { value: '1', text: tr('1.0× 原速'), selected: true }),
+      el(doc, 'option', { value: '1.25', text: tr('1.25× 动感加速') }),
     ],
   );
   let lastImport = null;
@@ -441,7 +442,7 @@ export function buildD6aLabDeck(doc, ctx) {
       });
       lastImport = { bytes, filename, res };
       ctx.loadTrajectory(res.active.trajectory, {
-        label: `.d6a 焕新 · ${filename}`,
+        label: tr('.d6a 焕新 · {filename}', { filename }),
         rawTrajectory: res.raw.trajectory,
         headTrack: res.headTrack,
         report: res.active.report,
@@ -450,17 +451,17 @@ export function buildD6aLabDeck(doc, ctx) {
       const beforeCm = res.raw.report.minMarginCm;
       const afterCm = res.active.report.minMarginCm;
       status.textContent =
-        `已解析 ${res.keyframeCount} 个 .d6a 舵机关键帧（${res.format}）→ ${res.active.report.frames} 帧 @50Hz。` +
-        `原版 CoM 余量 ${beforeCm} cm → 焕新版 ${afterCm} cm，已叠加蓝透明原版幽灵对比！`;
+        tr('已解析 {keyframeCount} 个 .d6a 舵机关键帧（{format}）→ {frames} 帧 @50Hz。', { keyframeCount: res.keyframeCount, format: res.format, frames: res.active.report.frames }) +
+        tr('原版 CoM 余量 {beforeCm} cm → 焕新版 {afterCm} cm，已叠加蓝透明原版幽灵对比！', { beforeCm, afterCm });
     } catch (err) {
-      status.textContent = `解析 .d6a 失败：${err.message}`;
+      status.textContent = tr('解析 .d6a 失败：{message}', { message: err.message });
     }
   }
 
   const loadSampleBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-primary button-small',
-    text: '加载并物理焕新 .d6a',
+    text: tr('加载并物理焕新 .d6a'),
     onClick: () => {
       const { pack, bytes } = buildSampleD6aBytes(sampleSelect.value);
       processD6aBytes(bytes, pack.filename, true);
@@ -470,18 +471,18 @@ export function buildD6aLabDeck(doc, ctx) {
   const downloadSampleBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    text: '下载真实 SQLite .d6a 样例',
+    text: tr('下载真实 SQLite .d6a 样例'),
     onClick: () => {
       const { pack, bytes } = buildSampleD6aBytes(sampleSelect.value);
       triggerDownloadBlob(doc, new Blob([bytes], { type: 'application/x-sqlite3' }), pack.filename);
-      status.textContent = `已导出标准 SQLite3 动作文件 ${pack.filename}（可直接在 sqlite3 或官方编辑器打开）。`;
+      status.textContent = tr('已导出标准 SQLite3 动作文件 {filename}（可直接在 sqlite3 或官方编辑器打开）。', { filename: pack.filename });
     },
   });
 
   const fileInput = el(doc, 'input', {
     type: 'file',
     accept: '.d6a,.db,.sqlite,.json,.csv',
-    'aria-label': '上传 .d6a 动作组文件',
+    'aria-label': tr('上传 .d6a 动作组文件'),
     onChange: async () => {
       const file = fileInput.files?.[0];
       fileInput.value = '';
@@ -494,7 +495,7 @@ export function buildD6aLabDeck(doc, ctx) {
   const rawOnlyBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    text: '查看未柔化原版 .d6a',
+    text: tr('查看未柔化原版 .d6a'),
     onClick: () => {
       if (!lastImport) {
         const { pack, bytes } = buildSampleD6aBytes(sampleSelect.value);
@@ -509,8 +510,8 @@ export function buildD6aLabDeck(doc, ctx) {
     doc,
     'div',
     { className: 'originman-deck-body' },
-    el(doc, 'h4', { text: '老 .d6a 动作「物理焕新实验室」' }),
-    el(doc, 'p', { className: 'small-note', text: '把传统开环 SQLite .d6a 舵机 PWM 表按标定映射转成 50 Hz 闭环参考轨迹，自动补偿易偏心帧后送入 PPO 闭环训练。' }),
+    el(doc, 'h4', { text: tr('老 .d6a 动作「物理焕新实验室」') }),
+    el(doc, 'p', { className: 'small-note', text: tr('把传统开环 SQLite .d6a 舵机 PWM 表按标定映射转成 50 Hz 闭环参考轨迹，自动补偿易偏心帧后送入 PPO 闭环训练。') }),
     el(doc, 'div', { className: 'originman-deck-row' }, sampleSelect, speedSelect),
     el(doc, 'div', { className: 'originman-deck-row' }, loadSampleBtn, rawOnlyBtn, downloadSampleBtn),
     el(doc, 'div', { className: 'originman-deck-row' }, fileInput),
@@ -522,24 +523,24 @@ export function buildD6aLabDeck(doc, ctx) {
 
 /** Deck 4: Draggable Keypose Studio + CoM Auto-Balance */
 export function buildKeyposeDeck(doc, ctx) {
-  const status = el(doc, 'p', { className: 'small-note', role: 'status', text: '直接拖拽蓝/橙/绿/紫圆点摆出漫画 Pose，观察脚底重心预警，点击「一键物理找平」并拼入关键帧时间轴。' });
+  const status = el(doc, 'p', { className: 'small-note', role: 'status', text: tr('直接拖拽蓝/橙/绿/紫圆点摆出漫画 Pose，观察脚底重心预警，点击「一键物理找平」并拼入关键帧时间轴。') });
   const mannequinCanvas = el(doc, 'canvas', {
     width: 340,
     height: 240,
     className: 'originman-keypose-canvas',
-    'aria-label': '可拖拽 OriginMan 关键帧摆 Pose 画布',
+    'aria-label': tr('可拖拽 OriginMan 关键帧摆 Pose 画布'),
   });
-  const timelineList = el(doc, 'ol', { className: 'originman-section-pills', 'aria-label': '已添加的关键帧 Pose 序列' });
+  const timelineList = el(doc, 'ol', { className: 'originman-section-pills', 'aria-label': tr('已添加的关键帧 Pose 序列') });
   const keyframes = [
-    { label: '标准站姿', pose: ORIGINMAN_KEYPOSE_PRESETS[0].pose, holdSec: 0.4, transitionSec: 0.5 },
-    { label: '抱拳拜年', pose: ORIGINMAN_KEYPOSE_PRESETS[2].pose, holdSec: 0.7, transitionSec: 0.6 },
-    { label: '奥特曼光线', pose: ORIGINMAN_KEYPOSE_PRESETS[3].pose, holdSec: 0.8, transitionSec: 0.65 },
-    { label: '标准站姿', pose: ORIGINMAN_KEYPOSE_PRESETS[0].pose, holdSec: 0.4, transitionSec: 0.55 },
+    { label: tr('标准站姿'), pose: ORIGINMAN_KEYPOSE_PRESETS[0].pose, holdSec: 0.4, transitionSec: 0.5 },
+    { label: tr('抱拳拜年'), pose: ORIGINMAN_KEYPOSE_PRESETS[2].pose, holdSec: 0.7, transitionSec: 0.6 },
+    { label: tr('奥特曼光线'), pose: ORIGINMAN_KEYPOSE_PRESETS[3].pose, holdSec: 0.8, transitionSec: 0.65 },
+    { label: tr('标准站姿'), pose: ORIGINMAN_KEYPOSE_PRESETS[0].pose, holdSec: 0.4, transitionSec: 0.55 },
   ];
 
   const pad = mountKeyposeCanvas(mannequinCanvas, {
     onPoseChange: (pose, fk) => {
-      ctx.showKeypose(pose, fk, null, '自定义拖拽姿态');
+      ctx.showKeypose(pose, fk, null, tr('自定义拖拽姿态'));
     },
   });
 
@@ -556,7 +557,7 @@ export function buildKeyposeDeck(doc, ctx) {
                 type: 'button',
                 className: 'originman-chip-remove',
                 text: '×',
-                'aria-label': `删除第 ${idx + 1} 个关键帧`,
+                'aria-label': tr('删除第 {index} 个关键帧', { index: idx + 1 }),
                 onClick: () => {
                   keyframes.splice(idx, 1);
                   renderTimeline();
@@ -589,7 +590,7 @@ export function buildKeyposeDeck(doc, ctx) {
           markActivePreset(p.id);
           const fk = pad.setPose(p.pose);
           ctx.showKeypose(pad.getPose(), fk, null, p.label);
-          status.textContent = `已切至「${p.label}」· CoM 余量 ${(fk.comMarginM * 100).toFixed(1)} cm（可继续拖拽四肢）。`;
+          status.textContent = tr('已切至「{label}」· CoM 余量 {marginCm} cm（可继续拖拽四肢）。', { label: p.label, marginCm: (fk.comMarginM * 100).toFixed(1) });
         },
       });
       presetButtons.set(p.id, btn);
@@ -600,44 +601,44 @@ export function buildKeyposeDeck(doc, ctx) {
   const autoBalanceBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-primary button-small',
-    text: '一键物理找平（微调髋/踝）',
+    text: tr('一键物理找平（微调髋/踝）'),
     onClick: () => {
       const rawPose = pad.getPose();
       const { pose: balanced, before, after } = autoBalancePose(rawPose);
       pad.setPose(balanced);
-      ctx.showKeypose(balanced, after, rawPose, '物理找平对比');
+      ctx.showKeypose(balanced, after, rawPose, tr('物理找平对比'));
       status.textContent =
-        `物理找平完成：CoM 余量 ${(before.comMarginM * 100).toFixed(1)} cm → ${(after.comMarginM * 100).toFixed(1)} cm，` +
-        '已用蓝色幽灵叠加找平前姿态！';
+        tr('物理找平完成：CoM 余量 {beforeCm} cm → {afterCm} cm，', { beforeCm: (before.comMarginM * 100).toFixed(1), afterCm: (after.comMarginM * 100).toFixed(1) }) +
+        tr('已用蓝色幽灵叠加找平前姿态！');
     },
   });
 
   const addKfBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    text: '+ 加入当前 Pose 到时间轴',
+    text: tr('+ 加入当前 Pose 到时间轴'),
     onClick: () => {
       const cur = pad.getPose();
-      keyframes.push({ label: `自定义 Pose ${keyframes.length + 1}`, pose: cur, holdSec: 0.65, transitionSec: 0.6 });
+      keyframes.push({ label: tr('自定义 Pose {index}', { index: keyframes.length + 1 }), pose: cur, holdSec: 0.65, transitionSec: 0.6 });
       renderTimeline();
-      status.textContent = `已加入第 ${keyframes.length} 个关键帧，点击「插值生成 50Hz 轨迹」即可 3D 连续播放并送训。`;
+      status.textContent = tr('已加入第 {keyframesLength} 个关键帧，点击「插值生成 50Hz 轨迹」即可 3D 连续播放并送训。', { keyframesLength: keyframes.length });
     },
   });
 
   const compileBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-primary button-small',
-    text: '插值生成 50Hz 轨迹并预演',
+    text: tr('插值生成 50Hz 轨迹并预演'),
     onClick: () => {
       try {
         const res = compileKeyposeTimeline(keyframes);
         ctx.loadTrajectory(res.trajectory, {
-          label: `关键帧编排（${keyframes.length} Pose）`,
+          label: tr('关键帧编排（{keyframesLength} Pose）', { keyframesLength: keyframes.length }),
           rawTrajectory: res.trajectory,
           headTrack: res.headTrack,
           report: res.report,
         });
-        status.textContent = `已编译 ${keyframes.length} 个关键帧 → ${res.report.frames} 帧（${res.report.durationSeconds} 秒 @50Hz），最小 CoM 余量 ${res.report.minMarginCm} cm。`;
+        status.textContent = tr('已编译 {keyframesLength} 个关键帧 → {frames} 帧（{durationSeconds} 秒 @50Hz），最小 CoM 余量 {minMarginCm} cm。', { keyframesLength: keyframes.length, frames: res.report.frames, durationSeconds: res.report.durationSeconds, minMarginCm: res.report.minMarginCm });
       } catch (err) {
         status.textContent = err.message;
       }
@@ -648,7 +649,7 @@ export function buildKeyposeDeck(doc, ctx) {
     doc,
     'div',
     { className: 'originman-deck-body' },
-    el(doc, 'h4', { text: '关键帧拖拽摆 Pose + 物理找平' }),
+    el(doc, 'h4', { text: tr('关键帧拖拽摆 Pose + 物理找平') }),
     presetBar,
     mannequinCanvas,
     el(doc, 'div', { className: 'originman-deck-row' }, autoBalanceBtn, addKfBtn),
@@ -661,7 +662,7 @@ export function buildKeyposeDeck(doc, ctx) {
     panel,
     onEnter() {
       const fk = computeOriginmanFK(pad.getPose());
-      ctx.showKeypose(pad.getPose(), fk, null, '当前编辑姿态');
+      ctx.showKeypose(pad.getPose(), fk, null, tr('当前编辑姿态'));
     },
     dispose: () => pad.dispose(),
   };
@@ -669,39 +670,39 @@ export function buildKeyposeDeck(doc, ctx) {
 
 /** Deck 5: Chaos Gauntlet ("全向踢馆挑战赛") */
 export function buildChaosGauntletDeck(doc, ctx) {
-  const status = el(doc, 'p', { className: 'small-note', role: 'status', text: '随时扔虚拟球砸胸、放 360° 暗箭、开冰面/地震/背书包，挑战 5 关赢取硬汉耐造战绩卡！' });
-  const scoreBadge = el(doc, 'div', { className: 'originman-gauntlet-hud', text: '硬汉耐造分：-- · 倾角 0.0° · 救场 0 次' });
+  const status = el(doc, 'p', { className: 'small-note', role: 'status', text: tr('随时扔虚拟球砸胸、放 360° 暗箭、开冰面/地震/背书包，挑战 5 关赢取硬汉耐造战绩卡！') });
+  const scoreBadge = el(doc, 'div', { className: 'originman-gauntlet-hud', text: tr('硬汉耐造分：-- · 倾角 0.0° · 救场 0 次') });
 
   const profileSelect = el(
     doc,
     'select',
-    { 'aria-label': '选择对战策略' },
+    { 'aria-label': tr('选择对战策略') },
     [
-      el(doc, 'option', { value: 'rl-shield', text: 'RL 残差平衡护盾（抗揍版）', selected: true }),
-      el(doc, 'option', { value: 'baseline-pd', text: '基础 PD 站姿（易翻车对照）' }),
+      el(doc, 'option', { value: 'rl-shield', text: tr('RL 残差平衡护盾（抗揍版）'), selected: true }),
+      el(doc, 'option', { value: 'baseline-pd', text: tr('基础 PD 站姿（易翻车对照）') }),
     ],
   );
   profileSelect.addEventListener('change', () => {
     ctx.gauntlet.setProfile(profileSelect.value);
     ctx.gauntlet.reset({ keepChaos: true });
-    status.textContent = `已切换至 ${profileSelect.selectedOptions[0].textContent}。`;
+    status.textContent = tr('已切换至 {profile}。', { profile: profileSelect.selectedOptions[0].textContent });
   });
 
-  const forceRange = el(doc, 'input', { type: 'range', min: '2', max: '8.8', step: '0.2', value: '6.4', 'aria-label': '冲击力度（牛顿）' });
+  const forceRange = el(doc, 'input', { type: 'range', min: '2', max: '8.8', step: '0.2', value: '6.4', 'aria-label': tr('冲击力度（牛顿）') });
   const forceVal = el(doc, 'span', { className: 'small-note', text: '6.4 N' });
   forceRange.addEventListener('input', () => {
     forceVal.textContent = `${Number(forceRange.value).toFixed(1)} N`;
   });
 
-  const angleRange = el(doc, 'input', { type: 'range', min: '0', max: '355', step: '15', value: '180', 'aria-label': '360 度冲击方位角' });
-  const angleVal = el(doc, 'span', { className: 'small-note', text: '180°（正胸）' });
+  const angleRange = el(doc, 'input', { type: 'range', min: '0', max: '355', step: '15', value: '180', 'aria-label': tr('360 度冲击方位角') });
+  const angleVal = el(doc, 'span', { className: 'small-note', text: tr('180°（正胸）') });
   angleRange.addEventListener('input', () => {
     const a = Number(angleRange.value);
-    const dir = a >= 150 && a <= 210 ? '正胸' : a > 45 && a < 135 ? '左侧' : a > 225 && a < 315 ? '右侧' : '背后';
-    angleVal.textContent = `${a}°（${dir}）`;
+    const dir = a >= 150 && a <= 210 ? tr('正胸') : a > 45 && a < 135 ? tr('左侧') : a > 225 && a < 315 ? tr('右侧') : tr('背后');
+    angleVal.textContent = tr('{angle}°（{direction}）', { angle: a, direction: dir });
   });
 
-  const backpackRange = el(doc, 'input', { type: 'range', min: '0', max: '0.6', step: '0.05', value: '0', 'aria-label': '虚拟小书包配重（千克）' });
+  const backpackRange = el(doc, 'input', { type: 'range', min: '0', max: '0.6', step: '0.05', value: '0', 'aria-label': tr('虚拟小书包配重（千克）') });
   const backpackVal = el(doc, 'span', { className: 'small-note', text: '0.00 kg' });
   backpackRange.addEventListener('input', () => {
     const kg = Number(backpackRange.value);
@@ -715,12 +716,12 @@ export function buildChaosGauntletDeck(doc, ctx) {
     type: 'button',
     className: 'button button-ghost button-small',
     'aria-pressed': 'false',
-    text: '🧊 冰面低摩擦',
+    text: tr('🧊 冰面低摩擦'),
     onClick: () => {
       iceOn = !iceOn;
       iceBtn.setAttribute('aria-pressed', String(iceOn));
       ctx.gauntlet.setChaos({ frictionScale: iceOn ? 0.24 : 1.0 });
-      status.textContent = iceOn ? '冰面模式已开启（摩擦 0.24×）：受到冲击会打滑！' : '已恢复标准桌面摩擦。';
+      status.textContent = iceOn ? tr('冰面模式已开启（摩擦 0.24×）：受到冲击会打滑！') : tr('已恢复标准桌面摩擦。');
     },
   });
 
@@ -728,12 +729,12 @@ export function buildChaosGauntletDeck(doc, ctx) {
     type: 'button',
     className: 'button button-ghost button-small',
     'aria-pressed': 'false',
-    text: '🚌 地震公交车',
+    text: tr('🚌 地震公交车'),
     onClick: () => {
       quakeOn = !quakeOn;
       quakeBtn.setAttribute('aria-pressed', String(quakeOn));
       ctx.gauntlet.setChaos({ earthquakeAmpDeg: quakeOn ? 3.2 : 0, earthquakeHz: 1.8 });
-      status.textContent = quakeOn ? '地板持续晃动中（模拟地震/公交车急刹）！' : '地板已停止晃动。';
+      status.textContent = quakeOn ? tr('地板持续晃动中（模拟地震/公交车急刹）！') : tr('地板已停止晃动。');
     },
   });
 
@@ -754,7 +755,7 @@ export function buildChaosGauntletDeck(doc, ctx) {
   const throwBallBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-primary button-small',
-    text: '🏐 扔球砸胸口',
+    text: tr('🏐 扔球砸胸口'),
     onClick: () => {
       ctx.fireGauntletImpact({ forceN: Number(forceRange.value), angleDeg: Number(angleRange.value), projectile: true });
     },
@@ -763,7 +764,7 @@ export function buildChaosGauntletDeck(doc, ctx) {
   const arrow360Btn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    text: '🎯 360° 随机暗箭',
+    text: tr('🎯 360° 随机暗箭'),
     onClick: () => {
       const randAngle = Math.floor(Math.random() * 24) * 15;
       angleRange.value = String(randAngle);
@@ -775,14 +776,14 @@ export function buildChaosGauntletDeck(doc, ctx) {
   const stageSelect = el(
     doc,
     'select',
-    { 'aria-label': '选择踢馆关卡' },
+    { 'aria-label': tr('选择踢馆关卡') },
     GAUNTLET_STAGES.map((s) => el(doc, 'option', { value: s.id, text: s.name })),
   );
 
   const runStageBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-primary button-small',
-    text: '开始闯关',
+    text: tr('开始闯关'),
     onClick: () => {
       clearStages();
       const stage = GAUNTLET_STAGES.find((s) => s.id === stageSelect.value) || GAUNTLET_STAGES[0];
@@ -794,7 +795,7 @@ export function buildChaosGauntletDeck(doc, ctx) {
       quakeBtn.setAttribute('aria-pressed', String(quakeOn));
       backpackRange.value = String(stage.chaos.payloadKg);
       backpackVal.textContent = `${stage.chaos.payloadKg.toFixed(2)} kg`;
-      status.textContent = `闯关开始：${stage.name}（共 ${stage.impacts.length} 波冲击，准备接招！）`;
+      status.textContent = tr('闯关开始：{name}（共 {impactsLength} 波冲击，准备接招！）', { name: stage.name, impactsLength: stage.impacts.length });
       stage.impacts.forEach((imp) => {
         const tid = setTimeout(() => {
           ctx.fireGauntletImpact({ forceN: imp.forceN, angleDeg: imp.angleDeg, durationSec: imp.durationSec, projectile: true });
@@ -807,18 +808,18 @@ export function buildChaosGauntletDeck(doc, ctx) {
   const resetBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    text: '扶起重置',
+    text: tr('扶起重置'),
     onClick: () => {
       clearStages();
       ctx.gauntlet.reset({ keepChaos: true });
-      status.textContent = 'OriginMan 已重新站稳，可继续踢馆！';
+      status.textContent = tr('OriginMan 已重新站稳，可继续踢馆！');
     },
   });
 
   const cardBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    text: '📸 导出耐造战绩卡 PNG',
+    text: tr('📸 导出耐造战绩卡 PNG'),
     onClick: () => {
       const snap = ctx.getLastGauntletState();
       if (!snap) return;
@@ -827,7 +828,7 @@ export function buildChaosGauntletDeck(doc, ctx) {
       const dataUrl = renderGauntletScoreCard(snap, { document: doc, snapshotCanvas: ctx.getStageCanvas() });
       if (dataUrl) {
         triggerDownloadDataUrl(doc, dataUrl, `originman-gauntlet-score-${snap.toughnessScore}.png`);
-        status.textContent = `已导出硬汉耐造战绩卡 PNG（${snap.toughnessScore} 分）！`;
+        status.textContent = tr('已导出硬汉耐造战绩卡 PNG（{toughnessScore} 分）！', { toughnessScore: snap.toughnessScore });
       }
     },
   });
@@ -835,7 +836,7 @@ export function buildChaosGauntletDeck(doc, ctx) {
   const slowMoBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    text: '🎬 录制 4 秒救场短片',
+    text: tr('🎬 录制 4 秒救场短片'),
     onClick: async () => {
       if (activeGauntletRecorder) {
         activeGauntletRecorder.stop();
@@ -843,7 +844,7 @@ export function buildChaosGauntletDeck(doc, ctx) {
       }
       slowMoBtn.disabled = true;
       try {
-        status.textContent = '正在录制 4 秒极限救场视频（可趁现在扔球砸胸）…';
+        status.textContent = tr('正在录制 4 秒极限救场视频（可趁现在扔球砸胸）…');
         const rec = startStageMvRecording({
           canvas: ctx.getStageCanvas(),
           audioCtx: null,
@@ -853,9 +854,9 @@ export function buildChaosGauntletDeck(doc, ctx) {
         activeGauntletRecorder = rec;
         const { blob, ext } = await rec.finished;
         triggerDownloadBlob(doc, blob, `originman-chaos-rescue.${ext}`);
-        status.textContent = `极限救场短片已导出（${(blob.size / 1024).toFixed(0)} KB）！`;
+        status.textContent = tr('极限救场短片已导出（{kilobytes} KB）！', { kilobytes: (blob.size / 1024).toFixed(0) });
       } catch (err) {
-        status.textContent = `录制失败：${err.message}`;
+        status.textContent = tr('录制失败：{message}', { message: err.message });
       } finally {
         activeGauntletRecorder = null;
         slowMoBtn.disabled = false;
@@ -867,13 +868,13 @@ export function buildChaosGauntletDeck(doc, ctx) {
     doc,
     'div',
     { className: 'originman-deck-body' },
-    el(doc, 'h4', { text: '全向踢馆挑战赛（Chaos Gauntlet）' }),
+    el(doc, 'h4', { text: tr('全向踢馆挑战赛（Chaos Gauntlet）') }),
     scoreBadge,
     el(doc, 'div', { className: 'originman-deck-row' }, profileSelect, resetBtn),
     el(doc, 'div', { className: 'originman-deck-row' }, throwBallBtn, arrow360Btn, iceBtn, quakeBtn),
-    el(doc, 'label', { className: 'originman-slider-field' }, el(doc, 'span', { text: '冲击力度' }), forceRange, forceVal),
-    el(doc, 'label', { className: 'originman-slider-field' }, el(doc, 'span', { text: '暗箭方位' }), angleRange, angleVal),
-    el(doc, 'label', { className: 'originman-slider-field' }, el(doc, 'span', { text: '虚拟小书包' }), backpackRange, backpackVal),
+    el(doc, 'label', { className: 'originman-slider-field' }, el(doc, 'span', { text: tr('冲击力度') }), forceRange, forceVal),
+    el(doc, 'label', { className: 'originman-slider-field' }, el(doc, 'span', { text: tr('暗箭方位') }), angleRange, angleVal),
+    el(doc, 'label', { className: 'originman-slider-field' }, el(doc, 'span', { text: tr('虚拟小书包') }), backpackRange, backpackVal),
     el(doc, 'div', { className: 'originman-deck-row' }, stageSelect, runStageBtn),
     el(doc, 'div', { className: 'originman-deck-row' }, cardBtn, slowMoBtn),
     status,
@@ -884,8 +885,8 @@ export function buildChaosGauntletDeck(doc, ctx) {
     updateHud(st) {
       if (!st) return;
       scoreBadge.textContent =
-        `硬汉耐造分：${st.toughnessScore} · 倾角 ${st.tiltDeg}°（峰值 ${st.peakTiltDeg}°）· 救场 ${st.rescueCount} 次` +
-        (st.fallen ? ' · 已跌倒！' : '');
+        tr('硬汉耐造分：{toughnessScore} · 倾角 {tiltDeg}°（峰值 {peakTiltDeg}°）· 救场 {rescueCount} 次', { toughnessScore: st.toughnessScore, tiltDeg: st.tiltDeg, peakTiltDeg: st.peakTiltDeg, rescueCount: st.rescueCount }) +
+        (st.fallen ? tr(' · 已跌倒！') : '');
     },
     onLeave: stopGauntletActivity,
     dispose: stopGauntletActivity,
@@ -894,15 +895,15 @@ export function buildChaosGauntletDeck(doc, ctx) {
 
 /** Deck 6: 1v1 Side-by-Side PK Duel & 4-10 Robot Class Dance Showcase */
 export function buildStageArenaDeck(doc, ctx) {
-  const status = el(doc, 'p', { className: 'small-note', role: 'status', text: '同台双机 1v1 直观比拼抗推/斗舞，或切换全班 4–10 机齐舞方阵大秀！' });
-  const verdictBox = el(doc, 'div', { className: 'originman-gauntlet-hud', text: '准备就绪 · 点击施加同步冲击或启动全班齐舞' });
-  const rosterList = el(doc, 'ul', { className: 'originman-arena-roster', 'aria-label': '同台机器人实时状态' });
+  const status = el(doc, 'p', { className: 'small-note', role: 'status', text: tr('同台双机 1v1 直观比拼抗推/斗舞，或切换全班 4–10 机齐舞方阵大秀！') });
+  const verdictBox = el(doc, 'div', { className: 'originman-gauntlet-hud', text: tr('准备就绪 · 点击施加同步冲击或启动全班齐舞') });
+  const rosterList = el(doc, 'ul', { className: 'originman-arena-roster', 'aria-label': tr('同台机器人实时状态') });
 
   const duelBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-primary button-small',
     'aria-pressed': 'true',
-    text: '⚔️ 1v1 同台 PK',
+    text: tr('⚔️ 1v1 同台 PK'),
     onClick: () => {
       duelBtn.setAttribute('aria-pressed', 'true');
       duelBtn.className = 'button button-primary button-small';
@@ -918,7 +919,7 @@ export function buildStageArenaDeck(doc, ctx) {
     type: 'button',
     className: 'button button-ghost button-small',
     'aria-pressed': 'false',
-    text: '💃 全班齐舞方阵',
+    text: tr('💃 全班齐舞方阵'),
     onClick: () => {
       duelBtn.setAttribute('aria-pressed', 'false');
       duelBtn.className = 'button button-ghost button-small';
@@ -933,7 +934,7 @@ export function buildStageArenaDeck(doc, ctx) {
   const duelSelect = el(
     doc,
     'select',
-    { 'aria-label': '选择 1v1 对战项目' },
+    { 'aria-label': tr('选择 1v1 对战项目') },
     DUEL_PRESETS.map((p) => el(doc, 'option', { value: p.id, text: p.label })),
   );
   duelSelect.addEventListener('change', () => ctx.setArenaMode('duel', { presetId: duelSelect.value }));
@@ -941,19 +942,19 @@ export function buildStageArenaDeck(doc, ctx) {
   const syncPushBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-primary button-small',
-    text: '⚡ 同毫秒同步侧推 (7.2 N)',
+    text: tr('⚡ 同毫秒同步侧推 (7.2 N)'),
     onClick: () => ctx.fireDuelPush(7.2, 90),
   });
   const syncChestBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    text: '🏐 双机同步砸球',
+    text: tr('🏐 双机同步砸球'),
     onClick: () => ctx.fireDuelPush(7.6, 180),
   });
   const resetDuelBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    text: '重赛',
+    text: tr('重赛'),
     onClick: () => ctx.resetArena(),
   });
 
@@ -968,16 +969,16 @@ export function buildStageArenaDeck(doc, ctx) {
   const squadCount = el(
     doc,
     'select',
-    { 'aria-label': '齐舞机器人数量' },
-    [4, 6, 8, 10].map((n) => el(doc, 'option', { value: String(n), text: `${n} 台齐舞`, selected: n === 6 })),
+    { 'aria-label': tr('齐舞机器人数量') },
+    [4, 6, 8, 10].map((n) => el(doc, 'option', { value: String(n), text: tr('{n} 台齐舞', { n }), selected: n === 6 })),
   );
   const formationSelect = el(
     doc,
     'select',
-    { 'aria-label': '齐舞队形' },
+    { 'aria-label': tr('齐舞队形') },
     [
-      el(doc, 'option', { value: 'chevron', text: 'V 字 C 位领舞队形', selected: true }),
-      el(doc, 'option', { value: 'grid', text: '双排齐舞方阵' }),
+      el(doc, 'option', { value: 'chevron', text: tr('V 字 C 位领舞队形'), selected: true }),
+      el(doc, 'option', { value: 'grid', text: tr('双排齐舞方阵') }),
     ],
   );
   const applySquad = () =>
@@ -988,10 +989,10 @@ export function buildStageArenaDeck(doc, ctx) {
   const useCurrentDanceBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-ghost button-small',
-    text: '用当前创作舞段齐舞',
+    text: tr('用当前创作舞段齐舞'),
     onClick: () => {
       ctx.syncCurrentTrajectoryToArena();
-      status.textContent = '已将当前扒舞 / BGM / 关键帧轨迹同步给全场机器人！';
+      status.textContent = tr('已将当前扒舞 / BGM / 关键帧轨迹同步给全场机器人！');
     },
   });
 
@@ -999,7 +1000,7 @@ export function buildStageArenaDeck(doc, ctx) {
   const recordSquadBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-primary button-small',
-    text: '🎬 录制 5 秒舞台大秀视频',
+    text: tr('🎬 录制 5 秒舞台大秀视频'),
     onClick: async () => {
       if (activeArenaRecorder) {
         activeArenaRecorder.stop();
@@ -1007,7 +1008,7 @@ export function buildStageArenaDeck(doc, ctx) {
       }
       recordSquadBtn.disabled = true;
       try {
-        status.textContent = '正在录制 5 秒多机舞台大秀视频…';
+        status.textContent = tr('正在录制 5 秒多机舞台大秀视频…');
         const rec = startStageMvRecording({
           canvas: ctx.getStageCanvas(),
           audioCtx: null,
@@ -1017,9 +1018,9 @@ export function buildStageArenaDeck(doc, ctx) {
         activeArenaRecorder = rec;
         const { blob, ext } = await rec.finished;
         triggerDownloadBlob(doc, blob, `originman-stage-show.${ext}`);
-        status.textContent = `舞台大秀视频已导出（${(blob.size / 1024).toFixed(0)} KB）！`;
+        status.textContent = tr('舞台大秀视频已导出（{kilobytes} KB）！', { kilobytes: (blob.size / 1024).toFixed(0) });
       } catch (err) {
-        status.textContent = `录制失败：${err.message}`;
+        status.textContent = tr('录制失败：{message}', { message: err.message });
       } finally {
         activeArenaRecorder = null;
         recordSquadBtn.disabled = false;
@@ -1039,7 +1040,7 @@ export function buildStageArenaDeck(doc, ctx) {
     doc,
     'div',
     { className: 'originman-deck-body' },
-    el(doc, 'h4', { text: '同台双机 PK & 全班齐舞方阵' }),
+    el(doc, 'h4', { text: tr('同台双机 PK & 全班齐舞方阵') }),
     el(doc, 'div', { className: 'originman-deck-row' }, duelBtn, squadBtn),
     verdictBox,
     duelControls,
@@ -1057,7 +1058,7 @@ export function buildStageArenaDeck(doc, ctx) {
         ...(state.actors || []).map((a) =>
           el(doc, 'li', {
             className: a.fallen ? 'is-fallen' : a.isCenterStar ? 'is-star' : '',
-            text: `${a.label} · ${a.fallen ? '翻车喜剧人 💥' : `倾角 ${a.tiltDeg}°`}`,
+            text: `${a.label} · ${a.fallen ? tr('翻车喜剧人 💥') : tr('倾角 {tiltDeg}°', { tiltDeg: a.tiltDeg })}`,
           }),
         ),
       );

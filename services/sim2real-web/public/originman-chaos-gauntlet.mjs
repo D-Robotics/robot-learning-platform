@@ -7,6 +7,7 @@
  * the live MuJoCo backend when a simulator session is active.
  */
 
+import { t } from './i18n/originman-chaos-gauntlet.i18n.mjs';
 import {
   clamp,
   computeOriginmanFK,
@@ -21,13 +22,13 @@ const IDX = Object.fromEntries(ORIGINMAN_JOINT_ORDER.map((n, i) => [n, i]));
 export const GAUNTLET_STAGES = Object.freeze([
   {
     id: 'stage-1',
-    name: '第 1 关 · 热身侧推',
+    name: t('第 1 关 · 热身侧推'),
     chaos: { frictionScale: 1.0, payloadKg: 0.0, floorTiltDeg: 0, earthquakeAmpDeg: 0, earthquakeHz: 1.4 },
     impacts: [{ atSec: 1.0, forceN: 4.5, angleDeg: 90, durationSec: 0.2 }],
   },
   {
     id: 'stage-2',
-    name: '第 2 关 · 冰面暗箭',
+    name: t('第 2 关 · 冰面暗箭'),
     chaos: { frictionScale: 0.25, payloadKg: 0.0, floorTiltDeg: 0, earthquakeAmpDeg: 0, earthquakeHz: 1.5 },
     impacts: [
       { atSec: 0.9, forceN: 5.4, angleDeg: 45, durationSec: 0.18 },
@@ -36,7 +37,7 @@ export const GAUNTLET_STAGES = Object.freeze([
   },
   {
     id: 'stage-3',
-    name: '第 3 关 · 书包砸胸',
+    name: t('第 3 关 · 书包砸胸'),
     chaos: { frictionScale: 0.85, payloadKg: 0.45, floorTiltDeg: 0, earthquakeAmpDeg: 0, earthquakeHz: 1.5 },
     impacts: [
       { atSec: 0.8, forceN: 6.2, angleDeg: 180, durationSec: 0.16 },
@@ -45,13 +46,13 @@ export const GAUNTLET_STAGES = Object.freeze([
   },
   {
     id: 'stage-4',
-    name: '第 4 关 · 地震公交车',
+    name: t('第 4 关 · 地震公交车'),
     chaos: { frictionScale: 0.65, payloadKg: 0.2, floorTiltDeg: 1.5, earthquakeAmpDeg: 3.2, earthquakeHz: 1.8 },
     impacts: [{ atSec: 1.4, forceN: 6.5, angleDeg: 300, durationSec: 0.2 }],
   },
   {
     id: 'stage-5',
-    name: '第 5 关 · 终极混沌',
+    name: t('第 5 关 · 终极混沌'),
     chaos: { frictionScale: 0.22, payloadKg: 0.5, floorTiltDeg: -1.5, earthquakeAmpDeg: 3.6, earthquakeHz: 2.1 },
     impacts: [
       { atSec: 0.7, forceN: 7.2, angleDeg: 180, durationSec: 0.18 },
@@ -397,10 +398,10 @@ export function renderGauntletScoreCard(summary, { document: doc = globalThis.do
 
   ctx.fillStyle = '#f8fafc';
   ctx.font = '700 34px system-ui, -apple-system, sans-serif';
-  ctx.fillText('全向踢馆挑战赛 · 战绩卡', 48, 118);
+  ctx.fillText(t('全向踢馆挑战赛 · 战绩卡'), 48, 118);
 
   const score = Math.round(summary.toughnessScore ?? 0);
-  const rank = score >= 90 ? 'S · 钢铁不倒翁' : score >= 75 ? 'A · 硬汉平衡师' : score >= 55 ? 'B · 极限救场王' : 'C · 桌面喜剧人';
+  const rank = score >= 90 ? t('S · 钢铁不倒翁') : score >= 75 ? t('A · 硬汉平衡师') : score >= 55 ? t('B · 极限救场王') : t('C · 桌面喜剧人');
 
   ctx.fillStyle = '#ea580c';
   ctx.font = '800 92px ui-monospace, SFMono-Regular, monospace';
@@ -408,21 +409,25 @@ export function renderGauntletScoreCard(summary, { document: doc = globalThis.do
 
   ctx.fillStyle = '#cbd5e1';
   ctx.font = '600 22px system-ui, -apple-system, sans-serif';
-  ctx.fillText('/ 100 硬汉耐造分', 210, 214);
+  ctx.fillText(t('/ 100 硬汉耐造分'), 210, 214);
 
   ctx.fillStyle = '#22c55e';
   ctx.font = '700 24px system-ui, -apple-system, sans-serif';
-  ctx.fillText(`评级：${rank}`, 48, 268);
+  ctx.fillText(t('评级：{rank}', { rank }), 48, 268);
 
   // Key metrics grid
   const rows = [
-    ['策略模式', summary.profile === 'rl-shield' ? 'RL 残差平衡护盾' : '基础 PD 站姿'],
-    ['扛住最大冲击', `${Number(summary.maxForceSurvivedN || 0).toFixed(1)} N`],
-    ['峰值倾角', `${Number(summary.peakTiltDeg || 0).toFixed(1)}°`],
-    ['极限救场次数', `${summary.rescueCount || 0} 次`],
+    [t('策略模式'), summary.profile === 'rl-shield' ? t('RL 残差平衡护盾') : t('基础 PD 站姿')],
+    [t('扛住最大冲击'), `${Number(summary.maxForceSurvivedN || 0).toFixed(1)} N`],
+    [t('峰值倾角'), `${Number(summary.peakTiltDeg || 0).toFixed(1)}°`],
+    [t('极限救场次数'), t('{count} 次', { count: summary.rescueCount || 0 })],
     [
-      '混沌场地',
-      `摩擦 ${Number(summary.chaos?.frictionScale ?? 1).toFixed(2)}× · 书包 ${Number(summary.chaos?.payloadKg ?? 0).toFixed(2)}kg · 震幅 ${Number(summary.chaos?.earthquakeAmpDeg ?? 0).toFixed(1)}°`,
+      t('混沌场地'),
+      t('摩擦 {friction}× · 书包 {payloadKg}kg · 震幅 {amplitudeDeg}°', {
+        friction: Number(summary.chaos?.frictionScale ?? 1).toFixed(2),
+        payloadKg: Number(summary.chaos?.payloadKg ?? 0).toFixed(2),
+        amplitudeDeg: Number(summary.chaos?.earthquakeAmpDeg ?? 0).toFixed(1),
+      }),
     ],
   ];
 
