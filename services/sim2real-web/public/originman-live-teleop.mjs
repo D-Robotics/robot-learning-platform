@@ -202,11 +202,21 @@ export function createOriginmanLiveTeleopClient({
 
   async function probe() {
     try {
-      const { ok, data } = await apiJson(withDevice('api/sim2real/board-station/originman-teleop'), {
+      const { ok, status, data } = await apiJson(
+        withDevice('api/sim2real/board-station/originman-teleop'),
+        {
         method: 'GET',
         cache: 'no-store',
-        signal: typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(4000) : undefined,
-      });
+          signal: typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(4000) : undefined,
+        },
+      );
+      // A guest gets the server's sign-in reminder in its own language; say it in the page's.
+      if (!ok && status === 401) {
+        stationState = { ...stationState, reachable: false, backend: 'offline', cameraAvailable: false };
+        lastError = t('请先登录 RDK Studio 再使用 sim2real 工作流');
+        emit();
+        return snapshot();
+      }
       if (!data || typeof data !== 'object') {
         stationState = {
           ...stationState,
