@@ -8,7 +8,7 @@
     '时间 {value}': 'Time {value}',
     '奖励 {value}': 'Reward {value}',
     '跌倒': 'Fall',
-    '完成': 'Complete',
+    '完成': 'Finished',
     '进行中': 'In progress',
     '悬停查看维度值': 'Hover to see the value of a dimension',
     '· 维度 {value}': '· dimension {value}',

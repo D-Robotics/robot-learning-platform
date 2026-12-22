@@ -49,7 +49,7 @@ const messages = {
     '推力执行提示：{message}': 'Push execution tip: {message}',
     '施加 {value} N 外部侧推（{angleDeg}°）{value2}': 'Applying {value} N external side push ({angleDeg}°){value2}',
     ' · 恢复过程已写入录制': ' · recovery written to the recording',
-    '继续': 'Resume',
+    '继续': 'Continue',
     '已重置到标准站姿（已有录制保留在下方时间轴）。': 'Reset to the standard standing pose (existing recording is kept in the timeline below).',
     '● 正在 50 Hz 实时录制：请自由使用 WASD 移动转向、挥手/点头或侧推！': '● Recording at 50 Hz in real time: feel free to use WASD movement/steering, wave/nod or side pushes!',
     '录制已停止，共保留 {value} 帧（{value2}s），可拖动时间轴回放或导出。': 'Recording stopped; {value} frames ({value2}s) kept. Drag the timeline to replay or export.',

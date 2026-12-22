@@ -3,8 +3,8 @@
 import { t } from './t.mjs';
 
 const messages = {
-    '前进': 'Move forward',
-    '后退': 'Move backward',
+    '前进': 'Forward',
+    '后退': 'Backward',
     '左转': 'Turn left',
     '右转': 'Turn right',
     '左手挥手': 'Wave left hand',
@@ -13,8 +13,8 @@ const messages = {
     '右看': 'Look right',
     '点头': 'Nod',
     '双手欢呼': 'Cheer with both hands',
-    '深蹲起立': 'Squat and stand up',
-    '鞠躬致意': 'Take a bow',
+    '深蹲起立': 'Squat and stand',
+    '鞠躬致意': 'Bow',
     '回站姿': 'Return to standing pose',
     'ROS2 /cmd_vel + 动作组': 'ROS2 /cmd_vel + action group',
     'Hiwonder .d6a 动作组': 'Hiwonder .d6a action group',

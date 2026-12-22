@@ -89,7 +89,7 @@
     '相对{baseline}改善：{improved}；退化：{regressed}。曲线为本条件集 {index}：{force}N，{start}s 开始，持续0.2s。新版按第一个结果不一致条件选例，无差异则展示条件3；全部31项保留。不是未见测试或真机成功率。': 'Improved vs {baseline}: {improved}; regressed: {regressed}. The curve is condition {index} of this set: {force}N starting at {start}s for 0.2s. The new version picks the first condition whose result differs, or condition 3 if none does; all 31 items are kept. Not an unseen test or a real-robot success rate.',
     '冻结调参反馈': 'the frozen tuned feedback',
     '原PD': 'the original PD',
-    '无': 'none',
+    '无': 'None',
     '身体倾角（度）/ 仿真时间（秒）': 'Body tilt (degrees) / simulation time (seconds)',
     '实际额外踝目标': 'Actual extra ankle target',
     '实际额外髋目标': 'Actual extra hip target',
