@@ -27,6 +27,7 @@ const messages = {
     '板端退出': 'Board agent exited',
     '板端不可达': 'Board unreachable',
     '当前环境缺少 fetch 实现': 'No fetch implementation available in the current environment',
+    '请先登录 RDK Studio 再使用 sim2real 工作流': 'Sign in to RDK Studio to use the sim2real workflow',
     '无法读取板端遥操状态': 'Unable to read board teleoperation status',
     '板端离线': 'Board offline',
     '板端探测失败': 'Board probe failed',
