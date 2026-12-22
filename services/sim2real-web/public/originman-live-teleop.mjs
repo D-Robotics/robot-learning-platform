@@ -1278,6 +1278,9 @@ export function mountOriginmanLiveTeleopDock({
         t('指令：{currentCmd} · 移动 {started} · 动作 {gestures} · 停止 {stopped} · 超时 {timeouts} · 状态：{stopReason}', { currentCmd, started, gestures, stopped, timeouts, stopReason }) +
         (state.lastError ? `（${state.lastError}）` : '');
     }
+    // The board station reports in Chinese; its message is data, not page copy.
+    if (/[\u4e00-\u9fff]/.test(readoutEl.textContent)) readoutEl.lang = 'zh-CN';
+    else readoutEl.removeAttribute('lang');
 
     if (cameraPipVisible && !state.reachable && !cameraStreamError) {
       pipStatusEl.textContent = t('板端离线');

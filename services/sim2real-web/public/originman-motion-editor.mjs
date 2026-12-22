@@ -209,6 +209,12 @@ export function groupOriginmanPresets(presets = []) {
 export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, initialSelection, document = globalThis.document }) {
   const byId = (name) => document.getElementById('reference-' + name);
   const { Option } = document.defaultView;
+  // Preset, category and motion names come from the motion library in Chinese: they are data, not page copy.
+  const dataOption = (label, value) => {
+    const option = new Option(label, value);
+    if (/[\u4e00-\u9fff]/.test(label)) option.lang = 'zh-CN';
+    return option;
+  };
   const mode = byId('mode');
   const controls = byId('motion-panel');
   const catalogSource = byId('motion-source');
@@ -393,7 +399,7 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
     const unavailable = (catalog.unavailableMotions ?? []).filter(matchesQuery);
     action.replaceChildren(...motions.map((motion) => {
       const tier = classifyOriginmanSafetyTier(motion);
-      return new Option(
+      return dataOption(
         '[' + tier.shortLabel + '] ' + motion.displayName + ' · ' + motion.category + (motion.poseOnly ? tr(' · 定格') : '') + (motion.clipped ? tr(' · 已限幅') : ''),
         motion.id,
       );
@@ -531,7 +537,7 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
             const optgroup = document.createElement('optgroup');
             optgroup.label = group.label;
             optgroup.append(
-              ...group.presets.map((entry) => new Option(formatPresetOptionLabel(entry), entry.id)),
+              ...group.presets.map((entry) => dataOption(formatPresetOptionLabel(entry), entry.id)),
             );
             return optgroup;
           }),
@@ -539,7 +545,7 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
       } else {
         const flatPresets = presetGroups[0]?.presets ?? catalog.presets;
         preset.replaceChildren(
-          ...flatPresets.map((entry) => new Option(formatPresetOptionLabel(entry), entry.id)),
+          ...flatPresets.map((entry) => dataOption(formatPresetOptionLabel(entry), entry.id)),
         );
       }
       if (catalog.presets[0]?.id) preset.value = catalog.presets[0].id;
@@ -559,7 +565,7 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
       syncPresetTier();
       preset.addEventListener('change', syncPresetTier);
       const categories = [...new Set(catalog.motions.map((item) => item.category))];
-      category.replaceChildren(new Option(tr('全部分类'), ''), ...categories.map((item) => new Option(item, item)));
+      category.replaceChildren(new Option(tr('全部分类'), ''), ...categories.map((item) => dataOption(item, item)));
       restoreDraft();
       if (!catalog.presets.length && mode.value === 'preset') status.textContent = tr('当前动作库没有预置。');
       populateActions();

@@ -1924,6 +1924,8 @@ function renderContextPromptChips() {
     const cap = document.createElement('strong');
     cap.textContent = capability;
     const task = document.createElement('span');
+    // A chip carries the Chinese command the agent expects; it is a value, not page copy.
+    task.lang = 'zh-CN';
     task.textContent = prompt;
     chip.append(cap, task);
     chip.addEventListener('click', () => {

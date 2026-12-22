@@ -239,6 +239,8 @@ function mount({ panel, list, count, capabilities, request, onUsePrompt, onNavig
     badge.textContent = `${item.readOnly ? uiText('只读') : uiText('⚠️ 需确认')} · ${canQuery ? uiText('页面查询') : item.bound ? (agentReady ? uiText('Agent 已接入') : uiText('Agent 未就绪')) : uiText('Agent 未绑定')}`;
     const desc = document.createElement('strong');
     desc.className = 'agent-catalog-desc';
+    // Tool descriptions are defined by the platform in Chinese; they are data, not page copy.
+    desc.lang = 'zh-CN';
     desc.textContent = item.description;
     const detail = document.createElement('details');
     detail.className = 'capability-detail';
