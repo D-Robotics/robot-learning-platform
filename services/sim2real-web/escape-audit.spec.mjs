@@ -79,6 +79,15 @@ const REVIEWED_FORMATTERS = new Map([
   ['formatDate', 'returns a zh-CN locale date string or the em-dash placeholder'],
 ]);
 
+/**
+ * Message lookups of the i18n runtime (`public/i18n.js`). The translation is
+ * repository text — the i18n gate allows no markup in a catalog beyond
+ * `<code>` — and the runtime fills placeholders verbatim, so a call is exactly
+ * as safe as its arguments: the source must be a string literal and every
+ * placeholder value must pass this same review.
+ */
+const MESSAGE_LOOKUPS = new Set(['uiText', 't', 'tr', 'i18nText', '$t']);
+
 const ALLOW_PATTERNS = [
   /\/\/\s*escape-audit:allow\s+(\S.*)$/,
   /\/\*\s*escape-audit:allow\s+([^*]+?)\s*\*\//,
@@ -341,6 +350,58 @@ function splitTernary(expr) {
   return { whenTrue: rest.slice(0, i), whenFalse: rest.slice(i + 1) };
 }
 
+/** Split `key: value` at the first top-level colon that does not belong to a ternary. */
+function splitProperty(property) {
+  let depth = 0;
+  let ternaries = 0;
+  let i = 0;
+  while (i < property.length) {
+    const ch = property[i];
+    if (ch === "'" || ch === '"') {
+      i = skipString(property, i);
+      continue;
+    }
+    if (ch === '`') {
+      i = scanTemplate(property, i).end + 1;
+      continue;
+    }
+    if (ch === '(' || ch === '[' || ch === '{') depth += 1;
+    else if (ch === ')' || ch === ']' || ch === '}') depth -= 1;
+    else if (depth === 0 && ch === '?') ternaries += 1;
+    else if (depth === 0 && ch === ':') {
+      if (ternaries === 0)
+        return { key: property.slice(0, i).trim(), value: property.slice(i + 1).trim() };
+      ternaries -= 1;
+    }
+    i += 1;
+  }
+  return { key: '', value: property.trim() };
+}
+
+function isStringLiteral(expr) {
+  return /^'(?:[^'\\]|\\.)*'$/s.test(expr) || /^"(?:[^"\\]|\\.)*"$/s.test(expr);
+}
+
+/** Review `callee('<source>', { placeholder: value, … })` for a message lookup. */
+function classifyMessageLookup(expr, callee) {
+  const open = expr.indexOf('(');
+  const close = expr.lastIndexOf(')');
+  const args = splitTopLevel(expr.slice(open + 1, close), ',').map((arg) => arg.trim());
+  if (!isStringLiteral(args[0] ?? ''))
+    return `the source passed to ${callee}() is not a string literal`;
+  if (args.length < 2) return null;
+  const params = args[1];
+  if (!/^\{[\s\S]*\}$/.test(params))
+    return `the placeholder values passed to ${callee}() are not an object literal`;
+  for (const property of splitTopLevel(params.slice(1, -1), ',')) {
+    if (!property.trim()) continue;
+    const { key, value } = splitProperty(property);
+    const reason = classify(value);
+    if (reason) return `placeholder ${key || value} in ${callee}(): ${reason}`;
+  }
+  return null;
+}
+
 function classify(expr) {
   const value = stripParens(expr);
   if (!value) return 'empty interpolation';
@@ -377,6 +438,7 @@ function classify(expr) {
   if (callee) {
     if (SAFE_CALLS.has(callee) || REVIEWED_FORMATTERS.has(callee)) return null;
     if (/^Math\./.test(callee)) return null;
+    if (MESSAGE_LOOKUPS.has(callee)) return classifyMessageLookup(value, callee);
     return `call to ${callee}() is not a reviewed escaping/formatter helper`;
   }
   // A trailing `.length` is a number by construction.
@@ -447,8 +509,15 @@ function auditSource(source) {
         /^(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")(?:\s*\+\s*(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"))*$/s.test(
           rhs,
         );
+      // A concatenation of string literals and reviewed expressions (escaped
+      // values, formatters, message lookups with reviewed placeholders) is as
+      // reviewable as a template literal: every operand passes the same check.
+      const operands = splitTopLevel(rhs, '+');
+      const reviewedConcatenation =
+        operands.length > 1 && operands.every((operand) => classify(operand.trim()) === null);
       if (
         !literalOnly &&
+        !reviewedConcatenation &&
         !/(escapeHtml|escapeAttr|encodeURIComponent)\(/.test(rhs) &&
         !allowNear(match.index)
       ) {
@@ -512,6 +581,15 @@ const FIXTURES = [
   ['`${item.a}`', false],
   ['`${escapeHtml(item.a)}`', true],
   ['banner ? renderBanner(x) : escapeHtml(y)', false],
+  ["uiText('可上板')", true],
+  ["uiText('还没有 {name} 模型', { name: escapeHtml(product.displayName) })", true],
+  ["t('共 {count} 条', { count: Number(list.length), label: a ? 'x' : 'y' })", true],
+  ["tr('{a}{b}', { a: escapeHtml(x), b: uiText('内层 {v}', { v: escapeAttr(y) }) })", true],
+  ["uiText('{name}', { name: item.name })", false],
+  ["uiText('{name}', { name })", false],
+  ['uiText(LABELS[key], { value: escapeHtml(x) })', false],
+  ["uiText('{a}{b}', { a: escapeHtml(x), b: raw })", false],
+  ['tr("x", params)', false],
 ];
 
 function selfTest() {
@@ -556,6 +634,33 @@ function selfTest() {
   if (insideTemplate.length !== 1) {
     console.error('escape-audit self-test failed: a comment in template text was honoured');
     process.exit(1);
+  }
+  const translatedConcatenation = auditSource(
+    "node.innerHTML = '<b>' + uiText('标题') + '</b>' + uiText('{n}', { n: escapeHtml(v) });\n",
+  );
+  if (translatedConcatenation.length !== 0) {
+    console.error('escape-audit self-test failed: reviewed message concatenation was reported');
+    process.exit(1);
+  }
+  for (const [label, source] of [
+    [
+      'unescaped placeholder in a concatenation',
+      "node.innerHTML = '<b>' + uiText('{v}', { v: raw }) + '</b>';\n",
+    ],
+    [
+      'unescaped placeholder in a template',
+      'node.innerHTML = `<b>${uiText("x {v}", { v: raw })}</b>`;\n',
+    ],
+    ['non-literal message source', 'node.innerHTML = `<b>${uiText(LABELS[k])}</b>`;\n'],
+    [
+      'raw operand next to a message lookup',
+      "node.innerHTML = '<b>' + uiText('a') + raw + '</b>';\n",
+    ],
+  ]) {
+    if (auditSource(source).length !== 1) {
+      console.error(`escape-audit self-test failed: ${label} was not reported`);
+      process.exit(1);
+    }
   }
 }
 
