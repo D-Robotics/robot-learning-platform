@@ -729,7 +729,8 @@ assert.match(
 );
 assert.match(boardAgent, /"actionOutput": snap\.get\("actionOutput"\)/);
 assert.match(boardAgent, /"controlHz": snap\.get\("controlHz"\)/);
-assert.match(stationApp, /动作单位：\$\{actionOutput\}/);
+// The label is a literal in the template or the `{placeholder}` form of a message lookup.
+assert.match(stationApp, /动作单位：(?:\$\{actionOutput\}|\{actionOutput\})/);
 const activeProductionEnv = productionEnv
   .split(/\r?\n/)
   .filter((line) => !line.trim().startsWith('#'))

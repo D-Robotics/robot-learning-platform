@@ -6,6 +6,17 @@
  */
 // ---- station 可视化辅助 -------------------------------------------------
 // 指标进度条：按阈值分色（青 → 黄 → 红），值非法时整条隐藏。
+// Message lookup keyed by the Chinese source; see i18n.js. Without the
+// runtime the source is shown as written, placeholders filled.
+function uiText(source, params) {
+  const runtime = globalThis.SimI18n;
+  if (runtime && typeof runtime.t === 'function') return runtime.t(source, params);
+  return params
+    ? source.replace(/\{([A-Za-z_]\w*)\}/g, (whole, name) =>
+        Object.hasOwn(params, name) ? String(params[name]) : whole,
+    )
+    : source;
+}
 const STATION_SPARK_POINTS = 60;
 const stationSparkSeries = { rx: [], tx: [] };
 
@@ -101,7 +112,7 @@ function stationRenderRobotTelemetry(status) {
     setText('station-tele-heading', `${yawDeg.toFixed(1)}°`);
     const needle = $('station-compass-needle');
     if (needle) needle.style.transform = `rotate(${yawDeg.toFixed(2)}deg)`;
-    setText('station-tele-heading-sub', `四元数 yaw · ${(Math.atan2(z, w) * (180 / Math.PI)).toFixed(1)}° 原始`);
+    setText('station-tele-heading-sub', uiText('四元数 yaw · {value}° 原始', { value: (Math.atan2(z, w) * (180 / Math.PI)).toFixed(1) }));
   } else {
     setText('station-tele-heading', '--');
   }
@@ -120,11 +131,11 @@ function stationRenderRobotTelemetry(status) {
     }
     setText(
       'station-tele-battery-sub',
-      ratio < 0.2 ? '低电压 · 建议尽快充电' : `电量估计 ${Math.round(ratio * 100)}%（3.3–5.4V 参考区间）`,
+      ratio < 0.2 ? uiText('低电压 · 建议尽快充电') : uiText('电量估计 {value}%（3.3–5.4V 参考区间）', { value: Math.round(ratio * 100) }),
     );
   } else {
     setText('station-tele-battery', '--');
-    setText('station-tele-battery-sub', '无电池遥测');
+    setText('station-tele-battery-sub', uiText('无电池遥测'));
   }
   const odom = originbot.odom || {};
   const px = Number(odom.positionX);
@@ -152,7 +163,7 @@ function stationRenderStatus(status) {
   if (!status || typeof status !== 'object') return;
   const freshness = $('station-freshness');
   if (freshness) {
-    freshness.textContent = `最后更新 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`;
+    freshness.textContent = uiText('最后更新 {value}', { value: new Date().toLocaleTimeString('zh-CN', { hour12: false }) });
     freshness.classList.remove('is-stale');
   }
   const cpu = status.cpu || {};
@@ -165,19 +176,19 @@ function stationRenderStatus(status) {
     if (node) node.textContent = value;
   };
   if (status.available === false || status.state === 'offline') {
-    const reason = String(status.message || status.reason || '实体板卡离线');
+    const reason = String(status.message || status.reason || uiText('实体板卡离线'));
     if (freshness) {
-      freshness.textContent = `板卡离线 · ${reason}`;
+      freshness.textContent = uiText('板卡离线 · {reason}', { reason });
       freshness.classList.add('is-stale');
     }
     ['station-cpu', 'station-cpu-temp', 'station-memory', 'station-memory-sub',
       'station-network', 'station-disk', 'station-disk-sub', 'station-power',
       'station-power-sub', 'station-uptime', 'station-uptime-sub',
       'station-drive-state', 'station-tele-heading', 'station-tele-battery',
-      'station-tele-odom', 'station-tele-vel'].forEach((id) => setText(id, '无数据'));
-    setText('station-network-sub', '等待板卡接入');
-    setText('station-tele-battery-sub', '无实体板卡遥测');
-    setText('station-tele-heading-sub', '无实体板卡 IMU');
+      'station-tele-odom', 'station-tele-vel'].forEach((id) => setText(id, uiText('无数据')));
+    setText('station-network-sub', uiText('等待板卡接入'));
+    setText('station-tele-battery-sub', uiText('无实体板卡遥测'));
+    setText('station-tele-heading-sub', uiText('无实体板卡 IMU'));
     stationSetBar('station-cpu-bar', NaN, 0.6, 0.85);
     stationSetBar('station-memory-bar', NaN, 0.7, 0.9);
     stationSetBar('station-disk-bar', NaN, 0.75, 0.9);
@@ -195,7 +206,7 @@ function stationRenderStatus(status) {
   setText('station-cpu', Number.isFinite(cpu.percent) ? `${cpu.percent.toFixed(1)}%` : '--');
   setText(
     'station-cpu-temp',
-    Number.isFinite(cpu.temperatureC) ? `温度 ${cpu.temperatureC.toFixed(1)}°C` : '--',
+    Number.isFinite(cpu.temperatureC) ? uiText('温度 {value}°C', { value: cpu.temperatureC.toFixed(1) }) : '--',
   );
   const usedMB = Number(memory.usedMB);
   const totalMB = Number(memory.totalMB);
@@ -213,7 +224,7 @@ function stationRenderStatus(status) {
     'station-network',
     `${Number.isFinite(network.rxKbPerSec) ? network.rxKbPerSec : '--'}/${Number.isFinite(network.txKbPerSec) ? network.txKbPerSec : '--'} KB/s`,
   );
-  setText('station-network-sub', '以太网');
+  setText('station-network-sub', uiText('以太网'));
   // 可视化层：进度条 + 网络 sparkline（1Hz 流驱动，60 点滚动窗口）。
   stationSetBar('station-cpu-bar', Number(cpu.percent) / 100, 0.6, 0.85);
   stationSetBar(
@@ -239,14 +250,14 @@ function stationRenderStatus(status) {
   setText(
     'station-uptime',
     Number.isFinite(imuZ) && Number.isFinite(imuW)
-      ? `航向 ${(2 * Math.atan2(imuZ, imuW) * (180 / Math.PI)).toFixed(1)}°`
+      ? uiText('航向 {value}°', { value: (2 * Math.atan2(imuZ, imuW) * (180 / Math.PI)).toFixed(1) })
       : stationFormatUptime(status.uptimeSec),
   );
   setText(
     'station-uptime-sub',
     Number.isFinite(imuZ) && Number.isFinite(imuW)
-      ? `${status.profile?.displayName || status.adapterId || '设备'} IMU · ${stationFormatUptime(status.uptimeSec)}`
-      : '自 agent 启动',
+      ? `${status.profile?.displayName || status.adapterId || uiText('设备')} IMU · ${stationFormatUptime(status.uptimeSec)}`
+      : uiText('自 agent 启动'),
   );
   const diskUsedMB = Number(disk.usedMB);
   const diskTotalMB = Number(disk.totalMB);
@@ -257,7 +268,7 @@ function stationRenderStatus(status) {
   setText(
     'station-disk-sub',
     Number.isFinite(diskUsedMB) && diskTotalMB
-      ? `已用 ${Math.round((diskUsedMB / diskTotalMB) * 100)}%`
+      ? uiText('已用 {value}%', { value: Math.round((diskUsedMB / diskTotalMB) * 100) })
       : '--',
   );
   // Drive canary state comes straight from the agent snapshot (1 Hz stream);
@@ -268,17 +279,17 @@ function stationRenderStatus(status) {
     const feedback = drive?.feedback;
     const feedbackReady = feedback?.fresh === true && Number.isFinite(Number(feedback.linearX));
     const feedbackText = feedbackReady
-      ? ` · 实测 ${Number(feedback.linearX).toFixed(2)} m/s · ${Number(feedback.angularZ || 0).toFixed(2)} rad/s`
+      ? uiText(' · 实测 {value} m/s · {value2} rad/s', { value: Number(feedback.linearX).toFixed(2), value2: Number(feedback.angularZ || 0).toFixed(2) })
       : feedback?.available === true
-        ? ' · 实测遥测陈旧'
+        ? uiText(' · 实测遥测陈旧')
         : '';
     if (drive && drive.active) {
       const remaining = Number.isFinite(Number(drive.remainingMs)) ? drive.remainingMs : 0;
       driveState.textContent =
-        `运动中 ${Number(drive.linear).toFixed(2)} m/s · ${Number(drive.angular).toFixed(2)} rad/s · 剩余 ${(remaining / 1000).toFixed(1)}s${feedbackText}`;
+        uiText('运动中 {value} m/s · {value2} rad/s · 剩余 {value3}s{feedbackText}', { value: Number(drive.linear).toFixed(2), value2: Number(drive.angular).toFixed(2), value3: (remaining / 1000).toFixed(1), feedbackText });
     } else {
-      const reason = drive && drive.lastStopReason ? String(drive.lastStopReason) : '空闲';
-      driveState.textContent = `空闲（${reason}）${feedbackText}`;
+      const reason = drive && drive.lastStopReason ? String(drive.lastStopReason) : uiText('空闲');
+      driveState.textContent = uiText('空闲（{reason}）{feedbackText}', { reason, feedbackText });
     }
   }
   stationUpdateFloatStop(drive);
@@ -293,15 +304,15 @@ function stationRenderStatus(status) {
   stationSetBar('station-power-bar', powerRatio, 0.35, 0.2, true);
   const profileTitle = $('station-robot-tele-title');
   if (profileTitle) {
-    const profileName = status.profile?.displayName || status.board?.model || status.adapterId || '当前适配包';
-    profileTitle.textContent = `机体遥测 · ${profileName}`;
+    const profileName = status.profile?.displayName || status.board?.model || status.adapterId || uiText('当前适配包');
+    profileTitle.textContent = uiText('机体遥测 · {profileName}', { profileName });
   }
   const liveBadge = $('station-live-badge');
   if (liveBadge && status.timestamp) {
     const age = Math.max(0, (Date.now() - Date.parse(status.timestamp)) / 1000);
-    liveBadge.textContent = age <= 3 ? `LIVE · ${age.toFixed(1)}s` : age <= 10 ? `陈旧 · ${age.toFixed(1)}s` : '已断开';
+    liveBadge.textContent = age <= 3 ? `LIVE · ${age.toFixed(1)}s` : age <= 10 ? uiText('陈旧 · {value}s', { value: age.toFixed(1) }) : uiText('已断开');
     liveBadge.classList.toggle('is-stale', age > 3);
-    liveBadge.title = `最后采样 ${age.toFixed(1)} 秒前`;
+    liveBadge.title = uiText('最后采样 {value} 秒前', { value: age.toFixed(1) });
   }
   stationRenderRobotTelemetry(status);
   // 策略运行时状态直接来自 agent 1Hz 快照（policy 字段），如实渲染。
@@ -313,7 +324,7 @@ function stationRenderStatus(status) {
     if (!topics.length) {
       const empty = document.createElement('span');
       empty.className = 'station-topic-empty';
-      empty.textContent = '无话题数据';
+      empty.textContent = uiText('无话题数据');
       topicList.appendChild(empty);
     } else {
       // 话题按角色分色：驱动 / 传感器 / TF·系统，一眼可辨。
@@ -398,7 +409,7 @@ function stationStartStatusStream() {
             const snapshot = JSON.parse(line);
             if (snapshot?.available === false || snapshot?.state === 'offline') {
               state.station.offline = true;
-              state.station.offlineReason = String(snapshot.message || '实体板卡离线');
+              state.station.offlineReason = String(snapshot.message || uiText('实体板卡离线'));
             }
             stationRenderStatus(snapshot);
           } catch {
@@ -412,10 +423,10 @@ function stationStartStatusStream() {
       if (badge) badge.hidden = true;
       const freshness = $('station-freshness');
       if (freshness) {
-        freshness.textContent = '数据流已断开';
+        freshness.textContent = uiText('数据流已断开');
         freshness.classList.add('is-stale');
       }
-      stationLog('状态流已断开或不可用', 'error');
+      stationLog(uiText('状态流已断开或不可用'), 'error');
     })
     .finally(() => {
       if (!current()) return;
@@ -446,7 +457,7 @@ async function stationProbeDrive() {
       const controls = $('station-drive-controls');
       const note = $('station-drive-note');
       if (controls) controls.hidden = true;
-      if (note) note.textContent = `板卡离线：${String(payload.message || '接入实体板卡后才能读取驱动状态。')}`;
+      if (note) note.textContent = uiText('板卡离线：{value}', { value: String(payload.message || uiText('接入实体板卡后才能读取驱动状态。')) });
       return;
     }
     const enabled = payload?.platformEnabled === true && payload?.drive?.enabled === true;
@@ -455,17 +466,17 @@ async function stationProbeDrive() {
     const maxAngular = Number(policy.maxAngular);
     const watchdogMs = Number(policy.watchdogMs);
     setText('station-control-limits', `${Number.isFinite(maxLinear) ? maxLinear.toFixed(2) : '0.30'} m/s · ${Number.isFinite(maxAngular) ? maxAngular.toFixed(2) : '1.00'} rad/s`);
-    setText('station-control-watchdog', `${Number.isFinite(watchdogMs) ? Math.round(watchdogMs) : 500} ms 自动停车`);
-    setText('station-control-path', policy.commandTopic ? `策略动作 → ${policy.commandTopic}` : '策略动作 → /cmd_vel');
+    setText('station-control-watchdog', uiText('{value} ms 自动停车', { value: Number.isFinite(watchdogMs) ? Math.round(watchdogMs) : 500 }));
+    setText('station-control-path', policy.commandTopic ? uiText('策略动作 → {commandTopic}', { commandTopic: policy.commandTopic }) : uiText('策略动作 → /cmd_vel'));
     const controls = $('station-drive-controls');
     const note = $('station-drive-note');
     if (controls) controls.hidden = !enabled;
     if (note) {
       note.textContent = enabled
-        ? '受限驱动已开启：速度钳制 0.3 m/s / 1.0 rad/s，单次窗口 ≤ 2s，500ms 无命令底盘自动停车。'
+        ? uiText('受限驱动已开启：速度钳制 0.3 m/s / 1.0 rad/s，单次窗口 ≤ 2s，500ms 无命令底盘自动停车。')
         : payload?.platformEnabled === true
-          ? '平台已开启，但板端 agent 未开启 RDK_SIM2REAL_BOARD_AGENT_ENABLE_DRIVE。'
-          : '未启用。受限驱动需要平台与板端两个开关同时开启（RDK_SIM2REAL_STATION_DRIVE_ENABLED / RDK_SIM2REAL_BOARD_AGENT_ENABLE_DRIVE）；急停始终可用。';
+          ? uiText('平台已开启，但板端 agent 未开启 RDK_SIM2REAL_BOARD_AGENT_ENABLE_DRIVE。')
+          : uiText('未启用。受限驱动需要平台与板端两个开关同时开启（RDK_SIM2REAL_STATION_DRIVE_ENABLED / RDK_SIM2REAL_BOARD_AGENT_ENABLE_DRIVE）；急停始终可用。');
     }
   } catch {
     // Drive surface absent (older agent) keeps the panel hidden — the
@@ -489,12 +500,12 @@ function stationReadDriveInputs() {
 async function stationSendDrive() {
   const { linear, angular, durationSec } = stationReadDriveInputs();
   const acknowledged = await confirmAction({
-    title: '确认底盘运动（受控 Canary）',
-    note:
-      `即将让 OriginBot 以 ${linear.toFixed(2)} m/s（转向 ${angular.toFixed(2)} rad/s）运动 ${durationSec.toFixed(1)} 秒。\n` +
-      '请确认机器人周围无障碍物、桌面/场地已清空。\n' +
-      '急停按钮随时可用；底盘 500ms 看门狗兜底。',
-    approveLabel: '执行运动',
+    title: uiText('确认底盘运动（受控 Canary）'),
+    note: uiText(
+      '即将让 OriginBot 以 {linear} m/s（转向 {angular} rad/s）运动 {duration} 秒。\n请确认机器人周围无障碍物、桌面/场地已清空。\n急停按钮随时可用；底盘 500ms 看门狗兜底。',
+      { linear: linear.toFixed(2), angular: angular.toFixed(2), duration: durationSec.toFixed(1) },
+    ),
+    approveLabel: uiText('执行运动'),
   });
   if (!acknowledged) return;
   try {
@@ -503,23 +514,23 @@ async function stationSendDrive() {
       body: JSON.stringify({ linear, angular, durationSec }),
     });
     if (payload?.drive?.active) {
-      stationLog(`运动命令已接受：${linear.toFixed(2)} m/s / ${angular.toFixed(2)} rad/s / ${durationSec.toFixed(1)}s`, 'ok');
+      stationLog(uiText('运动命令已接受：{value} m/s / {value2} rad/s / {value3}s', { value: linear.toFixed(2), value2: angular.toFixed(2), value3: durationSec.toFixed(1) }), 'ok');
     } else {
-      stationLog('板端未进入运动状态（可能已被窗口过期或急停覆盖）', 'info');
+      stationLog(uiText('板端未进入运动状态（可能已被窗口过期或急停覆盖）'), 'info');
     }
   } catch (error) {
-    stationLog(`运动命令被拒绝：${error instanceof Error ? error.message : '未知错误'}`, 'error');
+    stationLog(uiText('运动命令被拒绝：{value}', { value: error instanceof Error ? error.message : uiText('未知错误') }), 'error');
   }
 }
 
 async function stationEmergencyStop() {
   try {
     await request(stationDevicePath('/sim2real/board-station/drive/stop'), { method: 'POST', body: '{}' });
-    stationLog('急停已下发：零速帧发布，底盘看门狗兜底停车', 'ok');
+    stationLog(uiText('急停已下发：零速帧发布，底盘看门狗兜底停车'), 'ok');
     const driveState = $('station-drive-state');
-    if (driveState) driveState.textContent = '急停（operator-emergency-stop）';
+    if (driveState) driveState.textContent = uiText('急停（operator-emergency-stop）');
   } catch (error) {
-    stationLog(`急停下发失败（底盘看门狗仍兜底）：${error instanceof Error ? error.message : '未知错误'}`, 'error');
+    stationLog(uiText('急停下发失败（底盘看门狗仍兜底）：{value}', { value: error instanceof Error ? error.message : uiText('未知错误') }), 'error');
   }
 }
 
@@ -566,7 +577,7 @@ async function stationProbePolicy() {
       const controls = $('station-policy-controls');
       const note = $('station-policy-note');
       if (controls) controls.hidden = true;
-      if (note) note.textContent = `板卡离线：${String(payload.message || '接入实体板卡后才能读取策略运行时。')}`;
+      if (note) note.textContent = uiText('板卡离线：{value}', { value: String(payload.message || uiText('接入实体板卡后才能读取策略运行时。')) });
       return;
     }
     const platform = payload?.platformEnabled === true;
@@ -581,18 +592,18 @@ async function stationProbePolicy() {
     if (note) {
       // 逐个开关如实点名，缺哪个说哪个——演示时这就是现场核对清单。
       const missing = [];
-      if (!platform) missing.push('平台 RDK_SIM2REAL_STATION_POLICY_ENABLED');
-      if (!drivePlatform) missing.push('平台 RDK_SIM2REAL_STATION_DRIVE_ENABLED');
-      if (!agentPolicy) missing.push('板端 RDK_SIM2REAL_BOARD_AGENT_ENABLE_POLICY');
-      if (!agentDrive) missing.push('板端 RDK_SIM2REAL_BOARD_AGENT_ENABLE_DRIVE');
+      if (!platform) missing.push(uiText('平台 RDK_SIM2REAL_STATION_POLICY_ENABLED'));
+      if (!drivePlatform) missing.push(uiText('平台 RDK_SIM2REAL_STATION_DRIVE_ENABLED'));
+      if (!agentPolicy) missing.push(uiText('板端 RDK_SIM2REAL_BOARD_AGENT_ENABLE_POLICY'));
+      if (!agentDrive) missing.push(uiText('板端 RDK_SIM2REAL_BOARD_AGENT_ENABLE_DRIVE'));
       if (!missing.length) {
         note.textContent =
-          '策略运动通道已开启：输出钳制 0.3 m/s / 1.0 rad/s，500ms 无命令底盘自动停车，急停始终可用。';
+          uiText('策略运动通道已开启：输出钳制 0.3 m/s / 1.0 rad/s，500ms 无命令底盘自动停车，急停始终可用。');
       } else if (platform) {
-        note.textContent = `平台策略开关已开启，尚未开启：${missing.join('、')}。`;
+        note.textContent = uiText('平台策略开关已开启，尚未开启：{value}。', { value: missing.join('、') });
       } else {
         note.textContent =
-          `未启用。策略运动需要四个开关全部开启，尚未开启：${missing.join('、')}；策略停止始终可用。`;
+          uiText('未启用。策略运动需要四个开关全部开启，尚未开启：{value}；策略停止始终可用。', { value: missing.join('、') });
       }
     }
     if (agent) stationRenderPolicy(agent);
@@ -626,7 +637,7 @@ function stationRenderPolicy(policy) {
     feedback?.fresh === true && Number.isFinite(actualLinear)
       ? `${actualLinear.toFixed(2)} m/s · ${Number.isFinite(actualAngular) ? actualAngular.toFixed(2) : '--'} rad/s`
       : feedback?.available === true
-        ? '遥测陈旧'
+        ? uiText('遥测陈旧')
         : '--',
   );
   const model = policy.model;
@@ -642,10 +653,10 @@ function stationRenderPolicy(policy) {
         `${String(model.path ?? '?').split('/').pop()} · ${Number.isFinite(kb) ? `${Math.round(kb / 1024)}KB` : '?'} · ` +
         `${Number(model.inputDim)}→${Number(model.outputDim)} · ${provider}` +
         (Array.isArray(policy.providersAvailable) && policy.providersAvailable.length
-          ? `（板端可用：${policy.providersAvailable.join('、')}）`
+          ? uiText('（板端可用：{value}）', { value: policy.providersAvailable.join('、') })
           : '') + digest;
     } else {
-      meta.textContent = '未加载模型';
+      meta.textContent = uiText('未加载模型');
     }
   }
   const sessionNode = $('station-policy-session');
@@ -668,11 +679,11 @@ function stationRenderPolicy(policy) {
     const reason = typeof session.stopReason === 'string' && session.stopReason ? session.stopReason : '—';
     const count = Number(session.inferenceCount);
     const mock = session.mock === true;
-    const stateLabel = !sessionId ? '尚未启动策略' : stopped ? `已停止 · ${reason}` : '运行中 · 未停止';
+    const stateLabel = !sessionId ? uiText('尚未启动策略') : stopped ? uiText('已停止 · {reason}', { reason }) : uiText('运行中 · 未停止');
     const lifecycle = sessionId
-      ? `会话 ${sessionId.slice(0, 12)}${sessionId.length > 12 ? '…' : ''} · ${started || '起始时间未知'}${stopped ? ` → ${stopped}` : ''}`
-      : '等待下一次 start；停止和故障证据会保留到下一次会话。';
-    const evidence = `${lifecycle} · 推理 ${Number.isFinite(count) ? Math.max(0, Math.round(count)) : 0} 次${mock ? ' · mock' : ' · mock:false'}`;
+      ? uiText('会话 {value}{value2} · {value3}{value4}', { value: sessionId.slice(0, 12), value2: sessionId.length > 12 ? '…' : '', value3: started || uiText('起始时间未知'), value4: stopped ? ` → ${stopped}` : '' })
+      : uiText('等待下一次 start；停止和故障证据会保留到下一次会话。');
+    const evidence = uiText('{lifecycle} · 推理 {value} 次{value2}', { lifecycle, value: Number.isFinite(count) ? Math.max(0, Math.round(count)) : 0, value2: mock ? ' · mock' : ' · mock:false' });
     setText('station-policy-session-state', stateLabel);
     setText('station-policy-session-meta', evidence);
     sessionNode.dataset.state = !sessionId ? 'waiting' : stopped ? 'stopped' : 'running';
@@ -682,11 +693,11 @@ function stationRenderPolicy(policy) {
     const layout = typeof policy.observationLayout === 'string' ? policy.observationLayout : null;
     const actionOutput = typeof policy.actionOutput === 'string' ? policy.actionOutput : null;
     const controlHz = Number(policy.controlHz);
-    const actionLabel = actionOutput ? ` · 动作单位：${actionOutput}` : '';
-    const rateLabel = Number.isFinite(controlHz) && controlHz > 0 ? ` · 控制：${controlHz} Hz` : '';
+    const actionLabel = actionOutput ? uiText(' · 动作单位：{actionOutput}', { actionOutput }) : '';
+    const rateLabel = Number.isFinite(controlHz) && controlHz > 0 ? uiText(' · 控制：{controlHz} Hz', { controlHz }) : '';
     layoutNode.textContent = layout
-      ? `观测布局：${layout}${layout === 'auto' ? '（按维度自动）' : '（adapter 声明）'}${actionLabel}${rateLabel}`
-      : `观测布局：--${actionLabel}${rateLabel}`;
+      ? uiText('观测布局：{layout}{value}{actionLabel}{rateLabel}', { layout, value: layout === 'auto' ? uiText('（按维度自动）') : uiText('（adapter 声明）'), actionLabel, rateLabel })
+      : uiText('观测布局：--{actionLabel}{rateLabel}', { actionLabel, rateLabel });
   }
   const slots = policy.obsSlots;
   const slotsNode = $('station-policy-obsslots');
@@ -704,10 +715,10 @@ function stationRenderPolicy(policy) {
       const title = document.createElement('div');
       title.className = 'station-policy-obsslots-title';
       title.textContent =
-        `观测槽位如实标注${contract ? ` · 契约 ${contract}` : ''}` +
+        uiText('观测槽位如实标注{value}', { value: contract ? uiText(' · 契约 {contract}', { contract }) : '' }) +
         (Number.isFinite(slotsReal) && Number.isFinite(slotsAdapter)
-          ? ` · 真实槽 ${slotsReal} / 适配槽 ${slotsAdapter}`
-          : '（哪些是真数据，哪些是适配零填充）');
+          ? uiText(' · 真实槽 {slotsReal} / 适配槽 {slotsAdapter}', { slotsReal, slotsAdapter })
+          : uiText('（哪些是真数据，哪些是适配零填充）'));
       slotsNode.appendChild(title);
       entries.forEach(([slot, desc]) => {
         const row = document.createElement('div');
@@ -715,7 +726,7 @@ function stationRenderPolicy(policy) {
         const real = String(desc).startsWith('real');
         const kind = document.createElement('span');
         kind.className = `station-policy-obsslots-kind ${real ? 'is-real' : 'is-zero'}`;
-        kind.textContent = real ? '真' : '零';
+        kind.textContent = real ? uiText('真') : uiText('零');
         const name = document.createElement('span');
         name.className = 'station-policy-obsslots-name';
         name.textContent = slot;
@@ -734,7 +745,7 @@ function stationRenderPolicy(policy) {
   const errNode = $('station-policy-lasterr');
   if (errNode) {
     if (lastError) {
-      errNode.textContent = `最近故障：${String(lastError)}`;
+      errNode.textContent = uiText('最近故障：{value}', { value: String(lastError) });
       errNode.hidden = false;
     } else {
       errNode.hidden = true;
@@ -746,7 +757,7 @@ function stationRenderPolicy(policy) {
 async function stationPolicyStage() {
   const runId = String($('station-policy-stage-run')?.value ?? '').trim();
   if (!/^[\w.-]{1,120}$/.test(runId)) {
-    stationLog('runId 无效：仅接受训练记录的 runId（字母数字与 .-_）', 'error');
+    stationLog(uiText('runId 无效：仅接受训练记录的 runId（字母数字与 .-_）'), 'error');
     return;
   }
   const button = $('station-policy-stage-btn');
@@ -769,8 +780,8 @@ async function stationPolicyStage() {
       const stagedBytes = Number(staged?.bytes ?? payload?.bytes ?? 0);
       const stagedSha = String(staged?.sha256 ?? payload?.sha256 ?? '');
       stationLog(
-        `制品已下发：${stagedFilename}（${Math.round(stagedBytes / 1024)}KB，` +
-        `SHA-256 ${stagedSha.slice(0, 12)}…）——只落盘，未加载未运动`,
+        uiText('制品已下发：{stagedFilename}（{value}KB，', { stagedFilename, value: Math.round(stagedBytes / 1024) }) +
+        uiText('SHA-256 {value}…）——只落盘，未加载未运动', { value: stagedSha.slice(0, 12) }),
         'ok',
       );
       // 下发成功后把文件名填进加载框：staging 与加载仍是两个显式动作，
@@ -779,10 +790,10 @@ async function stationPolicyStage() {
       if (modelName && stagedFilename && stagedFilename !== '?') modelName.value = stagedFilename;
       void stationRenderPolicyFiles();
     } else {
-      stationLog(`下发被拒绝：${payload?.error ?? payload?.reason ?? '未知原因'}`, 'error');
+      stationLog(uiText('下发被拒绝：{value}', { value: payload?.error ?? payload?.reason ?? uiText('未知原因') }), 'error');
     }
   } catch (error) {
-    stationLog(`下发失败：${error instanceof Error ? error.message : '未知错误'}`, 'error');
+    stationLog(uiText('下发失败：{value}', { value: error instanceof Error ? error.message : uiText('未知错误') }), 'error');
   } finally {
     if (button) button.disabled = false;
   }
@@ -807,7 +818,7 @@ async function stationRenderPolicyFiles() {
     if (!files.length) {
       const empty = document.createElement('div');
       empty.className = 'station-policy-files-empty';
-      empty.textContent = '板端 policies/ 目录为空（先下发一个训练产物）';
+      empty.textContent = uiText('板端 policies/ 目录为空（先下发一个训练产物）');
       node.appendChild(empty);
     } else {
       files.forEach((file) => {
@@ -833,7 +844,7 @@ async function stationRenderPolicyFiles() {
 async function stationPolicyLoad() {
   const name = String($('station-policy-model-name')?.value ?? '').trim();
   if (!/^[\w.-]+\.onnx$/.test(name)) {
-    stationLog('模型名无效：仅接受板端 policies/ 目录内的 .onnx 文件名', 'error');
+    stationLog(uiText('模型名无效：仅接受板端 policies/ 目录内的 .onnx 文件名'), 'error');
     return;
   }
   try {
@@ -842,13 +853,13 @@ async function stationPolicyLoad() {
       body: JSON.stringify({ path: name }),
     });
     if (payload?.ok) {
-      stationLog(`模型已加载：${name}（板端 onnxruntime 会话就绪）`, 'ok');
+      stationLog(uiText('模型已加载：{name}（板端 onnxruntime 会话就绪）', { name }), 'ok');
     } else {
-      stationLog(`模型加载失败：${payload?.error ?? payload?.reason ?? '未知原因'}`, 'error');
+      stationLog(uiText('模型加载失败：{value}', { value: payload?.error ?? payload?.reason ?? uiText('未知原因') }), 'error');
     }
     if (payload?.policy) stationRenderPolicy(payload.policy);
   } catch (error) {
-    stationLog(`模型加载失败：${error instanceof Error ? error.message : '未知错误'}`, 'error');
+    stationLog(uiText('模型加载失败：{value}', { value: error instanceof Error ? error.message : uiText('未知错误') }), 'error');
   }
 }
 
@@ -859,16 +870,22 @@ async function stationPolicyStart() {
   const goalX = goalXRaw === '' ? undefined : Number(goalXRaw);
   const goalY = goalYRaw === '' ? undefined : Number(goalYRaw);
   if ((goalX !== undefined && !Number.isFinite(goalX)) || (goalY !== undefined && !Number.isFinite(goalY))) {
-    stationLog('目标点必须是数值（单位：米）', 'error');
+    stationLog(uiText('目标点必须是数值（单位：米）'), 'error');
     return;
   }
   const acknowledged = await confirmAction({
-    title: '确认策略驱动运动',
-    note:
-      `即将让 OriginBot 由策略网络驱动运动（方向指令 ${direction.toFixed(1)}${goalX !== undefined && goalY !== undefined ? `，目标 ${goalX.toFixed(2)}, ${goalY.toFixed(2)} m` : ''}）。\n` +
-      '策略输出将被钳制在 0.3 m/s / 1.0 rad/s 内，500ms 无命令底盘自动停车。\n' +
-      '请确认机器人周围无障碍物、场地已清空，急停按钮随时可用。',
-    approveLabel: '启动策略',
+    title: uiText('确认策略驱动运动'),
+    note: uiText(
+      '即将让 OriginBot 由策略网络驱动运动（方向指令 {direction}{goal}）。\n策略输出将被钳制在 0.3 m/s / 1.0 rad/s 内，500ms 无命令底盘自动停车。\n请确认机器人周围无障碍物、场地已清空，急停按钮随时可用。',
+      {
+        direction: direction.toFixed(1),
+        goal:
+          goalX !== undefined && goalY !== undefined
+            ? uiText('，目标 {value}, {value2} m', { value: goalX.toFixed(2), value2: goalY.toFixed(2) })
+            : '',
+      },
+    ),
+    approveLabel: uiText('启动策略'),
   });
   if (!acknowledged) return;
   try {
@@ -881,31 +898,31 @@ async function stationPolicyStart() {
       }),
     });
     if (payload?.ok) {
-      stationLog('策略已启动：板端实时推理中（观测→动作→/cmd_vel）', 'ok');
+      stationLog(uiText('策略已启动：板端实时推理中（观测→动作→/cmd_vel）'), 'ok');
     } else {
-      stationLog(`策略启动被拒绝：${payload?.error ?? payload?.reason ?? '未知原因'}`, 'error');
+      stationLog(uiText('策略启动被拒绝：{value}', { value: payload?.error ?? payload?.reason ?? uiText('未知原因') }), 'error');
     }
     if (payload?.policy) stationRenderPolicy(payload.policy);
   } catch (error) {
-    stationLog(`策略启动被拒绝：${error instanceof Error ? error.message : '未知错误'}`, 'error');
+    stationLog(uiText('策略启动被拒绝：{value}', { value: error instanceof Error ? error.message : uiText('未知错误') }), 'error');
   }
 }
 
 async function stationPolicyStop() {
   try {
     await request(stationDevicePath('/sim2real/board-station/policy/stop'), { method: 'POST', body: '{}' });
-    stationLog('策略已停止：输出归零，底盘看门狗兜底', 'ok');
+    stationLog(uiText('策略已停止：输出归零，底盘看门狗兜底'), 'ok');
   } catch (error) {
-    stationLog(`策略停止失败（底盘看门狗仍兜底）：${error instanceof Error ? error.message : '未知错误'}`, 'error');
+    stationLog(uiText('策略停止失败（底盘看门狗仍兜底）：{value}', { value: error instanceof Error ? error.message : uiText('未知错误') }), 'error');
   }
 }
 
 async function stationPolicyReset() {
   try {
     await request(stationDevicePath('/sim2real/board-station/policy/reset'), { method: 'POST', body: '{}' });
-    stationLog('故障已清除，策略运行时回到可用状态', 'ok');
+    stationLog(uiText('故障已清除，策略运行时回到可用状态'), 'ok');
   } catch (error) {
-    stationLog(`故障清除失败：${error instanceof Error ? error.message : '未知错误'}`, 'error');
+    stationLog(uiText('故障清除失败：{value}', { value: error instanceof Error ? error.message : uiText('未知错误') }), 'error');
   }
 }
 
@@ -929,17 +946,17 @@ function stationSetCamera(enabled, { silent = false } = {}) {
   img.hidden = true;
   if (placeholder) {
     placeholder.hidden = false;
-    placeholder.textContent = '相机流未启动';
+    placeholder.textContent = uiText('相机流未启动');
   }
-  if (cameraState) cameraState.textContent = '未连接';
-  if (toggle) toggle.textContent = '开启相机流';
+  if (cameraState) cameraState.textContent = uiText('未连接');
+  if (toggle) toggle.textContent = uiText('开启相机流');
   if (!enabled) {
-    if (!silent) stationLog('相机流已关闭');
+    if (!silent) stationLog(uiText('相机流已关闭'));
     return;
   }
   if (!state.station.ready || state.station.offline) {
-    if (cameraState) cameraState.textContent = '板端未就绪，未连接相机';
-    if (placeholder) placeholder.textContent = '先连接板端 agent，再开启相机流。';
+    if (cameraState) cameraState.textContent = uiText('板端未就绪，未连接相机');
+    if (placeholder) placeholder.textContent = uiText('先连接板端 agent，再开启相机流。');
     return;
   }
   // Every connection owns its own image. A queued load/error from an old
@@ -976,10 +993,10 @@ function stationSetCamera(enabled, { silent = false } = {}) {
     img.hidden = false;
     if (placeholder) placeholder.hidden = true;
     if (cameraState) cameraState.textContent = session.mock
-      ? '合成演示流（mock） · 首帧已确认'
-      : '已连接（MJPEG） · 首帧已确认';
-    if (toggle) toggle.textContent = '关闭相机流';
-    stationLog(session.mock ? '参考相机首帧已确认（合成演示，不是真机画面）' : '板载相机首帧已确认', 'ok');
+      ? uiText('合成演示流（mock） · 首帧已确认')
+      : uiText('已连接（MJPEG） · 首帧已确认');
+    if (toggle) toggle.textContent = uiText('关闭相机流');
+    stationLog(session.mock ? uiText('参考相机首帧已确认（合成演示，不是真机画面）') : uiText('板载相机首帧已确认'), 'ok');
     return true;
   };
   const poll = () => {
@@ -988,7 +1005,7 @@ function stationSetCamera(enabled, { silent = false } = {}) {
       return;
     }
     if (session.confirmed && img.complete && (img.naturalWidth <= 0 || img.naturalHeight <= 0)) {
-      failed('相机流已中断；请重新开启相机流。');
+      failed(uiText('相机流已中断；请重新开启相机流。'));
       return;
     }
     firstFrame();
@@ -997,19 +1014,19 @@ function stationSetCamera(enabled, { silent = false } = {}) {
   session.onLoad = () => {
     if (!current()) return;
     if (session.confirmed && (img.naturalWidth <= 0 || img.naturalHeight <= 0)) {
-      failed('相机流已中断；请重新开启相机流。');
+      failed(uiText('相机流已中断；请重新开启相机流。'));
       return;
     }
     firstFrame();
   };
-  session.onError = () => failed('相机流不可用或已中断；请检查设备、权限和相机。');
+  session.onError = () => failed(uiText('相机流不可用或已中断；请检查设备、权限和相机。'));
   img.addEventListener('load', session.onLoad);
   img.addEventListener('error', session.onError);
-  img.alt = session.mock ? '合成演示相机画面（不是真机）' : '板载相机实时画面';
-  if (cameraState) cameraState.textContent = session.mock ? '参考相机连接中 · 等待首帧（合成演示）' : '相机连接中 · 等待首帧';
-  if (placeholder) placeholder.textContent = session.mock ? '等待合成演示首帧，不是真机画面…' : '等待板载相机首帧…';
-  if (toggle) toggle.textContent = '取消相机连接';
-  session.timeout = setTimeout(() => failed('相机首帧等待超时（10 秒），未确认连接。'), 10000);
+  img.alt = session.mock ? uiText('合成演示相机画面（不是真机）') : uiText('板载相机实时画面');
+  if (cameraState) cameraState.textContent = session.mock ? uiText('参考相机连接中 · 等待首帧（合成演示）') : uiText('相机连接中 · 等待首帧');
+  if (placeholder) placeholder.textContent = session.mock ? uiText('等待合成演示首帧，不是真机画面…') : uiText('等待板载相机首帧…');
+  if (toggle) toggle.textContent = uiText('取消相机连接');
+  session.timeout = setTimeout(() => failed(uiText('相机首帧等待超时（10 秒），未确认连接。')), 10000);
   // Continuous MJPEG does not dispatch load consistently across browsers.
   // Intrinsic dimensions become available after a JPEG frame is decoded;
   // Poll decoded dimensions throughout the session: a cleanly ended MJPEG
@@ -1025,7 +1042,7 @@ async function stationRunCommand(id) {
   buttons.forEach((button) => {
     if (button.dataset.stationCommand === id) button.disabled = true;
   });
-  stationLog(`执行只读命令：${id}`);
+  stationLog(uiText('执行只读命令：{id}', { id }));
   try {
     const payload = await request(stationDevicePath('/sim2real/board-station/commands'), {
       method: 'POST',
@@ -1033,15 +1050,15 @@ async function stationRunCommand(id) {
     });
     if (output) {
       output.hidden = false;
-      output.textContent = String(payload?.output ?? '(空输出)');
+      output.textContent = String(payload?.output ?? uiText('(空输出)'));
     }
-    stationLog(`命令完成：${id}`, 'ok');
+    stationLog(uiText('命令完成：{id}', { id }), 'ok');
   } catch (error) {
     if (output) {
       output.hidden = false;
-      output.textContent = error instanceof Error ? error.message : '命令执行失败';
+      output.textContent = error instanceof Error ? error.message : uiText('命令执行失败');
     }
-    stationLog(`命令失败：${id}`, 'error');
+    stationLog(uiText('命令失败：{id}', { id }), 'error');
   } finally {
     buttons.forEach((button) => {
       if (button.dataset.stationCommand === id) button.disabled = false;
@@ -1056,13 +1073,13 @@ function renderStationConnectionEntry() {
   const { ready, mock, offlineReason } = state.station;
   const device = selectedDevice();
   const isGuest = state.authRequired === true;
-  const summary = isGuest ? '游客模式 · 登录后可发现并连接 RDK 板卡。'
-    : ready && !mock && (state.station.device || device) ? '设备已连接。可在设备列表切换目标。'
-    : !stationDiscovery ? '正在查找工作区设备…'
-      : stationDiscovery.error ? '暂时无法读取全部设备。可从 RDK Studio 刷新列表，或查看连接诊断。'
-        : stationDiscovery.count ? `找到 ${stationDiscovery.count} 台设备。请在列表中连接或设为目标。`
-          : device ? '当前目标尚未连接。可刷新列表或查看连接诊断。'
-            : '尚未连接设备。请选择一种连接方式。';
+  const summary = isGuest ? uiText('游客模式 · 登录后可发现并连接 RDK 板卡。')
+    : ready && !mock && (state.station.device || device) ? uiText('设备已连接。可在设备列表切换目标。')
+    : !stationDiscovery ? uiText('正在查找工作区设备…')
+      : stationDiscovery.error ? uiText('暂时无法读取全部设备。可从 RDK Studio 刷新列表，或查看连接诊断。')
+        : stationDiscovery.count ? uiText('找到 {count} 台设备。请在列表中连接或设为目标。', { count: stationDiscovery.count })
+          : device ? uiText('当前目标尚未连接。可刷新列表或查看连接诊断。')
+            : uiText('尚未连接设备。请选择一种连接方式。');
   const status = $('station-device-manager-note');
   if (status && status.textContent !== summary) status.textContent = summary;
   const boardDiagnostic = isGuest ? '' : String(offlineReason || '').trim();
@@ -1084,8 +1101,8 @@ function renderStationConnectionEntry() {
   if (notice) {
     notice.hidden = isGuest || !boardDiagnostic;
     notice.textContent = device
-      ? '当前目标无法连接。请回到「设备连接」查看状态和诊断。'
-      : '请先在「设备连接」选择或添加设备。';
+      ? uiText('当前目标无法连接。请回到「设备连接」查看状态和诊断。')
+      : uiText('请先在「设备连接」选择或添加设备。');
   }
 }
 
@@ -1113,9 +1130,9 @@ async function stationInit() {
       list.hidden = true;
     }
     const stateLine = $('station-switch-state');
-    if (stateLine) stateLine.textContent = '游客模式 · 登录后可查看并切换设备开关（急停始终本地保护）';
+    if (stateLine) stateLine.textContent = uiText('游客模式 · 登录后可查看并切换设备开关（急停始终本地保护）');
     const freshness = $('station-freshness');
-    if (freshness) freshness.textContent = '登录后连接设备';
+    if (freshness) freshness.textContent = uiText('登录后连接设备');
     renderStationConnectionEntry();
     return;
   }
@@ -1127,7 +1144,7 @@ async function stationInit() {
     if (health?.available === false || health?.state === 'offline') {
       state.station.ready = false;
       state.station.offline = true;
-      state.station.offlineReason = String(health.message || '当前没有可达的实体板卡');
+      state.station.offlineReason = String(health.message || uiText('当前没有可达的实体板卡'));
       state.station.device = health?.device ?? null;
       const fallbackDevice = selectedDevice();
       const deviceName = $('station-device-name');
@@ -1135,14 +1152,14 @@ async function stationInit() {
       if (deviceName) {
         deviceName.textContent = health?.device?.name
           ? `${health.device.name}（${health.device.id}）`
-          : fallbackDevice?.name || fallbackDevice?.id || selectedOption?.textContent || '（未选择）';
+          : fallbackDevice?.name || fallbackDevice?.id || selectedOption?.textContent || uiText('（未选择）');
       }
       renderStationConnectionEntry();
       if (honestyNote) honestyNote.hidden = true;
-      stationLog(`上位机离线：${state.station.offlineReason}`, 'info');
+      stationLog(uiText('上位机离线：{offlineReason}', { offlineReason: state.station.offlineReason }), 'info');
       return;
     }
-    if (health?.ok !== true || !health.agent) throw new Error('板端健康响应缺少有效 agent 状态');
+    if (health?.ok !== true || !health.agent) throw new Error(uiText('板端健康响应缺少有效 agent 状态'));
     state.station.ready = true;
     state.station.offline = false;
     state.station.offlineReason = '';
@@ -1155,12 +1172,12 @@ async function stationInit() {
       const selectedOption = $('device-select')?.selectedOptions?.[0];
       deviceName.textContent = health?.device?.name
         ? `${health.device.name}（${health.device.id}）`
-        : selectedDevice()?.name || selectedDevice()?.id || selectedOption?.textContent || '（未选择）';
+        : selectedDevice()?.name || selectedDevice()?.id || selectedOption?.textContent || uiText('（未选择）');
     }
     stationLog(
       health?.agent?.mock === true
-        ? '已连接本地参考 BoardAgent（模拟数据）'
-        : '已连接板端 agent',
+        ? uiText('已连接本地参考 BoardAgent（模拟数据）')
+        : uiText('已连接板端 agent'),
       'ok',
     );
     stationStartStatusStream();
@@ -1177,7 +1194,7 @@ async function stationInit() {
     const deviceName = $('station-device-name');
     const selectedOption = $('device-select')?.selectedOptions?.[0];
     if (deviceName) {
-      deviceName.textContent = fallbackDevice?.name || fallbackDevice?.id || selectedOption?.textContent || '（未选择）';
+      deviceName.textContent = fallbackDevice?.name || fallbackDevice?.id || selectedOption?.textContent || uiText('（未选择）');
     }
     if (state.authRequired || (error instanceof ApiError && error.status === 401)) {
       state.station.offline = false;
@@ -1186,9 +1203,9 @@ async function stationInit() {
       return;
     }
     state.station.offline = true;
-    state.station.offlineReason = error instanceof Error ? error.message : '板端状态不可用';
+    state.station.offlineReason = error instanceof Error ? error.message : uiText('板端状态不可用');
     renderStationConnectionEntry();
-    stationLog('上位机初始化失败', 'error');
+    stationLog(uiText('上位机初始化失败'), 'error');
   }
 }
 
@@ -1204,42 +1221,32 @@ function stationDeviceRow(connection) {
   item.dataset.connectionId = connection.id;
   const lastCheck = connection.lastCheckedAt
     ? `${connection.lastCheckOk === true ? '✓' : '✗'} ${connection.lastCheckMessage}`
-    : connection.lastCheckMessage || 'SSH 隧道尚未测试（实时遥测可独立在线）';
-  item.innerHTML = `
-    <div class="station-device-item-main">
-      <span class="station-device-item-title"></span>
-      <span class="station-device-item-meta"></span>
-    </div>
-    <span class="station-device-badge"></span>
-    <div class="station-device-item-actions">
-      <button class="button station-device-connect" type="button"></button>
-      <button class="button button-quiet" type="button" data-action="deploy-agent">装/升 Agent</button>
-      <button class="button button-quiet" type="button" data-action="remove">移除</button>
-    </div>`;
+    : connection.lastCheckMessage || uiText('SSH 隧道尚未测试（实时遥测可独立在线）');
+  item.innerHTML = '\n    <div class="station-device-item-main">\n      <span class="station-device-item-title"></span>\n      <span class="station-device-item-meta"></span>\n    </div>\n    <span class="station-device-badge"></span>\n    <div class="station-device-item-actions">\n      <button class="button station-device-connect" type="button"></button>\n      <button class="button button-quiet" type="button" data-action="deploy-agent">' + uiText('装/升 Agent') + '</button>\n      <button class="button button-quiet" type="button" data-action="remove">' + uiText('移除') + '</button>\n    </div>';
   item.querySelector('.station-device-item-title').textContent =
     `${connection.label || connection.id} · ${connection.username}@${connection.host}`;
   item.querySelector('.station-device-item-meta').textContent =
-    `SSH ${connection.port} · agent 端口 ${connection.agentPort} · ${lastCheck}`;
+    uiText('SSH {port} · agent 端口 {agentPort} · {lastCheck}', { port: connection.port, agentPort: connection.agentPort, lastCheck });
   const badge = item.querySelector('.station-device-badge');
   // The station telemetry stream and the SSH tunnel are independent paths:
   // a live board status must not be presented as an SSH connection, and an
   // untested SSH tunnel must not contradict a visible LIVE telemetry card.
-  badge.textContent = verified ? 'SSH 已验证'
-    : connection.lastCheckOk === false ? 'SSH 检查失败'
-    : tunnelActive ? 'SSH 待验证' : 'SSH 未连接';
+  badge.textContent = verified ? uiText('SSH 已验证')
+    : connection.lastCheckOk === false ? uiText('SSH 检查失败')
+    : tunnelActive ? uiText('SSH 待验证') : uiText('SSH 未连接');
   badge.classList.add(verified ? 'live' : 'down');
   const connectBtn = item.querySelector('.station-device-connect');
-  connectBtn.textContent = tunnelActive ? '断开' : '连接';
+  connectBtn.textContent = tunnelActive ? uiText('断开') : uiText('连接');
   connectBtn.dataset.action = tunnelActive ? 'disconnect' : 'connect';
   return item;
 }
 
 function stationBridgeAuthLabel(device) {
-  if (device.probeOk === true || device.authStatus === 'verified') return 'SSH 已验证';
+  if (device.probeOk === true || device.authStatus === 'verified') return uiText('SSH 已验证');
   if (device.authStatus === 'failed') {
-    return device.authError ? `SSH 认证失败（${device.authError}）` : 'SSH 认证失败（请填密码重新生成配对脚本）';
+    return device.authError ? uiText('SSH 认证失败（{authError}）', { authError: device.authError }) : uiText('SSH 认证失败（请填密码重新生成配对脚本）');
   }
-  return '等待验证';
+  return uiText('等待验证');
 }
 
 function isPrivateOrLocalHost(host) {
@@ -1264,13 +1271,13 @@ function stationBridgeRow(bridge, device) {
   item.dataset.bridgePort = String(device.port || 22);
   if (device.bridgeSessionStale === true) item.dataset.bridgeSessionStale = '1';
   const registered = (state.overview?.devices || []).find((candidate) => candidate.bridgeDeviceId && candidate.bridgeDeviceId === device.bridgeDeviceId);
-  item.innerHTML = '<div class="station-device-item-main"><span class="station-device-item-title"></span><span class="station-device-item-meta"></span></div><span class="station-device-badge live">Bridge 在线</span><div class="station-device-item-actions"><button class="button station-device-connect" type="button" data-action="bridge-connect"></button></div>';
-  item.querySelector('.station-device-item-title').textContent = device.name || device.host || '本地板卡';
+  item.innerHTML = '<div class="station-device-item-main"><span class="station-device-item-title"></span><span class="station-device-item-meta"></span></div><span class="station-device-badge live">' + uiText('Bridge 在线') + '</span><div class="station-device-item-actions"><button class="button station-device-connect" type="button" data-action="bridge-connect"></button></div>';
+  item.querySelector('.station-device-item-title').textContent = device.name || device.host || uiText('本地板卡');
   const platformTag = device.boardPlatform ? ` · ${device.boardPlatform}` : '';
-  item.querySelector('.station-device-item-meta').textContent = `${device.username || 'root'}@${device.host || '本机网络'} · ${device.transport || 'ssh'}${platformTag} · ${stationBridgeAuthLabel(device)}`;
+  item.querySelector('.station-device-item-meta').textContent = `${device.username || 'root'}@${device.host || uiText('本机网络')} · ${device.transport || 'ssh'}${platformTag} · ${stationBridgeAuthLabel(device)}`;
   const badge = item.querySelector('.station-device-badge');
   if (badge && bridge.provider !== 'studio-desktop' && device.authStatus === 'failed') {
-    badge.textContent = 'SSH 认证失败';
+    badge.textContent = uiText('SSH 认证失败');
     badge.classList.remove('live');
     badge.classList.add('down');
   }
@@ -1278,31 +1285,31 @@ function stationBridgeRow(bridge, device) {
   if (bridge.provider === 'studio-desktop') {
     const live = device.status === 'connected';
     const badge = item.querySelector('.station-device-badge');
-    badge.textContent = live ? 'Studio 已连接' : 'Studio 离线';
+    badge.textContent = live ? uiText('Studio 已连接') : uiText('Studio 离线');
     badge.classList.toggle('live', live);
     badge.classList.toggle('down', !live);
     item.querySelector('.station-device-item-meta').textContent = device.transport === 'studio-relay'
-      ? `通过本地 Studio 连接 · ${live ? 'BoardAgent 待预检' : '请在 Studio 恢复连接'}`
-      : `${device.username}@${device.host} · ${live ? '复用 Studio SSH；BoardAgent 待预检' : '请在 Studio 恢复连接'}`;
+      ? uiText('通过本地 Studio 连接 · {value}', { value: live ? uiText('BoardAgent 待预检') : uiText('请在 Studio 恢复连接') })
+      : `${device.username}@${device.host} · ${live ? uiText('复用 Studio SSH；BoardAgent 待预检') : uiText('请在 Studio 恢复连接')}`;
     button.dataset.action = 'bridge-select';
     button.dataset.deviceId = device.platformDeviceId || registered?.id || '';
-    button.textContent = '设为目标';
+    button.textContent = uiText('设为目标');
     button.disabled = !live || !button.dataset.deviceId;
     return item;
   }
   const registeredId = device.registeredDeviceId || registered?.id;
   if (registeredId) {
-    button.textContent = '已接入 · 设为目标';
+    button.textContent = uiText('已接入 · 设为目标');
     button.dataset.action = 'bridge-select';
     button.dataset.deviceId = registeredId;
     const reconnect = document.createElement('button');
     reconnect.className = 'button button-quiet';
     reconnect.type = 'button';
     reconnect.dataset.action = 'bridge-connect';
-    reconnect.textContent = '重新接入';
+    reconnect.textContent = uiText('重新接入');
     item.querySelector('.station-device-item-actions').append(reconnect);
   } else {
-    button.textContent = '接入平台';
+    button.textContent = uiText('接入平台');
   }
   return item;
 }
@@ -1337,7 +1344,7 @@ async function stationDeviceManagerLoad() {
   const errors = [...new Set(
     [devices, bridge]
       .filter((result) => result.status === 'rejected')
-      .map((result) => result.reason instanceof Error ? result.reason.message : '设备状态不可用')
+      .map((result) => result.reason instanceof Error ? result.reason.message : uiText('设备状态不可用'))
       .filter(Boolean),
   )];
   list.replaceChildren();
@@ -1353,21 +1360,21 @@ async function stationDeviceManagerLoad() {
     const row = stationBridgeRow({ bridgeId: device.bridgeId }, device);
     row.dataset.bridgeOffline = '1';
     const badge = row.querySelector('.station-device-badge');
-    badge.textContent = '已登记 · Bridge 离线';
+    badge.textContent = uiText('已登记 · Bridge 离线');
     badge.classList.replace('live', 'down');
     row.querySelector('.station-device-item-meta').textContent =
-      `${device.username || 'root'}@${device.host || '本机网络'} · Local Bridge 未在线（桌面端直连不会自动同步，点「重新配对」在本机电脑终端启动）`;
+      uiText('{value}@{value2} · Local Bridge 未在线（桌面端直连不会自动同步，点「重新配对」在本机电脑终端启动）', { value: device.username || 'root', value2: device.host || uiText('本机网络') });
     const button = row.querySelector('.station-device-connect');
     button.dataset.action = 'bridge-select';
     button.dataset.deviceId = device.id;
-    button.textContent = '设为目标';
+    button.textContent = uiText('设为目标');
     row.querySelector('[data-action="bridge-connect"]')?.remove();
     if (device.host) {
       const repair = document.createElement('button');
       repair.className = 'button button-quiet';
       repair.type = 'button';
       repair.dataset.action = 'bridge-repair';
-      repair.textContent = '重新配对';
+      repair.textContent = uiText('重新配对');
       row.querySelector('.station-device-item-actions').prepend(repair);
     }
     list.append(row);
@@ -1376,10 +1383,10 @@ async function stationDeviceManagerLoad() {
     const hint = document.createElement('span');
     hint.className = 'station-topic-empty';
     hint.textContent = bridgeStatus.code === 'STUDIO_DESKTOP_UPGRADE_REQUIRED'
-      ? '当前 Studio 尚不支持设备共享，请更新宿主后重试。'
+      ? uiText('当前 Studio 尚不支持设备共享，请更新宿主后重试。')
       : bridgeStatus.code === 'STUDIO_DESKTOP_AUTH_REQUIRED' || bridgeStatus.state === 'awaiting-host'
-        ? '请在 Studio 启用并重连插件；若宿主未提供设备共享能力，请更新支持该能力的 Studio。'
-        : '暂时无法连接 Studio 设备桥，请确认 Studio 正在运行，并检查本机连接后重试。';
+        ? uiText('请在 Studio 启用并重连插件；若宿主未提供设备共享能力，请更新支持该能力的 Studio。')
+        : uiText('暂时无法连接 Studio 设备桥，请确认 Studio 正在运行，并检查本机连接后重试。');
     list.append(hint);
   }
   for (const connection of connections) list.append(stationDeviceRow(connection));
@@ -1387,7 +1394,7 @@ async function stationDeviceManagerLoad() {
   list.hidden = !list.childElementCount;
   stationDiscovery = { count, error: errors.join(' · ') };
   renderStationConnectionEntry();
-  if (bridgeDevices.length) stationLog(`已发现 ${bridgeDevices.length} 台本地 Bridge 设备，可直接连接`, 'ok');
+  if (bridgeDevices.length) stationLog(uiText('已发现 {bridgeDevicesLength} 台本地 Bridge 设备，可直接连接', { bridgeDevicesLength: bridgeDevices.length }), 'ok');
   stationBridgePollResume();
   // The software workflow remains usable without a board. This manager is
   // only a hardware discovery surface, so an SSH failure must not block the
@@ -1416,24 +1423,24 @@ function stationBridgePollResume() {
 function devicePairingHint(message) {
   const text = String(message || '');
   if (/ECONNREFUSED|连接被拒绝|refused/i.test(text)) {
-    return '板卡端口不通：确认板卡已开机联网，且 IP 与 SSH 端口填写正确。';
+    return uiText('板卡端口不通：确认板卡已开机联网，且 IP 与 SSH 端口填写正确。');
   }
   if (/ETIMEDOUT|timed? ?out|超时|code=null|signal=/i.test(text)) {
-    return '服务器直连超时或被中断：若板卡通过 Type-C（如 192.168.127.10）或局域网接在您本机电脑上，云端服务器无法直接访问该 IP，请改点「生成配对脚本（推荐）」并在本机电脑终端运行 Local Bridge。';
+    return uiText('服务器直连超时或被中断：若板卡通过 Type-C（如 192.168.127.10）或局域网接在您本机电脑上，云端服务器无法直接访问该 IP，请改点「生成配对脚本（推荐）」并在本机电脑终端运行 Local Bridge。');
   }
   if (/ENOTFOUND|getaddrinfo|not known|无法解析/i.test(text)) {
-    return '主机名无法解析：改用板卡的 IP 地址再试一次。';
+    return uiText('主机名无法解析：改用板卡的 IP 地址再试一次。');
   }
   if (/authentication|password|Permission denied|密码|认证/i.test(text)) {
-    return 'SSH 认证失败：「添加直连设备」仅使用服务端免密 SSH 密钥，不会读取密码框；需要用密码连接本机/内网板卡请点「生成配对脚本（推荐）」。';
+    return uiText('SSH 认证失败：「添加直连设备」仅使用服务端免密 SSH 密钥，不会读取密码框；需要用密码连接本机/内网板卡请点「生成配对脚本（推荐）」。');
   }
   if (/agent/i.test(text)) {
-    return '板端 BoardAgent 未就绪：请先在板卡上确认 rdk-board-agent（19100 端口）已启动后再重试。';
+    return uiText('板端 BoardAgent 未就绪：请先在板卡上确认 rdk-board-agent（19100 端口）已启动后再重试。');
   }
   if (/studio|bridge|桥/i.test(text)) {
-    return '暂时无法生成配对脚本：请确认已登录 RDK Studio 同账号；独立局域网部署也可改用「添加直连设备」。';
+    return uiText('暂时无法生成配对脚本：请确认已登录 RDK Studio 同账号；独立局域网部署也可改用「添加直连设备」。');
   }
-  return `${text || '未知错误'}（可重试一次；本机 Type-C / 内网板卡请优先使用「生成配对脚本（推荐）」。）`;
+  return uiText('{value}（可重试一次；本机 Type-C / 内网板卡请优先使用「生成配对脚本（推荐）」。）', { value: text || uiText('未知错误') });
 }
 
 function showPairingHint(text) {
@@ -1449,7 +1456,7 @@ function wireDeviceManagerEvents() {
   $('station-device-refresh')?.addEventListener('click', async (event) => {
     const button = event.currentTarget;
     button.disabled = true;
-    setText('station-device-manager-note', '正在刷新设备列表…');
+    setText('station-device-manager-note', uiText('正在刷新设备列表…'));
     try { await stationDeviceManagerLoad(); }
     finally { button.disabled = false; }
   });
@@ -1462,7 +1469,7 @@ function wireDeviceManagerEvents() {
     const profile = String($('station-device-profile')?.value || 'custom');
     const transport = 'ssh';
     if (!host) {
-      showPairingHint('请填写板卡 IP 或主机名。');
+      showPairingHint(uiText('请填写板卡 IP 或主机名。'));
       $('station-device-host')?.focus();
       return;
     }
@@ -1471,10 +1478,10 @@ function wireDeviceManagerEvents() {
         method: 'POST',
         body: JSON.stringify({ host, username, port, label, profile, transport }),
       });
-      stationLog(`已添加 SSH 备用设备 ${created?.connection?.label || host}，仅在服务器可达板卡时使用`, 'ok');
+      stationLog(uiText('已添加 SSH 备用设备 {value}，仅在服务器可达板卡时使用', { value: created?.connection?.label || host }), 'ok');
       const localOrPasswordHint = password || isPrivateOrLocalHost(host)
-        ? `设备已添加（仅限服务器直连且免密 SSH，不使用密码框）。若 ${host} 是插在您本机电脑上的 Type-C / 局域网板卡，云端服务器无法直连，请改点「生成配对脚本（推荐）」在本机电脑终端启动 Local Bridge。`
-        : '设备已添加。请在设备列表点击「连接」，验证板卡是否可达。';
+        ? uiText('设备已添加（仅限服务器直连且免密 SSH，不使用密码框）。若 {host} 是插在您本机电脑上的 Type-C / 局域网板卡，云端服务器无法直连，请改点「生成配对脚本（推荐）」在本机电脑终端启动 Local Bridge。', { host })
+        : uiText('设备已添加。请在设备列表点击「连接」，验证板卡是否可达。');
       showPairingHint(localOrPasswordHint);
       try {
         localStorage.setItem(
@@ -1487,9 +1494,9 @@ function wireDeviceManagerEvents() {
       $('station-device-host').value = '';
       await stationDeviceManagerLoad();
     } catch (error) {
-      const hint = devicePairingHint(error instanceof Error ? error.message : '未知错误');
-      showPairingHint(`添加设备失败。${hint}`);
-      stationLog(`添加失败：${hint}`, 'error');
+      const hint = devicePairingHint(error instanceof Error ? error.message : uiText('未知错误'));
+      showPairingHint(uiText('添加设备失败。{hint}', { hint }));
+      stationLog(uiText('添加失败：{hint}', { hint }), 'error');
     }
   });
   $('station-device-script-btn')?.addEventListener('click', async () => {
@@ -1498,7 +1505,7 @@ function wireDeviceManagerEvents() {
     const password = String($('station-device-password')?.value || '');
     const port = Number($('station-device-port')?.value || 22);
     if (!host) {
-      showPairingHint('生成脚本前请填写板卡 IP 或主机名。');
+      showPairingHint(uiText('生成脚本前请填写板卡 IP 或主机名。'));
       $('station-device-host')?.focus();
       return;
     }
@@ -1507,11 +1514,11 @@ function wireDeviceManagerEvents() {
       // The Studio host exposes the shared Local Bridge protocol under its
       // mounted API path; the Sim2Real UI owns the flow and never redirects.
       const pairing = await request('/sim2real/local-bridge/pairing-code', { method: 'POST', body: JSON.stringify({ host, sshUser: user, sshPort: port, ...(password ? { sshPassword: password } : {}) }) });
-      if (!pairing.command) throw new Error(pairing.message || '无法生成连接命令，请先登录。');
+      if (!pairing.command) throw new Error(pairing.message || uiText('无法生成连接命令，请先登录。'));
       script = pairing.oneliner || pairing.command;
     } catch (error) {
-      const raw = error instanceof Error ? error.message : '无法生成连接命令，请先登录。';
-      showPairingHint(`生成配对脚本失败。 ${devicePairingHint(raw)}`);
+      const raw = error instanceof Error ? error.message : uiText('无法生成连接命令，请先登录。');
+      showPairingHint(uiText('生成配对脚本失败。 {value}', { value: devicePairingHint(raw) }));
       showToast(raw, 'error');
       return;
     }
@@ -1519,13 +1526,13 @@ function wireDeviceManagerEvents() {
     const text = $('station-connect-script-text');
     if (text) text.value = script;
     output?.removeAttribute('hidden');
-    showPairingHint('脚本已生成。请粘贴到能访问板卡的本机电脑终端（Mac / Linux / WSL，需 Node.js 22+）运行一次，约 3 秒后设备会变为「Bridge 在线」并与 RDK Studio 网页版联动。');
-    try { await navigator.clipboard?.writeText(script); showToast('连接脚本已生成并复制。', 'success'); } catch { showToast('连接脚本已生成，请手动复制。', 'normal'); }
+    showPairingHint(uiText('脚本已生成。请粘贴到能访问板卡的本机电脑终端（Mac / Linux / WSL，需 Node.js 22+）运行一次，约 3 秒后设备会变为「Bridge 在线」并与 RDK Studio 网页版联动。'));
+    try { await navigator.clipboard?.writeText(script); showToast(uiText('连接脚本已生成并复制。'), 'success'); } catch { showToast(uiText('连接脚本已生成，请手动复制。'), 'normal'); }
   });
   $('station-connect-script-copy')?.addEventListener('click', async () => {
     const text = $('station-connect-script-text');
     if (!text) return;
-    try { await navigator.clipboard.writeText(text.value); showToast('脚本已复制。', 'success'); } catch { text.select(); document.execCommand('copy'); showToast('脚本已复制。', 'success'); }
+    try { await navigator.clipboard.writeText(text.value); showToast(uiText('脚本已复制。'), 'success'); } catch { text.select(); document.execCommand('copy'); showToast(uiText('脚本已复制。'), 'success'); }
   });
   $('station-device-list')?.addEventListener('click', async (event) => {
     const button = event.target instanceof Element ? event.target.closest('button') : null;
@@ -1542,32 +1549,32 @@ function wireDeviceManagerEvents() {
       if ($('station-device-host') && host) $('station-device-host').value = host;
       if ($('station-device-user')) $('station-device-user').value = user;
       if ($('station-device-port')) $('station-device-port').value = port;
-      showPairingHint(`已自动填入 ${host || '板卡地址'}（${user}，端口 ${port}）。输入板卡 SSH 密码后点「生成配对脚本（推荐）」，在本机电脑终端运行一次即可让 Bridge 恢复在线并与 RDK Studio 网页版联动。`);
+      showPairingHint(uiText('已自动填入 {value}（{user}，端口 {port}）。输入板卡 SSH 密码后点「生成配对脚本（推荐）」，在本机电脑终端运行一次即可让 Bridge 恢复在线并与 RDK Studio 网页版联动。', { value: host || uiText('板卡地址'), user, port }));
       addressDetails?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
       $('station-device-password')?.focus();
       return;
     }
     if (action === 'bridge-connect') {
       button.disabled = true;
-      button.textContent = '接入中…';
-      showToast('正在把这块板卡接入 Sim2Real，请稍候…', 'normal');
+      button.textContent = uiText('接入中…');
+      showToast(uiText('正在把这块板卡接入 Sim2Real，请稍候…'), 'normal');
       try {
-        stationLog('正在把本地 Bridge 设备接入 Sim2Real…');
+        stationLog(uiText('正在把本地 Bridge 设备接入 Sim2Real…'));
         const bridgeDeviceId = item?.dataset?.bridgeDeviceId;
         const bridgeId = item?.dataset?.bridgeId;
         const result = await request(`/sim2real/local-bridge/devices/${encodeURIComponent(bridgeDeviceId)}/connect`, { method: 'POST', body: JSON.stringify({ bridgeId }) });
         const payload = result || {};
-        if (!result.ok) throw new Error(payload.message || 'Bridge 设备连接失败');
+        if (!result.ok) throw new Error(payload.message || uiText('Bridge 设备连接失败'));
         if (payload.device?.id) {
           selectStationDevice(payload.device.id);
           saveWorkspaceContext();
         }
-        stationLog('Bridge 设备已连接，目标设备列表已更新。', 'ok');
-        showToast('设备已接入 Sim2Real，可以进行预检。', 'success');
+        stationLog(uiText('Bridge 设备已连接，目标设备列表已更新。'), 'ok');
+        showToast(uiText('设备已接入 Sim2Real，可以进行预检。'), 'success');
         await loadOverview({ quiet: true });
         stationInit();
       } catch (error) {
-        const message = error instanceof Error ? error.message : 'Bridge 设备连接失败';
+        const message = error instanceof Error ? error.message : uiText('Bridge 设备连接失败');
         stationLog(message, 'error');
         showPairingHint(message);
         showToast(message, 'error');
@@ -1589,9 +1596,9 @@ function wireDeviceManagerEvents() {
           await loadOverview({ quiet: true });
           stationInit();
           renderAll();
-          showToast('已同步最新 Bridge 会话并设为目标设备。', 'success');
+          showToast(uiText('已同步最新 Bridge 会话并设为目标设备。'), 'success');
         } catch (error) {
-          const message = error instanceof Error ? error.message : '同步 Bridge 会话失败';
+          const message = error instanceof Error ? error.message : uiText('同步 Bridge 会话失败');
           stationLog(message, 'error');
           showPairingHint(message);
           showToast(message, 'error');
@@ -1605,9 +1612,9 @@ function wireDeviceManagerEvents() {
       saveWorkspaceContext();
       renderAll();
       if (item?.dataset?.bridgeOffline === '1') {
-        showToast('已设为目标，但当前 Local Bridge 离线：请点「重新配对」在本机电脑终端启动 Bridge。', 'normal');
+        showToast(uiText('已设为目标，但当前 Local Bridge 离线：请点「重新配对」在本机电脑终端启动 Bridge。'), 'normal');
       } else {
-        showToast('已选择目标设备；现在可继续做预检或部署。', 'success');
+        showToast(uiText('已选择目标设备；现在可继续做预检或部署。'), 'success');
       }
       button.disabled = false;
       return;
@@ -1616,15 +1623,15 @@ function wireDeviceManagerEvents() {
     button.disabled = true;
     try {
       if (action === 'connect') {
-        stationLog('正在建立 SSH 隧道并探测板端 agent…');
+        stationLog(uiText('正在建立 SSH 隧道并探测板端 agent…'));
         const result = await request(`/sim2real/device-connections/${encodeURIComponent(connectionId)}/connect`, {
           method: 'POST',
         });
         const probe = result?.probe;
         stationLog(
           probe?.ok === true
-            ? `已连接${result?.probe?.agentInfo?.boardModel ? `（${probe.agentInfo.boardModel}）` : ''}：${probe.message || '连接正常'}`
-            : `连接失败：${probe?.message || '未知错误'}`,
+            ? uiText('已连接{value}：{value2}', { value: result?.probe?.agentInfo?.boardModel ? `（${probe.agentInfo.boardModel}）` : '', value2: probe.message || uiText('连接正常') })
+            : uiText('连接失败：{value}', { value: probe?.message || uiText('未知错误') }),
           probe?.ok === true ? 'ok' : 'error',
         );
         // 隧道改变 boardAgentUrl 的解析结果：重新初始化上位机全部数据面。
@@ -1633,16 +1640,16 @@ function wireDeviceManagerEvents() {
         const deviceTitle =
           item.querySelector('.station-device-item-title')?.textContent || connectionId;
         const approved = await confirmAction({
-          title: '一键安装 / 升级板端 Agent',
-          note: `通过 SSH 为 ${deviceTitle} 安装或原子更新 rdk-board-agent（内置免 onnxruntime 纯 NumPy 50Hz 推理引擎，不会覆盖已有的 agent.env 开关），完成后自动重连隧道。`,
-          approveLabel: '安装 / 升级并重连',
+          title: uiText('一键安装 / 升级板端 Agent'),
+          note: uiText('通过 SSH 为 {deviceTitle} 安装或原子更新 rdk-board-agent（内置免 onnxruntime 纯 NumPy 50Hz 推理引擎，不会覆盖已有的 agent.env 开关），完成后自动重连隧道。', { deviceTitle }),
+          approveLabel: uiText('安装 / 升级并重连'),
         });
         if (!approved) {
           button.disabled = false;
           return;
         }
-        stationLog(`正在为 ${deviceTitle} 一键安装/升级板端 rdk-board-agent…`);
-        showToast('正在通过 SSH 安装/升级板端 Agent，请稍候…', 'normal');
+        stationLog(uiText('正在为 {deviceTitle} 一键安装/升级板端 rdk-board-agent…', { deviceTitle }));
+        showToast(uiText('正在通过 SSH 安装/升级板端 Agent，请稍候…'), 'normal');
         const result = await request(
           `/sim2real/device-connections/${encodeURIComponent(connectionId)}/deploy-agent`,
           {
@@ -1651,22 +1658,22 @@ function wireDeviceManagerEvents() {
           },
         );
         stationLog(
-          `板端 Agent 已更新并重启（${result?.profile || 'default'}）${result?.probe?.ok ? '，隧道已重新验证在线' : ''}`,
+          uiText('板端 Agent 已更新并重启（{value}）{value2}', { value: result?.profile || 'default', value2: result?.probe?.ok ? uiText('，隧道已重新验证在线') : '' }),
           'ok',
         );
-        showToast('板端 Agent 已安装/升级并重新连接。', 'success');
+        showToast(uiText('板端 Agent 已安装/升级并重新连接。'), 'success');
         stationInit();
       } else if (action === 'disconnect') {
         await request(`/sim2real/device-connections/${encodeURIComponent(connectionId)}/disconnect`, {
           method: 'POST',
         });
-        stationLog('隧道已断开，恢复默认 agent 目标');
+        stationLog(uiText('隧道已断开，恢复默认 agent 目标'));
         stationInit();
       } else if (action === 'remove') {
         const approved = await confirmAction({
-          title: '移除设备',
-          note: `移除设备 ${item.querySelector('.station-device-item-title')?.textContent || connectionId}？隧道会一并断开。`,
-          approveLabel: '移除设备',
+          title: uiText('移除设备'),
+          note: uiText('移除设备 {value}？隧道会一并断开。', { value: item.querySelector('.station-device-item-title')?.textContent || connectionId }),
+          approveLabel: uiText('移除设备'),
         });
         if (!approved) {
           button.disabled = false;
@@ -1675,12 +1682,12 @@ function wireDeviceManagerEvents() {
         await request(`/sim2real/device-connections/${encodeURIComponent(connectionId)}`, {
           method: 'DELETE',
         });
-        stationLog('设备已移除');
+        stationLog(uiText('设备已移除'));
         stationInit();
       }
     } catch (error) {
-      const raw = error instanceof Error ? error.message : '未知错误';
-      stationLog(`操作失败：${raw}`, 'error');
+      const raw = error instanceof Error ? error.message : uiText('未知错误');
+      stationLog(uiText('操作失败：{raw}', { raw }), 'error');
       if (action === 'connect') {
         const hint = devicePairingHint(raw);
         showPairingHint(hint);
@@ -1699,8 +1706,8 @@ function wireDeviceManagerEvents() {
           output?.removeAttribute('hidden');
           showPairingHint(
             studioDirect
-              ? `${raw} 推荐直接在 RDK Studio 内连板后说“帮我安装板端 Agent”（自动上传离线安装包并一键启服验活，无需源码仓库）；也可复制下方局域网脚本到本机终端执行。`
-              : `${raw} 已在下方生成同局域网一键安装/升级命令，复制到本机终端运行一次即可完成。`,
+              ? uiText('{raw} 推荐直接在 RDK Studio 内连板后说“帮我安装板端 Agent”（自动上传离线安装包并一键启服验活，无需源码仓库）；也可复制下方局域网脚本到本机终端执行。', { raw })
+              : uiText('{raw} 已在下方生成同局域网一键安装/升级命令，复制到本机终端运行一次即可完成。', { raw }),
           );
         } else {
           showPairingHint(raw);
@@ -1720,13 +1727,13 @@ function setSwitchButton(button, enabled) {
   if (!button) return;
   button.setAttribute('aria-pressed', enabled ? 'true' : 'false');
   // 板端按钮保留“驱动/策略”标签；平台按钮显示开关语义。
-  if (!button.hasAttribute('data-board-switch')) button.textContent = enabled ? '已开启' : '开启';
+  if (!button.hasAttribute('data-board-switch')) button.textContent = enabled ? uiText('已开启') : uiText('开启');
 }
 
 async function stationSwitchProbe() {
   if (state.authRequired) {
     const stateLine = $('station-switch-state');
-    if (stateLine) stateLine.textContent = '游客模式 · 登录后可查看并切换设备开关';
+    if (stateLine) stateLine.textContent = uiText('游客模式 · 登录后可查看并切换设备开关');
     return;
   }
   try {
@@ -1737,8 +1744,8 @@ async function stationSwitchProbe() {
     const stateLine = $('station-switch-state');
     if (stateLine) {
       stateLine.textContent = state.authRequired || (error instanceof ApiError && error.status === 401)
-        ? '游客模式 · 登录后可查看并切换设备开关'
-        : '平台开关状态读取失败（不影响急停）';
+        ? uiText('游客模式 · 登录后可查看并切换设备开关')
+        : uiText('平台开关状态读取失败（不影响急停）');
     }
   }
   // 板端开关行：有活跃隧道才显示。
@@ -1769,7 +1776,7 @@ async function stationSwitchBoardProbe() {
     String(active.id || ''),
   );
   $('station-switch-board-sub').textContent =
-    `${active.label || active.host} · 写板端 env 并重启 agent（约 2 秒生效）`;
+    uiText('{value} · 写板端 env 并重启 agent（约 2 秒生效）', { value: active.label || active.host });
   try {
     const config = await request(`/sim2real/device-connections/${encodeURIComponent(active.id)}/config`);
     const switches = config?.config?.switches || {};
@@ -1782,9 +1789,7 @@ async function stationSwitchBoardProbe() {
       switches.RDK_SIM2REAL_BOARD_AGENT_ENABLE_POLICY === true,
     );
   } catch (error) {
-    $('station-switch-board-sub').textContent = `板端开关状态不可达：${
-      error instanceof Error ? error.message : 'agent 版本过旧（无 /v1/config）'
-    }`;
+    $('station-switch-board-sub').textContent = uiText('板端开关状态不可达：{value}', { value: error instanceof Error ? error.message : uiText('agent 版本过旧（无 /v1/config）') });
   }
 }
 
@@ -1797,9 +1802,9 @@ function wireStationSwitchEvents() {
   const platformToggle = async (name, next) => {
     if (next) {
       const confirmed = await confirmAction({
-        title: '开启平台运动开关',
-        note: '开启平台运动开关前请确认：操作者在机器人旁、场地已清空、急停随时可用。\n（板端开关仍需单独开启才会真正运动）',
-        approveLabel: '开启开关',
+        title: uiText('开启平台运动开关'),
+        note: uiText('开启平台运动开关前请确认：操作者在机器人旁、场地已清空、急停随时可用。\n（板端开关仍需单独开启才会真正运动）'),
+        approveLabel: uiText('开启开关'),
       });
       if (!confirmed) return null;
     }
@@ -1807,7 +1812,7 @@ function wireStationSwitchEvents() {
       method: 'PUT',
       body: JSON.stringify(next ? { [name]: true, confirm: true } : { [name]: false }),
     });
-    setLine(next ? `平台 ${name} 开关已开启（持久化保存）` : `平台 ${name} 开关已关闭`);
+    setLine(next ? uiText('平台 {name} 开关已开启（持久化保存）', { name }) : uiText('平台 {name} 开关已关闭', { name }));
     stationSwitchProbe();
     stationProbeDrive();
     stationProbePolicy();
@@ -1819,7 +1824,7 @@ function wireStationSwitchEvents() {
     const next = button.getAttribute('aria-pressed') !== 'true';
     button.disabled = true;
     try { await platformToggle('drive', next); }
-    catch (error) { setLine(`切换失败：${error instanceof Error ? error.message : '未知错误'}`); }
+    catch (error) { setLine(uiText('切换失败：{value}', { value: error instanceof Error ? error.message : uiText('未知错误') })); }
     finally { button.disabled = false; }
   });
   $('station-switch-policy')?.addEventListener('click', async (event) => {
@@ -1827,7 +1832,7 @@ function wireStationSwitchEvents() {
     const next = button.getAttribute('aria-pressed') !== 'true';
     button.disabled = true;
     try { await platformToggle('policy', next); }
-    catch (error) { setLine(`切换失败：${error instanceof Error ? error.message : '未知错误'}`); }
+    catch (error) { setLine(uiText('切换失败：{value}', { value: error instanceof Error ? error.message : uiText('未知错误') })); }
     finally { button.disabled = false; }
   });
 
@@ -1839,14 +1844,14 @@ function wireStationSwitchEvents() {
     if (!connectionId || !flag) return;
     if (next) {
       const confirmed = await confirmAction({
-        title: '修改板端运动开关',
-        note: '即将修改板端运动开关并重启板端 agent（约 2 秒，期间遥测短暂中断）。\n请再次确认操作者在场、场地清空。',
-        approveLabel: '写入并重启',
+        title: uiText('修改板端运动开关'),
+        note: uiText('即将修改板端运动开关并重启板端 agent（约 2 秒，期间遥测短暂中断）。\n请再次确认操作者在场、场地清空。'),
+        approveLabel: uiText('写入并重启'),
       });
       if (!confirmed) return;
     }
     button.disabled = true;
-    setLine('正在写入板端配置并重启 agent…');
+    setLine(uiText('正在写入板端配置并重启 agent…'));
     try {
       await request(`/sim2real/device-connections/${encodeURIComponent(connectionId)}/config`, {
         method: 'POST',
@@ -1854,13 +1859,13 @@ function wireStationSwitchEvents() {
       });
       // agent 重启需要几秒：延迟后重读真实状态。
       await new Promise((resolve) => setTimeout(resolve, 3000));
-      setLine(next ? '板端开关已开启（agent 已重启）' : '板端开关已关闭（agent 已重启）');
+      setLine(next ? uiText('板端开关已开启（agent 已重启）') : uiText('板端开关已关闭（agent 已重启）'));
       await stationSwitchBoardProbe();
       stationProbeDrive();
       stationProbePolicy();
       stationInit();
     } catch (error) {
-      setLine(`板端开关修改失败：${error instanceof Error ? error.message : '未知错误'}`);
+      setLine(uiText('板端开关修改失败：{value}', { value: error instanceof Error ? error.message : uiText('未知错误') }));
       await stationSwitchBoardProbe();
     } finally {
       button.disabled = false;
@@ -1979,7 +1984,7 @@ async function probePlatformAdmin() {
 async function loadPlatformConfig() {
   const badge = $('platform-config-state');
   if (badge) {
-    badge.textContent = '读取中';
+    badge.textContent = uiText('读取中');
     badge.className = 'state-badge state-neutral';
   }
   try {
@@ -1989,7 +1994,7 @@ async function loadPlatformConfig() {
   } catch (error) {
     if (error instanceof ApiError && error.status === 403) setPlatformAdmin(false);
     else if (badge) {
-      badge.textContent = '读取失败';
+      badge.textContent = uiText('读取失败');
       badge.className = 'state-badge state-error';
     }
     if (error instanceof ApiError && error.status !== 403) showToast(error.message, 'error');
@@ -2016,7 +2021,7 @@ function platformConfigField(key) {
   return (state.platformConfig?.fields || []).find((field) => field.key === key) || null;
 }
 
-const PLATFORM_CONFIG_SOURCE_LABEL = { override: '后台配置', env: '服务器环境', default: '默认值' };
+const PLATFORM_CONFIG_SOURCE_LABEL = { override: uiText('后台配置'), env: uiText('服务器环境'), default: uiText('默认值') };
 
 // The admin form is built with DOM nodes (textContent / properties) rather than
 // HTML templates: every label, value and option comes from the server registry.
@@ -2042,7 +2047,7 @@ function platformConfigControl(field, id) {
   if (field.kind === 'secret') {
     input.type = 'password';
     input.autocomplete = 'off';
-    input.placeholder = field.configured ? '已配置，留空保留' : '未配置';
+    input.placeholder = field.configured ? uiText('已配置，留空保留') : uiText('未配置');
   } else {
     input.value = field.value;
     if (field.kind === 'integer') input.inputMode = 'numeric';
@@ -2073,16 +2078,16 @@ function platformConfigFieldElement(field) {
   const sourceText = document.createElement('span');
   const range =
     field.kind === 'integer'
-      ? ` · 范围 ${Number(field.min)}–${Number(field.max)}${field.unit ? ` ${field.unit}` : ''}`
+      ? uiText(' · 范围 {value}–{value2}{value3}', { value: Number(field.min), value2: Number(field.max), value3: field.unit ? ` ${field.unit}` : '' })
       : '';
-  sourceText.textContent = `来源：${PLATFORM_CONFIG_SOURCE_LABEL[field.source] || field.source}${range}`;
+  sourceText.textContent = uiText('来源：{value}{range}', { value: PLATFORM_CONFIG_SOURCE_LABEL[field.source] || field.source, range });
   source.append(sourceText);
   if (field.source === 'override') {
     const reset = document.createElement('button');
     reset.type = 'button';
     reset.className = 'button button-quiet button-small platform-config-reset';
     reset.dataset.platformReset = field.key;
-    reset.textContent = '恢复默认';
+    reset.textContent = uiText('恢复默认');
     source.append(reset);
   }
   wrapper.append(label, platformConfigControl(field, id), description, source);
@@ -2121,8 +2126,8 @@ function platformConfigReadOnlyGroupElement(group) {
     const detail = document.createElement('dd');
     detail.textContent = item.secret
       ? item.configured
-        ? '已配置（不回显）'
-        : '未配置'
+        ? uiText('已配置（不回显）')
+        : uiText('未配置')
       : item.value || '—';
     if (item.note) {
       const note = document.createElement('span');
@@ -2162,7 +2167,7 @@ function renderPlatformConfig() {
   const badge = $('platform-config-state');
   if (badge) {
     const overrides = config.fields.filter((field) => field.source === 'override').length;
-    badge.textContent = overrides ? `已加载 · 后台覆盖 ${overrides} 项` : '已加载';
+    badge.textContent = overrides ? uiText('已加载 · 后台覆盖 {overrides} 项', { overrides }) : uiText('已加载');
     badge.className = 'state-badge state-ok';
   }
   const groups = $('platform-config-groups');
@@ -2182,13 +2187,13 @@ function renderPlatformConfig() {
     const url = platformConfigField('RDK_SIM2REAL_SHARED_GPU_URL');
     const token = platformConfigField('RDK_SIM2REAL_SHARED_GPU_TOKEN');
     legacy.innerHTML =
-      `<div><label class="field-label" for="platform-config-legacy-name">${escapeHtml(name?.label || '名称')}</label>` +
+      `<div><label class="field-label" for="platform-config-legacy-name">${escapeHtml(name?.label || uiText('名称'))}</label>` +
       `<input id="platform-config-legacy-name" value="${escapeHtml(config.legacySharedGpu.name)}" /></div>` +
-      `<div><label class="field-label" for="platform-config-legacy-url">${escapeHtml(url?.label || '地址')}</label>` +
+      `<div><label class="field-label" for="platform-config-legacy-url">${escapeHtml(url?.label || uiText('地址'))}</label>` +
       `<input id="platform-config-legacy-url" value="${escapeHtml(config.legacySharedGpu.url)}" /></div>` +
-      `<div><label class="field-label" for="platform-config-legacy-token">${escapeHtml(token?.label || '令牌')}</label>` +
+      `<div><label class="field-label" for="platform-config-legacy-token">${escapeHtml(token?.label || uiText('令牌'))}</label>` +
       `<input id="platform-config-legacy-token" type="password" autocomplete="off" placeholder="${
-        config.legacySharedGpu.tokenConfigured ? '已配置，留空保留' : '未配置'
+        config.legacySharedGpu.tokenConfigured ? uiText('已配置，留空保留') : uiText('未配置')
       }" /></div>`;
   }
   const readOnly = $('platform-config-readonly');
@@ -2206,7 +2211,7 @@ function renderPlatformConfig() {
     if (!config.audit.length) {
       const empty = document.createElement('li');
       empty.className = 'small-note';
-      empty.textContent = '还没有变更记录。';
+      empty.textContent = uiText('还没有变更记录。');
       audit.replaceChildren(empty);
     } else audit.replaceChildren(...config.audit.map(platformConfigAuditElement));
   }
@@ -2219,7 +2224,7 @@ function renderPlatformConfigPool(pool) {
   if (!pool.length) {
     const empty = document.createElement('p');
     empty.className = 'platform-config-pool-empty small-note';
-    empty.textContent = '还没有共享 GPU。添加后，所有账号都会在「执行资源」里看到它们。';
+    empty.textContent = uiText('还没有共享 GPU。添加后，所有账号都会在「执行资源」里看到它们。');
     container.append(empty);
     return;
   }
@@ -2228,15 +2233,15 @@ function renderPlatformConfigPool(pool) {
     row.className = 'platform-config-pool-row';
     row.dataset.platformPoolIndex = String(index);
     row.innerHTML =
-      `<div><label class="field-label" for="platform-config-pool-name-${Number(index)}">名称</label>` +
+      `<div><label class="field-label" for="platform-config-pool-name-${Number(index)}">${uiText('名称')}</label>` +
       `<input id="platform-config-pool-name-${Number(index)}" data-platform-pool="name" value="${escapeHtml(entry.name)}" /></div>` +
-      `<div><label class="field-label" for="platform-config-pool-url-${Number(index)}">Worker 地址</label>` +
+      `<div><label class="field-label" for="platform-config-pool-url-${Number(index)}">${uiText('Worker 地址')}</label>` +
       `<input id="platform-config-pool-url-${Number(index)}" data-platform-pool="runnerUrl" value="${escapeHtml(entry.runnerUrl)}" /></div>` +
-      `<div><label class="field-label" for="platform-config-pool-token-${Number(index)}">令牌</label>` +
+      `<div><label class="field-label" for="platform-config-pool-token-${Number(index)}">${uiText('令牌')}</label>` +
       `<input id="platform-config-pool-token-${Number(index)}" data-platform-pool="runnerToken" type="password" autocomplete="off" placeholder="${
-        entry.tokenConfigured ? '已配置，留空保留' : '必填'
+        entry.tokenConfigured ? uiText('已配置，留空保留') : uiText('必填')
       }" /></div>` +
-      `<button class="button button-quiet button-small" type="button" data-platform-pool-remove="${Number(index)}">移除</button>`;
+      `<button class="button button-quiet button-small" type="button" data-platform-pool-remove="${Number(index)}">${uiText('移除')}</button>`;
     container.append(row);
   });
 }
@@ -2302,20 +2307,21 @@ async function savePlatformConfig() {
   const values = collectPlatformConfigValues();
   const changedKeys = Object.keys(values);
   if (!changedKeys.length) {
-    if (message) message.textContent = '没有需要保存的变更。';
+    if (message) message.textContent = uiText('没有需要保存的变更。');
     return;
   }
   if ($('confirm-action-dialog')) {
     const approved = await confirmAction({
-      title: '确认保存平台配置并立即生效',
-      note:
-        `即将对全站所有账号立即生效以下 ${changedKeys.length} 项配置变更：\n` +
-        changedKeys.join('\n'),
-      approveLabel: '确认保存并生效',
+      title: uiText('确认保存平台配置并立即生效'),
+      note: uiText('即将对全站所有账号立即生效以下 {count} 项配置变更：\n{keys}', {
+        count: changedKeys.length,
+        keys: changedKeys.join('\n'),
+      }),
+      approveLabel: uiText('确认保存并生效'),
     });
     if (!approved) return;
   }
-  if (message) message.textContent = '正在保存…';
+  if (message) message.textContent = uiText('正在保存…');
   if (button) button.disabled = true;
   try {
     const payload = await request('/v1/duck/admin/platform-config', {
@@ -2325,13 +2331,13 @@ async function savePlatformConfig() {
     setPlatformAdmin(true, payload);
     renderPlatformConfig();
     const changed = payload.changed !== false;
-    if (message) message.textContent = changed ? '已保存并生效。' : '没有需要保存的变更。';
-    if (changed) showToast('平台配置已保存并生效', 'success');
+    if (message) message.textContent = changed ? uiText('已保存并生效。') : uiText('没有需要保存的变更。');
+    if (changed) showToast(uiText('平台配置已保存并生效'), 'success');
   } catch (error) {
     const details = error instanceof ApiError && error.payload && Array.isArray(error.payload.details) ? error.payload.details : [];
     showPlatformConfigErrors(details);
-    if (message) message.textContent = error instanceof Error ? error.message : '保存失败';
-    showToast(error instanceof Error ? error.message : '保存失败', 'error');
+    if (message) message.textContent = error instanceof Error ? error.message : uiText('保存失败');
+    showToast(error instanceof Error ? error.message : uiText('保存失败'), 'error');
   } finally {
     if (button) button.disabled = false;
   }
@@ -2349,7 +2355,7 @@ function wirePlatformConfigEvents() {
       delete event.target.dataset.platformReset;
     const badge = $('platform-config-state');
     if (badge && Object.keys(collectPlatformConfigValues()).length > 0) {
-      badge.textContent = '有未保存变更';
+      badge.textContent = uiText('有未保存变更');
       badge.className = 'state-badge state-warn';
     }
   });

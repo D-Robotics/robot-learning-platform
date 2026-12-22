@@ -3,45 +3,50 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>OriginMan 仿真自动迭代 · RDK Robot Learning</title>
+    <title data-i18n="OriginMan 仿真自动迭代 · RDK Robot Learning">OriginMan 仿真自动迭代 · RDK Robot Learning</title>
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <script src="./theme-boot.js?v=2"></script>
     <link rel="stylesheet" href="./tokens.css?v=4" />
     <link rel="stylesheet" href="./experiment.css?v=live-progress-2" />
+    <!-- i18n:scripts:start (regenerate with: npm run i18n -- html <page>) -->
+    <script defer src="./i18n.js?v=2"></script>
+    <script defer src="./i18n/dance-iterations.html.i18n.js?v=1"></script>
+    <script defer src="./i18n/theme-boot.i18n.js?v=1"></script>
+    <!-- i18n:scripts:end -->
     <script type="module" src="./dance-iterations.mjs?v=75"></script>
   </head>
   <body>
-    <a class="skip-link" href="#iteration-main">跳到迭代结果</a>
+    <a data-i18n="跳到迭代结果" class="skip-link" href="#iteration-main">跳到迭代结果</a>
     <header class="experiment-header">
-      <a class="experiment-brand" href="./"><span class="experiment-brand-mark" aria-hidden="true">D</span>机器人学习平台</a>
-      <span class="experiment-header-crumb">OriginMan 仿真自动迭代</span>
-      <nav class="page-subnav" aria-label="快捷导航">
-        <a href="./?robot=originman#overview">总览</a>
-        <a href="./?robot=originman#simulate">课堂</a>
-        <a href="./?robot=originman#train/configure">训练</a>
-        <a href="./?robot=originman#records/run-history">记录</a>
+      <a data-i18n="{1}机器人学习平台" class="experiment-brand" href="./"><span class="experiment-brand-mark" aria-hidden="true">D</span>机器人学习平台</a>
+      <span data-i18n="OriginMan 仿真自动迭代" class="experiment-header-crumb">OriginMan 仿真自动迭代</span>
+      <nav class="page-subnav" aria-label="快捷导航" data-i18n-aria-label="快捷导航">
+        <a data-i18n="总览" href="./?robot=originman#overview">总览</a>
+        <a data-i18n="课堂" href="./?robot=originman#simulate">课堂</a>
+        <a data-i18n="训练" href="./?robot=originman#train/configure">训练</a>
+        <a data-i18n="记录" href="./?robot=originman#records/run-history">记录</a>
       </nav>
-      <button class="page-theme-toggle" type="button" data-theme-toggle aria-label="切换明暗主题" title="切换明暗主题">◐</button>
+      <button class="page-theme-toggle" type="button" data-theme-toggle aria-label="切换明暗主题" data-i18n-aria-label="切换明暗主题" title="切换明暗主题" data-i18n-title="切换明暗主题">◐</button>
     </header>
     <main id="iteration-main" tabindex="-1" class="iteration-shell experiment-content">
-      <h1>自动迭代</h1>
-      <p id="iteration-status" class="run-status-pill" role="status" aria-live="polite">正在读取本组 Run</p>
+      <h1 data-i18n="自动迭代">自动迭代</h1>
+      <p data-i18n="正在读取本组 Run" id="iteration-status" class="run-status-pill" role="status" aria-live="polite">正在读取本组 Run</p>
       <dl class="iteration-meta-grid">
         <div class="iteration-meta-card">
-          <dt>算力</dt>
+          <dt data-i18n="算力">算力</dt>
           <dd id="iteration-compute">—</dd>
         </div>
         <div class="iteration-meta-card">
-          <dt>目标</dt>
-          <dd id="iteration-goal">通过舞蹈仿真质量门</dd>
+          <dt data-i18n="目标">目标</dt>
+          <dd data-i18n="通过舞蹈仿真质量门" id="iteration-goal">通过舞蹈仿真质量门</dd>
         </div>
         <div class="iteration-meta-card">
-          <dt>本组授权训练预算</dt>
+          <dt data-i18n="本组授权训练预算">本组授权训练预算</dt>
           <dd id="iteration-budget">—</dd>
         </div>
       </dl>
       <p id="iteration-best"></p>
-      <ol id="iteration-rounds" aria-label="逐轮仿真结果"></ol>
+      <ol id="iteration-rounds" aria-label="逐轮仿真结果" data-i18n-aria-label="逐轮仿真结果"></ol>
     </main>
   </body>
 </html>

@@ -1,3 +1,4 @@
+import { t } from './i18n/originman-reference-workbench.i18n.mjs';
 import {
   describeOriginmanJoint,
   describeOriginmanLink,
@@ -252,11 +253,11 @@ export function mountOriginmanReference({
         authenticated = false;
         showLoginPrompt();
         showWorkerHint();
-        throw Error('请登录工作区后继续。');
+        throw Error(t('请登录工作区后继续。'));
       }
-      if (response.status === 413) throw Error('轨迹超过上传容量上限，请拆成更短的片段。');
+      if (response.status === 413) throw Error(t('轨迹超过上传容量上限，请拆成更短的片段。'));
       throw Object.assign(
-        Error(value?.message || value?.error?.message || '暂时无法连接任务服务，请重试。'),
+        Error(value?.message || value?.error?.message || t('暂时无法连接任务服务，请重试。')),
         { code: value?.code ?? value?.error?.code, retryable: value?.retryable, screening: value?.screening },
       );
     }
@@ -360,15 +361,15 @@ export function mountOriginmanReference({
     budgetHint.hidden = false;
     if (!frames) {
       budgetHint.textContent =
-        '首次体验建议先选「快检」跑通流程，正式出效果再选「标准」或「长训」；并行环境数会随所选算力自动匹配，通常无需改动。';
+        t('首次体验建议先选「快检」跑通流程，正式出效果再选「标准」或「长训」；并行环境数会随所选算力自动匹配，通常无需改动。');
       return;
     }
     const stepsPerEnv = Number(steps.value) / Number(envs.value);
     const repeats = Math.floor(stepsPerEnv / frames);
     const estimate = repeats
-      ? `按每个并行环境折算，步数约够 ${repeats.toLocaleString('zh-CN')} 支完整轨迹。`
-      : '按每个并行环境折算，步数不足一支完整轨迹。增加预算或减少并行环境可延长每个环境的训练。';
-    budgetHint.textContent = estimate + '每次评测从第一帧开始，尝试跑完整支。';
+      ? t('按每个并行环境折算，步数约够 {repeats} 支完整轨迹。', { repeats: repeats.toLocaleString('zh-CN') })
+      : t('按每个并行环境折算，步数不足一支完整轨迹。增加预算或减少并行环境可延长每个环境的训练。');
+    budgetHint.textContent = estimate + t('每次评测从第一帧开始，尝试跑完整支。');
   }
 
   function selectedWorkerReady() {
@@ -386,7 +387,7 @@ export function mountOriginmanReference({
     const alternative = workerAlternative();
     byId('reference-worker-suggestion-panel').hidden = worker.disabled || !alternative;
     workerSuggestion.textContent = alternative
-      ? `一键选用空闲 GPU：${alternative.name}（最近有空位，自动匹配并行环境）`
+      ? t('一键选用空闲 GPU：{name}（最近有空位，自动匹配并行环境）', { name: alternative.name })
       : '';
   }
 
@@ -396,24 +397,24 @@ export function mountOriginmanReference({
     const computeLink = byId('reference-compute-link');
     if (!authenticated) {
       if (computeLink) computeLink.hidden = true;
-      workerHint.textContent = '可先预览预置舞蹈与动作编排；登录后可选择算力、筛查轨迹并提交训练。';
+      workerHint.textContent = t('可先预览预置舞蹈与动作编排；登录后可选择算力、筛查轨迹并提交训练。');
       return;
     }
     if (computeLink) computeLink.hidden = Boolean(selected?.ready);
     if (requestedWorkerUnavailable) {
-      workerHint.textContent = '原先指定的算力当前无法用于参考舞蹈。请选择在线的课堂共享 GPU，或在「执行资源」检查原算力。';
+      workerHint.textContent = t('原先指定的算力当前无法用于参考舞蹈。请选择在线的课堂共享 GPU，或在「执行资源」检查原算力。');
     } else if (!resources.length) {
-      workerHint.textContent = '当前账号未找到支持本课程的算力。可在工作台的「执行资源」中核对。';
+      workerHint.textContent = t('当前账号未找到支持本课程的算力。可在工作台的「执行资源」中核对。');
     } else if (!selected?.ready) {
-      workerHint.textContent = '请选择在线的课堂共享 GPU，或检查自建算力是否支持参考舞蹈训练。';
+      workerHint.textContent = t('请选择在线的课堂共享 GPU，或检查自建算力是否支持参考舞蹈训练。');
     } else if (load && load.activeJobs === load.maxConcurrentJobs) {
-      workerHint.textContent = '查询时所选算力的运行名额已满。提交后以 Worker 的当前队列为准。';
+      workerHint.textContent = t('查询时所选算力的运行名额已满。提交后以 Worker 的当前队列为准。');
     } else if (load?.queuedJobs > 0) {
-      workerHint.textContent = '所选算力最近已有任务排队，提交后以 Worker 的安排为准。';
+      workerHint.textContent = t('所选算力最近已有任务排队，提交后以 Worker 的安排为准。');
     } else if (!load) {
-      workerHint.textContent = '算力已连接。当前缺少实时负载，可刷新负载后再判断是否需要排队。';
+      workerHint.textContent = t('算力已连接。当前缺少实时负载，可刷新负载后再判断是否需要排队。');
     } else {
-      workerHint.textContent = '所选算力最近有空位。提交时仍会核对当前负载和账号名额。';
+      workerHint.textContent = t('所选算力最近有空位。提交时仍会核对当前负载和账号名额。');
     }
   }
 
@@ -424,29 +425,29 @@ export function mountOriginmanReference({
     const passed = screenings.get(key);
     const failed = passed === false;
     submit.disabled = editing || checking || !authenticated || !ready || !selectedWorkerReady() || failed;
-    submit.textContent = submitting ? '正在校验并提交…' : '开始仿真训练';
+    submit.textContent = submitting ? t('正在校验并提交…') : t('开始仿真训练');
     if (submitHint) {
       if (submitting) submitHint.textContent = '';
-      else if (!authenticated) submitHint.textContent = '请先登录工作区后再提交训练。';
-      else if (failed) submitHint.textContent = '当前轨迹未通过物理筛查，请调整轨迹或重新筛查后再提交。';
+      else if (!authenticated) submitHint.textContent = t('请先登录工作区后再提交训练。');
+      else if (failed) submitHint.textContent = t('当前轨迹未通过物理筛查，请调整轨迹或重新筛查后再提交。');
       else if (!ready && !selectedWorkerReady()) {
         submitHint.textContent = motion.isUpload()
-          ? '请先导入并校验轨迹，并在上方选择在线训练 Worker。'
-          : '请先点上方「用这支训练」（自动校验并匹配在线算力），或先「校验编排并准备训练」并选择训练 Worker。';
+          ? t('请先导入并校验轨迹，并在上方选择在线训练 Worker。')
+          : t('请先点上方「用这支训练」（自动校验并匹配在线算力），或先「校验编排并准备训练」并选择训练 Worker。');
       } else if (!ready) {
         submitHint.textContent = motion.isUpload()
-          ? '请先导入并校验参考轨迹。'
-          : '请先点击上方「校验编排并准备训练」，或直接点「用这支训练」。';
+          ? t('请先导入并校验参考轨迹。')
+          : t('请先点击上方「校验编排并准备训练」，或直接点「用这支训练」。');
       } else if (!selectedWorkerReady()) {
-        submitHint.textContent = '请先在上方选择在线的训练 Worker。';
+        submitHint.textContent = t('请先在上方选择在线的训练 Worker。');
       } else {
-        submitHint.textContent = '轨迹与算力已就绪，点击「开始仿真训练」即可提交。';
+        submitHint.textContent = t('轨迹与算力已就绪，点击「开始仿真训练」即可提交。');
       }
     }
     if (!screening && displayedScreenKey !== key) {
       screenResults.replaceChildren();
-      screenStatus.textContent = passed === true ? '当前轨迹已在所选 Worker 通过筛查。'
-        : failed ? '当前轨迹曾未通过筛查，请调整后复查。' : '';
+      screenStatus.textContent = passed === true ? t('当前轨迹已在所选 Worker 通过筛查。')
+        : failed ? t('当前轨迹曾未通过筛查，请调整后复查。') : '';
       displayedScreenKey = key;
     }
     byId('reference-screen-blocker').hidden = !failed;
@@ -476,11 +477,11 @@ export function mountOriginmanReference({
       .filter(({ source, mock, engines }) => source !== 'local-agent' && mock !== true &&
         (!engines?.length || engines.includes('originman-reference-ppo')))
       .map((resource) => ({ ...resource, ready: workshopWorkerReady(resource) }));
-    worker.replaceChildren(new OptionCtor('请选择', ''));
+    worker.replaceChildren(new OptionCtor(t('请选择'), ''));
     for (const value of resources) {
       const load = freshWorkshopWorkerLoad(value);
-      const stateText = load ? `运行 ${load.activeJobs}/${load.maxConcurrentJobs}` : value.ready ? '负载待刷新' : '待检查';
-      const queue = load ? ` · 排队 ${load.queuedJobs}` : '';
+      const stateText = load ? t('运行 {activeJobs}/{maxConcurrentJobs}', { activeJobs: load.activeJobs, maxConcurrentJobs: load.maxConcurrentJobs }) : value.ready ? t('负载待刷新') : t('待检查');
+      const queue = load ? t(' · 排队 {queuedJobs}', { queuedJobs: load.queuedJobs }) : '';
       const option = new OptionCtor(`${value.name} · ${stateText}${queue}`, value.id);
       option.dataset.cuda = String(value.cuda === true);
       worker.append(option);
@@ -496,14 +497,14 @@ export function mountOriginmanReference({
   function showCalibration(info) {
     const { robot, source } = info;
     byId('reference-calibration').textContent =
-      `资料来自 ${source.name}（${source.date}）。本体 20 关节，18 路舵机，参考质量 ${robot.massKg} kg。PWM 比例仍待逐关节实测。`;
-    const labels = { measured: '原包实测', 'mirror-inferred': '镜像推断', unmeasured: '待实测' };
+      t('资料来自 {name}（{date}）。本体 20 关节，18 路舵机，参考质量 {massKg} kg。PWM 比例仍待逐关节实测。', { name: source.name, date: source.date, massKg: robot.massKg });
+    const labels = { measured: t('原包实测'), 'mirror-inferred': t('镜像推断'), unmeasured: t('待实测') };
     const rows = robot.jointOrder.map((jointName, index) => {
       const servo = info.servoMap.find((value) => value.joint === jointName);
       const row = document.createElement('tr');
       for (const value of [
         index + 1, describeOriginmanJoint(jointName).display, servo?.servo ?? servo?.channel ?? '—',
-        servo?.pwm_zero ?? '—', servo?.sign ?? '待测', labels[servo?.evidence] ?? '待核对',
+        servo?.pwm_zero ?? '—', servo?.sign ?? t('待测'), labels[servo?.evidence] ?? t('待核对'),
       ]) {
         const cell = document.createElement('td');
         cell.textContent = value;
@@ -518,7 +519,7 @@ export function mountOriginmanReference({
     if (preparing || submitting) return;
     preparing = true;
     showError(error);
-    status.textContent = '正在校验关节顺序、频率和角度范围。';
+    status.textContent = t('正在校验关节顺序、频率和角度范围。');
     refresh();
     try {
       const nextClips = await load();
@@ -534,10 +535,10 @@ export function mountOriginmanReference({
         item.textContent = label;
         return item;
       }));
-      const label = clips.length === 1 ? clips[0].label : `${clips.length} 个拼接片段`;
-      status.textContent = `${label} · ${speed} 倍速，通过格式校验，${receipt.frames} 帧，${receipt.durationSeconds} 秒，${receipt.fps} Hz。提交后先做物理仿真筛查。`;
+      const label = clips.length === 1 ? clips[0].label : t('{clipsLength} 个拼接片段', { clipsLength: clips.length });
+      status.textContent = t('{label} · {speed} 倍速，通过格式校验，{frames} 帧，{durationSeconds} 秒，{fps} Hz。提交后先做物理仿真筛查。', { label, speed, frames: receipt.frames, durationSeconds: receipt.durationSeconds, fps: receipt.fps });
     } catch (cause) {
-      status.textContent = trajectory ? '已保留上次通过校验的轨迹。' : '请重新导入参考轨迹。';
+      status.textContent = trajectory ? t('已保留上次通过校验的轨迹。') : t('请重新导入参考轨迹。');
       showError(error, cause.message);
     } finally {
       preparing = false;
@@ -559,7 +560,7 @@ export function mountOriginmanReference({
     if (checking || submitting || screening || (testConnection && !worker.value)) return;
     const selection = worker.value;
     checking = true;
-    workerHint.textContent = testConnection ? '正在检查所选算力。' : '正在刷新算力负载。';
+    workerHint.textContent = testConnection ? t('正在检查所选算力。') : t('正在刷新算力负载。');
     refresh();
     try {
       const result = testConnection
@@ -568,14 +569,14 @@ export function mountOriginmanReference({
       await loadWorkers(selection);
       if (result && !selectedWorkerReady()) {
         workerHint.textContent = result.connected
-          ? 'Worker 已连接，跟跳引擎还不可用。请在执行资源中核对引擎配置。'
-          : result.diagnostic?.message || 'Worker 连接失败，请检查执行资源配置。';
+          ? t('Worker 已连接，跟跳引擎还不可用。请在执行资源中核对引擎配置。')
+          : result.diagnostic?.message || t('Worker 连接失败，请检查执行资源配置。');
       }
     } catch (cause) {
       if (testConnection) {
         resources = resources.map((resource) => resource.id === selection ? { ...resource, ready: false } : resource);
       }
-      workerHint.textContent = testConnection ? cause.message : '无法刷新负载，已保留上次查询结果。';
+      workerHint.textContent = testConnection ? cause.message : t('无法刷新负载，已保留上次查询结果。');
     } finally {
       checking = false;
       refresh();
@@ -598,7 +599,7 @@ export function mountOriginmanReference({
   });
 
   async function readClip(incoming) {
-    if (incoming.size > 16 * 1024 * 1024) throw Error('参考文件大小不能超过 16 MiB。');
+    if (incoming.size > 16 * 1024 * 1024) throw Error(t('参考文件大小不能超过 16 MiB。'));
     const isNpz = /\.npz$/i.test(incoming.name);
     const value = isNpz
       ? await readOriginmanNpz(await incoming.arrayBuffer())
@@ -617,7 +618,7 @@ export function mountOriginmanReference({
   appendFile.addEventListener('change', () => readSelection(appendFile, true));
   speedSelect.addEventListener('change', () => void selectTrajectory(() => clips, Number(speedSelect.value)));
   exampleButton.addEventListener('click', () => {
-    void selectTrajectory(() => [{ value: example, label: '示例摆臂' }], 1);
+    void selectTrajectory(() => [{ value: example, label: t('示例摆臂') }], 1);
   });
 
   function downloadReference(value, name) {
@@ -635,29 +636,29 @@ export function mountOriginmanReference({
   function createScreenResult(label, result, digest) {
     const row = document.createElement('li');
     const loc = result.failureLocation;
-    const block = loc?.blockNumber ? `，第 ${loc.blockNumber} 段（${loc.motionId}）`
+    const block = loc?.blockNumber ? t('，第 {blockNumber} 段（{motionId}）', { blockNumber: loc.blockNumber, motionId: loc.motionId })
       : loc?.fromBlockNumber
-        ? `，第 ${loc.fromBlockNumber} 段（${loc.fromMotionId}）到第 ${loc.toBlockNumber} 段（${loc.toMotionId}）的过渡`
-        : loc?.betweenBlocks ? '，发生在两段过渡处' : '';
-    const failure = result.firstFailedFrame == null ? '' : `，首个失败帧 ${result.firstFailedFrame}${block}`;
+        ? t('，第 {fromBlockNumber} 段（{fromMotionId}）到第 {toBlockNumber} 段（{toMotionId}）的过渡', { fromBlockNumber: loc.fromBlockNumber, fromMotionId: loc.fromMotionId, toBlockNumber: loc.toBlockNumber, toMotionId: loc.toMotionId })
+        : loc?.betweenBlocks ? t('，发生在两段过渡处') : '';
+    const failure = result.firstFailedFrame == null ? '' : t('，首个失败帧 {firstFailedFrame}{block}', { firstFailedFrame: result.firstFailedFrame, block });
     const violation = result.limitViolation;
     if (violation) {
-      row.textContent = `${label} · 未通过${failure}。${describeOriginmanJoint(violation.joint).display} 目标角 ${formatOriginmanAngle(violation.targetRad)}，允许 ${formatOriginmanAngle(violation.minRad)} 至 ${formatOriginmanAngle(violation.maxRad)}，共 ${violation.framesOutside} 帧超限。`;
+      row.textContent = t('{label} · 未通过{failure}。{joint} 目标角 {target}，允许 {min} 至 {max}，共 {framesOutside} 帧超限。', { label, failure, joint: describeOriginmanJoint(violation.joint).display, target: formatOriginmanAngle(violation.targetRad), min: formatOriginmanAngle(violation.minRad), max: formatOriginmanAngle(violation.maxRad), framesOutside: violation.framesOutside });
     } else {
-      row.textContent = `${label} · ${result.passed ? '通过' : '未通过'}，${result.framesEvaluated}/${result.framesExpected} 帧，峰值倾角 ${result.maxTiltDeg.toFixed(2)}°${failure}。`;
+      row.textContent = t('{label} · {verdict}，{framesEvaluated}/{framesExpected} 帧，峰值倾角 {tilt}°{failure}。', { label, verdict: result.passed ? t('通过') : t('未通过'), framesEvaluated: result.framesEvaluated, framesExpected: result.framesExpected, tilt: result.maxTiltDeg.toFixed(2), failure });
       const reasons = result.failure;
       if (reasons?.nonFootContacts?.length) {
-        row.textContent += `非足底碰撞体触地（${reasons.nonFootContacts.map(describeOriginmanLink).join('、')}）。`;
+        row.textContent += t('非足底碰撞体触地（{links}）。', { links: reasons.nonFootContacts.map(describeOriginmanLink).join(t('、')) });
       }
       if (reasons?.tilt) {
-        row.textContent += `失败帧倾角 ${reasons.tilt.actualDeg.toFixed(2)}°，达到 ${reasons.tilt.limitDeg.toFixed(2)}° 上限。`;
+        row.textContent += t('失败帧倾角 {tilt}°，达到 {limit}° 上限。', { tilt: reasons.tilt.actualDeg.toFixed(2), limit: reasons.tilt.limitDeg.toFixed(2) });
       }
       if (reasons?.height) {
-        row.textContent += `机身高度 ${reasons.height.actualM.toFixed(3)} m，低于 ${reasons.height.limitM.toFixed(3)} m。`;
+        row.textContent += t('机身高度 {height} m，低于 {limit} m。', { height: reasons.height.actualM.toFixed(3), limit: reasons.height.limitM.toFixed(3) });
       }
     }
     const detail = document.createElement('small');
-    detail.textContent = ` 训练轨迹 SHA-256 ${digest}`;
+    detail.textContent = t(' 训练轨迹 SHA-256 {digest}', { digest });
     row.append(detail);
     return row;
   }
@@ -665,7 +666,7 @@ export function mountOriginmanReference({
   async function screenBatch(entries) {
     if (screening || preparing || submitting || checking || !selectedWorkerReady()) return;
     if (entries.length > MAX_REFERENCE_CLIPS) {
-      screenStatus.textContent = '每次最多筛查 8 个文件。';
+      screenStatus.textContent = t('每次最多筛查 8 个文件。');
       return;
     }
     if (!entries.length) return;
@@ -679,7 +680,7 @@ export function mountOriginmanReference({
     try {
       for (const { label, load } of entries) {
         if (controller.signal.aborted) break;
-        screenStatus.textContent = `正在筛查第 ${tested + 1} / ${entries.length} 项。`;
+        screenStatus.textContent = t('正在筛查第 {tested} / {entriesLength} 项。', { tested: tested + 1, entriesLength: entries.length });
         const row = document.createElement('li');
         try {
           const reference = await load();
@@ -688,10 +689,10 @@ export function mountOriginmanReference({
           }, undefined, controller.signal);
           const digest = result.trajectorySha256 ?? result.referenceSha256;
           if (reference.expectedTrajectorySha256 && digest !== reference.expectedTrajectorySha256) {
-            throw Error('筛查轨迹与当前预览不一致，请重新预览。');
+            throw Error(t('筛查轨迹与当前预览不一致，请重新预览。'));
           }
           if (reference.expectedStanceProfile && result.stanceProfile !== reference.expectedStanceProfile) {
-            throw Error('筛查站姿与当前预览不一致，请重新预览。');
+            throw Error(t('筛查站姿与当前预览不一致，请重新预览。'));
           }
           screenings.set(screeningKey(computeResourceId, digest, result.stanceProfile), result.passed);
           if (result.passed) passed++;
@@ -703,7 +704,7 @@ export function mountOriginmanReference({
         tested++;
         screenResults.append(row);
       }
-      screenStatus.textContent = `${controller.signal.aborted ? '筛查已取消，' : ''}已返回 ${tested}/${entries.length} 项，通过 ${passed} 项。`;
+      screenStatus.textContent = t('{note}已返回 {tested}/{entriesLength} 项，通过 {passed} 项。', { note: controller.signal.aborted ? t('筛查已取消，') : '', tested, entriesLength: entries.length, passed });
     } finally {
       screening = undefined;
       refresh();
@@ -711,7 +712,7 @@ export function mountOriginmanReference({
   }
 
   screenCurrent.addEventListener('click', () => void screenBatch([
-    { label: '当前轨迹', load: currentReference },
+    { label: t('当前轨迹'), load: currentReference },
   ]));
   screenFiles.addEventListener('change', () => {
     const files = Array.from(screenFiles.files);
@@ -754,7 +755,7 @@ export function mountOriginmanReference({
       const result = await api('runs', {
         requestedVia: 'workbench', modelId, computeResourceId, backend: 'local',
         ...(projectId ? { projectId, datasetIds: [] } : {}),
-        taskId: 'originman-reference-track', label: 'OriginMan · 参考轨迹跟跳',
+        taskId: 'originman-reference-track', label: t('OriginMan · 参考轨迹跟跳'),
         training: {
           profile: trainingSteps === 8192 ? 'smoke' : 'standard', algorithm: 'ppo',
           engine: 'originman-reference-ppo', video: true, maxIterations: trainingSteps / 4096, numEnvs,
@@ -762,7 +763,7 @@ export function mountOriginmanReference({
         },
       }, id);
       const runId = result.run?.id;
-      if (!/^[\w.-]{1,120}$/.test(runId ?? '')) throw Error('平台未返回 Run ID。请保留本页再试。');
+      if (!/^[\w.-]{1,120}$/.test(runId ?? '')) throw Error(t('平台未返回 Run ID。请保留本页再试。'));
       pendingSubmissions.delete(key);
       savePendingSubmissions();
       const url = new URL('./originman-reference-run.html', location.href);
@@ -776,12 +777,12 @@ export function mountOriginmanReference({
         const screenKey = currentScreenKey();
         screenings.set(screenKey, false);
         displayedScreenKey = screenKey;
-        screenResults.replaceChildren(createScreenResult('当前轨迹', diagnosis, digest));
-        screenStatus.textContent = '本次提交的筛查结果';
+        screenResults.replaceChildren(createScreenResult(t('当前轨迹'), diagnosis, digest));
+        screenStatus.textContent = t('本次提交的筛查结果');
         screenDetails.open = true;
       }
       showError(trainingError, cause instanceof TypeError
-        ? '连接中断，暂未确认是否提交成功。用当前配置再次提交会找回同一任务。'
+        ? t('连接中断，暂未确认是否提交成功。用当前配置再次提交会找回同一任务。')
         : cause.message);
     } finally {
       submitting = false;
@@ -817,7 +818,7 @@ export function mountOriginmanReference({
       }
     }
     if (!selectedWorkerReady()) {
-      showError(trainingError, '当前没有自动匹配到在线训练 Worker，请先在下方选择可用算力后再点击「开始仿真训练」。');
+      showError(trainingError, t('当前没有自动匹配到在线训练 Worker，请先在下方选择可用算力后再点击「开始仿真训练」。'));
       worker.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
       worker.focus?.();
       return;
@@ -845,7 +846,7 @@ export function mountOriginmanReference({
       showCalibration(calibration);
       if (authenticated) {
         hideLoginPrompt();
-        status.textContent = trajectory ? status.textContent : '请选择文件或加载示例。';
+        status.textContent = trajectory ? status.textContent : t('请选择文件或加载示例。');
         try {
           await loadWorkers(requestedResource ?? worker.value, { fromLink });
         } catch (cause) {
@@ -853,13 +854,13 @@ export function mountOriginmanReference({
         }
       } else {
         resources = [];
-        worker.replaceChildren(new OptionCtor('请选择', ''));
+        worker.replaceChildren(new OptionCtor(t('请选择'), ''));
         showLoginPrompt();
-        status.textContent = '登录后可校验并导入自己的轨迹，当前可下载示例 JSON。';
+        status.textContent = t('登录后可校验并导入自己的轨迹，当前可下载示例 JSON。');
         showWorkerHint();
       }
     } catch (cause) {
-      status.textContent = '任务配置读取失败。';
+      status.textContent = t('任务配置读取失败。');
       showError(trainingError, cause.message);
     }
     refresh();
@@ -883,7 +884,7 @@ export function mountOriginmanReference({
       nlTierPill.textContent = plan.maxTier.badgeLabel;
       nlTierPill.title = plan.maxTier.hint;
     }
-    const items = [...(plan.changes ?? []), ...(plan.warnings ?? []).map((w) => '安全提示：' + w)];
+    const items = [...(plan.changes ?? []), ...(plan.warnings ?? []).map((w) => t('安全提示：{w}', { w }))];
     if (items.length) {
       const list = document.createElement('ul');
       list.className = 'originman-nl-changes';
@@ -900,7 +901,7 @@ export function mountOriginmanReference({
     if (!nlPrompt || preparing || submitting || checking || screening) return;
     const text = nlPrompt.value.trim();
     if (!text) {
-      renderNlFeedback({ error: '请先输入自然语言舞蹈描述，或点击上方快捷灵感标签。' });
+      renderNlFeedback({ error: t('请先输入自然语言舞蹈描述，或点击上方快捷灵感标签。') });
       nlPrompt.focus?.();
       return;
     }
@@ -919,10 +920,10 @@ export function mountOriginmanReference({
         blocks: plan.blocks,
         bpm: plan.bpm,
         transitionSeconds: plan.transitionSeconds,
-        note: `已按自然语言更新编排（${plan.blocks.length} 段 · ${plan.maxTier.badgeLabel}）。`,
+        note: t('已按自然语言更新编排（{blocksLength} 段 · {badgeLabel}）。', { blocksLength: plan.blocks.length, badgeLabel: plan.maxTier.badgeLabel }),
       });
       if (!applied) {
-        renderNlFeedback({ error: '未能将生成方案写入编排，请刷新动作库重试。' });
+        renderNlFeedback({ error: t('未能将生成方案写入编排，请刷新动作库重试。') });
         return;
       }
       syncUrlMode('blocks');
@@ -946,14 +947,14 @@ export function mountOriginmanReference({
       handoffBanner.hidden = false;
       handoffBanner.textContent =
         handoff.banner ||
-        `已从上一轮运行（${handoff.sourceRunId ?? '最近实验'}）带回优化编排，可直接 3D 预览、继续自然语言微调或发起下一轮训练。`;
+        t('已从上一轮运行（{run}）带回优化编排，可直接 3D 预览、继续自然语言微调或发起下一轮训练。', { run: handoff.sourceRunId ?? t('最近实验') });
     }
     if (Array.isArray(handoff.blocks) && handoff.blocks.length) {
       const applied = motion.applyBlocksPlan({
         blocks: handoff.blocks,
         bpm: handoff.bpm,
         transitionSeconds: handoff.transitionSeconds,
-        note: handoff.note || '已载入上一轮诊断优化编排，点击「校验编排并准备训练」或继续自然语言微调。',
+        note: handoff.note || t('已载入上一轮诊断优化编排，点击「校验编排并准备训练」或继续自然语言微调。'),
       });
       if (applied) {
         syncUrlMode('blocks');
@@ -1057,7 +1058,7 @@ export function mountOriginmanReference({
         motion.setDraftScope(draftScope);
       });
     },
-    async importGeneratedTrajectory(nextTrajectory, label = 'OriginMan 创意轨迹') {
+    async importGeneratedTrajectory(nextTrajectory, label = t('OriginMan 创意轨迹')) {
       if (!started) await start();
       else await bootPromise;
       motion.setMode('upload');
@@ -1066,7 +1067,7 @@ export function mountOriginmanReference({
         clips = [{ label, value: nextTrajectory, float32: false }];
         speed = 1;
         trajectory = nextTrajectory;
-        status.textContent = `${label} · 已就绪（${nextTrajectory.joint_pos?.length || 0} 帧 @50Hz）。登录后即可自动校验并提交跟跳训练。`;
+        status.textContent = t('{label} · 已就绪（{frames} 帧 @50Hz）。登录后即可自动校验并提交跟跳训练。', { label, frames: nextTrajectory.joint_pos?.length || 0 });
         refresh();
         return;
       }

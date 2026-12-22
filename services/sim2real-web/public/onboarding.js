@@ -1,4 +1,15 @@
 /* global BASE_PATH */
+// Message lookup keyed by the Chinese source; see i18n.js. Without the
+// runtime the source is shown as written, placeholders filled.
+function uiText(source, params) {
+  const runtime = globalThis.SimI18n;
+  if (runtime && typeof runtime.t === 'function') return runtime.t(source, params);
+  return params
+    ? source.replace(/\{([A-Za-z_]\w*)\}/g, (whole, name) =>
+        Object.hasOwn(params, name) ? String(params[name]) : whole,
+    )
+    : source;
+}
 (() => {
   const guide = document.getElementById('usage-guide');
   if (!guide) return;
@@ -56,7 +67,7 @@
     const product = document.body.dataset.product || 'originman';
     const view = document.body.dataset.activeView || 'overview';
     openContextualAgent(
-      `我是第一次使用这个工作台（当前机型 ${product}，页面 ${view}），请按最省事的顺序一步步带我走通体验、训练、评测和只读预检。`,
+      `我是第一次使用这个工作台（当前机型 ${product}，页面 ${view}），请按最省事的顺序一步步带我走通体验、训练、评测和只读预检。`, // i18n-protocol: a prompt sent to the agent, not interface copy
     );
   });
 
@@ -73,7 +84,7 @@
     bar.querySelector('[data-tip-ask-agent]')?.addEventListener('click', (event) => {
       const btn = event.currentTarget;
       const prompt = btn instanceof HTMLElement ? btn.dataset.tipPrompt || '' : '';
-      openContextualAgent(prompt || '请结合当前页面说明下一步应该怎么操作。');
+      openContextualAgent(prompt || '请结合当前页面说明下一步应该怎么操作。'); // i18n-protocol: a prompt sent to the agent, not interface copy
     });
     bar.querySelector('[data-tip-dismiss]')?.addEventListener('click', () => {
       try {
@@ -109,7 +120,7 @@
     manualLoading = true;
     retry.hidden = true;
     status.hidden = false;
-    status.textContent = '正在加载使用手册…';
+    status.textContent = uiText('正在加载使用手册…');
     try {
       const response = await fetch(BASE_PATH + '/help/user-guide.json');
       if (!response.ok) throw new Error('Usage manual unavailable');
@@ -125,7 +136,7 @@
       manualLoaded = true;
       status.hidden = true;
     } catch {
-      status.textContent = '暂时无法加载图文手册。';
+      status.textContent = uiText('暂时无法加载图文手册。');
       retry.hidden = false;
     } finally {
       manualLoading = false;

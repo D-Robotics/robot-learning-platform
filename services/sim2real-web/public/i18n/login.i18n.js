@@ -3,9 +3,9 @@
 (function (root) {
   'use strict';
   const messages = {
-    '只读': 'Read only',
-    '编辑': 'Editor',
-    '操作': 'Operator',
+    '只读': 'Read-only',
+    '编辑': 'Edit',
+    '操作': 'Actions',
     '所有者': 'Owner',
     '管理员': 'Administrator',
     '登 录': 'Sign in',

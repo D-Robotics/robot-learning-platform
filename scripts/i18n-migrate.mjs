@@ -1277,7 +1277,8 @@ export function markupSources(text) {
     const source = attributeOf(element, 'data-i18n')?.value;
     if (source) sources.push(decodeAttribute(source));
     for (const attribute of element.attrs) {
-      if (/^data-i18n-[a-z-]+$/.test(attribute.name))
+      // `data-i18n-locked` is a boolean marker for subtrees that stay as written, not a source.
+      if (/^data-i18n-[a-z-]+$/.test(attribute.name) && attribute.name !== 'data-i18n-locked')
         sources.push(decodeAttribute(attribute.value));
     }
   }

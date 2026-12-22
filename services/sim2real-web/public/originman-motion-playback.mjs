@@ -1,3 +1,4 @@
+import { t } from './i18n/originman-motion-playback.i18n.mjs';
 import { createHeadExpressiveController } from './originman-head-expressive.mjs';
 import { resolveAppUrl } from './originman-creative-decks.mjs';
 import {
@@ -53,7 +54,7 @@ export function mountMotionPlayback({ document, api, onQuickTrain }) {
     if (animation !== undefined) win.cancelAnimationFrame(animation);
     animation = undefined;
     previousTime = null;
-    button.textContent = '播放';
+    button.textContent = t('播放');
   }
 
   function frameAt(index) {
@@ -90,12 +91,12 @@ export function mountMotionPlayback({ document, api, onQuickTrain }) {
       const hitIdx = clip.ranges.findIndex((r) => fIdx >= r.from && fIdx < r.to);
       if (hitIdx >= 0) {
         const hit = clip.ranges[hitIdx];
-        segHint = ' · 第 ' + (hitIdx + 1) + ' 段：' + (hit.displayName || hit.id);
+        segHint = t(' · 第 {index} 段：{name}', { index: hitIdx + 1, name: hit.displayName || hit.id });
       } else {
-        segHint = ' · 动作过渡中';
+        segHint = t(' · 动作过渡中');
       }
     }
-    time.textContent = position.toFixed(2) + ' / ' + duration.toFixed(2) + ' 秒' + segHint;
+    time.textContent = position.toFixed(2) + ' / ' + duration.toFixed(2) + t(' 秒') + segHint;
   }
 
   function tick(now) {
@@ -109,7 +110,7 @@ export function mountMotionPlayback({ document, api, onQuickTrain }) {
     if (!renderer || clip.method === 'pose') return;
     if (animation !== undefined) return pause();
     if (position >= clip.frames / clip.fps) seek(0);
-    button.textContent = '暂停';
+    button.textContent = t('暂停');
     animation = win.requestAnimationFrame(tick);
   };
   range.oninput = () => { if (renderer) seek(Number(range.value)); };
@@ -124,7 +125,7 @@ export function mountMotionPlayback({ document, api, onQuickTrain }) {
       document.head.append(script);
     }).catch(() => {
       rendering = undefined;
-      throw Error('三维组件暂时无法加载，可重新打开预览。');
+      throw Error(t('三维组件暂时无法加载，可重新打开预览。'));
     });
     return rendering;
   }
@@ -134,8 +135,8 @@ export function mountMotionPlayback({ document, api, onQuickTrain }) {
     const current = generation;
     controller = new win.AbortController();
     panel.hidden = false;
-    title.textContent = '仿真预览';
-    status.textContent = '正在读取 OriginMan 模型和预览轨迹…';
+    title.textContent = t('仿真预览');
+    status.textContent = t('正在读取 OriginMan 模型和预览轨迹…');
     try {
       if (!sceneRequest) sceneRequest = api('originman-motion/visual-scene').catch((cause) => {
         sceneRequest = undefined;
@@ -147,7 +148,7 @@ export function mountMotionPlayback({ document, api, onQuickTrain }) {
       ]);
       if (generation !== current) return;
       const asset = data.playback;
-      if (!visual.supported()) throw Error('当前浏览器无法显示三维预览。轨迹校验和训练仍可使用。');
+      if (!visual.supported()) throw Error(t('当前浏览器无法显示三维预览。轨迹校验和训练仍可使用。'));
       let values;
       let normalizedAsset = asset;
       if (asset?.method === 'fk-composed' && Array.isArray(asset.jointPos) && asset.jointPos.length > 0) {
@@ -170,11 +171,11 @@ export function mountMotionPlayback({ document, api, onQuickTrain }) {
         normalizedAsset = { ...asset, bodyCount };
       } else {
         if (!asset || asset.sceneSha256 !== scene.sceneSha256 || asset.bodyCount !== scene.scene.bodyCount)
-          throw Error('预览轨迹与仿真模型不一致。');
+          throw Error(t('预览轨迹与仿真模型不一致。'));
         const bytes = Uint8Array.from(win.atob(asset.samples), (character) => character.charCodeAt(0));
         values = new Float32Array(bytes.buffer);
         if (values.length !== (Math.ceil((asset.frames - 1) / asset.stride) + 1) * asset.bodyCount * 7 ||
-            !values.every(Number.isFinite)) throw Error('仿真预览帧不完整。');
+            !values.every(Number.isFinite)) throw Error(t('仿真预览帧不完整。'));
       }
       clip = normalizedAsset;
       samples = values;
@@ -183,29 +184,32 @@ export function mountMotionPlayback({ document, api, onQuickTrain }) {
         if (generation !== current) return;
         pause();
         controls.hidden = canvas.hidden = true;
-        status.textContent = '三维画面已中断。请重新打开预览。';
+        status.textContent = t('三维画面已中断。请重新打开预览。');
       });
       // Front/side angles are local to the viewer and do not modify the clip.
       renderer.setCamera({ azimuth: 35, elevation: -14, distance: 0.94 });
       renderer.setXRay?.(xrayActive);
-      title.textContent = data.displayName + ' · 仿真预览';
+      title.textContent = data.displayName + t(' · 仿真预览');
       const metrics = clip.evaluation;
       status.textContent = clip.method === 'pose'
-        ? '定格姿态。加入一个动态动作后可提交组合训练。'
+        ? t('定格姿态。加入一个动态动作后可提交组合训练。')
         : clip.method === 'fk-composed'
-          ? '完整自由编排 3D 预览 · ' + (clip.ranges?.length || 0) + ' 个舞段 · ' +
-            (clip.frames / clip.fps).toFixed(2) + ' 秒。点击播放查看整支拼接动作与过渡。'
-          : '参考控制 · ' + (metrics?.completed ? '完整跑完' : '提前结束') +
-            (metrics?.framesExpected ? ' · ' + metrics.framesEvaluated + '/' + metrics.framesExpected + ' 帧' : '') +
-            (Number.isFinite(metrics?.maxTiltDeg) ? ' · 峰值倾角 ' + metrics.maxTiltDeg.toFixed(1) + '°' : '') +
-            '。训练结果在对应 Run 查看。';
+          ? t('完整自由编排 3D 预览 · {sections} 个舞段 · {seconds} 秒。点击播放查看整支拼接动作与过渡。',
+            { sections: clip.ranges?.length || 0, seconds: (clip.frames / clip.fps).toFixed(2) })
+          : t('参考控制 · {outcome}{frames}{tilt}。训练结果在对应 Run 查看。', {
+            outcome: metrics?.completed ? t('完整跑完') : t('提前结束'),
+            frames: metrics?.framesExpected
+              ? t(' · {framesEvaluated}/{framesExpected} 帧', { framesEvaluated: metrics.framesEvaluated, framesExpected: metrics.framesExpected })
+              : '',
+            tilt: Number.isFinite(metrics?.maxTiltDeg) ? t(' · 峰值倾角 {degrees}°', { degrees: metrics.maxTiltDeg.toFixed(1) }) : '',
+          });
       canvas.hidden = false;
       controls.hidden = clip.method === 'pose';
       if (trainBar) trainBar.hidden = clip.method === 'pose' || !onQuickTrain || !canTrainSelection;
       range.max = String(clip.frames / clip.fps);
       seek(0);
     } catch (cause) {
-      if (generation === current) status.textContent = cause.message || '暂时无法打开仿真预览。';
+      if (generation === current) status.textContent = cause.message || t('暂时无法打开仿真预览。');
     }
   }
 

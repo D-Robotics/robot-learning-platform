@@ -1,4 +1,15 @@
 /* Shared workbench UI for named, server-stored training configuration. */
+// Message lookup keyed by the Chinese source; see i18n.js. Without the
+// runtime the source is shown as written, placeholders filled.
+function uiText(source, params) {
+  const runtime = globalThis.SimI18n;
+  if (runtime && typeof runtime.t === 'function') return runtime.t(source, params);
+  return params
+    ? source.replace(/\{([A-Za-z_]\w*)\}/g, (whole, name) =>
+        Object.hasOwn(params, name) ? String(params[name]) : whole,
+    )
+    : source;
+}
 window.TrainingPlans = (() => {
   const base = '/v1/duck/training-plans';
   const controls = {
@@ -10,26 +21,26 @@ window.TrainingPlans = (() => {
     taskTuning: { trackLinearVelocityWeight: 'training-reward-linear', trackAngularVelocityWeight: 'training-reward-angular', headPoseTrackingWeight: 'training-reward-head' },
   };
   const names = {
-    'alternating-arms': '左右交替摆臂',
-    'weight-shift': '左右换重心',
-    'squat-rise': '下蹲起身',
-    'open-pose': '展开定格',
-    'single-arm-wave': '单臂挥手',
-    'arms-overhead': '双臂上举',
-    'cross-and-open': '胸前交叉展开',
-    'side-lean': '左右侧身',
-    'alternating-knee-lift': '交替抬膝',
-    'side-tap': '侧点步收回',
+    'alternating-arms': uiText('左右交替摆臂'),
+    'weight-shift': uiText('左右换重心'),
+    'squat-rise': uiText('下蹲起身'),
+    'open-pose': uiText('展开定格'),
+    'single-arm-wave': uiText('单臂挥手'),
+    'arms-overhead': uiText('双臂上举'),
+    'cross-and-open': uiText('胸前交叉展开'),
+    'side-lean': uiText('左右侧身'),
+    'alternating-knee-lift': uiText('交替抬膝'),
+    'side-tap': uiText('侧点步收回'),
   };
   const byId = (id) => document.getElementById(id);
   const field = (id) => byId(id)?.value.trim() || '';
   const idValid = (id) => /^[a-f0-9-]{36}$/.test(id);
 
   const presets = [
-    { id: 'alternating-arms', title: '左右交替摆臂', bpm: 100, sections: [
+    { id: 'alternating-arms', title: uiText('左右交替摆臂'), bpm: 100, sections: [
       { type: 'alternating-arms', beats: 8, intensity: 0.25 },
     ] },
-    { id: 'rhythm-and-pose', title: '节奏变换与定格', bpm: 110, sections: [
+    { id: 'rhythm-and-pose', title: uiText('节奏变换与定格'), bpm: 110, sections: [
       { type: 'alternating-arms', beats: 8, intensity: 0.7 },
       { type: 'weight-shift', beats: 8, intensity: 0.5 },
       { type: 'squat-rise', beats: 8, intensity: 0.6 },
@@ -99,32 +110,33 @@ window.TrainingPlans = (() => {
       configPanel.classList.toggle('is-dance-goal', enabled());
       byId('originman-dance-presets').hidden = mode !== 'preset';
       byId('originman-dance-custom').hidden = mode !== 'custom';
-      byId('originman-dance-preview').textContent = preset().sections.map(({ type, beats }) => names[type] + ' ' + beats + ' 拍').join(' → ');
+      byId('originman-dance-preview').textContent = preset().sections.map(({ type, beats }) => uiText('{name} {beats} 拍', { name: names[type], beats })).join(' → ');
       byId('originman-dance-empty').hidden = sections.childElementCount !== 0;
       add.disabled = sections.childElementCount >= 8;
       Array.from(sections.children).forEach((row, index) => {
-        row.querySelector('legend').textContent = '第 ' + (index + 1) + ' 段';
+        row.querySelector('legend').textContent = uiText('第 {section} 段', { section: index + 1 });
         row.querySelector('[data-dance-up]').disabled = index === 0;
         row.querySelector('[data-dance-down]').disabled = index === sections.childElementCount - 1;
       });
       error.textContent = enabled() && !read()
         ? mode === 'custom' && !sections.childElementCount
           ? ''
-          : '请填写作品名称，选择每段动作并检查节奏、步数、并行环境、种子和强度。'
+          : uiText('请填写作品名称，选择每段动作并检查节奏、步数、并行环境、种子和强度。')
         : '';
     }
 
     function append(section = { type: '', beats: 8, intensity: 0.25 }) {
       const row = document.createElement('fieldset');
       row.className = 'dance-goal-section';
+      // escape-audit:allow only uiText() catalog messages and literal markup; no request data
       row.innerHTML = '<legend></legend><div class="dance-goal-fields">' +
-        '<label>动作组 <select data-dance-type><option value="">请选择动作</option></select></label>' +
-        '<label>拍数 <select data-dance-beats></select></label>' +
-        '<label>强度（0.25–1） <input data-dance-intensity type="number" min="0.25" max="1" step="any"></label>' +
+        '<label>' + uiText('动作组') + ' <select data-dance-type><option value="">' + uiText('请选择动作') + '</option></select></label>' +
+        '<label>' + uiText('拍数') + ' <select data-dance-beats></select></label>' +
+        '<label>' + uiText('强度（0.25–1）') + ' <input data-dance-intensity type="number" min="0.25" max="1" step="any"></label>' +
         '</div><div class="training-plans-actions">' +
-        '<button type="button" class="button button-ghost button-small" data-dance-up>上移</button>' +
-        '<button type="button" class="button button-ghost button-small" data-dance-down>下移</button>' +
-        '<button type="button" class="button button-ghost button-small" data-dance-remove>移除这段</button></div>';
+        '<button type="button" class="button button-ghost button-small" data-dance-up>' + uiText('上移') + '</button>' +
+        '<button type="button" class="button button-ghost button-small" data-dance-down>' + uiText('下移') + '</button>' +
+        '<button type="button" class="button button-ghost button-small" data-dance-remove>' + uiText('移除这段') + '</button></div>';
       const type = row.querySelector('[data-dance-type]');
       const beats = row.querySelector('[data-dance-beats]');
       const up = row.querySelector('[data-dance-up]');
@@ -246,13 +258,13 @@ window.TrainingPlans = (() => {
     function syncButtons() {
       loadButton.disabled = busy || unauthorized || !select.value;
       saveButton.disabled = busy || unauthorized;
-      saveButton.title = unauthorized ? '请先登录工作区后再保存训练方案' : '';
+      saveButton.title = unauthorized ? uiText('请先登录工作区后再保存训练方案') : '';
       copyButton.disabled = busy || unauthorized || !current;
       newButton.hidden = !current;
       newButton.disabled = busy || unauthorized;
       select.disabled = busy || unauthorized;
       byId('training-plan-confirm').disabled = busy || unauthorized;
-      saveButton.textContent = current ? '保存修改' : '保存为新方案';
+      saveButton.textContent = current ? uiText('保存修改') : uiText('保存为新方案');
     }
 
     function setStatus(message) { status.textContent = message; }
@@ -269,9 +281,9 @@ window.TrainingPlans = (() => {
       if (error?.status === 401) {
         unauthorized = true;
         syncButtons();
-        return '请登录后管理训练方案。';
+        return uiText('请登录后管理训练方案。');
       }
-      return error?.message || '训练方案暂时不可用。';
+      return error?.message || uiText('训练方案暂时不可用。');
     }
 
     async function list() {
@@ -279,7 +291,7 @@ window.TrainingPlans = (() => {
       listing = request(base).then(({ plans }) => {
         unauthorized = false;
         const selected = select.value;
-        select.replaceChildren(new Option(plans.length ? '选择已保存方案' : '暂无已保存方案', ''));
+        select.replaceChildren(new Option(plans.length ? uiText('选择已保存方案') : uiText('暂无已保存方案'), ''));
         for (const plan of plans) select.add(new Option(plan.name, plan.id));
         select.value = [...select.options].some((option) => option.value === selected) ? selected : '';
         syncButtons();
@@ -315,7 +327,7 @@ window.TrainingPlans = (() => {
       }
       if (danceEditor.enabled()) {
         const dance = danceEditor.read();
-        if (!dance) throw Error('请先完成舞蹈目标配置。');
+        if (!dance) throw Error(uiText('请先完成舞蹈目标配置。'));
         const numEnvs = danceEditor.numEnvs();
         config.taskId = 'originman-dance';
         if (!hasDanceContract()) delete config.modelId;
@@ -331,7 +343,7 @@ window.TrainingPlans = (() => {
       const checkpointId = field('resume-checkpoint-id');
       const artifactRef = field('resume-artifact-ref');
       if (checkpointId || artifactRef) {
-        if (!checkpointId || !artifactRef) throw Error('续训需要同时填写 checkpoint 和制品引用。');
+        if (!checkpointId || !artifactRef) throw Error(uiText('续训需要同时填写 checkpoint 和制品引用。'));
         config.resumeFrom = { checkpointId, artifactRef };
       }
       return { ...config, training };
@@ -345,12 +357,12 @@ window.TrainingPlans = (() => {
         if (!control || control.tagName !== 'SELECT' || !training[key]) continue;
         const option = Array.from(control.options).find((item) => item.value === training[key]);
         if (!option && !(key === 'engine' && training.originmanDance))
-          throw Error('方案中的训练选项当前不可用，已保留表单原值。');
+          throw Error(uiText('方案中的训练选项当前不可用，已保留表单原值。'));
       }
       applyContext(config, options);
       for (const old of engine?.querySelectorAll('[data-training-plan-engine]') || []) old.remove();
       if (training.originmanDance && engine && !Array.from(engine.options).some((item) => item.value === training.engine)) {
-        const option = new Option('OriginMan 舞蹈 · PPO', training.engine);
+        const option = new Option(uiText('OriginMan 舞蹈 · PPO'), training.engine);
         option.dataset.trainingPlanEngine = 'true';
         engine.add(option);
       }
@@ -373,7 +385,7 @@ window.TrainingPlans = (() => {
       select.value = plan.id;
       rememberLink(plan.id);
       dirty = false;
-      setStatus(`已加载「${plan.name}」。调整后可保存修改或另存为。`);
+      setStatus(uiText('已加载「{name}」。调整后可保存修改或另存为。', { name: plan.name }));
     }
 
     async function action(fn, onError = (error) => setStatus(errorMessage(error))) {
@@ -393,7 +405,7 @@ window.TrainingPlans = (() => {
     function markDirty() {
       if (!current || dirty) return;
       dirty = true;
-      setStatus(`「${current.name}」有未保存的修改。`);
+      setStatus(uiText('「{name}」有未保存的修改。', { name: current.name }));
     }
     byId('train-module-config').addEventListener('input', (event) => {
       if (!root.contains(event.target)) markDirty();
@@ -402,8 +414,8 @@ window.TrainingPlans = (() => {
     function openName(copy) {
       editingCopy = copy;
       formError.textContent = '';
-      byId('training-plan-dialog-title').textContent = copy ? '另存为训练方案' : current ? '保存训练方案修改' : '保存训练方案';
-      nameInput.value = copy && current ? (current.name.slice(0, 59) + ' 副本') : current?.name || '';
+      byId('training-plan-dialog-title').textContent = copy ? uiText('另存为训练方案') : current ? uiText('保存训练方案修改') : uiText('保存训练方案');
+      nameInput.value = copy && current ? uiText('{name} 副本', { name: current.name.slice(0, 59) }) : current?.name || '';
       dialog.showModal();
       nameInput.select();
     }
@@ -415,7 +427,7 @@ window.TrainingPlans = (() => {
       select.value = '';
       rememberLink(null);
       syncButtons();
-      setStatus('已取消选中方案。保存会创建一套新方案。');
+      setStatus(uiText('已取消选中方案。保存会创建一套新方案。'));
     });
     byId('training-plan-cancel').addEventListener('click', () => dialog.close());
     form.addEventListener('submit', (event) => {
@@ -434,7 +446,7 @@ window.TrainingPlans = (() => {
         rememberLink(current.id);
         select.selectedOptions[0].text = current.name;
         dialog.close();
-        setStatus(`已保存「${current.name}」。训练需在「Run 与进度」单独提交。`);
+        setStatus(uiText('已保存「{name}」。训练需在「Run 与进度」单独提交。', { name: current.name }));
       }, (error) => { formError.textContent = errorMessage(error); });
     });
     syncButtons();
@@ -449,8 +461,8 @@ window.TrainingPlans = (() => {
       byId('originman-training-goal').value = 'originman-dance';
       byId('originman-dance-steps').value = preset === 'quick' ? 8192 : 500000;
       byId('originman-dance-budget-help').textContent = preset === 'quick'
-        ? '已填入快检的步数，可以修改。先练习提交和查看结果。'
-        : '已填入正式实验的步数，可以修改。动作效果以本轮评测为准。';
+        ? uiText('已填入快检的步数，可以修改。先练习提交和查看结果。')
+        : uiText('已填入正式实验的步数，可以修改。动作效果以本轮评测为准。');
       danceEditor.syncProduct('originman');
     }
     const begin = () => {
@@ -469,13 +481,13 @@ window.TrainingPlans = (() => {
           if (new URL(location.href).searchParams.get('fromRun') !== sourceRunId) return;
           if (run?.id !== sourceRunId || run.taskId !== 'originman-dance' ||
               !run.training?.originmanDance || !run.modelId)
-            throw Error('未取得本次舞蹈 Run 的训练配置。');
+            throw Error(uiText('未取得本次舞蹈 Run 的训练配置。'));
           applyPlanConfig({
             productId: 'originman', taskId: 'originman-dance', modelId: run.modelId,
             computeResourceId: run.computeResourceId, projectId: run.projectId,
             training: run.training,
           }, { fromRun: true });
-          setStatus('已复制本轮参数。可修改并保存为新方案，再到「Run 与进度」提交。');
+          setStatus(uiText('已复制本轮参数。可修改并保存为新方案，再到「Run 与进度」提交。'));
         });
       } else if (byId('train-module-config').open) {
         void list().catch((error) => setStatus(errorMessage(error)));

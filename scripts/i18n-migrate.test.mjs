@@ -5,7 +5,13 @@
 //   node --test scripts/i18n-migrate.test.mjs
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CLASSIC_HELPER, catalogPathFor, htmlCopyRuns, transformScript } from './i18n-migrate.mjs';
+import {
+  CLASSIC_HELPER,
+  catalogPathFor,
+  htmlCopyRuns,
+  markupSources,
+  transformScript,
+} from './i18n-migrate.mjs';
 
 const dry = (code, fileName = 'sample.js', options = {}) =>
   transformScript(code, fileName, { dry: true, ...options });
@@ -287,4 +293,17 @@ test('a value inside a conditional keeps its own message', () => {
     `fullDims > MAX ? ${CLASSIC_HELPER}('前 {max} 维', { max: MAX }) : fullDims + ${CLASSIC_HELPER}(' 维')`,
   );
   sameOutput(before, after, { fullDims: 40, MAX: 32 });
+});
+
+test('markupSources reads marker attributes but not the boolean data-i18n-locked flag', () => {
+  assert.deepEqual(
+    markupSources(
+      '<select data-i18n-locked><option data-i18n="中文">中文</option><option value="en">English</option></select>',
+    ),
+    ['中文'],
+  );
+  assert.deepEqual(
+    markupSources('<button data-i18n="展开" data-i18n-title="展开全部">展开</button>'),
+    ['展开', '展开全部'],
+  );
 });

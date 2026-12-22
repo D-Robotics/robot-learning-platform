@@ -51,6 +51,7 @@ function render(resources) {
     'setText',
     '$',
     'handleComputeResourceAction',
+    'uiText',
     `${renderer}\n${loadLabel}\nreturn renderComputeResources;`,
   );
   const counts = {};
@@ -64,6 +65,12 @@ function render(resources) {
       },
       byId,
       () => {},
+      (source, params) =>
+        params
+          ? source.replace(/\{(\w+)\}/g, (whole, name) =>
+              Object.hasOwn(params, name) ? String(params[name]) : whole,
+            )
+          : source,
     )();
   } finally {
     globalThis.document = saved;

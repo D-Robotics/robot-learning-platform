@@ -1,3 +1,14 @@
+// Message lookup keyed by the Chinese source; see i18n.js. Without the
+// runtime the source is shown as written, placeholders filled.
+function uiText(source, params) {
+  const runtime = globalThis.SimI18n;
+  if (runtime && typeof runtime.t === 'function') return runtime.t(source, params);
+  return params
+    ? source.replace(/\{([A-Za-z_]\w*)\}/g, (whole, name) =>
+        Object.hasOwn(params, name) ? String(params[name]) : whole,
+    )
+    : source;
+}
 const {
   CONTRACT_ID,
   SIMULATOR_PATH,
@@ -109,7 +120,7 @@ function isActiveRunStatus(status) {
 
 function notifyRunTerminal(run) {
   const title =
-    String(run.status || '').toLowerCase() === 'completed' ? '训练任务完成' : '训练任务未完成';
+    String(run.status || '').toLowerCase() === 'completed' ? uiText('训练任务完成') : uiText('训练任务未完成');
   const runModel = (state.overview?.models || []).find((model) => model.id === run.modelId);
   const detail = [runModel ? modelLabel(runModel) : run.modelId, statusLabel(run.status)]
     .filter(Boolean)
@@ -121,7 +132,7 @@ function notifyRunTerminal(run) {
     Notification.permission === 'granted'
   ) {
     try {
-      new Notification('RDK 工作台', { body: (title + '：' + detail).slice(0, 140) });
+      new Notification(uiText('RDK 工作台'), { body: (title + '：' + detail).slice(0, 140) });
     } catch {
       // Some browsers restrict Notification construction; the toast already
       // informed the user, so a failure here is silent.
@@ -134,7 +145,7 @@ function syncNotifyToggle() {
   if (!button) return;
   const granted =
     state.notifyEnabled && typeof Notification !== 'undefined' && Notification.permission === 'granted';
-  button.textContent = state.notifyEnabled ? '系统通知 · 开' : '系统通知 · 关';
+  button.textContent = state.notifyEnabled ? uiText('系统通知 · 开') : uiText('系统通知 · 关');
   // role="menuitemcheckbox" 只认 aria-checked；aria-pressed 在这个 role 上是
   // 无效属性，会让读屏报出两种互相矛盾的开关状态。（HTML 里已去掉，这里也
   // 必须去掉，否则 JS 每次同步都会把它加回来。）
@@ -181,8 +192,8 @@ function syncThemeToggle() {
   glyph.textContent = dark ? '☀' : '☾';
   button.append(glyph);
   button.setAttribute('aria-pressed', dark ? 'true' : 'false');
-  button.setAttribute('aria-label', dark ? '切换到浅色主题' : '切换到深色主题');
-  button.title = dark ? '切换到浅色主题' : '切换到深色主题';
+  button.setAttribute('aria-label', dark ? uiText('切换到浅色主题') : uiText('切换到深色主题'));
+  button.title = dark ? uiText('切换到浅色主题') : uiText('切换到深色主题');
 }
 
 /* Follow OS theme changes only while the user has no stored preference, so
@@ -206,18 +217,18 @@ function wireThemeSystemTracking() {
 async function toggleNotifyPreference() {
   if (!state.notifyEnabled) {
     if (typeof Notification === 'undefined') {
-      showToast('当前浏览器不支持系统通知，仍会在页面内提示。', 'normal');
+      showToast(uiText('当前浏览器不支持系统通知，仍会在页面内提示。'), 'normal');
     } else if (Notification.permission === 'denied') {
-      showToast('系统通知已被浏览器拒绝；可在站点权限设置中重新允许。', 'error');
+      showToast(uiText('系统通知已被浏览器拒绝；可在站点权限设置中重新允许。'), 'error');
     } else if (Notification.permission !== 'granted') {
       try {
         const permission = await Notification.requestPermission();
         if (permission !== 'granted') {
-          showToast('未获得系统通知权限；仍会保存偏好并在页面内提示。', 'normal');
+          showToast(uiText('未获得系统通知权限；仍会保存偏好并在页面内提示。'), 'normal');
           return;
         }
       } catch {
-        showToast('无法请求系统通知权限；仍会保存偏好并在页面内提示。', 'normal');
+        showToast(uiText('无法请求系统通知权限；仍会保存偏好并在页面内提示。'), 'normal');
         return;
       }
     }
@@ -240,12 +251,12 @@ function renderContextLive() {
   const robogo = state.overview?.integrations?.robogo || {};
   const localRunner = state.overview?.integrations?.simulator?.local || {};
   const project = selectedProject();
-  let backendLabel = '检查中';
-  if (state.authRequired) backendLabel = '游客模式（可直接仿真）';
-  else if (state.serviceError) backendLabel = '服务不可用';
-  else if (robogo.state === 'ready') backendLabel = 'RoboGo 就绪';
-  else if (localRunner.available === true && localRunner.healthy === true) backendLabel = '本地就绪';
-  else if (localRunner.available === true) backendLabel = '本地已配置';
+  let backendLabel = uiText('检查中');
+  if (state.authRequired) backendLabel = uiText('游客模式（可直接仿真）');
+  else if (state.serviceError) backendLabel = uiText('服务不可用');
+  else if (robogo.state === 'ready') backendLabel = uiText('RoboGo 就绪');
+  else if (localRunner.available === true && localRunner.healthy === true) backendLabel = uiText('本地就绪');
+  else if (localRunner.available === true) backendLabel = uiText('本地已配置');
   setText(
     'context-live-project',
     project
@@ -253,8 +264,8 @@ function renderContextLive() {
       : state.authRequired
         ? selectedProductProfile().displayName
         : state.projectsLoaded
-          ? (state.projects?.length ? '全部项目' : selectedProductProfile().displayName)
-          : '检查中',
+          ? (state.projects?.length ? uiText('全部项目') : selectedProductProfile().displayName)
+          : uiText('检查中'),
   );
   const activeView = document.body.dataset.activeView || 'overview';
   const stageLabel = flowStageLabel(activeView);
@@ -265,7 +276,7 @@ function renderContextLive() {
   document.title = `${stageLabel} · RDK Robot Learning Platform`;
   setText(
     'context-live-model',
-    model ? modelLabel(model) : (state.overview?.models?.length ? '未选择' : '暂无模型'),
+    model ? modelLabel(model) : (state.overview?.models?.length ? uiText('未选择') : uiText('暂无模型')),
   );
   setText(
     'context-live-task',
@@ -273,14 +284,14 @@ function renderContextLive() {
   );
   setText(
     'context-live-device',
-    device ? device.name || device.id : (state.overview?.devices?.length ? '未选择' : '暂无板卡'),
+    device ? device.name || device.id : (state.overview?.devices?.length ? uiText('未选择') : uiText('暂无板卡')),
   );
   if (activeRuns.length === 1) {
-    setText('context-live-runs', '1 个任务 · ' + statusLabel(activeRuns[0].status));
+    setText('context-live-runs', uiText('1 个任务 · {value}', { value: statusLabel(activeRuns[0].status) }));
   } else if (activeRuns.length > 1) {
-    setText('context-live-runs', activeRuns.length + ' 个任务进行中');
+    setText('context-live-runs', activeRuns.length + uiText(' 个任务进行中'));
   } else {
-    setText('context-live-runs', '空闲');
+    setText('context-live-runs', uiText('空闲'));
   }
   setText('context-live-backend', backendLabel);
 }
@@ -672,7 +683,7 @@ function syncTaskSelect(select, taskIds, value) {
     const el = document.createElement('option');
     el.value = id;
     el.textContent = task.label;
-    el.title = task.scene ? `${task.hint}（引擎侧场景：${task.scene}）` : task.hint;
+    el.title = task.scene ? uiText('{hint}（引擎侧场景：{scene}）', { hint: task.hint, scene: task.scene }) : task.hint;
     return el;
   };
   select.replaceChildren(
@@ -692,8 +703,8 @@ function setStatusSurface(node, stateName, label) {
   const allowed = ['ready', 'partial', 'blocked', 'error', 'waiting'];
   const normalized = allowed.includes(stateName) ? stateName : 'waiting';
   node.dataset.state = normalized;
-  const actionLabel = node.dataset.workspaceView ? '；按 Enter 打开设备管理' : '';
-  node.setAttribute('aria-label', `${label || node.getAttribute('aria-label') || '状态'}${actionLabel}`);
+  const actionLabel = node.dataset.workspaceView ? uiText('；按 Enter 打开设备管理') : '';
+  node.setAttribute('aria-label', `${label || node.getAttribute('aria-label') || uiText('状态')}${actionLabel}`);
 }
 
 function setActionHint(id, stateName, message) {
@@ -708,15 +719,15 @@ function setActionHint(id, stateName, message) {
 
 // View names for the polite screen-reader announcement on view switch.
 const VIEW_ANNOUNCEMENTS = {
-  overview: '工作台',
-  robots: '机型目录',
-  simulate: '仿真与录制',
-  train: '强化学习训练',
-  resources: 'GPU 与算力资源',
-  evaluate: 'Sim2Real 评测',
-  deploy: '部署与反馈',
-  records: '证据与记录',
-  station: '设备控制台',
+  overview: uiText('工作台'),
+  robots: uiText('机型目录'),
+  simulate: uiText('仿真与录制'),
+  train: uiText('强化学习训练'),
+  resources: uiText('GPU 与算力资源'),
+  evaluate: uiText('Sim2Real 评测'),
+  deploy: uiText('部署与反馈'),
+  records: uiText('证据与记录'),
+  station: uiText('设备控制台'),
 };
 
 // One polite live region for view-switch announcements: nav buttons keep
@@ -755,7 +766,7 @@ function appendToastNode(region, toast, durationMs, replaceGroup = '') {
   const close = document.createElement('button');
   close.type = 'button';
   close.className = 'toast-close';
-  close.setAttribute('aria-label', '关闭通知');
+  close.setAttribute('aria-label', uiText('关闭通知'));
   close.textContent = '×';
   close.addEventListener('click', () => {
     window.clearTimeout(timer);
@@ -776,12 +787,12 @@ function showToast(message, tone = 'normal', options = {}) {
   if (toastKey === lastToastKey && now - lastToastAt < 2500) return;
   lastToastKey = toastKey; lastToastAt = now;
   const translated = raw
-    .replace(/API path does not exist\.?/gi, 'API 路径不存在。')
-    .replace(/Request failed \((\d+)\)/gi, '请求失败（$1）。')
-    .replace(/Failed to fetch/gi, window.location.protocol === 'file:' ? '当前页面是 file:// 预览，Agent 任务需要通过 npm run dev:sim2real 启动服务后访问。' : '网络连接失败，请检查服务是否在线。')
-    .replace(/NetworkError/gi, '网络连接失败，请检查网络。')
-    .replace(/Unauthorized|Authentication required/gi, '请先登录后再继续。')
-    .replace(/Timeout|timed out/gi, '请求超时，请检查设备或服务连接。');
+    .replace(/API path does not exist\.?/gi, uiText('API 路径不存在。'))
+    .replace(/Request failed \((\d+)\)/gi, (whole, code) => uiText('请求失败（{code}）。', { code }))
+    .replace(/Failed to fetch/gi, window.location.protocol === 'file:' ? uiText('当前页面是 file:// 预览，Agent 任务需要通过 npm run dev:sim2real 启动服务后访问。') : uiText('网络连接失败，请检查服务是否在线。'))
+    .replace(/NetworkError/gi, uiText('网络连接失败，请检查网络。'))
+    .replace(/Unauthorized|Authentication required/gi, uiText('请先登录后再继续。'))
+    .replace(/Timeout|timed out/gi, uiText('请求超时，请检查设备或服务连接。'));
   const body = document.createElement('span');
   body.className = 'toast-body';
   body.textContent = translated;
@@ -801,7 +812,7 @@ function showRecoverableError(what, impact, actionLabel, onAction) {
   const content = document.createElement('div');
   content.className = 'toast-body';
   const title = document.createElement('strong');
-  title.textContent = String(what || '操作失败');
+  title.textContent = String(what || uiText('操作失败'));
   content.append(title);
   const impactText = String(impact || '').trim();
   if (impactText) {
@@ -1067,7 +1078,7 @@ function setAuthGate(payload) {
     node.setAttribute('href', loginUrl);
     node.hidden = false;
   }
-  setText('service-status', '游客模式');
+  setText('service-status', uiText('游客模式'));
   syncServicePill();
   void fetchPublicHealth();
   renderNextAction();
@@ -1085,7 +1096,7 @@ function setAuthGate(payload) {
     // 区分「从未登录」与「登录已过期」：后者换个口径，提示重新登录即可恢复
     // 训练与部署，而不是把访客当成第一次来的游客。
     const hadIdentity = Boolean(state.overview?.identity?.accountId);
-    if (hadIdentity) showToast('登录已过期。重新登录后可继续训练与真机部署。', 'normal');
+    if (hadIdentity) showToast(uiText('登录已过期。重新登录后可继续训练与真机部署。'), 'normal');
   }
 }
 
@@ -1102,11 +1113,11 @@ async function submitAuthLogin() {
   syncAuthLoginSubmit();
   setAuthLoginError('');
   const submit = $('auth-login-submit');
-  if (submit) submit.textContent = '登录中…';
+  if (submit) submit.textContent = uiText('登录中…');
   try {
     await request('/sso/login', { method: 'POST', body: JSON.stringify(body) });
     clearAuthGate();
-    showToast('登录成功，正在加载工作区…', 'success');
+    showToast(uiText('登录成功，正在加载工作区…'), 'success');
     await loadOverview();
   } catch (error) {
     const message =
@@ -1114,11 +1125,11 @@ async function submitAuthLogin() {
         ? String(error.payload.message)
         : error instanceof Error
           ? error.message
-          : '登录失败，请稍后重试';
+          : uiText('登录失败，请稍后重试');
     setAuthLoginError(message);
   } finally {
     authSubmitting = false;
-    if (submit) submit.textContent = '登录';
+    if (submit) submit.textContent = uiText('登录');
     syncAuthLoginSubmit();
   }
 }
@@ -1146,7 +1157,7 @@ async function logoutAccount() {
   state.overview = null;
   setAuthGate(null);
   renderAll();
-  showToast('已退出登录。', 'success');
+  showToast(uiText('已退出登录。'), 'success');
 }
 
 function clearAuthGate() {
@@ -1160,7 +1171,7 @@ function clearAuthGate() {
   if (panel) panel.hidden = true;
   if (toggle) {
     toggle.setAttribute('aria-expanded', 'false');
-    toggle.textContent = '展开登录表单';
+    toggle.textContent = uiText('展开登录表单');
   }
   setAuthLoginError('');
   syncServicePill();
@@ -1188,7 +1199,7 @@ function setWorkspaceStatus(kind, title, message, { retry = false } = {}) {
   banner.setAttribute('role', normalized === 'error' ? 'alert' : 'status');
   banner.classList.remove('is-loading', 'is-error', 'is-warning', 'is-success');
   banner.classList.add(`is-${normalized}`);
-  setText('workspace-status-title', title || '工作区状态');
+  setText('workspace-status-title', title || uiText('工作区状态'));
   setText('workspace-status-message', message || '');
   const button = $('workspace-status-retry');
   if (button) {
@@ -1259,11 +1270,16 @@ function renderWorkspaceNotices(items) {
     const copy = document.createElement('div');
     copy.className = 'workspace-notice-copy';
     const title = document.createElement('strong');
-    title.textContent = String(item.title || '平台通知');
+    // Notice titles and details are written by the server in Chinese; they are data, not page copy.
+    const serverTitle =
+      typeof item.title === 'string' && item.title.trim() ? item.title : '';
+    title.textContent = String(serverTitle || uiText('平台通知'));
+    if (serverTitle) title.lang = 'zh-CN';
     copy.append(title);
     if (item.detail) {
       const detail = document.createElement('span');
       detail.textContent = String(item.detail);
+      detail.lang = 'zh-CN';
       copy.append(detail);
     }
     row.append(icon, copy);
@@ -1271,18 +1287,19 @@ function renderWorkspaceNotices(items) {
     if (version) row.dataset.platformVersion = version;
     if (version && state.noticeFirstVersion && state.noticeFirstVersion !== version) {
       row.classList.add('is-changed');
-      title.textContent = '平台已更新到 ' + version;
+      title.removeAttribute('lang');
+      title.textContent = uiText('平台已更新到 {version}', { version });
       const reload = document.createElement('button');
       reload.type = 'button';
       reload.className = 'button button-ghost button-small workspace-notice-reload';
-      reload.textContent = '刷新页面';
+      reload.textContent = uiText('刷新页面');
       reload.addEventListener('click', () => window.location.reload());
       row.append(reload);
     }
     const close = document.createElement('button');
     close.type = 'button';
     close.className = 'workspace-notice-dismiss';
-    close.setAttribute('aria-label', '关闭这条通知');
+    close.setAttribute('aria-label', uiText('关闭这条通知'));
     const closeGlyph = document.createElement('span');
     closeGlyph.setAttribute('aria-hidden', 'true');
     closeGlyph.textContent = '✕';
@@ -1332,19 +1349,19 @@ class ApiError extends Error {
     this.payload = payload;
   }
 }
-function friendlyError(error, fallback = '操作失败') {
+function friendlyError(error, fallback = uiText('操作失败')) {
   const code = error?.payload?.error || error?.payload?.code;
   const map = {
-    SIM2REAL_INVALID_MANIFEST: '模型清单不符合要求，请先点击“校验清单”查看具体问题。',
-    SIM2REAL_MODEL_EXISTS: '这个模型版本已经登记过了。',
-    SIM2REAL_PROJECT_EXISTS: '当前账号已有相同项目标识，请换一个项目标识。',
-    SIM2REAL_INVALID_PROJECT: '项目名称或项目标识不符合要求，请检查后重试。',
-    SIM2REAL_PROJECT_REFERENCE_INVALID: '项目引用的模型或数据集不可用，请刷新后重试。',
-    SIM2REAL_AUTH_REQUIRED: '请先登录后再执行此操作。',
+    SIM2REAL_INVALID_MANIFEST: uiText('模型清单不符合要求，请先点击“校验清单”查看具体问题。'),
+    SIM2REAL_MODEL_EXISTS: uiText('这个模型版本已经登记过了。'),
+    SIM2REAL_PROJECT_EXISTS: uiText('当前账号已有相同项目标识，请换一个项目标识。'),
+    SIM2REAL_INVALID_PROJECT: uiText('项目名称或项目标识不符合要求，请检查后重试。'),
+    SIM2REAL_PROJECT_REFERENCE_INVALID: uiText('项目引用的模型或数据集不可用，请刷新后重试。'),
+    SIM2REAL_AUTH_REQUIRED: uiText('请先登录后再执行此操作。'),
   };
   const raw = error instanceof Error ? error.message : fallback;
   if (map[code]) return map[code];
-  return raw.replace(/contract\.jointCount must be a positive number/gi, '关节数量必须是大于 0 的数字').replace(/must be a positive number/gi, '必须是大于 0 的数字').replace(/is required/gi, '为必填项');
+  return raw.replace(/contract\.jointCount must be a positive number/gi, uiText('关节数量必须是大于 0 的数字')).replace(/must be a positive number/gi, uiText('必须是大于 0 的数字')).replace(/is required/gi, uiText('为必填项'));
 }
 
 // The trusted-proxy adapter signs each mutating request per wall-clock second
@@ -1399,7 +1416,7 @@ async function request(path, options = {}) {
     );
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error;
-    throw new ApiError(error instanceof Error ? error.message : '网络连接失败', 0, null);
+    throw new ApiError(error instanceof Error ? error.message : uiText('网络连接失败'), 0, null);
   }
   const contentType = response.headers.get('content-type') || '';
   const payload = contentType.includes('application/json')
@@ -1412,13 +1429,13 @@ async function request(path, options = {}) {
     // it as a session-expired 401 (gate + toast) instead of letting callers
     // parse HTML and fail silently.
     setAuthGate(null);
-    throw new ApiError('登录已过期，请重新登录。', 401, null);
+    throw new ApiError(uiText('登录已过期，请重新登录。'), 401, null);
   }
   if (!response.ok) {
     const message =
       (payload && typeof payload === 'object' && (payload.message || payload.error)) ||
       (typeof payload === 'string' && payload) ||
-      '请求失败（HTTP ' + response.status + '）';
+      uiText('请求失败（HTTP {status}）', { status: response.status });
     if (response.status === 401) {
       setAuthGate(payload);
     }
@@ -1464,43 +1481,43 @@ const WORKFLOW_VIEWS = [
 // which project is active and which stage is open. Model, device, run and
 // backend details remain available in the environment drawer below it.
 const VIEW_STAGE_LABELS = {
-  overview: '工作台',
-  robots: '机型目录',
-  simulate: '数据与仿真',
-  train: '训练与策略',
-  resources: '执行资源',
-  evaluate: '评测与证据',
-  deploy: '设备与发布',
-  records: '证据与记录',
-  station: '设备与发布',
+  overview: uiText('工作台'),
+  robots: uiText('机型目录'),
+  simulate: uiText('数据与仿真'),
+  train: uiText('训练与策略'),
+  resources: uiText('执行资源'),
+  evaluate: uiText('评测与证据'),
+  deploy: uiText('设备与发布'),
+  records: uiText('证据与记录'),
+  station: uiText('设备与发布'),
 };
 
 // Sidebar child entries are real workflow nodes. A node may share a top-level
 // view with another node, but it always selects a distinct module, filter, or
 // evidence panel so the destination is visible and bookmarkable.
 const FLOW_CHILD_CONTEXTS = {
-  simulate: { kicker: '01 · 数据与仿真', title: '仿真与录制', description: '运行仿真场景，录制可回放轨迹。' },
-  replays: { kicker: '01 · 数据与仿真', title: '轨迹与回放', description: '按运行与来源筛选录制轨迹和遥测，打开逐帧回放证据。', view: 'records', recordTab: 'run', focus: '#history-list' },
-  'run-history': { kicker: '证据与记录', title: '训练记录', description: '查找本轮运行，查看评测、回放和制品。', view: 'records', recordTab: 'run' },
-  prepare: { kicker: '02 · 训练与策略', title: '模型与契约', description: '登记模型配置（Manifest），校验观测、动作和设备兼容性。', view: 'train', trainModule: 'contract', focus: '#contract-fold' },
-  configure: { kicker: '02 · 训练与策略', title: '训练配置', description: '配置训练参数、算法与执行算力。', view: 'train', trainModule: 'config', focus: '#train-module-config' },
-  submit: { kicker: '02 · 训练与策略', title: 'Run 与进度', description: '提交训练任务，查看实时曲线、状态和引擎日志。', view: 'train', trainModule: 'run', focus: '#train-module-run-model' },
-  'evaluation-run': { kicker: '03 · 评测与证据', title: '发起评测', description: '查看训练结果，或导入轨迹检查遥测。', view: 'evaluate', evalModule: 'run', focus: '#evaluation-run-panel' },
-  comparison: { kicker: '03 · 评测与证据', title: '结果对比', description: '比较最近 Run 的成功率、奖励和跌倒率趋势。', view: 'evaluate', evalModule: 'comparison', focus: '#evaluation-comparison-panel' },
-  'evaluation-evidence': { kicker: '03 · 评测与证据', title: '全部证据', description: '查看轨迹、训练、评测、制品和部署记录，保留完整证据链。', view: 'records', recordTab: 'all', focus: '#history-list' },
-  devices: { kicker: '04 · 设备与发布', title: '设备管理', description: '从 RDK Studio 发现板卡，或使用板卡地址连接。', view: 'station', stationModule: 'devices', focus: '#station-device-manager' },
-  preflight: { kicker: '04 · 设备与发布', title: '预检与发布', description: '生成并执行只读预检，确认制品可以进入目标板卡。', view: 'deploy', deployModule: 'preflight', focus: '#preflight-panel' },
-  feedback: { kicker: '04 · 设备与发布', title: '运行反馈与回滚', description: '查看上线闸门、部署时间线和可回滚版本。', view: 'deploy', deployModule: 'feedback', focus: '#feedback-panel' },
+  simulate: { kicker: uiText('01 · 数据与仿真'), title: uiText('仿真与录制'), description: uiText('运行仿真场景，录制可回放轨迹。') },
+  replays: { kicker: uiText('01 · 数据与仿真'), title: uiText('轨迹与回放'), description: uiText('按运行与来源筛选录制轨迹和遥测，打开逐帧回放证据。'), view: 'records', recordTab: 'run', focus: '#history-list' },
+  'run-history': { kicker: uiText('证据与记录'), title: uiText('训练记录'), description: uiText('查找本轮运行，查看评测、回放和制品。'), view: 'records', recordTab: 'run' },
+  prepare: { kicker: uiText('02 · 训练与策略'), title: uiText('模型与契约'), description: uiText('登记模型配置（Manifest），校验观测、动作和设备兼容性。'), view: 'train', trainModule: 'contract', focus: '#contract-fold' },
+  configure: { kicker: uiText('02 · 训练与策略'), title: uiText('训练配置'), description: uiText('配置训练参数、算法与执行算力。'), view: 'train', trainModule: 'config', focus: '#train-module-config' },
+  submit: { kicker: uiText('02 · 训练与策略'), title: uiText('Run 与进度'), description: uiText('提交训练任务，查看实时曲线、状态和引擎日志。'), view: 'train', trainModule: 'run', focus: '#train-module-run-model' },
+  'evaluation-run': { kicker: uiText('03 · 评测与证据'), title: uiText('发起评测'), description: uiText('查看训练结果，或导入轨迹检查遥测。'), view: 'evaluate', evalModule: 'run', focus: '#evaluation-run-panel' },
+  comparison: { kicker: uiText('03 · 评测与证据'), title: uiText('结果对比'), description: uiText('比较最近 Run 的成功率、奖励和跌倒率趋势。'), view: 'evaluate', evalModule: 'comparison', focus: '#evaluation-comparison-panel' },
+  'evaluation-evidence': { kicker: uiText('03 · 评测与证据'), title: uiText('全部证据'), description: uiText('查看轨迹、训练、评测、制品和部署记录，保留完整证据链。'), view: 'records', recordTab: 'all', focus: '#history-list' },
+  devices: { kicker: uiText('04 · 设备与发布'), title: uiText('设备管理'), description: uiText('从 RDK Studio 发现板卡，或使用板卡地址连接。'), view: 'station', stationModule: 'devices', focus: '#station-device-manager' },
+  preflight: { kicker: uiText('04 · 设备与发布'), title: uiText('预检与发布'), description: uiText('生成并执行只读预检，确认制品可以进入目标板卡。'), view: 'deploy', deployModule: 'preflight', focus: '#preflight-panel' },
+  feedback: { kicker: uiText('04 · 设备与发布'), title: uiText('运行反馈与回滚'), description: uiText('查看上线闸门、部署时间线和可回滚版本。'), view: 'deploy', deployModule: 'feedback', focus: '#feedback-panel' },
 };
 
 // 无侧栏子项的落地位置（从进度条、对象链或深链直接进入视图）复用的横幅文案。
 // 名称与侧边栏入口保持一致，避免同一视图出现多套叫法。
 const VIEW_BANNERS = {
-  robots: { kicker: '工作区', title: '机型目录', description: '平台支持的每一台机器人：形态、可用能力、验证等级与训练入口。等级来自机型包声明的归档证据，读取失败时如实说明，不用示例数据代替。' },
-  simulate: { kicker: '01 · 数据与仿真', title: '仿真与录制', description: '先把动作任务跑通并录下可复用轨迹，训练、评测和部署都从这份证据继续。' },
-  records: { kicker: '证据中心', title: '证据与记录', description: '轨迹、训练 Run、评测证据、模型制品和部署记录统一管理；点击一条记录可继续回放或查看详情。' },
-  resources: { kicker: '证据中心', title: '执行资源', description: '统一管理本机 Agent、远程 GPU 与云端算力，供训练任务调用。' },
-  station: { kicker: '04 · 设备与发布', title: '设备控制台', description: '设备档案、实时遥测、安全控制、策略运行时与诊断集中在此。' },
+  robots: { kicker: uiText('工作区'), title: uiText('机型目录'), description: uiText('平台支持的每一台机器人：形态、可用能力、验证等级与训练入口。等级来自机型包声明的归档证据，读取失败时如实说明，不用示例数据代替。') },
+  simulate: { kicker: uiText('01 · 数据与仿真'), title: uiText('仿真与录制'), description: uiText('先把动作任务跑通并录下可复用轨迹，训练、评测和部署都从这份证据继续。') },
+  records: { kicker: uiText('证据中心'), title: uiText('证据与记录'), description: uiText('轨迹、训练 Run、评测证据、模型制品和部署记录统一管理；点击一条记录可继续回放或查看详情。') },
+  resources: { kicker: uiText('证据中心'), title: uiText('执行资源'), description: uiText('统一管理本机 Agent、远程 GPU 与云端算力，供训练任务调用。') },
+  station: { kicker: uiText('04 · 设备与发布'), title: uiText('设备控制台'), description: uiText('设备档案、实时遥测、安全控制、策略运行时与诊断集中在此。') },
 };
 
 // 模块型视图的子页签与侧栏子项共用同一套名称；裸落地时按当前激活模块
@@ -1533,7 +1550,7 @@ function clearFlowChild() {
 // 顶栏“阶段”与标签页标题的文案：多个子项共用一个视图时带上子项名，
 // 例如「强化学习训练 · 训练配置」；子项名与阶段名相同（仿真与录制）时不重复。
 function flowStageLabel(view) {
-  const stage = VIEW_STAGE_LABELS[view] || '工作台';
+  const stage = VIEW_STAGE_LABELS[view] || uiText('工作台');
   const child = FLOW_CHILD_CONTEXTS[document.body.dataset.flowChild || ''];
   if (!child || (child.view || view) !== view || child.title === stage) return stage;
   return `${stage} · ${child.title}`;
@@ -1576,11 +1593,11 @@ function renderFlowBanner() {
   setText('flow-context-title', ctx.title);
   const activeChild = document.body.dataset.flowChild || MODULE_FLOW_CHILD[view]?.[activeModuleOf(view)] || '';
   const dynamicDescription = activeChild === 'simulate'
-    ? `运行 ${selectedProductProfile().displayName} 场景，录制可回放轨迹。`
+    ? uiText('运行 {value} 场景，录制可回放轨迹。', { value: selectedProductProfile().displayName })
     : activeChild === 'configure'
       ? (state.productId === 'originman'
-          ? '配置 OriginMan 舞蹈作品、训练参数与执行算力。'
-          : '配置训练档位、算法、引擎与执行算力，可选从历史检查点续训。')
+          ? uiText('配置 OriginMan 舞蹈作品、训练参数与执行算力。')
+          : uiText('配置训练档位、算法、引擎与执行算力，可选从历史检查点续训。'))
       : ctx.description;
   setText('flow-context-description', dynamicDescription);
 }
@@ -1701,7 +1718,7 @@ function setView(view, { updateHash = true, scroll = true, focus = true } = {}) 
       },
       openTraining: (run) => {
         openRobotPackTraining(run).catch((error) => {
-          showToast(error instanceof Error ? `训练已提交，但进度页没有打开：${error.message}` : '训练已提交，但进度页没有打开', 'error');
+          showToast(error instanceof Error ? uiText('训练已提交，但进度页没有打开：{message}', { message: error.message }) : uiText('训练已提交，但进度页没有打开'), 'error');
         });
       },
     });
@@ -1790,7 +1807,7 @@ function setView(view, { updateHash = true, scroll = true, focus = true } = {}) 
   if (changed && focus) {
     const main = $('main-content');
     if (main && !main.contains(document.activeElement)) main.focus({ preventScroll: true });
-    announce(`已切换到：${VIEW_ANNOUNCEMENTS[wanted] || wanted}`);
+    announce(uiText('已切换到：{value}', { value: VIEW_ANNOUNCEMENTS[wanted] || wanted }));
   }
   // 视图内轮询统一由注册表收发：进入视图启动（评估页立即刷一帧），离开即停，
   // 避免后台空转。
@@ -1988,7 +2005,7 @@ function setStationModule(module) {
 }
 
 function modelLabel(model) {
-  const name = model?.manifest?.displayName || model?.manifest?.modelId || '未命名模型';
+  const name = model?.manifest?.displayName || model?.manifest?.modelId || uiText('未命名模型');
   const version = model?.manifest?.version ? ' · ' + model.manifest.version : '';
   return name + version;
 }
@@ -2037,7 +2054,7 @@ function syncStationDeviceForm() {
   const product = selectedProductProfile();
   setText(
     'station-device-profile-note',
-    `当前产品：${product.displayName} · 默认档案已按产品线推荐，可按板端实际能力改选。`,
+    uiText('当前产品：{displayName} · 默认档案已按产品线推荐，可按板端实际能力改选。', { displayName: product.displayName }),
   );
 
 }
@@ -2081,7 +2098,7 @@ function projectIncludesRecord(record) {
 }
 
 function projectDisplayName(project) {
-  return String(project?.name || project?.slug || '未命名项目').trim() || '未命名项目';
+  return String(project?.name || project?.slug || uiText('未命名项目')).trim() || uiText('未命名项目');
 }
 
 function projectLabelById(projectId) {
@@ -2111,7 +2128,7 @@ function renderProjectContext() {
   if (select) {
     const current = state.projectId;
     const options = [
-      { value: '', textContent: '全部项目' },
+      { value: '', textContent: uiText('全部项目') },
       ...(state.projects || []).map((item) => ({
         value: String(item.id),
         textContent: projectDisplayName(item),
@@ -2129,23 +2146,23 @@ function renderProjectContext() {
   setText('current-project-name', header);
   const note = $('project-context-note');
   if (note) {
-    if (state.projectsLoadError) note.textContent = '项目列表暂不可用 · 点击“重新连接”重试';
-    else if (state.authRequired && !state.overview) note.textContent = '登录后可保存项目与训练记录';
-    else if (!state.overview || !state.projectsLoaded) note.textContent = '项目列表加载中…';
+    if (state.projectsLoadError) note.textContent = uiText('项目列表暂不可用 · 点击“重新连接”重试');
+    else if (state.authRequired && !state.overview) note.textContent = uiText('登录后可保存项目与训练记录');
+    else if (!state.overview || !state.projectsLoaded) note.textContent = uiText('项目列表加载中…');
     else if (project) {
       const modelCount = projectModelIds(project)?.size || 0;
       const datasetCount = projectDatasetIds(project)?.size || 0;
-      note.textContent = `${modelCount} 个模型 · ${datasetCount} 个数据集已绑定`;
+      note.textContent = uiText('{modelCount} 个模型 · {datasetCount} 个数据集已绑定', { modelCount, datasetCount });
     } else {
-      note.textContent = state.projects?.length ? `${state.projects.length} 个项目 · 显示全部资源` : '还没有项目 · 可先创建一个';
+      note.textContent = state.projects?.length ? uiText('{projectsLength} 个项目 · 显示全部资源', { projectsLength: state.projects.length }) : uiText('还没有项目 · 可先创建一个');
     }
   }
   const scope = $('project-dialog-scope');
   if (scope) {
     const model = selectedModel();
     scope.textContent = model
-      ? `创建后会绑定当前模型“${modelLabel(model)}”；数据集可以在项目详情中继续关联。`
-      : '当前还没有选中的模型；可以先创建空项目，再从训练页登记模型。';
+      ? uiText('创建后会绑定当前模型“{value}”；数据集可以在项目详情中继续关联。', { value: modelLabel(model) })
+      : uiText('当前还没有选中的模型；可以先创建空项目，再从训练页登记模型。');
   }
   const createDisabled = state.authRequired || state.serviceError || state.loading;
   for (const create of [$('project-create-button'), $('topbar-project-create')]) {
@@ -2196,14 +2213,14 @@ async function submitProject(event) {
   if (projectSubmitting) return;
   const name = String($('project-name-input')?.value || '').trim();
   if (!name) {
-    setProjectDialogError('请输入项目名称。');
+    setProjectDialogError(uiText('请输入项目名称。'));
     $('project-name-input')?.focus();
     return;
   }
   const slugInput = String($('project-slug-input')?.value || '').trim().toLowerCase();
   const slug = slugInput || projectSlugFromName(name);
   if (!/^[a-z0-9][a-z0-9-]{1,63}$/.test(slug)) {
-    setProjectDialogError('项目标识需为 2–64 位小写字母、数字或短横线。');
+    setProjectDialogError(uiText('项目标识需为 2–64 位小写字母、数字或短横线。'));
     $('project-slug-input')?.focus();
     return;
   }
@@ -2211,7 +2228,7 @@ async function submitProject(event) {
   const submit = $('project-dialog-submit');
   if (submit) {
     submit.disabled = true;
-    submit.textContent = '创建中…';
+    submit.textContent = uiText('创建中…');
   }
   setProjectDialogError('');
   const model = selectedModel();
@@ -2227,7 +2244,7 @@ async function submitProject(event) {
       }),
     });
     const project = payload?.project;
-    if (!project?.id) throw new Error('项目创建成功但未返回项目 ID');
+    if (!project?.id) throw new Error(uiText('项目创建成功但未返回项目 ID'));
     state.projects = [project, ...(state.projects || []).filter((item) => String(item.id) !== String(project.id))];
     state.projectsLoaded = true;
     state.projectsLoadError = false;
@@ -2237,14 +2254,14 @@ async function submitProject(event) {
     if (dialog instanceof HTMLDialogElement && dialog.open) dialog.close();
     else dialog?.removeAttribute('open');
     renderAll();
-    showToast(`项目“${projectDisplayName(project)}”已创建`, 'success');
+    showToast(uiText('项目“{value}”已创建', { value: projectDisplayName(project) }), 'success');
   } catch (error) {
-    setProjectDialogError(friendlyError(error, '项目创建失败，请稍后重试。'));
+    setProjectDialogError(friendlyError(error, uiText('项目创建失败，请稍后重试。')));
   } finally {
     projectSubmitting = false;
     if (submit) {
       submit.disabled = false;
-      submit.textContent = '创建项目';
+      submit.textContent = uiText('创建项目');
     }
   }
 }
@@ -2275,8 +2292,8 @@ function selectedTask() {
 // task switch reads as a no-op to the operator.
 function taskContextNote(task) {
   return task.scene
-    ? `${task.hint}。训练在引擎侧场景（${task.scene}）中进行；浏览器沙盒保持单鸭，画面不随任务切换。`
-    : `${task.hint}。切换后会同步仿真、训练和评测参数。`;
+    ? uiText('{hint}。训练在引擎侧场景（{scene}）中进行；浏览器沙盒保持单鸭，画面不随任务切换。', { hint: task.hint, scene: task.scene })
+    : uiText('{hint}。切换后会同步仿真、训练和评测参数。', { hint: task.hint });
 }
 
 function selectedDevice() {
@@ -2309,11 +2326,11 @@ function statusLabel(status) {
 }
 
 function computeResourceLoad(resource) {
-  if (resource.status === 'offline') return '离线';
-  if (resource.status !== 'online') return '未测试';
-  if (!Number.isInteger(resource.activeJobs) || !Number.isInteger(resource.maxConcurrentJobs)) return '在线';
-  const queue = Number.isInteger(resource.queuedJobs) ? ` · 排队 ${resource.queuedJobs}` : '';
-  return `运行 ${resource.activeJobs}/${resource.maxConcurrentJobs}${queue}`;
+  if (resource.status === 'offline') return uiText('离线');
+  if (resource.status !== 'online') return uiText('未测试');
+  if (!Number.isInteger(resource.activeJobs) || !Number.isInteger(resource.maxConcurrentJobs)) return uiText('在线');
+  const queue = Number.isInteger(resource.queuedJobs) ? uiText(' · 排队 {queuedJobs}', { queuedJobs: resource.queuedJobs }) : '';
+  return uiText('运行 {activeJobs}/{maxConcurrentJobs}{queue}', { activeJobs: resource.activeJobs, maxConcurrentJobs: resource.maxConcurrentJobs, queue });
 }
 
 function pickLeastBusyResource(resources) {
@@ -2356,10 +2373,10 @@ function renderSelects() {
     const taskNote = taskSelect.closest('.sim-context-panel')?.querySelector('.small-note');
     if (taskNote) {
       const task = selectedTask();
-      taskNote.textContent = `${task.hint}。点击仿真器“开始录制”生成轨迹，录制后可在评测页回放。`;
+      taskNote.textContent = uiText('{hint}。点击仿真器“开始录制”生成轨迹，录制后可在评测页回放。', { hint: task.hint });
     }
     document.querySelectorAll('[data-replay-task-link]').forEach((link) => {
-      link.textContent = `查看「${selectedTask().label}」最近回放 ↗`;
+      link.textContent = uiText('查看「{value}」最近回放 ↗', { value: selectedTask().label });
     });
   }
   if (modelSelect) {
@@ -2378,7 +2395,7 @@ function renderSelects() {
         : [{
             value: '',
             textContent:
-              state.productId === 'rdk-duck' ? '暂无 RDK Duck 模型 · 请导入 manifest' : state.productId === 'originbot' ? '暂无 OriginBot 模型 · 请导入 manifest' : '暂无模型',
+              state.productId === 'rdk-duck' ? uiText('暂无 RDK Duck 模型 · 请导入 manifest') : state.productId === 'originbot' ? uiText('暂无 OriginBot 模型 · 请导入 manifest') : uiText('暂无模型'),
           }],
       state.selectedModelId,
     );
@@ -2415,10 +2432,10 @@ function renderSelects() {
       deviceSelect,
       devices.length
         ? [
-            ...(state.deploymentSource ? [{ value: '', textContent: '请选择目标板卡' }] : []),
+            ...(state.deploymentSource ? [{ value: '', textContent: uiText('请选择目标板卡') }] : []),
             ...devices.map((device) => ({ value: device.id, textContent: device.name || device.id })),
           ]
-        : [{ value: '', textContent: '没有已登记的板卡' }],
+        : [{ value: '', textContent: uiText('没有已登记的板卡') }],
       state.selectedDeviceId,
     );
   }
@@ -2440,7 +2457,7 @@ function renderSelects() {
     if (recommended && !state.selectedComputeResourceId) state.selectedComputeResourceId = recommended.id;
     const autoOption =
       onlineServerRunners.length >= 2
-        ? [{ value: 'auto', textContent: '自动分配最空闲算力（推荐 · 平台调度）' }]
+        ? [{ value: 'auto', textContent: uiText('自动分配最空闲算力（推荐 · 平台调度）') }]
         : [];
     const currentValue =
       state.selectedComputeResourceId === 'auto' && autoOption.length
@@ -2451,38 +2468,38 @@ function renderSelects() {
     syncSelect(
       computeSelect,
       [
-        { value: '', textContent: danceGoal ? (visibleResources.length ? '请选择舞蹈训练资源' : '暂无支持舞蹈的资源') : '使用已配置的本地 Worker' },
+        { value: '', textContent: danceGoal ? (visibleResources.length ? uiText('请选择舞蹈训练资源') : uiText('暂无支持舞蹈的资源')) : uiText('使用已配置的本地 Worker') },
         ...autoOption,
         ...visibleResources.map((resource) => ({
           value: resource.id,
-          textContent: `${resource.name}${resource === recommended ? '（推荐）' : ''} · ${computeResourceLoad(resource)}`,
+          textContent: `${resource.name}${resource === recommended ? uiText('（推荐）') : ''} · ${computeResourceLoad(resource)}`,
         })),
       ],
       currentValue,
     );
   }
-  setText('model-count', models.length + ' 个 ' + selectedProductProfile().displayName + ' 模型');
-  setText('device-count', devices.length + ' 块板卡');
+  setText('model-count', uiText('{count} 个 {name} 模型', { count: models.length, name: selectedProductProfile().displayName }));
+  setText('device-count', uiText('{count} 块板卡', { count: devices.length }));
   renderProjectContext();
 }
 
 function renderComputeResources() {
   const resources = state.overview?.computeResources || [];
-  setText('compute-resource-count', resources.length + ' 个');
+  setText('compute-resource-count', uiText('{count} 个', { count: resources.length }));
   const list = $('compute-resource-list');
   if (!list) return;
   list.replaceChildren();
   if (!resources.length) {
-    const empty = document.createElement('p'); empty.className = 'empty-inline'; empty.textContent = '还没有接入 GPU。添加后可在上方训练资源中选择。'; list.append(empty); return;
+    const empty = document.createElement('p'); empty.className = 'empty-inline'; empty.textContent = uiText('还没有接入 GPU。添加后可在上方训练资源中选择。'); list.append(empty); return;
   }
   for (const resource of resources) {
     const card = document.createElement('div'); card.className = 'compute-resource-card';
-    const status = resource.status === 'online' ? '在线' : resource.status === 'offline' ? '离线' : '未测试';
+    const status = resource.status === 'online' ? uiText('在线') : resource.status === 'offline' ? uiText('离线') : uiText('未测试');
     const managed = resource.classroomShared === true;
-    card.innerHTML = `<div class="compute-resource-card-main"><strong></strong><span class="state-badge state-${resource.status === 'online' ? 'ok' : resource.status === 'offline' ? 'error' : 'neutral'}">${status}</span><small></small></div><div class="compute-resource-card-meta"></div><div class="compute-resource-card-actions"><button type="button" class="button button-ghost button-small" data-resource-action="test">重新检查</button>${managed ? '' : '<button type="button" class="button button-ghost button-small" data-resource-action="edit">编辑</button><button type="button" class="button button-ghost button-small" data-resource-action="delete">删除</button>'}</div>`; // escape-audit:allow status is a local literal ternary (在线/离线/未测试)
+    card.innerHTML = `<div class="compute-resource-card-main"><strong></strong><span class="state-badge state-${resource.status === 'online' ? 'ok' : resource.status === 'offline' ? 'error' : 'neutral'}">${status}</span><small></small></div><div class="compute-resource-card-meta"></div><div class="compute-resource-card-actions"><button type="button" class="button button-ghost button-small" data-resource-action="test">${uiText('重新检查')}</button>${managed ? '' : `<button type="button" class="button button-ghost button-small" data-resource-action="edit">${uiText('编辑')}</button><button type="button" class="button button-ghost button-small" data-resource-action="delete">${uiText('删除')}</button>`}</div>`; // escape-audit:allow status is a local literal ternary (在线/离线/未测试)
     card.querySelector('strong').textContent = resource.name;
-    card.querySelector('small').textContent = resource.tokenConfigured ? '已配置访问令牌' : '未配置访问令牌';
-    const sourceLabel = managed ? '平台共享（管理员维护）' : resource.source === 'local-agent' ? '用户本地 Agent' : resource.source === 'robogo' ? 'RoboGo 云端' : '服务器 Runner';
+    card.querySelector('small').textContent = resource.tokenConfigured ? uiText('已配置访问令牌') : uiText('未配置访问令牌');
+    const sourceLabel = managed ? uiText('平台共享（管理员维护）') : resource.source === 'local-agent' ? uiText('用户本地 Agent') : resource.source === 'robogo' ? uiText('RoboGo 云端') : uiText('服务器 Runner');
     card.querySelector('.compute-resource-card-meta').textContent = [sourceLabel, resource.gpuName, resource.cuda ? 'CUDA' : '', resource.runnerUrl,
       Number.isInteger(resource.activeJobs) ? computeResourceLoad(resource) : '',
       ['online', 'offline'].includes(resource.status) && resource.message].filter(Boolean).join(' · ');
@@ -2499,7 +2516,7 @@ function resetComputeResourceForm() {
   $('compute-resource-url').value = '';
   $('compute-resource-token').value = '';
   $('compute-resource-concurrency').value = '1';
-  $('compute-resource-save').textContent = '添加 GPU';
+  $('compute-resource-save').textContent = uiText('添加 GPU');
   $('compute-resource-cancel').hidden = true;
   setText('compute-resource-form-status', '');
 }
@@ -2513,33 +2530,33 @@ async function handleComputeResourceAction(action, resource) {
     $('compute-resource-url').value = resource.runnerUrl || '';
     $('compute-resource-token').value = '';
     $('compute-resource-concurrency').value = String(resource.maxConcurrentJobs || 1);
-    $('compute-resource-save').textContent = '保存修改'; $('compute-resource-cancel').hidden = false;
+    $('compute-resource-save').textContent = uiText('保存修改'); $('compute-resource-cancel').hidden = false;
     $('compute-resource-name').focus(); return;
   }
   try {
     if (action === 'delete') {
       const approved = await confirmAction({
-        title: '删除 GPU 资源',
-        note: `确定删除“${resource.name}”？删除后引用它的训练提交会回到服务端默认 Worker。`,
-        approveLabel: '删除',
+        title: uiText('删除 GPU 资源'),
+        note: uiText('确定删除“{name}”？删除后引用它的训练提交会回到服务端默认 Worker。', { name: resource.name }),
+        approveLabel: uiText('删除'),
       });
       if (!approved) return;
       await request('/sim2real/compute-resources/' + encodeURIComponent(resource.id), { method: 'DELETE' });
       if (state.selectedComputeResourceId === resource.id) state.selectedComputeResourceId = '';
-      showToast('GPU 资源已删除', 'success');
+      showToast(uiText('GPU 资源已删除'), 'success');
     } else if (action === 'test') {
-      setText('compute-resource-form-status', '正在测试连接…');
+      setText('compute-resource-form-status', uiText('正在测试连接…'));
       let payload;
       if (resource.source === 'local-agent') {
         const health = await fetch('http://127.0.0.1:19190/proxy/healthz', { signal: AbortSignal.timeout(3000) });
         const healthBody = await health.json().catch(() => ({}));
-        if (!health.ok || healthBody.ok !== true) throw new Error('本机 Agent 或 Worker 不可用');
+        if (!health.ok || healthBody.ok !== true) throw new Error(uiText('本机 Agent 或 Worker 不可用'));
         const device = healthBody.device || healthBody;
         const updated = await request('/sim2real/compute-resources/' + encodeURIComponent(resource.id), {
           method: 'PATCH',
           body: JSON.stringify({
             status: 'online',
-            message: '浏览器已直连本机 Agent。',
+            message: uiText('浏览器已直连本机 Agent。'),
             lastCheckedAt: new Date().toISOString(),
             ...(typeof device.gpuName === 'string' ? { gpuName: device.gpuName } : {}),
             ...(device.cuda === true || device.cuda === false ? { cuda: device.cuda } : {}),
@@ -2550,14 +2567,14 @@ async function handleComputeResourceAction(action, resource) {
       } else {
         payload = await request('/sim2real/compute-resources/' + encodeURIComponent(resource.id) + '/test', { method: 'POST' });
       }
-      showToast(payload.connected ? resource.name + ' 已连接' : resource.name + ' 连接失败', payload.connected ? 'success' : 'error');
+      showToast(payload.connected ? resource.name + uiText(' 已连接') : resource.name + uiText(' 连接失败'), payload.connected ? 'success' : 'error');
     }
     await loadOverview({ quiet: true });
   } catch (error) {
     showRecoverableError(
-      'GPU 资源操作失败',
+      uiText('GPU 资源操作失败'),
       error instanceof Error ? error.message : '',
-      '查看 GPU 状态',
+      uiText('查看 GPU 状态'),
       () => setView('resources'),
     );
   }
@@ -2572,15 +2589,15 @@ async function saveComputeResource(event) {
   const body = { name: $('compute-resource-name').value.trim(), runnerUrl, source: localAgent ? 'local-agent' : 'server-runner', maxConcurrentJobs: Number($('compute-resource-concurrency').value || 1) };
   if (!id || token) body.runnerToken = token;
   try {
-    setText('compute-resource-form-status', '保存中…');
+    setText('compute-resource-form-status', uiText('保存中…'));
     await request(id ? '/sim2real/compute-resources/' + encodeURIComponent(id) : '/sim2real/compute-resources', { method: id ? 'PATCH' : 'POST', body: JSON.stringify(body) });
-    resetComputeResourceForm(); showToast(id ? 'GPU 资源已更新' : 'GPU 资源已添加', 'success'); await loadOverview({ quiet: true });
-  } catch (error) { setText('compute-resource-form-status', error instanceof Error ? error.message : '保存失败'); }
+    resetComputeResourceForm(); showToast(id ? uiText('GPU 资源已更新') : uiText('GPU 资源已添加'), 'success'); await loadOverview({ quiet: true });
+  } catch (error) { setText('compute-resource-form-status', error instanceof Error ? error.message : uiText('保存失败')); }
 }
 
 async function autoDetectLocalGpuAgent() {
   const status = $('compute-resource-form-status');
-  setText('compute-resource-form-status', '正在查找本机 GPU Agent…');
+  setText('compute-resource-form-status', uiText('正在查找本机 GPU Agent…'));
   const candidates = ['http://127.0.0.1:19190', 'http://localhost:19190'];
   let agentBase = '';
   let payload = null;
@@ -2603,7 +2620,7 @@ async function autoDetectLocalGpuAgent() {
     }
   }
   if (!agentBase) {
-    setText('compute-resource-form-status', '未发现 Agent。请确认终端中的 Agent 进程仍在运行，然后重试。');
+    setText('compute-resource-form-status', uiText('未发现 Agent。请确认终端中的 Agent 进程仍在运行，然后重试。'));
     return;
   }
   // A freshly installed Agent has no resource card until it is configured.
@@ -2615,7 +2632,7 @@ async function autoDetectLocalGpuAgent() {
         method: 'POST',
         mode: 'cors',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ workerUrl: 'http://127.0.0.1:19091', name: '本机 GPU Agent' }),
+        body: JSON.stringify({ workerUrl: 'http://127.0.0.1:19091', name: uiText('本机 GPU Agent') }),
         signal: AbortSignal.timeout(2500),
       });
       if (configured.ok) payload = await configured.json();
@@ -2624,13 +2641,13 @@ async function autoDetectLocalGpuAgent() {
     }
   }
   const resource = payload?.resource;
-  $('compute-resource-name').value = resource?.name || '本机 GPU Agent';
+  $('compute-resource-name').value = resource?.name || uiText('本机 GPU Agent');
   $('compute-resource-url').value = `${agentBase}/proxy/train`;
   document.querySelector('.compute-resource-add')?.setAttribute('open', '');
   if (resource) {
-    setText('compute-resource-form-status', '已发现本机 Agent，点击下方「添加 GPU」完成接入。');
+    setText('compute-resource-form-status', uiText('已发现本机 Agent，点击下方「添加 GPU」完成接入。'));
   } else {
-    setText('compute-resource-form-status', '已发现 Agent，但本机 Worker 尚未连接；先启动 Local Worker，再点击下方「添加 GPU」。');
+    setText('compute-resource-form-status', uiText('已发现 Agent，但本机 Worker 尚未连接；先启动 Local Worker，再点击下方「添加 GPU」。'));
   }
 }
 
@@ -2643,21 +2660,21 @@ async function showGpuAgentInstallCommand() {
   commandNode.hidden = false;
   try {
     await navigator.clipboard.writeText(command);
-    setText('compute-resource-form-status', '安装命令已复制。请在用户电脑终端执行，完成后返回点击“自动发现本机 Agent”。');
+    setText('compute-resource-form-status', uiText('安装命令已复制。请在用户电脑终端执行，完成后返回点击“自动发现本机 Agent”。'));
   } catch {
-    setText('compute-resource-form-status', '请复制下方安装命令，在用户电脑终端执行。');
+    setText('compute-resource-form-status', uiText('请复制下方安装命令，在用户电脑终端执行。'));
   }
 }
 
 async function connectRemoteGpuThroughAgent() {
-  setText('compute-resource-form-status', '正在让本机 Agent 建立 SSH 隧道…');
+  setText('compute-resource-form-status', uiText('正在让本机 Agent 建立 SSH 隧道…'));
   try {
     const response = await fetch('http://127.0.0.1:19190/connect', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         id: 'remote-ssh-gpu',
-        name: $('compute-resource-ssh-name').value.trim() || '远程 GPU 服务器',
+        name: $('compute-resource-ssh-name').value.trim() || uiText('远程 GPU 服务器'),
         host: $('compute-resource-ssh-host').value.trim(),
         user: $('compute-resource-ssh-user').value.trim() || 'root',
         sshPort: Number($('compute-resource-ssh-port').value || 22),
@@ -2668,13 +2685,13 @@ async function connectRemoteGpuThroughAgent() {
       signal: AbortSignal.timeout(5000),
     });
     const payload = await response.json();
-    if (!response.ok || !payload.ok) throw new Error(payload.message || payload.error || 'SSH 连接失败');
-    $('compute-resource-name').value = payload.resource?.name || '远程 GPU 服务器';
+    if (!response.ok || !payload.ok) throw new Error(payload.message || payload.error || uiText('SSH 连接失败'));
+    $('compute-resource-name').value = payload.resource?.name || uiText('远程 GPU 服务器');
     $('compute-resource-url').value = 'http://127.0.0.1:19190/proxy/train';
     $('compute-resource-token').value = '';
-    setText('compute-resource-form-status', 'SSH 隧道已建立，点击“添加 GPU”保存该远程资源。');
+    setText('compute-resource-form-status', uiText('SSH 隧道已建立，点击“添加 GPU”保存该远程资源。'));
   } catch (error) {
-    setText('compute-resource-form-status', error instanceof Error ? error.message : 'SSH 连接失败');
+    setText('compute-resource-form-status', error instanceof Error ? error.message : uiText('SSH 连接失败'));
   }
 }
 
@@ -2727,12 +2744,12 @@ function renderIntegrations() {
   setText(
     'service-status',
     state.authRequired
-      ? '游客模式'
+      ? uiText('游客模式')
       : state.serviceError
-        ? '服务不可用'
+        ? uiText('服务不可用')
         : overviewReady
-          ? '独立服务在线'
-          : '检查中',
+          ? uiText('独立服务在线')
+          : uiText('检查中'),
   );
   syncServicePill();
   renderTopbarAccount(state.authRequired ? null : identity);
@@ -2744,16 +2761,16 @@ function renderIntegrations() {
   // fixed “RDK X5” title becomes misleading as soon as another board profile
   // is selected, which makes the deployment step look like a separate flow.
   setText('sidebar-kit-name', profile.kitName);
-  setText('kit-card-title', profile.displayName + ' 套件');
+  setText('kit-card-title', profile.displayName + uiText(' 套件'));
   const microduckProduct = profile.id === 'microduck';
   const kitStatusLabel = $('kit-status-label');
   const kitStatus = kitStatusLabel?.closest('.kit-status');
   if (kitStatusLabel) {
-    kitStatusLabel.textContent = model ? (model.builtin ? '参考契约' : '已登记') : '待配置';
+    kitStatusLabel.textContent = model ? (model.builtin ? uiText('参考契约') : uiText('已登记')) : uiText('待配置');
   }
   kitStatus?.classList.toggle('kit-status-ready', Boolean(model));
   kitStatus?.classList.toggle('kit-status-waiting', !model);
-  setText('hero-updated', '更新于 ' + formatDate(new Date().toISOString()));
+  setText('hero-updated', uiText('更新于 {value}', { value: formatDate(new Date().toISOString()) }));
   const simulatorLabels = SimTelemetryCore.simulatorStatusLabels(profile, browserAvailable);
   setText('status-simulator', simulatorLabels.title);
   setText('status-simulator-detail', simulatorLabels.detail);
@@ -2778,29 +2795,29 @@ function renderIntegrations() {
   const readiness = guestWorkspace
     ? {
         state: 'waiting',
-        label: '登录后可用',
-        title: '游客模式可直接仿真；登录后可保存项目、模型与训练记录。',
+        label: uiText('登录后可用'),
+        title: uiText('游客模式可直接仿真；登录后可保存项目、模型与训练记录。'),
       }
     : fullSoftwareDemoReady
     ? {
         state: 'ready',
-        label: '预检已通过',
-        title: '仿真、训练入口、台账和只读板端预检均已就绪；Canary / Live 仍需批准',
+        label: uiText('预检已通过'),
+        title: uiText('仿真、训练入口、台账和只读板端预检均已就绪；Canary / Live 仍需批准'),
       }
     : softwareDemoReady
       ? {
           state: 'demo',
-          label: '工作区可用',
+          label: uiText('工作区可用'),
           title: browserRunnable
             ? targetReady && !latestRealEvidence
-              ? '可运行仿真、录制和训练流程；尚缺真实评测证据，不能视为真机就绪'
-              : '可运行软件流程；设备只读预检尚未通过，不能视为真机就绪'
-            : '模型、台账和软件流程可用；真实设备仍需通过 Local Bridge 和板端预检',
+              ? uiText('可运行仿真、录制和训练流程；尚缺真实评测证据，不能视为真机就绪')
+              : uiText('可运行软件流程；设备只读预检尚未通过，不能视为真机就绪')
+            : uiText('模型、台账和软件流程可用；真实设备仍需通过 Local Bridge 和板端预检'),
         }
       : {
           state: 'waiting',
-          label: hasModel ? '待配置' : '待选择',
-          title: hasModel ? '请配置可用的仿真或训练后端' : '请先选择或登记模型契约',
+          label: hasModel ? uiText('待配置') : uiText('待选择'),
+          title: hasModel ? uiText('请配置可用的仿真或训练后端') : uiText('请先选择或登记模型契约'),
         };
   const readinessNode = $('workspace-readiness');
   if (readinessNode) {
@@ -2816,80 +2833,80 @@ function renderIntegrations() {
     'robogo-run-button',
     robogoRunnerAvailable
       ? robogoAccountReady
-        ? '发起 RoboGo 训练'
+        ? uiText('发起 RoboGo 训练')
         : robogoLoginRequired
-          ? '检查 RoboGo 连接'
-          : '尝试发起 RoboGo 训练'
-      : '登记 RoboGo 训练',
+          ? uiText('检查 RoboGo 连接')
+          : uiText('尝试发起 RoboGo 训练')
+      : uiText('登记 RoboGo 训练'),
   );
   setText(
     'local-run-button',
     selectedResourceReady
-      ? '使用已连接 GPU 资源'
+      ? uiText('使用已连接 GPU 资源')
       : localAuthReady
       ? local.mock
-        ? '运行 Mock 协议演示'
-        : '发起本地强化学习训练'
+        ? uiText('运行 Mock 协议演示')
+        : uiText('发起本地强化学习训练')
       : localConfigured
-        ? '修复本地训练 worker'
-        : '登记本地训练 worker',
+        ? uiText('修复本地训练 worker')
+        : uiText('登记本地训练 worker'),
   );
   const localRunButton = $('local-run-button');
   if (localRunButton) {
     localRunButton.title = selectedResourceReady
-      ? '向已测试的 GPU 训练资源提交 PPO / SAC 任务'
+      ? uiText('向已测试的 GPU 训练资源提交 PPO / SAC 任务')
       : local.mock
-      ? '仅验证训练协议和运行台账，不生成可部署模型'
+      ? uiText('仅验证训练协议和运行台账，不生成可部署模型')
       : localAuthReady
-        ? '向已配置的本地强化学习 worker 提交 PPO / SAC 任务'
+        ? uiText('向已配置的本地强化学习 worker 提交 PPO / SAC 任务')
         : localConfigured
-          ? '本地 worker 已登记，但认证配置未就绪；请补充至少 32 字节随机 bearer token'
-          : '当前没有可用的本地强化学习 worker';
+          ? uiText('本地 worker 已登记，但认证配置未就绪；请补充至少 32 字节随机 bearer token')
+          : uiText('当前没有可用的本地强化学习 worker');
   }
   setText(
     'status-robogo',
     selectedResourceReady
-      ? 'GPU 资源已连接'
+      ? uiText('GPU 资源已连接')
       : localReady
       ? local.mock
-        ? '本地 Mock 已连接'
-        : '本地训练已连接'
+        ? uiText('本地 Mock 已连接')
+        : uiText('本地训练已连接')
       : localConfigured && localReachable
-        ? '本地 worker 检查失败'
+        ? uiText('本地 worker 检查失败')
         : localConfigured && !localAuthReady
-          ? '本地 worker 认证待修复'
+          ? uiText('本地 worker 认证待修复')
           : localConfigured
-            ? '本地 worker 不可达'
+            ? uiText('本地 worker 不可达')
           : robogo.state === 'ready'
-            ? 'RoboGo 已连接'
+            ? uiText('RoboGo 已连接')
             : robogo.state === 'login_required'
-              ? '登录后连接 RoboGo'
-              : '本地 / RoboGo 未配置',
+              ? uiText('登录后连接 RoboGo')
+              : uiText('本地 / RoboGo 未配置'),
   );
   setText(
     'status-robogo-detail',
     selectedResourceReady
-      ? `${selectedComputeResource?.name || '所选 GPU'} 已通过连接测试。`
+      ? uiText('{value} 已通过连接测试。', { value: selectedComputeResource?.name || uiText('所选 GPU') })
       : localConfigured
-        ? local.message || local.reason || '本地 worker 状态未知'
-      : robogo.message || local.reason || '只读读取训练资源',
+        ? local.message || local.reason || uiText('本地 worker 状态未知')
+      : robogo.message || local.reason || uiText('只读读取训练资源'),
   );
   const storageLabel = guestWorkspace
-    ? '登录后可用'
+    ? uiText('登录后可用')
     : !storageKnown
-      ? '检查中'
+      ? uiText('检查中')
       : storage.writable
-        ? '台账可写'
-        : '需要共享存储';
+        ? uiText('台账可写')
+        : uiText('需要共享存储');
   setText('status-storage', storageLabel);
   setText('status-storage-card', storageLabel);
   setText(
     'status-storage-detail',
     guestWorkspace
-      ? '游客模式不读取台账；登录后按账号隔离。'
+      ? uiText('游客模式不读取台账；登录后按账号隔离。')
       : storageKnown
-        ? storage.message || '状态按账号隔离'
-        : '正在读取台账状态',
+        ? storage.message || uiText('状态按账号隔离')
+        : uiText('正在读取台账状态'),
   );
   const contextHealth = $('context-health');
   const contextState = !overviewReady || !storageKnown ? 'waiting' : storageReady ? 'ready' : 'blocked';
@@ -2914,56 +2931,56 @@ function renderIntegrations() {
         : localConfigured || selectedResourceReady
           ? 'error'
           : 'blocked',
-    localReady || robogoReady ? '训练后端可用' : '训练后端待配置',
+    localReady || robogoReady ? uiText('训练后端可用') : uiText('训练后端待配置'),
   );
   setStatusSurface(
     boardCard,
     !overviewReady ? 'waiting' : targetReady ? 'ready' : device ? 'partial' : 'blocked',
-    device ? (targetReady ? '目标设备预检通过' : '目标设备待预检') : '尚未选择目标设备',
+    device ? (targetReady ? uiText('目标设备预检通过') : uiText('目标设备待预检')) : uiText('尚未选择目标设备'),
   );
   setStatusSurface(
     storageCard,
     !storageKnown ? 'waiting' : storageReady ? 'ready' : 'blocked',
-    storageReady ? '台账可写' : '需要共享存储',
+    storageReady ? uiText('台账可写') : uiText('需要共享存储'),
   );
   const actionHint = state.runSubmitting
-    ? ['waiting', '正在提交运行请求…']
+    ? ['waiting', uiText('正在提交运行请求…')]
     : guestWorkspace
-      ? ['waiting', '游客模式 · 登录后可发起训练、保存模型与查看运行进度。']
+      ? ['waiting', uiText('游客模式 · 登录后可发起训练、保存模型与查看运行进度。')]
     : !overviewReady
-      ? ['waiting', '正在读取模型、项目和训练后端状态…']
+      ? ['waiting', uiText('正在读取模型、项目和训练后端状态…')]
     : !model
-      ? ['blocked', '请先在“模型契约”中载入并登记一个模型。']
+      ? ['blocked', uiText('请先在“模型契约”中载入并登记一个模型。')]
       : !storageReady
-        ? ['blocked', '台账不可写；训练和登记操作已阻断，请先配置共享存储。']
+        ? ['blocked', uiText('台账不可写；训练和登记操作已阻断，请先配置共享存储。')]
         : !hasRunnablePath
-          ? ['blocked', '没有可用的训练后端；先接入本地 Worker、GPU 资源或 RoboGo。']
+          ? ['blocked', uiText('没有可用的训练后端；先接入本地 Worker、GPU 资源或 RoboGo。')]
           : ['ready', [
-            browserRunnable ? '浏览器回放' : '',
-            localReady ? '本地 Worker 训练' : '',
-            robogoReady ? 'RoboGo 训练' : '',
-          ].filter(Boolean).join('、') + '可用。'];
+            browserRunnable ? uiText('浏览器回放') : '',
+            localReady ? uiText('本地 Worker 训练') : '',
+            robogoReady ? uiText('RoboGo 训练') : '',
+          ].filter(Boolean).join('、') + uiText('可用。')];
   setActionHint('run-action-hint', actionHint[0], actionHint[1]);
   $('browser-run-button')?.toggleAttribute('disabled', state.runSubmitting || !browserRunnable);
   $('browser-run-button')?.setAttribute(
     'title',
     guestWorkspace
-      ? '请先登录工作区后再发起训练与回放任务'
+      ? uiText('请先登录工作区后再发起训练与回放任务')
       : !browserAvailable
-        ? '当前产品线尚未配置浏览器仿真适配器'
+        ? uiText('当前产品线尚未配置浏览器仿真适配器')
         : !model
-          ? '请先选择模型'
+          ? uiText('请先选择模型')
           : !model.builtin
-            ? '浏览器仿真只运行官方参考策略；登记模型请使用本地 worker 或 RoboGo'
+            ? uiText('浏览器仿真只运行官方参考策略；登记模型请使用本地 worker 或 RoboGo')
             : '',
   );
   $('contract-run-button')?.setAttribute(
     'title',
-    guestWorkspace ? '请先登录后校验模型契约' : !model ? '请先选择或登记模型版本' : '校验当前模型的观测、动作与设备契约',
+    guestWorkspace ? uiText('请先登录后校验模型契约') : !model ? uiText('请先选择或登记模型版本') : uiText('校验当前模型的观测、动作与设备契约'),
   );
   $('robogo-run-button')?.setAttribute(
     'title',
-    guestWorkspace ? '请先登录后使用云端算力训练' : !model ? '请先选择或登记模型版本' : '通过 RoboGo 提交训练任务',
+    guestWorkspace ? uiText('请先登录后使用云端算力训练') : !model ? uiText('请先选择或登记模型版本') : uiText('通过 RoboGo 提交训练任务'),
   );
   renderBoard();
   $('contract-run-button')?.toggleAttribute('disabled', state.runSubmitting || !model);
@@ -2972,24 +2989,24 @@ function renderIntegrations() {
   if (configSubmit) {
     setText('training-config-context', state.productId === 'originman'
       ? (guestWorkspace
-        ? '游客模式 · OriginMan 参考动作库编舞（可先 3D 预览，登录后提交训练）'
-        : 'OriginMan · 参考动作库编舞与跟跳训练（50 Hz · PPO）')
+        ? uiText('游客模式 · OriginMan 参考动作库编舞（可先 3D 预览，登录后提交训练）')
+        : uiText('OriginMan · 参考动作库编舞与跟跳训练（50 Hz · PPO）'))
       : guestWorkspace
-        ? `游客模式 · ${selectedProductProfile().displayName}（登录后可提交训练）`
+        ? uiText('游客模式 · {value}（登录后可提交训练）', { value: selectedProductProfile().displayName })
         : model
           ? `${model.manifest?.displayName || model.id} · ${selectedTask().label}`
-          : '尚未选择模型');
-    configSubmit.textContent = state.runSubmitting ? '正在提交…' : '检查并提交训练';
+          : uiText('尚未选择模型'));
+    configSubmit.textContent = state.runSubmitting ? uiText('正在提交…') : uiText('检查并提交训练');
     const resource = localTrainingResource($('training-engine')?.value);
     setText('training-config-submit-hint', guestWorkspace
-      ? '请先登录工作区后再提交训练任务。'
-      : !model ? '先选择模型或登记契约。'
-      : !storageReady ? '工作区存储尚不可写。'
-        : !(resource?.status === 'online' || localReady) ? '请选择可用的训练资源，或打开其他训练方式。'
-          : !resource && local.mock ? '当前算力为 Mock，仅验证流程，训练结束后没有回放。' : '');
+      ? uiText('请先登录工作区后再提交训练任务。')
+      : !model ? uiText('先选择模型或登记契约。')
+      : !storageReady ? uiText('工作区存储尚不可写。')
+        : !(resource?.status === 'online' || localReady) ? uiText('请选择可用的训练资源，或打开其他训练方式。')
+          : !resource && local.mock ? uiText('当前算力为 Mock，仅验证流程，训练结束后没有回放。') : '');
     configSubmit.disabled = state.runSubmitting || guestWorkspace || !model || !storageReady ||
       !(resource ? resource.status === 'online' : localReady);
-    configSubmit.title = guestWorkspace ? '请先登录工作区后再提交训练' : '';
+    configSubmit.title = guestWorkspace ? uiText('请先登录工作区后再提交训练') : '';
   }
   $('robogo-run-button')?.toggleAttribute('disabled', state.runSubmitting || !model || !storageReady || !robogoRunnerAvailable);
   const simulatorFrame = $('simulator-frame');
@@ -2997,14 +3014,14 @@ function renderIntegrations() {
   const simulatorLiveLabel = $('simulator-live-label');
   const simulatorLiveText = $('simulator-live-text');
   const simulatorRuntimeLabel = $('simulator-runtime-label');
-  if (simulatorTitle) simulatorTitle.textContent = microduckProduct ? 'MicroDuck 仿真场' : originbotProduct ? 'OriginBot 仿真适配器' : 'RDK Duck 仿真适配器';
-  if (simulatorFrame) simulatorFrame.title = microduckProduct ? 'MicroDuck 浏览器仿真' : originbotProduct ? 'OriginBot 仿真适配器状态' : 'RDK Duck 仿真适配器状态';
+  if (simulatorTitle) simulatorTitle.textContent = microduckProduct ? uiText('MicroDuck 仿真场') : originbotProduct ? uiText('OriginBot 仿真适配器') : uiText('RDK Duck 仿真适配器');
+  if (simulatorFrame) simulatorFrame.title = microduckProduct ? uiText('MicroDuck 浏览器仿真') : originbotProduct ? uiText('OriginBot 仿真适配器状态') : uiText('RDK Duck 仿真适配器状态');
   if (simulatorLiveText) {
     simulatorLiveText.textContent = browserAvailable
-      ? '参考策略可用'
+      ? uiText('参考策略可用')
       : microduckProduct
-        ? '资源待挂载'
-        : originbotProduct ? '使用本地或外部 OriginBot 适配器' : '适配器待配置';
+        ? uiText('资源待挂载')
+        : originbotProduct ? uiText('使用本地或外部 OriginBot 适配器') : uiText('适配器待配置');
   }
   simulatorLiveLabel?.classList.toggle('is-ready', browserAvailable);
   simulatorLiveLabel?.classList.toggle('is-waiting', !browserAvailable);
@@ -3012,8 +3029,8 @@ function renderIntegrations() {
     simulatorRuntimeLabel.textContent = browserAvailable
       ? 'MuJoCo WASM · 50Hz'
       : microduckProduct
-        ? '资源状态 · 需挂载'
-        : '无浏览器适配器';
+        ? uiText('资源状态 · 需挂载')
+        : uiText('无浏览器适配器');
   }
   const simulatorFallback = document.querySelector('.simulator-fallback');
   const simulatorProductGate = $('simulator-product-gate');
@@ -3053,24 +3070,24 @@ function renderIntegrations() {
   $('microduck-footer-item')?.toggleAttribute('hidden', !microduckProduct);
   if (simulatorGateTitle) {
     simulatorGateTitle.textContent = microduckMissing
-      ? 'MicroDuck 仿真资源尚未挂载'
+      ? uiText('MicroDuck 仿真资源尚未挂载')
       : originbotProduct
-        ? 'OriginBot 浏览器仿真已就绪'
-        : 'RDK Duck 仿真适配器待配置';
+        ? uiText('OriginBot 浏览器仿真已就绪')
+        : uiText('RDK Duck 仿真适配器待配置');
   }
   if (simulatorGateCopy) {
     simulatorGateCopy.textContent = microduckMissing
-      ? '当前源码不内置上游静态包；请先按部署说明挂载经过审核的 release，再回到这里开始录制。'
+      ? uiText('当前源码不内置上游静态包；请先按部署说明挂载经过审核的 release，再回到这里开始录制。')
       : originbotProduct
-        ? '可直接在浏览器中生成 OriginBot 轨迹；真实设备连接、数据采集和部署预检在后续步骤完成。'
-      : '当前产品线不会复用 MicroDuck 的浏览器场景。先准备真实契约 manifest 或本地 headless 仿真 worker；连接真机是部署前的后续步骤。';
+        ? uiText('可直接在浏览器中生成 OriginBot 轨迹；真实设备连接、数据采集和部署预检在后续步骤完成。')
+      : uiText('当前产品线不会复用 MicroDuck 的浏览器场景。先准备真实契约 manifest 或本地 headless 仿真 worker；连接真机是部署前的后续步骤。');
   }
   if (simulatorGateTrain) simulatorGateTrain.hidden = microduckMissing;
   if (simulatorGateTrain && originbotProduct) {
-    simulatorGateTrain.textContent = '使用默认模板开始 →';
-    simulatorGateTrain.title = '进入训练页，直接使用内置 OriginBot starter manifest；也可在那里替换为自己的 manifest';
+    simulatorGateTrain.textContent = uiText('使用默认模板开始 →');
+    simulatorGateTrain.title = uiText('进入训练页，直接使用内置 OriginBot starter manifest；也可在那里替换为自己的 manifest');
   } else if (simulatorGateTrain) {
-    simulatorGateTrain.textContent = '去训练与模型 →';
+    simulatorGateTrain.textContent = uiText('去训练与模型 →');
     simulatorGateTrain.removeAttribute('title');
   }
   if (simulatorGateInstall) {
@@ -3083,29 +3100,29 @@ function renderIntegrations() {
   setText(
     'simulator-run-status',
     browserAvailable
-      ? '参考策略可用'
+      ? uiText('参考策略可用')
       : microduckProduct
-        ? '资源待挂载'
+        ? uiText('资源待挂载')
         : originbotProduct
-          ? 'OriginBot 浏览器仿真'
-        : '适配器待配置',
+          ? uiText('OriginBot 浏览器仿真')
+        : uiText('适配器待配置'),
   );
   const evidenceStatus = $('simulator-evidence-status');
   const browserEvidence = state.telemetry?.source === 'browser-microduck';
   evidenceStatus?.classList.toggle('is-ready', browserEvidence);
   if (evidenceStatus) {
     evidenceStatus.textContent = browserEvidence
-      ? `已同步 ${state.telemetry.summary.sampleCount} 帧到评测证据`
-      : '录制后自动同步到评测证据';
+      ? uiText('已同步 {sampleCount} 帧到评测证据', { sampleCount: state.telemetry.summary.sampleCount })
+      : uiText('录制后自动同步到评测证据');
   }
   // Engine-side scenes (multi-duck football, balance rigs) never appear in the
   // single-duck browser sandbox. Repeat that next to the canvas, not only in
   // the task selector note, or the task switch reads as a no-op.
   const sceneNote = $('simulator-scene-note');
   if (sceneNote) sceneNote.hidden = !selectedTask().scene;
-  setText('status-board', device ? device.boardPlatform || '待探测板型' : '尚未选择板卡');
-  setText('status-board-detail', device ? device.status || '设备状态未知' : '真机流程需要先连接设备');
-  setText('status-board-action', device ? '打开设备管理 →' : '去连接设备 →');
+  setText('status-board', device ? device.boardPlatform || uiText('待探测板型') : uiText('尚未选择板卡'));
+  setText('status-board-detail', device ? device.status || uiText('设备状态未知') : uiText('真机流程需要先连接设备'));
+  setText('status-board-action', device ? uiText('打开设备管理 →') : uiText('去连接设备 →'));
   const boardIcon = $('status-board-icon');
   if (boardIcon) {
     boardIcon.classList.remove('status-icon-green', 'status-icon-blue', 'status-icon-orange');
@@ -3117,10 +3134,10 @@ function renderIntegrations() {
           : 'status-icon-orange',
     );
     boardIcon.title = targetReady
-      ? '只读板端预检已通过'
+      ? uiText('只读板端预检已通过')
       : device?.boardPlatform
-        ? '板型已探测，等待只读预检'
-        : '尚未探测板型';
+        ? uiText('板型已探测，等待只读预检')
+        : uiText('尚未探测板型');
   }
 
   const robogoBadge = $('robogo-state-badge');
@@ -3137,18 +3154,18 @@ function renderIntegrations() {
     'robogo-message',
     localConfigured
       ? [
-          local.message || local.reason || '本地 worker 状态未知',
+          local.message || local.reason || uiText('本地 worker 状态未知'),
           Number.isInteger(local.maxConcurrentJobs)
-            ? `并发 ${local.activeJobs ?? 0}/${local.maxConcurrentJobs}`
+            ? uiText('并发 {value}/{maxConcurrentJobs}', { value: local.activeJobs ?? 0, maxConcurrentJobs: local.maxConcurrentJobs })
             : '',
-          Number.isInteger(local.queuedJobs) ? `排队 ${local.queuedJobs}` : '',
+          Number.isInteger(local.queuedJobs) ? uiText('排队 {queuedJobs}', { queuedJobs: local.queuedJobs }) : '',
           Array.isArray(local.engines) && local.engines.length
-            ? `引擎 ${local.engines.join(' / ')}`
+            ? uiText('引擎 {value}', { value: local.engines.join(' / ') })
             : '',
         ]
           .filter(Boolean)
           .join(' · ')
-      : robogo.message || '本地 / RoboGo 训练后端不可用',
+      : robogo.message || uiText('本地 / RoboGo 训练后端不可用'),
   );
   // Engine selector honesty: a specific engine selection needs the worker to
   // actually route to that engine. Dim the option (and say why) when the
@@ -3168,16 +3185,17 @@ function renderIntegrations() {
         'option[value="isaac-lab"]',
     )) {
       const known = engineKnown(option.value);
+      const workerMarker = uiText(' · worker 未注册');
       option.disabled = !known;
       option.textContent = known
-        ? option.textContent.replace(' · worker 未注册', '')
-        : option.textContent.includes(' · worker 未注册')
+        ? option.textContent.replace(workerMarker, '')
+        : option.textContent.includes(workerMarker)
           ? option.textContent
-          : `${option.textContent} · worker 未注册`;
+          : uiText('{textContent} · worker 未注册', { textContent: option.textContent });
     }
   }
-  setText('robogo-board-label', localConfigured ? '运行中任务' : '可见算力资源');
-  setText('robogo-machine-label', localConfigured ? '排队任务' : '开发机');
+  setText('robogo-board-label', localConfigured ? uiText('运行中任务') : uiText('可见算力资源'));
+  setText('robogo-machine-label', localConfigured ? uiText('排队任务') : uiText('开发机'));
   setText('robogo-board-count', localConfigured ? local.activeJobs ?? '—' : robogo.availableBoardCount ?? '—');
   setText('robogo-machine-count', localConfigured ? local.queuedJobs ?? '—' : robogo.developmentMachineCount ?? '—');
 }
@@ -3189,63 +3207,63 @@ function renderIntegrations() {
 const ENGINE_CAPABILITIES = Object.freeze({
   'starter-ppo': {
     name: 'starter-ppo',
-    badges: ['运动学', 'CPU 友好', '部署链路同构'],
-    desc: '解析运动学（单轮运动 + 执行器滞后/延迟域随机化），不模拟接触；训练快、门控与板载评测同构。',
+    badges: [uiText('运动学'), uiText('CPU 友好'), uiText('部署链路同构')],
+    desc: uiText('解析运动学（单轮运动 + 执行器滞后/延迟域随机化），不模拟接触；训练快、门控与板载评测同构。'),
   },
   'mjx-ppo': {
     name: 'MJX',
-    badges: ['MuJoCo 接触动力学', '墙/障碍物理', '物理级域随机化'],
-    desc: 'MuJoCo-MJX 真实接触动力学：墙面碰撞、mocap 球障碍、伺服力矩饱和与摩擦系数逐环境随机化。',
+    badges: [uiText('MuJoCo 接触动力学'), uiText('墙/障碍物理'), uiText('物理级域随机化')],
+    desc: uiText('MuJoCo-MJX 真实接触动力学：墙面碰撞、mocap 球障碍、伺服力矩饱和与摩擦系数逐环境随机化。'),
   },
   'visual-ppo': {
     name: 'visual-ppo',
-    badges: ['像素观测', '顶置相机 48×48', 'CPU MuJoCo'],
-    desc: '观测是 MuJoCo 渲染的真实顶置相机灰度图 + 4 维本体感觉；CNN 策略端到端从像素学导航（cpu-mujoco-vision）。',
+    badges: [uiText('像素观测'), uiText('顶置相机 48×48'), 'CPU MuJoCo'],
+    desc: uiText('观测是 MuJoCo 渲染的真实顶置相机灰度图 + 4 维本体感觉；CNN 策略端到端从像素学导航（cpu-mujoco-vision）。'),
   },
   'dm-control-ppo': {
     name: 'dm-control-ppo',
-    badges: ['dm_env 生态', 'CPU MuJoCo', 'TimeStep 协议'],
-    desc: 'DeepMind dm_control 环境协议（rl.control.Environment/Task 钩子）驱动共享 MuJoCo 场景；同一 8D 板载观测与质量门（dm-control-mujoco）。',
+    badges: [uiText('dm_env 生态'), 'CPU MuJoCo', uiText('TimeStep 协议')],
+    desc: uiText('DeepMind dm_control 环境协议（rl.control.Environment/Task 钩子）驱动共享 MuJoCo 场景；同一 8D 板载观测与质量门（dm-control-mujoco）。'),
   },
   'microduck-rl': {
     name: 'microduck-rl',
-    badges: ['mjlab 并行物理', 'CUDA', '万级环境'],
-    desc: 'mjlab GPU 并行物理 + rsl-rl PPO，面向服务器级批量训练（需 CUDA worker 注册）。',
+    badges: [uiText('mjlab 并行物理'), 'CUDA', uiText('万级环境')],
+    desc: uiText('mjlab GPU 并行物理 + rsl-rl PPO，面向服务器级批量训练（需 CUDA worker 注册）。'),
   },
   'microduck-recurrent': {
     name: 'microduck-recurrent',
-    badges: ['循环 LSTM 256', '五类代理任务', 'h/c 状态导出'],
-    desc: '循环网络训练器：存储状态 BPTT 的循环 PPO，覆盖篮球/高跷/球面平衡、秋千泵动与梯杆攀爬五类代理任务，导出 obs 61 + h/c -> 14 动作的循环 ONNX，直接通过 microduck-eval 的循环装载验收；评测侧已可给存活率结论，质量级训练走 GPU runner。',
+    badges: [uiText('循环 LSTM 256'), uiText('五类代理任务'), uiText('h/c 状态导出')],
+    desc: uiText('循环网络训练器：存储状态 BPTT 的循环 PPO，覆盖篮球/高跷/球面平衡、秋千泵动与梯杆攀爬五类代理任务，导出 obs 61 + h/c -> 14 动作的循环 ONNX，直接通过 microduck-eval 的循环装载验收；评测侧已可给存活率结论，质量级训练走 GPU runner。'),
   },
   'microduck-football': {
     name: 'microduck-football',
-    badges: ['MuJoCo 足球', 'MicroDuck 61D→14D', '非对称 critic', 'CUDA 并行'],
-    desc: '平台原生足球任务：单鸭射门、2v2、3v3 共享训练协议，MuJoCo 批量环境；支持非对称 actor-critic（critic 读取球真值，actor 接口不变，请求 training.asymmetric 开启）；高层任务状态机（搜索→绕球→对准→射门）见 engines/microduck-football/task_machine.py。',
+    badges: [uiText('MuJoCo 足球'), 'MicroDuck 61D→14D', uiText('非对称 critic'), uiText('CUDA 并行')],
+    desc: uiText('平台原生足球任务：单鸭射门、2v2、3v3 共享训练协议，MuJoCo 批量环境；支持非对称 actor-critic（critic 读取球真值，actor 接口不变，请求 training.asymmetric 开启）；高层任务状态机（搜索→绕球→对准→射门）见 engines/microduck-football/task_machine.py。'),
   },
   'mjlab-rsl-rl': {
     name: 'mjlab-rsl-rl',
-    badges: ['mjlab 物理', 'rsl-rl PPO', 'CUDA'],
-    desc: 'mjlab 真物理 + rsl-rl 生产级 PPO；无 mjlab 时诚实回退 starter-kinematic 并如实标注（结果永不混淆）。',
+    badges: [uiText('mjlab 物理'), 'rsl-rl PPO', 'CUDA'],
+    desc: uiText('mjlab 真物理 + rsl-rl 生产级 PPO；无 mjlab 时诚实回退 starter-kinematic 并如实标注（结果永不混淆）。'),
   },
   act: {
     name: 'ACT',
-    badges: ['模仿学习', 'k 步动作块', 'CPU 友好'],
-    desc: '示教轨迹上的 ACT（Zhao et al. 2023）：Transformer 编解码 + CVAE 隐变量 + 时序集成，导出可验证的集成 ONNX；需要带 episode 边界的录制数据。',
+    badges: [uiText('模仿学习'), uiText('k 步动作块'), uiText('CPU 友好')],
+    desc: uiText('示教轨迹上的 ACT（Zhao et al. 2023）：Transformer 编解码 + CVAE 隐变量 + 时序集成，导出可验证的集成 ONNX；需要带 episode 边界的录制数据。'),
   },
   'diffusion-policy': {
     name: 'Diffusion Policy',
-    badges: ['模仿学习', '扩散动作分块', '多模态示教'],
-    desc: '示教轨迹上的 Diffusion Policy（Chi et al. 2023，CNN 版式）：条件 1D UNet 去噪器 + DDPM 采样，整个反向去噪循环固化为一张 ONNX；两位示教者风格不同时不会被平均成谁都没做过的动作。',
+    badges: [uiText('模仿学习'), uiText('扩散动作分块'), uiText('多模态示教')],
+    desc: uiText('示教轨迹上的 Diffusion Policy（Chi et al. 2023，CNN 版式）：条件 1D UNet 去噪器 + DDPM 采样，整个反向去噪循环固化为一张 ONNX；两位示教者风格不同时不会被平均成谁都没做过的动作。'),
   },
   smolvla: {
     name: 'SmolVLA',
-    badges: ['VLA 参考', 'CPU 规划 / CUDA 全量', 'LeRobot 生态'],
-    desc: 'SmolVLA（LeRobot 社区 VLA，450M）参考适配：CPU 栈上产出诚实标注的训练计划（dry-run），完整训练需注册 CUDA worker；本机缺训练栈时明确拒绝而不是假装训练。',
+    badges: [uiText('VLA 参考'), uiText('CPU 规划 / CUDA 全量'), uiText('LeRobot 生态')],
+    desc: uiText('SmolVLA（LeRobot 社区 VLA，450M）参考适配：CPU 栈上产出诚实标注的训练计划（dry-run），完整训练需注册 CUDA worker；本机缺训练栈时明确拒绝而不是假装训练。'),
   },
   'isaac-lab': {
     name: 'isaac-lab',
-    badges: ['Isaac Lab 上游', 'CUDA 主机', '回放 + MuJoCo sim2sim'],
-    desc: '逐字驱动上游 Isaac Lab 工作区（训练 → 引擎内回放 play.py → MuJoCo sim2sim 交叉验证，RPO 教程流水线）；需 RDK_ISAAC_LAB_ROOT 的 CUDA 主机注册，缺失时诚实拒绝不回退（physicsBackend=isaac-lab）。',
+    badges: [uiText('Isaac Lab 上游'), uiText('CUDA 主机'), uiText('回放 + MuJoCo sim2sim')],
+    desc: uiText('逐字驱动上游 Isaac Lab 工作区（训练 → 引擎内回放 play.py → MuJoCo sim2sim 交叉验证，RPO 教程流水线）；需 RDK_ISAAC_LAB_ROOT 的 CUDA 主机注册，缺失时诚实拒绝不回退（physicsBackend=isaac-lab）。'),
   },
 });
 
@@ -3287,22 +3305,22 @@ function renderTaskEngineCompatibility() {
   const mismatch = Boolean(required && engine && engine !== required);
   note.hidden = !mismatch;
   if (mismatch) {
-    note.textContent = `任务「${task.label}」的训练场景由 ${required} 引擎实现；当前训练引擎为「${engine}」，不包含该场景。如需训练此任务，请改选 ${required}。`;
+    note.textContent = uiText('任务「{label}」的训练场景由 {required} 引擎实现；当前训练引擎为「{engine}」，不包含该场景。如需训练此任务，请改选 {required2}。', { label: task.label, required, engine, required2: required });
   }
 }
 
 function renderModel() {
   const model = selectedModel();
   const product = selectedProductProfile();
-  setText('contract-panel-tip', `推荐：载入 ${product.displayName} 模板 → 登记版本`);
-  setText('template-button', `载入 ${product.displayName} 模板`);
+  setText('contract-panel-tip', uiText('推荐：载入 {displayName} 模板 → 登记版本', { displayName: product.displayName }));
+  setText('template-button', uiText('载入 {displayName} 模板', { displayName: product.displayName }));
   const summary = $('model-summary');
   const artifacts = $('artifact-list');
   const compatibility = $('compatibility-list');
   if (!model) {
     state.model = null;
     document.querySelector('#model-details-fold')?.setAttribute('open', '');
-    if (summary) summary.innerHTML = `<div class="model-empty-guide"><strong>还没有 ${escapeHtml(product.displayName)} 模型</strong><span>展开上方“登记模型”，载入模板并登记版本。</span><button class="button button-primary button-small" type="button" data-empty-model-action>载入 ${escapeHtml(product.displayName)} 模型 →</button></div>`;
+    if (summary) summary.innerHTML = `<div class="model-empty-guide"><strong>${uiText('还没有 {name} 模型', { name: escapeHtml(product.displayName) })}</strong><span>${uiText('展开上方“登记模型”，载入模板并登记版本。')}</span><button class="button button-primary button-small" type="button" data-empty-model-action>${uiText('载入 {name} 模型 →', { name: escapeHtml(product.displayName) })}</button></div>`;
     summary?.querySelector('[data-empty-model-action]')?.addEventListener('click', () => {
       document.querySelector('#contract-fold')?.setAttribute('open', '');
       document.querySelector('#template-button')?.click();
@@ -3319,12 +3337,12 @@ function renderModel() {
   const manifest = model.manifest || {};
   if (summary) {
     const note = model.builtin
-      ? '官方参考模型：浏览器仿真入口已固定。'
-      : manifest.metadata?.notes || '用户登记模型，等待契约与制品检查。';
+      ? uiText('官方参考模型：浏览器仿真入口已固定。')
+      : manifest.metadata?.notes || uiText('用户登记模型，等待契约与制品检查。');
     const bundle = manifest.simulator?.policyBundle;
     const bundleText =
       Array.isArray(bundle?.policies) && bundle.policies.length
-        ? '<div class="policy-bundle"><span class="bundle-label">策略包</span>' +
+        ? '<div class="policy-bundle"><span class="bundle-label">' + uiText('策略包') + '</span>' +
           bundle.policies
             .map(
               (policy) =>
@@ -3357,19 +3375,19 @@ function renderModel() {
       row.dataset.state = presentation.key;
       const runtimeLabel =
         artifact.runtime === 'cpu-onnx'
-          ? 'CPU ONNX · 单线程'
+          ? uiText('CPU ONNX · 单线程')
           : artifact.runtime === 'bpu'
             ? 'BPU'
-            : '运行时待声明';
+            : uiText('运行时待声明');
       const workloadLabel =
         artifact.workload === 'locomotion'
-          ? '运控'
+          ? uiText('运控')
           : artifact.workload === 'perception'
-            ? '感知'
-            : artifact.workload || '通用';
+            ? uiText('感知')
+            : artifact.workload || uiText('通用');
       row.innerHTML =
         '<span class="artifact-row-main"><span class="artifact-name">' +
-        escapeHtml(presentation.placeholder ? '训练策略 · 按 Run 生成' : artifact.name || artifact.id) +
+        escapeHtml(presentation.placeholder ? uiText('训练策略 · 按 Run 生成') : artifact.name || artifact.id) +
         '</span><span class="artifact-meta">' +
         escapeHtml(artifact.role || '') +
         ' · ' +
@@ -3405,13 +3423,13 @@ function renderModel() {
         )
         .join('');
       const blockedNote = blockedBoards.length
-        ? `<span class="compatibility-note">其余 ${escapeHtml(String(blockedBoards.length))} 个板卡未登记兼容目标</span>`
+        ? `<span class="compatibility-note">${uiText('其余 {count} 个板卡未登记兼容目标', { count: escapeHtml(String(blockedBoards.length)) })}</span>`
         : '';
-      summary.innerHTML = `<span class="compatibility-summary-label">可上板</span>${chips}${blockedNote}`; // escape-audit:allow chips/blockedNote are built only from escapeHtml-wrapped values and a fixed label
+      summary.innerHTML = `<span class="compatibility-summary-label">${uiText('可上板')}</span>${chips}${blockedNote}`; // escape-audit:allow chips/blockedNote are built only from escapeHtml-wrapped values and a fixed label
     } else {
       summary.innerHTML =
-        '<span class="compatibility-summary-label">暂无可上板卡</span>' +
-        '<span class="compatibility-note">当前模型未登记任何兼容的板端目标</span>';
+        '<span class="compatibility-summary-label">' + uiText('暂无可上板卡') + '</span>' +
+        '<span class="compatibility-note">' + uiText('当前模型未登记任何兼容的板端目标') + '</span>';
     }
     compatibility.append(summary);
 
@@ -3429,7 +3447,7 @@ function renderModel() {
         })
         .join('');
       detail.innerHTML =
-        `<summary>各板卡未兼容原因（${escapeHtml(String(distinctReasons.length))}）</summary><ul class="compatibility-reasons">` +
+        `<summary>${uiText('各板卡未兼容原因（{count}）', { count: escapeHtml(String(distinctReasons.length)) })}</summary><ul class="compatibility-reasons">` +
         reasonLines +
         '</ul>'; // escape-audit:allow reasonLines is built only from escapeHtml-wrapped values
       compatibility.append(detail);
@@ -3444,7 +3462,7 @@ function renderActionLibrary() {
   const task = selectedTask();
   setText('task-context-note', taskContextNote(task));
   const heading = root.closest('.sim-action-library')?.querySelector('.sim-action-library-heading strong');
-  if (heading) heading.textContent = `当前任务 · ${task.label}`;
+  if (heading) heading.textContent = uiText('当前任务 · {label}', { label: task.label });
   const taskStatus = $('sim-action-task-status');
   const simulator = state.model?.manifest?.simulator || {};
   // Runtime/UI controls are separate from policy artifacts: reset, quack and
@@ -3462,14 +3480,14 @@ function renderActionLibrary() {
     const needsPolicy = policies.length > 0 && state.taskId !== 'custom' && !declared;
     taskStatus.hidden = !needsPolicy;
     taskStatus.textContent = needsPolicy
-      ? `当前模型策略包未声明“${task.label}”。可以先记录该任务，但开始训练前需要导入对应 manifest。`
-      : `任务参数已切换为“${task.label}”：${task.hint}。`;
+      ? uiText('当前模型策略包未声明“{label}”。可以先记录该任务，但开始训练前需要导入对应 manifest。', { label: task.label })
+      : uiText('任务参数已切换为“{label}”：{hint}。', { label: task.label, hint: task.hint });
   }
   for (const policy of entries) {
     const item = document.createElement('div');
     item.className = 'sim-action-item';
     const keys =
-      Array.isArray(policy.keys) && policy.keys.length ? policy.keys.join(' / ') : '按模型默认';
+      Array.isArray(policy.keys) && policy.keys.length ? policy.keys.join(' / ') : uiText('按模型默认');
     const description = String(policy.description || '').trim();
     if (description) item.title = description;
     item.setAttribute('aria-label', `${policy.label || policy.id}：${keys}${description ? `。${description}` : ''}`);
@@ -3487,20 +3505,20 @@ function artifactPresentation(artifact) {
   const ref = String(artifact?.ref || '').trim();
   if (['artifact://originman-dance/contract-placeholder', 'artifact://originman-reference/contract-placeholder',
     'artifact://originman-recovery/contract'].includes(ref))
-    return { key: 'partial', label: '契约占位', detail: '策略权重由实际训练生成，按 Run 查看', placeholder: true };
-  if (!ref) return { key: 'blocked', label: '缺少引用', detail: '需要受管 artifact:// 引用' };
+    return { key: 'partial', label: uiText('契约占位'), detail: uiText('策略权重由实际训练生成，按 Run 查看'), placeholder: true };
+  if (!ref) return { key: 'blocked', label: uiText('缺少引用'), detail: uiText('需要受管 artifact:// 引用') };
   if (!/^artifact:\/\/[^\s]+$/i.test(ref)) {
-    return { key: 'blocked', label: '引用无效', detail: '只接受受管 artifact:// 引用' };
+    return { key: 'blocked', label: uiText('引用无效'), detail: uiText('只接受受管 artifact:// 引用') };
   }
   if (artifact?.role === 'compiled-policy') {
     return artifact.sha256
-      ? { key: 'ready', label: '可发布', detail: '已编译并带校验和' }
-      : { key: 'partial', label: '待校验', detail: '已编译，尚未登记校验和' };
+      ? { key: 'ready', label: uiText('可发布'), detail: uiText('已编译并带校验和') }
+      : { key: 'partial', label: uiText('待校验'), detail: uiText('已编译，尚未登记校验和') };
   }
   if (artifact?.role === 'policy' && artifact?.runtime === 'cpu-onnx') {
-    return { key: 'partial', label: '可训练 · 待编译', detail: 'CPU ONNX 可运行；上板前需要目标制品' };
+    return { key: 'partial', label: uiText('可训练 · 待编译'), detail: uiText('CPU ONNX 可运行；上板前需要目标制品') };
   }
-  return { key: 'registered', label: '已登记', detail: '源制品已纳入模型版本' };
+  return { key: 'registered', label: uiText('已登记'), detail: uiText('源制品已纳入模型版本') };
 }
 
 function findPreflightRun(source = state.deploymentSource) {
@@ -3559,7 +3577,7 @@ function startRunPreflight(run, artifact, registered = false) {
     artifactId: registered ? artifact.id : undefined,
     artifactSha256: artifact.sha256,
     artifactLabel: registered ? [artifact.name || artifact.artifactId, artifact.version].filter(Boolean).join(' · ')
-      : String(artifact.format || '策略').toUpperCase() + ' 策略',
+      : String(artifact.format || uiText('策略')).toUpperCase() + uiText(' 策略'),
   };
   $('run-detail-dialog')?.close();
   setView('deploy');
@@ -3574,18 +3592,18 @@ function startRunPreflight(run, artifact, registered = false) {
 
 function preflightArtifactReason(compatibility) {
   if (!compatibility) return '';
-  if (compatibility.deployable) return '该制品的声明与目标板型匹配。运行时仍须校验实际制品。';
-  if (compatibility.status === 'requires-conversion') return '此制品需要为目标板型编译。请登记编译后的版本，从该版本重新预检。';
+  if (compatibility.deployable) return uiText('该制品的声明与目标板型匹配。运行时仍须校验实际制品。');
+  if (compatibility.status === 'requires-conversion') return uiText('此制品需要为目标板型编译。请登记编译后的版本，从该版本重新预检。');
   if (!compatibility.reason || !/[\u3400-\u9fff]/.test(compatibility.reason)) {
-    return '当前制品的运行时或目标板型信息不满足部署条件。请核对制品登记和目标板型。';
+    return uiText('当前制品的运行时或目标板型信息不满足部署条件。请核对制品登记和目标板型。');
   }
   const emptyTargetMatch = /^(.+?)\s*当前只登记面向\s+的板端目标。?$/.exec(compatibility.reason.trim());
   if (emptyTargetMatch) {
     const product = emptyTargetMatch[1].trim();
     const target = compatibility.platformId ? `（${compatibility.platformId}）` : '';
     return product === 'OriginMan'
-      ? `${product} 暂未开启平台托管的自动上板目标${target}；参考跟跳策略请从 Run 详情导出 RDK X5 CPU 离线部署包并在板端先执行只读自检。`
-      : `${product} 暂未登记平台托管的板端目标${target}。`;
+      ? uiText('{product} 暂未开启平台托管的自动上板目标{target}；参考跟跳策略请从 Run 详情导出 RDK X5 CPU 离线部署包并在板端先执行只读自检。', { product, target })
+      : uiText('{product} 暂未登记平台托管的板端目标{target}。', { product, target });
   }
   return compatibility.reason;
 }
@@ -3605,32 +3623,32 @@ function renderBoard() {
   const anyDevice = Boolean(state.overview?.devices?.length);
   const canWrite = Boolean(state.overview && !state.authRequired && state.overview.integrations?.storage?.writable !== false);
   $('deploy-source').hidden = !source && !model;
-  setText('deploy-source-title', source ? '本次制品' : '默认模型制品');
+  setText('deploy-source-title', source ? uiText('本次制品') : uiText('默认模型制品'));
   setText('deploy-source-name', source ? source.runTitle + ' · ' + source.artifactLabel : model ? modelLabel(model) : '');
   setText('deploy-source-identity', source ? 'Run ' + source.runId + ' · SHA-256 ' + source.artifactSha256
-    : '从运行详情进入预检可指定某个制品版本。');
-  $('deploy-open-run').textContent = source ? '返回运行详情' : '选择运行制品';
+    : uiText('从运行详情进入预检可指定某个制品版本。'));
+  $('deploy-open-run').textContent = source ? uiText('返回运行详情') : uiText('选择运行制品');
   $('deploy-open-run').disabled = Boolean(source && !findPreflightRun(source));
   $('device-select').disabled = busy || !anyDevice;
   const guestBoard = state.authRequired && !state.overview;
   const deviceText = guestBoard
-    ? '登录后可连接并预检目标板卡'
-    : !state.overview ? '正在读取板卡状态' : !device
-    ? anyDevice ? '请选择目标板卡' : '还没有目标板卡'
-    : deviceConnected ? '设备在线' : '未检测到实时连接';
+    ? uiText('登录后可连接并预检目标板卡')
+    : !state.overview ? uiText('正在读取板卡状态') : !device
+    ? anyDevice ? uiText('请选择目标板卡') : uiText('还没有目标板卡')
+    : deviceConnected ? uiText('设备在线') : uiText('未检测到实时连接');
   summary.replaceChildren(retrainingElement('strong', '', deviceText));
   if (guestBoard) {
-    summary.append(retrainingElement('p', 'small-note', '游客模式支持浏览器仿真与示例回放；连接真机和保存预检计划需先登录工作区。'));
-    const loginCta = retrainingElement('a', 'button button-primary button-small', '登录工作区');
+    summary.append(retrainingElement('p', 'small-note', uiText('游客模式支持浏览器仿真与示例回放；连接真机和保存预检计划需先登录工作区。')));
+    const loginCta = retrainingElement('a', 'button button-primary button-small', uiText('登录工作区'));
     loginCta.href = withLocalReturnTo(safeLoginUrl(state.publicHealth?.ssoLoginUrl || `${BASE_PATH}/login`));
     summary.append(loginCta);
   }
   if (device) {
     summary.append(retrainingElement('p', 'small-note',
-      [platform || '板型待探测', device.lastCheckedAt ? '最近检查 ' + formatDate(device.lastCheckedAt) : '尚无连接检查'].join(' · ')));
+      [platform || uiText('板型待探测'), device.lastCheckedAt ? uiText('最近检查 {value}', { value: formatDate(device.lastCheckedAt) }) : uiText('尚无连接检查')].join(' · ')));
   }
   if ((!device && !anyDevice && state.overview) || (device && !deviceConnected)) {
-    const manage = retrainingElement('button', 'button button-ghost button-small', device ? '检查设备连接' : '去设备管理登记');
+    const manage = retrainingElement('button', 'button button-ghost button-small', device ? uiText('检查设备连接') : uiText('去设备管理登记'));
     manage.type = 'button';
     manage.dataset.workspaceView = 'station';
     summary.append(manage);
@@ -3646,36 +3664,36 @@ function renderBoard() {
   const boardBlocked = boardStep?.status === 'blocked' || boardStep?.status === 'failed';
   const result = plan?.compatibility;
   steps.replaceChildren(
-    check('目标设备', !device ? '待选择' : !platform ? '待探测' : deviceConnected ? '已识别' : '连接待确认',
-      !device ? '选择或登记用于这次预检的板卡。' : !platform ? '先探测板型，获取实际硬件目标。'
-        : deviceConnected ? '已读取板型和近期连接状态。' : '登记信息仍可用。执行预检时会重新尝试连接。',
+    check(uiText('目标设备'), !device ? uiText('待选择') : !platform ? uiText('待探测') : deviceConnected ? uiText('已识别') : uiText('连接待确认'),
+      !device ? uiText('选择或登记用于这次预检的板卡。') : !platform ? uiText('先探测板型，获取实际硬件目标。')
+        : deviceConnected ? uiText('已读取板型和近期连接状态。') : uiText('登记信息仍可用。执行预检时会重新尝试连接。'),
       deviceConnected && platform ? 'ready' : 'waiting'),
-    check('板端环境', busy === 'probe' || plan?.status === 'running' ? '检查中' : boardPassed ? '已通过'
-        : boardBlocked ? '受阻' : agent?.available === true ? '待执行' : '未就绪',
-      boardPassed ? '架构、Python、TROS 和磁盘检查通过 · ' + formatDate(plan.verification.checkedAt)
+    check(uiText('板端环境'), busy === 'probe' || plan?.status === 'running' ? uiText('检查中') : boardPassed ? uiText('已通过')
+        : boardBlocked ? uiText('受阻') : agent?.available === true ? uiText('待执行') : uiText('未就绪'),
+      boardPassed ? uiText('架构、Python、TROS 和磁盘检查通过 · {value}', { value: formatDate(plan.verification.checkedAt) })
         : boardBlocked ? boardStep.detail || plan.summary
-          : agent?.available !== true ? '板端检查通道不可用。请在设备管理确认连接与 BoardAgent。'
-            : '读取架构、Python、TROS 和可用磁盘。',
+          : agent?.available !== true ? uiText('板端检查通道不可用。请在设备管理确认连接与 BoardAgent。')
+            : uiText('读取架构、Python、TROS 和可用磁盘。'),
       boardPassed ? 'ready' : boardBlocked ? 'blocked' : 'waiting'),
-    check('制品兼容性', !sourceValid ? '受阻' : !result ? '待检查' : result.deployable ? '匹配' : '受阻',
-      !sourceValid ? '原制品已变更或不可用。请返回运行详情重新选择。'
-        : preflightArtifactReason(result) || '生成计划后核对该制品与目标板型。',
+    check(uiText('制品兼容性'), !sourceValid ? uiText('受阻') : !result ? uiText('待检查') : result.deployable ? uiText('匹配') : uiText('受阻'),
+      !sourceValid ? uiText('原制品已变更或不可用。请返回运行详情重新选择。')
+        : preflightArtifactReason(result) || uiText('生成计划后核对该制品与目标板型。'),
       !sourceValid || (result && !result.deployable) ? 'blocked' : result?.deployable ? 'ready' : 'waiting'),
   );
-  const hint = busy === 'plan' ? '正在生成预检计划…' : busy === 'probe' ? '正在执行板端只读检查…'
-    : busy === 'detect' ? '正在探测板型…'
-    : issue || (state.authRequired ? '请登录后选择设备并生成预检计划。'
-      : !state.overview ? '正在读取模型和设备状态…'
-      : !canWrite ? '工作区台账暂不可写，恢复后才能保存预检计划。'
-      : !sourceValid ? '返回原运行详情重新选择制品。'
-      : !model ? '先在训练页登记模型契约。'
+  const hint = busy === 'plan' ? uiText('正在生成预检计划…') : busy === 'probe' ? uiText('正在执行板端只读检查…')
+    : busy === 'detect' ? uiText('正在探测板型…')
+    : issue || (state.authRequired ? uiText('请登录后选择设备并生成预检计划。')
+      : !state.overview ? uiText('正在读取模型和设备状态…')
+      : !canWrite ? uiText('工作区台账暂不可写，恢复后才能保存预检计划。')
+      : !sourceValid ? uiText('返回原运行详情重新选择制品。')
+      : !model ? uiText('先在训练页登记模型契约。')
       : !device ? deviceText
-      : !platform ? '先探测板型，再生成预检计划。'
+      : !platform ? uiText('先探测板型，再生成预检计划。')
       : boardPassed ? plan.summary
-      : boardBlocked ? '板端检查受阻，请查看上方原因后重试。'
-      : !plan ? '确认目标板卡后，生成预检计划。'
-      : agent?.available !== true ? '已生成计划，板端检查通道就绪后可执行。'
-      : '已生成计划，可以执行板端只读检查。');
+      : boardBlocked ? uiText('板端检查受阻，请查看上方原因后重试。')
+      : !plan ? uiText('确认目标板卡后，生成预检计划。')
+      : agent?.available !== true ? uiText('已生成计划，板端检查通道就绪后可执行。')
+      : uiText('已生成计划，可以执行板端只读检查。'));
   setActionHint('deploy-action-hint', issue || !sourceValid || boardBlocked || result?.deployable === false
     ? 'blocked' : boardPassed ? 'ready' : 'waiting', hint);
   const detect = $('detect-button');
@@ -3683,36 +3701,36 @@ function renderBoard() {
   const execute = $('preflight-button');
   detect.disabled = Boolean(busy || !device || agent?.available !== true);
   detect.title = guestBoard
-    ? '请先登录工作区并连接目标板卡'
+    ? uiText('请先登录工作区并连接目标板卡')
     : !device
-      ? '请先在设备管理中添加并选择目标板卡'
+      ? uiText('请先在设备管理中添加并选择目标板卡')
       : agent?.available !== true
-        ? '板端检查通道暂不可用，请确认设备在线'
-        : '探测目标板卡的硬件型号与架构';
+        ? uiText('板端检查通道暂不可用，请确认设备在线')
+        : uiText('探测目标板卡的硬件型号与架构');
   create.disabled = Boolean(busy || !canWrite || !model || !platform || !sourceValid || plan?.status === 'running');
   create.title = guestBoard
-    ? '请先登录工作区后再生成预检计划'
+    ? uiText('请先登录工作区后再生成预检计划')
     : !model
-      ? '请先选择或登记模型版本'
+      ? uiText('请先选择或登记模型版本')
       : !platform
-        ? '请先选择并探测目标板卡型号'
+        ? uiText('请先选择并探测目标板卡型号')
         : !canWrite
-          ? '当前工作区台账暂不可写'
-          : '生成当前模型与板卡的只读预检计划';
-  create.textContent = plan ? '② 重新生成计划' : '② 生成预检计划';
+          ? uiText('当前工作区台账暂不可写')
+          : uiText('生成当前模型与板卡的只读预检计划');
+  create.textContent = plan ? uiText('② 重新生成计划') : uiText('② 生成预检计划');
   execute.disabled = Boolean(busy || !canWrite || !plan || ['running', 'completed'].includes(plan.status) || agent?.available !== true);
   execute.title = guestBoard
-    ? '请先登录工作区并生成预检计划'
+    ? uiText('请先登录工作区并生成预检计划')
     : !plan
-      ? '请先点击“② 生成预检计划”'
+      ? uiText('请先点击“② 生成预检计划”')
       : agent?.available !== true
-        ? '板端检查通道暂不可用，请确认板卡在线'
-        : '执行只读硬件与环境预检（不会驱动电机）';
+        ? uiText('板端检查通道暂不可用，请确认板卡在线')
+        : uiText('执行只读硬件与环境预检（不会驱动电机）');
   create.classList.toggle('button-primary', !plan);
   create.classList.toggle('button-ghost', Boolean(plan));
   execute.classList.toggle('button-primary', Boolean(plan));
   execute.classList.toggle('button-ghost', !plan);
-  execute.textContent = boardPassed || boardBlocked ? '③ 重新执行板端检查' : '③ 执行只读预检';
+  execute.textContent = boardPassed || boardBlocked ? uiText('③ 重新执行板端检查') : uiText('③ 执行只读预检');
 }
 
 // Records list, run detail dialog, retraining advisor, board-sessions audit,
@@ -3745,8 +3763,8 @@ function parseTelemetryText(text) {
   return SimTelemetryCore.parseTelemetryText(text);
 }
 
-function importSizeError(label, maxBytes, guidance = '请先分段导入') {
-  return new Error(`${label}超过 ${maxBytes} 字节上限，${guidance}`);
+function importSizeError(label, maxBytes, guidance = uiText('请先分段导入')) {
+  return new Error(uiText('{label}超过 {maxBytes} 字节上限，{guidance}', { label, maxBytes, guidance }));
 }
 
 // File.size is a byte count, but keeping the bounded slice and a decoded-text
@@ -3757,7 +3775,7 @@ async function readImportTextWithinLimit(
   file,
   maxBytes,
   label,
-  guidance = '请先分段导入',
+  guidance = uiText('请先分段导入'),
 ) {
   let declaredSize;
   try {
@@ -3766,18 +3784,18 @@ async function readImportTextWithinLimit(
     declaredSize = NaN;
   }
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
-    throw new Error(`${label}导入上限配置无效`);
+    throw new Error(uiText('{label}导入上限配置无效', { label }));
   }
   if (!Number.isSafeInteger(declaredSize) || declaredSize < 0) {
-    throw new Error(`${label}大小无法确认，导入已停止`);
+    throw new Error(uiText('{label}大小无法确认，导入已停止', { label }));
   }
   if (declaredSize > maxBytes) throw importSizeError(label, maxBytes, guidance);
   if (typeof file?.slice !== 'function') {
-    throw new Error(`${label}无法安全读取，请使用支持文件分段读取的浏览器`);
+    throw new Error(uiText('{label}无法安全读取，请使用支持文件分段读取的浏览器', { label }));
   }
   const boundedFile = file.slice(0, maxBytes + 1);
   if (typeof boundedFile?.text !== 'function') {
-    throw new Error(`${label}读取失败，请重试`);
+    throw new Error(uiText('{label}读取失败，请重试', { label }));
   }
   const text = await boundedFile.text();
   if (SimTelemetryCore.exceedsUtf8ByteLimit(text, maxBytes)) {
@@ -3794,7 +3812,7 @@ function handleMicroduckRecordingReady(event) {
   // previews), while ignoring unsolicited messages from other frames.
   if (event.origin && event.origin !== window.location.origin && event.origin !== 'null') return;
   if (state.productId !== 'microduck') {
-    showToast('录制来自 MicroDuck，请先切换到 MicroDuck 产品线', 'error');
+    showToast(uiText('录制来自 MicroDuck，请先切换到 MicroDuck 产品线'), 'error');
     return;
   }
   const frame = $('simulator-frame');
@@ -3810,7 +3828,7 @@ function handleMicroduckRecordingReady(event) {
     try { text = frame.contentWindow.__microduckRecorder.getText(); } catch { /* ignore */ }
   }
   if (!text) {
-    showToast('录制已停止，但无法读取轨迹；请在仿真面板点击“导出 JSONL”后导入', 'error');
+    showToast(uiText('录制已停止，但无法读取轨迹；请在仿真面板点击“导出 JSONL”后导入'), 'error');
     return;
   }
   try {
@@ -3828,10 +3846,10 @@ function handleMicroduckRecordingReady(event) {
     inspectLocalTelemetry(state.telemetry);
     const status = $('simulator-evidence-status');
     status?.classList.add('is-ready');
-    if (status) status.textContent = `已同步 ${evidence.summary.sampleCount} 帧到评测证据`;
-    showToast(`MicroDuck 动作录制已同步：${evidence.summary.sampleCount} 帧，可到“评测与证据”保存为独立示教 Run`, 'success');
+    if (status) status.textContent = uiText('已同步 {sampleCount} 帧到评测证据', { sampleCount: evidence.summary.sampleCount });
+    showToast(uiText('MicroDuck 动作录制已同步：{sampleCount} 帧，可到“评测与证据”保存为独立示教 Run', { sampleCount: evidence.summary.sampleCount }), 'success');
   } catch (error) {
-    showToast(error instanceof Error ? `录制解析失败：${error.message}` : '录制解析失败，请导出 JSONL 后重试', 'error');
+    showToast(error instanceof Error ? uiText('录制解析失败：{message}', { message: error.message }) : uiText('录制解析失败，请导出 JSONL 后重试'), 'error');
   }
 }
 
@@ -3917,7 +3935,7 @@ async function originbotCompareRefresh() {
     setText('ob-compare-voltage', '—');
     setText('ob-compare-heading', '—');
     setText('ob-compare-odom', '—');
-    setText('ob-compare-source', '登录后可查看板端实时遥测');
+    setText('ob-compare-source', uiText('登录后可查看板端实时遥测'));
     return;
   }
   try {
@@ -3925,10 +3943,10 @@ async function originbotCompareRefresh() {
     if (payload?.available === false || payload?.state === 'offline') {
       const panel = $('originbot-compare-panel');
       if (panel) panel.dataset.live = 'off';
-      setText('ob-compare-voltage', '无数据');
-      setText('ob-compare-heading', '无数据');
-      setText('ob-compare-odom', '无数据');
-      setText('ob-compare-source', `板卡离线 · ${String(payload.message || '等待实体板卡接入')}`);
+      setText('ob-compare-voltage', uiText('无数据'));
+      setText('ob-compare-heading', uiText('无数据'));
+      setText('ob-compare-odom', uiText('无数据'));
+      setText('ob-compare-source', uiText('板卡离线 · {value}', { value: String(payload.message || uiText('等待实体板卡接入')) }));
       return;
     }
     const status = payload?.status || {};
@@ -3942,7 +3960,7 @@ async function originbotCompareRefresh() {
     const caption = panel?.querySelector('.panel-caption');
     if (caption) {
       const profileName = status.profile?.displayName || status.board?.model || status.adapterId;
-      caption.textContent = profileName ? `${profileName} · 只读遥测` : '当前适配包 · 只读遥测';
+      caption.textContent = profileName ? uiText('{profileName} · 只读遥测', { profileName }) : uiText('当前适配包 · 只读遥测');
     }
     if (hasTelemetry) {
       const v = Number(ob.batteryVoltage ?? ob.battery?.voltage ?? status.power?.voltage);
@@ -3965,16 +3983,16 @@ async function originbotCompareRefresh() {
           ? `${Number.isFinite(px) ? px.toFixed(2) + ' m' : '—'} / ${Number.isFinite(lx) ? lx.toFixed(2) + ' m/s' : '—'}`
           : '—',
       );
-      setText('ob-compare-source', '板端 agent · ros2 topic echo（只读）');
+      setText('ob-compare-source', uiText('板端 agent · ros2 topic echo（只读）'));
     } else {
-      setText('ob-compare-voltage', '无数据');
-      setText('ob-compare-heading', '无数据');
-      setText('ob-compare-odom', '无数据');
-      setText('ob-compare-source', 'bringup 未运行');
+      setText('ob-compare-voltage', uiText('无数据'));
+      setText('ob-compare-heading', uiText('无数据'));
+      setText('ob-compare-odom', uiText('无数据'));
+      setText('ob-compare-source', uiText('bringup 未运行'));
     }
   } catch {
     // 板端不可达时保持上一帧数值并把来源标灰，不弹错误横幅打断评测页。
-    setText('ob-compare-source', '板端不可达');
+    setText('ob-compare-source', uiText('板端不可达'));
   }
 }
 
@@ -4004,29 +4022,29 @@ function syncGuestViewGate() {
   const product = selectedProductProfile();
   const copyMap = {
     train: {
-      title: `登录后开始 ${product.displayName} 策略训练`,
-      copy: '标准机型自动预置默认契约，登录后即可选择步数档位与算力提交训练。',
-      items: ['自动绑定当前机型默认模型，无需手写 JSON 契约', '实时跟踪奖励曲线、日志与检查点', '训练完成后一键导出可部署 ONNX 策略'],
+      title: uiText('登录后开始 {displayName} 策略训练', { displayName: product.displayName }),
+      copy: uiText('标准机型自动预置默认契约，登录后即可选择步数档位与算力提交训练。'),
+      items: [uiText('自动绑定当前机型默认模型，无需手写 JSON 契约'), uiText('实时跟踪奖励曲线、日志与检查点'), uiText('训练完成后一键导出可部署 ONNX 策略')],
     },
     evaluate: {
-      title: `登录后查看 ${product.displayName} 评测与对比`,
-      copy: '评测报告、多轮 Run 对比和回放证据按账号保存与追溯。',
-      items: ['自动对比多轮训练的成功率、奖励与跌倒率', '查看逐帧遥测曲线与仿真视频回放', '生成发布闸门所需的可追溯评测结论'],
+      title: uiText('登录后查看 {displayName} 评测与对比', { displayName: product.displayName }),
+      copy: uiText('评测报告、多轮 Run 对比和回放证据按账号保存与追溯。'),
+      items: [uiText('自动对比多轮训练的成功率、奖励与跌倒率'), uiText('查看逐帧遥测曲线与仿真视频回放'), uiText('生成发布闸门所需的可追溯评测结论')],
     },
     station: {
-      title: '登录后连接 RDK 真机板卡',
-      copy: '支持从 RDK Studio 发现设备或输入板卡 IP 建立受控连接，全程安全只读优先。',
-      items: ['实时查看板卡 CPU、内存、磁盘与在线状态', '在线预览相机画面与机器人遥测状态', '所有电机驱动均受独立安全闸门保护'],
+      title: uiText('登录后连接 RDK 真机板卡'),
+      copy: uiText('支持从 RDK Studio 发现设备或输入板卡 IP 建立受控连接，全程安全只读优先。'),
+      items: [uiText('实时查看板卡 CPU、内存、磁盘与在线状态'), uiText('在线预览相机画面与机器人遥测状态'), uiText('所有电机驱动均受独立安全闸门保护')],
     },
     deploy: {
-      title: '登录后执行只读预检与发布',
-      copy: '选择已连接的 RDK 板卡，先做只读环境与制品兼容性预检，再受控上线。',
-      items: ['核对观测/动作维度、运行时版本与签名制品', '预检阶段完全只读，不会启动任何电机执行器', '完整保留部署时间线与一键回滚版本'],
+      title: uiText('登录后执行只读预检与发布'),
+      copy: uiText('选择已连接的 RDK 板卡，先做只读环境与制品兼容性预检，再受控上线。'),
+      items: [uiText('核对观测/动作维度、运行时版本与签名制品'), uiText('预检阶段完全只读，不会启动任何电机执行器'), uiText('完整保留部署时间线与一键回滚版本')],
     },
     resources: {
-      title: '登录后管理本地与云端训练算力',
-      copy: '统一接入本机 GPU Worker、远程计算节点或云端 RoboGo 算力池。',
-      items: ['查看各节点实时负载、显存与支持的训练引擎', '一键探测节点连通性与健康状态', '为不同机器人任务指定最优训练节点'],
+      title: uiText('登录后管理本地与云端训练算力'),
+      copy: uiText('统一接入本机 GPU Worker、远程计算节点或云端 RoboGo 算力池。'),
+      items: [uiText('查看各节点实时负载、显存与支持的训练引擎'), uiText('一键探测节点连通性与健康状态'), uiText('为不同机器人任务指定最优训练节点')],
     },
   };
   const info = copyMap[view] || copyMap.train;
@@ -4046,8 +4064,8 @@ function syncGuestViewGate() {
     const hasInteractivePlay = ['originman', 'microduck', 'originbot'].includes(state.productId);
     playBtn.hidden = !hasInteractivePlay;
     playBtn.textContent = state.productId === 'originman'
-      ? '返回体验 OriginMan 舞蹈课堂'
-      : `返回体验 ${product.displayName} 仿真`;
+      ? uiText('返回体验 OriginMan 舞蹈课堂')
+      : uiText('返回体验 {displayName} 仿真', { displayName: product.displayName });
   }
 }
 
@@ -4057,16 +4075,16 @@ function renderStudioHeroStage() {
   document.body.dataset.product = state.productId;
   document.body.dataset.productNoSim = ['rdk-duck', 'custom'].includes(state.productId) ? 'true' : 'false';
   setText('studio-hero-robot-tag', product.label || product.displayName);
-  setText('studio-nav-simulate', isOriginman ? '课堂' : '仿真');
+  setText('studio-nav-simulate', isOriginman ? uiText('课堂') : uiText('仿真'));
   const originmanDanceView = $('studio-originman-dance');
   if (originmanDanceView) originmanDanceView.hidden = !isOriginman;
   const heroSpecs = {
-    originman: [['10 套', '示范动作'], ['50 Hz', '物理回放'], ['ONNX', '策略导出']],
-    microduck: [['14 DoF', '双足仿生'], ['50 Hz', 'WebGL 仿真'], ['JSONL', '轨迹录制']],
-    originbot: [['RDK X5', '差速底盘'], ['多传感', '导航避障'], ['ROS 2', '真机协议']],
-    'rdk-duck': [['42D / 12D', '标准契约'], ['RDK X5', '目标平台'], ['只读预检', '安全发布']],
-    custom: [['自定义', '观测与动作'], ['多引擎', 'RL / BC / VLA'], ['全链路', '证据追溯']],
-  }[state.productId] || [['RDK', '学习工作台'], ['50 Hz', '仿真验证'], ['受控', '真机部署']];
+    originman: [[uiText('10 套'), uiText('示范动作')], ['50 Hz', uiText('物理回放')], ['ONNX', uiText('策略导出')]],
+    microduck: [['14 DoF', uiText('双足仿生')], ['50 Hz', uiText('WebGL 仿真')], ['JSONL', uiText('轨迹录制')]],
+    originbot: [['RDK X5', uiText('差速底盘')], [uiText('多传感'), uiText('导航避障')], ['ROS 2', uiText('真机协议')]],
+    'rdk-duck': [['42D / 12D', uiText('标准契约')], ['RDK X5', uiText('目标平台')], [uiText('只读预检'), uiText('安全发布')]],
+    custom: [[uiText('自定义'), uiText('观测与动作')], [uiText('多引擎'), 'RL / BC / VLA'], [uiText('全链路'), uiText('证据追溯')]],
+  }[state.productId] || [['RDK', uiText('学习工作台')], ['50 Hz', uiText('仿真验证')], [uiText('受控'), uiText('真机部署')]];
   heroSpecs.forEach(([val, lbl], idx) => {
     setText(`studio-spec-${idx + 1}-val`, val);
     setText(`studio-spec-${idx + 1}-lbl`, lbl);
@@ -4089,32 +4107,32 @@ function renderStudioHeroStage() {
     const altMeta = {
       microduck: {
         badge: 'MuJoCo WebGL · 14 DoF · 50 Hz',
-        title: 'MicroDuck 3D 物理仿真',
-        copy: '无需登录，即可在浏览器里试跑参考策略并录制轨迹。',
+        title: uiText('MicroDuck 3D 物理仿真'),
+        copy: uiText('无需登录，即可在浏览器里试跑参考策略并录制轨迹。'),
         showTasks: true,
       },
       originbot: {
-        badge: 'RDK X5 · 差速底盘仿真',
-        title: 'OriginBot 自主导航场景',
-        copy: '支持目标点导航、绕障与跟线巡航，先在仿真跑通再部署到 X5 真机。',
+        badge: uiText('RDK X5 · 差速底盘仿真'),
+        title: uiText('OriginBot 自主导航场景'),
+        copy: uiText('支持目标点导航、绕障与跟线巡航，先在仿真跑通再部署到 X5 真机。'),
         showTasks: false,
       },
       'rdk-duck': {
-        badge: 'RDK Duck · 42D / 12D 契约模板',
-        title: 'RDK Duck 策略训练与发布',
-        copy: '已预置标准基础模板，可直接检查契约字段并接入自有算力训练。',
+        badge: uiText('RDK Duck · 42D / 12D 契约模板'),
+        title: uiText('RDK Duck 策略训练与发布'),
+        copy: uiText('已预置标准基础模板，可直接检查契约字段并接入自有算力训练。'),
         showTasks: false,
       },
       custom: {
-        badge: '自定义契约 · 通用 RDK 设备',
-        title: '接入任意 RDK 机器人',
-        copy: '自定义观测维度、动作维度与控制频率，统一管理训练、评测与部署证据。',
+        badge: uiText('自定义契约 · 通用 RDK 设备'),
+        title: uiText('接入任意 RDK 机器人'),
+        copy: uiText('自定义观测维度、动作维度与控制频率，统一管理训练、评测与部署证据。'),
         showTasks: false,
       },
     }[state.productId] || {
-      badge: 'RDK 学习工作台',
+      badge: uiText('RDK 学习工作台'),
       title: product.displayName,
-      copy: '选择任务开始仿真、训练与评测。',
+      copy: uiText('选择任务开始仿真、训练与评测。'),
       showTasks: false,
     };
     setText('studio-hero-alt-badge', altMeta.badge);
@@ -4141,9 +4159,9 @@ function renderNextAction() {
   const releaseGradeEvidence = hasReleaseGradeEvidence(evidence, latest);
   const deployments = deploymentsForCurrentModel();
   let view = 'simulate';
-  let title = '先在仿真里验证「' + selectedTask().label + '」';
-  let copy = selectedTask().hint + '。回放用于验证策略，强化学习训练可直接选择本地 GPU 或 RoboGo 提交。';
-  let label = '进入仿真与录制 →';
+  let title = uiText('先在仿真里验证「{value}」', { value: selectedTask().label });
+  let copy = selectedTask().hint + uiText('。回放用于验证策略，强化学习训练可直接选择本地 GPU 或 RoboGo 提交。');
+  let label = uiText('进入仿真与录制 →');
   // Zero-friction first contact: anonymous visitors get the playable simulator
   // as the primary CTA instead of an auth wall. Training history, evaluation
   // evidence and device deployment need an account; exploring the physics
@@ -4152,89 +4170,89 @@ function renderNextAction() {
     const product = selectedProductProfile();
     if (state.productId === 'originbot') {
       view = 'simulate';
-      title = '先体验 OriginBot 浏览器仿真';
-      copy = '内置 OriginBot 差速底盘场景可直接试跑并录制轨迹；保存训练记录与连接 X5 真机时再登录。';
-      label = '进入 OriginBot 仿真 →';
+      title = uiText('先体验 OriginBot 浏览器仿真');
+      copy = uiText('内置 OriginBot 差速底盘场景可直接试跑并录制轨迹；保存训练记录与连接 X5 真机时再登录。');
+      label = uiText('进入 OriginBot 仿真 →');
     } else if (state.productId === 'rdk-duck') {
       view = 'train';
-      title = '查看 RDK Duck 契约模板';
-      copy = 'RDK Duck 提供 42D/12D 标准基础模板，可先浏览契约结构与训练流程；登录后即可登记模型并提交训练。';
-      label = '查看模型与契约 →';
+      title = uiText('查看 RDK Duck 契约模板');
+      copy = uiText('RDK Duck 提供 42D/12D 标准基础模板，可先浏览契约结构与训练流程；登录后即可登记模型并提交训练。');
+      label = uiText('查看模型与契约 →');
     } else if (state.productId === 'custom') {
       view = 'train';
-      title = '准备自定义 RDK 设备契约';
-      copy = '支持自定义观测维度、动作维度与控制频率；可先查看配置模板，登录后接入自有算力与板卡。';
-      label = '查看契约模板 →';
+      title = uiText('准备自定义 RDK 设备契约');
+      copy = uiText('支持自定义观测维度、动作维度与控制频率；可先查看配置模板，登录后接入自有算力与板卡。');
+      label = uiText('查看契约模板 →');
     } else {
       view = 'simulate';
-      title = '不用登录，先玩一段仿真';
-      copy = `内置 ${product.displayName} 物理仿真可以直接运行：选个任务、录一段轨迹、看看回放。保存训练记录和连接真机时再登录也不迟。`;
-      label = '直接开始仿真 →';
+      title = uiText('不用登录，先玩一段仿真');
+      copy = uiText('内置 {displayName} 物理仿真可以直接运行：选个任务、录一段轨迹、看看回放。保存训练记录和连接真机时再登录也不迟。', { displayName: product.displayName });
+      label = uiText('直接开始仿真 →');
     }
   } else if (!model) {
     view = 'train';
-    title = '先登记一个模型契约';
-    copy = '选择产品线并导入 manifest，平台会先检查观测、动作、运行时和制品引用。';
-    label = '去训练页登记契约 →';
+    title = uiText('先登记一个模型契约');
+    copy = uiText('选择产品线并导入 manifest，平台会先检查观测、动作、运行时和制品引用。');
+    label = uiText('去训练页登记契约 →');
   } else if (latest && ['queued', 'running'].includes(String(latest.status))) {
     view = 'train';
-    title = '训练任务正在运行';
-    copy = '先查看运行详情和 checkpoint；任务完成后再进入评测，不需要重复提交。';
-    label = '查看训练任务 →';
+    title = uiText('训练任务正在运行');
+    copy = uiText('先查看运行详情和 checkpoint；任务完成后再进入评测，不需要重复提交。');
+    label = uiText('查看训练任务 →');
   } else if (latest && ['completed', 'ready'].includes(String(latest.status)) && !hasEvaluation) {
     if (mockRun) {
       view = 'deploy';
-      title = '协议演示完成，继续查看安全闸门';
-      copy = 'Mock 已验证训练协议和台账，但没有可部署模型；打开预检页查看真实发布前仍会阻断的边界。';
-      label = '查看安全闸门 →';
+      title = uiText('协议演示完成，继续查看安全闸门');
+      copy = uiText('Mock 已验证训练协议和台账，但没有可部署模型；打开预检页查看真实发布前仍会阻断的边界。');
+      label = uiText('查看安全闸门 →');
     } else if (demoEvidence) {
       view = 'deploy';
-      title = '下一步：查看演示安全闸门';
+      title = uiText('下一步：查看演示安全闸门');
       copy =
-        '这是页面内置的合成证据，只用于演示导入、聚合和阻断流程；它不会让真实 X5 预检通过或解锁发布策略。';
-      label = '查看演示安全闸门 →';
+        uiText('这是页面内置的合成证据，只用于演示导入、聚合和阻断流程；它不会让真实 X5 预检通过或解锁发布策略。');
+      label = uiText('查看演示安全闸门 →');
     } else {
       view = 'evaluate';
-      title = '训练完成，先看评测证据';
-      copy = '确认契约、成功率、跌倒率和控制延迟，再决定是否生成 X5 预检计划。';
-      label = '进入评测中心 →';
+      title = uiText('训练完成，先看评测证据');
+      copy = uiText('确认契约、成功率、跌倒率和控制延迟，再决定是否生成 X5 预检计划。');
+      label = uiText('进入评测中心 →');
     }
   } else if (demoEvidence) {
     view = 'deploy';
-    title = '下一步：查看演示安全闸门';
+    title = uiText('下一步：查看演示安全闸门');
     copy =
-      '这是页面内置的合成证据，只用于演示导入、聚合和阻断流程；它不会让真实 X5 预检通过或解锁发布策略。';
-    label = '查看演示安全闸门 →';
+      uiText('这是页面内置的合成证据，只用于演示导入、聚合和阻断流程；它不会让真实 X5 预检通过或解锁发布策略。');
+    label = uiText('查看演示安全闸门 →');
   } else if (evidence && !hasEvaluation) {
     view = 'evaluate';
-    title = '遥测已导入，检查虚实差异';
-    copy = '当前是浏览器本地聚合证据；先确认采样率和跌倒事件，再绑定到一次正式运行或继续训练。';
-    label = '查看遥测证据 →';
+    title = uiText('遥测已导入，检查虚实差异');
+    copy = uiText('当前是浏览器本地聚合证据；先确认采样率和跌倒事件，再绑定到一次正式运行或继续训练。');
+    label = uiText('查看遥测证据 →');
   } else if (hasEvaluation && !releaseGradeEvidence && !deployments.length) {
     view = 'deploy';
-    title = '评测已保存，来源仍未验证';
-    copy = '回放和摘要可以继续查看，但 source 只是上传方声明；需要真实 worker 指标或受信 attested replay 才能推进发布。';
-    label = '查看安全闸门 →';
+    title = uiText('评测已保存，来源仍未验证');
+    copy = uiText('回放和摘要可以继续查看，但 source 只是上传方声明；需要真实 worker 指标或受信 attested replay 才能推进发布。');
+    label = uiText('查看安全闸门 →');
   } else if (releaseGradeEvidence && !deployments.length) {
     view = 'deploy';
-    title = '评测完成，可以生成预检计划';
-    copy = '选择目标 X5，先完成只读板端预检；Canary 和 Live 仍由受控 Board Agent 接管。';
-    label = '生成设备预检 →';
+    title = uiText('评测完成，可以生成预检计划');
+    copy = uiText('选择目标 X5，先完成只读板端预检；Canary 和 Live 仍由受控 Board Agent 接管。');
+    label = uiText('生成设备预检 →');
   } else if (latest && latest.status === 'failed') {
     view = 'train';
-    title = '上一次任务失败，需要处理';
-    copy = latest.summary || '查看失败原因，修复契约或训练后端后再重试。';
-    label = '查看失败详情 →';
+    title = uiText('上一次任务失败，需要处理');
+    copy = latest.summary || uiText('查看失败原因，修复契约或训练后端后再重试。');
+    label = uiText('查看失败详情 →');
   } else if (latest && ['blocked', 'cancelled'].includes(String(latest.status))) {
     view = 'train';
-    title = latest.status === 'cancelled' ? '训练任务已取消' : '训练尚未启动';
-    copy = latest.summary || '检查训练后端和模型契约后，再重新提交任务。';
-    label = '处理训练阻断 →';
+    title = latest.status === 'cancelled' ? uiText('训练任务已取消') : uiText('训练尚未启动');
+    copy = latest.summary || uiText('检查训练后端和模型契约后，再重新提交任务。');
+    label = uiText('处理训练阻断 →');
   } else if (deployments.length) {
     view = 'records';
-    title = '继续查看这次迭代的证据';
-    copy = '运行、预检和发布计划都保存在记录中，可以打开详情或开始下一轮动作。';
-    label = '打开记录与版本 →';
+    title = uiText('继续查看这次迭代的证据');
+    copy = uiText('运行、预检和发布计划都保存在记录中，可以打开详情或开始下一轮动作。');
+    label = uiText('打开记录与版本 →');
   }
   // Once the server exposes the Golden Path, its next action is authoritative
   // for the CTA. This keeps the UI aligned with API/CLI/RDK Studio clients —
@@ -4245,12 +4263,12 @@ function renderNextAction() {
   if (state.productId === 'originman') {
     const guest = state.authRequired === true;
     view = courseRun ? 'records' : 'simulate';
-    title = courseRun ? '继续 OriginMan 跟跳练习' : 'OriginMan 舞蹈课堂';
+    title = courseRun ? uiText('继续 OriginMan 跟跳练习') : uiText('OriginMan 舞蹈课堂');
     copy = guest
-      ? '先看示范动作回放，登录后可选舞蹈、预览参考轨迹并一键训练。'
-      : courseRun ? `本轮跟跳 · ${statusLabel(courseRun.status)}。打开原 Run 查看进度、评测和回放。`
-        : '从一支预置舞蹈开始，预览轨迹、跑一次快检，再查看评测和回放。';
-    label = courseRun ? '查看本轮跟跳 →' : '打开舞蹈课堂 →';
+      ? uiText('先看示范动作回放，登录后可选舞蹈、预览参考轨迹并一键训练。')
+      : courseRun ? uiText('本轮跟跳 · {value}。打开原 Run 查看进度、评测和回放。', { value: statusLabel(courseRun.status) })
+        : uiText('从一支预置舞蹈开始，预览轨迹、跑一次快检，再查看评测和回放。');
+    label = courseRun ? uiText('查看本轮跟跳 →') : uiText('打开舞蹈课堂 →');
   } else if (goldenNext) {
     const stageOrder = { simulate: 0, train: 1, evaluate: 2, deploy: 3 };
     const currentKey = onboardingProgress().currentKey;
@@ -4258,9 +4276,9 @@ function renderNextAction() {
     const skippedAhead = currentKey && stageOrder[goldenStage] > stageOrder[currentKey];
     if (skippedAhead) {
       const onboardCopy = {
-        simulate: { view: 'simulate', title: '第 1 步 · 在仿真中验证', copy: `运行 ${selectedProductProfile().displayName} 仿真，录制一段可回放轨迹；训练、评测和部署都从这份证据继续。`, label: '打开仿真 →' },
-        train: { view: 'train', title: '第 2 步 · 发起第一次训练', copy: '使用内置入门模板提交训练任务，跟踪奖励曲线。', label: '去发起训练 →' },
-        evaluate: { view: 'evaluate', title: '第 3 步 · 查看评测证据', copy: '检查成功率、跌倒率与控制延迟，确认仿真与真机表现一致。', label: '查看评测 →' },
+        simulate: { view: 'simulate', title: uiText('第 1 步 · 在仿真中验证'), copy: uiText('运行 {value} 仿真，录制一段可回放轨迹；训练、评测和部署都从这份证据继续。', { value: selectedProductProfile().displayName }), label: uiText('打开仿真 →') },
+        train: { view: 'train', title: uiText('第 2 步 · 发起第一次训练'), copy: uiText('使用内置入门模板提交训练任务，跟踪奖励曲线。'), label: uiText('去发起训练 →') },
+        evaluate: { view: 'evaluate', title: uiText('第 3 步 · 查看评测证据'), copy: uiText('检查成功率、跌倒率与控制延迟，确认仿真与真机表现一致。'), label: uiText('查看评测 →') },
       }[currentKey];
       view = onboardCopy.view;
       title = onboardCopy.title;
@@ -4268,9 +4286,9 @@ function renderNextAction() {
       label = onboardCopy.label;
     } else {
       view = ({ task: 'simulate', dataset: 'train', train: 'train', evaluate: 'evaluate', deploy: 'deploy', feedback: 'records' }[goldenStage] || view);
-      title = '下一步：' + goldenNext.label;
+      title = uiText('下一步：{label}', { label: goldenNext.label });
       copy = goldenNext.reason;
-      label = '继续' + goldenNext.label + ' →';
+      label = uiText('继续{label} →', { label: goldenNext.label });
     }
   }
   setText('next-action-title', title);
@@ -4279,9 +4297,9 @@ function renderNextAction() {
     state.taskId === 'walk' && model?.builtin === true;
   if (example) {
     view = 'train';
-    title = '用示例完成第一次训练';
-    copy = '使用内置 MicroDuck 步行模型。先核对参数和算力，有遥测时可在同一条运行记录里打开回放。';
-    label = '配置示例训练';
+    title = uiText('用示例完成第一次训练');
+    copy = uiText('使用内置 MicroDuck 步行模型。先核对参数和算力，有遥测时可在同一条运行记录里打开回放。');
+    label = uiText('配置示例训练');
     setText('next-action-title', title);
     setText('next-action-copy', copy);
   }
@@ -4307,15 +4325,15 @@ function renderEvaluationNext() {
   if (!state.overview || state.authRequired || state.serviceError) {
     button.disabled = true;
     button.setAttribute('aria-disabled', 'true');
-    button.textContent = state.authRequired ? '登录后生成预检' : state.serviceError ? '服务暂不可用' : '等待服务状态…';
+    button.textContent = state.authRequired ? uiText('登录后生成预检') : state.serviceError ? uiText('服务暂不可用') : uiText('等待服务状态…');
     button.title = state.authRequired
-      ? '请先登录工作区后再连接设备并生成预检计划'
+      ? uiText('请先登录工作区后再连接设备并生成预检计划')
       : state.serviceError
-        ? '当前工作区服务暂不可达，请稍后重试'
-        : '正在加载工作区状态…';
+        ? uiText('当前工作区服务暂不可达，请稍后重试')
+        : uiText('正在加载工作区状态…');
     button.dataset.viewTarget = 'overview';
     delete button.dataset.action;
-    title.textContent = state.authRequired ? '下一步：登录工作区以连接设备并预检' : '下一步：等待工作区加载';
+    title.textContent = state.authRequired ? uiText('下一步：登录工作区以连接设备并预检') : uiText('下一步：等待工作区加载');
     line.style.background = 'var(--orange)';
     return;
   }
@@ -4330,63 +4348,63 @@ function renderEvaluationNext() {
   const hasEvaluation = hasRealEvaluation(evidence, latest);
   const releaseGradeEvidence = hasReleaseGradeEvidence(evidence, latest);
   if (!selectedModel()) {
-    title.textContent = '下一步：先登记模型契约';
-    button.textContent = '去登记契约 →';
+    title.textContent = uiText('下一步：先登记模型契约');
+    button.textContent = uiText('去登记契约 →');
     button.dataset.viewTarget = 'train';
     delete button.dataset.action;
     line.style.background = 'var(--orange)';
     return;
   }
   if (latest && ['queued', 'running'].includes(String(latest.status))) {
-    title.textContent = '下一步：等待训练完成';
-    button.textContent = '查看训练任务 →';
+    title.textContent = uiText('下一步：等待训练完成');
+    button.textContent = uiText('查看训练任务 →');
     button.dataset.viewTarget = 'train';
     delete button.dataset.action;
     line.style.background = 'var(--cyan)';
     return;
   }
   if (latest?.status === 'failed') {
-    title.textContent = '下一步：处理失败任务';
-    button.textContent = '回到训练中心 →';
+    title.textContent = uiText('下一步：处理失败任务');
+    button.textContent = uiText('回到训练中心 →');
     button.dataset.viewTarget = 'train';
     delete button.dataset.action;
     line.style.background = 'var(--red)';
     return;
   }
   if (mockRun && ['completed', 'ready'].includes(String(latest.status))) {
-    title.textContent = '下一步：查看安全闸门（Mock）';
-    button.textContent = '查看安全闸门 →';
+    title.textContent = uiText('下一步：查看安全闸门（Mock）');
+    button.textContent = uiText('查看安全闸门 →');
     button.dataset.viewTarget = 'deploy';
     delete button.dataset.action;
     line.style.background = 'var(--violet)';
     return;
   }
   if (demoEvidence) {
-    title.textContent = '下一步：查看演示安全闸门';
-    button.textContent = '查看演示安全闸门 →';
+    title.textContent = uiText('下一步：查看演示安全闸门');
+    button.textContent = uiText('查看演示安全闸门 →');
     button.dataset.viewTarget = 'deploy';
     delete button.dataset.action;
     line.style.background = 'var(--violet)';
     return;
   }
   if (releaseGradeEvidence) {
-    title.textContent = '下一步：生成 X5 只读预检计划';
-    button.textContent = '去做设备预检 →';
+    title.textContent = uiText('下一步：生成 X5 只读预检计划');
+    button.textContent = uiText('去做设备预检 →');
     button.dataset.viewTarget = 'deploy';
     delete button.dataset.action;
     line.style.background = 'var(--green)';
     return;
   }
   if (hasEvaluation || evidence) {
-    title.textContent = '下一步：查看安全闸门（来源未验证）';
-    button.textContent = '查看安全闸门 →';
+    title.textContent = uiText('下一步：查看安全闸门（来源未验证）');
+    button.textContent = uiText('查看安全闸门 →');
     button.dataset.viewTarget = 'deploy';
     delete button.dataset.action;
     line.style.background = 'var(--orange)';
     return;
   }
-  title.textContent = '下一步：导入一段遥测证据';
-  button.textContent = '导入遥测文件 →';
+  title.textContent = uiText('下一步：导入一段遥测证据');
+  button.textContent = uiText('导入遥测文件 →');
   button.dataset.viewTarget = 'evaluate';
   button.dataset.action = 'import-telemetry';
   line.style.background = 'var(--orange)';
@@ -4459,12 +4477,12 @@ function renderReleaseGate() {
     const small = node.querySelector('small');
     if (small && detail) small.textContent = detail;
     const title = node.querySelector('strong')?.textContent?.trim() || key;
-    node.setAttribute('aria-label', `${title}：${detail || '状态未知'}`);
+    node.setAttribute('aria-label', `${title}：${detail || uiText('状态未知')}`);
   };
   update(
     'contract',
     contractReady ? 'ready' : 'blocked',
-    contractReady ? '观测、动作、频率一致' : '先选择并校验模型契约',
+    contractReady ? uiText('观测、动作、频率一致') : uiText('先选择并校验模型契约'),
   );
   update(
     'evaluation',
@@ -4478,50 +4496,50 @@ function renderReleaseGate() {
               ? 'current'
               : 'blocked',
     source && !evidenceReady
-      ? '为当前 Run 补齐通过且来源受信的评测记录'
+      ? uiText('为当前 Run 补齐通过且来源受信的评测记录')
       : source && registryArtifact?.status !== 'published'
-        ? '评测已具备，仍需验证并发布所选制品版本'
+        ? uiText('评测已具备，仍需验证并发布所选制品版本')
       : releaseReady
-      ? '评测和预检已通过'
+      ? uiText('评测和预检已通过')
       : mockRun
-        ? 'Mock 不可部署；需要真实评测'
+        ? uiText('Mock 不可部署；需要真实评测')
           : demoEvidence
-            ? '合成证据仅用于演示；需要真实评测'
+            ? uiText('合成证据仅用于演示；需要真实评测')
           : evidenceReady
-            ? '选择板卡并生成只读计划'
+            ? uiText('选择板卡并生成只读计划')
             : evaluationExists
-              ? '来源未验证；需要真实 worker 指标或受信 attested replay'
-            : '需要评测指标或遥测证据',
+              ? uiText('来源未验证；需要真实 worker 指标或受信 attested replay')
+            : uiText('需要评测指标或遥测证据'),
   );
   update(
     'preflight',
     preflightReady ? 'ready' : deployment ? 'current' : 'locked',
     preflightReady
-      ? '设备、工具链和制品预检通过'
+      ? uiText('设备、工具链和制品预检通过')
       : deployment?.verification?.passed === true && deployment.compatibility?.deployable === false
-        ? '板端检查已通过；制品兼容性仍受阻'
+        ? uiText('板端检查已通过；制品兼容性仍受阻')
       : ['failed', 'blocked'].includes(deployment?.status) && deployment.verification?.passed === false
-        ? '板端检查受阻；返回预检查看具体原因'
+        ? uiText('板端检查受阻；返回预检查看具体原因')
       : deployment
-        ? '计划已生成；执行只读检查查看结果'
-        : '先生成只读预检计划',
+        ? uiText('计划已生成；执行只读检查查看结果')
+        : uiText('先生成只读预检计划'),
   );
   const approvalStatus = deployment?.approval?.status;
   update(
     'canary',
     approvalStatus === 'approved' ? 'ready' : approvalStatus === 'rejected' ? 'failed' : 'blocked',
     approvalStatus === 'approved'
-      ? '人工审批已通过；等待受控 BoardAgent 执行'
+      ? uiText('人工审批已通过；等待受控 BoardAgent 执行')
       : approvalStatus === 'rejected'
-        ? '人工审批已拒绝；请修复证据或兼容性问题后重新建计划'
-        : '需要目标设备 BoardAgent、owner/admin 人工审批和双开关；网页不会直接启动执行器',
+        ? uiText('人工审批已拒绝；请修复证据或兼容性问题后重新建计划')
+        : uiText('需要目标设备 BoardAgent、owner/admin 人工审批和双开关；网页不会直接启动执行器'),
   );
   update(
     'live',
     approvalStatus === 'approved' && deployment?.mode === 'live' ? 'ready' : 'locked',
     approvalStatus === 'approved' && deployment?.mode === 'live'
-      ? '人工审批已通过；等待外部发布适配器执行'
-      : '人工批准后开放',
+      ? uiText('人工审批已通过；等待外部发布适配器执行')
+      : uiText('人工批准后开放'),
   );
 }
 
@@ -4581,7 +4599,7 @@ function renderWorkflowProgress() {
     current = next ? ({ task: 'simulate', dataset: 'simulate', train: 'train', evaluate: 'evaluate', deploy: 'deploy', feedback: 'records' }[next] || null) : null;
   }
   const summary = $('workflow-progress-summary');
-  if (summary) summary.textContent = ({ simulate: '回放可选，用于验证策略', train: '模型已就绪，开始配置训练', evaluate: '打开评测查看回放', deploy: '评测完成，可生成预检计划' })[current] || '按步骤完成闭环';
+  if (summary) summary.textContent = ({ simulate: uiText('回放可选，用于验证策略'), train: uiText('模型已就绪，开始配置训练'), evaluate: uiText('打开评测查看回放'), deploy: uiText('评测完成，可生成预检计划') })[current] || uiText('按步骤完成闭环');
   rail.querySelectorAll('[data-workflow-step]').forEach((item) => {
     const key = item.dataset.workflowStep;
     item.classList.toggle('is-current', key === current);
@@ -4591,8 +4609,8 @@ function renderWorkflowProgress() {
     if (button) {
       const blocked = states[key] === 'blocked';
       const label = button.textContent.trim();
-      button.setAttribute('aria-label', blocked ? `${label}（尚未满足前置条件）` : label);
-      button.title = blocked ? '完成前面的步骤后可进入' : `打开${button.querySelector('strong')?.textContent || ''}`;
+      button.setAttribute('aria-label', blocked ? uiText('{label}（尚未满足前置条件）', { label }) : label);
+      button.title = blocked ? uiText('完成前面的步骤后可进入') : uiText('打开{value}', { value: button.querySelector('strong')?.textContent || '' });
     }
   });
   // Mirror the same loop states onto the sidebar nav so completed stages
@@ -4603,7 +4621,7 @@ function renderWorkflowProgress() {
     const stepState = Object.hasOwn(states, key) ? states[key] : null;
     item.classList.toggle('is-complete', stepState === 'complete');
     if (stepState === 'complete') {
-      item.setAttribute('aria-label', `${item.textContent.trim()}（已完成）`);
+      item.setAttribute('aria-label', uiText('{value}（已完成）', { value: item.textContent.trim() }));
     } else {
       item.removeAttribute('aria-label');
     }
@@ -4661,12 +4679,12 @@ function renderOnboardChecklist() {
   const originman = state.productId === 'originman';
   const productName = selectedProductProfile().displayName;
   const nav = document.querySelector('.nav-subitem[data-flow-child="simulate"]');
-  if (nav) nav.textContent = originman ? '舞蹈课堂' : '仿真与录制';
+  if (nav) nav.textContent = originman ? uiText('舞蹈课堂') : uiText('仿真与录制');
   const stepMeta = {
-    simulate: { view: 'simulate', cta: '打开仿真 →', copy: `运行 ${productName} 仿真并录制轨迹`, originman: '在课堂页预览动作库并选择跟跳任务' },
-    train: { view: 'train', cta: '去发起训练 →', copy: '用入门模板发起训练，跟踪奖励曲线', originman: '选择预置舞蹈、自由编排或参考轨迹跟跳' },
-    evaluate: { view: 'evaluate', cta: '查看评测 →', copy: '检查成功率、跌倒率与控制延迟', originman: '按 Run 查看训练评测、策略与仿真回放' },
-    deploy: { view: 'deploy', cta: '生成预检 →', copy: '只读预检通过后，把策略推进 RDK 板卡', originman: '选择设备并检查该任务的发布条件' },
+    simulate: { view: 'simulate', cta: uiText('打开仿真 →'), copy: uiText('运行 {productName} 仿真并录制轨迹', { productName }), originman: uiText('在课堂页预览动作库并选择跟跳任务') },
+    train: { view: 'train', cta: uiText('去发起训练 →'), copy: uiText('用入门模板发起训练，跟踪奖励曲线'), originman: uiText('选择预置舞蹈、自由编排或参考轨迹跟跳') },
+    evaluate: { view: 'evaluate', cta: uiText('查看评测 →'), copy: uiText('检查成功率、跌倒率与控制延迟'), originman: uiText('按 Run 查看训练评测、策略与仿真回放') },
+    deploy: { view: 'deploy', cta: uiText('生成预检 →'), copy: uiText('只读预检通过后，把策略推进 RDK 板卡'), originman: uiText('选择设备并检查该任务的发布条件') },
   };
   let foundCurrent = false;
   list.querySelectorAll('.onboard-item').forEach((item) => {
@@ -4675,12 +4693,12 @@ function renderOnboardChecklist() {
     if (!step) return;
     const title = item.querySelector('.onboard-item-body strong');
     if (title) title.textContent = (originman
-      ? { simulate: '打开课堂', train: '跑一次跟跳训练', evaluate: '查看本轮评测与回放' }
-      : { simulate: '在仿真中验证', train: '发起第一次训练', evaluate: '查看评测证据', deploy: '部署到真机' })[step.key];
+      ? { simulate: uiText('打开课堂'), train: uiText('跑一次跟跳训练'), evaluate: uiText('查看本轮评测与回放') }
+      : { simulate: uiText('在仿真中验证'), train: uiText('发起第一次训练'), evaluate: uiText('查看评测证据'), deploy: uiText('部署到真机') })[step.key];
     const description = item.querySelector('.onboard-item-body span');
     if (description) description.textContent = originman ? stepMeta[step.key].originman
-      : example && step.key === 'simulate' ? '也可以先运行仿真并录制轨迹'
-        : step.previewable ? '游客可先看示例回放；保存评测报告需登录'
+      : example && step.key === 'simulate' ? uiText('也可以先运行仿真并录制轨迹')
+        : step.previewable ? uiText('游客可先看示例回放；保存评测报告需登录')
           : stepMeta[step.key].copy;
     const isCurrent = step.key === currentKey && !foundCurrent;
     if (isCurrent) foundCurrent = true;
@@ -4698,21 +4716,21 @@ function renderOnboardChecklist() {
       if (step.done) {
         const done = document.createElement('span');
         done.className = 'onboard-done';
-        done.textContent = '已完成 ✓';
+        done.textContent = uiText('已完成 ✓');
         meta.append(done);
       } else if (step.locked) {
         const locked = document.createElement('span');
         locked.className = 'onboard-locked';
-        locked.textContent = '需登录';
+        locked.textContent = uiText('需登录');
         meta.append(locked);
       } else if (stepMeta[step.key].view !== primary?.dataset.viewTarget) {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'onboard-cta';
         button.textContent = step.previewable
-          ? '看回放示例 →'
+          ? uiText('看回放示例 →')
           : originman && step.key === 'simulate'
-            ? '打开课堂 →'
+            ? uiText('打开课堂 →')
             : stepMeta[step.key].cta;
         button.dataset.viewTarget = stepMeta[step.key].view;
         meta.append(button);
@@ -4898,14 +4916,14 @@ function renderOriginmanTrainingWorkbench() {
   const run = runs.find((item) => item.id === originmanRunState.id);
   const picker = $('originman-run-select');
   syncSelect(picker, [
-    { value: '', textContent: '请选择 Run' },
+    { value: '', textContent: uiText('请选择 Run') },
     ...runs.map((item) => ({
       value: item.id,
       textContent: [
         item.training?.originmanReferenceComposition?.displayName ||
           item.training?.originmanDance?.title ||
           item.label ||
-          (item.taskId === 'originman-reference-track' ? '参考轨迹跟跳' : item.taskId === 'originman-recovery' ? '受扰恢复' : item.taskId || '训练'),
+          (item.taskId === 'originman-reference-track' ? uiText('参考轨迹跟跳') : item.taskId === 'originman-recovery' ? uiText('受扰恢复') : item.taskId || uiText('训练')),
         statusLabel(item.status), formatDate(item.createdAt), item.id.slice(0, 8),
       ].join(' · '),
     })),
@@ -4916,14 +4934,14 @@ function renderOriginmanTrainingWorkbench() {
     open.href = recordedRunLink(run);
   } else open.removeAttribute('href');
   const projectHiddenNote = hiddenByProject > 0 && project
-    ? `当前项目「${projectDisplayName(project)}」隐藏了另外 ${hiddenByProject} 条账号内 OriginMan 训练记录；顶部切回「全部项目」可查看全部。`
+    ? uiText('当前项目「{value}」隐藏了另外 {hiddenByProject} 条账号内 OriginMan 训练记录；顶部切回「全部项目」可查看全部。', { value: projectDisplayName(project), hiddenByProject })
     : '';
   setText('originman-run-selection-hint', run
-    ? ['进度、权重、评测和回放均按该 Run 查询。', projectHiddenNote].filter(Boolean).join(' ')
+    ? [uiText('进度、权重、评测和回放均按该 Run 查询。'), projectHiddenNote].filter(Boolean).join(' ')
     : originmanRunState.id && state.overview
-      ? ['当前项目或账号没有这条 Run。请选择列表中的记录。', projectHiddenNote].filter(Boolean).join(' ')
-      : projectHiddenNote || '先选择一条已提交的 Run，再查看本轮结果。');
-  setText('originman-run-action-hint', '在「训练配置」中用参考动作库编舞并提交仿真训练；提交后可在此切换查看各轮结果。');
+      ? [uiText('当前项目或账号没有这条 Run。请选择列表中的记录。'), projectHiddenNote].filter(Boolean).join(' ')
+      : projectHiddenNote || uiText('先选择一条已提交的 Run，再查看本轮结果。'));
+  setText('originman-run-action-hint', uiText('在「训练配置」中用参考动作库编舞并提交仿真训练；提交后可在此切换查看各轮结果。'));
 }
 
 async function originmanTemplates() {
@@ -4940,24 +4958,24 @@ async function refreshOriginmanContract() {
   const selected = select.value;
   if (state.authRequired) {
     $('originman-use-contract').disabled = true;
-    setText('originman-contract-status', '游客模式 · 登录后可读取并登记 OriginMan 任务契约。');
+    setText('originman-contract-status', uiText('游客模式 · 登录后可读取并登记 OriginMan 任务契约。'));
     return;
   }
   $('originman-use-contract').disabled = !selected || originmanRunState.choosingContract;
-  setText('originman-contract-status', selected ? '正在读取任务契约…' : '尚未选择训练任务。');
+  setText('originman-contract-status', selected ? uiText('正在读取任务契约…') : uiText('尚未选择训练任务。'));
   try {
     const templates = await originmanTemplates();
     if (state.productId !== 'originman' || select.value !== selected) return;
     const jointCounts = new Set(templates.map((item) => item.manifest?.contract?.jointCount));
     const jointCount = jointCounts.size === 1 ? jointCounts.values().next().value : null;
-    if (Number.isInteger(jointCount)) setText('originman-body-profile', `人形机器人 · ${jointCount} 关节`);
+    if (Number.isInteger(jointCount)) setText('originman-body-profile', uiText('人形机器人 · {jointCount} 关节', { jointCount }));
     if (!selected) return;
     const template = templates.find((item) => item.id === selected);
     if (!template) return;
     const spec = template.manifest.contract;
-    setText('originman-contract-status', `${spec.observationSize} 维观测 · ${spec.actionSize} 维动作 · ${spec.controlHz} Hz · ${template.algorithm} · 仿真训练`);
+    setText('originman-contract-status', uiText('{observationSize} 维观测 · {actionSize} 维动作 · {controlHz} Hz · {algorithm} · 仿真训练', { observationSize: spec.observationSize, actionSize: spec.actionSize, controlHz: spec.controlHz, algorithm: template.algorithm }));
   } catch (error) {
-    setText('originman-contract-status', friendlyError(error, '默认契约暂时无法读取'));
+    setText('originman-contract-status', friendlyError(error, uiText('默认契约暂时无法读取')));
   }
 }
 
@@ -4981,21 +4999,21 @@ async function useOriginmanContract() {
       state.selectedModelId = existing.id;
       saveWorkspaceContext();
       await loadOverview({ quiet: true });
-      setText('originman-contract-status', '已选择当前账号中登记的默认契约。可以继续配置训练。');
+      setText('originman-contract-status', uiText('已选择当前账号中登记的默认契约。可以继续配置训练。'));
     } else {
       const registered = await registerEditor();
       if (!registered) {
-        setText('originman-contract-status', '未能登记默认契约，请查看下方登记状态。');
+        setText('originman-contract-status', uiText('未能登记默认契约，请查看下方登记状态。'));
         return;
       }
       state.selectedModelId = registered.id;
       saveWorkspaceContext();
       renderAll();
-      setText('originman-contract-status', '默认契约已登记并选中。可以继续配置训练。');
+      setText('originman-contract-status', uiText('默认契约已登记并选中。可以继续配置训练。'));
     }
     if (template.id === 'dance' && document.body.dataset.flowChild === 'prepare') showTrainStep('configure');
   } catch (error) {
-    setText('originman-contract-status', friendlyError(error, '无法选择默认契约'));
+    setText('originman-contract-status', friendlyError(error, uiText('无法选择默认契约')));
   } finally {
     select.disabled = false;
     button.disabled = !select.value;
@@ -5010,10 +5028,10 @@ async function validateSelectedTrainingContract() {
     const result = await request('/sim2real/models/validate', {
       method: 'POST', body: JSON.stringify({ manifest: model.manifest }),
     });
-    if (result.validation?.valid !== true) throw Error(result.validation?.errors?.join('；') || '契约校验未通过。');
-    showToast('训练输入契约校验通过。', 'success');
+    if (result.validation?.valid !== true) throw Error(result.validation?.errors?.join('；') || uiText('契约校验未通过。'));
+    showToast(uiText('训练输入契约校验通过。'), 'success');
   } catch (error) {
-    showToast(friendlyError(error, '契约校验失败'), 'error');
+    showToast(friendlyError(error, uiText('契约校验失败')), 'error');
   }
 }
 
@@ -5036,9 +5054,9 @@ async function checkSelectedOriginmanResource() {
     const result = await request('/sim2real/compute-resources/' + encodeURIComponent(resource.id) + '/test', { method: 'POST', body: '{}' });
     await loadOverview({ quiet: true });
     const usable = result.connected && supportsOriginmanDance(result.computeResource);
-    showToast(usable ? '已确认所选 Worker 支持舞蹈训练。' : '本次检查未确认舞蹈训练可用，请在执行资源中检查连接和引擎。', usable ? 'success' : 'error');
+    showToast(usable ? uiText('已确认所选 Worker 支持舞蹈训练。') : uiText('本次检查未确认舞蹈训练可用，请在执行资源中检查连接和引擎。'), usable ? 'success' : 'error');
   } catch (error) {
-    showToast(friendlyError(error, 'Worker 检查失败'), 'error');
+    showToast(friendlyError(error, uiText('Worker 检查失败')), 'error');
   } finally {
     originmanRunState.checkingResource = false;
     renderOriginmanTrainingWorkbench();
@@ -5052,7 +5070,7 @@ async function submitOriginmanDance() {
   const resource = (state.overview?.computeResources || []).find((item) => item.id === state.selectedComputeResourceId);
   if (!supportsOriginmanDance(resource)) {
     showTrainStep('configure');
-    showToast('请选择支持 OriginMan 舞蹈的真实 GPU Worker，再提交。', 'error');
+    showToast(uiText('请选择支持 OriginMan 舞蹈的真实 GPU Worker，再提交。'), 'error');
     return;
   }
   const steps = dance.trainingSteps ?? 500000;
@@ -5068,16 +5086,16 @@ async function submitOriginmanDance() {
   renderOriginmanTrainingWorkbench();
   try {
     if (!await confirmAction({
-      title: '确认提交舞蹈仿真训练', approveLabel: '提交训练',
-      note: '提交后将创建一条新的 Run 并使用所选算力。',
-      details: [{ label: '舞段', value: dance.title }, { label: '速度', value: dance.bpm + ' BPM' },
-        { label: '步数', value: String(steps) }, { label: '算力', value: resource.name }],
+      title: uiText('确认提交舞蹈仿真训练'), approveLabel: uiText('提交训练'),
+      note: uiText('提交后将创建一条新的 Run 并使用所选算力。'),
+      details: [{ label: uiText('舞段'), value: dance.title }, { label: uiText('速度'), value: dance.bpm + ' BPM' },
+        { label: uiText('步数'), value: String(steps) }, { label: uiText('算力'), value: resource.name }],
     })) return;
     const tested = await request('/sim2real/compute-resources/' + encodeURIComponent(resource.id) + '/test', { method: 'POST', body: '{}' });
     const verified = tested.computeResource;
     if (!tested.connected || verified?.id !== resource.id || !supportsOriginmanDance(verified)) {
       await loadOverview({ quiet: true });
-      throw Error('所选 Worker 未通过舞蹈引擎连接检查，未提交训练。');
+      throw Error(uiText('所选 Worker 未通过舞蹈引擎连接检查，未提交训练。'));
     }
     const signature = JSON.stringify(body);
     if (originmanRunState.attempt?.signature !== signature)
@@ -5085,14 +5103,14 @@ async function submitOriginmanDance() {
     const payload = await request('/sim2real/runs', {
       method: 'POST', body: JSON.stringify({ ...body, requestedVia: 'workbench', idempotencyKey: originmanRunState.attempt.key }),
     });
-    if (!payload.run?.id) throw Error('未收到 Run 回执。可用同一配置重查提交结果。');
+    if (!payload.run?.id) throw Error(uiText('未收到 Run 回执。可用同一配置重查提交结果。'));
     originmanRunState.attempt = null;
     selectOriginmanRun(payload.run.id);
     await loadOverview({ quiet: true });
     showTrainStep('submit');
-    showToast(payload.run.status === 'blocked' ? '本轮已阻断，请查看该 Run 的原因。' : '本轮 Run 已创建。', payload.run.status === 'blocked' ? 'error' : 'success');
+    showToast(payload.run.status === 'blocked' ? uiText('本轮已阻断，请查看该 Run 的原因。') : uiText('本轮 Run 已创建。'), payload.run.status === 'blocked' ? 'error' : 'success');
   } catch (error) {
-    showToast(friendlyError(error, '舞蹈训练提交失败'), 'error');
+    showToast(friendlyError(error, uiText('舞蹈训练提交失败')), 'error');
   } finally {
     state.runSubmitting = false;
     renderOriginmanTrainingWorkbench();
@@ -5105,8 +5123,8 @@ function bindOriginmanTrainingWorkbench() {
   $('originman-configure-contract')?.addEventListener('click', async () => {
     if (selectRegisteredDanceModel()) return;
     if (!await confirmAction({
-      title: '准备默认舞蹈模型', approveLabel: '继续',
-      note: '将选择已登记的默认模型，或为当前工作区登记默认舞蹈模型。',
+      title: uiText('准备默认舞蹈模型'), approveLabel: uiText('继续'),
+      note: uiText('将选择已登记的默认模型，或为当前工作区登记默认舞蹈模型。'),
     })) return;
     $('originman-contract-template').value = 'dance';
     try {
@@ -5145,12 +5163,12 @@ function displayRunSummary(run) {
     if (run.status === 'running' && last) {
       const total = last.totalIterations || Number(run.training?.maxIterations) || Number(run.training?.targetIterations) || 0;
       const pct = total > 0 ? `（${Math.min(100, Math.round((last.iteration / total) * 100))}%）` : '';
-      return `训练进行中：第 ${last.iteration}${total > 0 ? '/' + total : ''} 轮${pct} · 平均奖励 ${last.meanReward.toFixed(3)}`;
+      return uiText('训练进行中：第 {iteration}{value} 轮{pct} · 平均奖励 {value2}', { iteration: last.iteration, value: total > 0 ? '/' + total : '', pct, value2: last.meanReward.toFixed(3) });
     }
-    const word = { queued: '排队', ready: '排队', running: '启动', completed: '完成' }[run.status];
+    const word = { queued: uiText('排队'), ready: uiText('排队'), running: uiText('启动'), completed: uiText('完成') }[run.status];
     if (raw && hostRe.test(raw) && word) {
-      const phase = raw.includes('本地服务器评测') ? '评测' : '训练';
-      return `本地服务器${phase}已${word}；${phase}进程由受控 worker 管理。`;
+      const phase = raw.includes('本地服务器评测') ? uiText('评测') : uiText('训练');
+      return uiText('本地服务器{phase}已{word}；{phase2}进程由受控 worker 管理。', { phase, word, phase2: phase });
     }
   }
   return raw;
@@ -5179,9 +5197,9 @@ function renderRunProgress() {
   const replayNote = $('run-progress-replay-note');
   if (replayNote) {
     replayNote.hidden = !completed || hasReplay || latest.mock === true;
-    replayNote.textContent = replayNote.hidden ? '' : '此运行还没有可回放的遥测。可打开运行详情查看已生成的结果。';
+    replayNote.textContent = replayNote.hidden ? '' : uiText('此运行还没有可回放的遥测。可打开运行详情查看已生成的结果。');
   }
-  setText('run-progress-title', displayRunSummary(latest) || latest.modelId || '最新运行');
+  setText('run-progress-title', displayRunSummary(latest) || latest.modelId || uiText('最新运行'));
   const status = $('run-progress-status');
   if (status) {
     status.className =
@@ -5191,26 +5209,26 @@ function renderRunProgress() {
   const meta = $('run-progress-meta');
   if (meta) {
     const chips = [
-      `运行 · ${latest.id.slice(0, 8)}`,
+      uiText('运行 · {value}', { value: latest.id.slice(0, 8) }),
       latest.taskId && ACTION_TASKS[latest.taskId]
-        ? '动作 · ' + ACTION_TASKS[latest.taskId].label
+        ? uiText('动作 · {value}', { value: ACTION_TASKS[latest.taskId].label })
         : '',
-      latest.backend ? '后端 · ' + latest.backend : '',
-      latest.training?.engine ? '引擎 · ' + latest.training.engine : '',
+      latest.backend ? uiText('后端 · {backend}', { backend: latest.backend }) : '',
+      latest.training?.engine ? uiText('引擎 · {engine}', { engine: latest.training.engine }) : '',
       latest.metrics?.physicsBackend
-        ? '物理 · ' + (PHYSICS_BACKEND_LABELS[latest.metrics.physicsBackend] || latest.metrics.physicsBackend)
+        ? uiText('物理 · {value}', { value: (PHYSICS_BACKEND_LABELS[latest.metrics.physicsBackend] || latest.metrics.physicsBackend) })
         : '',
-      latest.training?.profile ? '档位 · ' + latest.training.profile : '',
-      latest.training?.numEnvs ? '配置环境数 · ' + latest.training.numEnvs : '',
+      latest.training?.profile ? uiText('档位 · {profile}', { profile: latest.training.profile }) : '',
+      latest.training?.numEnvs ? uiText('配置环境数 · {numEnvs}', { numEnvs: latest.training.numEnvs }) : '',
       latest.checkpoint?.iteration != null ? 'checkpoint · ' + latest.checkpoint.iteration : '',
-      latest.createdAt ? '创建 · ' + formatDate(latest.createdAt) : '',
+      latest.createdAt ? uiText('创建 · {value}', { value: formatDate(latest.createdAt) }) : '',
     ].filter(Boolean);
     meta.innerHTML = chips.map((chip) => '<span>' + escapeHtml(chip) + '</span>').join('');
     // The physics chip is the engine's honest self-label; anchor it with the
     // stronger border. Chips share one span shape, so find it by its stable
     // "物理 · " prefix.
     const physicsChip = Array.from(meta.children).find((el) =>
-      el.textContent?.startsWith('物理 · '),
+      el.textContent?.startsWith(uiText('物理 · ')),
     );
     physicsChip?.classList.add('physics-chip');
   }
@@ -5244,7 +5262,7 @@ function renderRunProgressLogsPanel(run) {
     const body = $('run-progress-logs-body');
     if (body) body.textContent = '';
     const caption = $('run-progress-logs-caption');
-    if (caption) caption.textContent = '等待引擎日志…';
+    if (caption) caption.textContent = uiText('等待引擎日志…');
   }
   void pollRunLogs(run);
 }
@@ -5296,15 +5314,15 @@ async function pollRunLogs(run) {
       const status = String(run.status || '').toLowerCase();
       const stateLabel =
         status === 'running'
-          ? '运行中'
+          ? uiText('运行中')
           : status === 'queued'
-            ? '排队中'
+            ? uiText('排队中')
             : status === 'completed'
-              ? '已完成'
+              ? uiText('已完成')
               : status === 'failed'
-                ? '已失败'
+                ? uiText('已失败')
                 : status;
-      caption.textContent = `${stateLabel} · 已采集 ${total} 行`;
+      caption.textContent = uiText('{stateLabel} · 已采集 {total} 行', { stateLabel, total });
     }
   } catch (error) {
     // The log panel is a live view, not release evidence: a failed poll keeps
@@ -5316,8 +5334,8 @@ async function pollRunLogs(run) {
       const caption = $('run-progress-logs-caption');
       if (caption && state.runLogs.lines.length === 0) {
         caption.textContent = terminalStatus
-          ? '该运行已结束；引擎日志仅由 worker 在任务期间保留，结束后不再可回看。'
-          : '日志暂不可用（worker 未就绪或连接中断）';
+          ? uiText('该运行已结束；引擎日志仅由 worker 在任务期间保留，结束后不再可回看。')
+          : uiText('日志暂不可用（worker 未就绪或连接中断）');
       }
     }
   } finally {
@@ -5369,7 +5387,7 @@ function drawRunProgressChart(canvas, points, { title = '', requiresEpisodeSampl
       ctx,
       width,
       height,
-      active ? '训练运行中 · 等待首轮采样点上报…' : '暂无训练曲线数据',
+      active ? uiText('训练运行中 · 等待首轮采样点上报…') : uiText('暂无训练曲线数据'),
     );
     return false;
   }
@@ -5474,24 +5492,24 @@ function renderRunProgressLiveChart(run) {
   if (!show) return;
   const isDance = ['originman-dance', 'originman-reference-track'].includes(run.taskId) ||
     run.training?.engine === 'originman-dance-ppo';
-  const rateLabel = isDance ? '近期完成率' : '近期成功率';
-  canvas.setAttribute('aria-label', `训练奖励与${rateLabel}曲线`);
+  const rateLabel = isDance ? uiText('近期完成率') : uiText('近期成功率');
+  canvas.setAttribute('aria-label', uiText('训练奖励与{rateLabel}曲线', { rateLabel }));
   setText('run-progress-live-note', isDance
-    ? '完成率来自训练回合或单段练习。舞蹈风格结果在本次 Run 结束后查看。'
-    : '数据来自引擎回报的均值奖励与近期成功率。');
+    ? uiText('完成率来自训练回合或单段练习。舞蹈风格结果在本次 Run 结束后查看。')
+    : uiText('数据来自引擎回报的均值奖励与近期成功率。'));
   const caption = $('run-progress-live-caption');
   if (caption) {
     if (!points.length) {
-      caption.textContent = '等待引擎回报首个数据点…';
+      caption.textContent = uiText('等待引擎回报首个数据点…');
     } else {
       const last = points[points.length - 1];
       const total = last.totalIterations || last.iteration;
       const rate = isDance && !(last.episodeSamples > 0)
-        ? last.episodeSamples === 0 ? '暂无已结束的回合' : '回合样本数未记录'
+        ? last.episodeSamples === 0 ? uiText('暂无已结束的回合') : uiText('回合样本数未记录')
         : `${rateLabel} ${metricPercent(last.recentSuccess)}%`;
       const count = isDance && last.episodeSamples > 0 && Number.isInteger(last.episodeCompleted)
-        ? `（${last.episodeCompleted}/${last.episodeSamples} 回合）` : '';
-      caption.textContent = `第 ${last.iteration}/${total} 轮 · 奖励 ${formatMetricNumber(last.meanReward, 3)} · ${rate}${count}`;
+        ? uiText('（{episodeCompleted}/{episodeSamples} 回合）', { episodeCompleted: last.episodeCompleted, episodeSamples: last.episodeSamples }) : '';
+      caption.textContent = uiText('第 {iteration}/{total} 轮 · 奖励 {value} · {rate}{count}', { iteration: last.iteration, total, value: formatMetricNumber(last.meanReward, 3), rate, count });
     }
   }
   drawRunProgressChart(canvas, points, { requiresEpisodeSamples: isDance, active });
@@ -5521,15 +5539,15 @@ function renderRunProgressTrack(run) {
     const percent = Math.max(0, Math.min(100, Math.round((done / target) * 100)));
     fill.style.width = percent + '%';
     track.setAttribute('aria-valuenow', String(percent));
-    note.textContent = hasLiveProgress ? `训练进度 · 第 ${done} / ${target} 轮` : `检查点 · 第 ${done} / ${target} 轮`;
+    note.textContent = hasLiveProgress ? uiText('训练进度 · 第 {done} / {target} 轮', { done, target }) : uiText('检查点 · 第 {done} / {target} 轮', { done, target });
   } else {
     fill.style.width = '';
     track.removeAttribute('aria-valuenow');
     note.textContent = done > 0
-      ? `运行中 · 已到第 ${done} 轮检查点`
+      ? uiText('运行中 · 已到第 {done} 轮检查点', { done })
       : run.status === 'queued'
-        ? '排队中 · 等待算力机接单'
-        : '运行中 · 等待首条进度';
+        ? uiText('排队中 · 等待算力机接单')
+        : uiText('运行中 · 等待首条进度');
   }
 }
 
@@ -5570,7 +5588,7 @@ function recordCollection() {
       kind: 'artifact · ' + (item.role || item.format || 'policy'),
       recordType: 'artifact',
       status: item.status || 'draft',
-      label: ARTIFACT_STATUS_LABELS[item.status] || '已登记',
+      label: ARTIFACT_STATUS_LABELS[item.status] || uiText('已登记'),
       summary: item.name || item.artifactId || 'policy.onnx',
       taskId: parentRun?.taskId,
       createdAt: item.updatedAt || item.createdAt,
@@ -5586,7 +5604,7 @@ function recordCollection() {
     artifacts.push({
       ...artifact, ref: artifact.artifactRef, id: 'run-artifact:' + run.id, runId: run.id, taskId: run.taskId,
       kind: 'artifact · policy', recordType: 'artifact', role: 'policy', status: 'registered',
-      label: '已生成', summary: runRecordTitle(run), modelId: run.modelId, createdAt: run.finishedAt || run.updatedAt || run.createdAt,
+      label: uiText('已生成'), summary: runRecordTitle(run), modelId: run.modelId, createdAt: run.finishedAt || run.updatedAt || run.createdAt,
     });
   }
   const evidence = currentTelemetry();
@@ -5601,7 +5619,7 @@ function recordCollection() {
           recordType: 'telemetry',
           kind: evidence.source === 'demo-fixture' ? 'telemetry · demo fixture' : 'telemetry · import',
           status: evidence.source === 'demo-fixture' ? 'demo' : 'registered',
-          summary: evidence.fileName || '本地遥测证据',
+          summary: evidence.fileName || uiText('本地遥测证据'),
           source: evidence.source,
           runId: evidence.publishedRunId,
           modelId: evidence.modelId,
@@ -5620,10 +5638,7 @@ function recordCollection() {
               : 'telemetry · saved replay',
             status: persistedReplay.source === 'demo-fixture' ? 'demo' : 'registered',
             summary:
-              '已保存回放 · ' +
-              persistedReplay.sampleCount +
-              ' 帧 · ' +
-              formatTelemetrySeconds(persistedReplay.durationSeconds),
+              uiText('已保存回放 · {sampleCount} 帧 · {value}', { sampleCount: persistedReplay.sampleCount, value: formatTelemetrySeconds(persistedReplay.durationSeconds) }),
             source: persistedReplay.source || 'import',
             runId: latest.id,
             modelId: latest.modelId,
@@ -5687,29 +5702,7 @@ function ensureAgentPanel() {
   panel.id = 'agent-assistant';
   panel.className = 'agent-assistant panel';
   panel.setAttribute('aria-labelledby', 'agent-assistant-title');
-  panel.innerHTML = `
-    <div class="agent-assistant-header">
-      <div class="agent-assistant-title-wrap">
-        <span class="agent-assistant-mark" aria-hidden="true">✦</span>
-        <div>
-          <div class="panel-kicker">SIM2REAL AGENT</div>
-          <h2 id="agent-assistant-title">下一步助手</h2>
-        </div>
-        <span class="agent-assistant-mode">只读建议</span>
-      </div>
-      <button class="button button-ghost button-small agent-assistant-toggle" id="agent-assistant-toggle" type="button" aria-expanded="true">收起</button>
-    </div>
-    <div class="agent-assistant-body" id="agent-assistant-body">
-      <div class="agent-assistant-lead">
-        <strong id="agent-assistant-headline">正在读取工作区…</strong>
-        <p id="agent-assistant-summary">助手会根据当前模型、运行和板卡状态给出下一步建议。</p>
-      </div>
-      <div class="agent-assistant-actions" id="agent-assistant-actions" role="list" aria-label="助手快捷操作"></div>
-      <div class="agent-assistant-foot">
-        <span class="agent-assistant-health" id="agent-assistant-health" role="status" aria-live="polite">板端状态未检查</span>
-        <button class="button button-ghost button-small" id="agent-assistant-check" type="button">检查板端</button>
-      </div>
-    </div>`;
+  panel.innerHTML = '\n    <div class="agent-assistant-header">\n      <div class="agent-assistant-title-wrap">\n        <span class="agent-assistant-mark" aria-hidden="true">✦</span>\n        <div>\n          <div class="panel-kicker">SIM2REAL AGENT</div>\n          <h2 id="agent-assistant-title">' + uiText('下一步助手') + '</h2>\n        </div>\n        <span class="agent-assistant-mode">' + uiText('只读建议') + '</span>\n      </div>\n      <button class="button button-ghost button-small agent-assistant-toggle" id="agent-assistant-toggle" type="button" aria-expanded="true">' + uiText('收起') + '</button>\n    </div>\n    <div class="agent-assistant-body" id="agent-assistant-body">\n      <div class="agent-assistant-lead">\n        <strong id="agent-assistant-headline">' + uiText('正在读取工作区…') + '</strong>\n        <p id="agent-assistant-summary">' + uiText('助手会根据当前模型、运行和板卡状态给出下一步建议。') + '</p>\n      </div>\n      <div class="agent-assistant-actions" id="agent-assistant-actions" role="list" aria-label="' + uiText('助手快捷操作') + '"></div>\n      <div class="agent-assistant-foot">\n        <span class="agent-assistant-health" id="agent-assistant-health" role="status" aria-live="polite">' + uiText('板端状态未检查') + '</span>\n        <button class="button button-ghost button-small" id="agent-assistant-check" type="button">' + uiText('检查板端') + '</button>\n      </div>\n    </div>';
   const workspace = overview.querySelector('#project-workspace');
   (workspace || overview.querySelector('.next-card'))?.after(panel);
   if (!state.agent.collapsed) {
@@ -5749,9 +5742,9 @@ function ensureAgentPanel() {
 function agentSuggestionSet() {
   if (state.authRequired || !state.overview) {
     return {
-      headline: '登录后开始你的 Sim2Real 迭代',
-      summary: '助手会在工作区加载后，把模型、训练、评测和板卡状态串起来。',
-      actions: [{ label: '登录工作区', view: null, href: state.publicHealth?.ssoLoginUrl || '/rdkstudio/' }],
+      headline: uiText('登录后开始你的 Sim2Real 迭代'),
+      summary: uiText('助手会在工作区加载后，把模型、训练、评测和板卡状态串起来。'),
+      actions: [{ label: uiText('登录工作区'), view: null, href: state.publicHealth?.ssoLoginUrl || '/rdkstudio/' }],
     };
   }
   const model = selectedModel();
@@ -5762,64 +5755,64 @@ function agentSuggestionSet() {
   const hasOnlineComputeResource = computeResources.some((resource) => resource.status === 'online');
   if (!model) {
     return {
-      headline: '先登记模型契约，再开始训练',
-      summary: '把观测、动作、运行时和制品引用放进一个可追溯 manifest。',
-      actions: [{ label: '去登记模型契约', view: 'train' }, { label: '查看训练入口', view: 'train' }],
+      headline: uiText('先登记模型契约，再开始训练'),
+      summary: uiText('把观测、动作、运行时和制品引用放进一个可追溯 manifest。'),
+      actions: [{ label: uiText('去登记模型契约'), view: 'train' }, { label: uiText('查看训练入口'), view: 'train' }],
     };
   }
   if (!computeResources.length && state.overview?.integrations?.simulator?.local?.available !== true) {
     return {
-      headline: '先接入一台自己的 GPU',
-      summary: '把 GPU Worker 地址和 Token 填入训练页，连接测试通过后，Agent 就能代你提交 smoke 训练并跟踪结果。',
-      actions: [{ label: '接入 GPU 资源', view: 'train' }, { label: '查看 GPU 接入说明', view: 'train' }],
+      headline: uiText('先接入一台自己的 GPU'),
+      summary: uiText('把 GPU Worker 地址和 Token 填入训练页，连接测试通过后，Agent 就能代你提交 smoke 训练并跟踪结果。'),
+      actions: [{ label: uiText('接入 GPU 资源'), view: 'train' }, { label: uiText('查看 GPU 接入说明'), view: 'train' }],
     };
   }
   if (computeResources.length && !hasOnlineComputeResource) {
     return {
-      headline: '先测试 GPU Worker 连接',
-      summary: '当前 GPU 资源还没有在线状态；测试通过后再发起训练，避免任务进入不可达队列。',
-      actions: [{ label: '管理 GPU 资源', view: 'train' }, { label: '回到总览', view: 'overview' }],
+      headline: uiText('先测试 GPU Worker 连接'),
+      summary: uiText('当前 GPU 资源还没有在线状态；测试通过后再发起训练，避免任务进入不可达队列。'),
+      actions: [{ label: uiText('管理 GPU 资源'), view: 'train' }, { label: uiText('回到总览'), view: 'overview' }],
     };
   }
   if (latest && isActiveRunStatus(latest.status)) {
     return {
-      headline: '训练正在进行，先查看运行状态',
-      summary: `${modelLabel(model)} · ${statusLabel(latest.status)}。完成后再进入评测，避免重复提交。`,
-      actions: [{ label: '查看训练任务', view: 'train' }, { label: '打开运行记录', view: 'records' }],
+      headline: uiText('训练正在进行，先查看运行状态'),
+      summary: uiText('{value} · {value2}。完成后再进入评测，避免重复提交。', { value: modelLabel(model), value2: statusLabel(latest.status) }),
+      actions: [{ label: uiText('查看训练任务'), view: 'train' }, { label: uiText('打开运行记录'), view: 'records' }],
     };
   }
   if (latest?.status === 'failed') {
     return {
-      headline: '上一次训练需要处理',
-      summary: latest.summary || '查看失败详情，修复契约或运行后端后再重试。',
-      actions: [{ label: '查看失败详情', view: 'train' }, { label: '检查模型契约', view: 'train' }],
+      headline: uiText('上一次训练需要处理'),
+      summary: latest.summary || uiText('查看失败详情，修复契约或运行后端后再重试。'),
+      actions: [{ label: uiText('查看失败详情'), view: 'train' }, { label: uiText('检查模型契约'), view: 'train' }],
     };
   }
   if (!evidence && latest && ['completed', 'ready'].includes(String(latest.status))) {
     return {
-      headline: '训练完成，下一步是评测证据',
-      summary: '先确认成功率、跌倒率和控制延迟，再生成目标板卡的只读预检计划。',
-      actions: [{ label: '进入评测中心', view: 'evaluate' }, { label: '查看训练结果', view: 'records' }],
+      headline: uiText('训练完成，下一步是评测证据'),
+      summary: uiText('先确认成功率、跌倒率和控制延迟，再生成目标板卡的只读预检计划。'),
+      actions: [{ label: uiText('进入评测中心'), view: 'evaluate' }, { label: uiText('查看训练结果'), view: 'records' }],
     };
   }
   if (evidence && !hasReleaseGradeEvidence(evidence, latest)) {
     return {
-      headline: '已有遥测，补齐真实评测来源',
-      summary: '当前证据还不能推进发布；检查采样率和来源后再绑定正式运行。',
-      actions: [{ label: '查看评测证据', view: 'evaluate' }, { label: '查看安全闸门', view: 'deploy' }],
+      headline: uiText('已有遥测，补齐真实评测来源'),
+      summary: uiText('当前证据还不能推进发布；检查采样率和来源后再绑定正式运行。'),
+      actions: [{ label: uiText('查看评测证据'), view: 'evaluate' }, { label: uiText('查看安全闸门'), view: 'deploy' }],
     };
   }
   if (!device) {
     return {
-      headline: '选择一块目标板卡，准备只读预检',
-      summary: '发布前会检查设备连接、运行时和模型制品；网页不会直接开启电机。',
-      actions: [{ label: '进入部署预检', view: 'deploy' }, { label: '打开上位机', view: 'station' }],
+      headline: uiText('选择一块目标板卡，准备只读预检'),
+      summary: uiText('发布前会检查设备连接、运行时和模型制品；网页不会直接开启电机。'),
+      actions: [{ label: uiText('进入部署预检'), view: 'deploy' }, { label: uiText('打开上位机'), view: 'station' }],
     };
   }
   return {
-    headline: '可以开始下一轮 Sim2Real 验证',
-    summary: `${modelLabel(model)} → ${device.name || device.id}。先做只读预检，再决定是否进入受控 Canary。`,
-    actions: [{ label: '查看部署闸门', view: 'deploy' }, { label: '打开上位机', view: 'station' }, { label: '查看完整记录', view: 'records' }],
+    headline: uiText('可以开始下一轮 Sim2Real 验证'),
+    summary: uiText('{value} → {value2}。先做只读预检，再决定是否进入受控 Canary。', { value: modelLabel(model), value2: device.name || device.id }),
+    actions: [{ label: uiText('查看部署闸门'), view: 'deploy' }, { label: uiText('打开上位机'), view: 'station' }, { label: uiText('查看完整记录'), view: 'records' }],
   };
 }
 
@@ -5829,7 +5822,7 @@ function renderAgentPanel() {
   panel.dataset.collapsed = state.agent.collapsed ? 'true' : 'false';
   const toggle = $('agent-assistant-toggle');
   if (toggle) {
-    toggle.textContent = state.agent.collapsed ? '展开' : '收起';
+    toggle.textContent = state.agent.collapsed ? uiText('展开') : uiText('收起');
     toggle.setAttribute('aria-expanded', state.agent.collapsed ? 'false' : 'true');
   }
   const suggestion = agentSuggestionSet();
@@ -5857,17 +5850,17 @@ function renderAgentPanel() {
   const boardHealth = state.agent.boardHealth;
   if (health) {
     if (state.agent.checkingBoard) {
-      health.textContent = '正在检查板端…';
+      health.textContent = uiText('正在检查板端…');
       health.dataset.state = 'loading';
     } else if (boardHealth?.ok) {
-      const name = boardHealth.device?.name || selectedDevice()?.name || '目标板卡';
-      health.textContent = `${name} · 板端在线`;
+      const name = boardHealth.device?.name || selectedDevice()?.name || uiText('目标板卡');
+      health.textContent = uiText('{name} · 板端在线', { name });
       health.dataset.state = 'ready';
     } else if (boardHealth?.error) {
-      health.textContent = `板端暂不可用 · ${boardHealth.error}`;
+      health.textContent = uiText('板端暂不可用 · {error}', { error: boardHealth.error });
       health.dataset.state = 'error';
     } else {
-      health.textContent = '板端状态未检查';
+      health.textContent = uiText('板端状态未检查');
       health.dataset.state = 'idle';
     }
   }
@@ -5882,12 +5875,12 @@ async function agentCheckBoard() {
   try {
     const payload = await request(stationDevicePath('/sim2real/board-station/health'));
     state.agent.boardHealth = Object.assign({ ok: true }, payload || {});
-    showToast('板端健康检查完成。', 'success');
+    showToast(uiText('板端健康检查完成。'), 'success');
   } catch (error) {
-    const message = error instanceof Error ? error.message : '板端暂不可用';
+    const message = error instanceof Error ? error.message : uiText('板端暂不可用');
     state.agent.boardHealth = { ok: false, error: message.slice(0, 80) };
     if (!(error instanceof ApiError && error.status === 401)) {
-      showRecoverableError('板端健康检查失败', message, '重新检查', agentCheckBoard);
+      showRecoverableError(uiText('板端健康检查失败'), message, uiText('重新检查'), agentCheckBoard);
     }
   } finally {
     state.agent.checkingBoard = false;
@@ -5917,9 +5910,9 @@ function renderDemonstrations() {
   const select = $('training-demonstration-run');
   if (!select) return;
   const previous = select.value;
-  select.replaceChildren(new Option('请选择已保存的示教 Run', ''));
+  select.replaceChildren(new Option(uiText('请选择已保存的示教 Run'), ''));
   for (const run of runsForCurrentModel().filter((run) => run.mock !== true && run.evaluation?.replay?.source !== 'demo-fixture' && (Number(run.evaluation?.replay?.sampleCount) > 0 || Number(run.metrics?.replay?.sampleCount) > 0))) {
-    select.add(new Option(`${run.label || run.summary || run.id} · ${run.id.slice(0, 8)} · ${run.evaluation?.replay?.sampleCount || run.metrics?.replay?.sampleCount} 帧`, run.id));
+    select.add(new Option(uiText('{value} · {value2} · {value3} 帧', { value: run.label || run.summary || run.id, value2: run.id.slice(0, 8), value3: run.evaluation?.replay?.sampleCount || run.metrics?.replay?.sampleCount }), run.id));
   }
   if ([...select.options].some((option) => option.value === previous)) select.value = previous;
   const smoke = $('training-synthetic-smoke');
@@ -6008,7 +6001,7 @@ async function loadModelDetails(modelId = state.selectedModelId) {
     }
   } catch (error) {
     if (current() && !(error instanceof ApiError && error.status === 401)) {
-      showToast(error instanceof Error ? error.message : '模型详情加载失败', 'error');
+      showToast(error instanceof Error ? error.message : uiText('模型详情加载失败'), 'error');
     }
   }
 }
@@ -6052,7 +6045,7 @@ async function refreshActiveRuns() {
             runStatusFailures.delete(run.id);
             if (!runStatusDeadNotified.has(run.id)) {
               runStatusDeadNotified.add(run.id);
-              showToast('训练 runner 暂时无法返回状态，该任务已暂停轮询并保留最后已知状态；任务未被伪造为完成', 'error');
+              showToast(uiText('训练 runner 暂时无法返回状态，该任务已暂停轮询并保留最后已知状态；任务未被伪造为完成'), 'error');
             }
           } else {
             // 瞬态失败（1-2 次）：保留原有的全局降频。
@@ -6095,23 +6088,23 @@ async function refreshActiveRuns() {
 }
 
 const RESEARCH_LOOP_TREND_LABELS = {
-  improving: '仍在改善',
-  diminishing: '边际递减',
-  flat: '持平',
-  undetermined: '样本不足',
+  improving: uiText('仍在改善'),
+  diminishing: uiText('边际递减'),
+  flat: uiText('持平'),
+  undetermined: uiText('样本不足'),
 };
 
 const RESEARCH_LOOP_METRIC_LABELS = {
-  'metrics.meanReturn': '平均回报',
-  'metrics.successRate': '成功率',
-  'evaluation.actionMae': '动作 MAE',
+  'metrics.meanReturn': uiText('平均回报'),
+  'metrics.successRate': uiText('成功率'),
+  'evaluation.actionMae': uiText('动作 MAE'),
 };
 
 function formatResearchLoopDuration(ms) {
   if (!Number.isFinite(ms) || ms <= 0) return '—';
-  if (ms < 90 * 1000) return `${Math.round(ms / 1000)} 秒`;
-  if (ms < 90 * 60 * 1000) return `${Math.round(ms / 60000)} 分钟`;
-  return `${(ms / 3600000).toFixed(1)} 小时`;
+  if (ms < 90 * 1000) return uiText('{value} 秒', { value: Math.round(ms / 1000) });
+  if (ms < 90 * 60 * 1000) return uiText('{value} 分钟', { value: Math.round(ms / 60000) });
+  return uiText('{value} 小时', { value: (ms / 3600000).toFixed(1) });
 }
 
 function researchLoopItem(title, copy) {
@@ -6132,18 +6125,18 @@ function renderResearchLoop() {
   // "the platform is broken" for a logged-out visitor.
   if (state.authRequired && !state.overview) {
     grid.replaceChildren();
-    const item = researchLoopItem('登录后可见', '闭环指标按账号内的训练、评测与部署记录计算；仿真试玩不受影响。');
+    const item = researchLoopItem(uiText('登录后可见'), uiText('闭环指标按账号内的训练、评测与部署记录计算；仿真试玩不受影响。'));
     item.style.gridColumn = '1 / -1';
     grid.append(item);
     return;
   }
   if (state.researchLoopError && !state.researchLoop) {
     grid.replaceChildren();
-    const item = researchLoopItem('指标暂不可用', '闭环指标读取失败，工作台主流程不受影响。');
+    const item = researchLoopItem(uiText('指标暂不可用'), uiText('闭环指标读取失败，工作台主流程不受影响。'));
     const retry = document.createElement('button');
     retry.type = 'button';
     retry.className = 'button button-ghost button-small';
-    retry.textContent = '重试';
+    retry.textContent = uiText('重试');
     retry.addEventListener('click', () => {
       retry.disabled = true;
       void loadOverview({ quiet: true });
@@ -6156,41 +6149,41 @@ function renderResearchLoop() {
   if (!summary) return; // keep the "正在汇总…" placeholder from initial HTML
   const attributed = summary.runs?.agentShareOfAttributedPct;
   const shareText = attributed === null || attributed === undefined
-    ? '发起方尚未标记'
-    : `Agent 发起占比 ${Math.round(attributed)}%`;
+    ? uiText('发起方尚未标记')
+    : uiText('Agent 发起占比 {value}%', { value: Math.round(attributed) });
   const training = summary.loopLatency?.training;
   const toEvaluation = summary.loopLatency?.toEvaluation;
   const latencyCopy = Number(training?.sampleCount) > 0
-    ? `到评测 P50 ${formatResearchLoopDuration(toEvaluation?.p50Ms)} · 样本 ${toEvaluation?.sampleCount ?? 0}`
-    : '暂无已完成的真实训练';
+    ? uiText('到评测 P50 {value} · 样本 {value2}', { value: formatResearchLoopDuration(toEvaluation?.p50Ms), value2: toEvaluation?.sampleCount ?? 0 })
+    : uiText('暂无已完成的真实训练');
   const autonomy = summary.autonomy || {};
   const returns = Array.isArray(summary.marginalReturns) ? summary.marginalReturns : [];
   const latest = returns[returns.length - 1];
   const returnsCopy = latest
-    ? `${RESEARCH_LOOP_METRIC_LABELS[latest.metric] || latest.metric} · ${latest.trend === 'improving' ? '近期优于前半段' : RESEARCH_LOOP_TREND_LABELS[latest.trend] || latest.trend}`
-    : '暂无实验序列';
+    ? `${RESEARCH_LOOP_METRIC_LABELS[latest.metric] || latest.metric} · ${latest.trend === 'improving' ? uiText('近期优于前半段') : RESEARCH_LOOP_TREND_LABELS[latest.trend] || latest.trend}`
+    : uiText('暂无实验序列');
   const walls = summary.walls || {};
   const compute = walls.computeResources || {};
   grid.replaceChildren(
     researchLoopItem(
-      `${summary.runs?.completed ?? 0}/${summary.runs?.total ?? 0} 次训练完成`,
+      uiText('{value}/{value2} 次训练完成', { value: summary.runs?.completed ?? 0, value2: summary.runs?.total ?? 0 }),
       shareText,
     ),
     researchLoopItem(
-      `训练 P50 ${formatResearchLoopDuration(training?.p50Ms)}`,
+      uiText('训练 P50 {value}', { value: formatResearchLoopDuration(training?.p50Ms) }),
       latencyCopy,
     ),
     researchLoopItem(
-      `${autonomy.stepTotal ?? 0} 个已执行步`,
-      `最长免审批连跑 ${autonomy.longestApprovalFreeChainSteps ?? 0} 步 · 审批门控 ${autonomy.approvalGatedSteps ?? 0}`,
+      uiText('{value} 个已执行步', { value: autonomy.stepTotal ?? 0 }),
+      uiText('最长免审批连跑 {value} 步 · 审批门控 {value2}', { value: autonomy.longestApprovalFreeChainSteps ?? 0, value2: autonomy.approvalGatedSteps ?? 0 }),
     ),
     researchLoopItem(
-      RESEARCH_LOOP_TREND_LABELS[latest?.trend] || '暂无序列',
+      RESEARCH_LOOP_TREND_LABELS[latest?.trend] || uiText('暂无序列'),
       returnsCopy,
     ),
     researchLoopItem(
-      `${walls.queued ?? 0} 排队 · ${walls.running ?? 0} 运行`,
-      `阻塞 ${walls.blocked ?? 0} · 失败 ${walls.failed ?? 0} · 算力在线 ${compute.onlineFresh ?? 0}/${compute.total ?? 0}`,
+      uiText('{value} 排队 · {value2} 运行', { value: walls.queued ?? 0, value2: walls.running ?? 0 }),
+      uiText('阻塞 {value} · 失败 {value2} · 算力在线 {value3}/{value4}', { value: walls.blocked ?? 0, value2: walls.failed ?? 0, value3: compute.onlineFresh ?? 0, value4: compute.total ?? 0 }),
     ),
   );
 }
@@ -6221,7 +6214,7 @@ async function fetchOverview({ silent = false } = {}) {
   let productId = state.productId;
   if (!silent) setLoading(true);
   if (!state.overview) {
-    setWorkspaceStatus('loading', '正在连接工作区', '正在读取项目、模型和设备状态…');
+    setWorkspaceStatus('loading', uiText('正在连接工作区'), uiText('正在读取项目、模型和设备状态…'));
   }
   try {
     const payload = await request(
@@ -6303,10 +6296,10 @@ async function fetchOverview({ silent = false } = {}) {
     // every silent poll doubles request volume for zero operator value.
     if (!silent) await loadModelDetails();
     if (productId !== state.productId) return;
-    setText('hero-updated', '更新于 ' + formatDate(new Date().toISOString()));
+    setText('hero-updated', uiText('更新于 {value}', { value: formatDate(new Date().toISOString()) }));
     if (summaryResult.status === 'rejected' || projectsResult.status === 'rejected' || datasetsResult.status === 'rejected') {
       const failed = [summaryResult, projectsResult, datasetsResult].filter((result) => result.status === 'rejected').length;
-      setWorkspaceStatus('warning', '工作区已连接，但部分数据暂不可用', `${failed} 个辅助数据源未响应；核心模型和运行状态仍可使用。下一步：点击“重新连接”再次检查。`, { retry: true });
+      setWorkspaceStatus('warning', uiText('工作区已连接，但部分数据暂不可用'), uiText('{failed} 个辅助数据源未响应；核心模型和运行状态仍可使用。下一步：点击“重新连接”再次检查。', { failed }), { retry: true });
     } else if (!silent || $('workspace-status-banner')?.dataset.state !== 'warning') {
       clearWorkspaceStatus();
     }
@@ -6315,15 +6308,15 @@ async function fetchOverview({ silent = false } = {}) {
     state.serviceError = !(error instanceof ApiError && error.status === 401);
     setText(
       'service-status',
-      error instanceof ApiError && error.status === 401 ? '游客模式' : '服务不可用',
+      error instanceof ApiError && error.status === 401 ? uiText('游客模式') : uiText('服务不可用'),
     );
     syncServicePill();
     renderEvaluationNext();
     if (error instanceof ApiError && error.status === 401) {
       clearWorkspaceStatus();
     } else {
-      const detail = friendlyError(error, '无法读取工作区状态').replace(/[。.!！?？\s]+$/u, '');
-      setWorkspaceStatus('error', '工作区连接失败', `${detail}。下一步：检查服务是否运行，然后点击“重新连接”。`, { retry: true });
+      const detail = friendlyError(error, uiText('无法读取工作区状态')).replace(/[。.!！?？\s]+$/u, '');
+      setWorkspaceStatus('error', uiText('工作区连接失败'), uiText('{detail}。下一步：检查服务是否运行，然后点击“重新连接”。', { detail }), { retry: true });
     }
   } finally {
     if (silent) {
@@ -6364,14 +6357,14 @@ function readEditorManifest() {
   if (!source) {
     throw new Error(
       state.productId === 'originman'
-        ? 'OriginMan 模板尚未载入。请先选择「舞蹈编排 · PPO」，再点击「载入当前产品模板」。'
-        : 'Manifest 为空。请先载入机器人模板或导入 JSON。',
+        ? uiText('OriginMan 模板尚未载入。请先选择「舞蹈编排 · PPO」，再点击「载入当前产品模板」。')
+        : uiText('Manifest 为空。请先载入机器人模板或导入 JSON。'),
     );
   }
   try {
     return JSON.parse(source);
   } catch (error) {
-    throw new Error('JSON 格式错误：' + (error instanceof Error ? error.message : '无法解析'));
+    throw new Error(uiText('JSON 格式错误：{value}', { value: (error instanceof Error ? error.message : uiText('无法解析')) }));
   }
 }
 
@@ -6382,12 +6375,12 @@ function showValidation(payload) {
   result.className = 'validation-result ' + (payload.validation?.valid ? 'is-ok' : 'is-error');
   if (payload.validation?.valid) {
     const warnings = payload.validation.warnings?.length
-      ? '；' + payload.validation.warnings.length + ' 个提示'
+      ? uiText('；{warningsLength} 个提示', { warningsLength: payload.validation.warnings.length })
       : '';
-    result.textContent = '契约校验通过' + warnings + '。可登记元数据。';
+    result.textContent = uiText('契约校验通过{warnings}。可登记元数据。', { warnings });
   } else {
-    const first = payload.validation?.errors?.[0] || '清单不合法';
-    result.textContent = '校验未通过：' + first;
+    const first = payload.validation?.errors?.[0] || uiText('清单不合法');
+    result.textContent = uiText('校验未通过：{first}', { first });
   }
 }
 
@@ -6400,15 +6393,15 @@ async function validateEditor() {
       body: JSON.stringify({ manifest, platforms }),
     });
     showValidation(payload);
-    if (payload.validation?.valid) showToast('模型契约校验通过', 'success');
+    if (payload.validation?.valid) showToast(uiText('模型契约校验通过'), 'success');
   } catch (error) {
     const result = $('validation-result');
     if (result) {
       result.className = 'validation-result is-error';
-      result.textContent = friendlyError(error, '校验失败');
+      result.textContent = friendlyError(error, uiText('校验失败'));
     }
     if (!(error instanceof ApiError && error.status === 401))
-      showToast(friendlyError(error, '校验失败'), 'error');
+      showToast(friendlyError(error, uiText('校验失败')), 'error');
   }
 }
 
@@ -6431,17 +6424,17 @@ async function registerEditor() {
     }
     showToast(
       projectBindingFailed
-        ? '模型已登记，但当前项目绑定失败；已切换到全部项目，请稍后重试绑定。'
-        : '模型版本已登记' + (state.projectId ? '，已绑定当前项目' : ''),
+        ? uiText('模型已登记，但当前项目绑定失败；已切换到全部项目，请稍后重试绑定。')
+        : uiText('模型版本已登记{value}', { value: (state.projectId ? uiText('，已绑定当前项目') : '') }),
       projectBindingFailed ? 'error' : 'success',
     );
     $('manifest-editor').value = JSON.stringify(payload.model?.manifest || manifest, null, 2);
     const result = $('validation-result');
-    if (result) { result.className = 'validation-result is-ok'; result.textContent = '模型版本已登记，可以直接配置并提交强化学习训练；回放为可选。'; }
+    if (result) { result.className = 'validation-result is-ok'; result.textContent = uiText('模型版本已登记，可以直接配置并提交强化学习训练；回放为可选。'); }
     await loadOverview({ quiet: true });
     return payload.model;
   } catch (error) {
-    const message = friendlyError(error, '模型登记失败');
+    const message = friendlyError(error, uiText('模型登记失败'));
     const result = $('validation-result');
     if (result) { result.className = 'validation-result is-error'; result.textContent = message; }
     if (!(error instanceof ApiError && error.status === 401)) showToast(message, 'error');
@@ -6453,12 +6446,12 @@ async function registerEditor() {
 // training). Focus is trapped natively by <dialog>, Escape cancels, and the
 // promise always settles. `details` renders the shared label/value grid for
 // decisions that benefit from a structured summary (e.g. cloud training).
-function confirmAction({ title, note, approveLabel = '确认执行', details = null } = {}) {
+function confirmAction({ title, note, approveLabel = uiText('确认执行'), details = null } = {}) {
   const dialog = $('confirm-action-dialog');
   if (!(dialog instanceof HTMLDialogElement)) return Promise.resolve(window.confirm(note || title || ''));
   if (state.confirmActionResolve) state.confirmActionResolve(false);
   state.confirmActionResolve = null;
-  setText('confirm-action-title', title || '确认操作');
+  setText('confirm-action-title', title || uiText('确认操作'));
   const noteNode = $('confirm-action-note');
   if (noteNode) noteNode.textContent = String(note || '');
   const grid = $('confirm-action-details');
@@ -6508,20 +6501,20 @@ function confirmRobogoRun() {
   const checkpointId = $('resume-checkpoint-id')?.value.trim() || '';
   const artifactRef = $('resume-artifact-ref')?.value.trim() || '';
   return confirmAction({
-    title: '确认提交云端训练',
-    note: '该请求会消耗 RoboGo 云端算力并占用一个任务名额；提交后由服务端校验当前账号授权，未授权时会明确标记为 blocked。',
-    approveLabel: '确认提交',
+    title: uiText('确认提交云端训练'),
+    note: uiText('该请求会消耗 RoboGo 云端算力并占用一个任务名额；提交后由服务端校验当前账号授权，未授权时会明确标记为 blocked。'),
+    approveLabel: uiText('确认提交'),
     details: [
-      { label: '模型', value: model ? modelLabel(model) : '未选择模型' },
-      { label: '动作任务', value: task.label || '—' },
-      { label: '训练档位', value: profileLabel || '—' },
-      { label: '算法', value: $('training-algorithm')?.value?.toUpperCase() || 'PPO' },
+      { label: uiText('模型'), value: model ? modelLabel(model) : uiText('未选择模型') },
+      { label: uiText('动作任务'), value: task.label || '—' },
+      { label: uiText('训练档位'), value: profileLabel || '—' },
+      { label: uiText('算法'), value: $('training-algorithm')?.value?.toUpperCase() || 'PPO' },
       {
-        label: '训练引擎',
+        label: uiText('训练引擎'),
         value:
-          $('training-engine')?.selectedOptions?.[0]?.textContent?.trim() || 'worker 默认引擎',
+          $('training-engine')?.selectedOptions?.[0]?.textContent?.trim() || uiText('worker 默认引擎'),
       },
-      { label: '续训', value: checkpointId && artifactRef ? checkpointId : '不续训' },
+      { label: uiText('续训'), value: checkpointId && artifactRef ? checkpointId : uiText('不续训') },
     ],
   });
 }
@@ -6529,7 +6522,7 @@ function confirmRobogoRun() {
 async function relayTrainingRun(run, model, requestBody) {
   const agentUrl = String(run.relayAgentUrl || '').replace(/\/+$/, '');
   const manifest = model?.manifest;
-  if (!agentUrl || !manifest) throw new Error('缺少本地 Agent 或模型契约，无法中继训练');
+  if (!agentUrl || !manifest) throw new Error(uiText('缺少本地 Agent 或模型契约，无法中继训练'));
   const accountId = state.overview?.identity?.accountId || 'local-dev';
   const relayPayload = {
     accountId,
@@ -6552,24 +6545,24 @@ async function relayTrainingRun(run, model, requestBody) {
     signal: AbortSignal.timeout(30_000),
   });
   const result = await submitted.json().catch(() => ({}));
-  if (!submitted.ok || !result.runId) throw new Error(result.message || result.error || '本机 Agent 未接受训练任务');
+  if (!submitted.ok || !result.runId) throw new Error(result.message || result.error || uiText('本机 Agent 未接受训练任务'));
   await request(`/sim2real/runs/${encodeURIComponent(run.id)}/relay/claim`, { method: 'POST', body: JSON.stringify({ externalRunId: result.runId }) });
   const poll = async () => {
     try {
       const statusResponse = await fetch(`${agentUrl}/runs/${encodeURIComponent(result.runId)}`, { headers: { 'x-sim2real-account': accountId }, signal: AbortSignal.timeout(10_000) });
       const status = await statusResponse.json().catch(() => ({}));
-      if (!statusResponse.ok) throw new Error(status.message || status.error || 'Agent 状态不可用');
+      if (!statusResponse.ok) throw new Error(status.message || status.error || uiText('Agent 状态不可用'));
       await request(`/sim2real/runs/${encodeURIComponent(run.id)}/relay/sync`, { method: 'POST', body: JSON.stringify(status) });
       if (status.status === 'completed' && status.artifact?.sha256) {
         const artifactResponse = await fetch(`${agentUrl}/runs/${encodeURIComponent(result.runId)}/artifact`, { headers: { 'x-sim2real-account': accountId }, signal: AbortSignal.timeout(60_000) });
-        if (!artifactResponse.ok) throw new Error('训练完成但制品下载失败');
+        if (!artifactResponse.ok) throw new Error(uiText('训练完成但制品下载失败'));
         const bytes = new Uint8Array(await artifactResponse.arrayBuffer());
-        await fetch(apiPath(`/sim2real/runs/${encodeURIComponent(run.id)}/relay/artifact`), { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-artifact-sha256': status.artifact.sha256 }, body: bytes, credentials: 'same-origin' }).then(async (response) => { if (!response.ok) throw new Error('制品回传平台失败'); });
+        await fetch(apiPath(`/sim2real/runs/${encodeURIComponent(run.id)}/relay/artifact`), { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-artifact-sha256': status.artifact.sha256 }, body: bytes, credentials: 'same-origin' }).then(async (response) => { if (!response.ok) throw new Error(uiText('制品回传平台失败')); });
       }
       if (!['completed', 'failed'].includes(String(status.status))) window.setTimeout(poll, 5000);
       else await loadOverview({ quiet: true });
     } catch (error) {
-      setText('simulator-run-status', error instanceof Error ? `本机 Agent 中继失败：${error.message}` : '本机 Agent 中继失败');
+      setText('simulator-run-status', error instanceof Error ? uiText('本机 Agent 中继失败：{message}', { message: error.message }) : uiText('本机 Agent 中继失败'));
     }
   };
   void poll();
@@ -6595,18 +6588,18 @@ async function submitConfiguredTraining() {
   const selectLabel = (id) => $(id)?.selectedOptions[0]?.textContent.trim();
   const resource = localTrainingResource($('training-engine')?.value);
   const approved = await confirmAction({
-    title: '确认训练配置',
-    note: $('training-config-submit-hint')?.textContent || '提交后将打开本次运行的进度。',
-    approveLabel: '提交训练',
+    title: uiText('确认训练配置'),
+    note: $('training-config-submit-hint')?.textContent || uiText('提交后将打开本次运行的进度。'),
+    approveLabel: uiText('提交训练'),
     details: [
-      { label: '模型', value: selectLabel('model-select') },
-      { label: '任务', value: task.label },
-      { label: '训练档位', value: selectLabel('training-profile') },
-      { label: '算法', value: selectLabel('training-algorithm') },
-      { label: '引擎', value: selectLabel('training-engine') },
-      { label: '算力', value: resource?.name || selectLabel('compute-resource-select') },
-      { label: '续训 checkpoint', value: $('resume-checkpoint-id')?.value.trim() },
-      { label: '续训制品引用', value: $('resume-artifact-ref')?.value.trim() },
+      { label: uiText('模型'), value: selectLabel('model-select') },
+      { label: uiText('任务'), value: task.label },
+      { label: uiText('训练档位'), value: selectLabel('training-profile') },
+      { label: uiText('算法'), value: selectLabel('training-algorithm') },
+      { label: uiText('引擎'), value: selectLabel('training-engine') },
+      { label: uiText('算力'), value: resource?.name || selectLabel('compute-resource-select') },
+      { label: uiText('续训 checkpoint'), value: $('resume-checkpoint-id')?.value.trim() },
+      { label: uiText('续训制品引用'), value: $('resume-artifact-ref')?.value.trim() },
     ].filter((item) => item.value),
   });
   if (approved && !button.disabled && scope === replayContextKey() && task === selectedTask()) {
@@ -6618,17 +6611,17 @@ async function submitConfiguredTraining() {
 
 async function runModel(backend, { showProgress = false, computeResourceId } = {}) {
   if (trainingPlans?.hasDance()) {
-    showToast('这套方案含舞蹈配方，请在 Studio 对话中用该方案确认提交舞蹈训练。', 'error');
+    showToast(uiText('这套方案含舞蹈配方，请在 Studio 对话中用该方案确认提交舞蹈训练。'), 'error');
     return;
   }
   if (state.runSubmitting) return;
   if (backend === 'browser' && !selectedProductProfile().simulatorPath) {
-    showToast('RDK Duck 尚未配置浏览器仿真适配器，请使用本地仿真或先登记 manifest', 'error');
+    showToast(uiText('RDK Duck 尚未配置浏览器仿真适配器，请使用本地仿真或先登记 manifest'), 'error');
     return;
   }
   const model = selectedModel();
   if (!model) {
-    showToast('请先选择模型', 'error');
+    showToast(uiText('请先选择模型'), 'error');
     return;
   }
   const scope = replayContextKey();
@@ -6657,8 +6650,8 @@ async function runModel(backend, { showProgress = false, computeResourceId } = {
       if (engine === 'act' || engine === 'diffusion-policy') {
         const syntheticSmoke = $('training-synthetic-smoke')?.checked === true;
         const demonstrationRunId = $('training-demonstration-run')?.value || '';
-        if (!syntheticSmoke && !demonstrationRunId) { showToast('请先保存并选择原始示教 Run', 'error'); return; }
-        if (syntheticSmoke && profile !== 'smoke') { showToast('合成示教仅允许冒烟档位', 'error'); return; }
+        if (!syntheticSmoke && !demonstrationRunId) { showToast(uiText('请先保存并选择原始示教 Run'), 'error'); return; }
+        if (syntheticSmoke && profile !== 'smoke') { showToast(uiText('合成示教仅允许冒烟档位'), 'error'); return; }
         body.training = { ...body.training, ...(syntheticSmoke ? { syntheticSmoke: true } : { demonstrationRunId }) };
       }
     }
@@ -6667,7 +6660,7 @@ async function runModel(backend, { showProgress = false, computeResourceId } = {
     const artifactRef = $('resume-artifact-ref')?.value.trim() || '';
     if (checkpointId || artifactRef) {
       if (!checkpointId || !artifactRef) {
-        showToast('续训需要同时填写 checkpoint ID 和 artifact:// 引用', 'error');
+        showToast(uiText('续训需要同时填写 checkpoint ID 和 artifact:// 引用'), 'error');
         return;
       }
       body.resumeFrom = { checkpointId, artifactRef };
@@ -6679,7 +6672,7 @@ async function runModel(backend, { showProgress = false, computeResourceId } = {
     });
     const run = payload.run || {};
     if (payload.scheduledCompute?.resourceName) {
-      showToast(`已自动调度至「${payload.scheduledCompute.resourceName}」`, 'ok');
+      showToast(uiText('已自动调度至「{resourceName}」', { resourceName: payload.scheduledCompute.resourceName }), 'ok');
     }
     const sameWorkspace = scope === replayContextKey();
     if (sameWorkspace && run.id && ['local', 'robogo'].includes(backend)) {
@@ -6697,11 +6690,11 @@ async function runModel(backend, { showProgress = false, computeResourceId } = {
     }
     if (backend === 'local' && run.relayAgentUrl) {
       void relayTrainingRun(run, model, body).catch((error) => {
-        setText('simulator-run-status', error instanceof Error ? `本机 Agent 训练提交失败：${error.message}` : '本机 Agent 训练提交失败');
+        setText('simulator-run-status', error instanceof Error ? uiText('本机 Agent 训练提交失败：{message}', { message: error.message }) : uiText('本机 Agent 训练提交失败'));
       });
     }
     showToast(
-      run.summary || '运行请求已记录',
+      run.summary || uiText('运行请求已记录'),
       run.status === 'completed' || run.status === 'ready' ? 'success' : 'normal',
     );
     if (backend === 'browser') {
@@ -6711,7 +6704,7 @@ async function runModel(backend, { showProgress = false, computeResourceId } = {
     await loadOverview({ quiet: true });
   } catch (error) {
     if (!(error instanceof ApiError && error.status === 401))
-      showToast(error instanceof Error ? error.message : '运行请求失败', 'error');
+      showToast(error instanceof Error ? error.message : uiText('运行请求失败'), 'error');
   } finally {
     state.runSubmitting = false;
     renderIntegrations();
@@ -6730,13 +6723,13 @@ async function detectBoard() {
       { method: 'POST' },
     );
     showToast(
-      payload.platform ? '板型探测完成：' + payload.platform : '板型暂未识别',
+      payload.platform ? uiText('板型探测完成：{platform}', { platform: payload.platform }) : uiText('板型暂未识别'),
       payload.platform ? 'success' : 'normal',
     );
     await loadOverview({ quiet: true });
   } catch (error) {
     if (!(error instanceof ApiError && error.status === 401))
-      state.deploymentIssue = { key, message: friendlyError(error, '板型探测失败，请重试。') };
+      state.deploymentIssue = { key, message: friendlyError(error, uiText('板型探测失败，请重试。')) };
   } finally {
     state.deploymentSubmitting = false;
     renderBoard();
@@ -6775,13 +6768,13 @@ async function createPlan() {
           ...(source.artifactId ? { artifactId: source.artifactId } : {}) } : {}),
       }),
     });
-    if (!context.matches(payload?.deployment)) throw new Error('计划响应与选中的设备或制品不一致。');
+    if (!context.matches(payload?.deployment)) throw new Error(uiText('计划响应与选中的设备或制品不一致。'));
     state.deploymentRequest = null;
     if (preflightContext().key === key) state.activeDeployment = payload.deployment;
     await loadOverview({ quiet: true });
   } catch (error) {
     if (!(error instanceof ApiError && error.status === 401))
-      state.deploymentIssue = { key, message: friendlyError(error, '生成计划失败，请重试。') };
+      state.deploymentIssue = { key, message: friendlyError(error, uiText('生成计划失败，请重试。')) };
   } finally {
     state.deploymentSubmitting = false;
     renderBoard();
@@ -6805,10 +6798,10 @@ async function executePreflight() {
   };
   try {
     const payload = await request(path + '/preflight', { method: 'POST' });
-    if (!keepPlan(payload?.deployment)) throw new Error('预检响应与本次计划不一致。');
+    if (!keepPlan(payload?.deployment)) throw new Error(uiText('预检响应与本次计划不一致。'));
   } catch (error) {
     if (!(error instanceof ApiError && error.status === 401)) {
-      state.deploymentIssue = { key, message: friendlyError(error, '板端检查失败，请检查设备连接后重试。') };
+      state.deploymentIssue = { key, message: friendlyError(error, uiText('板端检查失败，请检查设备连接后重试。')) };
       await request(path).then((payload) => keepPlan(payload?.deployment)).catch(() => {});
     }
   } finally {
@@ -6826,12 +6819,12 @@ function loadManifestTemplate({ notify = true } = {}) {
     if (select && !select.value) select.value = 'dance';
     const choice = select?.value;
     if (!choice) {
-      if (notify) showToast('请选择 OriginMan 训练任务后再载入对应契约。');
+      if (notify) showToast(uiText('请选择 OriginMan 训练任务后再载入对应契约。'));
       return;
     }
     if (state.authRequired) {
-      setText('originman-contract-status', '游客模式 · 登录后可读取并登记 OriginMan 任务契约。');
-      if (notify) showToast('请先登录后再载入 OriginMan 官方契约模板。', 'normal', { group: 'context-switch' });
+      setText('originman-contract-status', uiText('游客模式 · 登录后可读取并登记 OriginMan 任务契约。'));
+      if (notify) showToast(uiText('请先登录后再载入 OriginMan 官方契约模板。'), 'normal', { group: 'context-switch' });
       return;
     }
     void originmanTemplates().then((templates) => {
@@ -6840,23 +6833,23 @@ function loadManifestTemplate({ notify = true } = {}) {
       const editor = $('manifest-editor');
       editor.value = JSON.stringify(template.manifest, null, 2);
       originmanRunState.templateText = editor.value;
-      if (notify) showToast('已载入「' + template.name + '」任务契约。');
-    }).catch((error) => { if (notify) showToast(friendlyError(error, '默认契约读取失败'), 'error'); });
+      if (notify) showToast(uiText('已载入「{name}」任务契约。', { name: template.name }));
+    }).catch((error) => { if (notify) showToast(friendlyError(error, uiText('默认契约读取失败')), 'error'); });
     return;
   }
   if (profile.id === 'originbot') {
     const template = {
       schemaVersion: 1,
-      modelId: 'my-originbot-policy', displayName: '我的 OriginBot 目标导航策略', version: '0.1.0',
+      modelId: 'my-originbot-policy', displayName: uiText('我的 OriginBot 目标导航策略'), version: '0.1.0',
       robot: { id: 'originbot', variant: 'differential-drive' },
       contract: { id: 'originbot-policy-v1', robotId: 'originbot', jointCount: 12, observationSize: 8, actionSize: 2, controlHz: 10, physicsTimestepSeconds: 0.1, decimation: 1,
         observationLayout: [{ name: 'x', size: 1 }, { name: 'y', size: 1 }, { name: 'sin_yaw', size: 1 }, { name: 'cos_yaw', size: 1 }, { name: 'goal_dx', size: 1 }, { name: 'goal_dy', size: 1 }, { name: 'linear_velocity', size: 1 }, { name: 'angular_velocity', size: 1 }] },
-      simulator: { backends: ['browser', 'local'], policyArtifactId: 'policy-onnx', policyBundle: { defaultPolicyId: 'goal-navigation', policies: [{ id: 'goal-navigation', label: '目标导航', artifactId: 'policy-onnx' }] }, entryUrl: '/originbot-sim/' },
+      simulator: { backends: ['browser', 'local'], policyArtifactId: 'policy-onnx', policyBundle: { defaultPolicyId: 'goal-navigation', policies: [{ id: 'goal-navigation', label: uiText('目标导航'), artifactId: 'policy-onnx' }] }, entryUrl: '/originbot-sim/' },
       artifacts: [{ id: 'policy-onnx', role: 'policy', name: 'originbot-policy.onnx', kind: 'source', format: 'onnx', runtime: 'cpu-onnx', workload: 'locomotion', threads: 1, ref: 'artifact://replace-with-managed-artifact' }],
-      metadata: { source: 'OriginBot local or RoboGo export', notes: '8D 观测 / 2D 差速动作；可直接仿真、录制、训练和评测。' },
+      metadata: { source: 'OriginBot local or RoboGo export', notes: uiText('8D 观测 / 2D 差速动作；可直接仿真、录制、训练和评测。') },
     };
     $('manifest-editor').value = JSON.stringify(template, null, 2);
-    if (notify) showToast('已载入 OriginBot 默认 manifest 模板；可直接校验或按需修改');
+    if (notify) showToast(uiText('已载入 OriginBot 默认 manifest 模板；可直接校验或按需修改'));
     return;
   }
   if (profile.id === 'rdk-duck') {
@@ -6867,7 +6860,7 @@ function loadManifestTemplate({ notify = true } = {}) {
     const template = {
       schemaVersion: 1,
       modelId: 'my-rdk-duck-policy',
-      displayName: '我的 RDK Duck 策略',
+      displayName: uiText('我的 RDK Duck 策略'),
       version: '0.1.0',
       robot: { id: 'rdk-duck', variant: 'starter-kit' },
       contract: {
@@ -6891,7 +6884,7 @@ function loadManifestTemplate({ notify = true } = {}) {
         policyArtifactId: 'policy-onnx',
         policyBundle: {
           defaultPolicyId: 'balance',
-          policies: [{ id: 'balance', label: '平衡', artifactId: 'policy-onnx' }],
+          policies: [{ id: 'balance', label: uiText('平衡'), artifactId: 'policy-onnx' }],
         },
       },
       artifacts: [
@@ -6909,11 +6902,11 @@ function loadManifestTemplate({ notify = true } = {}) {
       ],
       metadata: {
         source: 'RDK Duck local or RoboGo export',
-        notes: '默认契约与 starter-ppo 引擎一致（42D/12D/50Hz）；换机器人请同步修改 layout 与引擎。',
+        notes: uiText('默认契约与 starter-ppo 引擎一致（42D/12D/50Hz）；换机器人请同步修改 layout 与引擎。'),
       },
     };
     $('manifest-editor').value = JSON.stringify(template, null, 2);
-    if (notify) showToast('已载入 RDK Duck manifest 模板（与 starter-ppo 引擎契约一致）；可直接校验');
+    if (notify) showToast(uiText('已载入 RDK Duck manifest 模板（与 starter-ppo 引擎契约一致）；可直接校验'));
     return;
   }
   const contract = state.overview?.selectedContract ||
@@ -6950,10 +6943,10 @@ function loadManifestTemplate({ notify = true } = {}) {
         policies: [
           {
             id: 'walking',
-            label: '行走',
+            label: uiText('行走'),
             artifactId: 'policy-onnx',
             keys: ['W', 'A', 'S', 'D', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'],
-            description: 'W/A/S/D 或方向键控制前进、后退和转向。',
+            description: uiText('W/A/S/D 或方向键控制前进、后退和转向。'),
           },
         ],
       },
@@ -6980,7 +6973,7 @@ function loadManifestTemplate({ notify = true } = {}) {
     },
   };
   $('manifest-editor').value = JSON.stringify(template, null, 2);
-  if (notify) showToast('已载入 manifest 模板');
+  if (notify) showToast(uiText('已载入 manifest 模板'));
 }
 
 async function importManifestFile(event) {
@@ -6992,15 +6985,15 @@ async function importManifestFile(event) {
       await readImportTextWithinLimit(
         file,
         MAX_MANIFEST_IMPORT_BYTES,
-        'manifest 文件',
-        '请精简 JSON 后再导入',
+        uiText('manifest 文件'),
+        uiText('请精简 JSON 后再导入'),
       ),
     );
     $('manifest-editor').value = JSON.stringify(parsed, null, 2);
-    showToast('已导入本地 manifest；请先校验再登记', 'success');
+    showToast(uiText('已导入本地 manifest；请先校验再登记'), 'success');
   } catch (error) {
     showToast(
-      'manifest 文件无法解析：' + (error instanceof Error ? error.message : 'JSON 格式错误'),
+      uiText('manifest 文件无法解析：{value}', { value: (error instanceof Error ? error.message : uiText('JSON 格式错误')) }),
       'error',
     );
   } finally {
@@ -7165,7 +7158,7 @@ function wireEvents() {
     const expanding = panel.hidden;
     panel.hidden = !expanding;
     toggle.setAttribute('aria-expanded', expanding ? 'true' : 'false');
-    toggle.textContent = expanding ? '收起登录表单' : '展开登录表单';
+    toggle.textContent = expanding ? uiText('收起登录表单') : uiText('展开登录表单');
     if (expanding) panel.querySelector('input')?.focus();
   });
   $('originman-dance-login')?.addEventListener('click', () => {
@@ -7225,7 +7218,7 @@ function wireEvents() {
     state.telemetry = null;
     saveWorkspaceContext();
     renderAll();
-    showToast(state.projectId ? `已切换项目：${projectDisplayName(selectedProject())}` : '已切换到全部项目', 'success');
+    showToast(state.projectId ? uiText('已切换项目：{value}', { value: projectDisplayName(selectedProject()) }) : uiText('已切换到全部项目'), 'success');
   });
   $('project-form')?.addEventListener('submit', (event) => {
     void submitProject(event);
@@ -7301,7 +7294,7 @@ function wireEvents() {
         // The step remains actionable even when no runner is configured: guide the
         // operator to the training panel instead of making the card appear inert.
         button?.focus();
-        showToast('请先在训练方式中登记或选择本地 / RoboGo worker。', 'normal');
+        showToast(uiText('请先在训练方式中登记或选择本地 / RoboGo worker。'), 'normal');
       }
     }
   };
@@ -7389,10 +7382,10 @@ function wireEvents() {
     renderActionLibrary();
     const task = ACTION_TASKS[next];
     showToast(
-      '当前动作任务：' + task.label + (task.scene ? ' · 训练场景在引擎侧运行，画面不随任务切换' : ''),
+      uiText('当前动作任务：{label}{value}', { label: task.label, value: (task.scene ? uiText(' · 训练场景在引擎侧运行，画面不随任务切换') : '') }),
       'success',
     );
-    try { renderAll(); } catch (error) { console.warn('任务面板刷新失败，已保留当前动作：', error); }
+    try { renderAll(); } catch (error) { console.warn(uiText('任务面板刷新失败，已保留当前动作：'), error); }
   });
   document.querySelectorAll('[data-record-tab]').forEach((control) => {
     control.addEventListener('click', () => {
@@ -7481,10 +7474,10 @@ function wireEvents() {
     const status = $('policy-trial-status');
     if (!status) return;
     if (event.target.checked !== true) {
-      status.textContent = '在嵌入仿真器中用本机浏览器运行该策略的 ONNX 模型。';
+      status.textContent = uiText('在嵌入仿真器中用本机浏览器运行该策略的 ONNX 模型。');
       return;
     }
-    status.textContent = '板端推理模式：正在读取板端策略运行时状态…';
+    status.textContent = uiText('板端推理模式：正在读取板端策略运行时状态…');
     fetch(apiPath(stationDevicePath('/sim2real/board-station/policy')), { credentials: 'same-origin' })
       .then((response) => response.json())
       .then((payload) => {
@@ -7494,14 +7487,14 @@ function wireEvents() {
         const model = policy.model || {};
         if (policy.state === 'ready' || policy.state === 'running') {
           status.textContent =
-            `板端推理就绪：模型 ${String(model.path || '已加载').split('/').pop()}` +
-            `（provider ${policy.provider || model.provider || 'cpu'}）——试跑动作将逐 tick 来自板端。`;
+            uiText('板端推理就绪：模型 {value}', { value: String(model.path || uiText('已加载')).split('/').pop() }) +
+            uiText('（provider {value}）——试跑动作将逐 tick 来自板端。', { value: policy.provider || model.provider || 'cpu' });
         } else {
-          status.textContent = '板端策略运行时未就绪：请先在部署页上传并加载模型，再启用板端推理。';
+          status.textContent = uiText('板端策略运行时未就绪：请先在部署页上传并加载模型，再启用板端推理。');
         }
       })
       .catch(() => {
-        status.textContent = '无法读取板端策略状态（agent 离线或未配置）。';
+        status.textContent = uiText('无法读取板端策略状态（agent 离线或未配置）。');
       });
   });
   $('policy-trial-stop')?.addEventListener('click', stopPolicyTrial);
@@ -7601,14 +7594,14 @@ function wireEvents() {
     loadManifestTemplate({ notify: false });
     showToast(
       next === 'rdk-duck'
-        ? '已切换到 RDK Duck · 已载入基础模板，可校验或按需修改'
+        ? uiText('已切换到 RDK Duck · 已载入基础模板，可校验或按需修改')
         : next === 'originbot'
-          ? '已切换到 OriginBot · 默认模板可直接仿真与训练'
+          ? uiText('已切换到 OriginBot · 默认模板可直接仿真与训练')
           : next === 'originman'
-            ? (state.authRequired ? '已切换到 OriginMan · 可先预览舞蹈课堂，登录后解锁训练' : '已切换到 OriginMan · 人形机器人')
+            ? (state.authRequired ? uiText('已切换到 OriginMan · 可先预览舞蹈课堂，登录后解锁训练') : uiText('已切换到 OriginMan · 人形机器人'))
             : next === 'custom'
-              ? '已切换到通用 RDK 设备 · 可导入自定义契约'
-              : '已切换到 ' + PRODUCT_PROFILES[next].displayName,
+              ? uiText('已切换到通用 RDK 设备 · 可导入自定义契约')
+              : uiText('已切换到 {value}', { value: PRODUCT_PROFILES[next].displayName }),
       'success',
       { group: 'context-switch' },
     );
@@ -7659,7 +7652,7 @@ function wireEvents() {
     const accountReady = integrations.robogo?.state === 'ready';
     const loginRequired = integrations.robogo?.state === 'login_required';
     if (!runnerAvailable) {
-      showToast('RoboGo runner 尚未配置；可以先使用本地 Mock 或本地 worker。', 'error');
+      showToast(uiText('RoboGo runner 尚未配置；可以先使用本地 Mock 或本地 worker。'), 'error');
       return;
     }
     // Aggregate RoboGo resource probes are advisory. In a trusted-proxy
@@ -7670,12 +7663,12 @@ function wireEvents() {
     // and token immediately before any billable request, and records a
     // blocked run when authorization is absent.
     if (loginRequired) {
-      showToast('请先在 RoboGo 完成登录或连接，再发起云端训练。', 'normal');
+      showToast(uiText('请先在 RoboGo 完成登录或连接，再发起云端训练。'), 'normal');
       window.open('https://robogo.d-robotics.cc', '_blank', 'noopener,noreferrer');
       return;
     }
     if (!accountReady) {
-      showToast('RoboGo 资源探测暂不可用，将由服务端再次校验当前账号授权后提交。', 'normal');
+      showToast(uiText('RoboGo 资源探测暂不可用，将由服务端再次校验当前账号授权后提交。'), 'normal');
     }
     void confirmRobogoRun().then((approved) => {
       if (approved) runModel('robogo');
@@ -7732,23 +7725,23 @@ const VIEW_SHORTCUT_ORDER = [
 ];
 
 const COMMANDS = [
-  { id: 'overview', label: '项目概况', hint: `查看工作台与闭环进度 · ${shortcutHint(1)}`, view: 'overview' },
-  { id: 'robots', label: '机型目录', hint: '查看平台支持的机器人、能力与验证等级', view: 'robots' },
-  { id: 'simulate', label: '01 · 仿真与录制', hint: `运行浏览器仿真并录制轨迹 · ${shortcutHint(2)}`, view: 'simulate' },
-  { id: 'train', label: '02 · 训练与策略', hint: `模型契约、训练配置与 Run 进度 · ${shortcutHint(3)}`, view: 'train' },
-  { id: 'evaluate', label: '03 · 评测与证据', hint: `打开评测中心 · 查看指标、结果对比与逐帧回放 · ${shortcutHint(4)}`, view: 'evaluate' },
-  { id: 'station', label: '04 · 设备管理', hint: `发现与连接 RDK 板卡、查看实时遥测 · ${shortcutHint(5)}`, view: 'station' },
-  { id: 'deploy', label: '04 · 预检与发布', hint: `只读预检、上线闸门与回滚 · ${shortcutHint(6)}`, view: 'deploy' },
-  { id: 'records', label: '证据与记录', hint: `检索轨迹、Run、制品与部署记录 · ${shortcutHint(7)}`, view: 'records' },
-  { id: 'resources', label: '执行资源', hint: `管理本机、远程 GPU 与云端算力 · ${shortcutHint(8)}`, view: 'resources' },
-  { id: 'refresh', label: '刷新工作区', hint: '重新加载项目状态与设备信息', action: () => loadOverview() },
-  { id: 'preflight-doctor', label: '全链路一键体检', hint: '并行检查账号、插件契约、GPU 算力、RDK X5 与可上机产物', action: () => window.dispatchEvent(new CustomEvent('rdk:open-preflight-doctor')) },
-  { id: 'theme-toggle', label: '切换亮 / 暗主题', hint: '在亮色与暗色工作台配色间即时切换', action: () => toggleTheme() },
-  { id: 'usage-manual', label: '打开图文使用手册', hint: '查看平台全流程说明与常见问题', action: () => $('usage-manual-open')?.click() },
+  { id: 'overview', label: uiText('项目概况'), hint: uiText('查看工作台与闭环进度 · {value}', { value: shortcutHint(1) }), view: 'overview' },
+  { id: 'robots', label: uiText('机型目录'), hint: uiText('查看平台支持的机器人、能力与验证等级'), view: 'robots' },
+  { id: 'simulate', label: uiText('01 · 仿真与录制'), hint: uiText('运行浏览器仿真并录制轨迹 · {value}', { value: shortcutHint(2) }), view: 'simulate' },
+  { id: 'train', label: uiText('02 · 训练与策略'), hint: uiText('模型契约、训练配置与 Run 进度 · {value}', { value: shortcutHint(3) }), view: 'train' },
+  { id: 'evaluate', label: uiText('03 · 评测与证据'), hint: uiText('打开评测中心 · 查看指标、结果对比与逐帧回放 · {value}', { value: shortcutHint(4) }), view: 'evaluate' },
+  { id: 'station', label: uiText('04 · 设备管理'), hint: uiText('发现与连接 RDK 板卡、查看实时遥测 · {value}', { value: shortcutHint(5) }), view: 'station' },
+  { id: 'deploy', label: uiText('04 · 预检与发布'), hint: uiText('只读预检、上线闸门与回滚 · {value}', { value: shortcutHint(6) }), view: 'deploy' },
+  { id: 'records', label: uiText('证据与记录'), hint: uiText('检索轨迹、Run、制品与部署记录 · {value}', { value: shortcutHint(7) }), view: 'records' },
+  { id: 'resources', label: uiText('执行资源'), hint: uiText('管理本机、远程 GPU 与云端算力 · {value}', { value: shortcutHint(8) }), view: 'resources' },
+  { id: 'refresh', label: uiText('刷新工作区'), hint: uiText('重新加载项目状态与设备信息'), action: () => loadOverview() },
+  { id: 'preflight-doctor', label: uiText('全链路一键体检'), hint: uiText('并行检查账号、插件契约、GPU 算力、RDK X5 与可上机产物'), action: () => window.dispatchEvent(new CustomEvent('rdk:open-preflight-doctor')) },
+  { id: 'theme-toggle', label: uiText('切换亮 / 暗主题'), hint: uiText('在亮色与暗色工作台配色间即时切换'), action: () => toggleTheme() },
+  { id: 'usage-manual', label: uiText('打开图文使用手册'), hint: uiText('查看平台全流程说明与常见问题'), action: () => $('usage-manual-open')?.click() },
   {
     id: 'originman-creative',
-    label: '打开 OriginMan 外部素材导入工坊',
-    hint: '可选外部素材导入：视频动捕、BGM 卡点、.d6a 改造与 Keypose 关键帧',
+    label: uiText('打开 OriginMan 外部素材导入工坊'),
+    hint: uiText('可选外部素材导入：视频动捕、BGM 卡点、.d6a 改造与 Keypose 关键帧'),
     action: () => {
       const sel = $('product-select');
       if (sel && sel.value !== 'originman') {
@@ -7761,9 +7754,9 @@ const COMMANDS = [
       window.setTimeout(() => $('originman-creative-lab')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }), 80);
     },
   },
-  { id: 'login', label: '登录工作区', hint: '登录以解锁训练记录与真机部署', action: () => window.location.assign(withLocalReturnTo(safeLoginUrl(state.publicHealth?.ssoLoginUrl || defaultLoginUrl()))) },
-  { id: 'agent', label: '呼出 Agent 助手', hint: '按当前阻塞项生成下一步计划', action: () => { if (typeof window.setAgentDrawerOpen === 'function') window.setAgentDrawerOpen(true); } },
-  { id: 'onboarding', label: '新手指引', hint: '仿真录制、训练、评测和设备预检', action: () => $('onboarding-help-button')?.click() },
+  { id: 'login', label: uiText('登录工作区'), hint: uiText('登录以解锁训练记录与真机部署'), action: () => window.location.assign(withLocalReturnTo(safeLoginUrl(state.publicHealth?.ssoLoginUrl || defaultLoginUrl()))) },
+  { id: 'agent', label: uiText('呼出 Agent 助手'), hint: uiText('按当前阻塞项生成下一步计划'), action: () => { if (typeof window.setAgentDrawerOpen === 'function') window.setAgentDrawerOpen(true); } },
+  { id: 'onboarding', label: uiText('新手指引'), hint: uiText('仿真录制、训练、评测和设备预检'), action: () => $('onboarding-help-button')?.click() },
 ];
 
 // 窄屏侧栏抽屉。
@@ -7784,8 +7777,8 @@ function setSidebarDrawer(open, { restoreFocus = true } = {}) {
   const next = Boolean(open) && sidebarDrawerAvailable();
   shell.classList.toggle('is-sidebar-open', next);
   toggle.setAttribute('aria-expanded', next ? 'true' : 'false');
-  toggle.setAttribute('aria-label', next ? '关闭导航菜单' : '打开导航菜单');
-  toggle.title = next ? '关闭导航菜单' : '打开导航菜单';
+  toggle.setAttribute('aria-label', next ? uiText('关闭导航菜单') : uiText('打开导航菜单'));
+  toggle.title = next ? uiText('关闭导航菜单') : uiText('打开导航菜单');
   if (backdrop) backdrop.hidden = !next;
   // 抽屉打开时锁住页面滚动，否则在手机上滑动会同时滚动正文。
   document.body.classList.toggle('sidebar-drawer-open', next);
@@ -7944,10 +7937,10 @@ function wireCommandPalette() {
     return [
       ...COMMANDS.filter((command) => !(command.id === 'login' && signedIn)),
       ...(!state.authRequired
-        ? [{ id: 'create-project', label: '新建项目', hint: '创建新的机器人训练与部署项目', action: () => openProjectDialog() }]
+        ? [{ id: 'create-project', label: uiText('新建项目'), hint: uiText('创建新的机器人训练与部署项目'), action: () => openProjectDialog() }]
         : []),
       ...(state.platformAdmin
-        ? [{ id: 'admin', label: '平台配置（管理员）', hint: '管理配额、算力端点与部署绑定', view: 'admin' }]
+        ? [{ id: 'admin', label: uiText('平台配置（管理员）'), hint: uiText('管理配额、算力端点与部署绑定'), view: 'admin' }]
         : []),
     ];
   };
@@ -7957,7 +7950,7 @@ function wireCommandPalette() {
     activeIndex = Math.max(0, Math.min(activeIndex, matches.length - 1));
     list.replaceChildren();
     if (!matches.length) {
-      list.innerHTML = '<div class="command-palette-empty">没有匹配的操作</div>';
+      list.innerHTML = '<div class="command-palette-empty">' + uiText('没有匹配的操作') + '</div>';
       input.removeAttribute('aria-activedescendant');
       return;
     }
@@ -7972,7 +7965,7 @@ function wireCommandPalette() {
       // 当前项。以前每个 option 都是 <button>，于是 12 个命令各自变成一个
       // Tab 停靠点，而且方向键移动时读屏完全不知道选中项变了。
       button.tabIndex = -1;
-      button.innerHTML = `<span class="command-palette-item-icon">${command.view ? '↗' : '↻'}</span><span><strong>${escapeHtml(command.label)}</strong><small>${escapeHtml(command.hint)}</small></span><kbd>${command.view ? '打开' : '执行'}</kbd>`;
+      button.innerHTML = `<span class="command-palette-item-icon">${command.view ? '↗' : '↻'}</span><span><strong>${escapeHtml(command.label)}</strong><small>${escapeHtml(command.hint)}</small></span><kbd>${command.view ? uiText('打开') : uiText('执行')}</kbd>`;
       button.addEventListener('click', () => executeCommand(command));
       list.append(button);
     });
@@ -8016,7 +8009,7 @@ function syncShortcutChrome() {
   const trigger = $('command-palette-trigger');
   const kbd = trigger?.querySelector('kbd');
   if (kbd) kbd.textContent = shortcutHint('K');
-  if (trigger) trigger.title = `命令面板（${shortcutHint('K')}）`;
+  if (trigger) trigger.title = uiText('命令面板（{value}）', { value: shortcutHint('K') });
   const paletteKbd = document.querySelector('.command-palette-search kbd');
   if (paletteKbd) paletteKbd.textContent = shortcutHint('K');
 }
@@ -8236,15 +8229,21 @@ function wireInteractiveUXEnhancements() {
     const labelTarget = summary.querySelector('.workspace-inspector-toggle, .overview-environment-toggle')
       || (details.classList.contains('sim-action-library') ? summary.querySelector(':scope > span:last-child') : null);
     if (!labelTarget) return;
+    // Toggle labels follow the UI language; the Chinese source stays in the
+    // pattern because the markup may still show it.
+    const togglePattern = (labels) =>
+      new RegExp(labels.map((label) => label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'));
+    const detailLabels = ['查看详情', '收起详情', uiText('查看详情'), uiText('收起详情')]; // i18n-protocol
+    const foldLabels = ['展开', '收起', uiText('展开'), uiText('收起')]; // i18n-protocol
     for (const child of labelTarget.childNodes) {
       if (child.nodeType !== 3) continue;
       const text = child.textContent || '';
-      if (/查看详情|收起详情/.test(text)) {
-        child.textContent = details.open ? text.replace(/查看详情|收起详情/, '收起详情') : text.replace(/查看详情|收起详情/, '查看详情');
+      if (togglePattern(detailLabels).test(text)) {
+        child.textContent = details.open ? text.replace(togglePattern(detailLabels), uiText('收起详情')) : text.replace(togglePattern(detailLabels), uiText('查看详情'));
         return;
       }
-      if (/展开|收起/.test(text)) {
-        child.textContent = details.open ? text.replace(/展开|收起/, '收起') : text.replace(/展开|收起/, '展开');
+      if (togglePattern(foldLabels).test(text)) {
+        child.textContent = details.open ? text.replace(togglePattern(foldLabels), uiText('收起')) : text.replace(togglePattern(foldLabels), uiText('展开'));
         return;
       }
     }
@@ -8297,7 +8296,7 @@ trainingPlans = window.TrainingPlans?.mount({
       const chosen = resources.find((resource) =>
         resource.id === requestedId && canCheckOriginmanDance(resource));
       state.selectedComputeResourceId = chosen?.id || '';
-      if (!chosen && state.overview) showToast('课程指定的算力不在此课的可选范围，请检查执行资源。', 'error');
+      if (!chosen && state.overview) showToast(uiText('课程指定的算力不在此课的可选范围，请检查执行资源。'), 'error');
     } else if (!eligible.some((resource) => resource.id === state.selectedComputeResourceId)) {
       state.selectedComputeResourceId = eligible.length === 1 ? eligible[0].id : '';
     }
@@ -8323,7 +8322,7 @@ trainingPlans = window.TrainingPlans?.mount({
   applyContext(config, { fromRun = false } = {}) {
     const product = config.productId || state.productId;
     if (!PRODUCT_PROFILES[product] || (config.taskId && !ACTION_TASKS[config.taskId] && !config.training.originmanDance))
-      throw Error('方案中的机器人或任务在当前工作台不可用。');
+      throw Error(uiText('方案中的机器人或任务在当前工作台不可用。'));
     const danceModel = config.training.originmanDance && !config.modelId
       ? (state.overview?.models || []).find((item) => item.manifest?.contract?.id === 'custom-policy-originman-dance-v2')
       : null;
@@ -8335,7 +8334,7 @@ trainingPlans = window.TrainingPlans?.mount({
       ? '' : config.computeResourceId;
     const refs = [['models', modelId], ['projects', projectId], ['computeResources', resourceId]];
     if (refs.some(([collection, id]) => id && !(state.overview?.[collection] || []).some((item) => item.id === id)))
-      throw Error('方案中的项目、模型或算力当前不可用，已保留表单原值。');
+      throw Error(uiText('方案中的项目、模型或算力当前不可用，已保留表单原值。'));
     const productChanged = state.productId !== product;
     if (productChanged || state.selectedModelId !== modelId) {
       state.model = null;

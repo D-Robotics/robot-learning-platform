@@ -8,42 +8,43 @@
  * only display same-origin media whose URL the API returned for that exact
  * robot, under the API prefix this page was served from.
  */
+import { t } from './i18n/robot-viewer.i18n.mjs';
 const ROBOT_ID = /^[a-z][a-z0-9-]{1,63}$/;
 const TRAJECTORY_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
 
 const FORM_LABELS = {
-  wheeled: '轮式',
-  legged: '腿式',
-  arm: '机械臂',
-  humanoid: '人形',
-  other: '其他',
+  wheeled: t('轮式'),
+  legged: t('腿式'),
+  arm: t('机械臂'),
+  humanoid: t('人形'),
+  other: t('其他'),
 };
 const VERIFICATION_LABELS = {
-  template: '模板级',
-  'contract-verified': '契约验证级',
-  'hardware-verified': '真机验证级',
+  template: t('模板级'),
+  'contract-verified': t('契约验证级'),
+  'hardware-verified': t('真机验证级'),
 };
 const VIEWER_LABELS = {
   'mujoco-mjcf': 'MuJoCo MJCF',
-  'upstream-wasm': '上游 WASM 查看器',
-  custom: '自定义查看器',
-  none: '未声明',
+  'upstream-wasm': t('上游 WASM 查看器'),
+  custom: t('自定义查看器'),
+  none: t('未声明'),
 };
 const MODEL_SOURCE_LABELS = {
-  pack: '随包分发',
-  repo: '包根目录内',
-  external: '部署主机绝对路径',
+  pack: t('随包分发'),
+  repo: t('包根目录内'),
+  external: t('部署主机绝对路径'),
 };
 const PROVENANCE_LABELS = {
-  template: '模板数据（未经仿真或实机核对）',
-  synthetic: '仿真合成数据',
-  real: '真实数据',
+  template: t('模板数据（未经仿真或实机核对）'),
+  synthetic: t('仿真合成数据'),
+  real: t('真实数据'),
 };
-const DEFAULT_NOTICE = '画面由机型包声明的 MuJoCo 模型离线渲染，不是实机录像。';
+const DEFAULT_NOTICE = t('画面由机型包声明的 MuJoCo 模型离线渲染，不是实机录像。');
 
 function labelled(labels, value) {
-  return Object.prototype.hasOwnProperty.call(labels, value) ? labels[value] : '待核对';
+  return Object.prototype.hasOwnProperty.call(labels, value) ? labels[value] : t('待核对');
 }
 
 /** The robot and trajectory this page was asked to show; null when the link is unusable. */
@@ -66,7 +67,7 @@ export function viewerLink(location, robotId, trajectoryId = null) {
 
 export function formatSeconds(value) {
   if (!Number.isFinite(value) || value <= 0) return '';
-  return `${value < 10 ? value.toFixed(2) : value.toFixed(1)} 秒`;
+  return t('{value} 秒', { value: value < 10 ? value.toFixed(2) : value.toFixed(1) });
 }
 
 export function formatBytes(bytes) {
@@ -77,40 +78,42 @@ export function formatBytes(bytes) {
 }
 
 export function poseLabel(pose) {
-  if (!pose || typeof pose !== 'object') return '待核对';
-  if (pose.source === 'keyframe' && pose.name) return `模型关键帧「${pose.name}」`;
-  if (pose.source === 'keyframe') return '模型首个关键帧';
-  if (pose.source === 'model-default') return '模型默认姿态（qpos0）';
-  if (pose.source === 'trajectory') return '记录的轨迹';
-  return '待核对';
+  if (!pose || typeof pose !== 'object') return t('待核对');
+  if (pose.source === 'keyframe' && pose.name) return t('模型关键帧「{name}」', { name: pose.name });
+  if (pose.source === 'keyframe') return t('模型首个关键帧');
+  if (pose.source === 'model-default') return t('模型默认姿态（qpos0）');
+  if (pose.source === 'trajectory') return t('记录的轨迹');
+  return t('待核对');
 }
 
 export function cameraLabel(camera) {
-  if (!camera || typeof camera !== 'object') return '待核对';
-  if (camera.kind === 'model') return camera.name ? `模型相机「${camera.name}」` : '模型相机';
-  return camera.trackedBody ? `自由视角（跟随 ${camera.trackedBody}）` : '自由视角';
+  if (!camera || typeof camera !== 'object') return t('待核对');
+  if (camera.kind === 'model') return camera.name ? t('模型相机「{name}」', { name: camera.name }) : t('模型相机');
+  return camera.trackedBody ? t('自由视角（跟随 {trackedBody}）', { trackedBody: camera.trackedBody }) : t('自由视角');
 }
 
 /** Key figures shown under the picture; each one is read from the receipt, never assumed. */
 export function viewerFacts(render, trajectory) {
   const facts = [
-    ['分辨率', `${render.width}×${render.height}`],
-    ['画面帧数', String(render.frameCount)],
+    [t('分辨率'), `${render.width}×${render.height}`],
+    [t('画面帧数'), String(render.frameCount)],
   ];
   if (trajectory && trajectory.stride > 1) {
-    facts.push(['源轨迹帧数', `${trajectory.frames} 帧（每 ${trajectory.stride} 帧取 1 帧）`]);
+    facts.push([t('源轨迹帧数'), t('{frames} 帧（每 {stride} 帧取 1 帧）', { frames: trajectory.frames, stride: trajectory.stride })]);
   }
   if (Number.isFinite(render.fps) && render.fps > 0) {
-    facts.push(['帧率', `${Number(render.fps.toFixed(1))} 帧/秒`]);
+    facts.push([t('帧率'), t('{fps} 帧/秒', { fps: Number(render.fps.toFixed(1)) })]);
   }
   if (Number.isFinite(render.durationSeconds) && render.durationSeconds > 0) {
-    facts.push(['时长', formatSeconds(render.durationSeconds)]);
+    facts.push([t('时长'), formatSeconds(render.durationSeconds)]);
   }
-  facts.push(['姿态来源', poseLabel(render.pose)]);
-  facts.push(['相机', cameraLabel(render.camera)]);
+  facts.push([t('姿态来源'), poseLabel(render.pose)]);
+  facts.push([t('相机'), cameraLabel(render.camera)]);
   facts.push([
-    '渲染耗时',
-    `${(render.wallTimeMs / 1000).toFixed(1)} 秒${render.cached ? '（复用已有渲染）' : ''}`,
+    t('渲染耗时'),
+    render.cached
+      ? t('{value} 秒（复用已有渲染）', { value: (render.wallTimeMs / 1000).toFixed(1) })
+      : t('{value} 秒', { value: (render.wallTimeMs / 1000).toFixed(1) }),
   ]);
   return facts;
 }
@@ -148,7 +151,7 @@ export function viewerViewModel(payload, { robotId, apiBase }) {
   const base = apiBase instanceof URL ? apiBase : new URL(String(apiBase));
   const mismatch = (message) => Object.assign(Error(message), { status: 0 });
   if (!payload || payload.ok !== true || !payload.robot || payload.robot.id !== robotId) {
-    throw mismatch('机型信息与链接不一致；已停止显示，不自动切换机型。');
+    throw mismatch(t('机型信息与链接不一致；已停止显示，不自动切换机型。'));
   }
   const robot = {
     id: robotId,
@@ -189,11 +192,11 @@ export function viewerViewModel(payload, { robotId, apiBase }) {
       message:
         typeof source.message === 'string' && source.message.trim()
           ? source.message
-          : '暂时没有可显示的画面。',
+          : t('暂时没有可显示的画面。'),
       nextStep:
         typeof source.nextStep === 'string' && source.nextStep.trim()
           ? source.nextStep
-          : '点「重新读取」重试。',
+          : t('点「重新读取」重试。'),
       retryable: source.retryable === true,
     };
     return {
@@ -211,15 +214,15 @@ export function viewerViewModel(payload, { robotId, apiBase }) {
   const render = payload.render;
   const trajectoryId = trajectoryIdOf(payload.trajectory);
   if ((render.state === 'trajectory') !== Boolean(trajectoryId)) {
-    throw mismatch('画面与轨迹信息不一致；已停止显示。');
+    throw mismatch(t('画面与轨迹信息不一致；已停止显示。'));
   }
   const still = artifact(render.still, base, robotId, 'still');
-  if (!still) throw mismatch('画面地址与本页不一致；已停止显示。');
+  if (!still) throw mismatch(t('画面地址与本页不一致；已停止显示。'));
   const video = render.video ? artifact(render.video, base, robotId, 'video') : null;
   if (render.state === 'trajectory' && !video) {
-    throw mismatch('回放缺少视频；已停止显示，不以静帧冒充回放。');
+    throw mismatch(t('回放缺少视频；已停止显示，不以静帧冒充回放。'));
   }
-  if (render.video && !video) throw mismatch('视频地址与本页不一致；已停止显示。');
+  if (render.video && !video) throw mismatch(t('视频地址与本页不一致；已停止显示。'));
   const facts = viewerFacts(render, payload.trajectory);
   return {
     robot,
@@ -228,7 +231,7 @@ export function viewerViewModel(payload, { robotId, apiBase }) {
     trajectories,
     render: {
       state: render.state,
-      label: render.state === 'trajectory' ? '轨迹回放' : '默认姿态',
+      label: render.state === 'trajectory' ? t('轨迹回放') : t('默认姿态'),
       still,
       video,
       facts,
@@ -303,21 +306,21 @@ export async function startRobotViewerPage({
     setText('viewer-error', error.message);
     show('viewer-error', true);
     const recovery = !request
-      ? { status: '链接无效', next: '从机型目录重新打开本页。' }
+      ? { status: t('链接无效'), next: t('从机型目录重新打开本页。') }
       : ({
-          401: { status: '需要登录', next: '用原账号登录，登录后自动返回本页。' },
-          403: { status: '无法查看此机型', next: '确认当前账号有权查看机型，或联系管理员。' },
-          404: { status: '找不到机型或轨迹', next: '从机型目录重新打开，或改用该机型已有的轨迹。' },
+          401: { status: t('需要登录'), next: t('用原账号登录，登录后自动返回本页。') },
+          403: { status: t('无法查看此机型'), next: t('确认当前账号有权查看机型，或联系管理员。') },
+          404: { status: t('找不到机型或轨迹'), next: t('从机型目录重新打开，或改用该机型已有的轨迹。') },
         }[error.status] ?? {
-          status: '结果暂不可读',
-          next: '点「重新读取」重试；仍失败时查看服务端日志。',
+          status: t('结果暂不可读'),
+          next: t('点「重新读取」重试；仍失败时查看服务端日志。'),
         });
     setStatus(recovery.status, recovery.next);
     if ($('viewer-login')) $('viewer-login').href = loginHref();
     show('viewer-login', error.status === 401);
     show('viewer-refresh', Boolean(request) && error.status !== 403);
     setStep(1);
-    setText('viewer-diagnostics', '当前未取得可显示的画面。');
+    setText('viewer-diagnostics', t('当前未取得可显示的画面。'));
   };
   const renderFacts = (facts) => {
     const list = $('viewer-facts');
@@ -343,7 +346,7 @@ export async function startRobotViewerPage({
         const link = doc.createElement('a');
         const current = entry.id === view.trajectory?.id;
         link.href = viewerLink(location, view.robot.id, entry.id);
-        link.textContent = current ? `${entry.id}（当前）` : entry.id;
+        link.textContent = current ? t('{id}（当前）', { id: entry.id }) : entry.id;
         if (current) link.setAttribute('aria-current', 'true');
         item.append(link);
         return item;
@@ -357,15 +360,15 @@ export async function startRobotViewerPage({
     show('viewer-login', false);
     show('viewer-data', true);
     setText('viewer-title', view.robot.displayName);
-    doc.title = `${view.robot.displayName} · 机型 3D 查看 · RDK Robot Learning`;
+    doc.title = t('{displayName} · 机型 3D 查看 · RDK Robot Learning', { displayName: view.robot.displayName });
     setText('viewer-form', view.robot.formLabel);
     setText('viewer-verification', view.robot.verificationLabel);
     setText('viewer-provenance', view.robot.provenanceLabel);
     setText(
       'viewer-model-source',
       view.model
-        ? `${view.model.sourceLabel} · ${view.model.measured ? `${view.model.measured.nq} 个位置量` : '未编译'}`
-        : '未声明可加载的模型',
+        ? `${view.model.sourceLabel} · ${view.model.measured ? t('{nq} 个位置量', { nq: view.model.measured.nq }) : t('未编译')}`
+        : t('未声明可加载的模型'),
     );
     setText(
       'viewer-declared-viewer',
@@ -389,19 +392,22 @@ export async function startRobotViewerPage({
     }
     renderTrajectories(view);
     if (!view.render) {
-      setText('viewer-stage-status', '暂无画面');
+      setText('viewer-stage-status', t('暂无画面'));
       setText('viewer-empty', view.unavailable.message);
       show('viewer-empty', true);
       show('viewer-retry', view.unavailable.retryable);
       show('viewer-facts', false);
       setStep(2);
-      setStatus('机型包已核对，画面暂不可用', view.unavailable.nextStep);
+      setStatus(t('机型包已核对，画面暂不可用'), view.unavailable.nextStep);
     } else {
       show('viewer-empty', false);
       show('viewer-retry', false);
       show('viewer-facts', true);
       renderFacts(view.render.facts);
-      const subject = `${view.robot.displayName} 仿真${view.render.label}（离线渲染，不是实机录像）`;
+      const subject =
+        view.render.state === 'trajectory'
+          ? t('{displayName} 仿真轨迹回放（离线渲染，不是实机录像）', { displayName: view.robot.displayName })
+          : t('{displayName} 仿真默认姿态（离线渲染，不是实机录像）', { displayName: view.robot.displayName });
       if (view.render.video) {
         const video = $('viewer-video');
         if (video) {
@@ -412,7 +418,7 @@ export async function startRobotViewerPage({
         mediaLoaded = true;
         show('viewer-video', true);
         setText('viewer-stage-status', `${view.render.label} · ${view.render.facts[0][1]}`);
-        setStatus('已显示轨迹回放', '使用播放器控制条回放。画面为离线渲染，不是实机录像。');
+        setStatus(t('已显示轨迹回放'), t('使用播放器控制条回放。画面为离线渲染，不是实机录像。'));
       } else {
         const image = $('viewer-still');
         if (image) {
@@ -422,8 +428,8 @@ export async function startRobotViewerPage({
         show('viewer-still', true);
         setText('viewer-stage-status', view.render.label);
         setStatus(
-          '已显示默认姿态',
-          '这是模型默认姿态，不是回放；要查看运动，需要为该机型提供轨迹。',
+          t('已显示默认姿态'),
+          t('这是模型默认姿态，不是回放；要查看运动，需要为该机型提供轨迹。'),
         );
       }
       setStep(3);
@@ -433,14 +439,14 @@ export async function startRobotViewerPage({
 
   const load = async () => {
     if (!request) {
-      fail(Object.assign(Error('链接缺少有效的机型标识。'), { status: 0 }));
+      fail(Object.assign(Error(t('链接缺少有效的机型标识。')), { status: 0 }));
       return;
     }
     const current = ++generation;
     if (controller) controller.abort();
     controller = new AbortController();
     setStep(1);
-    setStatus('正在读取机型包…', '正在核对该机型的仿真模型与轨迹。');
+    setStatus(t('正在读取机型包…'), t('正在核对该机型的仿真模型与轨迹。'));
     show('viewer-error', false);
     show('viewer-login', false);
     const query = request.trajectoryId
@@ -459,7 +465,7 @@ export async function startRobotViewerPage({
       );
     } catch {
       if (current === generation) {
-        fail(Object.assign(Error('暂时无法连接学习平台。'), { status: 0 }));
+        fail(Object.assign(Error(t('暂时无法连接学习平台。')), { status: 0 }));
       }
       return;
     }
@@ -474,11 +480,11 @@ export async function startRobotViewerPage({
       const message =
         serverMessage ||
         {
-          401: '登录已失效，请用原账号重新登录。',
-          403: '当前账号没有权限查看此机型。',
-          404: '机型或轨迹不存在，或机型包未通过校验。',
+          401: t('登录已失效，请用原账号重新登录。'),
+          403: t('当前账号没有权限查看此机型。'),
+          404: t('机型或轨迹不存在，或机型包未通过校验。'),
         }[response.status] ||
-        '暂时无法读取此机型。';
+        t('暂时无法读取此机型。');
       fail(Object.assign(Error(message), { status: response.status }));
       return;
     }

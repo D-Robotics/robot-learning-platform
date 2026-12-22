@@ -12068,7 +12068,8 @@ body.is-guest .studio-project-switcher {
     font-weight: 600;
     padding: 4px 20px 4px 2px;
     min-height: 30px;
-    max-width: 148px;
+    /* English product names are longer than the Chinese sources; the select still sizes to its content. */
+    max-width: 232px;
     cursor: pointer;
     box-shadow: none;
   }

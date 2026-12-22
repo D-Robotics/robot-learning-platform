@@ -1,4 +1,5 @@
 /** Offer vetted reference clips alongside the learner's terminal result. */
+import { t } from './i18n/dance-reference-links.i18n.mjs';
 export function renderDanceReferenceLinks(document, run, sectionLabels) {
   const summary = document.getElementById('quality-summary');
   if (!summary) return;
@@ -21,7 +22,7 @@ export function renderDanceReferenceLinks(document, run, sectionLabels) {
 
   const paragraph = document.createElement('p');
   paragraph.id = 'dance-reference-links';
-  paragraph.append('对照官方参考回放：');
+  paragraph.append(t('对照官方参考回放：'));
   for (const [index, type] of types.entries()) {
     if (index) paragraph.append(' · ');
     const link = document.createElement('a');
