@@ -117,10 +117,12 @@ describe('worker job queue (pull mode)', () => {
       }),
     ).rejects.toMatchObject({ code: 'worker_queue_lease_lost' });
 
+    // Explicit clock: a heartbeat in the same millisecond as the claim would keep the same expiry.
     const beat = await heartbeatWorkerQueueJob({
       jobId: job.jobId,
       workerId: 'gpu-1',
       report: { status: 'running', progress: [] },
+      now: new Date(Date.now() + 1000),
     });
     expect(beat.cancelRequested).toBe(false);
     expect(beat.job.lastReport).toEqual({ status: 'running', progress: [] });
