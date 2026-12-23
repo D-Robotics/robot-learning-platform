@@ -12,6 +12,7 @@ const app = [
   'workbench-telemetry-view.js',
   'workbench-station-view.js',
   'workbench-records-view.js',
+  'compute-remediation.js',
   'app.js',
 ]
   .map((name) => fs.readFileSync(path.join(here, 'public', name), 'utf8'))
@@ -248,7 +249,7 @@ const navItems = [...html.matchAll(/class="nav-item(?:\s[^"]*)?"/g)].length;
 assert.equal(
   navItems,
   10,
-  'sidebar nav: workspace (overview + robot catalog) + build strategy + delivery + evidence center + admin-only platform config',
+  'sidebar nav: workspace (overview + robot catalog + agent) + build strategy + delivery + evidence center + admin-only platform config',
 );
 const navLabels = [
   ...html.matchAll(
@@ -277,6 +278,76 @@ assert.deepEqual(
   ['工作区', '构建策略', '交付到设备', '证据中心'],
   'sidebar must group nav by workspace, strategy construction, delivery, and evidence',
 );
+
+// The studio shell keeps its 5-step topbar nav, the loop progress strip and the
+// learning-loop card; the learner / expert split is not part of the shell.
+assert.match(html, /class="studio-topnav"/, 'topbar keeps the five-step studio nav');
+assert.match(html, /id="workflow-progress-strip"/, 'the loop progress strip stays in the shell');
+assert.match(html, /id="onboard-card"/, 'overview keeps the learning-loop card');
+assert.doesNotMatch(html, /id="mode-toggle"/, 'the shell has no learner / expert mode toggle');
+assert.match(html, /id="workspace-status-facts"/, 'blocked states must expose structured facts');
+assert.match(
+  html,
+  /id="project-template-picker"/,
+  'new-project dialog must offer example templates',
+);
+assert.match(html, /id="platform-scorecard-next"/, 'scorecard must state the next action in words');
+const shellTag = html.indexOf('./ui-shell.js');
+assert.ok(
+  shellTag > html.indexOf('./app.js'),
+  'ui-shell.js loads after app.js as a progressive layer',
+);
+
+// P0: training presets, pretrained entry and per-panel contextual help.
+// P1: external baselines, hub packages, episode annotations, object detail and classroom.
+assert.match(
+  html,
+  /id="train-preset-bar"/,
+  'training must offer quick / standard / custom presets',
+);
+assert.match(html, /data-train-preset="quick"/, 'the quick preset must be a one-click chip');
+assert.match(html, /data-train-preset="standard"/, 'the standard preset must be a one-click chip');
+assert.match(html, /id="pretrained-card"/, 'training must expose a pretrained policy entry');
+assert.equal(
+  (html.match(/class="[^"]*view-help-btn[^"]*"/g) || []).length,
+  6,
+  'each of the six main panels must link to its contextual help section',
+);
+assert.match(
+  html,
+  /id="external-baseline-panel"/,
+  'evaluation must accept external baseline results',
+);
+assert.match(html, /id="evaluation-export-report"/, 'evaluation must export a standalone report');
+assert.match(html, /id="hub-panel"/, 'records must expose hub package export / import');
+assert.match(html, /id="episode-annotations"/, 'telemetry must support episode flags and subtasks');
+assert.match(
+  html,
+  /href="\.\/classroom\.html"/,
+  'top menu must link to the teacher classroom view',
+);
+
+// The two P1 standalone pages keep the same security posture as the other
+// page shells: no inline handlers, a module entry, and no javascript: URLs.
+for (const page of ['object-detail.html', 'classroom.html']) {
+  const markup = fs.readFileSync(path.join(here, 'public', page), 'utf8');
+  assert.doesNotMatch(markup, /\son\w+\s*=|javascript:/i, `${page} must not carry inline handlers`);
+  assert.match(markup, /type="module"/, `${page} must load a module entry`);
+}
+const objectDetailPage = fs.readFileSync(path.join(here, 'public', 'object-detail.html'), 'utf8');
+assert.match(objectDetailPage, /id="lineage-chain"/, 'object detail must render the lineage chain');
+assert.match(
+  objectDetailPage,
+  /id="object-copy-link"/,
+  'object detail must offer a copyable deep link',
+);
+const classroomPage = fs.readFileSync(path.join(here, 'public', 'classroom.html'), 'utf8');
+assert.match(
+  classroomPage,
+  /id="classroom-table-body"/,
+  'classroom view must render the student progress table',
+);
+assert.match(classroomPage, /id="classroom-export-csv"/, 'classroom view must export CSV');
 
 assert.match(html, /app\.css/, 'the merged app.css must be loaded');
 assert.match(html, /tokens\.css/, 'the single token source must be loaded');

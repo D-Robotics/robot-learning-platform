@@ -57,6 +57,8 @@
     '仿真未达标': 'Simulation below target',
     '保底回退 · 0% 增益': 'Fallback baseline · 0% gain',
     '无有效增益 · 静默失败': 'No effective gain · Silent failure',
+    '详情 ↗': 'Details ↗',
+    '打开「{value}」的详情与血缘': 'Open details and lineage for “{value}”',
     '加载更多（剩余 {value} 条）': 'Load more ({value} remaining)',
     'MuJoCo MJX（接触动力学）': 'MuJoCo MJX (contact dynamics)',
     'starter 运动学（无接触）': 'starter kinematics (no contact)',

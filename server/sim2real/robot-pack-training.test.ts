@@ -148,7 +148,7 @@ describe('robot pack training bootstrap', () => {
     const entries = robotPackTrainingEntries(catalogOf());
     expect(entries.originman).toEqual({
       entry: 'workshop',
-      reason: '请从 OriginMan 舞蹈 Workshop 发起训练。',
+      reason: '请从 OriginMan 人形机器人 Workshop 发起训练。',
     });
     expect(entries.microduck.entry).toBe('workbench');
     expect(entries.originbot.entry).toBe('workbench');

@@ -33,6 +33,8 @@ const messages = {
     '送入跟跳训练 →': 'Send to follow-along training →',
     '录制期间 WASD 移动转向、挥手点头与抗扰侧推均可实时操作，无需锁定。': 'During recording, WASD movement/steering, waving, nodding and disturbance-rejection side pushes can all be operated in real time; nothing is locked.',
     'WASD 移动与转向操控': 'WASD movement and steering control',
+    '手机虚拟摇杆：上下控制前进后退，左右控制转向，松手即停': 'On-screen joystick: up/down moves forward and back, left/right turns, release to stop',
+    '虚拟摇杆：上下前进 / 后退，左右转向，松手即停。': 'Virtual joystick: up/down forward / back, left/right turn, release to stop.',
     '抗扰推力强度': 'Disturbance push strength',
     '← 左侧推': '← Left side push',
     '→ 右侧推': '→ Right side push',

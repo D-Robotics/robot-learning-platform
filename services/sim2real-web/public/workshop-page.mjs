@@ -768,6 +768,16 @@ export async function startWorkshop({
   };
   const connectionHint = (health) => {
     const diagnostic = health.diagnostic;
+    if (
+      diagnostic?.code === 'WORKER_ENV_MISSING' ||
+      diagnostic?.code === 'WORKER_ENV_INCOMPLETE' ||
+      diagnostic?.code === 'WORKER_AUTH_NOT_CONFIGURED'
+    ) {
+      const missing = Array.isArray(health.remediation?.missing)
+        ? health.remediation.missing.join('、')
+        : '';
+      return t('这台训练电脑已连上，但训练环境不完整{value}。请让课程管理员在训练电脑上执行一键安装命令，或换一台电脑。', { value: missing ? t('（缺少 {missing}）', { missing }) : '' });
+    }
     if (diagnostic?.code === 'WORKER_HTTP_ERROR') {
       if (diagnostic.httpStatus === 401 || diagnostic.httpStatus === 403)
         return t('这台训练电脑拒绝连接。请让课程管理员在训练资源设置中核对连接凭据，或换一台电脑。');

@@ -13,12 +13,14 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const {
   buildReverseTunnelCommand,
   buildSshArgs,
+  buildSshExecArgs,
   hostHeaderIsLoopback,
   normalizeWorkerUrl,
   originAllowed,
   parseAllowedOrigins,
   validDialback,
   validHost,
+  validInstallScriptUrl,
   validPort,
   validWorkerToken,
 } = await import(`${here}/local-gpu-agent.mjs`);
@@ -58,6 +60,49 @@ assert.deepEqual(authKeyArgs, [
 assert.throws(
   () => buildSshArgs({ host: 'bad;host', user: 'u', sshPort: 22, remotePort: 1 }, 19092),
   /invalid/,
+);
+
+// Repair executes the platform installer script over SSH stdin (no tunnel).
+assert.deepEqual(buildSshExecArgs({ host: 'gpu.example.com', user: 'robot', sshPort: 2222 }), [
+  '-T',
+  '-o',
+  'BatchMode=yes',
+  '-o',
+  'PreferredAuthentications=publickey',
+  '-o',
+  'PasswordAuthentication=no',
+  '-o',
+  'ServerAliveInterval=30',
+  '-o',
+  'ServerAliveCountMax=3',
+  '-p',
+  '2222',
+  'robot@gpu.example.com',
+  'sh -s',
+]);
+assert.throws(() => buildSshExecArgs({ host: 'bad;host', user: 'u', sshPort: 22 }), /invalid/);
+const allowedRepairOrigins = parseAllowedOrigins('https://lab.example.com');
+assert.equal(
+  validInstallScriptUrl(
+    'https://lab.example.com/agent/worker-install.sh?profile=originman-gpu&port=19091',
+    allowedRepairOrigins,
+  ),
+  'https://lab.example.com/agent/worker-install.sh?profile=originman-gpu&port=19091',
+);
+assert.equal(
+  validInstallScriptUrl('https://evil.example.com/agent/worker-install.sh', allowedRepairOrigins),
+  null,
+);
+assert.equal(
+  validInstallScriptUrl('https://lab.example.com/proxy/healthz', allowedRepairOrigins),
+  null,
+);
+assert.equal(
+  validInstallScriptUrl(
+    'https://user:pass@lab.example.com/agent/worker-install.sh',
+    allowedRepairOrigins,
+  ),
+  null,
 );
 assert.equal(validDialback('robot@192.168.1.5'), true);
 assert.equal(validDialback('192.168.1.5'), false);

@@ -44,6 +44,7 @@ import {
 import { registerHostedDatasetRoutes } from './sim2real-hosted-dataset-routes.js';
 import { HOSTED_DATASET_SCHEME } from '../sim2real/hosted-dataset.js';
 import { compareRuns } from '../sim2real/run-comparison.js';
+import { buildCheckpointIndex, checkpointVersionKey } from '../sim2real/checkpoint-index.js';
 import { buildTaskScoreboards } from '../sim2real/task-scoreboard.js';
 import { loadOpenPackCatalog } from '../sim2real/pack-catalog.js';
 import { sendApiError, wrapAsync } from '../sim2real/http-helpers.js';
@@ -111,6 +112,7 @@ export function buildArtifactCatalog(input: {
   models: Awaited<ReturnType<typeof listSim2RealModels>>;
   runs: Awaited<ReturnType<typeof listSim2RealRuns>>;
   datasets: Awaited<ReturnType<typeof listSim2RealDatasets>>;
+  evaluations?: Awaited<ReturnType<typeof listSim2RealEvaluations>>;
   deployments: Awaited<ReturnType<typeof listSim2RealDeployments>>;
   owner?: string;
   signDanceVideoToken?: (runId: string, owner: string | undefined, videoSha256: string) => string;
@@ -118,6 +120,11 @@ export function buildArtifactCatalog(input: {
 }): Sim2RealArtifactCatalogRecord[] {
   const records: Sim2RealArtifactCatalogRecord[] = [];
   const modelById = new Map(input.models.map((model) => [model.id, model]));
+  const checkpointIndex = buildCheckpointIndex({
+    runs: input.runs,
+    evaluations: input.evaluations ?? [],
+    deployments: input.deployments,
+  });
   for (const model of input.models) {
     for (const artifact of model.manifest.artifacts ?? []) {
       records.push({
@@ -148,7 +155,14 @@ export function buildArtifactCatalog(input: {
         projectId: run.projectId,
         taskId: run.taskId,
         uri: run.checkpoint.artifactRef,
-        metadata: { iteration: run.checkpoint.iteration, experimentId: run.experimentId },
+        metadata: {
+          iteration: run.checkpoint.iteration,
+          experimentId: run.experimentId,
+          versionKey: checkpointVersionKey(run),
+          ...(run.artifact?.sha256 ? { sha256: run.artifact.sha256 } : {}),
+          evaluationIds: checkpointIndex.byRunId.get(run.id)?.evaluationIds ?? [],
+          deploymentIds: checkpointIndex.byRunId.get(run.id)?.deploymentIds ?? [],
+        },
       });
     }
     if (
@@ -925,13 +939,15 @@ export function registerSim2RealWorkspaceRoutes(
       const owner = deps.requestOwner(request, response);
       if (owner === null) return;
       response.setHeader('Cache-Control', 'no-store');
-      const [models, runs, datasets, deployments, registryArtifacts] = await Promise.all([
-        listSim2RealModels(owner),
-        listSim2RealRuns(owner),
-        listSim2RealDatasets(owner),
-        listSim2RealDeployments(owner),
-        listSim2RealArtifacts(owner),
-      ]);
+      const [models, runs, datasets, deployments, registryArtifacts, catalogEvaluations] =
+        await Promise.all([
+          listSim2RealModels(owner),
+          listSim2RealRuns(owner),
+          listSim2RealDatasets(owner),
+          listSim2RealDeployments(owner),
+          listSim2RealArtifacts(owner),
+          listSim2RealEvaluations(owner),
+        ]);
       const type = queryValue(request.query.type);
       const allowedTypes = new Set([
         'model',
@@ -1006,6 +1022,7 @@ export function registerSim2RealWorkspaceRoutes(
           models,
           runs,
           datasets,
+          evaluations: catalogEvaluations,
           deployments,
           owner,
           signDanceVideoToken: deps.signDanceVideoToken,

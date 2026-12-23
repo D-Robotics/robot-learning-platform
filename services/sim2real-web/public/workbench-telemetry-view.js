@@ -396,6 +396,208 @@ function drawTelemetryEpisodes(samples) {
       ? uiText('episode 以 done/fall 事件切分；红点为离群 episode（与中位数 {median} 帧相差超过 3×MAD={mad} 帧）。', { median: thresholds.median, mad: thresholds.mad })
       : uiText('episode 以 done/fall 事件切分；各段长度一致或样本过少，未做离群判定。'),
   );
+  renderEpisodeAnnotations(samples);
+}
+
+// --- Episode annotation + filtered export --------------------------------
+// Local-only annotation layer: mark episodes good/bad, add a subtask label,
+// then export either the filtered samples (bad episodes removed) or the
+// annotation JSON. Flags live in localStorage keyed by run, so the ledger and
+// API contract stay untouched.
+
+const EPISODE_FLAG_KEY_PREFIX = 'rdk-episode-flags:';
+
+function telemetryEpisodeRanges(samples) {
+  const ranges = [];
+  if (!Array.isArray(samples) || !samples.length) return ranges;
+  let start = 0;
+  for (let index = 0; index < samples.length; index += 1) {
+    const sample = samples[index];
+    if (sample && (sample.done || sample.fall)) {
+      ranges.push({ start, end: index + 1, length: index + 1 - start });
+      start = index + 1;
+    }
+  }
+  if (start < samples.length) ranges.push({ start, end: samples.length, length: samples.length - start });
+  return ranges;
+}
+
+function telemetryAnnotationKey() {
+  const evidence = typeof currentTelemetry === 'function' ? currentTelemetry() : null;
+  return String(evidence?.runId || evidence?.id || 'current').replace(/[^A-Za-z0-9_.-]/g, '_');
+}
+
+function loadEpisodeFlags(key) {
+  try {
+    const raw = localStorage.getItem(EPISODE_FLAG_KEY_PREFIX + key);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveEpisodeFlags(key, flags) {
+  try {
+    localStorage.setItem(EPISODE_FLAG_KEY_PREFIX + key, JSON.stringify(flags));
+  } catch {
+    /* private mode: annotations stay in memory for this view */
+  }
+}
+
+function downloadTelemetryJson(filename, payload) {
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+function renderEpisodeAnnotations(samples) {
+  const host = document.getElementById('episode-annotations');
+  const list = document.getElementById('episode-list');
+  const status = document.getElementById('episode-annotations-status');
+  if (!host || !list) return;
+  const ranges = telemetryEpisodeRanges(samples);
+  if (ranges.length < 2) {
+    host.hidden = true;
+    return;
+  }
+  host.hidden = false;
+  const key = telemetryAnnotationKey();
+  const flags = loadEpisodeFlags(key);
+  const thresholds = episodeOutlierThresholds(ranges.map((range) => range.length));
+  list.replaceChildren();
+  let goodCount = 0;
+  let badCount = 0;
+  ranges.forEach((range, index) => {
+    const entry = flags[String(index)] || {};
+    if (entry.flag === 'good') goodCount += 1;
+    if (entry.flag === 'bad') badCount += 1;
+    const outlier = thresholds && (range.length < thresholds.low || range.length > thresholds.high);
+    const li = document.createElement('li');
+    li.className = 'episode-row';
+    li.dataset.episodeIndex = String(index);
+    const info = document.createElement('span');
+    info.className = 'episode-info';
+    info.textContent = uiText('#{n} · {frames} 帧 · 样本 {start}–{end}{outlier}', { n: index + 1, frames: range.length, start: range.start + 1, end: range.end, outlier: outlier ? uiText(' · 离群') : '' });
+    const good = document.createElement('button');
+    good.type = 'button';
+    good.className = 'button button-ghost button-small episode-flag-btn';
+    good.textContent = uiText('好');
+    good.setAttribute('aria-pressed', String(entry.flag === 'good'));
+    good.addEventListener('click', () => toggleEpisodeFlag(samples, key, index, 'good'));
+    const bad = document.createElement('button');
+    bad.type = 'button';
+    bad.className = 'button button-ghost button-small episode-flag-btn';
+    bad.textContent = uiText('坏');
+    bad.setAttribute('aria-pressed', String(entry.flag === 'bad'));
+    bad.addEventListener('click', () => toggleEpisodeFlag(samples, key, index, 'bad'));
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'episode-subtask-input';
+    input.placeholder = uiText('子任务标签（如 起身 / 转向）');
+    input.maxLength = 60;
+    input.value = entry.subtask || '';
+    input.setAttribute('aria-label', uiText('第 {value} 段子任务标签', { value: index + 1 }));
+    input.addEventListener('change', () => {
+      const next = loadEpisodeFlags(key);
+      next[String(index)] = { ...(next[String(index)] || {}), subtask: input.value.trim().slice(0, 60) };
+      saveEpisodeFlags(key, next);
+      if (status) status.textContent = uiText('已保存第 {value} 段子任务标签（本机）。', { value: index + 1 });
+    });
+    li.append(info, good, bad, input);
+    list.append(li);
+  });
+  if (status) {
+    status.textContent = uiText('共 {rangesLength} 段 · 好 {goodCount} · 坏 {badCount} · 标注只保存在本机浏览器', { rangesLength: ranges.length, goodCount, badCount });
+  }
+}
+
+function toggleEpisodeFlag(samples, key, index, flag) {
+  const next = loadEpisodeFlags(key);
+  const current = next[String(index)] || {};
+  next[String(index)] = { ...current, flag: current.flag === flag ? '' : flag };
+  saveEpisodeFlags(key, next);
+  renderEpisodeAnnotations(samples);
+}
+
+function exportFilteredTelemetry() {
+  const evidence = typeof currentTelemetry === 'function' ? currentTelemetry() : null;
+  const samples = Array.isArray(evidence?.samples) ? evidence.samples : [];
+  const status = document.getElementById('episode-annotations-status');
+  if (!samples.length) return;
+  const key = telemetryAnnotationKey();
+  const flags = loadEpisodeFlags(key);
+  const ranges = telemetryEpisodeRanges(samples);
+  const excluded = [];
+  const kept = [];
+  ranges.forEach((range, index) => {
+    if (flags[String(index)]?.flag === 'bad') excluded.push(index + 1);
+    else kept.push(range);
+  });
+  const filteredSamples = [];
+  for (const range of kept) filteredSamples.push(...samples.slice(range.start, range.end));
+  downloadTelemetryJson(`telemetry-filtered-${key}.json`, {
+    schemaVersion: 1,
+    exportedAt: new Date().toISOString(),
+    runId: evidence?.runId || null,
+    source: evidence?.source || 'local-import',
+    excludedEpisodes: excluded,
+    keptEpisodes: ranges.length - excluded.length,
+    annotations: flags,
+    samples: filteredSamples,
+  });
+  if (status) {
+    status.textContent = excluded.length
+      ? uiText('已导出 {filteredSamplesLength} 帧，排除了 {excludedLength} 段坏 episode。', { filteredSamplesLength: filteredSamples.length, excludedLength: excluded.length })
+      : uiText('没有标记坏 episode，已导出全部样本。');
+  }
+}
+
+function exportTelemetryAnnotations() {
+  const evidence = typeof currentTelemetry === 'function' ? currentTelemetry() : null;
+  const samples = Array.isArray(evidence?.samples) ? evidence.samples : [];
+  const key = telemetryAnnotationKey();
+  const ranges = telemetryEpisodeRanges(samples);
+  const flags = loadEpisodeFlags(key);
+  downloadTelemetryJson(`telemetry-annotations-${key}.json`, {
+    schemaVersion: 1,
+    exportedAt: new Date().toISOString(),
+    runId: evidence?.runId || null,
+    episodes: ranges.map((range, index) => ({
+      index: index + 1,
+      start: range.start + 1,
+      end: range.end,
+      frames: range.length,
+      flag: flags[String(index)]?.flag || '',
+      subtask: flags[String(index)]?.subtask || '',
+    })),
+  });
+}
+
+function clearTelemetryAnnotations() {
+  const key = telemetryAnnotationKey();
+  saveEpisodeFlags(key, {});
+  const evidence = typeof currentTelemetry === 'function' ? currentTelemetry() : null;
+  renderEpisodeAnnotations(Array.isArray(evidence?.samples) ? evidence.samples : []);
+}
+
+if (typeof document !== 'undefined') {
+  const wireEpisodeTools = () => {
+    document.getElementById('episode-export-filtered')?.addEventListener('click', exportFilteredTelemetry);
+    document.getElementById('episode-export-annotations')?.addEventListener('click', exportTelemetryAnnotations);
+    document.getElementById('episode-clear-flags')?.addEventListener('click', clearTelemetryAnnotations);
+  };
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', wireEpisodeTools, { once: true });
+  } else {
+    wireEpisodeTools();
+  }
 }
 
 // --- Unified scrub timeline -------------------------------------------------

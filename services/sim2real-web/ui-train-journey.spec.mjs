@@ -137,6 +137,7 @@ try {
     await page.locator('#onboard-list .is-current').getAttribute('data-onboard-step'),
     'train',
   );
+  // The engineering scorecard stays folded until the readiness summary is opened.
   assert.equal(await locator('platform-score-total').isVisible(), false);
   const readiness = page.locator('#project-readiness > summary');
   await readiness.focus();

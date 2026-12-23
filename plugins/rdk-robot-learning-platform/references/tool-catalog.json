@@ -266,10 +266,10 @@
   },
   {
     "name": "rdk_compute_resource_test",
-    "description": "测试指定训练资源的健康状态。只读操作。",
+    "description": "测试指定训练资源的健康状态；GPU 缺训练环境时返回缺失项与一键安装引导。只读操作。",
     "inputSchema": {
       "type": "object",
-      "properties": { "computeResourceId": { "type": "string" } },
+      "properties": { "computeResourceId": { "type": "string" }, "engine": { "type": "string" } },
       "required": ["computeResourceId"],
       "additionalProperties": true
     },

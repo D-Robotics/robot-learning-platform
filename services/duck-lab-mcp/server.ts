@@ -232,6 +232,7 @@ export const TOOL_PARAM_HINTS: Record<string, ToolParamHint> = {
     required: ['computeResourceId'],
     properties: {
       computeResourceId: { type: 'string' },
+      engine: { type: 'string' },
     },
   },
   rdk_device_discover: { required: [], properties: {} },

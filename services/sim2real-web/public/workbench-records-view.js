@@ -66,6 +66,24 @@ function recordedRunLink(run) {
   return url.href;
 }
 
+// Shareable deep link for every first-class object: runs keep their rich
+// detail page, everything else opens object-detail.html with the lineage chain.
+function recordObjectLink(record) {
+  const type = record?.recordType === 'run'
+    ? 'run'
+    : record?.recordType === 'artifact'
+      ? 'artifact'
+      : record?.recordType === 'deploy'
+        ? 'deployment'
+        : '';
+  if (type === 'run' && record.id) return recordedRunLink(record);
+  if (!type || !record?.id) return '';
+  const url = new URL('./object-detail.html', location.href);
+  url.searchParams.set('type', type);
+  url.searchParams.set('id', record.id);
+  return url.href;
+}
+
 function recordKindLabel(record) {
   if (record?.placeholder) return uiText('模型契约 · 占位');
   if (record?.recordType === 'artifact' && record.runId) return uiText('训练产物 · ONNX');
@@ -320,7 +338,20 @@ function renderHistory() {
       mockRun || syntheticRun || demoTelemetry,
     );
     row.addEventListener('click', () => openRecordDetails(record));
-    root.append(row);
+    const href = recordObjectLink(record);
+    if (!href) {
+      root.append(row);
+      continue;
+    }
+    const wrap = document.createElement('div');
+    wrap.className = 'history-row-wrap';
+    const link = document.createElement('a');
+    link.className = 'history-detail-link';
+    link.href = href;
+    link.textContent = uiText('详情 ↗');
+    link.setAttribute('aria-label', uiText('打开「{value}」的详情与血缘', { value: (isRun ? runRecordTitle(record) : record.summary || record.id) }));
+    wrap.append(row, link);
+    root.append(wrap);
   }
   if (allMatching.length > records.length) {
     const more = document.createElement('button');

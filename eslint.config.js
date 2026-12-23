@@ -117,6 +117,7 @@ export default tseslint.config(
   {
     ignores: [
       'node_modules/**',
+      '.qoder/**',
       'dist-server/**',
       'services/duck-lab-mcp/dist/**',
       'coverage/**',

@@ -56,7 +56,7 @@ LOCK_DIR="/tmp/sim2real-deploy.$LOCK_KEY.lock"
 if command -v flock >/dev/null 2>&1; then
   exec 9>"$LOCK_DIR.flock"
   if ! flock -n 9; then
-    echo "!! 已有同目标主机（$HOST）的部署在运行；并发部署会互撞同一 release 名与 tarball。" >&2
+    echo "!! 已有同目标主机（${HOST}）的部署在运行；并发部署会互撞同一 release 名与 tarball。" >&2
     exit 1
   fi
 else
@@ -80,20 +80,22 @@ else
   else
     lock_pid=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
     # ps -p 对其他用户的活进程也能看到；kill -0 会因 EPERM 把活锁误判为死锁。
-    if [ -n "$lock_pid" ] && ! ps -p "$lock_pid" >/dev/null 2>&1; then
+    # 空 pid 文件 = 上次进程在 mkdir 与写 pid 之间被杀（或整体被中断），
+    # 同一视作残留锁；否则一次中断就会永久阻塞后续部署。
+    if [ -z "$lock_pid" ] || ! ps -p "$lock_pid" >/dev/null 2>&1; then
       echo "清理残留部署锁（持锁 pid $lock_pid 已不存在）" >&2
       # 原子改名接管：两个等待者同时到达时 rename 只有一方成功，另一方
       # 回到 mkdir 竞争，任何时刻都不可能出现双持锁（rm -rf+mkdir 会删掉
       # 对方刚建好的新锁，正是要避免的 TOCTOU 双跑）。
       STALE="$LOCK_DIR.stale.$$.$RANDOM"
       if mv "$LOCK_DIR" "$STALE" 2>/dev/null && take_lock; then
-        echo "已接管残留锁（旧锁留存于 $STALE），继续部署。" >&2
+        echo "已接管残留锁（旧锁留存于 ${STALE}），继续部署。" >&2
       else
-        echo "!! 残留锁接管竞争失败：其他进程已先行持锁（$LOCK_DIR）。" >&2
+        echo "!! 残留锁接管竞争失败：其他进程已先行持锁（${LOCK_DIR}）。" >&2
         exit 1
       fi
     else
-      echo "!! 已有同目标主机（$HOST）的部署在运行（锁：$LOCK_DIR）；确认无在途部署后清理该目录重试。" >&2
+      echo "!! 已有同目标主机（${HOST}）的部署在运行（锁：${LOCK_DIR}）；确认无在途部署后清理该目录重试。" >&2
       exit 1
     fi
   fi
@@ -304,7 +306,7 @@ candidate_public="$BASE/releases/$RELEASE/$public"
 if [[ -f "$current_index" || -f "$candidate_public/index.html" ]]; then
   for asset in index.html workshop.html workshop-entry-page.mjs originman-reference.html experiment.html experiment-view.mjs; do
     if [[ ! -s "$candidate_public/$asset" ]]; then
-      echo "FATAL: 候选缺少 OriginMan 入口文件 $asset；停止切换 release。" >&2
+      echo "FATAL: 候选缺少 OriginMan 入口文件 ${asset}；停止切换 release。" >&2
       exit 1
     fi
   done
@@ -509,10 +511,10 @@ while IFS= read -r dir; do
   rm -rf -- "$dir"
   PRUNED=$((PRUNED + 1))
 done < <(ls -1dt "$BASE"/releases/robot-learning-* 2>/dev/null || true)
-echo "历史 release 清理：保留 $KEPT 个，清理 $PRUNED 个（受保护：current=$CURR、rollback=$PREV）。"
+echo "历史 release 清理：保留 $KEPT 个，清理 $PRUNED 个（受保护：current=${CURR}、rollback=${PREV}）。"
 REMOTE
   then
     echo "WARN: 历史 release 清理未完成（不影响已完成的新版本上线）。" >&2
   fi
 fi
-echo "✅ 部署完成：$HOST $BASE/current -> releases/$RELEASE（上一版本 $PREV_RELEASE 保留，可随时切回）"
+echo "✅ 部署完成：$HOST $BASE/current -> releases/${RELEASE}（上一版本 $PREV_RELEASE 保留，可随时切回）"

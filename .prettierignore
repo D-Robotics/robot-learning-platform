@@ -3,6 +3,7 @@ node_modules
 coverage
 dist-server
 .data
+.qoder
 
 # Hand-written single-file assets: app.js/styles.css/index.html are legacy
 # monoliths that Prettier would rewrite wholesale.

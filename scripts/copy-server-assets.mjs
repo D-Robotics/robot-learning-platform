@@ -187,10 +187,17 @@ try {
   // The real local worker is a protocol bridge to an administrator-owned
   // training engine. Copy it into the release so the systemd example can run
   // without depending on the source checkout.
-  copyFile(
-    path.join('services', 'sim2real-web', 'local-training-worker.mjs'),
-    path.join('dist-server', 'services', 'sim2real-web', 'local-training-worker.mjs'),
-  );
+  for (const file of [
+    'local-training-worker.mjs',
+    'local-training-queue.mjs',
+    'local-worker-probes.mjs',
+    'local-worker-reference-screen.mjs',
+  ]) {
+    copyFile(
+      path.join('services', 'sim2real-web', file),
+      path.join('dist-server', 'services', 'sim2real-web', file),
+    );
+  }
 
   copyFile(
     path.join('services', 'sim2real-web', 'local-board-agent.mjs'),

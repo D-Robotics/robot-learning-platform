@@ -87,6 +87,7 @@ describe('robot-pack contract', () => {
     expect(result.errors).toEqual([]);
     expect(result.summary?.simulation).toEqual({
       engine: 'mujoco',
+      engines: ['mujoco'],
       modelSource: 'pack',
       modelState: 'available',
     });
@@ -118,7 +119,9 @@ describe('robot-pack contract', () => {
     );
 
     expect(hasError(missing, 'simulation model not found')).toBe(true);
-    expect(hasError(engine, 'simulation.engine must be mujoco')).toBe(true);
+    expect(
+      hasError(engine, 'simulation.engine must be one of mujoco, mjx, isaac-lab, dm-control'),
+    ).toBe(true);
   });
 
   it('keeps provenance honest when an external model is not fetched yet', () => {

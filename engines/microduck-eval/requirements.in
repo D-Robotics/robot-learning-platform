@@ -10,5 +10,5 @@
 #     npm run lock:engines
 
 numpy==2.5.3
-mujoco==3.13.0
+mujoco==4.2.0
 onnxruntime==1.30.0

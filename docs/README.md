@@ -1,6 +1,20 @@
 # 文档索引
 
-这个仓库的文档按"读者要做什么"分组。新读者请从根目录 [`README.md`](../README.md) 开始。
+> 版本：平台 1.1.7 · 文档更新：2026-12-22
+
+这个仓库的文档按"读者要做什么"分组。新读者请先看 [`start-here.md`](start-here.md)（按角色分流与目标→入口表），或从根目录 [`README.md`](../README.md) 开始。
+
+## 先读这五篇
+
+| 文档 | 用途 |
+| --- | --- |
+| [`start-here.md`](start-here.md) | 按角色分流：学生 / 教师 / 工程师 / 硬件 / 演示，各自的第一入口 |
+| [`quick-reference.md`](quick-reference.md) | 一页速查：命令、地址、视图、术语、常见任务与快捷键 |
+| [`engine-selection-guide.md`](engine-selection-guide.md) | 引擎与算力选择：数据形态 → 引擎 → 硬件 → 耗时 → 产出 |
+| [`faq.md`](faq.md) | 按症状查的 FAQ（原因 → 怎么办） |
+| [`workbench-help.md`](workbench-help.md) | 工作台各面板的上下文帮助（面板 `?` 按钮指向这里） |
+
+给 LLM / Agent 读的索引：[`llms.txt`](llms.txt)；根目录也有一份 [`../llms.txt`](../llms.txt)。
 
 ## 上手与演示
 

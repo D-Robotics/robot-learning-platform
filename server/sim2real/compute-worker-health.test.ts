@@ -47,6 +47,25 @@ test('GET sibling healthz accepts the published schema without launching trainin
   expect(fetchCheck).toHaveBeenCalledTimes(1);
 });
 
+test('concurrent probes for the same worker share one health request', async () => {
+  let calls = 0;
+  vi.stubGlobal('fetch', async () => {
+    calls += 1;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return Response.json({ ok: true, engines: ['starter-ppo'], cuda: true });
+  });
+  const [left, right] = await Promise.all([
+    probeComputeWorker(localTrain, 'shared-token', { skipDnsLookup: true }),
+    probeComputeWorker(localTrain, 'shared-token', { skipDnsLookup: true }),
+  ]);
+  expect(calls).toBe(1);
+  expect(left.diagnostic.code).toBe('WORKER_HEALTHY');
+  expect(right.diagnostic.code).toBe('WORKER_HEALTHY');
+  // Each caller receives an independent copy.
+  left.diagnostic.code = 'MUTATED';
+  expect(right.diagnostic.code).toBe('WORKER_HEALTHY');
+});
+
 test.each([
   ['ENOTFOUND', 'WORKER_DNS_FAILED'],
   ['ECONNREFUSED', 'WORKER_CONNECTION_REFUSED'],
@@ -81,6 +100,97 @@ test('distinguishes HTTP 404 from a successful response with invalid health JSON
   expect(await probeComputeWorker(localTrain, '')).toMatchObject({
     diagnostic: { code: 'WORKER_HEALTH_PAYLOAD_INVALID' },
   });
+});
+
+test('a reachable worker with a missing environment returns an install remediation instead of an invalid payload', async () => {
+  vi.stubGlobal('fetch', async () =>
+    Response.json(
+      {
+        ok: false,
+        worker: 'sim2real-local',
+        configured: true,
+        engines: [],
+        error: 'engine_executable_unavailable',
+        cuda: true,
+        gpuName: 'NVIDIA GeForce RTX 4090',
+        environment: {
+          python: null,
+          torch: null,
+          mujoco: null,
+          required: ['torch', 'mujoco'],
+          missing: ['python', 'torch', 'mujoco'],
+        },
+      },
+      { status: 503 },
+    ),
+  );
+  const result = await probeComputeWorker(localTrain, 'fixture-token', {
+    skipDnsLookup: true,
+    engine: 'originman-dance-ppo',
+  });
+  expect(result.diagnostic).toMatchObject({
+    code: 'WORKER_ENV_MISSING',
+    remediation: {
+      kind: 'install',
+      profile: 'originman-gpu',
+      missing: expect.arrayContaining(['python', 'torch', 'mujoco', 'engine:originman-dance-ppo']),
+      installPath: '/agent/worker-install.sh?profile=originman-gpu&port=19091',
+      autoInstall: false,
+    },
+  });
+  expect(result.diagnostic.recovery).toContain('remediation.installCommand');
+  const patch = computeWorkerHealthPatch(result, '2026-12-22T09:00:00.000Z');
+  expect(patch.status).toBe('offline');
+  expect(patch.engines).toEqual([]);
+});
+
+test('a healthy worker missing a Python module is reported as environment incomplete and kept offline', async () => {
+  vi.stubGlobal('fetch', async () =>
+    Response.json({
+      ok: true,
+      engines: ['starter-ppo'],
+      cuda: false,
+      environment: {
+        python: '3.12.14',
+        torch: null,
+        onnx: '1.19.1',
+        required: ['torch'],
+        missing: ['torch'],
+      },
+    }),
+  );
+  const result = await probeComputeWorker(localTrain, '', { skipDnsLookup: true });
+  expect(result.diagnostic).toMatchObject({
+    code: 'WORKER_ENV_INCOMPLETE',
+    remediation: {
+      kind: 'install',
+      profile: 'starter-cpu',
+      missing: ['torch'],
+    },
+  });
+  expect(computeWorkerHealthPatch(result, '2026-12-22T09:00:00.000Z').status).toBe('offline');
+});
+
+test('a worker that is healthy with a complete environment stays online without remediation', async () => {
+  vi.stubGlobal('fetch', async () =>
+    Response.json({
+      ok: true,
+      engines: ['starter-ppo'],
+      cuda: true,
+      gpuName: 'RTX 4090',
+      environment: {
+        python: '3.12.14',
+        torch: '2.16.0+cu132',
+        onnx: '1.19.1',
+        required: ['torch'],
+        missing: [],
+      },
+    }),
+  );
+  const result = await probeComputeWorker(localTrain, '', { skipDnsLookup: true });
+  expect(result.diagnostic).toMatchObject({ code: 'WORKER_HEALTHY' });
+  expect('remediation' in result.diagnostic).toBe(false);
+  expect(computeWorkerHealthPatch(result, '2026-12-22T09:00:00.000Z').status).toBe('online');
 });
 
 test('computeWorkerHealthPatch clears stale GPU fields when a worker reports cuda: false', () => {

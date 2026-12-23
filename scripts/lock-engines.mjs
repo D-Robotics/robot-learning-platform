@@ -35,6 +35,7 @@ const ENGINES = [
   'mjlab-rsl-rl-adapter',
   'microduck-eval',
   'microduck-recurrent',
+  'originman-dance-ppo',
   'offline-bc',
   'act',
   'diffusion-policy',

@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title data-i18n="对象详情与血缘 · RDK Robot Learning">对象详情与血缘 · RDK Robot Learning</title>
+    <script src="./theme-boot.js?v=2"></script>
+    <link rel="stylesheet" href="./tokens.css?v=6" />
+    <link rel="stylesheet" href="./experiment.css?v=3" />
+    <link rel="stylesheet" href="./object-detail.css?v=1" />
+    <!-- i18n:scripts:start (regenerate with: npm run i18n -- html <page>) -->
+    <script defer src="./i18n.js?v=2"></script>
+    <script defer src="./i18n/object-detail.html.i18n.js?v=1"></script>
+    <script defer src="./i18n/theme-boot.i18n.js?v=1"></script>
+    <!-- i18n:scripts:end -->
+    <script type="module" src="./object-detail-page.mjs?v=1"></script>
+  </head>
+  <body>
+    <a data-i18n="跳到对象内容" class="skip-link" href="#object-main">跳到对象内容</a>
+    <header class="experiment-header">
+      <a class="experiment-brand" href="./"><span class="experiment-brand-mark" aria-hidden="true">D</span>RDK Robot Learning</a>
+      <span data-i18n="对象详情与血缘" class="experiment-header-crumb">对象详情与血缘</span>
+      <nav class="page-subnav" aria-label="快捷导航" data-i18n-aria-label="快捷导航">
+        <a data-i18n="总览" href="./#overview">总览</a>
+        <a data-i18n="训练" href="./#train/configure">训练</a>
+        <a data-i18n="评测" href="./#evaluate">评测</a>
+        <a data-i18n="设备与发布" href="./#deploy/preflight">设备与发布</a>
+        <a data-i18n="记录" href="./#records">记录</a>
+      </nav>
+      <span data-i18n="正在读取对象" id="object-connection-status" class="experiment-connection-status" role="status" aria-live="polite">正在读取对象</span>
+      <button class="page-theme-toggle" type="button" data-theme-toggle aria-label="切换明暗主题" data-i18n-aria-label="切换明暗主题" title="切换明暗主题" data-i18n-title="切换明暗主题">◐</button>
+    </header>
+    <main id="object-main" class="object-layout">
+      <aside aria-label="对象操作" data-i18n-aria-label="对象操作">
+        <p data-i18n="对象详情" id="object-kind" class="eyebrow">对象详情</p>
+        <h1 data-i18n="正在读取…" id="object-title">正在读取…</h1>
+        <p id="object-subtitle" class="object-subtitle"></p>
+        <div class="object-actions">
+          <button data-i18n="复制链接" id="object-copy-link" type="button">复制链接</button>
+          <button data-i18n="导出摘要 JSON" id="object-export-json" type="button">导出摘要 JSON</button>
+        </div>
+        <p id="object-copy-status" class="object-status" role="status" aria-live="polite"></p>
+        <p><a data-i18n="返回学习平台" id="object-back-home" href="./">返回学习平台</a></p>
+        <p><a data-i18n="回到流程" id="object-next-link" href="./">回到流程</a></p>
+      </aside>
+      <section class="experiment-content" aria-label="对象详情与血缘链" data-i18n-aria-label="对象详情与血缘链">
+        <div id="object-error" class="experiment-error" role="alert" hidden></div>
+        <p id="object-login-prompt" class="run-login-prompt" hidden><a data-i18n="登录后查看该对象" href="./login">登录后查看该对象</a></p>
+        <div id="object-content" class="experiment-content-stack" hidden>
+          <section class="experiment-summary object-summary" aria-label="对象摘要" data-i18n-aria-label="对象摘要">
+            <div><span data-i18n="类型">类型</span><strong id="object-type-label">—</strong></div>
+            <div><span data-i18n="状态">状态</span><strong id="object-status-label">—</strong></div>
+            <div><span data-i18n="最近更新">最近更新</span><strong id="object-updated-label">—</strong></div>
+          </section>
+
+          <section aria-labelledby="object-lineage-title">
+            <div class="section-heading">
+              <h2 data-i18n="血缘链" id="object-lineage-title">血缘链</h2>
+              <span data-i18n="项目 → 数据集 → 运行 → 制品 → 评测 → 部署">项目 → 数据集 → 运行 → 制品 → 评测 → 部署</span>
+            </div>
+            <ol id="lineage-chain" class="lineage-chain"></ol>
+            <p id="lineage-note" class="small-note"></p>
+          </section>
+
+          <section aria-labelledby="object-fields-title">
+            <div class="section-heading">
+              <h2 data-i18n="对象字段" id="object-fields-title">对象字段</h2>
+              <span id="object-id-caption"></span>
+            </div>
+            <dl id="object-fields" class="object-fields"></dl>
+          </section>
+
+          <section aria-labelledby="object-related-title">
+            <div class="section-heading">
+              <h2 data-i18n="关联对象" id="object-related-title">关联对象</h2>
+              <span data-i18n="点击可跳转到对应详情">点击可跳转到对应详情</span>
+            </div>
+            <div id="object-related" class="object-related"></div>
+          </section>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

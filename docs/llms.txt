@@ -1,0 +1,65 @@
+# RDK Robot Learning Platform — docs index for LLM agents
+
+> version: 1.1.7 · updated: 2026-12-22
+> Canonical source of truth is the repository code and gates; docs explain intent and paths.
+
+## Start here
+
+- [Start here (role-based routing)](start-here.md): who you are -> first entry point.
+- [Quick reference](quick-reference.md): commands, URLs, views, glossary, shortcuts.
+- [Engine & compute selection guide](engine-selection-guide.md): data shape -> engine -> hardware -> time -> output.
+- [Symptom FAQ](faq.md): symptom -> cause -> fix.
+- [Classroom guide](classroom-guide.md): teacher dashboard and class workflow.
+- [Workbench context help](workbench-help.md): per-panel help used by in-app `?` buttons.
+
+## Product & UX
+
+- [Product information architecture](product-information-architecture.md)
+- [Product guide](product-guide.md)
+- [Product maturity plan](product-maturity-plan.md)
+- [Release checklist](release-checklist.md)
+- [Quality scorecard](quality-scorecard.md)
+
+## Learning loop
+
+- [Hello world (model -> simulator -> robot)](hello-world.md)
+- [First run](first-run.md)
+- [Demo runbook](demo-runbook.md)
+- [Task pack training](task-pack-training.md)
+- [Lineage](lineage.md)
+- [Dataset lineage](dataset-lineage.md)
+
+## Hardware & safety
+
+- [Host station](host-station.md)
+- [Arm drive](arm-drive.md)
+- [Actuator drive](actuator-drive.md)
+- [Hardware adapters](hardware-adapters.md)
+- [Robot packs](robot-packs.md)
+- [Production operations](production-operations.md)
+- [Operations](operations.md)
+
+## Engines
+
+- [Starter PPO](engines/starter-ppo.md)
+- [MJX adapter](engines/mjx-adapter.md)
+- [Visual PPO](engines/visual-ppo.md)
+- [Offline BC](engines/offline-bc.md)
+- [ACT](engines/act.md)
+- [Diffusion Policy](engines/diffusion-policy.md)
+- [SmolVLA](engines/smolvla.md)
+- [Generic MJCF PPO](engines/generic-mjcf-ppo.md)
+- [LeRobot converter](engines/lerobot-converter.md)
+
+## API & integrations
+
+- [OpenAPI contract](api/openapi.yaml)
+- [Duck Lab MCP](duck-lab-mcp.md)
+- [Agent tool templates](agent-tool-templates.md)
+- [Sim2Real plugins](sim2real-plugins.md)
+
+## Notes for agents
+
+- Prefer code, tests and gate output over stale docs.
+- UI gates are ratchets: `npm run verify:ui` must stay green; tokens.css is the only palette.
+- Do not record secrets, personal paths or device addresses in docs or commits.

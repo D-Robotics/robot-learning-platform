@@ -38,6 +38,43 @@ export function validPort(value) {
   const n = Number(value);
   return Number.isInteger(n) && n >= 1 && n <= 65535;
 }
+/** SSH command that pipes a script on stdin into the GPU host (no tunnel). */
+export function buildSshExecArgs(config) {
+  if (!validHost(config.host) || !validUser(config.user) || !validPort(config.sshPort))
+    throw new Error('invalid SSH configuration');
+  return [
+    '-T',
+    '-o',
+    'BatchMode=yes',
+    '-o',
+    'PreferredAuthentications=publickey',
+    '-o',
+    'PasswordAuthentication=no',
+    '-o',
+    'ServerAliveInterval=30',
+    '-o',
+    'ServerAliveCountMax=3',
+    '-p',
+    String(config.sshPort),
+    `${config.user}@${config.host}`,
+    'sh -s',
+  ];
+}
+
+export function validInstallScriptUrl(value, allowedOrigins = []) {
+  let url;
+  try {
+    url = new URL(String(value || ''));
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+  if (url.username || url.password) return null;
+  if (!url.pathname.endsWith('/agent/worker-install.sh')) return null;
+  if (!originAllowed(url.origin, allowedOrigins)) return null;
+  return url.toString();
+}
+
 export function buildSshArgs(config, localPort) {
   if (
     !validHost(config.host) ||
@@ -350,9 +387,64 @@ function isProtectedPath(url) {
     url === '/config' ||
     url === '/resources' ||
     url === '/pair-status' ||
+    url === '/repair' ||
     (url || '').startsWith('/proxy') ||
     (url || '').startsWith('/pair/')
   );
+}
+
+const REPAIR_OUTPUT_LIMIT = 32 * 1024;
+const REPAIR_SCRIPT_LIMIT = 256 * 1024;
+const REPAIR_TIMEOUT_MS = Number(process.env.RDK_GPU_AGENT_REPAIR_TIMEOUT_MS || 15 * 60_000);
+
+function runSshInstallScript(sshConfig, script) {
+  return new Promise((resolve) => {
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    const child = spawn('ssh', buildSshExecArgs(sshConfig), {
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = setTimeout(() => {
+      child.kill('SIGTERM');
+      finish({
+        ok: false,
+        exitCode: null,
+        error: 'repair_timeout',
+        output: (stdout + stderr).slice(-REPAIR_OUTPUT_LIMIT),
+      });
+    }, REPAIR_TIMEOUT_MS);
+    child.stdout.on('data', (chunk) => {
+      stdout = (stdout + chunk.toString('utf8')).slice(-REPAIR_OUTPUT_LIMIT);
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr = (stderr + chunk.toString('utf8')).slice(-REPAIR_OUTPUT_LIMIT);
+    });
+    child.once('error', (error) => {
+      finish({
+        ok: false,
+        exitCode: null,
+        error: 'repair_ssh_failed',
+        output: String(error?.message || error),
+      });
+    });
+    child.once('close', (code) => {
+      const output = (stdout + stderr).slice(-REPAIR_OUTPUT_LIMIT);
+      finish(
+        code === 0
+          ? { ok: true, exitCode: 0, output }
+          : { ok: false, exitCode: code, error: 'repair_failed', output },
+      );
+    });
+    child.stdin.on('error', () => {});
+    child.stdin.end(script);
+  });
 }
 
 const server = createServer(async (req, res) => {
@@ -481,6 +573,8 @@ const server = createServer(async (req, res) => {
           name: cfg.name || `${cfg.host} GPU`,
           type: 'remote-ssh',
           host: cfg.host,
+          user: cfg.user,
+          sshPort: Number(cfg.sshPort || 22),
           status: 'connecting',
           workerUrl: state.workerUrl,
         },
@@ -562,6 +656,62 @@ const server = createServer(async (req, res) => {
         },
         origin,
       );
+    }
+    if (req.method === 'POST' && req.url === '/repair') {
+      // One-click environment install/repair on the connected GPU host. The
+      // agent fetches the platform's digest-pinned installer script and pipes
+      // it over the user's existing SSH key; no credentials are stored or sent.
+      const cfg = await body(req);
+      const resource = state.resources[0];
+      if (state.mode !== 'ssh' || !resource?.host || !resource?.user) {
+        return json(
+          res,
+          400,
+          {
+            ok: false,
+            error: 'repair_ssh_config_missing',
+            message: '请先通过 SSH 连接远程 GPU，再执行一键安装。',
+          },
+          origin,
+        );
+      }
+      const installUrl = validInstallScriptUrl(cfg.installUrl, allowedOrigins);
+      if (!installUrl) {
+        return json(
+          res,
+          400,
+          {
+            ok: false,
+            error: 'repair_install_url_invalid',
+            message: '安装脚本地址不在平台白名单内。',
+          },
+          origin,
+        );
+      }
+      let script = '';
+      try {
+        const response = await fetch(installUrl, {
+          redirect: 'error',
+          signal: AbortSignal.timeout(30_000),
+        });
+        if (!response.ok) throw Error('install script http ' + response.status);
+        script = await response.text();
+      } catch {
+        return json(res, 502, { ok: false, error: 'repair_script_unreachable' }, origin);
+      }
+      if (!script || script.length > REPAIR_SCRIPT_LIMIT || !script.startsWith('#!')) {
+        return json(res, 502, { ok: false, error: 'repair_script_invalid' }, origin);
+      }
+      const result = await runSshInstallScript(
+        { host: resource.host, user: resource.user, sshPort: resource.sshPort || 22 },
+        script,
+      );
+      if (result.ok) {
+        resource.status = 'online';
+        resource.repairedAt = new Date().toISOString();
+        save();
+      }
+      return json(res, result.ok ? 200 : 502, result, origin);
     }
     if (req.method === 'GET' && req.url === '/pair-status') {
       if (state.mode !== 'reverse')

@@ -34,6 +34,10 @@ from board_ipc import (
     secure_read_text,
     secure_size,
 )
+from board_policy_contract import (
+    build_joint_observation as _contract_observation,
+    project_joint_action as _contract_action,
+)
 
 
 def _load_json(path):
@@ -169,75 +173,36 @@ def _component(mapping, *keys):
 
 def build_joint_observation(snapshot, joint_names=JOINT_NAMES, home_position=HOME_POSITION,
                             last_action=None, command_size=COMMAND_VECTOR_SIZE):
-    """Build the exact MicroDuck 61D vector, or ``None`` on any bad input."""
-    if len(joint_names) != 14 or len(home_position) != 14:
-        return None
-    data = snapshot if isinstance(snapshot, dict) else {}
-    imu = data.get("imu")
-    joints = data.get("jointStates") or data.get("joint")
-    if not _sample_fresh(imu) or not _sample_fresh(joints):
-        return None
-    quaternion = imu.get("quaternion") if isinstance(imu, dict) else None
-    quaternion = quaternion if isinstance(quaternion, dict) else imu
-    gyro = imu.get("gyro") if isinstance(imu, dict) else None
-    gyro = gyro if isinstance(gyro, dict) else {}
-    gyro_values = [_component(gyro, axis) for axis in ("x", "y", "z")]
-    quat_values = [_component(quaternion, axis) for axis in ("x", "y", "z", "w")]
-    if any(value is None for value in gyro_values + quat_values):
-        return None
-    qx, qy, qz, qw = quat_values
-    norm = math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw)
-    if norm < 1e-6:
-        return None
-    qx, qy, qz, qw = (value / norm for value in (qx, qy, qz, qw))
-    gravity = (
-        2.0 * (qw * qy - qx * qz),
-        2.0 * (-qw * qx - qy * qz),
-        2.0 * (qx * qx + qy * qy) - 1.0,
+    """Build the exact MicroDuck 61D vector, or ``None`` on any bad input.
+
+    The pure layout/freshness math lives in ``board_policy_contract.py``; this
+    wrapper only supplies the runtime's configured dimensions and clock.
+    """
+    return _contract_observation(
+        snapshot,
+        joint_names,
+        home_position,
+        last_action=last_action,
+        command_size=command_size,
+        expected_obs_dim=EXPECTED_OBS_DIM,
+        now_ns=time.monotonic_ns(),
+        stall_limit_sec=STALL_LIMIT_SEC,
     )
-    names = joints.get("names") if isinstance(joints, dict) else None
-    positions = joints.get("position") if isinstance(joints, dict) else None
-    velocities = joints.get("velocity") if isinstance(joints, dict) else None
-    if not isinstance(names, list) or not isinstance(positions, list) or not isinstance(velocities, list):
-        return None
-    by_name = {}
-    for index, name in enumerate(names):
-        if index >= len(positions) or index >= len(velocities) or str(name) in by_name:
-            continue
-        position = _finite(positions[index])
-        velocity = _finite(velocities[index])
-        if position is not None and velocity is not None:
-            by_name[str(name)] = (position, velocity)
-    if any(name not in by_name for name in joint_names):
-        return None
-    joint_error = [by_name[name][0] - home_position[index] for index, name in enumerate(joint_names)]
-    joint_velocity = [by_name[name][1] for name in joint_names]
-    previous = list(last_action or ())[:14]
-    previous += [0.0] * (14 - len(previous))
-    command = [0.0] * max(0, int(command_size))
-    observation = list(gyro_values) + list(gravity) + joint_error + joint_velocity + previous + command
-    if len(observation) != EXPECTED_OBS_DIM:
-        return None
-    if not all(math.isfinite(float(value)) for value in observation):
-        return None
-    return observation
 
 
 def project_joint_action(action, home_position=HOME_POSITION, scale=ACTION_SCALE,
                          previous_target=None, max_step=MAX_JOINT_STEP,
                          max_velocity=MAX_JOINT_VELOCITY, decision_hz=DECISION_HZ):
     """Convert normalized policy output to safe position targets."""
-    if len(action) != 14 or len(home_position) != 14:
-        raise ValueError("joint action must have exactly 14 values")
-    values = [_finite(value) for value in action]
-    if any(value is None for value in values):
-        raise ValueError("joint action contains non-finite values")
-    desired = [home_position[index] + max(-1.0, min(1.0, values[index])) * scale for index in range(14)]
-    previous = list(previous_target) if previous_target is not None else list(home_position)
-    if len(previous) != 14 or not all(math.isfinite(float(value)) for value in previous):
-        raise ValueError("previous joint target is invalid")
-    per_cycle = min(float(max_step), float(max_velocity) / float(decision_hz))
-    return [previous[index] + max(-per_cycle, min(per_cycle, desired[index] - previous[index])) for index in range(14)]
+    return _contract_action(
+        action,
+        home_position,
+        scale,
+        previous_target=previous_target,
+        max_step=max_step,
+        max_velocity=max_velocity,
+        decision_hz=decision_hz,
+    )
 
 
 def _sha256(path):

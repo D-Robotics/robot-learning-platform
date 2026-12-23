@@ -20,11 +20,18 @@ import {
 } from '../../shared/originman-reference-training.js';
 import { registerSim2RealDanceEvaluationRoutes } from './sim2real-dance-evaluation-routes.js';
 import { setupDanceGoals } from '../sim2real/dance-goals.mjs';
-import { computeWorkerHealthPatch, probeComputeWorker } from '../sim2real/compute-worker-health.js';
+import {
+  buildWorkerRemediation,
+  computeWorkerHealthPatch,
+  probeComputeWorker,
+} from '../sim2real/compute-worker-health.js';
 import { registerResimulatedDanceVideoRoute } from './resimulated-dance-video-routes.js';
 import { registerSim2RealTrainingPlanRoutes } from './sim2real-training-plan-routes.js';
 import { registerSim2RealDeploymentRoutes } from './sim2real-deployment-routes.js';
 import { registerSim2RealComputeRoutes } from './sim2real-compute-routes.js';
+import { registerSim2RealWorkerQueueRoutes } from './sim2real-worker-queue-routes.js';
+import { registerSim2RealBlobRoutes } from './sim2real-blob-routes.js';
+import { registerSim2RealRobotInspectRoutes } from './sim2real-robot-inspect-routes.js';
 import { registerSim2RealCatalogBridgeRoutes } from './sim2real-catalog-bridge-routes.js';
 import { registerSim2RealRobotViewerRoutes } from './sim2real-robot-viewer-routes.js';
 import { registerOriginmanRunMediaRoutes } from './originman-run-media-routes.js';
@@ -227,7 +234,11 @@ import { signDanceVideoToken } from './sim2real-preflight-helpers.js';
 
 export { SIM2REAL_STUDIO_UPSTREAM_MAX_RESPONSE_BYTES, SIM2REAL_STUDIO_UPSTREAM_TIMEOUT_MS };
 
-async function checkRegisteredWorker(secret: RegisteredWorker, owner?: string) {
+async function checkRegisteredWorker(
+  secret: RegisteredWorker,
+  owner?: string,
+  options: { engine?: string; origin?: string; autoInstall?: boolean } = {},
+) {
   const runnerUrl = secret.resource.runnerUrl;
   const runnerToken = secret.runnerToken ?? '';
   const checkedAt = new Date().toISOString();
@@ -241,15 +252,20 @@ async function checkRegisteredWorker(secret: RegisteredWorker, owner?: string) {
         },
         payload: null,
       }
-    : await probeComputeWorker(runnerUrl, runnerToken);
-  const { diagnostic } = checked;
-  const patch = computeWorkerHealthPatch(checked, checkedAt);
+    : await probeComputeWorker(runnerUrl, runnerToken, { engine: options.engine });
+  const remediation = buildWorkerRemediation(checked.payload, {
+    engine: options.engine,
+    origin: options.origin,
+    autoInstall: options.autoInstall,
+  });
+  const diagnostic = remediation ? { ...checked.diagnostic, remediation } : checked.diagnostic;
+  const patch = computeWorkerHealthPatch({ ...checked, diagnostic }, checkedAt);
   const updated = await updateSim2RealComputeResource(secret.resource.id, patch, owner, {
     runnerUrl,
     runnerToken,
     source: secret.resource.source,
   });
-  return { updated, diagnostic };
+  return { updated, diagnostic, payload: checked.payload };
 }
 
 async function requireOriginmanReferenceWorker(
@@ -2413,6 +2429,16 @@ export function createSim2RealRouter(
     checkRegisteredWorker,
     storageError,
   });
+
+  // Pull-based worker queue: workers claim jobs here instead of being called
+  // through a reverse tunnel. Authenticated by a deployment worker token, not
+  // by a user session, so it sits outside `auth`.
+  registerSim2RealWorkerQueueRoutes(router, prefix);
+  // Content-addressed blob store (chunked upload + Range reads + signed URLs)
+  // so large artifacts never have to be relayed through a single API response.
+  registerSim2RealBlobRoutes(router, prefix);
+  // Capability inspection + training plan derivation (robot-pack inspect/plan API).
+  registerSim2RealRobotInspectRoutes(router, prefix);
 
   registerSim2RealTrainingPlanRoutes(
     router,

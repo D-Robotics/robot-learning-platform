@@ -4851,6 +4851,231 @@ paths:
         "403": { description: Workspace read permission required. }
         "404": { description: Experiment not visible to current owner. }
         "503": { description: Stream capacity or storage unavailable. }
+  /api/v1/duck/blobs:
+    post:
+      tags: [workspace]
+      summary: Initialize a content-addressed blob upload
+      description: Worker-token or signed-token authenticated. Returns complete=true when the object already exists, otherwise an uploadId and missing chunk list for resumable chunked upload.
+      operationId: initBlobUpload
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sha256, size]
+              properties:
+                sha256: { type: string, pattern: "^[a-f0-9]{64}$" }
+                size: { type: integer, minimum: 0 }
+      responses:
+        "200": { description: Upload session or already-complete result. }
+        "400": { description: Invalid digest, size or chunk range. }
+        "401": { description: Missing or invalid worker/signed token. }
+        "413": { description: Object exceeds the configured blob size limit. }
+        "503": { description: Blob auth token not configured or too weak. }
+  /api/v1/duck/blobs/{sha256}/parts/{index}:
+    put:
+      tags: [workspace]
+      summary: Upload one chunk of a content-addressed blob
+      description: Body is the raw chunk bytes; length must equal the declared chunk size except for the last part. Re-uploading the same part is idempotent.
+      operationId: putBlobPart
+      parameters:
+        - in: path
+          name: sha256
+          required: true
+          schema: { type: string, pattern: "^[a-f0-9]{64}$" }
+        - in: path
+          name: index
+          required: true
+          schema: { type: integer, minimum: 0 }
+        - in: query
+          name: uploadId
+          required: true
+          schema: { type: string, maxLength: 128 }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "200": { description: Part stored. }
+        "400": { description: Out-of-range part or wrong chunk length. }
+        "401": { description: Missing or invalid worker/signed token. }
+        "404": { description: Unknown upload session. }
+        "503": { description: Blob auth token not configured or too weak. }
+  /api/v1/duck/blobs/{sha256}/complete:
+    post:
+      tags: [workspace]
+      summary: Assemble and verify a content-addressed blob upload
+      description: Concatenates uploaded chunks, verifies the SHA-256 and size, and fails closed on missing chunks or digest mismatch.
+      operationId: completeBlobUpload
+      parameters:
+        - in: path
+          name: sha256
+          required: true
+          schema: { type: string, pattern: "^[a-f0-9]{64}$" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [uploadId]
+              properties:
+                uploadId: { type: string, maxLength: 128 }
+      responses:
+        "200": { description: Blob verified and stored. }
+        "401": { description: Missing or invalid worker/signed token. }
+        "404": { description: Unknown upload session. }
+        "409": { description: Missing parts (blob_incomplete) or digest mismatch (blob_digest_mismatch). }
+  /api/v1/duck/blobs/{sha256}:
+    get:
+      tags: [workspace]
+      summary: Download a content-addressed blob (Range and If-None-Match supported)
+      description: HEAD on this route returns headers only. Range requests return 206 or 416; If-None-Match matching the ETag returns 304.
+      operationId: getBlob
+      parameters:
+        - in: path
+          name: sha256
+          required: true
+          schema: { type: string, pattern: "^[a-f0-9]{64}$" }
+        - in: header
+          name: Range
+          schema: { type: string }
+        - in: header
+          name: If-None-Match
+          schema: { type: string }
+      responses:
+        "200": { description: Blob bytes (headers only for HEAD). }
+        "206": { description: Requested byte range. }
+        "304": { description: ETag matches; no body. }
+        "401": { description: Missing or invalid worker/signed token. }
+        "404": { description: Blob not found. }
+        "416": { description: Range not satisfiable. }
+        "503": { description: Blob auth token not configured or too weak. }
+  /api/v1/duck/worker-queue/claim:
+    post:
+      tags: [runs]
+      summary: Claim one queued training job (pull-queue Worker protocol)
+      description: Worker-token authenticated (Bearer RDK_SIM2REAL_WORKER_QUEUE_TOKEN, at least 32 bytes). Leases one matching job by declared engines, or returns 204 when idle.
+      operationId: claimWorkerQueueJob
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [workerId]
+              properties:
+                workerId: { type: string }
+                engines: { type: array, items: { type: string } }
+                leaseSeconds: { type: integer }
+      responses:
+        "200": { description: Claimed job lease. }
+        "204": { description: No matching queued job. }
+        "401": { description: Missing or invalid worker token. }
+        "503": { description: Worker queue token not configured or too weak. }
+  /api/v1/duck/worker-queue/jobs/{jobId}/heartbeat:
+    post:
+      tags: [runs]
+      summary: Renew a queue job lease and optionally report a run snapshot
+      description: Returns leaseUntil and cancelRequested; a lost lease returns 409 worker_queue_lease_lost.
+      operationId: heartbeatWorkerQueueJob
+      parameters:
+        - in: path
+          name: jobId
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [workerId]
+              properties:
+                workerId: { type: string }
+                report: { type: object }
+                leaseSeconds: { type: integer }
+      responses:
+        "200": { description: Lease renewed. }
+        "401": { description: Missing or invalid worker token. }
+        "409": { description: Lease lost or job owned by another Worker. }
+        "503": { description: Worker queue token not configured or too weak. }
+  /api/v1/duck/worker-queue/jobs/{jobId}/report:
+    post:
+      tags: [runs]
+      summary: Report a queue job snapshot or terminal result
+      description: Terminal reports finalize the job with report.status; repeated terminal reports from the same Worker are idempotent.
+      operationId: reportWorkerQueueJob
+      parameters:
+        - in: path
+          name: jobId
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [workerId, report]
+              properties:
+                workerId: { type: string }
+                report: { type: object }
+                terminal: { type: boolean }
+      responses:
+        "200": { description: Report accepted. }
+        "401": { description: Missing or invalid worker token. }
+        "409": { description: Job owned by another Worker or lease lost. }
+        "503": { description: Worker queue token not configured or too weak. }
+  /api/v1/duck/robots/{robotId}/inspect:
+    get:
+      tags: [workspace]
+      summary: Inspect a robot pack's training and simulation capabilities
+      description: Read-only. Returns declared engines/tasks, resolved task contracts, training entry binding, simulation engines/model state, viewer inspectability, blockers and runnable verdict from the same resolver used by run submission.
+      operationId: inspectRobotPack
+      parameters:
+        - in: path
+          name: robotId
+          required: true
+          schema: { type: string, pattern: "^[a-z][a-z0-9-]{1,63}$" }
+      responses:
+        "200": { description: Robot inspection report. }
+        "400": { description: Invalid robot id. }
+        "404": { description: Robot pack not found. }
+  /api/v1/duck/robots/{robotId}/plan:
+    get:
+      tags: [workspace]
+      summary: Resolve a concrete training plan for a robot pack
+      description: Read-only. Resolves taskId, engine, profile, maxIterations and numEnvs through the run dispatcher's resolver and returns a concrete plan or the exact refusal code (ROBOT_NOT_TRAINABLE, ROBOT_TASK_INVALID, ROBOT_ENGINE_INVALID, ROBOT_ENGINE_MISMATCH, ROBOT_PACK_MODEL_MISSING).
+      operationId: planRobotPackTraining
+      parameters:
+        - in: path
+          name: robotId
+          required: true
+          schema: { type: string, pattern: "^[a-z][a-z0-9-]{1,63}$" }
+        - in: query
+          name: taskId
+          schema: { type: string }
+        - in: query
+          name: engine
+          schema: { type: string }
+        - in: query
+          name: profile
+          schema: { type: string, enum: [smoke, low-vram, standard, high-vram] }
+        - in: query
+          name: maxIterations
+          schema: { type: integer }
+        - in: query
+          name: numEnvs
+          schema: { type: integer }
+      responses:
+        "200": { description: Concrete training plan. }
+        "400": { description: Invalid robot id or parameter. }
+        "404": { description: Robot pack not found. }
+        "409": { description: Robot not trainable or simulation model missing. }
+        "422": { description: Task or engine invalid or mismatched. }
 components:
   securitySchemes:
     cookieAuth:

@@ -21,20 +21,15 @@ export const DEFAULT_AUDIT_REGISTRY = 'https://registry.npmjs.org';
 
 const SEVERITY_RANK = { info: 0, low: 1, moderate: 2, high: 3, critical: 4 };
 
-/** Each entry: the GitHub advisory id and the package that carries it. */
-export const ACCEPTED_ADVISORIES = Object.freeze([
-  // css-what is fixed only in 8.1.0, which is ESM-only. The one path into this
-  // repository is rdk-docs-mcp -> node-html-parser@7 -> css-select@5, and
-  // css-select@5 loads css-what with require(); the newest node-html-parser
-  // (9.x) still pins css-select ^5, so neither an update nor an override can
-  // reach the fix without breaking the documentation search at runtime. The
-  // parsed input is official documentation HTML fetched from
-  // developer.d-robotics.cc, the selectors are constants written by
-  // rdk-docs-mcp, and the parsed CSS is never re-emitted.
-  { id: 'GHSA-4x64-245j-54h4', package: 'css-what' },
-  { id: 'GHSA-2xp8-p559-r942', package: 'css-what' },
-  { id: 'GHSA-9j36-46c5-8qff', package: 'css-what' },
-]);
+/**
+ * Each entry: the GitHub advisory id and the package that carries it.
+ *
+ * Empty as of rdk-docs-mcp 0.6.0: the package dropped node-html-parser, so the
+ * css-what advisories that used to need exceptions (GHSA-4x64-245j-54h4,
+ * GHSA-2xp8-p559-r942, GHSA-9j36-46c5-8qff) are no longer in the dependency
+ * graph. Add a named entry here only when an advisory has no reachable fix.
+ */
+export const ACCEPTED_ADVISORIES = Object.freeze([]);
 
 export function advisoryId(advisory) {
   const match = /\/advisories\/(GHSA-[0-9a-z-]{4,})/i.exec(String(advisory?.url ?? ''));

@@ -28,11 +28,12 @@
 | `adapters` | 条件 | 契约变体 id；核心层机型至少有一个契约或一个 `profileId` |
 | `profileId` | 否 | 板卡硬件 profile |
 | `integration` | 是 | `{ "kind": "core" }`，或 `{ "kind": "extension", "layer": "extension:originman" }` 这类已登记的扩展层 |
-| `simulation` | 否 | 仿真声明；`engine` 目前只接受 `mujoco` |
+| `simulation` | 否 | 仿真声明；`engine` 为 `mujoco`、`mjx`、`isaac-lab` 或 `dm-control`，可选 `engines` 数组列出全部可用的仿真引擎（必须包含主引擎） |
 | `simulation.model.source` | 是（若有仿真） | `pack`（包内相对路径）、`repo`（包根相对路径）、`external`（部署主机绝对路径）、`upstream`（由引擎从上游工作区加载，不在此解析） |
 | `simulation.model.fetch` | 条件 | `external` 与 `upstream` 必须写明获取方式 |
 | `tasks` | 是 | 任务包 id；核心层机型只能引用绑定到自身契约的任务 |
 | `engines` | 是 | 平台可为该机型运行的训练引擎 id（是否在线由 Worker 注册决定） |
+| `training` | 否 | 显式声明训练入口：`{ "entry": "robot-pack" \| "workbench" \| "workshop", "engine"?, "taskId"? }`；未声明时由平台按任务包的 `mjcfTask` 能力推导（`robot-pack`），否则为 `unsupported`，不再在代码里按机型 id 特判 |
 | `viewer` | 是 | `mujoco-mjcf`、`upstream-wasm`、`custom`（需 `id`）、`none` |
 | `board` | 是 | 板端运行时：`twist`、`joint-position-offset`、`arm-sdk`、`extension`、`none` |
 | `mcp.toolset` | 否 | 机型所属的 MCP 工具集 |
@@ -85,7 +86,7 @@
 
 | `robotTraining[id].entry` | 含义 | `POST /api/v1/duck/runs` 带 `robotId` |
 | --- | --- | --- |
-| `robot-pack` | 机型包声明了 `generic-mjcf-ppo` 引擎和一个推荐该引擎的任务 | 接受 |
+| `robot-pack` | 机型包显式声明 `training.entry="robot-pack"`（可指定 `engine`/`taskId`），或任务的引擎在机型 `engines` 内且任务包带通用 MJCF 训练契约 | 接受；`engine` 必须属于机型声明的 `engines` 与仿真引擎，`taskId` 必须属于该机型的 `tasks` |
 | `workbench` | MicroDuck、OriginBot：从工作台「训练」页选择模型发起 | 409 `ROBOT_PACK_TRAINING_UNSUPPORTED` |
 | `workshop` | OriginMan：从舞蹈 Workshop 发起 | 409 `ROBOT_PACK_TRAINING_UNSUPPORTED` |
 | `unsupported` | 机型包没有平台可直接执行的引擎 | 409 `ROBOT_PACK_TRAINING_UNSUPPORTED` |
@@ -99,6 +100,13 @@ curl -X POST https://<host>/api/v1/duck/runs \
 ```
 
 只带 `robotId` 时平台补默认值：`backend=local`、`computeResourceId=auto`、`training.profile=standard`、该机型的第一个可训练任务，都可以逐项覆盖。`auto` 按任务包推荐的引擎挑在线 Worker；没有任何可选 Worker 而部署配置了默认本地 runner 时，回退到默认 runner。
+
+同一份解析结果也通过只读的检视/计划接口暴露（前缀 `/api/sim2real` 与 `/api/v1/duck`）：
+
+- `GET /robots/:robotId/inspect`：机型声明的 `engines` 与任务、每个任务的契约摘要（引擎、适配器、观测/动作维度、控制频率）、训练入口绑定、仿真引擎与模型状态、3D 查看器可检视性、`blockers` 与 `runnable`。
+- `GET /robots/:robotId/plan?taskId=&engine=&profile=&maxIterations=&numEnvs=`：返回可直接提交的具体计划（解析后的任务/引擎/适配器/模型路径/训练参数/发布约束 `deployable=false, requiresEvaluation=true, requiresDeploymentPreflight=true` 与步骤）；不支持的任务、引擎不匹配或模型缺失分别以 `ROBOT_TASK_INVALID`、`ROBOT_ENGINE_MISMATCH`、`ROBOT_PACK_MODEL_MISSING` 等 4xx 明确拒绝。
+
+两者都复用运行提交时的同一套解析逻辑，因此计划接口不会承诺平台之后会拒绝的运行。
 
 引擎在 CPU 上按自己的档位表执行并如实记录：`standard` 为 300 轮 × 64 环境。预算不足时训练后的姿态误差可能劣于零动作基线，质量门会判为未通过——这是正确结果，不是故障；判定与原因在 Run 的 `taskEvaluation.qualityGate`。
 

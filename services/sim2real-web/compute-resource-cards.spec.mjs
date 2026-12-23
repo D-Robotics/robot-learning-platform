@@ -56,7 +56,10 @@ function render(resources) {
   );
   const counts = {};
   const saved = globalThis.document;
+  const savedWindow = globalThis.window;
+  dom.window.RdkComputeRemediation = { renderRemediationCard() {} };
   globalThis.document = dom.window.document;
+  globalThis.window = dom.window;
   try {
     factory(
       { overview: { computeResources: resources } },
@@ -74,6 +77,7 @@ function render(resources) {
     )();
   } finally {
     globalThis.document = saved;
+    globalThis.window = savedWindow;
   }
   const cards = [...byId('compute-resource-list').querySelectorAll('.compute-resource-card')];
   return {

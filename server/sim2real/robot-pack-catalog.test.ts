@@ -103,6 +103,7 @@ describe('robot-pack-catalog', () => {
       'origin-nexus-01',
       'originbot',
       'originman',
+      'rdkdino',
       's100-generic-drive',
     ]);
     expect(byId.get('originbot')).toMatchObject({

@@ -24,6 +24,7 @@ const [html, telemetrySource, catalogSource, appSource] = await Promise.all([
     readFile(path.join(root, 'workbench-telemetry-view.js'), 'utf8'),
     readFile(path.join(root, 'workbench-station-view.js'), 'utf8'),
     readFile(path.join(root, 'workbench-records-view.js'), 'utf8'),
+    readFile(path.join(root, 'compute-remediation.js'), 'utf8'),
     readFile(path.join(root, 'app.js'), 'utf8'),
   ]).then((parts) => parts.join('\n')),
 ]);

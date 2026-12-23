@@ -505,12 +505,15 @@ exit 0
       engines: ['starter-ppo', 'originman-dance-ppo', 'originman-reference-ppo'],
     });
 
-    // Verify pip used official PyTorch 2.9.1 cu126 wheel (for CUDA 12.6) + Tuna mirror!
+    // Verify pip selected the CUDA 12.6 PyTorch 2.9.1 wheel (CN mirrors first,
+    // official index as fallback) plus the requested Tuna mirror for other deps.
     const pipCalls = await readFile(path.join(workerRootDir, 'pip-calls.log'), 'utf8');
-    expect(pipCalls).toContain('https://download.pytorch.org/whl/cu126');
+    expect(pipCalls).toMatch(
+      /https:\/\/(?:mirrors\.nju\.edu\.cn\/pytorch\/whl|mirror\.sjtu\.edu\.cn\/pytorch-wheels|download\.pytorch\.org\/whl)\/cu126/,
+    );
     expect(pipCalls).toContain('torch==2.9.1');
     expect(pipCalls).toContain('https://pypi.tuna.tsinghua.edu.cn/simple');
-    expect(pipCalls).toContain('mujoco==3.3.7');
+    expect(pipCalls).toContain('mujoco==4.2.0');
     expect(pipCalls).toContain('stable-baselines3==2.7.1');
 
     // Probe the REAL running local-training-worker.mjs using the decrypted secret from platform store!

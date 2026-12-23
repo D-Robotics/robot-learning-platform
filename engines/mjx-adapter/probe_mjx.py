@@ -4,7 +4,9 @@
 Run: engines/mjx-adapter/.venv/bin/python engines/mjx-adapter/probe_mjx.py
 
 Regression-encodes the physics findings the adapter's MJCF design depends
-on (verified 2026-09 on mujoco 3.13 + mujoco-mjx 3.13 + jax 0.11 CPU).
+on (verified 2026-12 on mujoco 4.2 + mujoco-mjx 4.2 + jax 0.11 CPU; 4.2
+narrowed Euler's mean wheel error to ~0.47 rad/s, still far worse than
+implicitfast's ~0.07, so the tracking cutoff is 0.2 rad/s).
 Every check runs against the PRODUCTION robot (adapter.build_mjcf), not a
 hand-copied XML — a copy drifted once and hid a reset-penetration launch
 bug for a whole session.
@@ -136,7 +138,9 @@ def check_integrators():
         except Exception as error:  # noqa: BLE001 - probe reports, never crashes
             print(f"[probe] integrator {integrator}: raises {type(error).__name__}")
             finite, err = False, float("inf")
-        track = finite and err < 0.5
+        # 0.2 rad/s: implicitfast tracks at ~0.07; Euler (~0.47 in mujoco
+        # 4.2, >0.5 in 3.13) and RK4 (~0.75) stay well above the cutoff.
+        track = finite and err < 0.2
         verdict = "OK" if track == expect_track else "CHANGED"
         print(f"[probe] integrator {integrator}: finite={finite} mean wheel err={err:.2f} rad/s {verdict}")
         assert track == expect_track, f"integrator {integrator} servo tracking changed (err={err:.2f})"

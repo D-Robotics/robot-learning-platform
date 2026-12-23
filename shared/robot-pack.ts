@@ -65,8 +65,26 @@ export interface RobotPackSimulationModel {
   sha256?: string;
 }
 
+export const ROBOT_PACK_SIMULATION_ENGINES = ['mujoco', 'mjx', 'isaac-lab', 'dm-control'] as const;
+export type RobotPackSimulationEngine = (typeof ROBOT_PACK_SIMULATION_ENGINES)[number];
+
+export const ROBOT_PACK_TRAINING_ENTRIES = ['robot-pack', 'workbench', 'workshop'] as const;
+export type RobotPackTrainingEntryKind = (typeof ROBOT_PACK_TRAINING_ENTRIES)[number];
+
+/**
+ * Explicit training entry binding declared by a robot pack. Kept as data so
+ * callers resolve an entry from the pack instead of matching robot ids in code.
+ */
+export interface RobotPackTrainingBinding {
+  entry: RobotPackTrainingEntryKind;
+  engine?: string;
+  taskId?: string;
+}
+
 export interface RobotPackSimulation {
-  engine: 'mujoco';
+  engine: RobotPackSimulationEngine;
+  /** Optional additional backends the same model can run on (e.g. mujoco + mjx). */
+  engines?: RobotPackSimulationEngine[];
   model: RobotPackSimulationModel;
   controlHz?: number;
 }
@@ -96,6 +114,7 @@ export interface RobotPackManifest {
   engines: string[];
   viewer: { kind: RobotPackViewerKind; id?: string };
   board: { runtime: RobotPackBoardRuntime; note?: string };
+  training?: RobotPackTrainingBinding;
   mcp?: { toolset: string };
   provenance: { kind: RobotPackProvenanceKind; mock: boolean; note?: string };
   verification: {
@@ -125,13 +144,15 @@ export interface RobotPackSummary {
   tasks: string[];
   engines: string[];
   simulation: {
-    engine: 'mujoco';
+    engine: RobotPackSimulationEngine;
+    engines: RobotPackSimulationEngine[];
     modelSource: RobotPackModelSource;
     modelState: RobotPackModelState;
   } | null;
   viewer: RobotPackViewerKind;
   boardRuntime: RobotPackBoardRuntime;
   mcpToolset: string | null;
+  training: RobotPackTrainingBinding | null;
   provenanceKind: RobotPackProvenanceKind;
   mock: boolean;
   verificationLevel: RobotPackVerificationLevel;
@@ -319,7 +340,11 @@ export function validateRobotPackManifest(
   if (value.simulation !== undefined) {
     const simulationValue = record(value.simulation);
     const model = record(simulationValue.model);
-    if (simulationValue.engine !== 'mujoco') errors.push('simulation.engine must be mujoco');
+    if (
+      !ROBOT_PACK_SIMULATION_ENGINES.includes(simulationValue.engine as RobotPackSimulationEngine)
+    ) {
+      errors.push(`simulation.engine must be one of ${ROBOT_PACK_SIMULATION_ENGINES.join(', ')}`);
+    }
     const source = oneOf(model.source, ROBOT_PACK_MODEL_SOURCES);
     const modelPath = typeof model.path === 'string' ? model.path : '';
     let modelState: RobotPackModelState = 'upstream';
@@ -356,7 +381,39 @@ export function validateRobotPackManifest(
     ) {
       errors.push('simulation.controlHz must be an integer in [1, 1000]');
     }
-    simulation = { engine: 'mujoco', modelSource: source ?? 'upstream', modelState };
+    const primaryEngine = ROBOT_PACK_SIMULATION_ENGINES.includes(
+      simulationValue.engine as RobotPackSimulationEngine,
+    )
+      ? (simulationValue.engine as RobotPackSimulationEngine)
+      : 'mujoco';
+    let simulationEngines: RobotPackSimulationEngine[] = [primaryEngine];
+    if (simulationValue.engines !== undefined) {
+      if (
+        !Array.isArray(simulationValue.engines) ||
+        simulationValue.engines.length === 0 ||
+        !simulationValue.engines.every((item) =>
+          ROBOT_PACK_SIMULATION_ENGINES.includes(item as RobotPackSimulationEngine),
+        )
+      ) {
+        errors.push(
+          `simulation.engines must be a non-empty array of ${ROBOT_PACK_SIMULATION_ENGINES.join(', ')}`,
+        );
+      } else {
+        const declared = Array.from(
+          new Set(simulationValue.engines as RobotPackSimulationEngine[]),
+        );
+        if (!declared.includes(primaryEngine)) {
+          errors.push('simulation.engines must include simulation.engine');
+        }
+        simulationEngines = declared;
+      }
+    }
+    simulation = {
+      engine: primaryEngine,
+      engines: simulationEngines,
+      modelSource: source ?? 'upstream',
+      modelState,
+    };
   }
 
   const viewerValue = record(value.viewer);
@@ -443,6 +500,43 @@ export function validateRobotPackManifest(
     errors.push('mcp.toolset must be a non-empty string');
   }
 
+  let training: RobotPackTrainingBinding | null = null;
+  if (value.training !== undefined) {
+    if (!value.training || typeof value.training !== 'object' || Array.isArray(value.training)) {
+      errors.push('training must be an object');
+    } else {
+      const raw = value.training as Record<string, unknown>;
+      const entryKind = ROBOT_PACK_TRAINING_ENTRIES.includes(
+        raw.entry as RobotPackTrainingEntryKind,
+      )
+        ? (raw.entry as RobotPackTrainingEntryKind)
+        : null;
+      if (!entryKind)
+        errors.push(`training.entry must be one of ${ROBOT_PACK_TRAINING_ENTRIES.join(', ')}`);
+      const engine =
+        typeof raw.engine === 'string' && raw.engine.trim() ? raw.engine.trim() : undefined;
+      if (raw.engine !== undefined && !engine)
+        errors.push('training.engine must be a non-empty string');
+      if (engine && !engines.includes(engine)) {
+        errors.push(`training.engine ${engine} is not declared in engines`);
+      }
+      const taskId =
+        typeof raw.taskId === 'string' && raw.taskId.trim() ? raw.taskId.trim() : undefined;
+      if (raw.taskId !== undefined && !taskId)
+        errors.push('training.taskId must be a non-empty string');
+      if (taskId && !tasks.includes(taskId)) {
+        errors.push(`training.taskId ${taskId} is not declared in tasks`);
+      }
+      if (entryKind && !errors.some((error) => error.startsWith('training.'))) {
+        training = {
+          entry: entryKind,
+          ...(engine ? { engine } : {}),
+          ...(taskId ? { taskId } : {}),
+        };
+      }
+    }
+  }
+
   if (errors.length) return { valid: false, errors, warnings };
 
   const summary: RobotPackSummary = {
@@ -459,6 +553,7 @@ export function validateRobotPackManifest(
     viewer: viewer as RobotPackViewerKind,
     boardRuntime: boardRuntime as RobotPackBoardRuntime,
     mcpToolset: nonEmpty(mcp.toolset) ? mcp.toolset : null,
+    training,
     provenanceKind: provenanceKind as RobotPackProvenanceKind,
     mock: Boolean(provenance.mock),
     verificationLevel: level as RobotPackVerificationLevel,

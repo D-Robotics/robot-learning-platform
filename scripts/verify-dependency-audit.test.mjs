@@ -48,16 +48,21 @@ const MINIMATCH = {
   eslint: { name: 'eslint', severity: 'moderate', via: ['minimatch'] },
 };
 
-test('the accepted list names exactly the css-what advisories', () => {
-  assert.deepEqual(
-    ACCEPTED_ADVISORIES.map((item) => item.id.toUpperCase()),
-    ['GHSA-4X64-245J-54H4', 'GHSA-2XP8-P559-R942', 'GHSA-9J36-46C5-8QFF'],
-  );
-  assert.ok(ACCEPTED_ADVISORIES.every((item) => item.package === 'css-what'));
+const CSS_WHAT_ACCEPTED = Object.freeze([
+  { id: 'GHSA-4x64-245j-54h4', package: 'css-what' },
+  { id: 'GHSA-2xp8-p559-r942', package: 'css-what' },
+  { id: 'GHSA-9j36-46c5-8qff', package: 'css-what' },
+]);
+
+test('the accepted list carries no stale css-what exceptions after rdk-docs-mcp 0.6.0', () => {
+  assert.deepEqual(ACCEPTED_ADVISORIES, []);
 });
 
 test('a package made vulnerable only through accepted advisories is covered', () => {
-  const verdict = classifyAuditReport({ vulnerabilities: CSS_WHAT });
+  const verdict = classifyAuditReport(
+    { vulnerabilities: CSS_WHAT },
+    { accepted: CSS_WHAT_ACCEPTED },
+  );
   assert.equal(verdict.ok, true);
   assert.deepEqual(verdict.blocking, []);
   assert.deepEqual(verdict.stale, []);
@@ -66,7 +71,10 @@ test('a package made vulnerable only through accepted advisories is covered', ()
 });
 
 test('any other advisory at or above the threshold blocks', () => {
-  const verdict = classifyAuditReport({ vulnerabilities: { ...CSS_WHAT, ...MINIMATCH } });
+  const verdict = classifyAuditReport(
+    { vulnerabilities: { ...CSS_WHAT, ...MINIMATCH } },
+    { accepted: CSS_WHAT_ACCEPTED },
+  );
   assert.equal(verdict.ok, false);
   assert.equal(verdict.blocking.length, 2);
   assert.match(verdict.blocking[0], /^minimatch: GHSA-C859-JR93-M5J4 escape\(\) mismatch /);
@@ -80,42 +88,48 @@ test('an exception is per advisory: a new css-what advisory still blocks', () =>
     title: 'a future advisory',
     url: 'https://github.com/advisories/GHSA-aaaa-1111-2222',
   });
-  const verdict = classifyAuditReport({ vulnerabilities: report });
+  const verdict = classifyAuditReport({ vulnerabilities: report }, { accepted: CSS_WHAT_ACCEPTED });
   assert.equal(verdict.ok, false);
   assert.equal(verdict.blocking.length, 4);
   assert.ok(verdict.blocking.every((line) => line.includes('GHSA-AAAA-1111-2222')));
 });
 
 test('an exception whose advisory is gone fails until it is removed', () => {
-  const verdict = classifyAuditReport({ vulnerabilities: {} });
+  const verdict = classifyAuditReport({ vulnerabilities: {} }, { accepted: CSS_WHAT_ACCEPTED });
   assert.equal(verdict.ok, false);
   assert.deepEqual(verdict.blocking, []);
-  assert.equal(verdict.stale.length, ACCEPTED_ADVISORIES.length);
+  assert.equal(verdict.stale.length, CSS_WHAT_ACCEPTED.length);
 });
 
 test('findings below the threshold do not block', () => {
-  const verdict = classifyAuditReport({
-    vulnerabilities: {
-      'low-pkg': {
-        name: 'low-pkg',
-        severity: 'low',
-        via: [
-          {
-            name: 'low-pkg',
-            title: 'low',
-            url: 'https://github.com/advisories/GHSA-bbbb-3333-4444',
-          },
-        ],
+  const verdict = classifyAuditReport(
+    {
+      vulnerabilities: {
+        'low-pkg': {
+          name: 'low-pkg',
+          severity: 'low',
+          via: [
+            {
+              name: 'low-pkg',
+              title: 'low',
+              url: 'https://github.com/advisories/GHSA-bbbb-3333-4444',
+            },
+          ],
+        },
+        ...CSS_WHAT,
       },
-      ...CSS_WHAT,
     },
-  });
+    { accepted: CSS_WHAT_ACCEPTED },
+  );
   assert.equal(verdict.ok, true);
   assert.deepEqual(verdict.blocking, []);
 });
 
 test('a higher threshold still tracks the accepted advisories, so none goes stale', () => {
-  const verdict = classifyAuditReport({ vulnerabilities: CSS_WHAT }, { level: 'high' });
+  const verdict = classifyAuditReport(
+    { vulnerabilities: CSS_WHAT },
+    { level: 'high', accepted: CSS_WHAT_ACCEPTED },
+  );
   assert.equal(verdict.ok, true);
   assert.deepEqual(verdict.stale, []);
   assert.deepEqual(verdict.covered, []);

@@ -98,8 +98,8 @@ jobs:
           python3 -m pip install --disable-pip-version-check --no-cache-dir --only-binary=labmaze \
             "torch==2.9.0" "torchvision==0.24.0" \
             onnx==1.23.2 onnxruntime==1.30.0 onnxscript==0.7.2 "jax[cpu]==0.11.1" \
-            "mujoco==3.13.0" "mujoco-mjx==3.13.0" "optax==0.2.8" \
-            "dm_control==1.0.46" rsl-rl-lib==2.2.3 gymnasium==1.2.1 stable-baselines3==2.7.0 pytest
+            "mujoco==4.2.0" "mujoco-mjx==4.2.0" "optax==0.2.8" \
+            "dm_control==1.0.54" rsl-rl-lib==2.2.3 gymnasium==1.2.1 stable-baselines3==2.7.0 pytest
       - name: Engine gates
         env:
           RDK_MJX_ENGINE_REQUIRED: '1'

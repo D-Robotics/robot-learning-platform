@@ -17,6 +17,7 @@
   },
   "tasks": ["microduck-stand", "microduck-walk", "microduck-kick", "microduck-recover"],
   "engines": ["microduck-rl"],
+  "training": { "entry": "workbench" },
   "viewer": { "kind": "upstream-wasm", "id": "microduck-browser-sandbox" },
   "board": {
     "runtime": "joint-position-offset",

@@ -101,6 +101,15 @@ export function registerComputeSshRoutes(router: Router, deps: Deps, prefix: str
       return;
     }
     response.setHeader('cache-control', 'public, max-age=31536000, immutable');
+    response.setHeader('etag', `"${matched.sha256}"`);
+    if (
+      String(request.headers['if-none-match'] || '')
+        .split(',')
+        .some((part) => part.trim() === `"${matched.sha256}"`)
+    ) {
+      response.status(304).end();
+      return;
+    }
     response.type('application/gzip').send(matched.bytes);
   });
   const directory = () => path.join(resolveDataDir(), 'compute-ssh');

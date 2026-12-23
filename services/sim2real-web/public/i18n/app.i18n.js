@@ -174,7 +174,6 @@
     'GPU 资源已删除': 'GPU resource deleted',
     '正在测试连接…': 'Testing the connection…',
     '本机 Agent 或 Worker 不可用': 'The local Agent or worker is unavailable',
-    '浏览器已直连本机 Agent。': 'The browser is connected directly to the local Agent.',
     ' 已连接': ' connected',
     ' 连接失败': ' connection failed',
     'GPU 资源操作失败': 'GPU resource operation failed',

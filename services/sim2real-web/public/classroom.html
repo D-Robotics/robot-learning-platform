@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title data-i18n="教师班级视图 · RDK Robot Learning">教师班级视图 · RDK Robot Learning</title>
+    <script src="./theme-boot.js?v=2"></script>
+    <link rel="stylesheet" href="./tokens.css?v=6" />
+    <link rel="stylesheet" href="./classroom.css?v=2" />
+    <!-- i18n:scripts:start (regenerate with: npm run i18n -- html <page>) -->
+    <script defer src="./i18n.js?v=2"></script>
+    <script defer src="./i18n/classroom.html.i18n.js?v=1"></script>
+    <script defer src="./i18n/theme-boot.i18n.js?v=1"></script>
+    <!-- i18n:scripts:end -->
+    <script type="module" src="./classroom-page.mjs?v=1"></script>
+  </head>
+  <body>
+    <a data-i18n="跳到班级内容" class="skip-link" href="#classroom-main">跳到班级内容</a>
+    <header class="classroom-header">
+      <a class="classroom-brand" href="./"><span class="classroom-brand-mark" aria-hidden="true">D</span>RDK Robot Learning</a>
+      <span data-i18n="教师班级视图" class="classroom-header-crumb">教师班级视图</span>
+      <nav class="page-subnav" aria-label="快捷导航" data-i18n-aria-label="快捷导航">
+        <a data-i18n="总览" href="./#overview">总览</a>
+        <a data-i18n="训练" href="./#train/configure">训练</a>
+        <a data-i18n="评测" href="./#evaluate">评测</a>
+        <a data-i18n="记录" href="./#records">记录</a>
+      </nav>
+      <span data-i18n="正在读取班级进度" id="classroom-status" class="classroom-status" role="status" aria-live="polite">正在读取班级进度</span>
+      <button class="page-theme-toggle" type="button" data-theme-toggle aria-label="切换明暗主题" data-i18n-aria-label="切换明暗主题" title="切换明暗主题" data-i18n-title="切换明暗主题">◐</button>
+    </header>
+    <main id="classroom-main" class="classroom-layout">
+      <section class="classroom-intro">
+        <div>
+          <h1 data-i18n="班级进度">班级进度</h1>
+          <p data-i18n="只读汇总当前身份可见的项目、训练、评测与部署证据；不替学生提交任务，也不触发真机动作。">只读汇总当前身份可见的项目、训练、评测与部署证据；不替学生提交任务，也不触发真机动作。</p>
+        </div>
+        <div class="classroom-toolbar">
+          <button data-i18n="刷新" class="classroom-btn" id="classroom-refresh" type="button">刷新</button>
+          <button data-i18n="导出班级 CSV" class="classroom-btn" id="classroom-export-csv" type="button">导出班级 CSV</button>
+          <button data-i18n="导出班级报告 HTML" class="classroom-btn classroom-btn-primary" id="classroom-export-report" type="button">导出班级报告 HTML</button>
+        </div>
+      </section>
+      <p id="classroom-error" class="classroom-error" role="alert" hidden></p>
+      <section class="classroom-summary" aria-label="班级概览" data-i18n-aria-label="班级概览">
+        <div><span data-i18n="项目">项目</span><strong id="classroom-project-count">—</strong></div>
+        <div><span data-i18n="运行">运行</span><strong id="classroom-run-count">—</strong></div>
+        <div><span data-i18n="评测">评测</span><strong id="classroom-eval-count">—</strong></div>
+        <div><span data-i18n="已交付项目">已交付项目</span><strong id="classroom-done-count">—</strong></div>
+      </section>
+      <section aria-labelledby="classroom-table-title">
+        <div class="classroom-section-head">
+          <h2 data-i18n="项目进度表" id="classroom-table-title">项目进度表</h2>
+          <span id="classroom-updated" class="classroom-meta"></span>
+        </div>
+        <div class="classroom-table-wrap">
+          <table class="classroom-table">
+            <thead>
+              <tr>
+                <th data-i18n="项目" scope="col">项目</th>
+                <th data-i18n="阶段" scope="col">阶段</th>
+                <th data-i18n="运行" scope="col">运行</th>
+                <th data-i18n="评测" scope="col">评测</th>
+                <th data-i18n="部署" scope="col">部署</th>
+                <th data-i18n="最近活动" scope="col">最近活动</th>
+                <th data-i18n="卡点 / 下一步" scope="col">卡点 / 下一步</th>
+                <th data-i18n="详情" scope="col">详情</th>
+              </tr>
+            </thead>
+            <tbody id="classroom-table-body">
+              <tr><td data-i18n="正在读取…" colspan="8">正在读取…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

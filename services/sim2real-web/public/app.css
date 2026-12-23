@@ -13206,6 +13206,476 @@ body.has-guest-gate .view-section:not([hidden]) {
   font-weight: 650;
 }
 
+/* ======================== ui-shell — 受众分层与阻断状态卡 ======================== */
+
+.workspace-status-facts {
+  display: grid;
+  gap: 4px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-meta);
+  color: var(--muted-strong);
+}
+
+.workspace-status-fact {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+}
+
+.workspace-status-fact b {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.platform-scorecard-next {
+  margin: 4px 0 0;
+  font-size: var(--fs-meta);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.workspace-recent-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.workspace-recent-row .workspace-recent-item {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.workspace-recent-link {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  min-height: 31px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--muted-strong);
+  font-size: var(--fs-meta);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.workspace-recent-link:hover {
+  border-color: var(--accent);
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+
+.project-template-picker {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-soft);
+}
+
+.project-template-picker legend {
+  padding: 0 4px;
+  font-size: var(--fs-meta);
+  color: var(--muted);
+}
+
+.project-template-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.project-template-chip {
+  appearance: none;
+  -webkit-appearance: none;
+  min-height: 31px;
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--muted-strong);
+  font: inherit;
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.project-template-chip:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.project-template-chip.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.project-template-hint {
+  margin: 8px 0 0;
+  font-size: var(--fs-meta);
+  color: var(--muted);
+}
+
+/* ---- 训练预设、预训练策略与上下文帮助 ---- */
+
+.train-preset-bar {
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg-soft);
+}
+
+.train-preset-head h3 {
+  margin: 0 0 4px;
+  font-size: var(--fs-body);
+}
+
+.train-preset-head p {
+  margin: 0 0 10px;
+}
+
+.train-preset-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.train-preset-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.train-preset-chip strong {
+  font-size: var(--fs-body);
+}
+
+.train-preset-chip small {
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.train-preset-chip:hover {
+  border-color: var(--accent);
+}
+
+.train-preset-chip.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.train-preset-chip.is-active small {
+  color: var(--accent-text);
+}
+
+.pretrained-card {
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+.pretrained-head h3 {
+  margin: 0 0 4px;
+  font-size: var(--fs-body);
+}
+
+.pretrained-head p {
+  margin: 0 0 10px;
+}
+
+.pretrained-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pretrained-chip {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-soft);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.pretrained-chip small {
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.pretrained-chip:hover {
+  border-color: var(--accent);
+}
+
+.pretrained-chip.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+#pretrained-hint {
+  margin: 8px 0 0;
+}
+
+.view-help-btn {
+  flex: 0 0 auto;
+}
+
+@media (max-width: 720px) {
+  .train-preset-options {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---- 记录行：对象详情深链 ---- */
+.history-row-wrap {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.history-row-wrap .history-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.history-detail-link {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--muted-strong);
+  font-size: var(--fs-meta);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.history-detail-link:hover {
+  border-color: var(--accent);
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+
+/* ---- 数据体检：episode 标注 ---- */
+.episode-annotations {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.episode-annotations-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.episode-list {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+  max-height: 280px;
+  overflow: auto;
+}
+
+.episode-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-soft);
+}
+
+.episode-info {
+  flex: 1 1 220px;
+  min-width: 0;
+  font-size: var(--fs-meta);
+  color: var(--muted-strong);
+}
+
+.episode-flag-btn[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.episode-subtask-input {
+  flex: 1 1 180px;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-meta);
+}
+
+.episode-annotations-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ---- 评测：外部基线 ---- */
+.external-baseline-panel {
+  margin-bottom: 20px;
+}
+
+.external-baseline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.external-baseline-list {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.external-baseline-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-soft);
+}
+
+.external-baseline-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 160px;
+  flex: 1 1 180px;
+}
+
+.external-baseline-head small {
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.external-baseline-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+}
+
+.external-baseline-metrics span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.external-baseline-metrics small {
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.external-baseline-delta {
+  color: var(--accent-text);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+}
+
+/* ---- 记录：Hub 包 ---- */
+.hub-panel {
+  margin-top: 16px;
+}
+
+.hub-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  margin: 12px 0 8px;
+}
+
+.hub-controls select {
+  min-width: 240px;
+  flex: 1 1 260px;
+}
+
+.hub-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ---- 手机虚拟摇杆 ---- */
+.originman-joystick {
+  display: none;
+  justify-items: center;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.originman-joystick-base {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 132px;
+  height: 132px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-soft);
+  touch-action: none;
+  user-select: none;
+}
+
+.originman-joystick-knob {
+  width: 52px;
+  height: 52px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border: 2px solid var(--accent);
+  box-shadow: var(--shadow);
+  pointer-events: none;
+  transition: transform 60ms linear;
+}
+
+.originman-joystick-note {
+  margin: 0;
+  text-align: center;
+}
+
+@media (max-width: 720px), (pointer: coarse) {
+  .originman-joystick {
+    display: grid;
+  }
+}
+
 /* ---- 标准任务成绩单（standard-task scoreboard）----
    外框复用 sim-context-panel，读取中 / 为空 / 读取失败 / 服务端提示复用目录
    同名状态框；这里只定义排名结构：任务分组 → 有序列表 → 行（名次、机型、

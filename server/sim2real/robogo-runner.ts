@@ -1222,7 +1222,7 @@ function safeFailureDetail(
   };
 }
 
-function runnerPayload(
+export function runnerPayload(
   accountId: string,
   manifest: Sim2RealModelManifest,
   training?: Sim2RealTrainingSpec,

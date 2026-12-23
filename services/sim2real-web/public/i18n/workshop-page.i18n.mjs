@@ -145,6 +145,8 @@ const messages = {
     '与上一轮参数相同。': 'Same parameters as the previous round.',
     '本轮 {steps} 步 · 随机种子 {seed} · 侧推上限 {pushMaxForce} N。训练完成后自动评测这份策略。': 'This round: {steps} steps · random seed {seed} · side-push limit {pushMaxForce} N. The policy is evaluated automatically when training finishes.',
     '检查这台算力机并继续': 'Check this compute machine and continue',
+    '这台训练电脑已连上，但训练环境不完整{value}。请让课程管理员在训练电脑上执行一键安装命令，或换一台电脑。': 'This training computer is connected, but its training environment is incomplete{value}. Ask the course administrator to run the one-click install command on it, or switch to another computer.',
+    '（缺少 {missing}）': ' (missing {missing})',
     '这台训练电脑拒绝连接。请让课程管理员在训练资源设置中核对连接凭据，或换一台电脑。': 'This training computer refused the connection. Ask the course administrator to verify the connection credentials in the training resource settings, or choose another computer.',
     '这台训练电脑有响应，但找不到健康检查页面。请让课程管理员核对训练地址和同级的 /healthz，或换一台电脑。': 'This training computer responds, but the health check page was not found. Ask the course administrator to verify the training address and the /healthz endpoint at the same level, or choose another computer.',
     '找不到这台训练电脑的网络地址。请让课程管理员核对域名，或换一台电脑。': 'The network address of this training computer was not found. Ask the course administrator to verify the domain name, or choose another computer.',

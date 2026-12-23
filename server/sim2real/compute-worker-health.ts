@@ -58,7 +58,33 @@ async function boundedComputeHealthText(response: globalThis.Response): Promise<
   return new TextDecoder().decode(Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))));
 }
 
+export interface WorkerEnvironmentHealth {
+  python: string | null;
+  torch?: string | null;
+  mujoco?: string | null;
+  onnx?: string | null;
+  stableBaselines3?: string | null;
+  scipy?: string | null;
+  gymnasium?: string | null;
+  required?: string[];
+  missing?: string[];
+}
+
+export interface WorkerRemediation {
+  kind: 'install';
+  summary: string;
+  missing: string[];
+  profile: 'starter-cpu' | 'originman-gpu';
+  steps: string[];
+  installPath: string;
+  installCommand?: string;
+  autoInstall: boolean;
+}
+
 interface ComputeHealthPayload {
+  ok?: boolean;
+  configured?: boolean;
+  error?: string;
   engines?: string[];
   mock?: boolean;
   cuda?: boolean;
@@ -67,6 +93,49 @@ interface ComputeHealthPayload {
   maxConcurrentJobs?: number;
   activeJobs?: number;
   queuedJobs?: number;
+  environment?: WorkerEnvironmentHealth;
+}
+
+const ENV_MODULE_KEYS = [
+  'torch',
+  'mujoco',
+  'onnx',
+  'stableBaselines3',
+  'scipy',
+  'gymnasium',
+] as const;
+const ENV_TOKEN = /^[A-Za-z0-9][A-Za-z0-9.<>=_-]{0,47}$/;
+
+function parseWorkerEnvironment(source: unknown): WorkerEnvironmentHealth | undefined {
+  if (!source || typeof source !== 'object' || Array.isArray(source)) return undefined;
+  const raw = source as Record<string, unknown>;
+  const tokenList = (value: unknown): string[] | undefined =>
+    Array.isArray(value)
+      ? [
+          ...new Set(
+            value
+              .filter((item): item is string => typeof item === 'string' && ENV_TOKEN.test(item))
+              .slice(0, 24),
+          ),
+        ]
+      : undefined;
+  const textOrNull = (value: unknown): string | null | undefined => {
+    if (value === null) return null;
+    if (typeof value !== 'string') return undefined;
+    const cleaned = safeComputeHealthText(value, 48);
+    return cleaned || null;
+  };
+  const python = textOrNull(raw.python);
+  const environment: WorkerEnvironmentHealth = { python: python ?? null };
+  for (const key of ENV_MODULE_KEYS) {
+    const value = textOrNull(raw[key]);
+    if (value !== undefined) environment[key] = value;
+  }
+  const required = tokenList(raw.required);
+  const missing = tokenList(raw.missing);
+  if (required) environment.required = required;
+  if (missing) environment.missing = missing;
+  return environment;
 }
 
 /** Accept only the small, explicit health contract used by the worker. */
@@ -80,8 +149,17 @@ function parseComputeHealthPayload(text: string): ComputeHealthPayload | null {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
   const source = parsed as Record<string, unknown>;
   // HTTP 200 alone is not proof that a worker is configured or ready.  The
-  // worker's explicit boolean is the source of truth for readiness.
-  if (source.ok !== true) return null;
+  // worker's explicit boolean is the source of truth for readiness.  A
+  // reachable-but-unready worker (HTTP 503 with ok:false) is still a valid
+  // health contract: it tells us *why* the GPU cannot train yet.
+  if (source.ok !== true && source.ok !== false) return null;
+  const ready = source.ok === true;
+  const configured = typeof source.configured === 'boolean' ? source.configured : undefined;
+  const error =
+    typeof source.error === 'string' && /^[a-z][a-z0-9_]{1,63}$/.test(source.error)
+      ? source.error
+      : undefined;
+  if (!ready && configured === undefined && !error) return null;
   const boundedInteger = (key: string, min: number, max: number): number | undefined => {
     if (source[key] == null) return undefined;
     const value = Number(source[key]);
@@ -104,7 +182,11 @@ function parseComputeHealthPayload(text: string): ComputeHealthPayload | null {
         )
         .slice(0, 64)
     : undefined;
+  const environment = parseWorkerEnvironment(source.environment);
   return {
+    ok: ready,
+    ...(configured === undefined ? {} : { configured }),
+    ...(error ? { error } : {}),
     ...(engines ? { engines } : {}),
     ...(typeof source.mock === 'boolean' ? { mock: source.mock } : {}),
     ...(typeof source.cuda === 'boolean' ? { cuda: source.cuda } : {}),
@@ -113,6 +195,7 @@ function parseComputeHealthPayload(text: string): ComputeHealthPayload | null {
     ...(maxConcurrentJobs == null ? {} : { maxConcurrentJobs }),
     ...(activeJobs == null ? {} : { activeJobs }),
     ...(queuedJobs == null ? {} : { queuedJobs }),
+    ...(environment ? { environment } : {}),
   };
 }
 
@@ -121,14 +204,88 @@ type Diagnostic = {
   message: string;
   recovery: string;
   httpStatus?: number;
+  remediation?: WorkerRemediation;
 };
+
+function workerEnvironmentGaps(payload: ComputeHealthPayload, engine?: string): string[] {
+  const missing = new Set<string>();
+  const environment = payload.environment;
+  if (environment?.missing) for (const item of environment.missing) missing.add(item);
+  if (payload.error === 'engine_executable_unavailable' || payload.configured === false) {
+    if (!environment?.missing?.length) missing.add('engine-runtime');
+  }
+  if (environment?.python === null && !missing.has('python')) missing.add('python');
+  if (payload.cuda === false && engine && /^(originman|microduck)/.test(engine)) {
+    missing.add('cuda');
+  }
+  if (engine && Array.isArray(payload.engines) && !payload.engines.includes(engine)) {
+    missing.add(`engine:${engine}`);
+  }
+  return [...missing];
+}
+
+function recommendedProfile(
+  payload: ComputeHealthPayload,
+  missing: string[],
+  engine?: string,
+): 'starter-cpu' | 'originman-gpu' {
+  if (engine && /^(originman|microduck)/.test(engine)) return 'originman-gpu';
+  if (payload.cuda === true) return 'originman-gpu';
+  if (
+    missing.some((item) =>
+      ['mujoco', 'stableBaselines3', 'scipy', 'gymnasium', 'cuda'].includes(item),
+    )
+  ) {
+    return 'originman-gpu';
+  }
+  return 'starter-cpu';
+}
+
+/**
+ * Turn "the GPU is reachable but cannot train" into a concrete install plan:
+ * what is missing, which profile fixes it, and the exact command to run on
+ * the GPU node.  Returns null when nothing environment-related is wrong.
+ */
+export function buildWorkerRemediation(
+  payload: ComputeHealthPayload | null,
+  options: { engine?: string; origin?: string; autoInstall?: boolean } = {},
+): WorkerRemediation | null {
+  if (!payload) return null;
+  const missing = workerEnvironmentGaps(payload, options.engine);
+  if (missing.length === 0) return null;
+  const profile = recommendedProfile(payload, missing, options.engine);
+  const installPath = '/agent/worker-install.sh?profile=' + profile + '&port=19091';
+  const command = options.origin
+    ? `curl -fsSL '${options.origin.replace(/\/+$/, '')}${installPath}' | sh`
+    : undefined;
+  const summary =
+    `GPU 节点缺少训练环境：${missing.join('、')}。` +
+    `可在 GPU 节点执行一条命令自动补齐（${profile}），无需克隆仓库。`;
+  return {
+    kind: 'install',
+    summary,
+    missing,
+    profile,
+    steps: [
+      '在 GPU 节点（或通过 SSH）执行安装命令，自动安装 Python 3.11+、PyTorch、MuJoCo 4.2 与引擎文件并启动 Worker。',
+      '安装完成后回到平台点击“重新检查”；若 Worker 不在默认 19091 端口，请把命令里的 port 改为实际端口。',
+    ],
+    installPath,
+    ...(command ? { installCommand: command } : {}),
+    autoInstall: options.autoInstall === true,
+  };
+}
 
 export function computeWorkerHealthPatch(
   { diagnostic, payload }: { diagnostic: Diagnostic; payload: ComputeHealthPayload | null },
   checkedAt: string,
 ): Partial<Sim2RealComputeResource> {
+  const ready =
+    payload != null &&
+    payload.ok !== false &&
+    !(payload.environment?.missing && payload.environment.missing.length > 0);
   return {
-    status: payload ? 'online' : 'offline',
+    status: ready ? 'online' : 'offline',
     message: diagnostic.message,
     lastCheckedAt: checkedAt,
     engines: payload?.engines ?? [],
@@ -220,69 +377,95 @@ async function resolvedAddresses(host: string): Promise<string[]> {
   }
 }
 
-export async function probeComputeWorker(
-  runnerUrl: string,
-  token: string,
-  options: { timeoutMs?: number; skipDnsLookup?: boolean } = {},
-) {
-  let endpoint: URL;
-  try {
-    endpoint = new URL(normalizeComputeRunnerUrl(runnerUrl, 'server-runner'));
-  } catch (error) {
+function unreadyWorkerDiagnostic(payload: ComputeHealthPayload): Diagnostic {
+  const missing = payload.environment?.missing ?? [];
+  if (payload.error === 'worker_auth_not_configured') {
     return {
-      payload: null,
-      diagnostic: {
-        code: 'WORKER_URL_INVALID',
-        message: error instanceof Error ? error.message : 'Runner 地址无效。',
-        recovery: '修正当前算力资源的 Runner 地址，再测试连接。',
-      },
+      code: 'WORKER_AUTH_NOT_CONFIGURED',
+      message: 'Worker 已连上，但未配置访问令牌（生产环境需要强随机 bearer token）。',
+      recovery:
+        '在 GPU 节点重新运行安装命令生成安全令牌，或在 Worker 环境变量中配置 RDK_SIM2REAL_LOCAL_RUNNER_TOKEN。',
     };
   }
-  endpoint.pathname = endpoint.pathname.slice(0, -'/train'.length) + '/healthz';
+  if (payload.error === 'engine_executable_unavailable' || payload.configured === false) {
+    return {
+      code: 'WORKER_ENV_MISSING',
+      message: 'GPU 节点已连上，但训练环境不完整（引擎解释器或引擎文件不可用）。',
+      recovery: '按 remediation.installCommand 在 GPU 节点执行一键安装后重新测试。',
+    };
+  }
+  if (missing.length > 0) {
+    return {
+      code: 'WORKER_ENV_INCOMPLETE',
+      message: `GPU 节点已连上，但训练环境缺少：${missing.join('、')}。`,
+      recovery: '按 remediation.installCommand 在 GPU 节点补齐训练环境后重新测试。',
+    };
+  }
+  return {
+    code: 'WORKER_NOT_READY',
+    message: 'Worker 已连上但尚未就绪（HTTP 503）。',
+    recovery: '检查 Worker 的 engines、认证配置和 /healthz 返回的 error 字段。',
+  };
+}
+
+async function probeComputeWorkerOnce(
+  endpoint: URL,
+  token: string,
+  options: { timeoutMs?: number; skipDnsLookup?: boolean; engine?: string } = {},
+  timeoutMs = 5_000,
+) {
   const host = endpoint.hostname.replace(/^\[|\]$/g, '');
   const port = Number(endpoint.port || (endpoint.protocol === 'https:' ? 443 : 80));
   const headers = {
     accept: 'application/json',
     ...(token ? { authorization: 'Bearer ' + token } : {}),
   };
-  const timeoutMs =
-    typeof options.timeoutMs === 'number' &&
-    Number.isFinite(options.timeoutMs) &&
-    options.timeoutMs > 0
-      ? options.timeoutMs
-      : 5_000;
   const signal = AbortSignal.timeout(timeoutMs);
   let diagnostic: Diagnostic;
   let payload: ComputeHealthPayload | null = null;
   try {
     const result = await fetch(endpoint, { method: 'GET', headers, redirect: 'error', signal });
     if (!result.ok) {
-      await result.body?.cancel().catch(() => undefined);
-      diagnostic = {
-        code: 'WORKER_HTTP_ERROR',
-        httpStatus: result.status,
-        message: `Worker 返回 HTTP ${result.status}。`,
-        recovery:
-          result.status === 401 || result.status === 403
-            ? '确认平台登记的 bearer token 与 Worker 一致，并允许 GET /healthz。'
-            : result.status === 404
-              ? '核对反向代理路径，确保 /train 的同级 /healthz 已暴露。'
-              : '查看 Worker 服务和反向代理日志，恢复 /healthz 的 2xx 响应。',
-      };
+      const raw = await boundedComputeHealthText(result).catch(() => '');
+      const unready = raw ? parseComputeHealthPayload(raw) : null;
+      if (unready && unready.ok === false) {
+        payload = unready;
+        diagnostic = unreadyWorkerDiagnostic(unready);
+      } else {
+        diagnostic = {
+          code: 'WORKER_HTTP_ERROR',
+          httpStatus: result.status,
+          message: `Worker 返回 HTTP ${result.status}。`,
+          recovery:
+            result.status === 401 || result.status === 403
+              ? '确认平台登记的 bearer token 与 Worker 一致，并允许 GET /healthz。'
+              : result.status === 404
+                ? '核对反向代理路径，确保 /train 的同级 /healthz 已暴露。'
+                : '查看 Worker 服务和反向代理日志，恢复 /healthz 的 2xx 响应。',
+        };
+      }
     } else {
       try {
         payload = parseComputeHealthPayload(await boundedComputeHealthText(result));
-        diagnostic = payload
+        diagnostic = !payload
           ? {
-              code: 'WORKER_HEALTHY',
-              message: 'Worker 连接正常。',
-              recovery: '按返回的 engines 和 cuda 选择训练配置。',
-            }
-          : {
               code: 'WORKER_HEALTH_PAYLOAD_INVALID',
               message: 'Worker 返回无效健康响应。',
               recovery: '检查 GET /healthz 的 JSON 对象，健康时必须返回 ok: true。',
-            };
+            }
+          : payload.ok === false
+            ? unreadyWorkerDiagnostic(payload)
+            : payload.environment?.missing?.length
+              ? {
+                  code: 'WORKER_ENV_INCOMPLETE',
+                  message: `Worker 已连接，但训练环境缺少：${payload.environment.missing.join('、')}。`,
+                  recovery: '按 remediation.installCommand 在 GPU 节点补齐训练环境后重新测试。',
+                }
+              : {
+                  code: 'WORKER_HEALTHY',
+                  message: 'Worker 连接正常。',
+                  recovery: '按返回的 engines 和 cuda 选择训练配置。',
+                };
       } catch (error) {
         await result.body?.cancel().catch(() => undefined);
         if (signal.aborted) throw error;
@@ -300,10 +483,12 @@ export async function probeComputeWorker(
   } catch (error) {
     diagnostic = networkFailure(error, signal.aborted);
   }
+  const remediation = buildWorkerRemediation(payload, { engine: options.engine });
   return {
     payload,
     diagnostic: {
       ...diagnostic,
+      ...(remediation ? { remediation } : {}),
       endpoint: {
         host,
         port,
@@ -315,4 +500,55 @@ export async function probeComputeWorker(
       },
     },
   };
+}
+
+type ComputeProbeResult = Awaited<ReturnType<typeof probeComputeWorkerOnce>>;
+const probeComputeWorkerInFlight = new Map<string, Promise<ComputeProbeResult>>();
+
+/**
+ * Probe GET /healthz with single-flight de-duplication: dashboards and agent
+ * tools often test the same resource concurrently (page load, retry button,
+ * scheduler check), and a slow GPU node should see one request per burst
+ * rather than one per caller. Callers receive independent copies so no
+ * caller can mutate another's result.
+ */
+export async function probeComputeWorker(
+  runnerUrl: string,
+  token: string,
+  options: { timeoutMs?: number; skipDnsLookup?: boolean; engine?: string } = {},
+) {
+  let endpoint: URL;
+  try {
+    endpoint = new URL(normalizeComputeRunnerUrl(runnerUrl, 'server-runner'));
+  } catch (error) {
+    return {
+      payload: null,
+      diagnostic: {
+        code: 'WORKER_URL_INVALID',
+        message: error instanceof Error ? error.message : 'Runner 地址无效。',
+        recovery: '修正当前算力资源的 Runner 地址，再测试连接。',
+      },
+    };
+  }
+  endpoint.pathname = endpoint.pathname.slice(0, -'/train'.length) + '/healthz';
+  const timeoutMs =
+    typeof options.timeoutMs === 'number' &&
+    Number.isFinite(options.timeoutMs) &&
+    options.timeoutMs > 0
+      ? options.timeoutMs
+      : 5_000;
+  const key = [
+    endpoint.href,
+    token,
+    options.engine ?? '',
+    String(timeoutMs),
+    options.skipDnsLookup ? '1' : '0',
+  ].join('\0');
+  const pending = probeComputeWorkerInFlight.get(key);
+  if (pending) return structuredClone(await pending);
+  const promise = probeComputeWorkerOnce(endpoint, token, options, timeoutMs).finally(() => {
+    if (probeComputeWorkerInFlight.get(key) === promise) probeComputeWorkerInFlight.delete(key);
+  });
+  probeComputeWorkerInFlight.set(key, promise);
+  return structuredClone(await promise);
 }

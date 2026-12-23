@@ -40,6 +40,23 @@ function requireExit(result, status) {
   return result.stdout;
 }
 
+// Windows keeps a directory locked until every process that used it as its working
+// directory has exited and the filesystem filter drivers (antivirus, indexer) release
+// their handles, so a rename can fail with EPERM/EBUSY right after the installer exits.
+function renameDirectorySync(from, to, timeoutMs = 20_000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      fs.renameSync(from, to);
+      return;
+    } catch (error) {
+      const retryable = windows && ['EPERM', 'EBUSY', 'EACCES'].includes(error.code);
+      if (!retryable || Date.now() >= deadline) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+    }
+  }
+}
+
 const fixture = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'rdk-universal-studio-')));
 const data = path.join(fixture, 'Studio 数据');
 const download = path.join(fixture, '解压 下载');
@@ -179,7 +196,7 @@ try {
   assert.deepEqual(declarations[pluginName].args, entry.args);
 
   // Simulate a learner moving the downloaded folder after installation.
-  fs.renameSync(download, path.join(fixture, '已移动 下载'));
+  renameDirectorySync(download, path.join(fixture, '已移动 下载'));
   assert.equal(
     requireExit(run(entry.command, ['-p', 'process.platform+"-"+process.arch'], { env }), 0).trim(),
     target,

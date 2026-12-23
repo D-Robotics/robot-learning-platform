@@ -53,6 +53,7 @@ import {
 } from '../../server/routes/sim2real-registration-routes.js';
 import { createStudioPluginAuthRouter } from '../../server/sim2real/studio-plugin-auth.js';
 import { createRateLimitMiddleware } from '../../server/sim2real/rate-limit.js';
+import { registerAgentInstallRoutes } from '../../server/sim2real/agent-install-routes.js';
 import {
   AsyncSemaphore,
   boundedConcurrencyEnv,
@@ -596,55 +597,6 @@ function publicPath(pathname: string): string {
   const base = normalizePublicBasePath(process.env.RDK_SIM2REAL_PUBLIC_BASE_PATH);
   if (!base || !pathname.startsWith('/') || pathname.startsWith(`${base}/`)) return pathname;
   return `${base}${pathname}`;
-}
-
-function shellSingleQuote(value: string): string {
-  return `'${value.replace(/'/g, `'"'"'`)}'`;
-}
-
-function gpuAgentInstallScript(origin: string, agentUrl: string): string {
-  const quotedOrigin = shellSingleQuote(origin);
-  const quotedAgentUrl = shellSingleQuote(agentUrl);
-  return `#!/bin/sh
-set -eu
-
-# RDK Local GPU Agent installer. The agent only listens on 127.0.0.1.
-PLATFORM_ORIGIN=${quotedOrigin}
-AGENT_URL=${quotedAgentUrl}
-AGENT_HOME="\${RDK_GPU_AGENT_HOME:-$HOME/.rdk-lab}"
-AGENT_FILE="$AGENT_HOME/local-gpu-agent.mjs"
-mkdir -p "$AGENT_HOME"
-if ! command -v node >/dev/null 2>&1; then
-  echo "需要 Node.js 22 或更高版本。请先安装 Node.js：https://nodejs.org/" >&2
-  exit 2
-fi
-NODE_MAJOR="$(node -p "process.versions.node.split('.')[0]")"
-if [ "$NODE_MAJOR" -lt 22 ]; then
-  echo "需要 Node.js 22 或更高版本，当前为 $(node --version)。" >&2
-  exit 2
-fi
-if command -v curl >/dev/null 2>&1; then
-  curl --fail --silent --show-error --location "$AGENT_URL" --output "$AGENT_FILE"
-else
-  node -e "fetch(process.argv[1]).then(r=>{if(!r.ok)throw Error('download failed '+r.status);return r.text()}).then(t=>require('fs').writeFileSync(process.argv[2],t))" "$AGENT_URL" "$AGENT_FILE"
-fi
-chmod 600 "$AGENT_FILE"
-if curl --silent --fail --max-time 1 http://127.0.0.1:19190/healthz >/dev/null 2>&1; then
-  echo "RDK Local GPU Agent 已经在运行：http://127.0.0.1:19190"
-  exit 0
-fi
-export RDK_GPU_AGENT_ALLOWED_ORIGINS="$PLATFORM_ORIGIN"
-export RDK_GPU_AGENT_HOME="$AGENT_HOME"
-nohup node "$AGENT_FILE" >"$AGENT_HOME/agent.log" 2>&1 </dev/null &
-sleep 1
-if curl --silent --fail --max-time 2 http://127.0.0.1:19190/healthz >/dev/null 2>&1; then
-  echo "RDK Local GPU Agent 已启动。请回到网页点击“自动发现本机 Agent”。"
-  echo "日志：$AGENT_HOME/agent.log"
-else
-  echo "Agent 启动失败，请查看 $AGENT_HOME/agent.log" >&2
-  exit 1
-fi
-`;
 }
 
 /**
@@ -2085,26 +2037,7 @@ export function createSim2RealWebApp(options: Sim2RealWebAppOptions = {}): Expre
       .type('application/javascript')
       .sendFile('local-gpu-agent.mjs', { root: path.join(SERVICE_ROOT, '..', '..', 'scripts') });
   });
-  app.get('/agent/install.sh', (request, response) => {
-    const forwardedProto = String(request.headers['x-forwarded-proto'] ?? '')
-      .split(',')[0]
-      .trim();
-    const protocol = forwardedProto === 'https' || request.protocol === 'https' ? 'https' : 'http';
-    const host = String(request.headers['x-forwarded-host'] ?? request.get('host') ?? '')
-      .split(',')[0]
-      .trim();
-    if (!/^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}$/.test(host)) {
-      response.status(400).type('text/plain').send('invalid host');
-      return;
-    }
-    const origin = `${protocol}://${host}`;
-    const agentUrl = `${origin}${publicPath('/agent/local-gpu-agent.mjs')}`;
-    response
-      .setHeader('Cache-Control', 'no-store')
-      .setHeader('Content-Disposition', 'attachment; filename="rdk-gpu-agent-install.sh"')
-      .type('text/plain')
-      .send(gpuAgentInstallScript(origin, agentUrl));
-  });
+  registerAgentInstallRoutes(app, { publicPath });
 
   app.get('/dance-results.html', (request, response) => {
     const ids = Array.isArray(request.query.run) ? request.query.run : [request.query.run];

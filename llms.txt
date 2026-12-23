@@ -1,0 +1,21 @@
+# RDK Robot Learning Platform
+
+> version: 1.1.7 · updated: 2026-12-22
+> Machine-readable index for LLM agents. Human entry point: docs/start-here.md
+
+## Docs
+
+- docs/llms.txt — full docs index for agents
+- docs/start-here.md — role-based routing and goal -> entry table
+- docs/quick-reference.md — one-page cheat sheet (commands, URLs, glossary)
+- docs/engine-selection-guide.md — data -> engine -> hardware -> time -> output
+- docs/faq.md — symptom-based FAQ
+- docs/workbench-help.md — per-panel contextual help
+- docs/classroom-guide.md — teacher dashboard and class workflow
+- docs/README.md — complete documentation index
+
+## Ground truth
+
+- Source code and tests decide current behavior; docs explain paths and intent.
+- Gates: `npm run verify:ui` (static UI ratchets), `npm test` (behavior), `npm run verify` (full release chain).
+- Run locally: `npm ci && npm run dev:sim2real` -> http://127.0.0.1:18102

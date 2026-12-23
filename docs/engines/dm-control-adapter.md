@@ -8,13 +8,13 @@ DeepMind 生态代码路径，物理与兄弟引擎同源。
 
 | 引擎 | 依赖 | 定位 |
 | --- | --- | --- |
-| `engines/dm-control-adapter` | dm-control ≥1.0.46 <2、mujoco、jax[cpu]、optax、onnx | **DeepMind env API 上的真 PPO 训练**：`rl.control.Environment` 驱动 episode 记账，与 MJX/视觉引擎同一份 MJCF 物理 |
+| `engines/dm-control-adapter` | dm-control ≥1.0.54 <2、mujoco 4.2、jax[cpu]、optax、onnx | **DeepMind env API 上的真 PPO 训练**：`rl.control.Environment` 驱动 episode 记账，与 MJX/视觉引擎同一份 MJCF 物理 |
 
 ## 快速上手
 
 ```bash
 # 依赖（可与 mjx-adapter 共享一个 venv）
-python3 -m pip install --user "dm-control>=1.0.46,<2" "mujoco>=3.13,<3.14" jax[cpu] optax onnx onnxruntime
+python3 -m pip install --user "dm-control>=1.0.54,<2" "mujoco>=4.2,<4.3" jax[cpu] optax onnx onnxruntime
 # 端到端验证（真实跑 2 迭代；无 Python 栈的机器 SKIP 退出 0）
 npm run verify:dm-control-adapter
 # 单元测试（15 个：场景同源、Task 契约、观测语义、ONNX 数值等价、worker 协议端到端）

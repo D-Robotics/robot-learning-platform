@@ -14,6 +14,7 @@
     "originbot-goal-navigation-history"
   ],
   "engines": ["starter-ppo", "mjx-ppo"],
+  "training": { "entry": "workbench" },
   "viewer": { "kind": "custom", "id": "originbot-sim" },
   "board": { "runtime": "twist" },
   "provenance": {

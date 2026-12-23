@@ -1,0 +1,59 @@
+<mujoco model="rdkdino">
+  <compiler angle="radian" meshdir="assets" autolimits="true"/>
+  <option timestep="0.002" gravity="0 0 -9.81"/>
+  <visual>
+    <global offwidth="1280" offheight="960"/>
+    <quality shadowsize="2048"/>
+    <map znear="0.01" zfar="50" fogstart="20" fogend="40"/>
+    <headlight ambient="0.45 0.45 0.47" diffuse="0.70 0.70 0.72" specular="0.15 0.15 0.15"/>
+  </visual>
+  <asset>
+    <texture name="grid" type="2d" builtin="checker" rgb1="0.86 0.88 0.92" rgb2="0.78 0.81 0.86" width="512" height="512"/>
+    <material name="floor" texture="grid" texrepeat="6 6" reflectance="0.04"/>
+    <material name="shell_black" rgba="0.100 0.105 0.115 1"/>
+    <material name="shell_orange" rgba="0.920 0.340 0.040 1"/>
+    <material name="brushed_metal" rgba="0.330 0.340 0.360 1"/>
+    <material name="connector_orange" rgba="0.950 0.400 0.070 1"/>
+    <material name="connector_white" rgba="0.880 0.880 0.860 1"/>
+    <material name="foot_pad" rgba="0.035 0.035 0.040 1"/>
+    <material name="silver_metal" rgba="0.760 0.770 0.800 1"/>
+    <material name="copper" rgba="0.760 0.490 0.220 1"/>
+    <material name="lens" rgba="0.040 0.050 0.070 1"/>
+    <material name="servo_black" rgba="0.065 0.065 0.075 1"/>
+    <material name="black_gloss" rgba="0.030 0.030 0.038 1"/>
+    <material name="screw_black" rgba="0.160 0.160 0.170 1"/>
+    <mesh name="rdkdino_shell_black" file="rdkdino_shell_black.obj"/>
+    <mesh name="rdkdino_shell_orange" file="rdkdino_shell_orange.obj"/>
+    <mesh name="rdkdino_brushed_metal" file="rdkdino_brushed_metal.obj"/>
+    <mesh name="rdkdino_connector_orange" file="rdkdino_connector_orange.obj"/>
+    <mesh name="rdkdino_connector_white" file="rdkdino_connector_white.obj"/>
+    <mesh name="rdkdino_foot_pad" file="rdkdino_foot_pad.obj"/>
+    <mesh name="rdkdino_silver_metal" file="rdkdino_silver_metal.obj"/>
+    <mesh name="rdkdino_copper" file="rdkdino_copper.obj"/>
+    <mesh name="rdkdino_lens" file="rdkdino_lens.obj"/>
+    <mesh name="rdkdino_servo_black" file="rdkdino_servo_black.obj"/>
+    <mesh name="rdkdino_black_gloss" file="rdkdino_black_gloss.obj"/>
+    <mesh name="rdkdino_screw_black" file="rdkdino_screw_black.obj"/>
+  </asset>
+  <worldbody>
+    <light name="key" pos="1.2 -1.6 2.2" dir="-0.35 0.45 -1" directional="true" diffuse="0.45 0.46 0.5" specular="0.2 0.2 0.2"/>
+    <light name="fill" pos="-1.5 1.2 1.4" dir="0.5 -0.4 -0.7" directional="true" diffuse="0.22 0.23 0.26"/>
+    <geom name="floor" type="plane" size="4 4 0.05" material="floor"/>
+    <body name="rdkdino" pos="0 0 0">
+      <freejoint name="root"/>
+      <geom name="visual_shell_black" type="mesh" mesh="rdkdino_shell_black" material="shell_black" contype="0" conaffinity="0" group="2" mass="0.8"/>
+      <geom name="visual_shell_orange" type="mesh" mesh="rdkdino_shell_orange" material="shell_orange" contype="0" conaffinity="0" group="2" mass="0"/>
+      <geom name="visual_brushed_metal" type="mesh" mesh="rdkdino_brushed_metal" material="brushed_metal" contype="0" conaffinity="0" group="2" mass="0"/>
+      <geom name="visual_connector_orange" type="mesh" mesh="rdkdino_connector_orange" material="connector_orange" contype="0" conaffinity="0" group="2" mass="0"/>
+      <geom name="visual_connector_white" type="mesh" mesh="rdkdino_connector_white" material="connector_white" contype="0" conaffinity="0" group="2" mass="0"/>
+      <geom name="visual_foot_pad" type="mesh" mesh="rdkdino_foot_pad" material="foot_pad" contype="0" conaffinity="0" group="2" mass="0"/>
+      <geom name="visual_silver_metal" type="mesh" mesh="rdkdino_silver_metal" material="silver_metal" contype="0" conaffinity="0" group="2" mass="0"/>
+      <geom name="visual_copper" type="mesh" mesh="rdkdino_copper" material="copper" contype="0" conaffinity="0" group="2" mass="0"/>
+      <geom name="visual_lens" type="mesh" mesh="rdkdino_lens" material="lens" contype="0" conaffinity="0" group="2" mass="0"/>
+      <geom name="visual_servo_black" type="mesh" mesh="rdkdino_servo_black" material="servo_black" contype="0" conaffinity="0" group="2" mass="0"/>
+      <geom name="visual_black_gloss" type="mesh" mesh="rdkdino_black_gloss" material="black_gloss" contype="0" conaffinity="0" group="2" mass="0"/>
+      <geom name="visual_screw_black" type="mesh" mesh="rdkdino_screw_black" material="screw_black" contype="0" conaffinity="0" group="2" mass="0"/>
+    </body>
+    <camera name="overview" pos="0.420 -0.660 0.360" xyaxes="0.844 0.537 -0.000 -0.136 0.214 0.967" fovy="32"/>
+  </worldbody>
+</mujoco>
