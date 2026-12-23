@@ -15,6 +15,8 @@
     '已套用快速验证：冒烟档位（64 环境 / 5 轮），先确认流程、回放与台账。': 'Quick check applied: smoke profile (64 envs / 5 rounds) to confirm the flow, replay and records first.',
     '已套用标准训练：标准档位（1024 环境），约 20 分钟起，产出可用策略。': 'Standard training applied: standard profile (1024 envs), from about 20 minutes, produces a usable policy.',
     '专家自定义：可自由调整档位、算法、引擎、资源与续训。': 'Custom expert setup: freely adjust profile, algorithm, engine, compute and resume.',
+    'MicroDuck 官方步行策略': 'MicroDuck official walking policy',
+    'OriginBot 目标导航起始策略': 'OriginBot goal-navigation starter policy',
     '模型': 'Model',
     '还没有可用模型；请先在「Run 与进度」登记或加载一个模型。': 'No model available yet; register or load one under “Run and progress” first.',
     '内置参考策略': 'Built-in reference policies',

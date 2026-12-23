@@ -149,9 +149,17 @@ function uiText(source, params) {
   // ---- pretrained strategies --------------------------------------------
   // Built-in reference models are the fastest way to see the loop without
   // data. Buttons select the existing model dropdown; no new API is invented.
+  // Built-in model display names come from server data; keep static sources so
+  // the English page can translate them like the rest of the interface.
+  const PRETRAINED_MODEL_NAMES = {
+    'MicroDuck 官方步行策略': uiText('MicroDuck 官方步行策略'),
+    'OriginBot 目标导航起始策略': uiText('OriginBot 目标导航起始策略'),
+  };
+
   function modelLabel(model) {
     const manifest = model?.manifest || {};
-    return String(manifest.displayName || manifest.name || model?.id || uiText('模型'));
+    const name = String(manifest.displayName || manifest.name || model?.id || uiText('模型'));
+    return PRETRAINED_MODEL_NAMES[name] || name;
   }
 
   function renderPretrained(models) {
