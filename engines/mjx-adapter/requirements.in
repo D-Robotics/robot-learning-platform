@@ -11,8 +11,8 @@
 
 numpy==2.5.3
 jax==0.11.1
-mujoco==3.13.0
-mujoco-mjx==3.13.0
+mujoco==4.2.0
+mujoco-mjx==4.2.0
 optax==0.2.8
 onnx==1.22.0
 

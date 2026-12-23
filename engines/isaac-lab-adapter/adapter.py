@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -101,6 +102,46 @@ def find_workspace() -> Path | None:
             return candidate.resolve()
     return None
 
+
+
+_SIM2SIM_METRIC_RE = re.compile(
+    r"\b(reward|return|episode[_ ]reward|mean[_ ]reward|tracking[_ ]?(?:rmse|error)|"
+    r"distance[_ ]?to[_ ]?goal|goal[_ ]?distance|survival|steps?|frames?|episode[_ ]length)"
+    r"\b\s*[:=]\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|nan|inf)\b",
+    re.IGNORECASE,
+)
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def sim2sim_trajectory_verdict(exit_code: int, output: str) -> dict:
+    """Fail-closed trajectory verdict for an upstream sim2sim process.
+
+    Exit code 0 alone is a false green: a script that imports, opens the
+    checkpoint and exits before stepping can return 0 with no rollout at all.
+    A pass therefore requires zero exit AND at least one finite trajectory
+    metric line (reward/return/tracking error/steps/distance) in its output.
+    NaN/inf values or traceback text are rejected even when the process exits 0.
+    """
+    if exit_code != 0:
+        return {"passed": False, "reason": "non-zero-exit", "evidenceSamples": 0}
+    text = _ANSI_RE.sub("", output or "")
+    if "traceback (most recent call last)" in text.lower():
+        return {"passed": False, "reason": "traceback-in-output", "evidenceSamples": 0}
+    samples = 0
+    for line in text.splitlines():
+        for match in _SIM2SIM_METRIC_RE.finditer(line):
+            raw = match.group(2).lower()
+            if raw in ("nan", "inf", "-inf"):
+                return {"passed": False, "reason": "non-finite-trajectory-metric", "evidenceSamples": samples}
+            try:
+                if not math.isfinite(float(raw)):
+                    return {"passed": False, "reason": "non-finite-trajectory-metric", "evidenceSamples": samples}
+            except ValueError:
+                continue
+            samples += 1
+    if samples == 0:
+        return {"passed": False, "reason": "exit-zero-without-trajectory", "evidenceSamples": 0}
+    return {"passed": True, "reason": "trajectory-evidence", "evidenceSamples": samples}
 
 def isaac_task_of(request: dict) -> dict:
     """The pack's isaacTask declaration, or an empty dict."""
@@ -433,6 +474,11 @@ def main() -> None:
     curve = parse_curve(train_output)
     sim2sim_step = next((step for step in steps if step["step"] == "sim2sim"), None)
     play_step = next((step for step in steps if step["step"] == "play"), None)
+    sim2sim_verdict = (
+        sim2sim_trajectory_verdict(sim2sim_step["exitCode"], sim2sim_step.get("logTail", ""))
+        if sim2sim_step
+        else {"passed": False, "reason": "sim2sim-not-run", "evidenceSamples": 0}
+    )
 
     result = {
         "status": "completed",
@@ -460,7 +506,9 @@ def main() -> None:
             "replayExitCode": play_step["exitCode"] if play_step else None,
             "sim2simRan": bool(sim2sim_step),
             "sim2simExitCode": sim2sim_step["exitCode"] if sim2sim_step else None,
-            "sim2simPassed": bool(sim2sim_step) and sim2sim_step["exitCode"] == 0,
+            "sim2simPassed": sim2sim_verdict["passed"],
+            "sim2simVerdict": sim2sim_verdict["reason"],
+            "sim2simEvidenceSamples": sim2sim_verdict["evidenceSamples"],
             "physicsBackend": PHYSICS_BACKEND,
             "engine": ADAPTER_ID,
             "cuda": has_cuda,

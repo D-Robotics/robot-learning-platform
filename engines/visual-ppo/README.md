@@ -24,7 +24,7 @@ mujoco-web 的回放端出现，从未进入训练回路 —— 本引擎闭合�
 
 ## 运行
 
-共享 mjx-adapter 的 venv（mujoco 3.13 + jax + optax + onnx）：
+共享 mjx-adapter 的 venv（mujoco 4.2 + jax + optax + onnx）：
 
 ```bash
 engines/mjx-adapter/.venv/bin/python engines/visual-ppo/adapter.py

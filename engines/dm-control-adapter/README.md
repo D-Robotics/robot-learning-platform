@@ -45,7 +45,7 @@ RDK_SIM2REAL_TRAIN_ENGINES_JSON='{"dm-control-ppo":{"executable":"/path/to/pytho
 依赖（共享 mjx venv 已装好）：
 
 ```bash
-pip install "dm-control>=1.0.46,<2" "mujoco>=3.13,<3.14" jax[cpu] optax onnx onnxruntime
+pip install "dm-control>=1.0.54,<2" "mujoco>=4.2,<4.3" jax[cpu] optax onnx onnxruntime
 ```
 
 验证：`npm run verify:dm-control-adapter`（真实跑 2 迭代：断言

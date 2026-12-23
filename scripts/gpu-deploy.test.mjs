@@ -212,7 +212,7 @@ exit 0
     assert.match(pipCalls, /https:\/\/download\.pytorch\.org\/whl\/cu126/);
     assert.match(pipCalls, /torch==2\.9\.1/);
     assert.match(pipCalls, /https:\/\/pypi\.tuna\.tsinghua\.edu\.cn\/simple/);
-    assert.match(pipCalls, /mujoco==3\.3\.7/);
+    assert.match(pipCalls, /mujoco==4\.2\.0/);
     assert.match(pipCalls, /stable-baselines3==2\.7\.1/);
 
     // Verify worker.env content & permissions + zero token leakage into stdout/stderr.

@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "id": "rdkdino",
+  "displayName": "RDKDino 双足恐龙机器人",
+  "board": {
+    "platform": "external-gpu",
+    "family": "rdkdino",
+    "model": "RDKDino（板卡与舵机总线待确认）"
+  },
+  "actuator": {
+    "kind": "joint",
+    "maxLinear": 0.05,
+    "maxAngular": 0.5,
+    "watchdogMs": 500
+  },
+  "runtime": {
+    "decisionHz": 50,
+    "actionProjection": "custom"
+  },
+  "safety": {
+    "maxLinear": 0.05,
+    "maxAngular": 0.5,
+    "sensorStallSec": 0.2
+  },
+  "policy": {
+    "observationAdapterId": "rdkdino-observation-v1",
+    "actionAdapterId": "rdkdino-action-v1",
+    "observationSize": 1,
+    "actionSize": 1
+  },
+  "capabilities": ["simulation-model", "3d-viewer"],
+  "provenance": {
+    "kind": "template",
+    "mock": true,
+    "note": "训练专用占位契约：尚未确认板卡、ROS 话题、关节名/限位与 home 位姿，因此不声明 ros 块，policy 维度为 1/1 占位；补齐硬件规格后应改用路径 a 的 joint-position-offset 契约，并同步更新 policy 维度与机型包。"
+  }
+}

@@ -8,5 +8,5 @@ numpy==2.0.2
 torch==2.9.0
 onnx==1.19.1
 onnxruntime==1.19.2
-mujoco==3.3.7
+mujoco==4.2.0
 pytest==8.4.2

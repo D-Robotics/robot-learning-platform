@@ -68,6 +68,36 @@ assert.match(source, /EXIT_MISSING_STACK = 3/, 'missing-stack refusal is exit 3'
 assert.match(source, /"deployable": False/, 'artifacts are never deployable');
 assert.match(source, /fabricated completed run/, 'the honesty promise stays');
 assert.match(source, /sim2simPassed/, 'sim2sim evidence reaches the result metrics');
+assert.match(
+  source,
+  /sim2sim_trajectory_verdict/,
+  'sim2sim pass must be a trajectory verdict, not exitCode === 0 alone',
+);
+const trajectoryVerdictProbe = spawnSync(
+  'python3',
+  [
+    '-c',
+    `import importlib.util, json
+spec = importlib.util.spec_from_file_location("isaac_adapter", ${JSON.stringify(adapterPath)})
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+zero_no_data = module.sim2sim_trajectory_verdict(0, "done")
+zero_with_trajectory = module.sim2sim_trajectory_verdict(0, "reward: 12.5 step=500")
+nan_metric = module.sim2sim_trajectory_verdict(0, "reward: nan")
+failed = module.sim2sim_trajectory_verdict(1, "reward: 1.0")
+assert zero_no_data["passed"] is False and zero_no_data["reason"] == "exit-zero-without-trajectory", zero_no_data
+assert zero_with_trajectory["passed"] is True, zero_with_trajectory
+assert nan_metric["passed"] is False, nan_metric
+assert failed["passed"] is False, failed
+print("ok")`,
+  ],
+  { encoding: 'utf8' },
+);
+assert.equal(
+  trajectoryVerdictProbe.status,
+  0,
+  `sim2sim trajectory verdict self-check failed: ${trajectoryVerdictProbe.stderr}`,
+);
 
 // ---- process behavior: refusal without the upstream stack ------------------
 

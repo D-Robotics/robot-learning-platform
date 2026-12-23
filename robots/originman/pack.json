@@ -15,6 +15,7 @@
   },
   "tasks": [],
   "engines": ["originman-dance-ppo", "originman-recovery", "originman-reference-ppo"],
+  "training": { "entry": "workshop" },
   "viewer": { "kind": "custom", "id": "originman-live-studio" },
   "board": {
     "runtime": "extension",

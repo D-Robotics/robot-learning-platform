@@ -435,7 +435,7 @@ const torchInstallSnippet =
         `.venv/bin/pip install -q ${torchVersion} --index-url "https://download.pytorch.org/whl/$whl"; ` +
         `else .venv/bin/pip install -q ${torchVersion} --index-url https://download.pytorch.org/whl/cpu; fi)`;
 const extraPkgs = includeOriginman
-  ? 'numpy==2.0.2 scipy==1.13.1 mujoco==3.3.7 gymnasium==0.29.1 stable-baselines3==2.7.1 onnx==1.19.1 onnxscript==0.7.2'
+  ? 'numpy==2.0.2 scipy==1.13.1 mujoco==4.2.0 gymnasium==0.29.1 stable-baselines3==2.7.1 onnx==1.19.1 onnxscript==0.7.2'
   : 'numpy onnx onnxscript';
 const optionalPkgsCmd = includeOriginman
   ? `.venv/bin/pip install -q ${mirrorFlag} onnxruntime imageio imageio-ffmpeg >/dev/null 2>&1 || true; `
