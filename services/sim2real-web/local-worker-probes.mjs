@@ -4,6 +4,7 @@
  * line-count budget. Both probes cache results with a short TTL and collapse
  * concurrent calls into one in-flight promise.
  */
+/* eslint-disable no-control-regex */
 import { execFile } from 'node:child_process';
 
 function text(value, max = 500) {
@@ -141,7 +142,7 @@ export function createWorkerProbes({ workerEngines, engineExecutableReady }) {
   // -------------------------------------------------------------------------
 
   function enginePythonForEnvironment() {
-    let engines = [];
+    let engines;
     try {
       engines = [...workerEngines().values()];
     } catch {

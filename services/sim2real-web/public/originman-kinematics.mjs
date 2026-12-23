@@ -6,6 +6,7 @@
  * (originman-webgl-source.mjs & originman-reference-calibration.json).
  */
 
+import { t as tr } from './i18n/originman-kinematics.i18n.mjs';
 export const ORIGINMAN_FPS = 50;
 export const ORIGINMAN_STAND_HEIGHT = 0.223663;
 export const ORIGINMAN_MAX_ABS_RAD = 2.08;
@@ -409,7 +410,7 @@ export function autoBalancePose(jointInput, { payloadKg = 0, iterations = 28 } =
  */
 export function compileOriginmanTrajectory(rawFrames, { fps = ORIGINMAN_FPS } = {}) {
   if (!Array.isArray(rawFrames) || rawFrames.length < 2) {
-    throw new Error('至少需要 2 帧姿态才能生成 OriginMan 参考轨迹。');
+    throw new Error(tr('至少需要 2 帧姿态才能生成 OriginMan 参考轨迹。'));
   }
   const source = rawFrames.map((f) => poseMapToVector(f));
   const targetLen = clamp(source.length, ORIGINMAN_MIN_FRAMES, ORIGINMAN_MAX_FRAMES);
@@ -592,7 +593,7 @@ export function softenTrajectoryForBalance(trajectory, { strength = 0.65 } = {})
 /** Interpolate a timeline of keyframes ({ pose, holdSec, transitionSec }) into 50 Hz frames. */
 export function compileKeyposeTimeline(keyframes, { fps = ORIGINMAN_FPS } = {}) {
   if (!Array.isArray(keyframes) || keyframes.length < 2) {
-    throw new Error('请至少添加 2 个关键帧 Pose（例如站姿 + 漫画 Pose）。');
+    throw new Error(tr('请至少添加 2 个关键帧 Pose（例如站姿 + 漫画 Pose）。'));
   }
   const frames = [];
   for (let k = 0; k < keyframes.length; k++) {
@@ -615,12 +616,12 @@ export function compileKeyposeTimeline(keyframes, { fps = ORIGINMAN_FPS } = {}) 
 export const ORIGINMAN_KEYPOSE_PRESETS = Object.freeze([
   {
     id: 'stand',
-    label: '标准站姿',
+    label: tr('标准站姿'),
     pose: {},
   },
   {
     id: 'hands-on-hips',
-    label: '叉腰傲娇',
+    label: tr('叉腰傲娇'),
     pose: {
       l_sho_pitch: 0.18,
       l_sho_roll: -0.58,
@@ -638,7 +639,7 @@ export const ORIGINMAN_KEYPOSE_PRESETS = Object.freeze([
   },
   {
     id: 'fist-salute',
-    label: '抱拳拜年',
+    label: tr('抱拳拜年'),
     pose: {
       l_sho_pitch: 1.05,
       l_sho_roll: -0.28,
@@ -656,7 +657,7 @@ export const ORIGINMAN_KEYPOSE_PRESETS = Object.freeze([
   },
   {
     id: 'ultraman-beam',
-    label: '奥特曼光线',
+    label: tr('奥特曼光线'),
     pose: {
       l_sho_pitch: 1.25,
       l_sho_roll: -0.15,
@@ -676,7 +677,7 @@ export const ORIGINMAN_KEYPOSE_PRESETS = Object.freeze([
   },
   {
     id: 'crane-stance',
-    label: '金鸡独立',
+    label: tr('金鸡独立'),
     pose: {
       l_sho_pitch: 0.35,
       l_sho_roll: -1.35,
@@ -697,7 +698,7 @@ export const ORIGINMAN_KEYPOSE_PRESETS = Object.freeze([
   },
   {
     id: 'cheer-overhead',
-    label: '双臂欢呼',
+    label: tr('双臂欢呼'),
     pose: {
       l_sho_pitch: 0.15,
       l_sho_roll: -1.48,
@@ -715,7 +716,7 @@ export const ORIGINMAN_KEYPOSE_PRESETS = Object.freeze([
   },
   {
     id: 'squat-power',
-    label: '深蹲起势',
+    label: tr('深蹲起势'),
     pose: {
       l_sho_pitch: 0.72,
       l_sho_roll: -0.22,

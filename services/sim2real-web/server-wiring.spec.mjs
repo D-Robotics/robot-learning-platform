@@ -39,7 +39,10 @@ assert.doesNotMatch(standalone, /from ['"].*server\/(?:sso|storage|agent-runtime
 assert.doesNotMatch(businessRoutes, /from ['"].*server\/(?:sso|storage|agent-runtime)\.js['"]/);
 assert.match(adapters, /Never infer an identity from a client-controlled header/);
 assert.match(copyAssets, /services.*sim2real-web.*public/);
-assert.match(originbotHtml, /<span>MuJoCo 3D<\/span><span>20 Hz 控制<\/span>/);
+assert.match(
+  originbotHtml,
+  /<span(?: data-i18n="[^"]*")?>MuJoCo 3D<\/span><span(?: data-i18n="[^"]*")?>20 Hz 控制<\/span>/,
+);
 assert.match(originbotHtml, /<script\s+src="\.\/sim\.js\?v=\d+"/);
 assert.match(originbotHtml, /id="scan-readout"/);
 assert.match(originbotHtml, /id="depth-readout"/);

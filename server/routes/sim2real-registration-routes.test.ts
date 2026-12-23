@@ -909,7 +909,7 @@ describe('login page (login.html + login.js)', () => {
       }
     }
     for (const field of ['register-username', 'register-password', 'register-invite']) {
-      expect(html).toMatch(new RegExp(`<label for="${field}">`));
+      expect(html).toMatch(new RegExp(`<label[^>]*for="${field}">`));
       expect(html).toMatch(new RegExp(`id="${field}"[^>]*aria-describedby="${field}-hint"`));
     }
   });

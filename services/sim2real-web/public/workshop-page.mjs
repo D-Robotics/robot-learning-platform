@@ -1,3 +1,4 @@
+import { t } from './i18n/workshop-page.i18n.mjs';
 const courseEngine = (engines) => ['originman-recovery-reflect','originman-recovery'].find(engine => engines?.includes(engine));
 
 /** Button-driven orchestration. The normal authenticated /runs API owns every submission. */
@@ -65,20 +66,20 @@ export async function startWorkshop({
             }),
       });
     } catch {
-      throw Object.assign(Error('与学习平台的连接中断。恢复网络后会核对原实验。'), { offline: true });
+      throw Object.assign(Error(t('与学习平台的连接中断。恢复网络后会核对原实验。')), { offline: true });
     }
     if (r.status === 401)
       throw Object.assign(Error(entryPreview && !contextId
-        ? '用课堂账号登录后，就能选择训练电脑。'
-        : '登录学习平台后，回到这里继续原实验。'), { status: 401 });
+        ? t('用课堂账号登录后，就能选择训练电脑。')
+        : t('登录学习平台后，回到这里继续原实验。')), { status: 401 });
     let value;
     try {
       value = await r.json();
     } catch {
-      throw Object.assign(Error('课程响应暂不可用，请保留原实验稍后刷新。'), { status: r.status });
+      throw Object.assign(Error(t('课程响应暂不可用，请保留原实验稍后刷新。')), { status: r.status });
     }
     if (!r.ok || value.ok !== true)
-      throw Object.assign(Error(value.message ?? '课程读取失败，请保留原实验稍后恢复。'), {
+      throw Object.assign(Error(value.message ?? t('课程读取失败，请保留原实验稍后恢复。')), {
         status: r.status, code: value.code ?? value.error,
       });
     return value;
@@ -88,7 +89,7 @@ export async function startWorkshop({
     clearTimer(timer);
     loginNeeded = e.status === 401;
     reconnectNeeded = e.offline === true;
-    $('workshop-error-message').textContent = e.message ?? '课程暂不可用。';
+    $('workshop-error-message').textContent = e.message ?? t('课程暂不可用。');
     $('workshop-error').hidden = false;
     const login = $('workshop-login');
     const destination = new URL('login', root);
@@ -97,9 +98,9 @@ export async function startWorkshop({
       destination.searchParams.set('workshop', contextId);
     login.href = destination.href;
     $('workshop-retry').textContent = entryPreview && !contextId
-      ? loginNeeded ? '已登录，继续选算力' : '重试读取算力机'
-      : loginNeeded ? '登录后接续原实验' : '重试读取本轮';
-    $('connection-status').textContent = '需要处理';
+      ? loginNeeded ? t('已登录，继续选算力') : t('重试读取算力机')
+      : loginNeeded ? t('登录后接续原实验') : t('重试读取本轮');
+    $('connection-status').textContent = t('需要处理');
     show();
   };
   const run = (fn) => {
@@ -117,9 +118,9 @@ export async function startWorkshop({
       timer = setTimer(() => run(refresh), 4000);
   };
   const recipeFields = [
-    ['timesteps', '训练步数', 'custom-timesteps'],
-    ['seed', '随机种子', 'custom-seed'],
-    ['pushMaxForce', '侧推上限', 'custom-push'],
+    ['timesteps', t('训练步数'), 'custom-timesteps'],
+    ['seed', t('随机种子'), 'custom-seed'],
+    ['pushMaxForce', t('侧推上限'), 'custom-push'],
   ];
   const formatNumber = (n) => n.toLocaleString('zh-CN');
   const roundDifference = (current, previous) => current.recovered - previous.recovered;
@@ -131,10 +132,10 @@ export async function startWorkshop({
     const body = $('round-comparison-rows');
     body.replaceChildren();
     const { rounds, comparable, sameTrainingSetup } = comparison;
-    const evidenceNote = rounds.every((round) => round.evidence === 'fixture') ? '测试数据。' : '';
+    const evidenceNote = rounds.every((round) => round.evidence === 'fixture') ? t('测试数据。') : '';
     table.hidden = rounds.length < 2;
     if (table.hidden) {
-      comparisonStatus('本轮还没有对照实验。可选择历史轮次，或点「改一个参数再试」。');
+      comparisonStatus(t('本轮还没有对照实验。可选择历史轮次，或点「改一个参数再试」。'));
       return;
     }
     let multipleChanges = false;
@@ -149,21 +150,21 @@ export async function startWorkshop({
       title.scope = 'row';
       const link = document.createElement('a');
       link.href = new URL('workshop.html?context=' + encodeURIComponent(round.contextId), root).href;
-      link.textContent = '第 ' + (index + 1) + ' 轮' + (round.contextId === contextId ? ' · 本轮' : '');
+      link.textContent = t('第 {round} 轮{current}', { round: index + 1, current: round.contextId === contextId ? t(' · 本轮') : '' });
       title.append(link);
       row.append(title);
       const { timesteps, seed, pushMaxForce } = round.recipe;
       const steps = formatNumber(timesteps) + (round.actualTimesteps != null && round.actualTimesteps !== timesteps
-        ? '（实跑 ' + formatNumber(round.actualTimesteps) + '）' : '');
+        ? t('（实跑 {value}）', { value: formatNumber(round.actualTimesteps) }) : '');
       const changeLabel = previous ? changes.map(([key, label]) =>
-        label + ' ' + formatNumber(previous.recipe[key]) + ' → ' + formatNumber(round.recipe[key])).join('；') || '参数相同' : '对照起点';
+        t('{label} {before} → {after}', { label, before: formatNumber(previous.recipe[key]), after: formatNumber(round.recipe[key]) })).join(t('；')) || t('参数相同') : t('对照起点');
       const counts = round.suites.map((suite, i) => {
         const count = suite.recovered + '/' + suite.total;
         if (!previous || !comparable) return count;
         const difference = roundDifference(suite, previous.suites[i]);
-        return count + (difference === 0 ? '（持平）' : '（' + (difference > 0 ? '+' : '−') + Math.abs(difference) + '）');
+        return t('{count}（{change}）', { count, change: difference === 0 ? t('持平') : (difference > 0 ? '+' : '−') + Math.abs(difference) });
       });
-      const verdict = round.clearGain === true ? '通过' : round.clearGain === false ? '未通过' : '待核对';
+      const verdict = round.clearGain === true ? t('通过') : round.clearGain === false ? t('未通过') : t('待核对');
       for (const value of [steps + ' / ' + seed + ' / ' + pushMaxForce + ' N', changeLabel, ...counts, verdict]) {
         const cell = document.createElement('td');
         cell.textContent = value;
@@ -174,35 +175,39 @@ export async function startWorkshop({
     if (comparable) {
       const latest = rounds.at(-1);
       const previous = rounds.at(-2);
-      const subject = latest.contextId === contextId ? '本轮' : '最后一轮';
-      summary.textContent = subject + '比上一轮：' + latest.suites.map((suite, i) => {
+      const subject = latest.contextId === contextId ? t('本轮') : t('最后一轮');
+      const details = latest.suites.map((suite, i) => {
         const difference = roundDifference(suite, previous.suites[i]);
-        const label = i === 0 ? '公开组' : '补充组';
-        return label + ' ' + (difference === 0 ? '持平' : (difference > 0 ? '多' : '少') + '恢复 ' + Math.abs(difference) + ' 次');
-      }).join('，') + '。';
+        const group = i === 0 ? t('公开组') : t('补充组');
+        if (difference === 0) return t('{group} 持平', { group });
+        return difference > 0
+          ? t('{group} 多恢复 {count} 次', { group, count: Math.abs(difference) })
+          : t('{group} 少恢复 {count} 次', { group, count: Math.abs(difference) });
+      }).join(t('，'));
+      summary.textContent = t('{subject}比上一轮：{details}。', { subject, details });
       summary.hidden = false;
     }
     const [historical, additional] = rounds[0].suites;
-    const baselines = '原 PD：' + historical.original + '/' + historical.total + '、' + additional.original + '/' + additional.total +
-      '；调参反馈：' + historical.tuned + '/' + historical.total + '、' + additional.tuned + '/' + additional.total + '。';
-    comparisonStatus(evidenceNote + (!comparable ? '所选轮次的评测协议、基线或证据类型不同，仅列各轮原始成绩。'
-      : baselines + (!sameTrainingSetup || multipleChanges ? '有多项参数或训练设置同时变化，差值不能归给单一参数。'
-        : unchanged ? '参数相同的相邻轮次可用于复核复现。'
-          : '每行括号内为相对上一轮的恢复次数变化。此对比只代表所列仿真与种子。')));
+    const baselines = t('原 PD：{original}/{total}、{additionalOriginal}/{additionalTotal}；调参反馈：{tuned}/{total}、{additionalTuned}/{additionalTotal}。', { original: historical.original, total: historical.total, additionalOriginal: additional.original, additionalTotal: additional.total, tuned: historical.tuned, additionalTuned: additional.tuned });
+    const verdict = !comparable ? t('所选轮次的评测协议、基线或证据类型不同，仅列各轮原始成绩。')
+      : baselines + (!sameTrainingSetup || multipleChanges ? t('有多项参数或训练设置同时变化，差值不能归给单一参数。')
+        : unchanged ? t('参数相同的相邻轮次可用于复核复现。')
+          : t('每行括号内为相对上一轮的恢复次数变化。此对比只代表所列仿真与种子。'));
+    comparisonStatus(evidenceNote ? t('{evidence} {verdict}', { evidence: evidenceNote, verdict }) : verdict);
   };
   const loadRounds = async (ids = []) => {
     const activeId = contextId;
     const request = ++comparisonRequest;
     $('round-comparison-table').hidden = true;
     $('round-comparison-summary').hidden = true;
-    comparisonStatus('正在核对各轮的训练、权重与评测条件。');
+    comparisonStatus(t('正在核对各轮的训练、权重与评测条件。'));
     try {
       const suffix = ids.length ? '?with=' + encodeURIComponent(ids.join(',')) : '';
       const { comparison } = await json('workshop-sessions/' + encodeURIComponent(activeId) + '/comparison' + suffix);
       if (!disposed && contextId === activeId && request === comparisonRequest) renderRounds(comparison);
     } catch (e) {
       if (!disposed && contextId === activeId && request === comparisonRequest)
-        comparisonStatus(e.message ?? '暂时无法对比所选实验。');
+        comparisonStatus(e.message ?? t('暂时无法对比所选实验。'));
     }
   };
   const show = () => {
@@ -211,8 +216,8 @@ export async function startWorkshop({
     const preview = entryPreview && !contextId;
     $('reference-section').hidden = !preview && (!session || (!(ready && !reference) && !referenceExpanded));
     $('reference-instructions').textContent = preview
-      ? '先看看机器人被推后如何站稳。也可以直接点「开始实操」。'
-      : '先看看机器人被推了一下后，怎样重新站稳。播完会自动进入下一步。';
+      ? t('先看看机器人被推后如何站稳。也可以直接点「开始实操」。')
+      : t('先看看机器人被推了一下后，怎样重新站稳。播完会自动进入下一步。');
     $('workshop-setup').hidden = !preview || !setupReady || halted;
     $('workshop-compute-refresh').disabled = busy || selecting;
     $('workshop-compute').disabled = busy || selecting;
@@ -236,13 +241,13 @@ export async function startWorkshop({
     $('compare-parameters').hidden = session?.stage !== 'results' || !session.recipe;
     $('compare-parameters').disabled = busy || selecting;
     $('result-guide').textContent = session?.stage === 'results'
-      ? '先看两组各恢复了几次。原 PD 是未叠加学习修正的基线；回放只展示其中一个条件。'
-      : '训练曲线随任务更新。等评测完成，再看同条件下的恢复次数。';
+      ? t('先看两组各恢复了几次。原 PD 是未叠加学习修正的基线；回放只展示其中一个条件。')
+      : t('训练曲线随任务更新。等评测完成，再看同条件下的恢复次数。');
     $('new-experiment').disabled = !session || busy || selecting;
     $('history-toggle').disabled = busy || selecting;
     for (const button of $('history-list').querySelectorAll('button'))
       button.disabled = busy || selecting;
-    $('new-experiment').title = '保留原实验和已提交任务，创建独立新实验；不会取消或重交原任务。';
+    $('new-experiment').title = t('保留原实验和已提交任务，创建独立新实验；不会取消或重交原任务。');
     $('pause-workshop').disabled =
       busy || selecting || !session?.autoContinue || ['results', 'blocked'].includes(session.stage);
     $('recover-workshop-request').hidden = session?.stage !== 'unknown' || !session.recoveryPhase;
@@ -259,36 +264,36 @@ export async function startWorkshop({
       else b.removeAttribute('aria-current');
     }
     $('go-results').disabled = !session?.training;
-    $('go-results').textContent = session?.stage === 'results' ? '查看对比与回放 ↓'
-      : session?.stage === 'blocked' && session.training?.status === 'completed' ? '查看保留的训练结果 ↓'
-        : '查看实时曲线 ↓';
+    $('go-results').textContent = session?.stage === 'results' ? t('查看对比与回放 ↓')
+      : session?.stage === 'blocked' && session.training?.status === 'completed' ? t('查看保留的训练结果 ↓')
+        : t('查看实时曲线 ↓');
     $('active-recipe').textContent = session?.recipe
-      ? `${session.recipe.timesteps.toLocaleString('zh-CN')} 步 · 随机种子 ${session.recipe.seed} · 侧推 ${session.recipe.pushMaxForce} N`
+      ? t('{steps} 步 · 随机种子 {seed} · 侧推 {pushMaxForce} N', { steps: session.recipe.timesteps.toLocaleString('zh-CN'), seed: session.recipe.seed, pushMaxForce: session.recipe.pushMaxForce })
       : '';
     $('execution-status').textContent =
       session?.stage === 'unknown'
         ? session.recoveryPhase
-          ? '提交状态待核对。可接续原请求，沿用原预算和参数。'
-          : '提交状态待核对。可刷新恢复原任务。'
+          ? t('提交状态待核对。可接续原请求，沿用原预算和参数。')
+          : t('提交状态待核对。可刷新恢复原任务。')
         : halted
-          ? '连接或提交需要处理，已暂停自动推进；请刷新原实验。'
+          ? t('连接或提交需要处理，已暂停自动推进；请刷新原实验。')
           : session?.stage === 'results'
-            ? '训练与评测已完成。效果和回放请在下方查看。'
+            ? t('训练与评测已完成。效果和回放请在下方查看。')
             : session?.stage === 'blocked'
               ? failureMessage || (session.training?.status === 'completed'
-                ? '评测没有完成，本次训练结果仍可查看。'
-                : '训练没有完成。可查看原运行，或另开实验重新选择算力。')
+                ? t('评测没有完成，本次训练结果仍可查看。')
+                : t('训练没有完成。可查看原运行，或另开实验重新选择算力。'))
               : session?.stage === 'ready-evaluate'
                 ? session.legacy
-                  ? '已有训练完成；此旧版实验仅查看，可在聊天明确要求同源评测。'
+                  ? t('已有训练完成；此旧版实验仅查看，可在聊天明确要求同源评测。')
                   : session.autoContinue
-                    ? '训练完成，准备评测同一策略。'
-                    : '训练完成，后续自动步骤已暂停。'
+                    ? t('训练完成，准备评测同一策略。')
+                    : t('训练完成，后续自动步骤已暂停。')
                 : session?.stage === 'evaluating'
-                  ? '正在评测同一策略。'
+                  ? t('正在评测同一策略。')
                   : ['queued', 'pending'].includes(session?.training?.status)
-                    ? '训练已提交，等待算力开始。'
-                    : '训练进行中，页面会自动更新。';
+                    ? t('训练已提交，等待算力开始。')
+                    : t('训练进行中，页面会自动更新。');
     const phase = session?.stage;
     const terminalRun = [session?.evaluation, session?.training].find(
       (run) => run && ['failed', 'blocked', 'canceled', 'cancelled'].includes(run.status),
@@ -297,60 +302,60 @@ export async function startWorkshop({
     $('workshop-execution-more').hidden = phase === 'blocked';
     $('refresh-workshop').hidden = phase === 'unknown';
     $('workshop-recovery-status').textContent = phase === 'unknown'
-      ? '先刷新核对原任务。若仍显示待核对，可点「接续原请求」，沿用原提交记录。'
+      ? t('先刷新核对原任务。若仍显示待核对，可点「接续原请求」，沿用原提交记录。')
       : terminalRun
-        ? `原运行 ${terminalRun.runId} 已保留。${failureLogsUnavailable ? '暂时读不到该运行的引擎日志。' : ''}`
+        ? t('原运行 {runId} 已保留。{note}', { runId: terminalRun.runId, note: failureLogsUnavailable ? t('暂时读不到该运行的引擎日志。') : '' })
         : '';
     $('workshop-recovery-records').hidden = phase === 'unknown';
     $('workshop-recovery-new').hidden = phase !== 'blocked' || session?.training?.status === 'completed';
     $('refresh-original-workshop').disabled = busy || selecting;
     let guide;
     if (selecting) {
-      guide = ['正在切换实验', '正在读取所选实验的进度。'];
+      guide = [t('正在切换实验'), t('正在读取所选实验的进度。')];
     } else if (preview && !halted) {
       guide = setupReady
         ? $('workshop-setup-form').hidden
-          ? ['选择用来训练的电脑', '当前没有可用于本课程的训练电脑。', '刷新算力列表', 'start-setup']
-          : ['选择用来训练的电脑', '检查课程环境后进入预算页。']
-        : ['先看看，再动手', '可以先播放讲师参考。准备练习时，点「开始实操」。', '开始实操', 'start-setup'];
+          ? [t('选择用来训练的电脑'), t('当前没有可用于本课程的训练电脑。'), t('刷新算力列表'), 'start-setup']
+          : [t('选择用来训练的电脑'), t('检查课程环境后进入预算页。')]
+        : [t('先看看，再动手'), t('可以先播放讲师参考。准备练习时，点「开始实操」。'), t('开始实操'), 'start-setup'];
     } else if (halted) {
       guide = loginNeeded && preview
-        ? ['登录后选训练电脑', '登录后会回到这门课。', '登录学习平台', 'workshop-login']
+        ? [t('登录后选训练电脑'), t('登录后会回到这门课。'), t('登录学习平台'), 'workshop-login']
         : loginNeeded
-        ? ['登录后继续原实验', '请使用原实验所在的学习平台账号。', '登录学习平台', 'workshop-login']
+        ? [t('登录后继续原实验'), t('请使用原实验所在的学习平台账号。'), t('登录学习平台'), 'workshop-login']
         : reconnectNeeded
-          ? ['连接暂时中断', '网络恢复后会核对原实验，无需重新开始。', '查看恢复方式', 'workshop-error']
-          : ['当前步骤需要处理', '原实验和已经提交的任务会保留，可先重试读取状态。', '查看原因', 'workshop-error'];
+          ? [t('连接暂时中断'), t('网络恢复后会核对原实验，无需重新开始。'), t('查看恢复方式'), 'workshop-error']
+          : [t('当前步骤需要处理'), t('原实验和已经提交的任务会保留，可先重试读取状态。'), t('查看原因'), 'workshop-error'];
     } else if (!session) {
-      guide = ['选择课程实验', '有实验就从列表接着做。第一次可以在聊天说“开始 OriginMan Workshop”。', '查看实验列表', 'history'];
+      guide = [t('选择课程实验'), t('有实验就从列表接着做。第一次可以在聊天说“开始 OriginMan Workshop”。'), t('查看实验列表'), 'history'];
     } else if (ready) {
       if (reference && !$('comparison-recipe-help').hidden) {
-        guide = ['修改上一轮配方', '可以直接选步数加倍，或只改一项自定义参数。确认后才会开训。', '选择要改的参数', 'budget-section'];
+        guide = [t('修改上一轮配方'), t('可以直接选步数加倍，或只改一项自定义参数。确认后才会开训。'), t('选择要改的参数'), 'budget-section'];
       } else {
         guide = reference
-          ? ['选择这轮怎么训练', '第一次可以选快检。点击「开始快检训练」后，会训练并自动评测本轮策略。', '选择训练预算', 'budget-section']
-          : ['先看看机器人怎样恢复站稳', '播放一段讲师参考，或跳过后直接选训练预算。', '看参考或跳过', 'reference-section'];
+          ? [t('选择这轮怎么训练'), t('第一次可以选快检。点击「开始快检训练」后，会训练并自动评测本轮策略。'), t('选择训练预算'), 'budget-section']
+          : [t('先看看机器人怎样恢复站稳'), t('播放一段讲师参考，或跳过后直接选训练预算。'), t('看参考或跳过'), 'reference-section'];
       }
     } else if (phase === 'results') {
-      guide = ['训练和评测已完成', '先看恢复成功次数，再看回放。想找原因，可以只改一项参数再试。', '查看本轮结果', 'result-section'];
+      guide = [t('训练和评测已完成'), t('先看恢复成功次数，再看回放。想找原因，可以只改一项参数再试。'), t('查看本轮结果'), 'result-section'];
     } else if (phase === 'blocked' || phase === 'unknown' || phase === 'ready-evaluate') {
       guide = [
-        phase === 'blocked' ? '实验暂时停在这里' : phase === 'unknown' ? '正在核对原提交' : '本轮训练已完成',
+        phase === 'blocked' ? t('实验暂时停在这里') : phase === 'unknown' ? t('正在核对原提交') : t('本轮训练已完成'),
         $('execution-status').textContent,
-        phase === 'ready-evaluate' ? '查看评测安排' : '查看处理方式',
+        phase === 'ready-evaluate' ? t('查看评测安排') : t('查看处理方式'),
         'execution-section',
       ];
     } else {
       guide = [
-        phase === 'evaluating' ? '正在评测本轮策略' : ['queued', 'pending'].includes(session.training?.status) ? '训练正在排队' : '正在训练本轮策略',
-        phase === 'evaluating' ? '结果出来后，可以比较三种策略的恢复次数。' : '可看实时曲线。训练完成后，页面会按当前设置继续评测。',
-        '查看本轮进度', 'execution-section',
+        phase === 'evaluating' ? t('正在评测本轮策略') : ['queued', 'pending'].includes(session.training?.status) ? t('训练正在排队') : t('正在训练本轮策略'),
+        phase === 'evaluating' ? t('结果出来后，可以比较三种策略的恢复次数。') : t('可看实时曲线。训练完成后，页面会按当前设置继续评测。'),
+        t('查看本轮进度'), 'execution-section',
       ];
     }
     const [title, description, label, target] = guide;
     $('workshop-current-step').textContent = session
-      ? `第 ${step + 1} 步 / 共 4 步`
-      : '课程进度';
+      ? t('第 {step} 步 / 共 4 步', { step: step + 1 })
+      : t('课程进度');
     $('workshop-current-title').textContent = title;
     if ($('workshop-status').textContent !== description)
       $('workshop-status').textContent = description;
@@ -364,10 +369,10 @@ export async function startWorkshop({
     $('workshop-diagnostics').textContent = JSON.stringify(session, null, 2);
     $('connection-status').textContent =
       halted || session?.stage === 'unknown'
-        ? '需要处理'
+        ? t('需要处理')
         : session
-          ? '已连接当前实验'
-          : preview ? (setupReady ? '请选择算力机' : '课程预览') : '请选择实验';
+          ? t('已连接当前实验')
+          : preview ? (setupReady ? t('请选择算力机') : t('课程预览')) : t('请选择实验');
     if (session?.training) {
       const url = new URL('experiment.html?context=' + encodeURIComponent(session.contextId), root)
         .href;
@@ -466,10 +471,10 @@ export async function startWorkshop({
       {},
     );
     if (health.connected !== true || health.computeResource?.status !== 'online')
-      throw Error('训练资源暂不可用，请检查连接后刷新原实验。');
+      throw Error(t('训练资源暂不可用，请检查连接后刷新原实验。'));
     const engines = health.computeResource.engines;
     if (phase === 'train' && Array.isArray(engines) && !courseEngine(engines))
-      throw Error('这台算力机缺少本课程的训练引擎。请另开实验，选择支持本课程的算力机。');
+      throw Error(t('这台算力机缺少本课程的训练引擎。请另开实验，选择支持本课程的算力机。'));
     // Recovering an interrupted claim returns the same payload and idempotency
     // key. The /runs reservation prevents concurrent requests from dispatching twice.
     const claim = await json(
@@ -507,10 +512,10 @@ export async function startWorkshop({
           if (matching && Array.isArray(log.lines) &&
               log.lines.some((line) => line.stream === 'stderr' &&
                 typeof line.text === 'string' &&
-                line.text.includes('RuntimeError: 可用磁盘空间不足，保留记录'))) {
+                line.text.includes('RuntimeError: 可用磁盘空间不足，保留记录'))) { // i18n-protocol: engine error text from the run log, matched as data
             failureMessage = session.training?.status === 'completed'
-              ? '算力机磁盘空间不足，测试停在这里。本次训练已保留，请联系课程管理员处理。'
-              : '算力机磁盘空间不足，训练停在这里。请联系课程管理员处理。';
+              ? t('算力机磁盘空间不足，测试停在这里。本次训练已保留，请联系课程管理员处理。')
+              : t('算力机磁盘空间不足，训练停在这里。请联系课程管理员处理。');
           }
         } catch {
           failureLogsUnavailable = true;
@@ -558,7 +563,7 @@ export async function startWorkshop({
   };
   const choose = async (id) => {
     if (busy || selecting) return;
-    if (!validId(id)) throw Error('实验标识无效。');
+    if (!validId(id)) throw Error(t('实验标识无效。'));
     selecting = true;
     clearTimer(timer);
     contextId = id;
@@ -598,7 +603,7 @@ export async function startWorkshop({
     try {
       const selected = (await json('workshop-sessions/' + encodeURIComponent(id) + '/select', {}))
         .session;
-      if (selected?.contextId !== id) throw Error('返回的实验与所选记录不一致。');
+      if (selected?.contextId !== id) throw Error(t('返回的实验与所选记录不一致。'));
       session = selected;
       if (session.stage === 'ready' && session.comparisonBase) {
         const parent = session.comparisonBase;
@@ -627,7 +632,7 @@ export async function startWorkshop({
       b.textContent =
         new Date(s.createdAt).toLocaleString('zh-CN') +
         ' · ' +
-        (s.timesteps ? s.timesteps + ' 步' : '待选择预算') +
+        (s.timesteps ? s.timesteps + t(' 步') : t('待选择预算')) +
         ' · ' +
         s.contextId.slice(-6);
       b.addEventListener('click', () => run(() => choose(s.contextId)));
@@ -638,7 +643,7 @@ export async function startWorkshop({
       b.type = 'button';
       b.textContent =
         new Date(item.createdAt).toLocaleString('zh-CN') +
-        ' · 已有实验 · ' +
+        t(' · 已有实验 · ') +
         item.contextId.slice(-6);
       b.addEventListener('click', () => run(() => choose(item.contextId)));
       $('history-list').append(b);
@@ -653,18 +658,18 @@ export async function startWorkshop({
     listen('play-reference', 'click', () => {
       if (referenceVideo.paused) {
         void referenceVideo.play().catch(() => {
-          $('reference-status').textContent = '参考暂不可播放。可以跳过参考继续。';
+          $('reference-status').textContent = t('参考暂不可播放。可以跳过参考继续。');
         });
       } else {
         referenceVideo.pause();
       }
     });
     listen('reference-video', 'playing', () => {
-      referencePlayButton.textContent = '暂停讲师参考';
+      referencePlayButton.textContent = t('暂停讲师参考');
     });
     for (const event of ['pause', 'ended', 'error'])
       listen('reference-video', event, () => {
-        referencePlayButton.textContent = '播放讲师参考';
+        referencePlayButton.textContent = t('播放讲师参考');
       });
   }
   const saveReference = async (choice) => {
@@ -680,13 +685,13 @@ export async function startWorkshop({
       ).session;
       if (disposed) return;
       if (saved?.contextId !== contextId || saved.reference !== choice)
-        throw Error('参考记录与本次实验不一致，请刷新课程。');
+        throw Error(t('参考记录与本次实验不一致，请刷新课程。'));
       session = saved;
       reference = choice;
       if (choice === 'skipped' && !referenceVideo.paused) referenceVideo.pause();
       referenceExpanded = false;
       $('reference-status').textContent =
-        choice === 'observed' ? '参考播放已结束。现在选择一次预算。' : '已选择跳过参考。';
+        choice === 'observed' ? t('参考播放已结束。现在选择一次预算。') : t('已选择跳过参考。');
       $('workshop-error').hidden = true;
       halted = false;
     } catch (e) {
@@ -706,7 +711,7 @@ export async function startWorkshop({
     else run(() => saveReference('observed'));
   });
   listen('reference-video', 'error', () => {
-    $('reference-status').textContent = '参考暂不可播放。可打开参考仿真，或明确跳过后继续。';
+    $('reference-status').textContent = t('参考暂不可播放。可打开参考仿真，或明确跳过后继续。');
   });
   listen('skip-reference', 'click', () => run(() => saveReference('skipped')));
   listen('start-quick', 'click', () =>
@@ -719,10 +724,10 @@ export async function startWorkshop({
       .filter(([key]) => recipe[key] !== parent[key])
       .map(([key, label]) => label + ' ' + formatNumber(parent[key]) + ' → ' + formatNumber(recipe[key])) : [];
     const difference = parent
-      ? changes.length ? '相对上一轮改动：' + changes.join('、') + '。' : '与上一轮参数相同。'
+      ? changes.length ? t('相对上一轮改动：{changes}。', { changes: changes.join(t('、')) }) : t('与上一轮参数相同。')
       : '';
     $('recipe-confirm-text').textContent = difference +
-      `本轮 ${formatNumber(recipe.timesteps)} 步 · 随机种子 ${recipe.seed} · 侧推上限 ${recipe.pushMaxForce} N。训练完成后自动评测这份策略。`;
+      t('本轮 {steps} 步 · 随机种子 {seed} · 侧推上限 {pushMaxForce} N。训练完成后自动评测这份策略。', { steps: formatNumber(recipe.timesteps), seed: recipe.seed, pushMaxForce: recipe.pushMaxForce });
     $('recipe-confirm').hidden = false;
     reveal('recipe-confirm');
   };
@@ -759,7 +764,7 @@ export async function startWorkshop({
   const resetComputeCheck = () => {
     unverifiedCompute = null;
     $('workshop-compute-check').textContent = '';
-    $('workshop-setup-confirm').textContent = '检查这台算力机并继续';
+    $('workshop-setup-confirm').textContent = t('检查这台算力机并继续');
   };
   const connectionHint = (health) => {
     const diagnostic = health.diagnostic;
@@ -771,19 +776,19 @@ export async function startWorkshop({
       const missing = Array.isArray(health.remediation?.missing)
         ? health.remediation.missing.join('、')
         : '';
-      return `这台训练电脑已连上，但训练环境不完整${missing ? '（缺少 ' + missing + '）' : ''}。请让课程管理员在训练电脑上执行一键安装命令，或换一台电脑。`;
+      return t('这台训练电脑已连上，但训练环境不完整{value}。请让课程管理员在训练电脑上执行一键安装命令，或换一台电脑。', { value: missing ? t('（缺少 {missing}）', { missing }) : '' });
     }
     if (diagnostic?.code === 'WORKER_HTTP_ERROR') {
       if (diagnostic.httpStatus === 401 || diagnostic.httpStatus === 403)
-        return '这台训练电脑拒绝连接。请让课程管理员在训练资源设置中核对连接凭据，或换一台电脑。';
+        return t('这台训练电脑拒绝连接。请让课程管理员在训练资源设置中核对连接凭据，或换一台电脑。');
       if (diagnostic.httpStatus === 404)
-        return '这台训练电脑有响应，但找不到健康检查页面。请让课程管理员核对训练地址和同级的 /healthz，或换一台电脑。';
+        return t('这台训练电脑有响应，但找不到健康检查页面。请让课程管理员核对训练地址和同级的 /healthz，或换一台电脑。');
     }
     if (diagnostic?.code === 'WORKER_DNS_FAILED')
-      return '找不到这台训练电脑的网络地址。请让课程管理员核对域名，或换一台电脑。';
+      return t('找不到这台训练电脑的网络地址。请让课程管理员核对域名，或换一台电脑。');
     if (diagnostic?.code === 'WORKER_TIMEOUT')
-      return '这台训练电脑没能及时响应。可以重新检查，或换一台电脑。';
-    return '这台训练电脑暂时连不上。可以重新检查，或换一台电脑。';
+      return t('这台训练电脑没能及时响应。可以重新检查，或换一台电脑。');
+    return t('这台训练电脑暂时连不上。可以重新检查，或换一台电脑。');
   };
   const checkCompute = async (id) => {
     const resource = 'compute-resources/' + encodeURIComponent(id);
@@ -834,12 +839,12 @@ export async function startWorkshop({
     show();
     try {
       const data = await json('workshop-sessions/setup');
-      if (!Array.isArray(data.resources)) throw Error('暂时读不到算力机列表。');
+      if (!Array.isArray(data.resources)) throw Error(t('暂时读不到算力机列表。'));
       const select = $('workshop-compute');
       const previous = setupAccount === data.accountId ? select.value : '';
       setupAccount = data.accountId;
       resetComputeCheck();
-      const placeholder = new document.defaultView.Option('请选择一台训练电脑', '', true, true);
+      const placeholder = new document.defaultView.Option(t('请选择一台训练电脑'), '', true, true);
       placeholder.disabled = true;
       select.replaceChildren(placeholder);
       const resources = data.resources.filter((resource) =>
@@ -857,10 +862,10 @@ export async function startWorkshop({
       const recommended = measured[0] ?? verified.find((resource) => verified.length === 1 && resource.cuda === true);
       for (const resource of resources) {
         const load = Number.isInteger(resource.activeJobs) && Number.isInteger(resource.maxConcurrentJobs)
-          ? `运行 ${resource.activeJobs}/${resource.maxConcurrentJobs}`
-          : (resource.status === 'online' ? '在线' : '待检查');
-        const queue = Number.isInteger(resource.queuedJobs) ? ` · 排队 ${resource.queuedJobs}` : '';
-        const title = resource === recommended ? `${resource.name}（推荐）` : resource.name;
+          ? t('运行 {activeJobs}/{maxConcurrentJobs}', { activeJobs: resource.activeJobs, maxConcurrentJobs: resource.maxConcurrentJobs })
+          : (resource.status === 'online' ? t('在线') : t('待检查'));
+        const queue = Number.isInteger(resource.queuedJobs) ? t(' · 排队 {queuedJobs}', { queuedJobs: resource.queuedJobs }) : '';
+        const title = resource === recommended ? t('{name}（推荐）', { name: resource.name }) : resource.name;
         select.add(new document.defaultView.Option(`${title} · ${load}${queue}`, resource.id));
       }
       if (resources.some((resource) => resource.id === previous)) select.value = previous;
@@ -868,8 +873,8 @@ export async function startWorkshop({
       const available = resources.length > 0;
       $('workshop-setup-form').hidden = !available;
       $('workshop-setup-status').textContent = !available
-        ? '当前账号没有兼容本课程的训练电脑。请联系课程管理员分配，再刷新列表。'
-        : '提交时有空位就开始，名额满了会在所选卡上排队。';
+        ? t('当前账号没有兼容本课程的训练电脑。请联系课程管理员分配，再刷新列表。')
+        : t('提交时有空位就开始，名额满了会在所选卡上排队。');
       $('workshop-error').hidden = true;
       setupReady = true;
       halted = false;
@@ -898,46 +903,46 @@ export async function startWorkshop({
       const environmentUnverified = unverifiedCompute === resourceId;
       try {
         if (!environmentUnverified) {
-          checkStatus.textContent = '正在检查连接和本课程的运行环境…';
+          checkStatus.textContent = t('正在检查连接和本课程的运行环境…');
           let result;
           try {
             result = await checkCompute(resourceId);
           } catch (e) {
             if (e.status === 401) throw e;
-            checkStatus.textContent = '暂时无法完成算力检查。可以重新检查这台机器，或另选一台。';
+            checkStatus.textContent = t('暂时无法完成算力检查。可以重新检查这台机器，或另选一台。');
             return;
           }
           if (result === 'offline') return;
           if (result !== 'ready') {
             checkStatus.textContent = {
-              invalid: '平台返回的检查结果无法与本次选机对应。请重新检查，或联系课程管理员。',
-              engine: '这台算力机缺少本课程的训练引擎。请选择另一台。',
-              busy: '这台卡正在运行任务，暂时无法完成首次环境检查。可以刷新占用或选择其他卡。',
-              blocked: '连接正常，但课程运行环境未通过检查。请选择另一台，或联系课程管理员。',
-              cuda: '这台机器的 CUDA 检查未通过。请选择另一台支持本课程的算力机。',
-              unverified: '连接正常，当前平台无法核对课程环境。可换一台，或确认继续选预算。',
+              invalid: t('平台返回的检查结果无法与本次选机对应。请重新检查，或联系课程管理员。'),
+              engine: t('这台算力机缺少本课程的训练引擎。请选择另一台。'),
+              busy: t('这台卡正在运行任务，暂时无法完成首次环境检查。可以刷新占用或选择其他卡。'),
+              blocked: t('连接正常，但课程运行环境未通过检查。请选择另一台，或联系课程管理员。'),
+              cuda: t('这台机器的 CUDA 检查未通过。请选择另一台支持本课程的算力机。'),
+              unverified: t('连接正常，当前平台无法核对课程环境。可换一台，或确认继续选预算。'),
             }[result];
             if (result === 'unverified') {
               unverifiedCompute = resourceId;
-              $('workshop-setup-confirm').textContent = '环境未验证，仍继续选预算';
+              $('workshop-setup-confirm').textContent = t('环境未验证，仍继续选预算');
             }
             return;
           }
-          checkStatus.textContent = '连接与课程环境检查通过，正在打开预算页。';
+          checkStatus.textContent = t('连接与课程环境检查通过，正在打开预算页。');
         }
         ({ session: created } = await json('workshop-sessions/setup', {
           accountId: setupAccount, computeResourceId: resourceId,
         }));
         if (!validId(created?.contextId) || created.computeResourceId !== resourceId)
-          throw Error('平台尚未确认本次实验，请在历史中核对后继续。');
+          throw Error(t('平台尚未确认本次实验，请在历史中核对后继续。'));
       } finally {
         busy = false;
         show();
       }
       await choose(created.contextId);
       budgetReadiness = environmentUnverified
-        ? '所选算力机连接正常，课程环境未验证。'
-        : '所选算力机的连接和课程环境检查通过。';
+        ? t('所选算力机连接正常，课程环境未验证。')
+        : t('所选算力机的连接和课程环境检查通过。');
       await saveReference(previewObserved ? 'observed' : 'skipped');
     });
   });
@@ -1006,7 +1011,7 @@ export async function startWorkshop({
       const next = (
         await json('workshop-sessions/' + encodeURIComponent(contextId) + '/' + action, {})
       ).session;
-      if (next?.contextId !== contextId) throw Error('返回的实验与当前记录不一致。');
+      if (next?.contextId !== contextId) throw Error(t('返回的实验与当前记录不一致。'));
       session = next;
     } finally {
       busy = false;
@@ -1059,9 +1064,9 @@ export async function startWorkshop({
           element.textContent = label;
           return element;
         };
-        select.replaceChildren(option('', '不选择'), ...sessions
+        select.replaceChildren(option('', t('不选择')), ...sessions
           .filter((row) => row.contextId !== activeId && row.evaluationRecorded)
-          .map((row) => option(row.contextId, formatNumber(row.timesteps) + ' 步 · ' +
+          .map((row) => option(row.contextId, formatNumber(row.timesteps) + t(' 步 · ') +
             new Date(row.createdAt).toLocaleString('zh-CN') + ' · ' + row.contextId.slice(-6))));
       }
       $('round-comparison-picker').hidden = false;
@@ -1071,11 +1076,11 @@ export async function startWorkshop({
   listen('apply-rounds', 'click', () => {
     const ids = [$('round-one').value, $('round-two').value].filter(validId);
     if (new Set(ids).size !== ids.length) {
-      comparisonStatus('两处选到了同一轮，请选择不同实验。');
+      comparisonStatus(t('两处选到了同一轮，请选择不同实验。'));
       return;
     }
     if (!ids.length) {
-      comparisonStatus('请选择至少一轮历史实验。');
+      comparisonStatus(t('请选择至少一轮历史实验。'));
       return;
     }
     const url = new URL(location.href);
@@ -1099,7 +1104,7 @@ export async function startWorkshop({
         await loadSetup();
       }
     } else if (contextId) {
-      if (!validId(contextId)) throw Error('实验标识无效。');
+      if (!validId(contextId)) throw Error(t('实验标识无效。'));
       await choose(contextId);
     } else {
       const list = await history();

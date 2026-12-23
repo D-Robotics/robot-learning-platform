@@ -28,7 +28,7 @@ const cssIa = cssApp;
 const experimentPage = fs.readFileSync(path.join(here, 'public/experiment.html'), 'utf8');
 assert.match(experimentPage, /id="experiment-main"/);
 assert.match(experimentPage, /id="experiment-video"[^>]*controls/);
-assert.match(experimentPage, /<summary>技术详情<\/summary>/);
+assert.match(experimentPage, /<summary(?: data-i18n="[^"]*")?>技术详情<\/summary>/);
 assert.match(experimentPage, /src="\.\/experiment-page.mjs"/);
 assert.doesNotMatch(experimentPage, /\son\w+\s*=|javascript:/i);
 
@@ -50,12 +50,18 @@ const invariantSummary = assertStyleInvariants(path.join(here, 'public'));
 const liveGuards = assertGuardsAreLive(path.join(here, 'public'), os.tmpdir());
 const markupSummary = assertMarkupInvariants(html);
 
-assert.match(html, /<option value="dance" selected>舞蹈编排 · PPO（默认）<\/option>/);
-assert.match(html, /<option value="originman">OriginMan · 人形机器人<\/option>/);
+assert.match(
+  html,
+  /<option(?: data-i18n="[^"]*")? value="dance" selected>舞蹈编排 · PPO（默认）<\/option>/,
+);
+assert.match(
+  html,
+  /<option(?: data-i18n="[^"]*")? value="originman">OriginMan · 人形机器人<\/option>/,
+);
 assert.match(html, /id="originman-reference-workbench"/);
-assert.match(html, /<option value="preset" selected>预置舞蹈<\/option>/);
-assert.match(html, /<option value="blocks">动作组自由编排<\/option>/);
-assert.match(html, /<option value="upload">导入自己的轨迹<\/option>/);
+assert.match(html, /<option(?: data-i18n="[^"]*")? value="preset" selected>预置舞蹈<\/option>/);
+assert.match(html, /<option(?: data-i18n="[^"]*")? value="blocks">动作组自由编排<\/option>/);
+assert.match(html, /<option(?: data-i18n="[^"]*")? value="upload">导入自己的轨迹<\/option>/);
 assert.doesNotMatch(
   html,
   /id="originman-(?:goal-editor|training-goal|dance-preset|submit-dance)"/,
@@ -165,7 +171,7 @@ assert.match(
 );
 assert.match(
   app,
-  /readImportTextWithinLimit\(\s*file,\s*MAX_MANIFEST_IMPORT_BYTES,\s*'manifest 文件',\s*'请精简 JSON 后再导入'/,
+  /readImportTextWithinLimit\(\s*file,\s*MAX_MANIFEST_IMPORT_BYTES,\s*(?:uiText\(\s*)?'manifest 文件'(?:\s*\))?,\s*(?:uiText\(\s*)?'请精简 JSON 后再导入'(?:\s*\))?,?\s*\)?/,
   'manifest file imports must be bounded before JSON.parse',
 );
 assert.match(
@@ -242,17 +248,20 @@ assert.deepEqual(
 const navItems = [...html.matchAll(/class="nav-item(?:\s[^"]*)?"/g)].length;
 assert.equal(
   navItems,
-  9,
-  'sidebar nav: workspace (overview + robot catalog) + build strategy + delivery + evidence center + admin-only platform config',
+  10,
+  'sidebar nav: workspace (overview + robot catalog + agent) + build strategy + delivery + evidence center + admin-only platform config',
 );
 const navLabels = [
-  ...html.matchAll(/class="nav-item(?:\s[^"]*)?"[\s\S]*?<strong>([^<]+)<\/strong>/g),
+  ...html.matchAll(
+    /class="nav-item(?:\s[^"]*)?"[\s\S]*?<strong(?: data-i18n="[^"]*")?>([^<]+)<\/strong>/g,
+  ),
 ].map((m) => m[1]);
 assert.deepEqual(
   navLabels,
   [
     '项目概况',
     '机型目录',
+    'Agent 助手',
     '数据与仿真',
     '训练与策略',
     '评测与证据',
@@ -270,16 +279,12 @@ assert.deepEqual(
   'sidebar must group nav by workspace, strategy construction, delivery, and evidence',
 );
 
-// One navigation surface: the sidebar is the only primary nav at every width.
-// The old 5-item topbar nav and the duplicate loop progress strip are gone, and
-// the Agent entry stays a topbar affordance instead of a second sidebar item.
-assert.doesNotMatch(html, /class="studio-topnav"/, 'topbar must not duplicate the sidebar nav');
-assert.doesNotMatch(
-  html,
-  /id="workflow-progress-strip"/,
-  'the duplicate loop progress strip must stay removed from the shell',
-);
-assert.match(html, /id="mode-toggle"/, 'topbar must expose the learner / expert mode toggle');
+// The studio shell keeps its 5-step topbar nav, the loop progress strip and the
+// learning-loop card; the learner / expert split is not part of the shell.
+assert.match(html, /class="studio-topnav"/, 'topbar keeps the five-step studio nav');
+assert.match(html, /id="workflow-progress-strip"/, 'the loop progress strip stays in the shell');
+assert.match(html, /id="onboard-card"/, 'overview keeps the learning-loop card');
+assert.doesNotMatch(html, /id="mode-toggle"/, 'the shell has no learner / expert mode toggle');
 assert.match(html, /id="workspace-status-facts"/, 'blocked states must expose structured facts');
 assert.match(
   html,
@@ -731,7 +736,7 @@ assert.match(
 );
 assert.match(
   html,
-  /class="nav-item" type="button" data-view-target="robots"[\s\S]{0,200}<strong>机型目录<\/strong>/,
+  /class="nav-item" type="button" data-view-target="robots"[\s\S]{0,200}<strong(?: data-i18n="[^"]*")?>机型目录<\/strong>/,
   'the robot catalog is reachable from primary (sidebar) navigation',
 );
 // `body .depth-led .sidebar { display: none }` applies from 1081px up, so on a
@@ -1192,11 +1197,11 @@ assert.doesNotMatch(
 );
 assert.match(
   html,
-  /<a class="brand"[\s\S]{0,300}<strong>学习工作台<\/strong>/,
+  /<a class="brand"[\s\S]{0,300}<strong(?: data-i18n="[^"]*")?>学习工作台<\/strong>/,
   'workbench brand must stay distinct from the RDK Studio main shell',
 );
 
-// ---- plugin download page: the Studio universal package only, usable before the manifest loads ----
+// ---- plugin download page: the Studio universal package first, the base package folded below for other MCP hosts ----
 const downloadsPage = fs.readFileSync(path.join(here, 'public/downloads.html'), 'utf8');
 assert.match(
   downloadsPage,
@@ -1210,8 +1215,13 @@ assert.doesNotMatch(
 );
 assert.deepEqual(
   [...downloadsPage.matchAll(/data-package="([^"]+)"/g)].map((match) => match[1]),
-  ['universal'],
-  'the download page offers only the Studio universal package',
+  ['universal', 'base'],
+  'the download page leads with the Studio universal package and lists the base package second',
+);
+assert.match(
+  downloadsPage,
+  /<section[^>]*data-package="universal"[\s\S]*?<\/section>\s*<details[^>]*data-package="base"[^>]*hidden/,
+  'the base package stays folded under the universal package until the manifest lists it',
 );
 const downloadsCard =
   downloadsPage.match(/<section[^>]*data-package="universal"[\s\S]*?<\/section>/)?.[0] ?? '';
@@ -1226,8 +1236,13 @@ assert.match(downloadsCard, /data-field="sha256"/);
 assert.match(downloadsPage, /开始 OriginMan Workshop/, 'install steps use the entry Studio routes');
 assert.doesNotMatch(
   downloadsPage,
-  /基础包|Apple 芯片专用包|setup-qoder-/,
-  'the retired package forms are not offered on the download page',
+  /Apple 芯片专用包/,
+  'the retired Apple-silicon-only package is not offered on the download page',
+);
+assert.match(
+  downloadsPage,
+  /setup-qoder-macos\.command/,
+  'the folded base package section explains the Qoder installer',
 );
 assert.match(
   downloadsPage,

@@ -2,7 +2,7 @@
 
 本仓库的显著变更按版本倒序记录。验证结果以对应 PR 和发布回执为准。
 
-## 未发布
+## 1.1.9 平台更新 — 2026-12-22
 
 - 内容寻址大文件制品分发（P0）：新增 `server/sim2real/blob-store.ts` 与 `/blobs` 路由（init → 分片 PUT → complete，支持断点续传、`Range`/`ETag`/`If-None-Match` 与短时 HMAC 签名 URL，未授权 401/未配置 503 fail-closed）。Worker 终态回报前把 ONNX 制品按 `RDK_SIM2REAL_BLOB_CHUNK_BYTES` 分片上传（`RDK_SIM2REAL_BLOB_MAX_BYTES` 限大小），平台拉取制品优先按回报里的 SHA-256 命中 Blob 并校验，扩展了 `local-training-queue.test.mjs` 分片上传用例。
 - 拉取队列多进程安全（P0）：`RDK_SIM2REAL_STORAGE_BACKEND=postgres` 时队列文档改存 `sim2real_worker_queue_state`（`db/postgres/004_worker_queue.sql`，强制 RLS，事务内 `SELECT ... FOR UPDATE`），多个平台副本可共享队列；文件模式保持原 `worker-queue.json`。
@@ -15,9 +15,33 @@
 - 制品分发与平台负载优化：平台侧新增内容寻址磁盘缓存（`RDK_SIM2REAL_STORAGE_DIR/cache/artifacts`，默认上限 512 MiB、TTL 7 天，按最旧优先淘汰，同键请求单飞合并）。Worker 的制品/视频/参考轨迹端点返回 `ETag` 并支持 `If-None-Match` → 304 空体，未变更内容不再经中继隧道重传；Worker 校验过的大文件摘要按 size+mtime 记忆，不再每次下载重复整文件哈希。平台拉取制品时带条件请求复用缓存，Worker 5xx/不可达时回退到已验证缓存，401/403/404 或摘要不一致时立即清除缓存并 fail-closed。健康探测对同一 Worker 的并发请求单飞合并，避免仪表盘/重试/调度同时压向 GPU 节点。资产包下载路由补 `ETag`/304。
 - GPU 缺环境自检与一键修复：Worker `/healthz` 新增 `environment`（Python、torch、mujoco、onnx、stableBaselines3、scipy、gymnasium 及 `missing`）；平台测试连接对可连通但环境不完整的 Worker 返回 `WORKER_ENV_MISSING` / `WORKER_ENV_INCOMPLETE` 诊断与结构化 `remediation`（缺失项、建议 profile、步骤、安装命令）；工作台 GPU 卡片显示缺失项，Local Agent 资源可经 `POST /repair` 用已有 SSH 密钥直接执行安装脚本。新增公开的 `/agent/worker-install.sh`（按 SHA-256 锁定 Worker 包、`install.py install --force`、自动挑选 Python 3.11+、PyTorch 轮子按南大/上海交大镜像回退官方源、Node 运行时走 npmmirror）。`rdk_compute_resource_test` 支持可选 `engine` 参数并透出 `remediation`，工具目录同步。
 - MuJoCo 全链升级到 4.2.0：`mujoco-web`、`mjx-adapter`（含 `mujoco-mjx`）、`microduck-eval`、`microduck-recurrent`、`originman-dance-ppo`、`originman-straight`（classroom 环境）、`microduck-football`、共享 venv 的 `dm-control`（1.0.54）、worker 引导与 GPU 部署脚本、CI 训练栈全部统一到 4.2.0；所有引擎锁重新生成并通过 `verify:engine-locks`。`verify:mujoco-models`、`verify:mjx-adapter`、`verify:dm-control-adapter`、`verify:microduck-eval`、`verify:microduck-recurrent` 与 `probe_mjx.py` 均在 4.2.0 下通过。
+- 界面：工作台全部视图与全部公开页面提供英文。44 个脚本、12 个页面的约 7,000 条文案迁入消息目录（`services/sim2real-web/public/i18n/`），语言开关在每个页面生效；默认中文的显示与行为不变。`i18n-unmigrated.txt` 清空，门禁继续禁止新的硬编码文案。
+- 界面：平台写入的文案（工作区通知、Agent 工具描述与示例指令、机型目录与动作库名称、接口 `message`）在英文界面保持中文并带 `lang="zh-CN"`，与页面文案区分。
+- 修复：OriginBot 仿真页在手机宽度（≤ 390 px）横向溢出——网格项未清零最小宽度、画布容器按最小高度换算出最小宽度；OriginBot 仪表盘页的主脚本改为在 i18n 运行时之后加载。
+- 迁移工具：`data-i18n-locked` 不再被当作空文案收集。
+- 界面：未登录访客在课堂视图看到的登录提示改为页面文案，随语言切换显示（此前直接显示服务端的中文消息）。
+
+## 1.1.9 — 2026-12-15
+
+- 修复：Qoder 宿主装不到现行插件。自 1.1.2 起发布脚本以 `--studio-universal-only` 只上传 Studio 通用包，Qoder 自升级依赖的基础包因此停在 1.1.1；通用包自带的 Qoder 安装器把内置 Node 运行时打进导入包，超出体积预算后失败。现在基础包随每个版本发布（该开关更名为 `--skip-darwin-arm64`，旧名仍可用，只跳过 Apple 芯片专用包）；导入包不再包含 `mcp/runtime`；安装器由随包运行时启动时，把它复制到用户级运行时缓存并在 `.mcp.json` 中引用缓存路径，原位升级替换插件目录后启动命令仍然有效；升级脚本只选用能在目录替换后继续存在的 Node，并拒绝安装早于平台公布版本的包。
+- 下载页：新增「Qoder、Codex 与其他 MCP 宿主（基础包）」折叠区，带版本、大小、SHA-256 与三步安装说明；清单没有基础包时保持折叠隐藏。
+- 插件：工具失败结果统一字段。插件自有工具、保留的核心工具与 DSH 能力包装此前返回三种错误结构；现在 `error` 与顶层都带 `code`、`platformCode`、`message`、`httpStatus`、`category`、`recovery`、`needsLogin`、`retryable`、`nextAction`，提示文字里不再重复方括号内部码。`rdk_preflight_doctor` 加入 Studio 只读白名单。
+- 下载清单 `*-downloads.json` 由发布脚本生成的 Nginx 配置加上 `Cache-Control: no-cache`，中间缓存不再可能返回旧版本清单。
+- 工作台：全部页面声明 SVG 网站图标；`Permissions-Policy` 去掉 Chromium 已不识别的 `ambient-light-sensor` 与 `battery`。
+
+## 1.1.8 — 2026-12-12
+
+- 修复：删除平台共享算力（「课堂共享 GPU」「MicroDuck CPU 快检」等由服务器配置的资源池条目）时，接口此前返回 `404 SIM2REAL_COMPUTE_RESOURCE_NOT_FOUND`，工作台只显示「GPU 资源操作失败」。共享算力不存于账号台账，账号本就不能删除；现在接口返回 `403 SIM2REAL_SHARED_RESOURCE_MANAGED` 并说明由平台管理员维护，工作台对共享算力不再显示「编辑」「删除」，只保留「重新检查」并标注「平台共享（管理员维护）」。
+- 修复：只写 `rewardFormula` 而推荐 `mjx-ppo` 的任务包此前能通过解析，但 MJX 适配器只读旧 `reward` 映射，会以全 0 奖励训练且不报错；现在解析阶段拒绝并说明原因。同时，任务包存在但解析失败时，创建训练在登记 Run 之前返回 `400 SIM2REAL_INVALID_TASK` 并带上解析错误，不再丢掉任务包让 Worker 训练默认任务；不在解析器范围内的 id（远程任务、旧 id）行为不变。
 - 新机器人上手：`npm run import:robot` 把一个 MuJoCo 模型（`scene.xml` 或模型库目录）在一条命令内变成完整机型包，并打印目录、3D 回放与发起训练的后续步骤；任务包里相对的模型路径在解析时锚定为绝对路径。指南见 `docs/robot-onboarding.md`。
 - 修复：经 Studio 桥上传较大的策略文件时，请求体此前内嵌在单条命令里，Linux 对单个参数有 131072 字节上限，超过即失败。现在请求体按 48 KiB 分块暂存到主机临时文件，再由一条不含请求体的命令发送；任一暂存步骤失败即清理并不发送。
 - CI：`unit` 与 `coverage` 任务补装 numpy；`ui-visual` 的浏览器工具改装到独立目录，不再破坏检出目录的依赖；`originman-reference-ppo` 的三个单测替身补齐进度字段。
+- CI：全量依赖审计改为 `npm run verify:dependency-audit`——保持中危即失败的阈值，另加一份逐条列名、写明理由、过期即失败的例外清单（当前只有 `css-what` 的三条公告：修复版本是纯 ESM 包，依赖链上仍同步加载它的 `css-select` 5 无法升级）。`minimatch` 升到 11.0.12。
+- CI：界面主路径检查改为逐个核对 OriginMan 工作台的四个入口（自然语言编舞、预置跟跳、动作组编排、导入参考轨迹），此前写死的“恰好 3 个”在新增导入入口后一直失败；失败时输出越界元素，便于定位真正的横向溢出。
+- 标准任务成绩单：不同机型从此可以在同一任务上比较。平台按任务包的 `kind` 把运行归并为标准任务，每个机型取最好的一次已评测运行排名——真实运行优先于 Mock，质量门通过优先于未通过，再依次比较成功率下界与误差指标。新增只读接口 `GET /api/v1/duck/tasks/scoreboard`，工作台机型目录新增成绩单区；质量门未通过的运行照实显示。口径见 `docs/robot-packs.md` 的「标准任务成绩单」。
+- CI：两处对时间敏感的单测改为确定性写法。会话签发器「钳制会期时长」的测试此前以真实时间做上界比较，会因签发耗时的 1 毫秒之差偶发失败；只读备槽测试的临时目录清理会与仍在落盘的租约或审计写入竞争（`ENOTEMPTY`），改为带退避重试的删除。两者都曾让主干的推送运行变红。
+- 界面国际化（试点）：工作台有了消息目录运行时（`public/i18n.js`，以中文原文为键，支持 `{name}` 占位、单复数与仅限 `<code>` 的内联标记），机型目录视图的全部 198 条界面文案改为经目录输出，可在视图内切换中英。新增门禁 `i18n.spec.mjs` 并接入 `verify:ui`：已迁移视图不得出现硬编码中文，原文与译文一一对应，仍含硬编码中文的 74 个脚本记录在案、只减不增。其余界面仍为中文；迁移步骤、范围边界与试点的实测成本见 `docs/ui-i18n.md`。
+- 标准任务成绩单接入 Agent 与 MCP：新增只读工具 `rdk_scoreboard_get`（可选 `taskId`），内嵌 Agent、`duck-lab-mcp` 与插件按同一口径读取 `GET /api/v1/duck/tasks/scoreboard`。成绩单原样返回——数值不四舍五入，Mock 运行标为 Mock，质量门或是否优于基线未判定时保持未判定；工具说明写明数据只含训练运行留存的仿真评测证据、不含真机评测、仅限当前账号，没有评测证据的运行不参与排名。工具目录快照同步为 64 个工具，插件默认工具面由 76 增至 77。
 
 ## 1.1.7 — 2026-12-11
 

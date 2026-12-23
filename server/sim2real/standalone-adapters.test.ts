@@ -820,10 +820,18 @@ describe('originbot dashboard asset extraction', () => {
     const publicRoot = path.join(process.cwd(), 'services/sim2real-web/public');
     const html = await fs.readFile(path.join(publicRoot, 'originbot-dashboard.html'), 'utf8');
     const scripts = [...html.matchAll(/<script\b[^>]*>/gi)].map((match) => match[0]);
-    expect(scripts).toHaveLength(2);
     expect(scripts.every((tag) => /\bsrc="\.\/[^"]+\.js(?:\?[^"]*)?"/.test(tag))).toBe(true);
     expect(scripts.some((tag) => tag.includes('src="./theme-boot.js'))).toBe(true);
-    expect(scripts.some((tag) => tag.includes('src="./originbot-dashboard.js'))).toBe(true);
+    // The dashboard writes copy on its first run, so the message runtime and its catalog load first.
+    const runtimeAt = scripts.findIndex((tag) => tag.includes('src="./i18n.js'));
+    const catalogAt = scripts.findIndex((tag) =>
+      tag.includes('src="./i18n/originbot-dashboard.i18n.js'),
+    );
+    const scriptAt = scripts.findIndex((tag) => tag.includes('src="./originbot-dashboard.js'));
+    expect(runtimeAt).toBeGreaterThan(-1);
+    expect(catalogAt).toBeGreaterThan(runtimeAt);
+    expect(scriptAt).toBeGreaterThan(catalogAt);
+    expect(scripts[scriptAt]).toMatch(/\bdefer\b/);
     expect(html).not.toContain('<style>');
     expect(html).toContain('<link rel="stylesheet" href="./tokens.css');
     expect(html).toContain('<link rel="stylesheet" href="./originbot-dashboard.css');

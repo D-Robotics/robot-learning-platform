@@ -1,3 +1,4 @@
+import { t } from './i18n/downloads-page.i18n.mjs';
 const PUBLIC_ORIGIN = 'https://rdkstudio.d-robotics.cc';
 const DOWNLOADS_PATH = '/ducklab-mcp/plugins/';
 const MANIFEST_PATH = `${DOWNLOADS_PATH}rdk-robot-learning-platform-downloads.json`;
@@ -35,11 +36,11 @@ function normalizeFile(raw) {
 
 function normalizeRelease(raw) {
   if (!raw || typeof raw.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(raw.version)) return null;
-  const files = { universal: null };
+  const files = { universal: null, base: null };
   for (const entry of Array.isArray(raw.files) ? raw.files : []) {
-    if (entry?.role !== 'studio-universal') continue;
-    files.universal = normalizeFile(entry);
-    if (files.universal) break;
+    // The base package serves Qoder, Codex and other MCP hosts; older releases list only the universal one.
+    if (entry?.role === 'studio-universal' && !files.universal) files.universal = normalizeFile(entry);
+    if (entry?.role === 'base' && !files.base) files.base = normalizeFile(entry);
   }
   if (!files.universal) return null;
   return {
@@ -79,14 +80,14 @@ export function environmentHint({ os, architecture, bitness } = {}) {
   const arm = architecture === 'arm' && bitness === '64';
   const x64 = architecture === 'x86' && bitness === '64';
   if (os === 'macos') {
-    if (arm) return '当前浏览器运行在 Apple 芯片 Mac 上。通用包已内置运行时，导入后先测试 MCP 连接。';
-    if (x64) return '当前浏览器运行在 Intel Mac 上。此版通用包面向 Apple 芯片 Mac。';
-    return '在“关于本机”确认使用 Apple 芯片后，导入通用包并测试 MCP 连接。';
+    if (arm) return t('当前浏览器运行在 Apple 芯片 Mac 上。通用包已内置运行时，导入后先测试 MCP 连接。');
+    if (x64) return t('当前浏览器运行在 Intel Mac 上。此版通用包面向 Apple 芯片 Mac。');
+    return t('在“关于本机”确认使用 Apple 芯片后，导入通用包并测试 MCP 连接。');
   }
   if (os === 'windows') {
-    if (x64) return '当前浏览器运行在 Windows x64 上。通用包已内置运行时，导入后先测试 MCP 连接。';
-    if (arm) return '当前浏览器运行在 Windows ARM64 上。此版通用包面向 Windows x64。';
-    return '在 Windows“系统 → 系统信息”中确认系统类型为 x64 后，导入通用包并测试 MCP 连接。';
+    if (x64) return t('当前浏览器运行在 Windows x64 上。通用包已内置运行时，导入后先测试 MCP 连接。');
+    if (arm) return t('当前浏览器运行在 Windows ARM64 上。此版通用包面向 Windows x64。');
+    return t('在 Windows“系统 → 系统信息”中确认系统类型为 x64 后，导入通用包并测试 MCP 连接。');
   }
   return '';
 }
@@ -162,7 +163,7 @@ function renderHistory(doc, history) {
     const file = release.files.universal;
     const link = doc.createElement('a');
     link.href = file.url;
-    link.textContent = `通用包 · ${formatBytes(file.sizeBytes)}`;
+    link.textContent = t('通用包 · {value}', { value: formatBytes(file.sizeBytes) });
     link.setAttribute('download', '');
     item.append(link);
     list.append(item);
@@ -175,18 +176,18 @@ function bindCopy(doc, nav, setStatus) {
     button.addEventListener('click', async () => {
       const clipboard = nav?.clipboard;
       if (!clipboard || typeof clipboard.writeText !== 'function') {
-        setStatus('当前浏览器不允许自动复制，请手动选中 SHA-256 复制。');
+        setStatus(t('当前浏览器不允许自动复制，请手动选中 SHA-256 复制。'));
         return;
       }
       const original = button.textContent;
       try {
         await clipboard.writeText(button.dataset.sha ?? '');
-        button.textContent = '已复制';
+        button.textContent = t('已复制');
         setTimeout(() => {
           button.textContent = original;
         }, 1600);
       } catch {
-        setStatus('复制失败，请手动选中 SHA-256 复制。');
+        setStatus(t('复制失败，请手动选中 SHA-256 复制。'));
       }
     });
   }
@@ -210,10 +211,12 @@ export async function startDownloadsPage({
   const model = await loadManifest(fetchImpl, manifestUrl);
   if (model) {
     renderPackages(doc, model.latest);
+    const base = doc.getElementById('downloads-base');
+    if (base) base.hidden = !model.latest.files.base;
     renderHistory(doc, model.history);
     setStatus('');
   } else {
-    setStatus('版本信息暂时读取不到，下载按钮仍指向最新发布版。');
+    setStatus(t('版本信息暂时读取不到，下载按钮仍指向最新发布版。'));
   }
   const text = await machine;
   if (hint && text) {

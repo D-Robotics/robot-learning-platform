@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: RDK Robot Learning Platform API
-  version: 1.1.7
+  version: 1.1.9
   description: >-
     Versioned control-plane contract for the standalone MicroDuck/RDK Duck
     Sim2Real workflow. The legacy /api/sim2real paths are aliases.
@@ -654,6 +654,25 @@ paths:
       responses:
         "200": { description: Comparison rows with honest ranking and delta summary, content: { application/json: { schema: { $ref: "#/components/schemas/RunComparisonResponse" } } } }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/duck/tasks/scoreboard:
+    get:
+      tags: [workspace]
+      summary: Rank robots per standard task by their best evaluated run
+      description: >-
+        Account-scoped and read-only. Groups the account's evaluated runs by
+        task pack and ranks the robots that attempted each task by their best
+        run: real before mock, a passed quality gate before a failed one, then
+        by the success-rate Wilson lower bound and the task's error
+        measurement. Every number is archived run evaluation evidence;
+        `beatsBaseline` is null when the evidence cannot tell.
+      operationId: listTaskScoreboard
+      parameters:
+        - in: query
+          name: taskId
+          schema: { type: string, maxLength: 80 }
+      responses:
+        "200": { description: Tasks with their ranked robots. }
+        "401": { $ref: "#/components/responses/AuthRequired" }
   /api/v1/duck/runs/compare:
     get:
       tags: [runs]
@@ -3893,6 +3912,7 @@ paths:
           application/json: { schema: { type: object } }
       responses:
         "200": { description: Compute resource updated. }
+        "403": { description: The id belongs to the server-administered shared GPU pool (SIM2REAL_SHARED_RESOURCE_MANAGED). }
         "404": { $ref: "#/components/responses/NotFound" }
     delete:
       tags: [workspace]
@@ -3900,6 +3920,7 @@ paths:
       operationId: deleteComputeResource
       responses:
         "200": { description: Compute resource removed. }
+        "403": { description: The id belongs to the server-administered shared GPU pool (SIM2REAL_SHARED_RESOURCE_MANAGED). }
         "404": { $ref: "#/components/responses/NotFound" }
   /api/v1/duck/training/preflight:
     post:

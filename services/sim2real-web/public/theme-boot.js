@@ -4,6 +4,17 @@
    The theme class lives on <html> only: every theme-dark CSS rule is scoped
    as "html.theme-dark <descendant>", so one class flip retints the app.
    Resolution order: stored preference, then OS preference, then dark. */
+// Message lookup keyed by the Chinese source; see i18n.js. Without the
+// runtime the source is shown as written, placeholders filled.
+function uiText(source, params) {
+  const runtime = globalThis.SimI18n;
+  if (runtime && typeof runtime.t === 'function') return runtime.t(source, params);
+  return params
+    ? source.replace(/\{([A-Za-z_]\w*)\}/g, (whole, name) =>
+        Object.hasOwn(params, name) ? String(params[name]) : whole,
+    )
+    : source;
+}
 (function () {
   var KEY = 'rdk-lab-theme';
   function resolveTheme() {
@@ -29,8 +40,8 @@
       var btn = buttons[i];
       var isDark = theme === 'dark';
       btn.setAttribute('aria-pressed', isDark ? 'true' : 'false');
-      btn.setAttribute('aria-label', isDark ? '切换为浅色主题' : '切换为深色主题');
-      btn.setAttribute('title', isDark ? '当前深色，点击切换为浅色主题' : '当前浅色，点击切换为深色主题');
+      btn.setAttribute('aria-label', isDark ? uiText('切换为浅色主题') : uiText('切换为深色主题'));
+      btn.setAttribute('title', isDark ? uiText('当前深色，点击切换为浅色主题') : uiText('当前浅色，点击切换为深色主题'));
       btn.textContent = isDark ? '☀' : '☾';
     }
   }

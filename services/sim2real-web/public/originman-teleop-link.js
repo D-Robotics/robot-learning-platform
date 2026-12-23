@@ -1,3 +1,14 @@
+// Message lookup keyed by the Chinese source; see i18n.js. Without the
+// runtime the source is shown as written, placeholders filled.
+function uiText(source, params) {
+  const runtime = globalThis.SimI18n;
+  if (runtime && typeof runtime.t === 'function') return runtime.t(source, params);
+  return params
+    ? source.replace(/\{([A-Za-z_]\w*)\}/g, (whole, name) =>
+        Object.hasOwn(params, name) ? String(params[name]) : whole,
+    )
+    : source;
+}
 (function (root) {
   'use strict';
 
@@ -15,7 +26,7 @@
         keepalive: operation === 'stop',
         signal: AbortSignal.timeout(500),
       });
-      if (result?.ok !== true || result?.dryRun !== true) throw Error('联动演练接口不可用');
+      if (result?.ok !== true || result?.dryRun !== true) throw Error(uiText('联动演练接口不可用'));
       return result;
     }
 
@@ -45,10 +56,10 @@
         await send(path, 'status');
         if (version !== modeVersion) return false;
         endpoint = path;
-        onStatus('联动演练已开启 · 真机执行器关闭');
+        onStatus(uiText('联动演练已开启 · 真机执行器关闭'));
         return true;
       } catch {
-        if (version === modeVersion) onStatus('联动演练不可用，请检查指定设备和连接。');
+        if (version === modeVersion) onStatus(uiText('联动演练不可用，请检查指定设备和连接。'));
         return false;
       }
     }
@@ -61,7 +72,7 @@
     function lost(active) {
       if (press !== active) return;
       void stop();
-      onStatus('联动中断 · 重新按键才能发送新的动作。');
+      onStatus(uiText('联动中断 · 重新按键才能发送新的动作。'));
       onLost();
     }
 
@@ -86,7 +97,7 @@
         await prior;
         if (press !== active) return;
         const { lease } = await send(active.path, 'acquire');
-        if (typeof lease !== 'string') throw Error('联动演练未返回租约');
+        if (typeof lease !== 'string') throw Error(uiText('联动演练未返回租约'));
         if (press !== active) {
           // Acquiring alone cannot move. Release late grants promptly anyway.
           await send(active.path, 'stop', { lease }).catch(() => {});
@@ -94,7 +105,7 @@
         }
         active.lease = lease;
         await send(active.path, 'press', { lease, direction });
-        if (press === active) onStatus('联动演练已开启 · 真机执行器关闭');
+        if (press === active) onStatus(uiText('联动演练已开启 · 真机执行器关闭'));
         schedule(active);
       } catch {
         lost(active);

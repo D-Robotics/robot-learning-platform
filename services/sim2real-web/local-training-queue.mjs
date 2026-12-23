@@ -6,12 +6,12 @@
  * The worker injects its job-registry closures; tests can inject the same
  * dependencies (or just `snapshot`/`call`).
  */
-import { createHash } from 'node:crypto';
 import { open, stat } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 
+/* eslint-disable no-control-regex */
 const MAX_ARTIFACT_BYTES = 50 * 1024 * 1024;
 const TERMINAL_JOB_STATUSES = new Set(['cancelled', 'completed', 'failed']);
 

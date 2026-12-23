@@ -3,84 +3,90 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>本次实验 · RDK Robot Learning</title>
+    <title data-i18n="本次实验 · RDK Robot Learning">本次实验 · RDK Robot Learning</title>
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <script src="./theme-boot.js?v=2"></script>
     <link rel="stylesheet" href="./tokens.css" />
     <link rel="stylesheet" href="./experiment.css" />
+    <!-- i18n:scripts:start (regenerate with: npm run i18n -- html <page>) -->
+    <script defer src="./i18n.js?v=2"></script>
+    <script defer src="./i18n/experiment.html.i18n.js?v=1"></script>
+    <script defer src="./i18n/theme-boot.i18n.js?v=1"></script>
+    <!-- i18n:scripts:end -->
     <script type="module" src="./experiment-page.mjs"></script>
   </head>
   <body>
-    <a class="skip-link" href="#experiment-main">跳到实验内容</a>
+    <a data-i18n="跳到实验内容" class="skip-link" href="#experiment-main">跳到实验内容</a>
     <header class="experiment-header">
       <a class="experiment-brand" href="./"><span class="experiment-brand-mark" aria-hidden="true">D</span>RDK Robot Learning</a>
-      <a id="return-workshop" href="./workshop.html?course=dance">返回舞蹈 Workshop</a>
-      <nav class="page-subnav" aria-label="快捷导航">
-        <a href="./#overview">总览</a>
-        <a href="./?robot=originman#simulate">课堂</a>
-        <a href="./?robot=originman#train/configure">训练</a>
-        <a href="./#records/run-history">记录</a>
+      <a data-i18n="返回舞蹈 Workshop" id="return-workshop" href="./workshop.html?course=dance">返回舞蹈 Workshop</a>
+      <nav class="page-subnav" aria-label="快捷导航" data-i18n-aria-label="快捷导航">
+        <a data-i18n="总览" href="./#overview">总览</a>
+        <a data-i18n="课堂" href="./?robot=originman#simulate">课堂</a>
+        <a data-i18n="训练" href="./?robot=originman#train/configure">训练</a>
+        <a data-i18n="记录" href="./#records/run-history">记录</a>
       </nav>
-      <span id="connection-status" role="status">正在连接本次实验</span>
-      <button class="page-theme-toggle" type="button" data-theme-toggle aria-label="切换明暗主题" title="切换明暗主题">◐</button>
+      <span data-i18n="正在连接本次实验" id="connection-status" role="status">正在连接本次实验</span>
+      <button class="page-theme-toggle" type="button" data-theme-toggle aria-label="切换明暗主题" data-i18n-aria-label="切换明暗主题" title="切换明暗主题" data-i18n-title="切换明暗主题">◐</button>
     </header>
     <main id="experiment-main" class="experiment-layout">
-      <aside aria-label="课程进度">
-        <p id="evidence-scope" class="eyebrow">本次实验 · 仅仿真</p>
-        <h1>本次训练与评测</h1>
+      <aside aria-label="课程进度" data-i18n-aria-label="课程进度">
+        <p data-i18n="本次实验 · 仅仿真" id="evidence-scope" class="eyebrow">本次实验 · 仅仿真</p>
+        <h1 data-i18n="本次训练与评测">本次训练与评测</h1>
         <ol class="experiment-steps">
-          <li>观察参考仿真</li>
-          <li id="step-training">训练本组策略</li>
-          <li id="step-evaluation">用本轮策略做评测</li>
-          <li id="step-results">查看对比与回放</li>
+          <li data-i18n="观察参考仿真">观察参考仿真</li>
+          <li data-i18n="训练本组策略" id="step-training">训练本组策略</li>
+          <li data-i18n="用本轮策略做评测" id="step-evaluation">用本轮策略做评测</li>
+          <li data-i18n="查看对比与回放" id="step-results">查看对比与回放</li>
         </ol>
-        <p id="next-action" aria-live="polite">正在读取本次实验。</p>
-        <button id="refresh-experiment" type="button">刷新本次实验</button>
-        <a id="login-platform" href="./" hidden>登录后返回本次实验</a>
+        <p data-i18n="正在读取本次实验。" id="next-action" aria-live="polite">正在读取本次实验。</p>
+        <button data-i18n="刷新本次实验" id="refresh-experiment" type="button">刷新本次实验</button>
+        <a data-i18n="登录后返回本次实验" id="login-platform" href="./" hidden>登录后返回本次实验</a>
       </aside>
-      <section class="experiment-content" aria-label="实验结果">
+      <section class="experiment-content" aria-label="实验结果" data-i18n-aria-label="实验结果">
         <div id="experiment-error" class="experiment-error" role="alert" hidden></div>
         <div id="experiment-data" hidden>
-          <section class="experiment-summary" aria-label="当前状态">
-            <div><span>训练</span><strong id="training-status">待连接</strong></div>
-            <div><span>评测</span><strong id="evaluation-status">待连接</strong></div>
-            <div><span>评测策略来源</span><strong id="association-status">待验证</strong></div>
+          <section class="experiment-summary" aria-label="当前状态" data-i18n-aria-label="当前状态">
+            <div><span data-i18n="训练">训练</span><strong data-i18n="待连接" id="training-status">待连接</strong></div>
+            <div><span data-i18n="评测">评测</span><strong data-i18n="待连接" id="evaluation-status">待连接</strong></div>
+            <div><span data-i18n="评测策略来源">评测策略来源</span><strong data-i18n="待验证" id="association-status">待验证</strong></div>
           </section>
           <section aria-labelledby="comparison-heading">
-            <div class="section-heading"><h2 id="comparison-heading">这次站得更稳了吗？</h2><span id="quality-status">等待独立评测</span></div>
+            <div class="section-heading"><h2 data-i18n="这次站得更稳了吗？" id="comparison-heading">这次站得更稳了吗？</h2><span data-i18n="等待独立评测" id="quality-status">等待独立评测</span></div>
             <ul id="recovery-summary" hidden></ul>
-            <p id="replay-shortcut" hidden><a href="#replay-heading">看本轮受扰回放 ↓</a></p>
+            <p id="replay-shortcut" hidden><a data-i18n="看本轮受扰回放 ↓" href="#replay-heading">看本轮受扰回放 ↓</a></p>
             <details id="comparison-details" hidden>
-              <summary>查看原始恢复次数</summary>
-              <p>原 PD 是基础控制器。调参反馈是调整过的对照控制器。本次策略来自这轮训练。三者使用相同的扰动条件。</p>
+              <summary data-i18n="查看原始恢复次数">查看原始恢复次数</summary>
+              <p data-i18n="原 PD 是基础控制器。调参反馈是调整过的对照控制器。本次策略来自这轮训练。三者使用相同的扰动条件。">原 PD 是基础控制器。调参反馈是调整过的对照控制器。本次策略来自这轮训练。三者使用相同的扰动条件。</p>
               <div class="comparison-scroll">
                 <table id="comparison-table" hidden>
-                  <caption>受扰恢复成功次数（不含无扰站立）；仅显示本次同源评测记录</caption>
-                  <thead><tr><th scope="col">条件组</th><th scope="col">原 PD</th><th scope="col">调参反馈</th><th scope="col">本次 RL</th></tr></thead>
+                  <caption data-i18n="受扰恢复成功次数（不含无扰站立）；仅显示本次同源评测记录">受扰恢复成功次数（不含无扰站立）；仅显示本次同源评测记录</caption>
+                  <thead><tr><th data-i18n="条件组" scope="col">条件组</th><th data-i18n="原 PD" scope="col">原 PD</th><th data-i18n="调参反馈" scope="col">调参反馈</th><th data-i18n="本次 RL" scope="col">本次 RL</th></tr></thead>
                   <tbody id="comparison-body"></tbody>
                 </table>
               </div>
             </details>
-            <p id="comparison-empty" class="empty-state">评测完成并核对来源后，在这里比较真实结果。</p>
+            <p data-i18n="评测完成并核对来源后，在这里比较真实结果。" id="comparison-empty" class="empty-state">评测完成并核对来源后，在这里比较真实结果。</p>
           </section>
           <section aria-labelledby="reward-heading">
-            <div class="section-heading"><h2 id="reward-heading">本次训练曲线</h2><span id="curve-caption">等待真实训练数据</span></div>
-            <svg id="reward-chart" viewBox="0 0 720 240" role="img" aria-label="本次训练奖励曲线" hidden></svg>
-            <div id="curve-inspector" hidden><label for="curve-sample">查看曲线采样点</label><input id="curve-sample" type="range" min="0" max="0" value="0"><output id="curve-value" for="curve-sample" aria-live="polite"></output></div>
+            <div class="section-heading"><h2 data-i18n="本次训练曲线" id="reward-heading">本次训练曲线</h2><span data-i18n="等待真实训练数据" id="curve-caption">等待真实训练数据</span></div>
+            <svg id="reward-chart" viewBox="0 0 720 240" role="img" aria-label="本次训练奖励曲线" data-i18n-aria-label="本次训练奖励曲线" hidden></svg>
+            <div id="curve-inspector" hidden><label data-i18n="查看曲线采样点" for="curve-sample">查看曲线采样点</label><input id="curve-sample" type="range" min="0" max="0" value="0"><output id="curve-value" for="curve-sample" aria-live="polite"></output></div>
             <p id="curve-reading" hidden></p>
-            <p id="curve-empty" class="empty-state">本次训练暂未生成可查看的曲线。</p>
+            <p data-i18n="本次训练暂未生成可查看的曲线。" id="curve-empty" class="empty-state">本次训练暂未生成可查看的曲线。</p>
           </section>
           <section aria-labelledby="replay-heading">
-            <div class="section-heading"><h2 id="replay-heading">本次评测回放</h2><span id="playback-status">尚未播放</span></div>
-            <button id="play-experiment-video" type="button" hidden>播放本次回放</button>
-            <video id="experiment-video" controls playsinline preload="none" hidden aria-label="本次评测视频"></video>
-            <p id="video-empty" class="empty-state">本次评测暂未生成可播放的视频。</p>
-            <a id="download-video" hidden download>保存本次视频</a>
-            <button id="open-playback-page" type="button" hidden>打开本次回放</button>
-            <button id="export-experiment" type="button" disabled>保存评测记录</button>
+            <div class="section-heading"><h2 data-i18n="本次评测回放" id="replay-heading">本次评测回放</h2><span data-i18n="尚未播放" id="playback-status">尚未播放</span></div>
+            <button data-i18n="播放本次回放" id="play-experiment-video" type="button" hidden>播放本次回放</button>
+            <video id="experiment-video" controls playsinline preload="none" hidden aria-label="本次评测视频" data-i18n-aria-label="本次评测视频"></video>
+            <p data-i18n="本次评测暂未生成可播放的视频。" id="video-empty" class="empty-state">本次评测暂未生成可播放的视频。</p>
+            <a data-i18n="保存本次视频" id="download-video" hidden download>保存本次视频</a>
+            <button data-i18n="打开本次回放" id="open-playback-page" type="button" hidden>打开本次回放</button>
+            <button data-i18n="保存评测记录" id="export-experiment" type="button" disabled>保存评测记录</button>
           </section>
           <details class="experiment-details">
-            <summary>技术详情</summary>
-            <pre id="experiment-diagnostics">尚未取得明确实验。</pre>
+            <summary data-i18n="技术详情">技术详情</summary>
+            <pre data-i18n="尚未取得明确实验。" id="experiment-diagnostics">尚未取得明确实验。</pre>
           </details>
         </div>
       </section>

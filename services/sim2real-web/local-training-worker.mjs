@@ -31,12 +31,10 @@ import {
   constants,
   createReadStream,
   existsSync,
-  readFileSync,
   realpathSync,
   statSync,
 } from 'node:fs';
 import { execFile, spawn } from 'node:child_process';
-import { hostname } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';

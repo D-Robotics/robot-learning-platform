@@ -181,7 +181,7 @@ export async function writeCachedArtifact(
 export async function artifactCacheStats(
   dir = defaultArtifactCacheDir(),
 ): Promise<{ entries: number; bytes: number }> {
-  let names: string[] = [];
+  let names: string[];
   try {
     names = await fs.readdir(dir);
   } catch {
@@ -209,15 +209,15 @@ export function createSingleFlight(): <T>(key: string, loader: () => Promise<T>)
   return async function run<T>(key: string, loader: () => Promise<T>): Promise<T> {
     const existing = pending.get(key);
     if (existing) return existing as Promise<T>;
-    let tracked: Promise<T> | undefined;
+    const slot: { promise?: Promise<T> } = {};
     const promise = (async () => {
       try {
         return await loader();
       } finally {
-        if (tracked && pending.get(key) === tracked) pending.delete(key);
+        if (slot.promise && pending.get(key) === slot.promise) pending.delete(key);
       }
     })();
-    tracked = promise;
+    slot.promise = promise;
     pending.set(key, promise);
     return promise;
   };

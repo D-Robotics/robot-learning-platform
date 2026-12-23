@@ -5,6 +5,7 @@
  * Uses zero innerHTML and zero inline handlers (100% escape-audit & CSP safe).
  */
 
+import { t } from './i18n/live-sync-client.i18n.mjs';
 const FOLLOW_STORAGE_KEY = 'rdk.sim2real.liveSync.autoFollow';
 const TOAST_TTL_MS = 7500;
 
@@ -42,7 +43,7 @@ function describeLiveEvent(type, event) {
   if (type === 'run.created') {
     const label = data.label || data.taskId || entityId;
     return {
-      title: `新训练任务已启动：${label}`,
+      title: t('新训练任务已启动：{label}', { label }),
       view: 'train',
       runId: entityId || null,
       detailHref:
@@ -55,7 +56,7 @@ function describeLiveEvent(type, event) {
     const done = data.status === 'completed';
     const label = data.label || entityId;
     return {
-      title: done ? `训练已完成：${label}` : `训练状态更新（${data.status}）：${label}`,
+      title: done ? t('训练已完成：{label}', { label }) : t('训练状态更新（{status}）：{label}', { status: data.status, label }),
       view: 'records',
       runId: entityId || null,
       detailHref:
@@ -68,11 +69,11 @@ function describeLiveEvent(type, event) {
     const dev = data.deviceName || data.deviceId || entityId || 'RDK X5';
     const actionLabel =
       {
-        'stage-preflight': '已完成推包只读自检',
-        calibrate: '已完成 18 路舵机被动标定',
-        'run-started': `已启动真机运行（${data.mode || 'safe'}）`,
-        stopped: data.wasRunning ? '已执行真机急停' : '已确认处于静止空闲',
-      }[data.action] || '板卡状态已更新';
+        'stage-preflight': t('已完成推包只读自检'),
+        calibrate: t('已完成 18 路舵机被动标定'),
+        'run-started': t('已启动真机运行（{mode}）', { mode: data.mode || 'safe' }),
+        stopped: data.wasRunning ? t('已执行真机急停') : t('已确认处于静止空闲'),
+      }[data.action] || t('板卡状态已更新');
     return {
       title: `${dev}：${actionLabel}`,
       view: 'deploy',
@@ -84,14 +85,14 @@ function describeLiveEvent(type, event) {
     };
   }
   if (type === 'compute.updated') {
-    const name = data.name || entityId || '训练算力';
+    const name = data.name || entityId || t('训练算力');
     const actionLabel =
       {
-        created: '已接入新开发机算力',
-        updated: '算力配置已更新',
-        deleted: '已移除算力资源',
-        tested: data.status === 'online' ? '算力探活在线' : '算力探活已刷新',
-      }[data.action] || '算力状态已更新';
+        created: t('已接入新开发机算力'),
+        updated: t('算力配置已更新'),
+        deleted: t('已移除算力资源'),
+        tested: data.status === 'online' ? t('算力探活在线') : t('算力探活已刷新'),
+      }[data.action] || t('算力状态已更新');
     return {
       title: `${actionLabel}：${name}`,
       view: 'resources',
@@ -100,9 +101,9 @@ function describeLiveEvent(type, event) {
     };
   }
   if (type === 'motion.updated') {
-    const name = data.displayName || '自定义参考动作';
+    const name = data.displayName || t('自定义参考动作');
     return {
-      title: `已导入自定义动作：${name}${data.frames ? `（${data.frames} 帧）` : ''}`,
+      title: t('已导入自定义动作：{name}{framesNote}', { name, framesNote: data.frames ? t('（{frames} 帧）', { frames: data.frames }) : '' }),
       view: 'simulate',
       runId: null,
       detailHref: null,
@@ -110,7 +111,7 @@ function describeLiveEvent(type, event) {
   }
   if (type === 'deployment.created') {
     return {
-      title: `新部署记录已入账：${data.deviceId || entityId}`,
+      title: t('新部署记录已入账：{deviceId}', { deviceId: data.deviceId || entityId }),
       view: 'deploy',
       runId: data.runId || null,
       detailHref: null,
@@ -135,9 +136,9 @@ function navigateToDescriptor(descriptor) {
 }
 
 function hopBadgeText(status) {
-  if (status === 'pass') return '通过';
-  if (status === 'fail') return '阻断';
-  return '建议优化';
+  if (status === 'pass') return t('通过');
+  if (status === 'fail') return t('阻断');
+  return t('建议优化');
 }
 
 function renderDoctorBody(container, payload) {
@@ -156,10 +157,10 @@ function renderDoctorBody(container, payload) {
   badge.dataset.status = payload.overallStatus || 'degraded';
   badge.textContent =
     payload.overallStatus === 'ready'
-      ? '全链路就绪'
+      ? t('全链路就绪')
       : payload.overallStatus === 'blocked'
-        ? '存在阻断项'
-        : '可运行 · 含优化建议';
+        ? t('存在阻断项')
+        : t('可运行 · 含优化建议');
   scoreWrap.append(score, badge);
   summary.appendChild(scoreWrap);
 
@@ -168,7 +169,7 @@ function renderDoctorBody(container, payload) {
   const latest = payload.contract?.latestVersion || '—';
   const minVer = payload.contract?.minSupportedVersion || '—';
   const caps = Array.isArray(payload.capabilities) ? payload.capabilities.length : 0;
-  meta.textContent = `最新插件 ${latest}（最低兼容 ${minVer}） · 已启用 ${caps} 项联动能力`;
+  meta.textContent = t('最新插件 {latest}（最低兼容 {minVer}） · 已启用 {caps} 项联动能力', { latest, minVer, caps });
   summary.appendChild(meta);
   container.appendChild(summary);
 
@@ -183,7 +184,7 @@ function renderDoctorBody(container, payload) {
     const head = document.createElement('div');
     head.className = 'doctor-hop-head';
     const label = document.createElement('strong');
-    label.textContent = String(hop.label || hop.id || '检查项');
+    label.textContent = String(hop.label || hop.id || t('检查项'));
     const pill = document.createElement('span');
     pill.className = 'doctor-hop-pill';
     pill.dataset.status = hop.status || 'warn';
@@ -198,7 +199,7 @@ function renderDoctorBody(container, payload) {
     if (hop.fixAction) {
       const fix = document.createElement('p');
       fix.className = 'doctor-hop-fix';
-      fix.textContent = `修复建议：${hop.fixAction}`;
+      fix.textContent = t('修复建议：{fixAction}', { fixAction: hop.fixAction });
       item.appendChild(fix);
     }
     list.appendChild(item);
@@ -210,13 +211,13 @@ function renderDoctorBody(container, payload) {
     ctx.className = 'doctor-meta';
     const parts = [];
     if (payload.recommendedContext.computeName) {
-      parts.push(`推荐算力：${payload.recommendedContext.computeName}`);
+      parts.push(t('推荐算力：{computeName}', { computeName: payload.recommendedContext.computeName }));
     }
     if (payload.recommendedContext.deviceName) {
-      parts.push(`在线板卡：${payload.recommendedContext.deviceName}`);
+      parts.push(t('在线板卡：{deviceName}', { deviceName: payload.recommendedContext.deviceName }));
     }
     if (payload.recommendedContext.latestDeployableRunLabel) {
-      parts.push(`最优可上机 Run：${payload.recommendedContext.latestDeployableRunLabel}`);
+      parts.push(t('最优可上机 Run：{latestDeployableRunLabel}', { latestDeployableRunLabel: payload.recommendedContext.latestDeployableRunLabel }));
     }
     if (parts.length) {
       ctx.textContent = parts.join(' · ');
@@ -240,7 +241,7 @@ function initLiveSyncClient() {
   const syncFollowUi = () => {
     if (!followToggle) return;
     followToggle.setAttribute('aria-checked', autoFollow ? 'true' : 'false');
-    followToggle.textContent = autoFollow ? 'Studio 实时跟随 · 开' : 'Studio 实时跟随 · 关';
+    followToggle.textContent = autoFollow ? t('Studio 实时跟随 · 开') : t('Studio 实时跟随 · 关');
   };
   syncFollowUi();
 
@@ -266,7 +267,7 @@ function initLiveSyncClient() {
     hideToast();
     const copy = document.createElement('span');
     copy.className = 'live-sync-toast-text';
-    copy.textContent = `Studio 实时同步 · ${descriptor.title}`;
+    copy.textContent = t('Studio 实时同步 · {title}', { title: descriptor.title });
 
     const actions = document.createElement('span');
     actions.className = 'live-sync-toast-actions';
@@ -274,7 +275,7 @@ function initLiveSyncClient() {
     const jumpBtn = document.createElement('button');
     jumpBtn.type = 'button';
     jumpBtn.className = 'button button-primary button-small';
-    jumpBtn.textContent = '立即查看';
+    jumpBtn.textContent = t('立即查看');
     jumpBtn.addEventListener('click', () => {
       hideToast();
       navigateToDescriptor(descriptor);
@@ -283,7 +284,7 @@ function initLiveSyncClient() {
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'button button-ghost button-small';
-    closeBtn.setAttribute('aria-label', '关闭实时联动提示');
+    closeBtn.setAttribute('aria-label', t('关闭实时联动提示'));
     closeBtn.textContent = '×';
     closeBtn.addEventListener('click', hideToast);
 
@@ -316,7 +317,7 @@ function initLiveSyncClient() {
     doctorBody.replaceChildren();
     const loading = document.createElement('p');
     loading.className = 'doctor-meta';
-    loading.textContent = '正在并行体检账号、插件契约、平台台账、GPU 算力与 RDK X5 通道…';
+    loading.textContent = t('正在并行体检账号、插件契约、平台台账、GPU 算力与 RDK X5 通道…');
     doctorBody.appendChild(loading);
     try {
       const response = await fetch(apiUrl('/v1/duck/preflight-doctor'), {
@@ -327,14 +328,14 @@ function initLiveSyncClient() {
       if (!response.ok || payload?.ok !== true) {
         const msg =
           response.status === 401
-            ? '请先登录学习平台账号，再运行全链路体检。'
-            : payload?.message || '全链路体检暂不可用，请稍后重试。';
+            ? t('请先登录学习平台账号，再运行全链路体检。')
+            : payload?.message || t('全链路体检暂不可用，请稍后重试。');
         loading.textContent = msg;
         return;
       }
       renderDoctorBody(doctorBody, payload);
     } catch {
-      loading.textContent = '网络请求失败，无法完成全链路体检。';
+      loading.textContent = t('网络请求失败，无法完成全链路体检。');
     }
   };
 

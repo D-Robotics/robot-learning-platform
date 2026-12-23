@@ -195,6 +195,16 @@
     "annotations": { "readOnlyHint": true, "destructiveHint": false }
   },
   {
+    "name": "rdk_scoreboard_get",
+    "description": "读取标准任务成绩单：同一标准任务下各机型按其最好一次已评测运行排名，可传 taskId 只看一个标准任务。数据只含训练运行留存的仿真评测证据，不含真机评测，仅限当前账号；没有评测证据的运行不参与排名。数值原样返回、不四舍五入，Mock 运行标为 Mock，质量门与是否优于基线未判定时保持未判定。只读操作。",
+    "inputSchema": {
+      "type": "object",
+      "properties": { "taskId": { "type": "string" } },
+      "additionalProperties": true
+    },
+    "annotations": { "readOnlyHint": true, "destructiveHint": false }
+  },
+  {
     "name": "rdk_compute_resource_register",
     "description": "为当前账号登记一台私有训练算力资源（本地或远程 GPU Worker，登记后配合 rdk_compute_resource_test 测通即可用于训练）。需要平台安全门控。",
     "inputSchema": {

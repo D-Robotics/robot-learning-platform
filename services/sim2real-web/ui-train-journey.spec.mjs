@@ -137,9 +137,7 @@ try {
     await page.locator('#onboard-list .is-current').getAttribute('data-onboard-step'),
     'train',
   );
-  // Learner mode is the default: the engineering scorecard is expert-only.
-  // Switch to expert, then verify the fold still hides the score until opened.
-  await page.locator('#mode-toggle').click();
+  // The engineering scorecard stays folded until the readiness summary is opened.
   assert.equal(await locator('platform-score-total').isVisible(), false);
   const readiness = page.locator('#project-readiness > summary');
   await readiness.focus();
@@ -147,7 +145,6 @@ try {
   await locator('platform-score-total').waitFor({ state: 'visible' });
   await page.keyboard.press('Enter');
   await locator('platform-score-total').waitFor({ state: 'hidden' });
-  await page.locator('#mode-toggle').click();
   await page.evaluate(() => window.scrollTo(0, 0));
   await screenshot('01-home');
   record('home gives one first-training action and hides the score until opened', true);

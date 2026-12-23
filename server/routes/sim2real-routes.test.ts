@@ -2856,6 +2856,20 @@ describe('Sim2Real HTTP routes', () => {
     expect(response.body).toMatchObject({ code: 'SIM2REAL_INVALID_TASK' });
   });
 
+  it('rejects a run whose task pack exists but does not resolve, before creating the run', async () => {
+    const router = await fixture();
+    const response = await invoke(router, 'post', '/api/sim2real/runs', {
+      body: {
+        modelId: BUILTIN_MICRODUCK_MODEL.id,
+        backend: 'contract',
+        taskId: 'goal-navigation-clear-arena',
+      },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.body).toMatchObject({ code: 'SIM2REAL_INVALID_TASK' });
+    expect(String((response.body as { message?: string }).message)).toMatch(/recommendedEngine/);
+  });
+
   it('registers an RDK Duck manifest without applying the MicroDuck dimensions', async () => {
     const router = await fixture();
     const manifest = userManifest();
@@ -3831,6 +3845,21 @@ describe('Sim2Real HTTP routes', () => {
         body: { name: 'Changed' },
       });
       expect(patch.statusCode).toBe(403);
+      expect(patch.body).toMatchObject({ code: 'SIM2REAL_SHARED_RESOURCE_MANAGED' });
+      for (const sharedId of [legacy, shared[1].id]) {
+        const removed = await invoke(router, 'delete', '/api/sim2real/compute-resources/:id', {
+          headers: bob,
+          params: { id: sharedId },
+        });
+        expect(removed.statusCode).toBe(403);
+        expect(removed.body).toMatchObject({ code: 'SIM2REAL_SHARED_RESOURCE_MANAGED' });
+      }
+      const after = await list(bob);
+      expect(after.statusCode).toBe(200);
+      expect(after.body.computeResources.map((item: { id: string }) => item.id)).toEqual([
+        legacy,
+        shared[1].id,
+      ]);
     } finally {
       probe.mockRestore();
       vi.unstubAllEnvs();

@@ -3,58 +3,64 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>OriginMan · 跟跳结果</title>
+    <title data-i18n="OriginMan · 跟跳结果">OriginMan · 跟跳结果</title>
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <script src="./theme-boot.js?v=2"></script>
     <link rel="stylesheet" href="./tokens.css?v=4" />
     <link rel="stylesheet" href="./experiment.css?v=live-progress-3" />
     <link rel="stylesheet" href="./run-detail.css?v=4" />
+    <!-- i18n:scripts:start (regenerate with: npm run i18n -- html <page>) -->
+    <script defer src="./i18n.js?v=2"></script>
+    <script defer src="./i18n/originman-reference-run.html.i18n.js?v=1"></script>
+    <script defer src="./i18n/theme-boot.i18n.js?v=1"></script>
+    <!-- i18n:scripts:end -->
     <script type="module" src="./run-detail-page.mjs?v=x5-cpu-bundle-7"></script>
     <script type="module" src="./originman-live-training-3d.mjs?v=1"></script>
   </head>
   <body>
-    <a class="skip-link" href="#run-main">跳到运行内容</a>
+    <a data-i18n="跳到运行内容" class="skip-link" href="#run-main">跳到运行内容</a>
     <header class="experiment-header">
       <a class="experiment-brand" href="./"><span class="experiment-brand-mark" aria-hidden="true">D</span>RDK Robot Learning</a>
-      <span class="experiment-header-crumb">本次训练运行</span>
-      <nav class="page-subnav" aria-label="快捷导航">
-        <a href="./?robot=originman#overview">总览</a>
-        <a href="./?robot=originman#simulate">课堂</a>
-        <a href="./?robot=originman#train/configure">训练</a>
-        <a href="./?robot=originman#evaluate">评测</a>
-        <a href="./?robot=originman#records/run-history">记录</a>
+      <span data-i18n="本次训练运行" class="experiment-header-crumb">本次训练运行</span>
+      <nav class="page-subnav" aria-label="快捷导航" data-i18n-aria-label="快捷导航">
+        <a data-i18n="总览" href="./?robot=originman#overview">总览</a>
+        <a data-i18n="课堂" href="./?robot=originman#simulate">课堂</a>
+        <a data-i18n="训练" href="./?robot=originman#train/configure">训练</a>
+        <a data-i18n="评测" href="./?robot=originman#evaluate">评测</a>
+        <a data-i18n="记录" href="./?robot=originman#records/run-history">记录</a>
       </nav>
-      <span id="run-connection-status" class="experiment-connection-status" role="status" aria-live="polite">正在读取运行记录</span>
-      <button class="page-theme-toggle" type="button" data-theme-toggle aria-label="切换明暗主题" title="切换明暗主题">◐</button>
+      <span data-i18n="正在读取运行记录" id="run-connection-status" class="experiment-connection-status" role="status" aria-live="polite">正在读取运行记录</span>
+      <button class="page-theme-toggle" type="button" data-theme-toggle aria-label="切换明暗主题" data-i18n-aria-label="切换明暗主题" title="切换明暗主题" data-i18n-title="切换明暗主题">◐</button>
     </header>
     <main id="run-main" class="experiment-layout originman-result-layout">
-      <aside aria-label="本次运行导航">
-        <p id="run-kind" class="eyebrow">机器人学习 · 仿真</p>
-        <h1 id="run-title">本次运行</h1>
+      <aside aria-label="本次运行导航" data-i18n-aria-label="本次运行导航">
+        <p data-i18n="机器人学习 · 仿真" id="run-kind" class="eyebrow">机器人学习 · 仿真</p>
+        <h1 data-i18n="本次运行" id="run-title">本次运行</h1>
         <ol class="experiment-steps">
-          <li id="run-step-progress" aria-current="step">读取本次运行</li>
-          <li id="run-step-quality">核对训练与质量证据</li>
-          <li id="run-step-replay">查看本次回放</li>
+          <li data-i18n="读取本次运行" id="run-step-progress" aria-current="step">读取本次运行</li>
+          <li data-i18n="核对训练与质量证据" id="run-step-quality">核对训练与质量证据</li>
+          <li data-i18n="查看本次回放" id="run-step-replay">查看本次回放</li>
         </ol>
-        <p id="run-next-action" aria-live="polite">正在按链接中的 Run ID 读取详情。</p>
-        <a id="run-replay-jump" class="originman-primary-link" href="#replay-heading" hidden>看本次回放</a>
-        <button id="refresh-run" type="button">刷新本次运行</button>
-        <p><a id="run-workshop-home" href="./workshop.html">返回舞蹈 Workshop</a></p>
-        <p><a id="run-platform-home" href="./">返回学习平台</a></p>
+        <p data-i18n="正在按链接中的 Run ID 读取详情。" id="run-next-action" aria-live="polite">正在按链接中的 Run ID 读取详情。</p>
+        <a data-i18n="看本次回放" id="run-replay-jump" class="originman-primary-link" href="#replay-heading" hidden>看本次回放</a>
+        <button data-i18n="刷新本次运行" id="refresh-run" type="button">刷新本次运行</button>
+        <p><a data-i18n="返回舞蹈 Workshop" id="run-workshop-home" href="./workshop.html">返回舞蹈 Workshop</a></p>
+        <p><a data-i18n="返回学习平台" id="run-platform-home" href="./">返回学习平台</a></p>
       </aside>
-      <section class="experiment-content" aria-label="运行详情与仿真结果">
+      <section class="experiment-content" aria-label="运行详情与仿真结果" data-i18n-aria-label="运行详情与仿真结果">
         <div id="run-error" class="experiment-error" role="alert" hidden></div>
-        <p id="reference-run-login" hidden><a href="./login">登录后查看本次跟跳</a></p>
+        <p id="reference-run-login" hidden><a data-i18n="登录后查看本次跟跳" href="./login">登录后查看本次跟跳</a></p>
         <div id="reference-run-content" class="experiment-content-stack" hidden>
-        <section class="experiment-summary run-section-summary" aria-label="本次运行状态">
-          <div><span>运行状态</span><strong id="run-status" class="run-status-pill">待连接</strong></div>
-          <div><span>范围</span><strong id="run-scope-label">仅仿真</strong></div>
-          <div><span>训练引擎</span><strong id="run-engine">—</strong></div>
+        <section class="experiment-summary run-section-summary" aria-label="本次运行状态" data-i18n-aria-label="本次运行状态">
+          <div><span data-i18n="运行状态">运行状态</span><strong data-i18n="待连接" id="run-status" class="run-status-pill">待连接</strong></div>
+          <div><span data-i18n="范围">范围</span><strong data-i18n="仅仿真" id="run-scope-label">仅仿真</strong></div>
+          <div><span data-i18n="训练引擎">训练引擎</span><strong id="run-engine">—</strong></div>
         </section>
 
           <section id="run-queue-panel" class="run-section-queue" aria-labelledby="run-queue-heading" hidden>
-            <h3 id="run-queue-heading">排队进度</h3>
+            <h3 data-i18n="排队进度" id="run-queue-heading">排队进度</h3>
             <p id="run-queue-status" role="status"></p>
-            <button id="run-queue-check-workers" type="button">查看其他算力</button>
+            <button data-i18n="查看其他算力" id="run-queue-check-workers" type="button">查看其他算力</button>
             <p id="run-queue-worker-status" role="status" hidden></p>
             <a id="run-queue-alternative" hidden></a>
           </section>
@@ -63,84 +69,84 @@
           <div class="run-live-head">
             <div class="run-live-title-wrap">
               <span class="run-live-dot" aria-hidden="true"></span>
-              <h2 id="run-live-headline">训练进行中</h2>
+              <h2 data-i18n="训练进行中" id="run-live-headline">训练进行中</h2>
             </div>
-            <span id="run-live-badge" class="run-live-badge">同步中</span>
+            <span data-i18n="同步中" id="run-live-badge" class="run-live-badge">同步中</span>
           </div>
-          <ol id="run-live-pipeline" class="run-live-pipeline" aria-label="训练执行阶段">
-            <li id="run-stage-queue" data-state="pending"><span>1</span><strong>提交排队</strong></li>
-            <li id="run-stage-init" data-state="pending"><span>2</span><strong>环境与门禁</strong></li>
-            <li id="run-stage-train" data-state="pending"><span>3</span><strong>PPO 训练</strong></li>
-            <li id="run-stage-export" data-state="pending"><span>4</span><strong>评测与回放</strong></li>
+          <ol id="run-live-pipeline" class="run-live-pipeline" aria-label="训练执行阶段" data-i18n-aria-label="训练执行阶段">
+            <li id="run-stage-queue" data-state="pending"><span>1</span><strong data-i18n="提交排队">提交排队</strong></li>
+            <li id="run-stage-init" data-state="pending"><span>2</span><strong data-i18n="环境与门禁">环境与门禁</strong></li>
+            <li id="run-stage-train" data-state="pending"><span>3</span><strong data-i18n="PPO 训练">PPO 训练</strong></li>
+            <li id="run-stage-export" data-state="pending"><span>4</span><strong data-i18n="评测与回放">评测与回放</strong></li>
           </ol>
           <div class="run-live-progress-wrap">
             <div id="run-live-track" class="run-live-track is-indeterminate" role="progressbar" aria-labelledby="run-live-headline" aria-valuemin="0" aria-valuemax="100">
               <span id="run-live-fill" class="run-live-fill"></span>
             </div>
           </div>
-          <p id="run-live-message" class="run-live-message" role="status" aria-live="polite">正在读取本次训练实时进度…</p>
+          <p data-i18n="正在读取本次训练实时进度…" id="run-live-message" class="run-live-message" role="status" aria-live="polite">正在读取本次训练实时进度…</p>
           <div class="run-live-metrics">
-            <div><span>当前进度</span><strong id="run-live-metric-iter">—</strong></div>
-            <div><span>训练步数 / 预算</span><strong id="run-live-metric-steps">—</strong></div>
-            <div><span>最新平均奖励</span><strong id="run-live-metric-reward">等待首轮采样</strong></div>
-            <div><span>已运行 / 刷新</span><strong id="run-live-metric-elapsed">自动刷新中</strong></div>
+            <div><span data-i18n="当前进度">当前进度</span><strong id="run-live-metric-iter">—</strong></div>
+            <div><span data-i18n="训练步数 / 预算">训练步数 / 预算</span><strong id="run-live-metric-steps">—</strong></div>
+            <div><span data-i18n="最新平均奖励">最新平均奖励</span><strong data-i18n="等待首轮采样" id="run-live-metric-reward">等待首轮采样</strong></div>
+            <div><span data-i18n="已运行 / 刷新">已运行 / 刷新</span><strong data-i18n="自动刷新中" id="run-live-metric-elapsed">自动刷新中</strong></div>
           </div>
           <div id="run-live-3d-panel" class="run-live-3d-panel" hidden></div>
           <div class="run-live-actions">
-            <button type="button" id="run-live-open-logs" class="run-live-btn-primary" hidden>查看实时引擎日志</button>
-            <button type="button" id="run-live-refresh">立即刷新状态</button>
-            <button type="button" id="run-live-cancel" class="run-live-btn-danger" hidden>取消训练</button>
-            <a id="run-live-reference-link" class="run-live-link" hidden>先看本轮参考动作示范 ↗</a>
+            <button data-i18n="查看实时引擎日志" type="button" id="run-live-open-logs" class="run-live-btn-primary" hidden>查看实时引擎日志</button>
+            <button data-i18n="立即刷新状态" type="button" id="run-live-refresh">立即刷新状态</button>
+            <button data-i18n="取消训练" type="button" id="run-live-cancel" class="run-live-btn-danger" hidden>取消训练</button>
+            <a data-i18n="先看本轮参考动作示范 ↗" id="run-live-reference-link" class="run-live-link" hidden>先看本轮参考动作示范 ↗</a>
           </div>
         </section>
 
         <section id="replay-section" aria-labelledby="replay-heading" class="originman-result-replay run-section-replay">
           <div class="section-heading">
-            <h2 id="replay-heading">本次仿真回放</h2>
-            <span id="replay-status">尚未核验</span>
+            <h2 data-i18n="本次仿真回放" id="replay-heading">本次仿真回放</h2>
+            <span data-i18n="尚未核验" id="replay-status">尚未核验</span>
           </div>
           <p id="replay-policy-source" hidden></p>
-          <p><a id="run-reference-visual" hidden>查看本轮预置的参考仿真</a></p>
-          <video id="run-video" controls playsinline preload="metadata" hidden aria-label="本次 ONNX 策略的跟跳仿真视频"></video>
+          <p><a data-i18n="查看本轮预置的参考仿真" id="run-reference-visual" hidden>查看本轮预置的参考仿真</a></p>
+          <video id="run-video" controls playsinline preload="metadata" hidden aria-label="本次 ONNX 策略的跟跳仿真视频" data-i18n-aria-label="本次 ONNX 策略的跟跳仿真视频"></video>
           <div id="run-video-tools" class="originman-replay-tools" hidden>
-            <output id="run-video-time" aria-label="回放播放进度"></output>
-            <label>播放速度 <select id="run-video-speed">
+            <output id="run-video-time" aria-label="回放播放进度" data-i18n-aria-label="回放播放进度"></output>
+            <label data-i18n="播放速度 {1}">播放速度 <select id="run-video-speed">
               <option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option>
             </select></label>
           </div>
           <div id="replay-segment-controls" hidden>
-            <label>舞段 <select id="replay-segment"></select></label>
-            <button id="replay-segment-seek" type="button">跳到舞段</button>
+            <label data-i18n="舞段 {1}">舞段 <select id="replay-segment"></select></label>
+            <button data-i18n="跳到舞段" id="replay-segment-seek" type="button">跳到舞段</button>
             <span id="replay-segment-status" role="status" aria-live="polite"></span>
           </div>
-          <p id="replay-empty" class="empty-state">回放生成后会校验策略与轨迹摘要，再显示本次视频。</p>
-          <button id="reference-replay-retry" type="button" hidden>重新生成原回放</button>
+          <p data-i18n="回放生成后会校验策略与轨迹摘要，再显示本次视频。" id="replay-empty" class="empty-state">回放生成后会校验策略与轨迹摘要，再显示本次视频。</p>
+          <button data-i18n="重新生成原回放" id="reference-replay-retry" type="button" hidden>重新生成原回放</button>
           <p id="reference-replay-feedback" role="status" aria-live="polite" hidden></p>
         </section>
 
         <section id="quality-section" class="run-section-quality" aria-labelledby="quality-heading">
           <div class="section-heading">
-            <h2 id="quality-heading">训练结果与质量门</h2>
-            <span id="quality-status">待核对</span>
+            <h2 data-i18n="训练结果与质量门" id="quality-heading">训练结果与质量门</h2>
+            <span data-i18n="待核对" id="quality-status">待核对</span>
           </div>
-          <p id="quality-summary" class="empty-state">本次运行完成后读取实际质量证据。</p>
+          <p data-i18n="本次运行完成后读取实际质量证据。" id="quality-summary" class="empty-state">本次运行完成后读取实际质量证据。</p>
           <div id="reference-quality-cards" class="originman-quality-cards" hidden>
-            <div><span>轨迹覆盖</span><strong id="reference-frame-count"></strong></div>
-            <div><span>峰值倾角</span><strong id="reference-peak-tilt"></strong></div>
-            <div><span>当前交付策略</span><strong id="reference-selected-policy"></strong></div>
+            <div><span data-i18n="轨迹覆盖">轨迹覆盖</span><strong id="reference-frame-count"></strong></div>
+            <div><span data-i18n="峰值倾角">峰值倾角</span><strong id="reference-peak-tilt"></strong></div>
+            <div><span data-i18n="当前交付策略">当前交付策略</span><strong id="reference-selected-policy"></strong></div>
           </div>
           <section id="reference-rmse-comparison" class="originman-rmse" aria-labelledby="reference-rmse-title" hidden>
-            <h3 id="reference-rmse-title">全程关节跟踪误差（RMSE，越低越好）</h3>
-            <div><span>参考基线</span><meter id="reference-rmse-baseline" min="0" aria-label="参考基线误差"></meter><output id="reference-rmse-baseline-value"></output></div>
-            <div><span>本轮 PPO</span><meter id="reference-rmse-ppo" min="0" aria-label="PPO 误差"></meter><output id="reference-rmse-ppo-value"></output></div>
+            <h3 data-i18n="全程关节跟踪误差（RMSE，越低越好）" id="reference-rmse-title">全程关节跟踪误差（RMSE，越低越好）</h3>
+            <div><span data-i18n="参考基线">参考基线</span><meter id="reference-rmse-baseline" min="0" aria-label="参考基线误差" data-i18n-aria-label="参考基线误差"></meter><output id="reference-rmse-baseline-value"></output></div>
+            <div><span data-i18n="本轮 PPO">本轮 PPO</span><meter id="reference-rmse-ppo" min="0" aria-label="PPO 误差" data-i18n-aria-label="PPO 误差"></meter><output id="reference-rmse-ppo-value"></output></div>
             <p id="reference-rmse-delta"></p>
           </section>
           <details class="experiment-details">
-            <summary>查看评测明细与舞段</summary>
+            <summary data-i18n="查看评测明细与舞段">查看评测明细与舞段</summary>
             <div class="comparison-scroll">
             <table id="quality-table" hidden>
-              <caption>本次跟跳的评测指标</caption>
-              <thead><tr><th scope="col">指标</th><th scope="col">实测结果</th></tr></thead>
+              <caption data-i18n="本次跟跳的评测指标">本次跟跳的评测指标</caption>
+              <thead><tr><th data-i18n="指标" scope="col">指标</th><th data-i18n="实测结果" scope="col">实测结果</th></tr></thead>
               <tbody id="quality-body"></tbody>
             </table>
             </div>
@@ -149,37 +155,37 @@
 
         <section id="run-optimize-section" class="run-section-optimize" aria-labelledby="run-optimize-heading" hidden>
           <div class="section-heading">
-            <h2 id="run-optimize-heading">持续优化与多轮迭代</h2>
-            <span id="run-optimize-badge" class="run-optimize-badge">待评估</span>
+            <h2 data-i18n="持续优化与多轮迭代" id="run-optimize-heading">持续优化与多轮迭代</h2>
+            <span data-i18n="待评估" id="run-optimize-badge" class="run-optimize-badge">待评估</span>
           </div>
-          <p id="run-optimize-lead" class="run-optimize-lead">训练完成后可从当前权重断点续训把跟踪误差压进真机门禁，或按失稳/倾角诊断自动调整编排后重训。</p>
+          <p data-i18n="训练完成后可从当前权重断点续训把跟踪误差压进真机门禁，或按失稳/倾角诊断自动调整编排后重训。" id="run-optimize-lead" class="run-optimize-lead">训练完成后可从当前权重断点续训把跟踪误差压进真机门禁，或按失稳/倾角诊断自动调整编排后重训。</p>
           <div class="run-optimize-actions">
             <label class="run-optimize-field" for="run-resume-steps">
-              <span>续训预算</span>
+              <span data-i18n="续训预算">续训预算</span>
               <select id="run-resume-steps">
-                <option value="65536">标准续训 · +65,536 步</option>
-                <option value="503808" selected>正式续训 · +503,808 步（推荐）</option>
-                <option value="1007616">深度续训 · +1,007,616 步</option>
+                <option data-i18n="标准续训 · +65,536 步" value="65536">标准续训 · +65,536 步</option>
+                <option data-i18n="正式续训 · +503,808 步（推荐）" value="503808" selected>正式续训 · +503,808 步（推荐）</option>
+                <option data-i18n="深度续训 · +1,007,616 步" value="1007616">深度续训 · +1,007,616 步</option>
               </select>
             </label>
-            <button type="button" id="run-resume-train" class="run-live-btn-primary">从当前权重断点续训 →</button>
-            <button type="button" id="run-refine-stabilize">按失稳/倾角诊断生成稳态编排 →</button>
-            <button type="button" id="run-refine-nl">带当前编排回工作台自然语言改舞 →</button>
+            <button data-i18n="从当前权重断点续训 →" type="button" id="run-resume-train" class="run-live-btn-primary">从当前权重断点续训 →</button>
+            <button data-i18n="按失稳/倾角诊断生成稳态编排 →" type="button" id="run-refine-stabilize">按失稳/倾角诊断生成稳态编排 →</button>
+            <button data-i18n="带当前编排回工作台自然语言改舞 →" type="button" id="run-refine-nl">带当前编排回工作台自然语言改舞 →</button>
           </div>
           <p id="run-optimize-status" class="run-optimize-status" role="status" aria-live="polite" hidden></p>
           <div id="run-rounds-wrap" class="run-rounds-wrap" hidden>
-            <h3 id="run-rounds-heading">同支舞多轮进化对比</h3>
+            <h3 data-i18n="同支舞多轮进化对比" id="run-rounds-heading">同支舞多轮进化对比</h3>
             <div class="comparison-scroll">
               <table id="run-rounds-table">
-                <caption>同一参考轨迹的多轮训练优化对比</caption>
+                <caption data-i18n="同一参考轨迹的多轮训练优化对比">同一参考轨迹的多轮训练优化对比</caption>
                 <thead>
                   <tr>
-                    <th scope="col">轮次</th>
-                    <th scope="col">训练步数</th>
-                    <th scope="col">轨迹完成度</th>
-                    <th scope="col">峰值倾角</th>
-                    <th scope="col">RMSE 降幅</th>
-                    <th scope="col">上机建议</th>
+                    <th data-i18n="轮次" scope="col">轮次</th>
+                    <th data-i18n="训练步数" scope="col">训练步数</th>
+                    <th data-i18n="轨迹完成度" scope="col">轨迹完成度</th>
+                    <th data-i18n="峰值倾角" scope="col">峰值倾角</th>
+                    <th data-i18n="RMSE 降幅" scope="col">RMSE 降幅</th>
+                    <th data-i18n="上机建议" scope="col">上机建议</th>
                   </tr>
                 </thead>
                 <tbody id="run-rounds-body"></tbody>
@@ -190,173 +196,173 @@
 
         <section id="run-overview-section" class="run-section-overview" aria-labelledby="run-overview-heading">
           <div class="section-heading">
-            <h2 id="run-overview-heading">本轮运行</h2>
-            <span id="run-id-label">等待 Run ID</span>
+            <h2 data-i18n="本轮运行" id="run-overview-heading">本轮运行</h2>
+            <span data-i18n="等待 Run ID" id="run-id-label">等待 Run ID</span>
           </div>
-          <p id="run-summary" class="run-summary-box">尚未取得运行记录。</p>
+          <p data-i18n="尚未取得运行记录。" id="run-summary" class="run-summary-box">尚未取得运行记录。</p>
           <p id="run-artifact-summary" class="run-artifact-summary" hidden></p>
           <p id="run-hardware-readiness" hidden></p>
-          <p><a id="run-policy-download" download hidden>下载本次 ONNX 策略</a></p>
-          <p><a id="run-cpu-bundle-download" download hidden>下载 X5 CPU 完整部署包（.zip）</a></p>
+          <p><a data-i18n="下载本次 ONNX 策略" id="run-policy-download" download hidden>下载本次 ONNX 策略</a></p>
+          <p><a data-i18n="下载 X5 CPU 完整部署包（.zip）" id="run-cpu-bundle-download" download hidden>下载 X5 CPU 完整部署包（.zip）</a></p>
           <section id="run-x5-cpu-panel" aria-labelledby="run-x5-cpu-heading" hidden>
             <div class="section-heading">
-              <h3 id="run-x5-cpu-heading">RDK X5 CPU 部署与零致动推理验收</h3>
-              <span>无需 BPU 量化 · 免装 onnxruntime</span>
+              <h3 data-i18n="RDK X5 CPU 部署与零致动推理验收" id="run-x5-cpu-heading">RDK X5 CPU 部署与零致动推理验收</h3>
+              <span data-i18n="无需 BPU 量化 · 免装 onnxruntime">无需 BPU 量化 · 免装 onnxruntime</span>
             </div>
-            <p>OriginMan 支持 X5 CPU 50 Hz 零额外依赖直接推理（已装 <code>onnxruntime</code> 时优先使用，未装时自动切内置纯 NumPy 推理，误差 &lt; 5e-6，无需联网装包）。可下载上方完整部署包（含本轮 <code>policy.onnx</code>、<code>ref.npz</code>、<code>manifest.json</code>、<code>joint_map.json</code> 与带安全守卫的 <code>act_onnx.py</code>）由讲师现场扶机确认启动，或连接实体 X5 一键体检环境并跑 100 周期零致动时延验收。</p>
+            <p data-i18n="OriginMan 支持 X5 CPU 50 Hz 零额外依赖直接推理（已装 {1} 时优先使用，未装时自动切内置纯 NumPy 推理，误差 &lt; 5e-6，无需联网装包）。可下载上方完整部署包（含本轮 {2}、{3}、{4}、{5} 与带安全守卫的 {6}）由讲师现场扶机确认启动，或连接实体 X5 一键体检环境并跑 100 周期零致动时延验收。">OriginMan 支持 X5 CPU 50 Hz 零额外依赖直接推理（已装 <code>onnxruntime</code> 时优先使用，未装时自动切内置纯 NumPy 推理，误差 &lt; 5e-6，无需联网装包）。可下载上方完整部署包（含本轮 <code>policy.onnx</code>、<code>ref.npz</code>、<code>manifest.json</code>、<code>joint_map.json</code> 与带安全守卫的 <code>act_onnx.py</code>）由讲师现场扶机确认启动，或连接实体 X5 一键体检环境并跑 100 周期零致动时延验收。</p>
             <p class="x5-action-row">
-              <label for="run-x5-device">目标 X5 板卡</label>
-              <select id="run-x5-device"><option value="">尚未加载设备</option></select>
-              <button type="button" id="run-x5-oneclick-preflight" disabled>一键连机体检并预检</button>
-              <button type="button" id="run-x5-refresh">刷新 X5 设备</button>
-              <button type="button" id="run-x5-env-check" disabled>一键体检板端环境</button>
-              <button type="button" id="run-x5-rehearse" disabled>运行 50Hz CPU 零致动验收</button>
-              <button type="button" id="run-x5-stage-preflight" disabled>一键推包到 X5 并只读自检</button>
+              <label data-i18n="目标 X5 板卡" for="run-x5-device">目标 X5 板卡</label>
+              <select id="run-x5-device"><option data-i18n="尚未加载设备" value="">尚未加载设备</option></select>
+              <button data-i18n="一键连机体检并预检" type="button" id="run-x5-oneclick-preflight" disabled>一键连机体检并预检</button>
+              <button data-i18n="刷新 X5 设备" type="button" id="run-x5-refresh">刷新 X5 设备</button>
+              <button data-i18n="一键体检板端环境" type="button" id="run-x5-env-check" disabled>一键体检板端环境</button>
+              <button data-i18n="运行 50Hz CPU 零致动验收" type="button" id="run-x5-rehearse" disabled>运行 50Hz CPU 零致动验收</button>
+              <button data-i18n="一键推包到 X5 并只读自检" type="button" id="run-x5-stage-preflight" disabled>一键推包到 X5 并只读自检</button>
             </p>
             <div id="run-x5-env-bar" class="x5-env-bar" hidden aria-live="polite"></div>
-            <p id="run-x5-status" role="status" aria-live="polite">点击「刷新 X5 设备」查看当前账号已接通的 RDK X5。</p>
-            <div id="run-x5-managed-cockpit" class="x5-managed-cockpit" aria-label="RDK X5 真机托管四步台">
+            <p data-i18n="点击「刷新 X5 设备」查看当前账号已接通的 RDK X5。" id="run-x5-status" role="status" aria-live="polite">点击「刷新 X5 设备」查看当前账号已接通的 RDK X5。</p>
+            <div id="run-x5-managed-cockpit" class="x5-managed-cockpit" aria-label="RDK X5 真机托管四步台" data-i18n-aria-label="RDK X5 真机托管四步台">
               <div class="x5-cockpit-step">
                 <div class="x5-cockpit-head">
-                  <strong>步骤 2 · 18 路零致动被动标定（不动电机，首台真机建议先巡检）</strong>
+                  <strong data-i18n="步骤 2 · 18 路零致动被动标定（不动电机，首台真机建议先巡检）">步骤 2 · 18 路零致动被动标定（不动电机，首台真机建议先巡检）</strong>
                 </div>
                 <p class="x5-action-row">
-                  <button type="button" id="run-x5-calibrate-check" disabled>读取 18 路舵机零位偏差</button>
-                  <button type="button" id="run-x5-calibrate-apply" disabled>安全写回 joint_map.json 并复检</button>
+                  <button data-i18n="读取 18 路舵机零位偏差" type="button" id="run-x5-calibrate-check" disabled>读取 18 路舵机零位偏差</button>
+                  <button data-i18n="安全写回 joint_map.json 并复检" type="button" id="run-x5-calibrate-apply" disabled>安全写回 joint_map.json 并复检</button>
                 </p>
-                <p id="run-x5-calibrate-status" class="x5-cockpit-status" role="status" aria-live="polite">先完成上方「一键推包到 X5 并只读自检」，再按需读取当前真机 18 路舵机零位偏差。</p>
+                <p data-i18n="先完成上方「一键推包到 X5 并只读自检」，再按需读取当前真机 18 路舵机零位偏差。" id="run-x5-calibrate-status" class="x5-cockpit-status" role="status" aria-live="polite">先完成上方「一键推包到 X5 并只读自检」，再按需读取当前真机 18 路舵机零位偏差。</p>
               </div>
               <div class="x5-cockpit-step">
                 <div class="x5-cockpit-head">
-                  <strong>步骤 3 · 现场扶机确认与分级真机运行（safe → staged → full）</strong>
-                  <span id="run-x5-token-status" class="x5-token-pill" data-tone="warn">待自检令牌</span>
+                  <strong data-i18n="步骤 3 · 现场扶机确认与分级真机运行（safe → staged → full）">步骤 3 · 现场扶机确认与分级真机运行（safe → staged → full）</strong>
+                  <span data-i18n="待自检令牌" id="run-x5-token-status" class="x5-token-pill" data-tone="warn">待自检令牌</span>
                 </div>
                 <div class="x5-action-row">
-                  <label for="run-x5-live-mode">执行档位</label>
+                  <label data-i18n="执行档位" for="run-x5-live-mode">执行档位</label>
                   <select id="run-x5-live-mode">
-                    <option value="safe" selected>安全首跑 safe（幅度 25% · 半速 0.5× · 推荐首跑）</option>
-                    <option value="staged">半放权 staged（幅度 60% · 原速 1.0×）</option>
-                    <option value="full">全幅原速 full（幅度 100% · 原速 1.0×）</option>
+                    <option data-i18n="安全首跑 safe（幅度 25% · 半速 0.5× · 推荐首跑）" value="safe" selected>安全首跑 safe（幅度 25% · 半速 0.5× · 推荐首跑）</option>
+                    <option data-i18n="半放权 staged（幅度 60% · 原速 1.0×）" value="staged">半放权 staged（幅度 60% · 原速 1.0×）</option>
+                    <option data-i18n="全幅原速 full（幅度 100% · 原速 1.0×）" value="full">全幅原速 full（幅度 100% · 原速 1.0×）</option>
                   </select>
                 </div>
                 <label class="x5-spotter-label" for="run-x5-spotter-confirm">
                   <input type="checkbox" id="run-x5-spotter-confirm" />
-                  <span>我已在 OriginMan 实体机器人身旁扶稳，确认场地清空且可随时断电（授权 confirm=YES）</span>
+                  <span data-i18n="我已在 OriginMan 实体机器人身旁扶稳，确认场地清空且可随时断电（授权 confirm=YES）">我已在 OriginMan 实体机器人身旁扶稳，确认场地清空且可随时断电（授权 confirm=YES）</span>
                 </label>
                 <div class="x5-action-row">
-                  <button type="button" id="run-x5-live-start" class="run-live-btn-primary" disabled>扶机确认 · 启动真机跳舞</button>
-                  <button type="button" id="run-x5-live-stop" class="x5-estop-btn" disabled>紧急停止 OriginMan</button>
+                  <button data-i18n="扶机确认 · 启动真机跳舞" type="button" id="run-x5-live-start" class="run-live-btn-primary" disabled>扶机确认 · 启动真机跳舞</button>
+                  <button data-i18n="紧急停止 OriginMan" type="button" id="run-x5-live-stop" class="x5-estop-btn" disabled>紧急停止 OriginMan</button>
                 </div>
-                <p id="run-x5-live-status" class="x5-cockpit-status" role="status" aria-live="polite">自检通过并勾选现场扶机确认后，可从安全首跑（safe）启动真机闭环；运行中随时可点红色急停。</p>
+                <p data-i18n="自检通过并勾选现场扶机确认后，可从安全首跑（safe）启动真机闭环；运行中随时可点红色急停。" id="run-x5-live-status" class="x5-cockpit-status" role="status" aria-live="polite">自检通过并勾选现场扶机确认后，可从安全首跑（safe）启动真机闭环；运行中随时可点红色急停。</p>
                 <div id="run-x5-feedback-card" class="x5-feedback-card" role="status" aria-live="polite" hidden>
                   <p id="run-x5-feedback-text"></p>
                   <div class="x5-action-row">
-                    <button type="button" id="run-x5-promote-staged" hidden>首跑稳健 · 切到 staged 半放权再试</button>
-                    <button type="button" id="run-x5-feedback-optimize" hidden>带真机失稳诊断回工作台优化编排重训 →</button>
+                    <button data-i18n="首跑稳健 · 切到 staged 半放权再试" type="button" id="run-x5-promote-staged" hidden>首跑稳健 · 切到 staged 半放权再试</button>
+                    <button data-i18n="带真机失稳诊断回工作台优化编排重训 →" type="button" id="run-x5-feedback-optimize" hidden>带真机失稳诊断回工作台优化编排重训 →</button>
                   </div>
                 </div>
               </div>
             </div>
             <details class="experiment-details" id="run-x5-board-run-details">
-              <summary>板端四步命令与真机回执登记</summary>
+              <summary data-i18n="板端四步命令与真机回执登记">板端四步命令与真机回执登记</summary>
               <p class="x5-action-row">
-                <button type="button" id="run-x5-copy-commands">复制四步命令</button>
+                <button data-i18n="复制四步命令" type="button" id="run-x5-copy-commands">复制四步命令</button>
                 <span id="run-x5-copy-status" role="status" aria-live="polite"></span>
               </p>
-              <pre id="run-x5-commands" class="x5-command-block" tabindex="0" aria-label="RDK X5 板端执行命令">加载完成后显示本轮 X5 板端四步命令。</pre>
+              <pre data-i18n="加载完成后显示本轮 X5 板端四步命令。" id="run-x5-commands" class="x5-command-block" tabindex="0" aria-label="RDK X5 板端执行命令" data-i18n-aria-label="RDK X5 板端执行命令">加载完成后显示本轮 X5 板端四步命令。</pre>
               <p>
-                <label for="run-x5-board-run-device">真机设备标识</label>
-                <input id="run-x5-board-run-device" type="text" placeholder="例如 originman-x5-01" />
+                <label data-i18n="真机设备标识" for="run-x5-board-run-device">真机设备标识</label>
+                <input id="run-x5-board-run-device" type="text" placeholder="例如 originman-x5-01" data-i18n-placeholder="例如 originman-x5-01" />
               </p>
               <p class="x5-action-row">
-                <label for="run-x5-board-run-file">导入 .summary.json 回执文件</label>
+                <label data-i18n="导入 .summary.json 回执文件" for="run-x5-board-run-file">导入 .summary.json 回执文件</label>
                 <input id="run-x5-board-run-file" type="file" accept=".json,.txt" />
               </p>
               <p>
-                <label for="run-x5-board-run-json">或直接粘贴板端 ACT_STOP 行 / .summary.json</label>
-                <textarea id="run-x5-board-run-json" rows="4" placeholder='粘贴 ACT_STOP {...} 或 <csv>.summary.json 全文'></textarea>
+                <label data-i18n="或直接粘贴板端 ACT_STOP 行 / .summary.json" for="run-x5-board-run-json">或直接粘贴板端 ACT_STOP 行 / .summary.json</label>
+                <textarea id="run-x5-board-run-json" rows="4" placeholder='粘贴 ACT_STOP {...} 或 <csv>.summary.json 全文' data-i18n-placeholder='粘贴 ACT_STOP {...} 或 <csv>.summary.json 全文'></textarea>
               </p>
               <p class="x5-action-row">
-                <button type="button" id="run-x5-board-run-submit">登记真机执行回执</button>
-                <button type="button" id="run-x5-board-runs-refresh">刷新本轮真机台账</button>
+                <button data-i18n="登记真机执行回执" type="button" id="run-x5-board-run-submit">登记真机执行回执</button>
+                <button data-i18n="刷新本轮真机台账" type="button" id="run-x5-board-runs-refresh">刷新本轮真机台账</button>
               </p>
               <p id="run-x5-board-run-status" role="status" aria-live="polite"></p>
-              <ul id="run-x5-board-runs-list" hidden aria-label="本轮已登记的真机执行台账"></ul>
+              <ul id="run-x5-board-runs-list" hidden aria-label="本轮已登记的真机执行台账" data-i18n-aria-label="本轮已登记的真机执行台账"></ul>
             </details>
           </section>
           <details class="experiment-details" id="run-logs" hidden>
-            <summary>本轮引擎日志</summary>
+            <summary data-i18n="本轮引擎日志">本轮引擎日志</summary>
             <div class="run-logs-toolbar">
-              <button type="button" id="run-logs-load">读取日志</button>
-              <span id="run-logs-status" class="run-logs-status">展开后自动读取；训练中随页面刷新同步。</span>
+              <button data-i18n="读取日志" type="button" id="run-logs-load">读取日志</button>
+              <span data-i18n="展开后自动读取；训练中随页面刷新同步。" id="run-logs-status" class="run-logs-status">展开后自动读取；训练中随页面刷新同步。</span>
             </div>
-            <pre id="run-logs-output" class="run-logs-terminal" tabindex="0" aria-label="本轮引擎日志">等待读取。</pre>
+            <pre data-i18n="等待读取。" id="run-logs-output" class="run-logs-terminal" tabindex="0" aria-label="本轮引擎日志" data-i18n-aria-label="本轮引擎日志">等待读取。</pre>
           </details>
         </section>
 
         <section id="telemetry-curve-section" class="run-section-telemetry" aria-labelledby="telemetry-curve-heading" hidden>
           <div class="section-heading">
-            <h2 id="telemetry-curve-heading">逐帧跟踪误差与机身倾角曲线</h2>
-            <span id="telemetry-curve-caption">待读取</span>
+            <h2 data-i18n="逐帧跟踪误差与机身倾角曲线" id="telemetry-curve-heading">逐帧跟踪误差与机身倾角曲线</h2>
+            <span data-i18n="待读取" id="telemetry-curve-caption">待读取</span>
           </div>
           <div class="run-logs-toolbar">
-            <button type="button" id="telemetry-curve-load">加载逐帧遥测曲线</button>
-            <span id="telemetry-curve-status" class="run-logs-status" role="status" aria-live="polite">点击读取本次仿真逐帧跟踪 RMSE 与倾角曲线。</span>
+            <button data-i18n="加载逐帧遥测曲线" type="button" id="telemetry-curve-load">加载逐帧遥测曲线</button>
+            <span data-i18n="点击读取本次仿真逐帧跟踪 RMSE 与倾角曲线。" id="telemetry-curve-status" class="run-logs-status" role="status" aria-live="polite">点击读取本次仿真逐帧跟踪 RMSE 与倾角曲线。</span>
           </div>
           <div id="telemetry-charts-grid" class="telemetry-charts-grid" hidden>
             <figure class="telemetry-chart-card">
-              <figcaption id="telemetry-rmse-caption">逐帧关节跟踪误差 RMSE（rad）</figcaption>
-              <svg id="telemetry-rmse-chart" viewBox="0 0 720 180" role="img" aria-label="逐帧关节跟踪误差 RMSE 曲线"></svg>
+              <figcaption data-i18n="逐帧关节跟踪误差 RMSE（rad）" id="telemetry-rmse-caption">逐帧关节跟踪误差 RMSE（rad）</figcaption>
+              <svg id="telemetry-rmse-chart" viewBox="0 0 720 180" role="img" aria-label="逐帧关节跟踪误差 RMSE 曲线" data-i18n-aria-label="逐帧关节跟踪误差 RMSE 曲线"></svg>
             </figure>
             <figure class="telemetry-chart-card">
-              <figcaption id="telemetry-tilt-caption">逐帧机身倾角（°，红虚线为 32° 稳定上限）</figcaption>
-              <svg id="telemetry-tilt-chart" viewBox="0 0 720 180" role="img" aria-label="逐帧机身倾角曲线"></svg>
+              <figcaption data-i18n="逐帧机身倾角（°，红虚线为 32° 稳定上限）" id="telemetry-tilt-caption">逐帧机身倾角（°，红虚线为 32° 稳定上限）</figcaption>
+              <svg id="telemetry-tilt-chart" viewBox="0 0 720 180" role="img" aria-label="逐帧机身倾角曲线" data-i18n-aria-label="逐帧机身倾角曲线"></svg>
             </figure>
           </div>
         </section>
 
         <section id="curve-section" class="run-section-curve" aria-labelledby="curve-heading">
           <div class="section-heading">
-            <h2 id="curve-heading">训练过程曲线</h2>
-            <span id="curve-caption">等待本次 Run 的采样点</span>
+            <h2 data-i18n="训练过程曲线" id="curve-heading">训练过程曲线</h2>
+            <span data-i18n="等待本次 Run 的采样点" id="curve-caption">等待本次 Run 的采样点</span>
           </div>
           <div id="checkpoint-rmse-wrap" class="telemetry-chart-card checkpoint-rmse-wrap" hidden>
             <div class="section-heading">
-              <strong id="checkpoint-rmse-heading">阶段检查点跟踪误差演进（RMSE，越低越好）</strong>
+              <strong data-i18n="阶段检查点跟踪误差演进（RMSE，越低越好）" id="checkpoint-rmse-heading">阶段检查点跟踪误差演进（RMSE，越低越好）</strong>
               <span id="checkpoint-rmse-caption"></span>
             </div>
-            <svg id="checkpoint-rmse-chart" viewBox="0 0 720 180" role="img" aria-label="阶段检查点评测跟踪误差 RMSE 演进曲线"></svg>
+            <svg id="checkpoint-rmse-chart" viewBox="0 0 720 180" role="img" aria-label="阶段检查点评测跟踪误差 RMSE 演进曲线" data-i18n-aria-label="阶段检查点评测跟踪误差 RMSE 演进曲线"></svg>
           </div>
-          <svg id="reward-chart" viewBox="0 0 720 240" role="img" aria-label="本次训练真实上报的奖励曲线" hidden></svg>
-          <p id="curve-empty" class="empty-state">暂无可展示的训练曲线；不会用其他 Run 或示例曲线代替。</p>
+          <svg id="reward-chart" viewBox="0 0 720 240" role="img" aria-label="本次训练真实上报的奖励曲线" data-i18n-aria-label="本次训练真实上报的奖励曲线" hidden></svg>
+          <p data-i18n="暂无可展示的训练曲线；不会用其他 Run 或示例曲线代替。" id="curve-empty" class="empty-state">暂无可展示的训练曲线；不会用其他 Run 或示例曲线代替。</p>
         </section>
 
         <section id="completion-section" class="run-section-completion" aria-labelledby="completion-heading">
-          <h2 id="completion-heading">训练回合完成率</h2>
-          <p id="completion-method">每个采样点统计最近最多 50 个已结束的仿真回合。</p>
-          <svg id="completion-chart" viewBox="0 0 720 240" role="img" aria-label="训练回合完成率" hidden></svg>
-          <p id="completion-empty" class="empty-state">等待本轮已结束的回合采样。</p>
+          <h2 data-i18n="训练回合完成率" id="completion-heading">训练回合完成率</h2>
+          <p data-i18n="每个采样点统计最近最多 50 个已结束的仿真回合。" id="completion-method">每个采样点统计最近最多 50 个已结束的仿真回合。</p>
+          <svg id="completion-chart" viewBox="0 0 720 240" role="img" aria-label="训练回合完成率" data-i18n-aria-label="训练回合完成率" hidden></svg>
+          <p data-i18n="等待本轮已结束的回合采样。" id="completion-empty" class="empty-state">等待本轮已结束的回合采样。</p>
           <p id="completion-caption" hidden></p>
         </section>
         <details id="run-config-details" class="experiment-details run-section-config">
-          <summary>本轮训练配置</summary>
+          <summary data-i18n="本轮训练配置">本轮训练配置</summary>
           <div class="comparison-scroll">
             <table id="run-config-table" hidden>
-              <caption>平台记录的训练配置</caption>
+              <caption data-i18n="平台记录的训练配置">平台记录的训练配置</caption>
               <tbody id="run-config-body"></tbody>
             </table>
           </div>
         </details>
 
         <details id="run-meta-details" class="experiment-details run-section-meta">
-          <summary>运行标识与制品摘要</summary>
+          <summary data-i18n="运行标识与制品摘要">运行标识与制品摘要</summary>
           <dl>
             <dt>Run ID</dt><dd id="run-id-detail">—</dd>
-            <dt>产品 / 任务</dt><dd id="run-task">—</dd>
-            <dt>模型 ID</dt><dd id="run-model-id">—</dd>
-            <dt>训练轨迹 SHA-256</dt><dd id="run-trajectory-sha">—</dd>
-            <dt>Worker 轨迹文件 SHA-256</dt><dd id="run-reference-file-sha">—</dd>
-            <dt>策略 SHA-256</dt><dd id="run-policy-sha">—</dd>
+            <dt data-i18n="产品 / 任务">产品 / 任务</dt><dd id="run-task">—</dd>
+            <dt data-i18n="模型 ID">模型 ID</dt><dd id="run-model-id">—</dd>
+            <dt data-i18n="训练轨迹 SHA-256">训练轨迹 SHA-256</dt><dd id="run-trajectory-sha">—</dd>
+            <dt data-i18n="Worker 轨迹文件 SHA-256">Worker 轨迹文件 SHA-256</dt><dd id="run-reference-file-sha">—</dd>
+            <dt data-i18n="策略 SHA-256">策略 SHA-256</dt><dd id="run-policy-sha">—</dd>
           </dl>
         </details>
         </div>

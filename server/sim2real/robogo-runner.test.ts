@@ -7,9 +7,18 @@ import {
   normalizeRunnerUrl,
   requestRobogoTraining,
   requestRobogoTrainingStatus,
+  resolvedTaskPack,
 } from './robogo-runner.js';
 
 describe('RoboGo Sim2Real runner adapter', () => {
+  it('embeds a declared task pack, leaves an unknown id alone and refuses a pack that does not resolve', () => {
+    expect(resolvedTaskPack('originbot-physics-navigation')?.recommendedEngine).toBe('mjx-ppo');
+    // No declarative pack carries this id (a remote or legacy task): nothing to embed.
+    expect(resolvedTaskPack('remote-task-42')).toBeNull();
+    // The pack exists but its engine id is unknown: silently embedding nothing
+    // would make the worker train its default task under the declared name.
+    expect(() => resolvedTaskPack('goal-navigation-clear-arena')).toThrow(/recommendedEngine/);
+  });
   it('requires HTTPS for RoboGo, while local adapters explicitly opt into private HTTP', () => {
     expect(() => normalizeRunnerUrl('http://127.0.0.1:19090/train')).toThrow(
       'sim2real_robogo_runner_url_must_be_https',

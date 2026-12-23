@@ -8,6 +8,7 @@
  * live WebGL2 canvas + original audio into a synchronized WebM/MP4 MV.
  */
 
+import { t as tr } from './i18n/originman-bgm-choreo.i18n.mjs';
 import {
   clamp,
   compileOriginmanTrajectory,
@@ -151,9 +152,9 @@ export async function analyzeAudioBuffer(audioBuffer) {
 
 /** Built-in synth beat presets so users can immediately generate BGM choreo + MV without uploading MP3s. */
 export const SYNTH_BGM_PRESETS = Object.freeze([
-  { id: 'cyber-groove-112', label: '赛博电音 · 112 BPM（8秒）', bpm: 112, durationSec: 8 },
-  { id: 'funk-bounce-98', label: '复古放克 · 98 BPM（8秒）', bpm: 98, durationSec: 8 },
-  { id: 'hyper-pop-128', label: '高能副歌 · 128 BPM（8秒）', bpm: 128, durationSec: 8 },
+  { id: 'cyber-groove-112', label: tr('赛博电音 · 112 BPM（8秒）'), bpm: 112, durationSec: 8 },
+  { id: 'funk-bounce-98', label: tr('复古放克 · 98 BPM（8秒）'), bpm: 98, durationSec: 8 },
+  { id: 'hyper-pop-128', label: tr('高能副歌 · 128 BPM（8秒）'), bpm: 128, durationSec: 8 },
 ]);
 
 export function synthesizePcmTrack({ bpm = 112, durationSec = 8, sampleRate = 22050 } = {}) {
@@ -206,12 +207,12 @@ export function createSynthAudioBuffer(audioCtx, preset = SYNTH_BGM_PRESETS[0]) 
 }
 
 const SECTION_STYLES = [
-  { id: 'alternating-arms', label: '交替摆臂', energy: 'verse' },
-  { id: 'weight-shift', label: '节拍换重心', energy: 'verse' },
-  { id: 'arms-overhead', label: '副歌高举欢呼', energy: 'chorus' },
-  { id: 'cross-and-open', label: '交叉爆发展开', energy: 'chorus' },
-  { id: 'squat-rise', label: '律动下蹲起立', energy: 'chorus' },
-  { id: 'single-arm-wave', label: '收尾挥手致意', energy: 'outro' },
+  { id: 'alternating-arms', label: tr('交替摆臂'), energy: 'verse' },
+  { id: 'weight-shift', label: tr('节拍换重心'), energy: 'verse' },
+  { id: 'arms-overhead', label: tr('副歌高举欢呼'), energy: 'chorus' },
+  { id: 'cross-and-open', label: tr('交叉爆发展开'), energy: 'chorus' },
+  { id: 'squat-rise', label: tr('律动下蹲起立'), energy: 'chorus' },
+  { id: 'single-arm-wave', label: tr('收尾挥手致意'), energy: 'outro' },
 ];
 
 /**
@@ -365,10 +366,10 @@ export function composeBgmChoreography(analysis, { maxDurationSec = 10, catalogM
  */
 export function startStageMvRecording({ canvas, audioCtx, audioBuffer, durationSec, onTick = () => {} }) {
   if (!canvas || typeof canvas.captureStream !== 'function') {
-    throw new Error('当前浏览器不支持 Canvas 视频流捕获。');
+    throw new Error(tr('当前浏览器不支持 Canvas 视频流捕获。'));
   }
   if (typeof globalThis.MediaRecorder !== 'function') {
-    throw new Error('当前浏览器不支持 MediaRecorder 音画混流导出。');
+    throw new Error(tr('当前浏览器不支持 MediaRecorder 音画混流导出。'));
   }
 
   const videoStream = canvas.captureStream(30);
@@ -425,7 +426,7 @@ export function startStageMvRecording({ canvas, audioCtx, audioBuffer, durationS
   const finished = new Promise((resolve, reject) => {
     recorder.onerror = (err) => {
       cleanupStreams();
-      reject(err?.error || new Error('音画录制中断'));
+      reject(err?.error || new Error(tr('音画录制中断')));
     };
     recorder.onstop = () => {
       cleanupStreams();

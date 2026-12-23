@@ -1719,6 +1719,30 @@ export async function connectAuthenticatedCore({
       );
       return { ...result, workspaceAccountId: accountId };
     },
+    async readTaskScoreboard(args = {}, { signal } = {}) {
+      const { accountId, cookie } = await verifiedWorkspaceSession();
+      const params = new URLSearchParams();
+      if (typeof args?.taskId === 'string' && args.taskId.trim())
+        params.set('taskId', args.taskId.trim());
+      const value = await readWorkspaceJson(
+        params.toString() ? `/tasks/scoreboard?${params.toString()}` : '/tasks/scoreboard',
+        signal,
+        accountId,
+        {},
+        cookie,
+      );
+      // The platform's read model passes through untouched: its numbers, null
+      // verdicts and mock flags are the evidence, and re-deriving any of them
+      // here would be a claim the archived runs never made.
+      return {
+        ok: true,
+        total: value.total,
+        tasks: Array.isArray(value.tasks) ? value.tasks : [],
+        runsConsidered: value.runsConsidered,
+        runsWithoutEvaluation: value.runsWithoutEvaluation,
+        workspaceAccountId: accountId,
+      };
+    },
     async submitOriginmanMotion(args, { signal, expectedAccountId } = {}) {
       const { accountId, cookie } = await verifiedWorkspaceSession();
       assertMotionAccount(accountId, expectedAccountId);

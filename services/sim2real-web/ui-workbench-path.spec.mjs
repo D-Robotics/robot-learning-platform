@@ -281,10 +281,46 @@ await page.waitForURL(
   (url) => url.searchParams.get('robot') === 'originman' && url.hash === '#simulate',
 );
 await page.locator('#studio-originman-dance').waitFor({ state: 'visible' });
+// The studio offers four deliberate entry modes, asserted by their own markers
+// so an added or removed entry fails here instead of passing on a stale count.
+const studioMobile = await page.evaluate(() => {
+  const viewportWidth = window.innerWidth;
+  const describe = (element) =>
+    `${element.tagName.toLowerCase()}${element.id ? `#${element.id}` : ''}.${String(
+      element.className?.baseVal ?? element.className ?? '',
+    ).slice(0, 48)}`;
+  const past = [...document.querySelectorAll('body *')].filter((element) => {
+    const box = element.getBoundingClientRect();
+    return (box.width > 0 || box.height > 0) && box.right > viewportWidth + 1;
+  });
+  return {
+    entries: [...document.querySelectorAll('#studio-originman-dance .studio-originman-link')].map(
+      (link) =>
+        `${link.getAttribute('data-studio-reference-mode')}:${link.getAttribute('data-studio-reference-focus')}`,
+    ),
+    scrollWidth: document.documentElement.scrollWidth,
+    viewportWidth,
+    // Deepest elements past the viewport: what actually makes the page wide.
+    overflowers: past
+      .filter(
+        (element) =>
+          ![...element.children].some(
+            (child) => child.getBoundingClientRect().right > viewportWidth + 1,
+          ),
+      )
+      .slice(0, 5)
+      .map(
+        (element) =>
+          `${describe(element)} right=${Math.round(element.getBoundingClientRect().right)}`,
+      ),
+  };
+});
 record(
   'the mobile consolidated OriginMan studio renders without horizontal overflow',
-  (await page.locator('#studio-originman-dance .studio-originman-link').count()) === 3 &&
-    (await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)),
+  JSON.stringify(studioMobile.entries) ===
+    JSON.stringify(['blocks:nl', 'preset:null', 'blocks:null', 'upload:null']) &&
+    studioMobile.scrollWidth <= studioMobile.viewportWidth + 1,
+  `entries=${JSON.stringify(studioMobile.entries)} scrollWidth=${studioMobile.scrollWidth} viewport=${studioMobile.viewportWidth} past=${studioMobile.overflowers.join(' | ')}`,
 );
 
 record(
@@ -319,6 +355,122 @@ await page.evaluate(() => {
   window.location.hash = '#overview';
 });
 await context.close();
+
+// ---- i18n pilot: the robot catalog view in English ----
+// The language is a stored preference, so it is set before the page loads,
+// the way a returning visitor gets it, and then switched back through the
+// control the page offers.
+const englishContext = await browser.newContext({
+  viewport: { width: 1440, height: 900 },
+  locale: 'zh-CN',
+  reducedMotion: 'reduce',
+});
+// The init script runs again on every load, the one after switching included:
+// it seeds the preference once and leaves the visitor's later choice alone.
+await englishContext.addInitScript(() => {
+  if (window.localStorage.getItem('rdk-sim2real-ui-lang') === null) {
+    window.localStorage.setItem('rdk-sim2real-ui-lang', 'en');
+  }
+});
+const englishPage = await englishContext.newPage();
+const englishErrors = [];
+englishPage.on('pageerror', (error) =>
+  englishErrors.push(String(error?.message ?? error).slice(0, 200)),
+);
+await englishPage.goto(BASE, { waitUntil: 'domcontentloaded' });
+await englishPage.evaluate(() => {
+  window.location.hash = '#robots';
+});
+await englishPage
+  .waitForFunction(
+    () =>
+      document.querySelector('#robot-catalog-title')?.textContent ===
+      'Robots supported by the platform',
+    { timeout: 15_000 },
+  )
+  .catch(() => {});
+await englishPage
+  .waitForFunction(
+    () => document.querySelector('#robot-catalog-state')?.textContent !== 'Not loaded',
+    { timeout: 15_000 },
+  )
+  .catch(() => {});
+const english = await englishPage.evaluate(() => {
+  const cjk = /[\u3400-\u9fff]/;
+  const chrome = [
+    '#robot-catalog-title',
+    '#robot-catalog-toolbar',
+    '#robot-catalog-reload',
+    '#robot-scoreboard-title',
+  ];
+  return {
+    uiLang: document.documentElement.getAttribute('data-ui-lang'),
+    pageLang: document.documentElement.getAttribute('lang'),
+    title: document.querySelector('#robot-catalog-title')?.textContent ?? '',
+    chromeStillChinese: chrome.filter((selector) => {
+      const node = document.querySelector(selector);
+      if (!node) return true;
+      // A `data-i18n-locked` subtree is untranslated on purpose (the name of
+      // each language in its own words).
+      const copy = node.cloneNode(true);
+      copy.querySelectorAll('[data-i18n-locked]').forEach((locked) => locked.remove());
+      return cjk.test(copy.textContent ?? '');
+    }),
+    scrollWidth: document.documentElement.scrollWidth,
+    viewport: window.innerWidth,
+  };
+});
+await englishPage.setViewportSize({ width: 390, height: 844 });
+await englishPage.waitForTimeout(500);
+const englishMobile = await englishPage.evaluate(() => ({
+  scrollWidth: document.documentElement.scrollWidth,
+  viewport: window.innerWidth,
+}));
+record(
+  'the robot catalog renders in English from the stored preference',
+  english.uiLang === 'en' &&
+    english.pageLang === 'en' &&
+    english.title === 'Robots supported by the platform',
+  JSON.stringify(english),
+);
+record(
+  'the translated view carries no leftover Chinese in its chrome',
+  english.chromeStillChinese.length === 0,
+  english.chromeStillChinese.join(' | ') || 'none',
+);
+record(
+  'the English robot catalog does not overflow horizontally',
+  english.scrollWidth <= english.viewport + 1 &&
+    englishMobile.scrollWidth <= englishMobile.viewport + 1,
+  `wide=${english.scrollWidth}/${english.viewport} mobile=${englishMobile.scrollWidth}/${englishMobile.viewport}`,
+);
+await englishPage.setViewportSize({ width: 1440, height: 900 });
+// The page-wide switch reads the page again in the other language.
+await Promise.all([
+  englishPage.waitForNavigation({ waitUntil: 'domcontentloaded' }),
+  englishPage.click('[data-i18n-switch]'),
+]);
+await englishPage
+  .waitForFunction(
+    () => document.querySelector('#robot-catalog-title')?.textContent === '平台支持的机器人',
+    { timeout: 10_000 },
+  )
+  .catch(() => {});
+const backToChinese = await englishPage.evaluate(() => ({
+  title: document.querySelector('#robot-catalog-title')?.textContent ?? '',
+  stored: window.localStorage.getItem('rdk-sim2real-ui-lang'),
+}));
+record(
+  'switching back through the control restores Chinese and keeps the choice',
+  backToChinese.title === '平台支持的机器人' && backToChinese.stored === 'zh-CN',
+  JSON.stringify(backToChinese),
+);
+record(
+  'no uncaught script errors in the English view',
+  englishErrors.length === 0,
+  englishErrors.slice(0, 3).join(' | ') || 'none',
+);
+await englishContext.close();
 await browser.close();
 
 const failed = checks.filter((c) => !c.ok);

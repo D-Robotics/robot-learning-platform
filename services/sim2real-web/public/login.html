@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>登录 · RDK Robot Learning Platform</title>
+<title data-i18n="登录 · RDK Robot Learning Platform">登录 · RDK Robot Learning Platform</title>
+<link rel="icon" type="image/svg+xml" href="./favicon.svg" />
 <script src="./theme-boot.js?v=2"></script>
 <link rel="stylesheet" href="./tokens.css?v=4">
 <link rel="stylesheet" href="./login-register.css?v=1">
@@ -137,61 +138,67 @@
 </style>
 </head>
 <body>
-<button class="login-theme-toggle" type="button" data-theme-toggle aria-label="切换明暗主题" title="切换明暗主题">◐</button>
+<button class="login-theme-toggle" type="button" data-theme-toggle aria-label="切换明暗主题" data-i18n-aria-label="切换明暗主题" title="切换明暗主题" data-i18n-title="切换明暗主题">◐</button>
 <main class="backdrop-card" aria-labelledby="login-title">
-  <section class="intro" aria-label="平台介绍">
+  <section class="intro" aria-label="平台介绍" data-i18n-aria-label="平台介绍">
     <div class="intro-logo" aria-hidden="true">D</div>
     <div>
       <p class="intro-brand">RDK ROBOT LEARNING PLATFORM</p>
-      <h2 class="intro-title">仿真、训练到真机部署，<br>一次登录全程打通。</h2>
+      <h2 data-i18n="仿真、训练到真机部署，{1}一次登录全程打通。" class="intro-title">仿真、训练到真机部署，<br>一次登录全程打通。</h2>
     </div>
     <ul class="intro-points">
-      <li>浏览器 MuJoCo 仿真与轨迹录制，训练记录随账号留存</li>
-      <li>多引擎强化学习训练，策略制品签发与受控部署</li>
-      <li>真机评测证据全链路可溯，部署有审批与回滚</li>
+      <li data-i18n="浏览器 MuJoCo 仿真与轨迹录制，训练记录随账号留存">浏览器 MuJoCo 仿真与轨迹录制，训练记录随账号留存</li>
+      <li data-i18n="多引擎强化学习训练，策略制品签发与受控部署">多引擎强化学习训练，策略制品签发与受控部署</li>
+      <li data-i18n="真机评测证据全链路可溯，部署有审批与回滚">真机评测证据全链路可溯，部署有审批与回滚</li>
     </ul>
   </section>
   <section class="panel">
-    <h1 id="login-title">登录工作台</h1>
-    <p class="sub">使用 User Center 账号继续你的机器人学习工作区。</p>
+    <h1 data-i18n="登录工作台" id="login-title">登录工作台</h1>
+    <p data-i18n="使用 User Center 账号继续你的机器人学习工作区。" class="sub">使用 User Center 账号继续你的机器人学习工作区。</p>
     <p class="error" id="error" role="alert"></p>
     <form id="form" method="post" action="#" autocomplete="on">
-      <label for="userName">账号</label>
-      <input id="userName" name="userName" type="text" required autocomplete="username" spellcheck="false" placeholder="手机号 / 邮箱 / 账号">
-      <label for="password">密码</label>
-      <input id="password" name="password" type="password" required autocomplete="current-password" placeholder="请输入密码">
-      <button type="submit" id="submit" class="submit">登 录</button>
+      <label data-i18n="账号" for="userName">账号</label>
+      <input id="userName" name="userName" type="text" required autocomplete="username" spellcheck="false" placeholder="手机号 / 邮箱 / 账号" data-i18n-placeholder="手机号 / 邮箱 / 账号">
+      <label data-i18n="密码" for="password">密码</label>
+      <input id="password" name="password" type="password" required autocomplete="current-password" placeholder="请输入密码" data-i18n-placeholder="请输入密码">
+      <button data-i18n="登 录" type="submit" id="submit" class="submit">登 录</button>
     </form>
 
     <!-- 邀请码注册：入口默认隐藏，仅当 GET ./api/v1/duck/auth/registration 返回
          mode=invite 时由 login.js 显示（见 docs/invite-registration.md）。
          显隐一律用 hidden 属性，不写内联样式，遵守 CSP。 -->
     <p class="sso register-entry" id="register-entry" hidden>
-      <button type="button" class="link-button" id="register-toggle" aria-expanded="false" aria-controls="register-panel">使用邀请码注册账号 →</button>
+      <button data-i18n="使用邀请码注册账号 →" type="button" class="link-button" id="register-toggle" aria-expanded="false" aria-controls="register-panel">使用邀请码注册账号 →</button>
     </p>
     <section class="register-panel" id="register-panel" aria-labelledby="register-title" hidden>
       <form id="register-form" class="register-form" novalidate>
-        <h2 class="register-title" id="register-title">使用邀请码注册</h2>
-        <p class="register-sub">注册完成后仍从本页登录；项目与数据按账号隔离。</p>
-        <label for="register-username">用户名</label>
-        <input id="register-username" name="username" type="text" autocomplete="username" spellcheck="false" autocapitalize="none" maxlength="32" aria-describedby="register-username-hint" placeholder="3–32 位小写字母、数字、_ . -">
-        <p class="hint" id="register-username-hint">只能包含小写字母、数字、下划线、点和短横线，注册后不可修改。</p>
-        <label for="register-password">密码</label>
-        <input id="register-password" name="password" type="password" autocomplete="new-password" minlength="10" maxlength="256" aria-describedby="register-password-hint" placeholder="至少 10 位">
-        <p class="hint" id="register-password-hint">至少 10 位，不能与用户名相同，请勿使用常见弱密码。</p>
-        <label for="register-invite">邀请码</label>
+        <h2 data-i18n="使用邀请码注册" class="register-title" id="register-title">使用邀请码注册</h2>
+        <p data-i18n="注册完成后仍从本页登录；项目与数据按账号隔离。" class="register-sub">注册完成后仍从本页登录；项目与数据按账号隔离。</p>
+        <label data-i18n="用户名" for="register-username">用户名</label>
+        <input id="register-username" name="username" type="text" autocomplete="username" spellcheck="false" autocapitalize="none" maxlength="32" aria-describedby="register-username-hint" placeholder="3–32 位小写字母、数字、_ . -" data-i18n-placeholder="3–32 位小写字母、数字、_ . -">
+        <p data-i18n="只能包含小写字母、数字、下划线、点和短横线，注册后不可修改。" class="hint" id="register-username-hint">只能包含小写字母、数字、下划线、点和短横线，注册后不可修改。</p>
+        <label data-i18n="密码" for="register-password">密码</label>
+        <input id="register-password" name="password" type="password" autocomplete="new-password" minlength="10" maxlength="256" aria-describedby="register-password-hint" placeholder="至少 10 位" data-i18n-placeholder="至少 10 位">
+        <p data-i18n="至少 10 位，不能与用户名相同，请勿使用常见弱密码。" class="hint" id="register-password-hint">至少 10 位，不能与用户名相同，请勿使用常见弱密码。</p>
+        <label data-i18n="邀请码" for="register-invite">邀请码</label>
         <input id="register-invite" name="inviteCode" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="32" aria-describedby="register-invite-hint" placeholder="XXXX-XXXX-XXXX">
-        <p class="hint" id="register-invite-hint">向管理员索取。每个邀请码只能使用一次，并决定账号的角色。</p>
-        <button type="submit" id="register-submit" class="submit">注 册</button>
+        <p data-i18n="向管理员索取。每个邀请码只能使用一次，并决定账号的角色。" class="hint" id="register-invite-hint">向管理员索取。每个邀请码只能使用一次，并决定账号的角色。</p>
+        <button data-i18n="注 册" type="submit" id="register-submit" class="submit">注 册</button>
       </form>
-      <p class="sso"><button type="button" class="link-button" id="register-back">← 返回登录</button></p>
+      <p class="sso"><button data-i18n="← 返回登录" type="button" class="link-button" id="register-back">← 返回登录</button></p>
     </section>
     <p class="register-status" id="register-status" role="status" hidden></p>
-    <p class="sso"><a id="sso-link" href="./api/sim2real/auth/uc/login">使用企业 SSO 授权登录 →</a></p>
-    <p class="sso sso-secondary"><a href="./">← 返回工作台（继续游客试玩）</a></p>
-    <p class="foot">登录视为您已同意平台的使用条款与隐私政策<br>RDK Robot Learning Platform · Robot Learning Workbench</p>
+    <p class="sso"><a data-i18n="使用企业 SSO 授权登录 →" id="sso-link" href="./api/sim2real/auth/uc/login">使用企业 SSO 授权登录 →</a></p>
+    <p class="sso sso-secondary"><a data-i18n="← 返回工作台（继续游客试玩）" href="./">← 返回工作台（继续游客试玩）</a></p>
+    <p data-i18n="登录视为您已同意平台的使用条款与隐私政策{1}RDK Robot Learning Platform · Robot Learning Workbench" class="foot">登录视为您已同意平台的使用条款与隐私政策<br>RDK Robot Learning Platform · Robot Learning Workbench</p>
   </section>
 </main>
+<!-- i18n:scripts:start (regenerate with: npm run i18n -- html <page>) -->
+<script defer src="./i18n.js?v=2"></script>
+<script defer src="./i18n/login.html.i18n.js?v=1"></script>
+<script defer src="./i18n/theme-boot.i18n.js?v=1"></script>
+<script defer src="./i18n/login.i18n.js?v=1"></script>
+<!-- i18n:scripts:end -->
 <script src="./login.js?v=2" defer></script>
 </body>
 </html>

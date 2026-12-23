@@ -8,75 +8,76 @@
  * → deployment with copy-link and JSON export.
  */
 
+import { t } from './i18n/object-detail-page.i18n.mjs';
 const TYPE_LABELS = Object.freeze({
-  project: '项目',
-  dataset: '数据集',
-  run: '训练运行',
-  artifact: '模型制品',
-  evaluation: '评测',
-  deployment: '部署',
+  project: t('项目'),
+  dataset: t('数据集'),
+  run: t('训练运行'),
+  artifact: t('模型制品'),
+  evaluation: t('评测'),
+  deployment: t('部署'),
 });
 
 const STATUS_LABELS = Object.freeze({
-  registered: '已登记',
-  ready: '已就绪',
-  revoked: '已吊销',
-  queued: '排队中',
-  running: '运行中',
-  completed: '已完成',
-  failed: '失败',
-  blocked: '已阻断',
-  cancelled: '已取消',
-  pending: '待处理',
-  passed: '已通过',
-  invalid: '无效',
-  draft: '草稿',
-  validated: '已校验',
-  published: '已发布',
-  planned: '已计划',
+  registered: t('已登记'),
+  ready: t('已就绪'),
+  revoked: t('已吊销'),
+  queued: t('排队中'),
+  running: t('运行中'),
+  completed: t('已完成'),
+  failed: t('失败'),
+  blocked: t('已阻断'),
+  cancelled: t('已取消'),
+  pending: t('待处理'),
+  passed: t('已通过'),
+  invalid: t('无效'),
+  draft: t('草稿'),
+  validated: t('已校验'),
+  published: t('已发布'),
+  planned: t('已计划'),
 });
 
 const FIELD_LABELS = Object.freeze({
   id: 'ID',
-  name: '名称',
-  slug: '标识',
-  description: '描述',
-  status: '状态',
-  version: '版本',
-  format: '格式',
-  uri: '地址',
+  name: t('名称'),
+  slug: t('标识'),
+  description: t('描述'),
+  status: t('状态'),
+  version: t('版本'),
+  format: t('格式'),
+  uri: t('地址'),
   sha256: 'SHA-256',
-  sizeBytes: '大小（字节）',
-  sampleCount: '样本数',
-  sourceRunId: '来源 Run',
-  runId: '所属 Run',
-  modelId: '模型',
-  projectId: '项目',
-  artifactId: '制品',
-  evaluationId: '评测',
-  datasetIds: '数据集',
-  modelIds: '模型列表',
-  contractId: '契约',
-  contractIds: '契约列表',
-  taskId: '任务',
-  tags: '标签',
-  createdAt: '创建时间',
-  updatedAt: '更新时间',
-  finishedAt: '完成时间',
-  summary: '摘要',
-  attested: '已认证',
-  stale: '已过期',
-  mock: '协议演示',
-  backend: '后端',
-  deviceId: '设备',
-  targetPlatform: '目标平台',
-  mode: '模式',
-  role: '角色',
-  kind: '种类',
-  artifactSha256: '制品摘要',
-  evaluationIds: '评测列表',
-  source: '来源',
-  label: '标签',
+  sizeBytes: t('大小（字节）'),
+  sampleCount: t('样本数'),
+  sourceRunId: t('来源 Run'),
+  runId: t('所属 Run'),
+  modelId: t('模型'),
+  projectId: t('项目'),
+  artifactId: t('制品'),
+  evaluationId: t('评测'),
+  datasetIds: t('数据集'),
+  modelIds: t('模型列表'),
+  contractId: t('契约'),
+  contractIds: t('契约列表'),
+  taskId: t('任务'),
+  tags: t('标签'),
+  createdAt: t('创建时间'),
+  updatedAt: t('更新时间'),
+  finishedAt: t('完成时间'),
+  summary: t('摘要'),
+  attested: t('已认证'),
+  stale: t('已过期'),
+  mock: t('协议演示'),
+  backend: t('后端'),
+  deviceId: t('设备'),
+  targetPlatform: t('目标平台'),
+  mode: t('模式'),
+  role: t('角色'),
+  kind: t('种类'),
+  artifactSha256: t('制品摘要'),
+  evaluationIds: t('评测列表'),
+  source: t('来源'),
+  label: t('标签'),
 });
 
 const TYPE_ORDER = ['project', 'dataset', 'run', 'artifact', 'evaluation', 'deployment'];
@@ -111,7 +112,7 @@ function showError(message) {
   error.textContent = message;
   error.hidden = !message;
   if (message) {
-    setText('object-connection-status', '读取失败');
+    setText('object-connection-status', t('读取失败'));
     const content = $('object-content');
     if (content) content.hidden = true;
   }
@@ -127,7 +128,7 @@ function showLogin() {
       link.href = './login?returnTo=' + encodeURIComponent(returnTo);
     }
   }
-  setText('object-connection-status', '需要登录');
+  setText('object-connection-status', t('需要登录'));
 }
 
 async function api(path) {
@@ -143,7 +144,7 @@ async function api(path) {
     throw error;
   }
   if (!response.ok || !payload || payload.ok === false) {
-    const error = new Error(payload?.message || payload?.error || `请求失败（HTTP ${response.status}）`);
+    const error = new Error(payload?.message || payload?.error || t('请求失败（HTTP {status}）', { status: response.status }));
     error.status = response.status;
     throw error;
   }
@@ -167,7 +168,7 @@ function formatValue(value) {
   if (Array.isArray(value)) {
     return value.length ? value.map((item) => formatValue(item)).join('、') : '—';
   }
-  if (typeof value === 'boolean') return value ? '是' : '否';
+  if (typeof value === 'boolean') return value ? t('是') : t('否');
   if (typeof value === 'object') return JSON.stringify(value);
   return String(value);
 }
@@ -246,7 +247,7 @@ async function loadLineage(object) {
 }
 
 function renderSummary(object) {
-  setText('object-kind', TYPE_LABELS[type] + ' · 对象详情');
+  setText('object-kind', TYPE_LABELS[type] + t(' · 对象详情'));
   setText('object-title', objectDisplayName(type, object));
   setText('object-subtitle', `${TYPE_LABELS[type]} · ${id}`);
   setText('object-type-label', TYPE_LABELS[type]);
@@ -258,16 +259,16 @@ function renderSummary(object) {
   if (next) {
     if (type === 'run') {
       next.href = objectHref('run', id);
-      next.textContent = '查看运行曲线与详情 →';
+      next.textContent = t('查看运行曲线与详情 →');
     } else if (type === 'project') {
       next.href = './#train/configure';
-      next.textContent = '回到训练配置 →';
+      next.textContent = t('回到训练配置 →');
     } else if (type === 'dataset') {
       next.href = './#simulate/simulate';
-      next.textContent = '回到仿真与录制 →';
+      next.textContent = t('回到仿真与录制 →');
     } else {
       next.href = './#deploy/preflight';
-      next.textContent = '打开设备与发布 →';
+      next.textContent = t('打开设备与发布 →');
     }
   }
 }
@@ -279,9 +280,9 @@ function renderFields(object) {
   const keys = Object.keys(FIELD_LABELS).filter((key) => object && object[key] !== undefined);
   if (!keys.length) {
     const dt = document.createElement('dt');
-    dt.textContent = '字段';
+    dt.textContent = t('字段');
     const dd = document.createElement('dd');
-    dd.textContent = '该对象没有可展示的字段。';
+    dd.textContent = t('该对象没有可展示的字段。');
     list.append(dt, dd);
     return;
   }
@@ -316,12 +317,12 @@ function lineageNode(step, kind, item, current) {
   if (current) {
     const here = document.createElement('span');
     here.className = 'lineage-here';
-    here.textContent = '当前对象';
+    here.textContent = t('当前对象');
     li.append(here);
   } else {
     const link = document.createElement('a');
     link.href = objectHref(kind, item.id);
-    link.textContent = '查看 →';
+    link.textContent = t('查看 →');
     li.append(link);
   }
   return li;
@@ -335,7 +336,6 @@ function renderLineage(object, lineage) {
   const buckets = [];
   if (type === 'project') buckets.push({ kind: 'project', items: [object] });
   else if (lineage?.project) buckets.push({ kind: 'project', items: [lineage.project] });
-  else if (type === 'project' && object) buckets.push({ kind: 'project', items: [object] });
 
   if (type === 'dataset') buckets.push({ kind: 'dataset', items: [object] });
   else if (Array.isArray(lineage?.datasets) && lineage.datasets.length) {
@@ -375,8 +375,8 @@ function renderLineage(object, lineage) {
   const total = buckets.reduce((sum, bucket) => sum + bucket.items.length, 0);
   if (note) {
     note.textContent = total
-      ? `共 ${total} 个关联对象；点击任一节点可继续沿血缘回溯或前进。`
-      : '暂时读不到血缘信息；对象本身仍可正常查看。';
+      ? t('共 {total} 个关联对象；点击任一节点可继续沿血缘回溯或前进。', { total })
+      : t('暂时读不到血缘信息；对象本身仍可正常查看。');
   }
 }
 
@@ -387,7 +387,7 @@ function renderRelated(object, lineage) {
   const groups = [];
   for (const kind of TYPE_ORDER) {
     const key = LINEAGE_KEYS[kind];
-    let items = [];
+    let items;
     if (kind === type) items = [object];
     else if (kind === 'project') items = lineage?.project ? [lineage.project] : [];
     else if (kind === 'run') items = lineage?.runs || (lineage?.run ? [lineage.run] : []);
@@ -398,7 +398,7 @@ function renderRelated(object, lineage) {
   if (!groups.length) {
     const empty = document.createElement('p');
     empty.className = 'small-note';
-    empty.textContent = '暂无关联对象。';
+    empty.textContent = t('暂无关联对象。');
     host.append(empty);
     return;
   }
@@ -419,7 +419,7 @@ function renderRelated(object, lineage) {
       meta.textContent = `${statusLabel(item.status)} · ${String(item.id).slice(0, 12)}`;
       const link = document.createElement('a');
       link.href = objectHref(group.kind, item.id);
-      link.textContent = group.kind === type && item.id === id ? '当前' : '打开 →';
+      link.textContent = group.kind === type && item.id === id ? t('当前') : t('打开 →');
       li.append(name, meta, link);
       list.append(li);
     }
@@ -434,7 +434,7 @@ function wireActions() {
     const status = $('object-copy-status');
     try {
       await navigator.clipboard.writeText(window.location.href);
-      if (status) status.textContent = '链接已复制，可直接发给同事。';
+      if (status) status.textContent = t('链接已复制，可直接发给同事。');
     } catch {
       const area = document.createElement('textarea');
       area.value = window.location.href;
@@ -445,7 +445,7 @@ function wireActions() {
       area.select();
       const ok = document.execCommand('copy');
       area.remove();
-      if (status) status.textContent = ok ? '链接已复制，可直接发给同事。' : '复制失败，请手动复制地址栏链接。';
+      if (status) status.textContent = ok ? t('链接已复制，可直接发给同事。') : t('复制失败，请手动复制地址栏链接。');
     }
   });
 
@@ -464,20 +464,20 @@ function wireActions() {
     link.remove();
     URL.revokeObjectURL(url);
     const status = $('object-copy-status');
-    if (status) status.textContent = '已导出对象摘要 JSON。';
+    if (status) status.textContent = t('已导出对象摘要 JSON。');
   });
 }
 
 async function boot() {
   wireActions();
   if (!TYPE_LABELS[objectType] || !ID_PATTERN.test(objectId)) {
-    showError('链接缺少有效的对象类型或 ID。请从记录页的「详情 ↗」重新打开。');
+    showError(t('链接缺少有效的对象类型或 ID。请从记录页的「详情 ↗」重新打开。'));
     return;
   }
   try {
     const object = await loadObject();
     if (!object) {
-      showError('没有找到该对象，或它不属于当前账号。');
+      showError(t('没有找到该对象，或它不属于当前账号。'));
       return;
     }
     const lineage = await loadLineage(object);
@@ -488,13 +488,13 @@ async function boot() {
     window.__objectDetail = { type: objectType, id: objectId, object, lineage };
     const content = $('object-content');
     if (content) content.hidden = false;
-    setText('object-connection-status', '已读取');
+    setText('object-connection-status', t('已读取'));
   } catch (error) {
     if (error?.status === 401 || error?.status === 403) {
       showLogin();
       return;
     }
-    showError(error instanceof Error ? error.message : '读取对象失败，请稍后重试。');
+    showError(error instanceof Error ? error.message : t('读取对象失败，请稍后重试。'));
   }
 }
 

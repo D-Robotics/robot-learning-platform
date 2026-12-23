@@ -8,6 +8,7 @@
  * and integrates 1-click CoM balance softening for physical screening + PPO.
  */
 
+import { t as tr } from './i18n/originman-pose-capture.i18n.mjs';
 import {
   clamp,
   compileOriginmanTrajectory,
@@ -238,7 +239,7 @@ export function buildCapturedTrajectory(
   { captureFps = 20, soften = false } = {},
 ) {
   if (!Array.isArray(capturedJointFrames) || capturedJointFrames.length < 4) {
-    throw new Error('采集帧数太少，请至少录制 1 秒动作或选择示范片段。');
+    throw new Error(tr('采集帧数太少，请至少录制 1 秒动作或选择示范片段。'));
   }
   const durationSec = clamp(capturedJointFrames.length / Math.max(5, captureFps), 1.2, 20);
   const totalOut = clamp(Math.round(durationSec * ORIGINMAN_FPS), 60, 1200);
@@ -285,7 +286,7 @@ export async function extractTrajectoryFromVideoElement(
   canvas.height = 72;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) {
-    throw new Error('当前浏览器不支持 2D Canvas 帧采样。');
+    throw new Error(tr('当前浏览器不支持 2D Canvas 帧采样。'));
   }
   const captured = [];
   let prevLuma = null;
@@ -316,10 +317,10 @@ export async function extractTrajectoryFromVideoElement(
 
 /** Built-in viral dance retarget presets so users can experience instant video-to-RL without a camera. */
 export const VIRAL_DANCE_RETARGET_PRESETS = Object.freeze([
-  { id: 'subject-three', label: '科目三经典摇摆（5秒）', durationSec: 5.0 },
-  { id: 'baduanjin', label: '八段锦·托天理三焦（5秒）', durationSec: 5.0 },
-  { id: 'new-year-gongxi', label: '抱拳拜年恭喜发财（4秒）', durationSec: 4.0 },
-  { id: 'ultraman-hero', label: '奥特曼经典十字光线（4秒）', durationSec: 4.0 },
+  { id: 'subject-three', label: tr('科目三经典摇摆（5秒）'), durationSec: 5.0 },
+  { id: 'baduanjin', label: tr('八段锦·托天理三焦（5秒）'), durationSec: 5.0 },
+  { id: 'new-year-gongxi', label: tr('抱拳拜年恭喜发财（4秒）'), durationSec: 4.0 },
+  { id: 'ultraman-hero', label: tr('奥特曼经典十字光线（4秒）'), durationSec: 4.0 },
 ]);
 
 export function synthesizeViralRetargetPreset(presetId = 'subject-three') {

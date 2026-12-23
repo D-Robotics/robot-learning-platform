@@ -20,6 +20,7 @@ find_existing_node() {
   cand="$(command -v node || true)"
   if compatible "$cand"; then printf '%s' "$cand"; return 0; fi
   for cand in \
+    "$root/mcp/runtime/node" \
     /opt/homebrew/opt/node@24/bin/node \
     /opt/homebrew/opt/node@22/bin/node \
     /usr/local/opt/node@24/bin/node \

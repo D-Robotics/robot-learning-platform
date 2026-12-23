@@ -225,6 +225,7 @@ export default tseslint.config(
     // Chromium page, not in this Node process, so no-undef needs the browser
     // vocabulary on top of the node globals NODE_JS_FILES provides.
     files: [
+      'services/sim2real-web/ui-i18n-pages.spec.mjs',
       'services/sim2real-web/ui-responsive.spec.mjs',
       'services/sim2real-web/ui-workbench-path.spec.mjs',
       'services/sim2real-web/ui-train-journey.spec.mjs',

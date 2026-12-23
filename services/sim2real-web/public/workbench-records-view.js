@@ -5,26 +5,37 @@
  * on the top-level workbench scope (works under both HTTP and file://).
  */
 
+// Message lookup keyed by the Chinese source; see i18n.js. Without the
+// runtime the source is shown as written, placeholders filled.
+function uiText(source, params) {
+  const runtime = globalThis.SimI18n;
+  if (runtime && typeof runtime.t === 'function') return runtime.t(source, params);
+  return params
+    ? source.replace(/\{([A-Za-z_]\w*)\}/g, (whole, name) =>
+        Object.hasOwn(params, name) ? String(params[name]) : whole,
+    )
+    : source;
+}
 const RECORD_TYPE_LABELS = Object.freeze({
-  run: '训练运行',
-  deploy: '部署记录',
-  artifact: '模型制品',
-  telemetry: '遥测证据',
+  run: uiText('训练运行'),
+  deploy: uiText('部署记录'),
+  artifact: uiText('模型制品'),
+  telemetry: uiText('遥测证据'),
 });
 const RECORD_MODE_LABELS = Object.freeze({
-  local: '本地',
-  robogo: '云端',
-  preflight: '只读预检',
-  canary: '灰度发布',
-  live: '正式发布',
-  rollback: '回滚',
-  policy: '策略',
-  'compiled-policy': '编译制品',
-  source: '源制品',
-  checkpoint: '检查点',
-  import: '导入',
-  'saved replay': '保存回放',
-  'demo fixture': '演示样例',
+  local: uiText('本地'),
+  robogo: uiText('云端'),
+  preflight: uiText('只读预检'),
+  canary: uiText('灰度发布'),
+  live: uiText('正式发布'),
+  rollback: uiText('回滚'),
+  policy: uiText('策略'),
+  'compiled-policy': uiText('编译制品'),
+  source: uiText('源制品'),
+  checkpoint: uiText('检查点'),
+  import: uiText('导入'),
+  'saved replay': uiText('保存回放'),
+  'demo fixture': uiText('演示样例'),
 });
 
 function modelDisplayName(modelId) {
@@ -44,7 +55,7 @@ function runTaskLabel(run) {
   const danceTitle = run.training?.originmanDance?.title;
   if (danceTitle) return danceTitle;
   if (run.label) return run.label;
-  if (run.taskId === 'originman-reference-track') return '参考轨迹跟跳';
+  if (run.taskId === 'originman-reference-track') return uiText('参考轨迹跟跳');
   return ACTION_TASKS[run.taskId]?.label || run.taskId || '';
 }
 
@@ -74,15 +85,15 @@ function recordObjectLink(record) {
 }
 
 function recordKindLabel(record) {
-  if (record?.placeholder) return '模型契约 · 占位';
-  if (record?.recordType === 'artifact' && record.runId) return '训练产物 · ONNX';
+  if (record?.placeholder) return uiText('模型契约 · 占位');
+  if (record?.recordType === 'artifact' && record.runId) return uiText('训练产物 · ONNX');
   if (record?.recordType === 'run' && record.backend === 'local') {
     const resource = runComputeResource(record);
-    if (resource?.cuda || resource?.gpuName) return '训练运行 · GPU';
-    if (resource?.source === 'server-runner') return '训练运行 · 远端';
-    if (resource?.source === 'local-agent') return '训练运行 · 本机 GPU';
+    if (resource?.cuda || resource?.gpuName) return uiText('训练运行 · GPU');
+    if (resource?.source === 'server-runner') return uiText('训练运行 · 远端');
+    if (resource?.source === 'local-agent') return uiText('训练运行 · 本机 GPU');
   }
-  const type = RECORD_TYPE_LABELS[record?.recordType] || '记录';
+  const type = RECORD_TYPE_LABELS[record?.recordType] || uiText('记录');
   const rawKind = String(record?.kind || '').trim();
   const rawMode = rawKind.includes(' · ') ? rawKind.split(' · ').slice(1).join(' · ') : '';
   const mode = RECORD_MODE_LABELS[rawMode] || rawMode;
@@ -95,7 +106,7 @@ function runRecordTitle(run) {
     run.training?.originmanDance?.title ||
     run.label;
   return specific || ACTION_TASKS[run.taskId]?.label ||
-    runTaskLabel(run) || run.summary || modelDisplayName(run.modelId) || '运行';
+    runTaskLabel(run) || run.summary || modelDisplayName(run.modelId) || uiText('运行');
 }
 
 function runRecordTime(run) {
@@ -120,8 +131,8 @@ function renderHistory() {
     setText('records-recent-title', runRecordTitle(latest));
     setText('records-recent-meta', [modelDisplayName(latest.modelId), latestCompute?.name,
       formatDate(runRecordTime(latest)),
-      'Run ' + latest.id.slice(0, 8), latest.mock ? '协议演示' :
-        latest.evaluation?.replay?.source === 'demo-fixture' ? '演示样例' : ''].filter(Boolean).join(' · '));
+      'Run ' + latest.id.slice(0, 8), latest.mock ? uiText('协议演示') :
+        latest.evaluation?.replay?.source === 'demo-fixture' ? uiText('演示样例') : ''].filter(Boolean).join(' · '));
     $('records-recent-open').onclick = () => openRecordDetails(latest);
   }
   const statusFilter = state.recordsStatus || 'all';
@@ -171,17 +182,17 @@ function renderHistory() {
   setText(
     'records-panel-title',
     activeFlowChild === 'replays'
-      ? '轨迹与遥测记录'
+      ? uiText('轨迹与遥测记录')
       : activeFlowChild === 'evaluation-evidence'
-        ? '评测与全链路证据'
-        : '全部证据与记录',
+        ? uiText('评测与全链路证据')
+        : uiText('全部证据与记录'),
   );
   setText(
     'records-count',
     (allMatching.length > records.length
-      ? '显示 ' + records.length + ' / 共 ' + allMatching.length + ' 条记录'
-      : records.length + ' 条记录') +
-      ' · 仅当前产品 ' +
+      ? uiText('显示 {recordsLength} / 共 {allMatchingLength} 条记录', { recordsLength: records.length, allMatchingLength: allMatching.length })
+      : records.length + uiText(' 条记录')) +
+      uiText(' · 仅当前产品 ') +
       selectedProductProfile().displayName,
   );
   root.replaceChildren();
@@ -198,25 +209,25 @@ function renderHistory() {
       ? (state.overview?.runs || []).filter((run) => currentModelIds().has(run.modelId)).length
       : 0;
     const emptyHint = runsHiddenByProject
-      ? `当前项目「${projectDisplayName(project)}」下没有可归属的运行记录。该模型在账号内共有 ${runsHiddenByProject} 条运行，尚未关联到本项目；在项目设置里关联该模型后即可在此查看。`
+      ? uiText('当前项目「{value}」下没有可归属的运行记录。该模型在账号内共有 {runsHiddenByProject} 条运行，尚未关联到本项目；在项目设置里关联该模型后即可在此查看。', { value: projectDisplayName(project), runsHiddenByProject })
       : isGuest
         ? (isReplaysContext
-            ? '游客模式不保存云端轨迹记录；可先在浏览器仿真中录制并导出 JSONL，或在评测页体验示例回放。'
-            : '游客模式不保存云端历史记录；登录后会自动留存全部运行、评测与部署证据。')
+            ? uiText('游客模式不保存云端轨迹记录；可先在浏览器仿真中录制并导出 JSONL，或在评测页体验示例回放。')
+            : uiText('游客模式不保存云端历史记录；登录后会自动留存全部运行、评测与部署证据。'))
       : isReplaysContext
-        ? '还没有录制轨迹或遥测记录。先在「仿真与录制」录一段轨迹，或在评测页导入 JSONL。'
+        ? uiText('还没有录制轨迹或遥测记录。先在「仿真与录制」录一段轨迹，或在评测页导入 JSONL。')
       : isEvalContext
-        ? '还没有评测与可追溯证据。完成一次训练或导入遥测后，证据链会自动汇总到这里。'
+        ? uiText('还没有评测与可追溯证据。完成一次训练或导入遥测后，证据链会自动汇总到这里。')
       : hasBrowserSimulator
-        ? '还没有运行记录。先打开浏览器仿真录制轨迹，或发起一次训练。'
-        : '还没有运行记录。先登记模型契约，再发起本地或 GPU 训练。';
-    const primaryLabel = isReplaysContext ? '打开仿真录制' : isEvalContext ? '去发起评测' : hasBrowserSimulator ? '打开仿真录制' : '去配置训练';
+        ? uiText('还没有运行记录。先打开浏览器仿真录制轨迹，或发起一次训练。')
+        : uiText('还没有运行记录。先登记模型契约，再发起本地或 GPU 训练。');
+    const primaryLabel = isReplaysContext ? uiText('打开仿真录制') : isEvalContext ? uiText('去发起评测') : hasBrowserSimulator ? uiText('打开仿真录制') : uiText('去配置训练');
     const primaryAction = isReplaysContext ? 'simulate' : isEvalContext ? 'evaluate' : hasBrowserSimulator ? 'simulate' : 'train';
-    const secondaryLabel = isReplaysContext ? '查看示例回放' : isGuest ? '登录工作区' : '去发起训练';
+    const secondaryLabel = isReplaysContext ? uiText('查看示例回放') : isGuest ? uiText('登录工作区') : uiText('去发起训练');
     const secondaryAction = isReplaysContext ? 'evaluate' : isGuest ? 'login' : 'train';
     root.innerHTML = query
-      ? '<div class="empty-state records-empty"><strong>没有匹配的记录</strong><span>试试任务名、运行编号、模型或状态，或清空搜索查看当前分类。</span><button type="button" class="button button-ghost button-small" data-empty-action="clear-search">清空搜索</button></div>'
-      : `<div class="empty-state records-empty"><strong>${escapeHtml(emptyHint)}</strong><span>每条记录都会关联当前任务、模型和时间，可从这里打开详情或进入下一步。</span><div class="records-empty-actions"><button type="button" class="button button-primary button-small" data-empty-action="${primaryAction}">${escapeHtml(primaryLabel)}</button><button type="button" class="button button-ghost button-small" data-empty-action="${secondaryAction}">${escapeHtml(secondaryLabel)}</button></div></div>`; // escape-audit:allow emptyHint/labels escaped via escapeHtml and action values are fixed literals
+      ? '<div class="empty-state records-empty"><strong>' + uiText('没有匹配的记录') + '</strong><span>' + uiText('试试任务名、运行编号、模型或状态，或清空搜索查看当前分类。') + '</span><button type="button" class="button button-ghost button-small" data-empty-action="clear-search">' + uiText('清空搜索') + '</button></div>'
+      : `<div class="empty-state records-empty"><strong>${escapeHtml(emptyHint)}</strong><span>${uiText('每条记录都会关联当前任务、模型和时间，可从这里打开详情或进入下一步。')}</span><div class="records-empty-actions"><button type="button" class="button button-primary button-small" data-empty-action="${primaryAction}">${escapeHtml(primaryLabel)}</button><button type="button" class="button button-ghost button-small" data-empty-action="${secondaryAction}">${escapeHtml(secondaryLabel)}</button></div></div>`; // escape-audit:allow emptyHint/labels escaped via escapeHtml and action values are fixed literals
     root.querySelectorAll('[data-empty-action]').forEach((button) => button.addEventListener('click', () => {
       const action = button.dataset.emptyAction;
       if (action === 'clear-search') { const input = $('record-search'); if (input) input.value = ''; state.recordsQuery = ''; renderHistory(); return; }
@@ -242,7 +253,7 @@ function renderHistory() {
     const physicsChip =
       record.recordType === 'run' && record.metrics?.physicsBackend
         ? PHYSICS_BACKEND_SHORT[record.metrics.physicsBackend] ||
-          '物理 · ' + record.metrics.physicsBackend
+          uiText('物理 · {physicsBackend}', { physicsBackend: record.metrics.physicsBackend })
         : '';
     const sceneChip =
       record.recordType === 'run' && ENGINE_SCENE_SHORT[record.taskId]
@@ -254,7 +265,7 @@ function renderHistory() {
         : '';
     const refFrames =
       isRun && Number.isFinite(record.training?.originmanReferenceSummary?.frames)
-        ? record.training.originmanReferenceSummary.frames + ' 帧'
+        ? record.training.originmanReferenceSummary.frames + uiText(' 帧')
         : '';
     const parentRunShortId = isRun
       ? record.id.slice(0, 8)
@@ -283,15 +294,15 @@ function renderHistory() {
         ? 'warning'
         : status;
     const displayStatusText = mockRun
-      ? '协议演示'
+      ? uiText('协议演示')
       : syntheticRun || demoTelemetry
-        ? '演示样例'
+        ? uiText('演示样例')
         : refFailedGate
-          ? '仿真未达标'
+          ? uiText('仿真未达标')
           : refSilentFail
             ? refMetrics?.policySelection === 'reference-baseline'
-              ? '保底回退 · 0% 增益'
-              : '无有效增益 · 静默失败'
+              ? uiText('保底回退 · 0% 增益')
+              : uiText('无有效增益 · 静默失败')
             : record.recordType === 'artifact' && record.label
               ? record.label
               : statusLabel(status);
@@ -337,8 +348,8 @@ function renderHistory() {
     const link = document.createElement('a');
     link.className = 'history-detail-link';
     link.href = href;
-    link.textContent = '详情 ↗';
-    link.setAttribute('aria-label', '打开「' + (isRun ? runRecordTitle(record) : record.summary || record.id) + '」的详情与血缘');
+    link.textContent = uiText('详情 ↗');
+    link.setAttribute('aria-label', uiText('打开「{value}」的详情与血缘', { value: (isRun ? runRecordTitle(record) : record.summary || record.id) }));
     wrap.append(row, link);
     root.append(wrap);
   }
@@ -346,7 +357,7 @@ function renderHistory() {
     const more = document.createElement('button');
     more.type = 'button';
     more.className = 'button button-ghost button-small records-load-more';
-    more.textContent = '加载更多（剩余 ' + (allMatching.length - records.length) + ' 条）';
+    more.textContent = uiText('加载更多（剩余 {value} 条）', { value: (allMatching.length - records.length) });
     more.addEventListener('click', () => {
       state.recordsLimit = limit + 30;
       renderHistory();
@@ -358,8 +369,8 @@ function renderHistory() {
 // Honest physics-backend labels: an engine self-reports which physics
 // actually trained the policy; the label must never overstate it.
 const PHYSICS_BACKEND_LABELS = {
-  mjx: 'MuJoCo MJX（接触动力学）',
-  'starter-kinematic': 'starter 运动学（无接触）',
+  mjx: uiText('MuJoCo MJX（接触动力学）'),
+  'starter-kinematic': uiText('starter 运动学（无接触）'),
   mujoco: 'MuJoCo CPU',
   'cpu-mujoco': 'MuJoCo CPU',
   'mujoco-warp': 'MuJoCo Warp（GPU）',
@@ -368,24 +379,24 @@ const PHYSICS_BACKEND_LABELS = {
 // Compact form for the history rows: rows compare runs at a glance, so
 // the full label stays in the detail dialog and the metric cards.
 const PHYSICS_BACKEND_SHORT = {
-  mjx: '物理 · MJX',
-  'starter-kinematic': '物理 · 运动学',
-  mujoco: '物理 · MuJoCo',
-  'cpu-mujoco': '物理 · MuJoCo',
-  'mujoco-warp': '物理 · MuJoCo GPU',
+  mjx: uiText('物理 · MJX'),
+  'starter-kinematic': uiText('物理 · 运动学'),
+  mujoco: uiText('物理 · MuJoCo'),
+  'cpu-mujoco': uiText('物理 · MuJoCo'),
+  'mujoco-warp': uiText('物理 · MuJoCo GPU'),
 };
 
 // These tasks train in engine-side scenes the browser sandbox never renders;
 // the row chip keeps that visible at a glance. Absent for tasks whose scene
 // matches the sandbox (walk, kick, single-goal-kick, …).
 const ENGINE_SCENE_SHORT = {
-  'balance-basketball': '引擎场景 · 滚球',
-  'balance-stilts': '引擎场景 · 高跷',
-  'balance-ball': '引擎场景 · 球面',
-  'balance-ladder': '引擎场景 · 梯杆',
-  'swing-pump': '引擎场景 · 秋千',
-  'football-2v2': '引擎场景 · 4 鸭',
-  'football-3v3': '引擎场景 · 6 鸭',
+  'balance-basketball': uiText('引擎场景 · 滚球'),
+  'balance-stilts': uiText('引擎场景 · 高跷'),
+  'balance-ball': uiText('引擎场景 · 球面'),
+  'balance-ladder': uiText('引擎场景 · 梯杆'),
+  'swing-pump': uiText('引擎场景 · 秋千'),
+  'football-2v2': uiText('引擎场景 · 4 鸭'),
+  'football-3v3': uiText('引擎场景 · 6 鸭'),
 };
 
 // A latency figure only means something with its measurement stage attached: a
@@ -394,15 +405,15 @@ const ENGINE_SCENE_SHORT = {
 // before the stage was declared are labelled as undeclared rather than being
 // shown as if they had been measured on the board.
 const MEASUREMENT_STAGE_LABELS = {
-  'host-torch': '训练主机 PyTorch 前向',
-  'host-onnx': '训练主机 ONNX 前向',
-  'board-onnx': '板端 ONNX 前向',
-  'sim-step': '仿真步进耗时',
+  'host-torch': uiText('训练主机 PyTorch 前向'),
+  'host-onnx': uiText('训练主机 ONNX 前向'),
+  'board-onnx': uiText('板端 ONNX 前向'),
+  'sim-step': uiText('仿真步进耗时'),
 };
 
 function controlLatencyLabel(metrics) {
   const stage = metrics && metrics.measurementStage;
-  return '控制延迟（' + (MEASUREMENT_STAGE_LABELS[stage] || '测量阶段未声明') + '）';
+  return uiText('控制延迟（{value}）', { value: (MEASUREMENT_STAGE_LABELS[stage] || uiText('测量阶段未声明')) });
 }
 
 // Human-readable metric cards for the run detail dialog. Every known metric
@@ -410,19 +421,19 @@ function controlLatencyLabel(metrics) {
 // the raw JSON block below instead of silently disappearing. A label may be a
 // function of the whole metrics object when it depends on another field.
 const RUN_METRIC_CARDS = [
-  ['contractValid', '契约状态', (value) => (value === true ? '通过' : value === false ? '失败' : '—')],
-  ['successRate', '成功率', (value) => formatRunPercent(value)],
-  ['evaluationEpisodes', '自动评测局数', (value) => formatMetricNumber(value, 0)],
-  ['meanReturn', '评测平均回报', (value) => formatMetricNumber(value, 3)],
-  ['fallRate', '跌倒率', (value) => formatMetricPercent(value)],
-  ['reward', '平均奖励', (value) => formatMetricNumber(value, 3)],
-  ['episodeLength', '平均步数', (value) => formatMetricNumber(value, 1)],
+  ['contractValid', uiText('契约状态'), (value) => (value === true ? uiText('通过') : value === false ? uiText('失败') : '—')],
+  ['successRate', uiText('成功率'), (value) => formatRunPercent(value)],
+  ['evaluationEpisodes', uiText('自动评测局数'), (value) => formatMetricNumber(value, 0)],
+  ['meanReturn', uiText('评测平均回报'), (value) => formatMetricNumber(value, 3)],
+  ['fallRate', uiText('跌倒率'), (value) => formatMetricPercent(value)],
+  ['reward', uiText('平均奖励'), (value) => formatMetricNumber(value, 3)],
+  ['episodeLength', uiText('平均步数'), (value) => formatMetricNumber(value, 1)],
   ['controlLatencyMs', controlLatencyLabel, (value) =>
     typeof value === 'number' && Number.isFinite(value) ? value.toFixed(1) + 'ms' : '—'],
-  ['sourceCommit', '训练代码版本', (value) => (typeof value === 'string' ? value.slice(0, 10) : '—')],
+  ['sourceCommit', uiText('训练代码版本'), (value) => (typeof value === 'string' ? value.slice(0, 10) : '—')],
   [
     'dependencyVersions',
-    '依赖版本',
+    uiText('依赖版本'),
     (value) =>
       value && typeof value === 'object'
         ? Object.entries(value)
@@ -430,25 +441,25 @@ const RUN_METRIC_CARDS = [
             .join(' · ')
         : '—',
   ],
-  ['iterations', '迭代数', (value) => formatMetricNumber(value, 0)],
-  ['engine', '训练引擎', (value) => (typeof value === 'string' ? value : '—')],
+  ['iterations', uiText('迭代数'), (value) => formatMetricNumber(value, 0)],
+  ['engine', uiText('训练引擎'), (value) => (typeof value === 'string' ? value : '—')],
   [
     'physicsBackend',
-    '物理后端',
+    uiText('物理后端'),
     (value) => (typeof value === 'string' ? PHYSICS_BACKEND_LABELS[value] || value : '—'),
   ],
   [
     'cuda',
-    '训练设备',
+    uiText('训练设备'),
     (value) => (value === true ? 'GPU (CUDA)' : value === false ? 'CPU' : '—'),
   ],
-  ['trainChunkMse', '示教训练动作 MSE', (value) => formatMetricNumber(value, 6)],
-  ['validationChunkMse', '示教验证动作 MSE', (value) => formatMetricNumber(value, 6)],
-  ['demonstrationSourceRunId', '原始示教 Run', (value) => String(value)],
-  ['demonstrationSha256', '示教数据 SHA-256', (value) => shortDigest(value)],
-  ['syntheticData', '输入来源', (value) => value === true ? '合成冒烟' : value === false ? '记录示教' : '—'],
-  ['observationSize', '观测维度', (value) => formatMetricNumber(value, 0)],
-  ['actionSize', '动作维度', (value) => formatMetricNumber(value, 0)],
+  ['trainChunkMse', uiText('示教训练动作 MSE'), (value) => formatMetricNumber(value, 6)],
+  ['validationChunkMse', uiText('示教验证动作 MSE'), (value) => formatMetricNumber(value, 6)],
+  ['demonstrationSourceRunId', uiText('原始示教 Run'), (value) => String(value)],
+  ['demonstrationSha256', uiText('示教数据 SHA-256'), (value) => shortDigest(value)],
+  ['syntheticData', uiText('输入来源'), (value) => value === true ? uiText('合成冒烟') : value === false ? uiText('记录示教') : '—'],
+  ['observationSize', uiText('观测维度'), (value) => formatMetricNumber(value, 0)],
+  ['actionSize', uiText('动作维度'), (value) => formatMetricNumber(value, 0)],
 ];
 
 function formatMetricPercent(value) {
@@ -491,9 +502,9 @@ function renderRunMetricsRaw(record) {
   const extras = Object.entries(record.metrics || {}).filter(([key]) => !known.has(key));
   if (!extras.length) return '';
   return (
-    '<details class="run-metrics-raw"><summary>其他指标字段（' +
-    extras.length +
-    '）</summary><pre class="run-detail-code">' +
+    '<details class="run-metrics-raw"><summary>' +
+    uiText('其他指标字段（{value}）', { value: extras.length }) +
+    '</summary><pre class="run-detail-code">' +
     escapeHtml(JSON.stringify(Object.fromEntries(extras), null, 2)) +
     '</pre></details>'
   );
@@ -507,8 +518,8 @@ const RUN_RESULT_METRICS = RUN_METRIC_CARDS.filter(([key]) => RUN_RESULT_METRIC_
 const RUN_DIAGNOSTIC_METRICS = RUN_METRIC_CARDS.filter(([key]) => !RUN_RESULT_METRIC_KEYS.has(key));
 const RECORDED_VIDEO_TASKS = new Set(['originman-reference-track', 'originman-dance', 'originman-recovery']);
 const RUN_EVALUATION_STATUS = {
-  pending: '评测待处理', running: '评测进行中', passed: '评测已完成',
-  failed: '评测失败', invalid: '评测证据无效',
+  pending: uiText('评测待处理'), running: uiText('评测进行中'), passed: uiText('评测已完成'),
+  failed: uiText('评测失败'), invalid: uiText('评测证据无效'),
 };
 
 function runResultSection(id, title) {
@@ -535,14 +546,14 @@ function renderRecordEvaluation(section, run, linked) {
     : null;
   const hasRefGate = typeof refEvidence?.qualityGatePassed === 'boolean';
   if (linked) {
-    const status = linked.stale ? '历史评测 · 已被更新遥测取代'
-      : RUN_EVALUATION_STATUS[linked.status] || '已登记评测';
+    const status = linked.stale ? uiText('历史评测 · 已被更新遥测取代')
+      : RUN_EVALUATION_STATUS[linked.status] || uiText('已登记评测');
     section.append(retrainingElement('strong', '', status));
     if (linked.summary) section.append(retrainingElement('p', 'small-note', linked.summary));
   }
   if (typeof gate?.passed === 'boolean') {
     section.append(retrainingElement('strong', gate.passed ? 'run-result-pass' : 'run-result-fail',
-      gate.passed ? '评测质量门通过' : '评测质量门未通过'));
+      gate.passed ? uiText('评测质量门通过') : uiText('评测质量门未通过')));
     for (const reason of gate.errors || []) section.append(retrainingElement('p', 'small-note', reason));
   } else if (hasRefGate) {
     const refSteps =
@@ -565,40 +576,40 @@ function renderRecordEvaluation(section, run, linked) {
         ? 'run-result-warn'
         : 'run-result-pass';
     const refTitle = !refEvidence.qualityGatePassed
-      ? '参考跟跳仿真门禁未通过'
+      ? uiText('参考跟跳仿真门禁未通过')
       : refEvidence.policySelection === 'reference-baseline'
-        ? '参考跟跳仿真通过 · 保底回退（0% 增益，不建议上机）'
+        ? uiText('参考跟跳仿真通过 · 保底回退（0% 增益，不建议上机）')
         : isSilentFail
-          ? '参考跟跳仿真通过 · 静默失败（PPO 无有效增益，不建议上机）'
+          ? uiText('参考跟跳仿真通过 · 静默失败（PPO 无有效增益，不建议上机）')
           : isQuickCheck
-            ? '参考跟跳链路快检通过（未达正式预算）'
-            : '参考跟跳仿真门禁通过（PPO 训练有效）';
+            ? uiText('参考跟跳链路快检通过（未达正式预算）')
+            : uiText('参考跟跳仿真门禁通过（PPO 训练有效）');
     section.append(retrainingElement('strong', refClass, refTitle));
     const refParts = [
       typeof refEvidence.framesEvaluated === 'number' && typeof refEvidence.framesExpected === 'number'
-        ? `帧数 ${refEvidence.framesEvaluated}/${refEvidence.framesExpected}`
+        ? uiText('帧数 {framesEvaluated}/{framesExpected}', { framesEvaluated: refEvidence.framesEvaluated, framesExpected: refEvidence.framesExpected })
         : '',
       typeof refEvidence.maxTiltDeg === 'number'
-        ? `最大倾角 ${refEvidence.maxTiltDeg.toFixed(1)}°`
+        ? uiText('最大倾角 {value}°', { value: refEvidence.maxTiltDeg.toFixed(1) })
         : '',
       typeof refEvidence.improvementPct === 'number'
-        ? `RMSE 降幅 ${refEvidence.improvementPct.toFixed(1)}%`
+        ? uiText('RMSE 降幅 {value}%', { value: refEvidence.improvementPct.toFixed(1) })
         : '',
-      refEvidence.policySelection === 'reference-baseline' ? '保底参考基线（不建议直接上机）' : '',
+      refEvidence.policySelection === 'reference-baseline' ? uiText('保底参考基线（不建议直接上机）') : '',
     ].filter(Boolean);
     if (refParts.length) section.append(retrainingElement('p', 'small-note', refParts.join(' · ')));
   }
   if (cards) {
     section.insertAdjacentHTML('beforeend', cards); // escape-audit:allow renderRunMetricCards escapes all fields
-    if (demo) section.append(retrainingElement('p', 'small-note', '演示运行，仅展示契约状态。'));
+    if (demo) section.append(retrainingElement('p', 'small-note', uiText('演示运行，仅展示契约状态。')));
   }
   if (evaluation?.evaluatedAt) {
-    const source = demo ? '演示遥测' : evaluation.replay?.attested ? '来源已验证' : '来源未验证';
+    const source = demo ? uiText('演示遥测') : evaluation.replay?.attested ? uiText('来源已验证') : uiText('来源未验证');
     section.append(retrainingElement('p', 'small-note',
-      `遥测评测 · ${evaluation.sampleCount ?? 0} 条样本 · ${source} · ${formatDate(evaluation.evaluatedAt)}`));
+      uiText('遥测评测 · {value} 条样本 · {source} · {value2}', { value: evaluation.sampleCount ?? 0, source, value2: formatDate(evaluation.evaluatedAt) })));
   }
   if (!linked && !cards && !evaluation?.evaluatedAt && typeof gate?.passed !== 'boolean' && !hasRefGate) {
-    section.append(retrainingElement('p', 'small-note', '这次运行还没有评测结果。'));
+    section.append(retrainingElement('p', 'small-note', uiText('这次运行还没有评测结果。')));
   }
 }
 
@@ -606,40 +617,40 @@ function renderRecordReplay(section, run, signal) {
   const available = canOpenRunReplay(run) || (run.status === 'completed' && !run.mock);
   const hasVideoPage = RECORDED_VIDEO_TASKS.has(run.taskId);
   const note = retrainingElement('p', 'small-note',
-    available ? '查看这次运行保存的仿真画面或遥测采样。' : '这次运行还没有可加载的回放。');
+    available ? uiText('查看这次运行保存的仿真画面或遥测采样。') : uiText('这次运行还没有可加载的回放。'));
   note.setAttribute('role', 'status');
   section.append(note);
   if (hasVideoPage) {
-    const link = retrainingElement('a', 'button button-ghost button-small', '打开本次任务报告');
+    const link = retrainingElement('a', 'button button-ghost button-small', uiText('打开本次任务报告'));
     link.href = recordedRunLink(run);
     section.append(link);
   }
   if (!available) return;
 
-  const button = retrainingElement('button', 'button button-ghost button-small', '加载本次回放');
+  const button = retrainingElement('button', 'button button-ghost button-small', uiText('加载本次回放'));
   button.type = 'button';
   section.append(button);
   button.addEventListener('click', async () => {
     button.disabled = true;
-    note.textContent = '正在读取本次回放…';
+    note.textContent = uiText('正在读取本次回放…');
     const path = '/runs/' + encodeURIComponent(run.id);
     try {
       const detail = await request('/sim2real' + path, { signal });
         if (signal.aborted) return;
-      if (detail?.run?.id !== run.id) throw new Error('响应的运行编号与当前记录不一致');
+      if (detail?.run?.id !== run.id) throw new Error(uiText('响应的运行编号与当前记录不一致'));
       if (hasVideoPage && detail.run.links?.danceVideo) {
         const video = document.createElement('video');
         video.controls = true;
         video.preload = 'metadata';
-        video.setAttribute('aria-label', '本次仿真回放');
+        video.setAttribute('aria-label', uiText('本次仿真回放'));
         video.addEventListener('error', () => {
           video.remove();
-          note.textContent = '仿真视频暂时无法播放，请重试或打开本次任务报告。';
+          note.textContent = uiText('仿真视频暂时无法播放，请重试或打开本次任务报告。');
           button.hidden = false;
         });
         section.append(video);
         video.src = apiPath('/sim2real' + path + '/dance-video');
-        note.textContent = '本次仿真回放';
+        note.textContent = uiText('本次仿真回放');
         button.hidden = true;
         return;
       }
@@ -659,10 +670,10 @@ function renderRecordReplay(section, run, signal) {
         note.textContent = message;
         return;
       }
-      note.textContent = '本次遥测回放';
+      note.textContent = uiText('本次遥测回放');
       button.hidden = true;
     } catch (error) {
-      if (!signal.aborted) note.textContent = friendlyError(error, '暂时无法加载回放，请重试。');
+      if (!signal.aborted) note.textContent = friendlyError(error, uiText('暂时无法加载回放，请重试。'));
     } finally {
       button.disabled = false;
     }
@@ -687,7 +698,7 @@ function renderRecordArtifact(section, run, signal, registered) {
   const artifact = run.artifact;
   const addPreflight = (container, item, fromRegistry) => {
     if (!canPreflightArtifact(run, item, fromRegistry)) return;
-    const control = retrainingElement('button', 'button button-primary button-small', '用此制品预检');
+    const control = retrainingElement('button', 'button button-primary button-small', uiText('用此制品预检'));
     control.type = 'button';
     control.addEventListener('click', () => startRunPreflight(run, item, fromRegistry));
     container.append(control);
@@ -703,13 +714,13 @@ function renderRecordArtifact(section, run, signal, registered) {
     addPreflight(row, item, true);
   }
   if (!artifact) {
-    if (!registered.length) section.append(retrainingElement('p', 'small-note', '这次运行还没有制品。'));
+    if (!registered.length) section.append(retrainingElement('p', 'small-note', uiText('这次运行还没有制品。')));
     return;
   }
   const format = String(artifact.format || '').toUpperCase();
   const meta = [format, artifact.sizeBytes == null ? '' : formatBytes(artifact.sizeBytes),
     artifact.sha256 && 'SHA-256 ' + artifact.sha256].filter(Boolean);
-  section.append(retrainingElement('strong', '', format === 'ONNX' ? '策略模型' : '运行制品'),
+  section.append(retrainingElement('strong', '', format === 'ONNX' ? uiText('策略模型') : uiText('运行制品')),
     retrainingElement('p', 'run-result-metadata small-note', meta.join(' · ')));
   if (artifact.artifactRef) section.append(retrainingElement('p', 'run-result-metadata small-note', artifact.artifactRef));
   addPreflight(section, artifact, false);
@@ -717,26 +728,26 @@ function renderRecordArtifact(section, run, signal, registered) {
   note.setAttribute('role', 'status');
   if (run.status !== 'completed' || run.mock || run.backend !== 'local' || !run.externalRunId ||
       format !== 'ONNX' || !/^[a-f0-9]{64}$/.test(artifact.sha256 || '')) {
-    note.textContent = '当前制品仅提供元数据。';
+    note.textContent = uiText('当前制品仅提供元数据。');
     section.append(note);
     return;
   }
   const actions = retrainingElement('div', 'training-plans-actions');
-  const button = retrainingElement('button', 'button button-ghost button-small', '下载 ONNX');
+  const button = retrainingElement('button', 'button button-ghost button-small', uiText('下载 ONNX'));
   button.type = 'button';
   actions.append(button);
   if (isOriginmanCpuBundleEligible(run)) {
     const bundleButton = retrainingElement(
       'button',
       'button button-primary button-small',
-      '下载 X5 CPU 部署包 (.zip)',
+      uiText('下载 X5 CPU 部署包 (.zip)'),
     );
     bundleButton.type = 'button';
     bundleButton.dataset.originmanCpuBundle = run.id;
     actions.append(bundleButton);
     bundleButton.addEventListener('click', async () => {
       bundleButton.disabled = true;
-      note.textContent = '正在打包 RDK X5 CPU 真机部署包（policy.onnx + ref.npz + act_onnx.py）…';
+      note.textContent = uiText('正在打包 RDK X5 CPU 真机部署包（policy.onnx + ref.npz + act_onnx.py）…');
       try {
         const response = await fetch(
           apiPath('/sim2real/runs/' + encodeURIComponent(run.id) + '/originman-cpu-bundle'),
@@ -744,11 +755,11 @@ function renderRecordArtifact(section, run, signal, registered) {
         );
         if (response.status === 401 || (response.headers.get('content-type') || '').includes('text/html')) {
           setAuthGate(null);
-          throw new Error('登录已过期，请重新登录。');
+          throw new Error(uiText('登录已过期，请重新登录。'));
         }
         if (!response.ok) {
           const error = await response.json().catch(() => null);
-          throw new Error(error?.message || '暂时无法导出 X5 CPU 部署包，请重试。');
+          throw new Error(error?.message || uiText('暂时无法导出 X5 CPU 部署包，请重试。'));
         }
         const blob = await response.blob();
         if (signal.aborted) return;
@@ -761,9 +772,9 @@ function renderRecordArtifact(section, run, signal, registered) {
         link.remove();
         setTimeout(() => URL.revokeObjectURL(href), 1000);
         note.textContent =
-          '已开始下载 X5 CPU 部署包。解压后先执行 python3 act_onnx.py --selftest 只读自检，确认扶机后再加 --confirm YES。';
+          uiText('已开始下载 X5 CPU 部署包。解压后先执行 python3 act_onnx.py --selftest 只读自检，确认扶机后再加 --confirm YES。');
       } catch (error) {
-        if (!signal.aborted) note.textContent = friendlyError(error, '暂时无法导出 X5 CPU 部署包，请重试。');
+        if (!signal.aborted) note.textContent = friendlyError(error, uiText('暂时无法导出 X5 CPU 部署包，请重试。'));
       } finally {
         bundleButton.disabled = false;
       }
@@ -772,21 +783,21 @@ function renderRecordArtifact(section, run, signal, registered) {
   section.append(actions, note);
   button.addEventListener('click', async () => {
     button.disabled = true;
-    note.textContent = '正在读取本次策略文件…';
+    note.textContent = uiText('正在读取本次策略文件…');
     try {
       const response = await fetch(apiPath('/sim2real/runs/' + encodeURIComponent(run.id) + '/artifact'), {
         credentials: 'same-origin', signal,
       });
       if (response.status === 401 || (response.headers.get('content-type') || '').includes('text/html')) {
         setAuthGate(null);
-        throw new Error('登录已过期，请重新登录。');
+        throw new Error(uiText('登录已过期，请重新登录。'));
       }
       if (!response.ok) {
         const error = await response.json().catch(() => null);
-        throw new Error(error?.message || '暂时无法下载制品，请重试。');
+        throw new Error(error?.message || uiText('暂时无法下载制品，请重试。'));
       }
       if (response.headers.get('X-Artifact-Sha256') !== artifact.sha256) {
-        throw new Error('制品摘要与本次运行不一致。');
+        throw new Error(uiText('制品摘要与本次运行不一致。'));
       }
       const blob = await response.blob();
       if (signal.aborted) return;
@@ -798,9 +809,9 @@ function renderRecordArtifact(section, run, signal, registered) {
       link.click();
       link.remove();
       setTimeout(() => URL.revokeObjectURL(href), 1000);
-      note.textContent = '已开始下载本次策略文件。';
+      note.textContent = uiText('已开始下载本次策略文件。');
     } catch (error) {
-      if (!signal.aborted) note.textContent = friendlyError(error, '暂时无法下载制品，请重试。');
+      if (!signal.aborted) note.textContent = friendlyError(error, uiText('暂时无法下载制品，请重试。'));
     } finally {
       button.disabled = false;
     }
@@ -813,14 +824,14 @@ function mountRunResult(body, run, signal) {
   const compute = runComputeResource(run);
   const metadata = retrainingElement('p', 'run-result-metadata small-note',
     [modelDisplayName(run.modelId), compute?.name,
-      run.finishedAt ? '完成于 ' + formatDate(run.finishedAt) : '创建于 ' + formatDate(run.createdAt),
+      run.finishedAt ? uiText('完成于 {value}', { value: formatDate(run.finishedAt) }) : uiText('创建于 {value}', { value: formatDate(run.createdAt) }),
       'Run ' + run.id].filter(Boolean).join(' · '));
   const nav = retrainingElement('div', 'run-result-nav');
   nav.setAttribute('role', 'group');
-  nav.setAttribute('aria-label', '运行结果');
-  const evaluation = runResultSection('run-result-evaluation', '评测');
-  const replay = runResultSection('run-result-replay', '回放');
-  const artifact = runResultSection('run-result-artifact', '制品');
+  nav.setAttribute('aria-label', uiText('运行结果'));
+  const evaluation = runResultSection('run-result-evaluation', uiText('评测'));
+  const replay = runResultSection('run-result-replay', uiText('回放'));
+  const artifact = runResultSection('run-result-artifact', uiText('制品'));
   for (const section of [evaluation, replay, artifact]) {
     const heading = section.firstElementChild;
     const button = retrainingElement('button', 'button button-ghost button-small', heading.textContent);
@@ -832,35 +843,35 @@ function mountRunResult(body, run, signal) {
   const fullPage = retrainingElement(
     'a',
     'button button-ghost button-small',
-    isOriginmanFullPage ? '完整回放与评测页 ↗' : '完整运行页 ↗',
+    isOriginmanFullPage ? uiText('完整回放与评测页 ↗') : uiText('完整运行页 ↗'),
   );
   fullPage.href = recordedRunLink(run);
   fullPage.target = '_blank';
   fullPage.rel = 'noopener noreferrer';
   nav.append(fullPage);
   if (['queued', 'running'].includes(String(run.status || ''))) {
-    const cancelBtn = retrainingElement('button', 'button button-ghost button-small', '取消训练');
+    const cancelBtn = retrainingElement('button', 'button button-ghost button-small', uiText('取消训练'));
     cancelBtn.type = 'button';
     cancelBtn.addEventListener('click', async () => {
       const approved = await confirmAction({
-        title: '确认取消训练任务',
-        note: `确定要停止 Run ${run.id} 吗？已保存的中间日志与已完成指标将保留。`,
-        approveLabel: '确认取消训练',
+        title: uiText('确认取消训练任务'),
+        note: uiText('确定要停止 Run {id} 吗？已保存的中间日志与已完成指标将保留。', { id: run.id }),
+        approveLabel: uiText('确认取消训练'),
       });
       if (!approved) return;
       cancelBtn.disabled = true;
-      cancelBtn.textContent = '正在取消…';
+      cancelBtn.textContent = uiText('正在取消…');
       try {
         await request('/sim2real/runs/' + encodeURIComponent(run.id) + '/cancel', { method: 'POST' });
-        showToast('已请求取消训练任务', 'success');
+        showToast(uiText('已请求取消训练任务'), 'success');
         await loadOverview();
         const detailStatus = $('run-detail-status');
-        if (detailStatus) detailStatus.textContent = '取消中';
-        cancelBtn.textContent = '已提交取消';
+        if (detailStatus) detailStatus.textContent = uiText('取消中');
+        cancelBtn.textContent = uiText('已提交取消');
       } catch (error) {
         cancelBtn.disabled = false;
-        cancelBtn.textContent = '取消训练';
-        showToast(friendlyError(error, '取消训练失败，请稍后重试。'), 'error');
+        cancelBtn.textContent = uiText('取消训练');
+        showToast(friendlyError(error, uiText('取消训练失败，请稍后重试。')), 'error');
       }
     });
     nav.append(cancelBtn);
@@ -875,7 +886,7 @@ function mountRunResult(body, run, signal) {
   const details = retrainingElement('details', 'run-result-technical');
   const technical = retrainingElement('div', 'run-result-technical-body');
   technical.append(...body.childNodes);
-  details.append(retrainingElement('summary', '', '运行参数与诊断'), technical);
+  details.append(retrainingElement('summary', '', uiText('运行参数与诊断')), technical);
   body.append(metadata, nav, evaluation, replay, artifact, details);
 }
 
@@ -893,106 +904,106 @@ function openRecordDetails(record) {
   const syntheticRun = isRun && record.evaluation?.replay?.source === 'demo-fixture';
   const demoTelemetry = isTelemetry && record.source === 'demo-fixture';
   const fields = [
-    ...(isRun ? [['运行编号', record.id]] : []),
+    ...(isRun ? [[uiText('运行编号'), record.id]] : []),
     [
-      '记录类型',
+      uiText('记录类型'),
       isRun
-        ? '训练 / 仿真 Run'
+        ? uiText('训练 / 仿真 Run')
         : isArtifact
-          ? (record.placeholder ? '模型契约占位' : '模型制品')
+          ? (record.placeholder ? uiText('模型契约占位') : uiText('模型制品'))
           : isTelemetry
-            ? '遥测证据'
+            ? uiText('遥测证据')
             : isEvaluation
-              ? '评测证据'
-              : '设备发布计划',
+              ? uiText('评测证据')
+              : uiText('设备发布计划'),
     ],
     [
-      '状态',
+      uiText('状态'),
       isArtifact && record.label ? record.label : mockRun
-        ? '协议演示（非真实 RL）'
+        ? uiText('协议演示（非真实 RL）')
         : syntheticRun || demoTelemetry
-          ? '演示样例（非真实遥测）'
+          ? uiText('演示样例（非真实遥测）')
           : statusLabel(record.status),
     ],
     [
-      '后端 / 模式',
+      uiText('后端 / 模式'),
       isRun
         ? record.backend || '—'
         : isArtifact
           ? record.runtime || '—'
           : isTelemetry
-            ? (record.source === 'demo-fixture' ? '示例演示数据' : record.source || '本地导入')
+            ? (record.source === 'demo-fixture' ? uiText('示例演示数据') : record.source || uiText('本地导入'))
             : isEvaluation
-              ? (record.source === 'demo-fixture' ? '示例演示数据' : record.source || '平台评测')
+              ? (record.source === 'demo-fixture' ? uiText('示例演示数据') : record.source || uiText('平台评测'))
               : record.mode || '—',
     ],
     ...(isRun && runComputeResource(record)
       ? [[
-          '算力资源',
+          uiText('算力资源'),
           [runComputeResource(record).name, runComputeResource(record).gpuName].filter(Boolean).join(' · '),
         ]]
       : []),
     ...(isRun && record.taskId
-      ? [['动作任务', runTaskLabel(record)]]
+      ? [[uiText('动作任务'), runTaskLabel(record)]]
       : []),
-    ...(record.projectId ? [['项目', projectLabelById(record.projectId)]] : []),
-    ['模型', modelDisplayName(record.modelId) || '—'],
-    ['创建时间', formatDate(record.createdAt)],
-    ...(isRun && record.training?.profile ? [['训练档位', record.training.profile]] : []),
+    ...(record.projectId ? [[uiText('项目'), projectLabelById(record.projectId)]] : []),
+    [uiText('模型'), modelDisplayName(record.modelId) || '—'],
+    [uiText('创建时间'), formatDate(record.createdAt)],
+    ...(isRun && record.training?.profile ? [[uiText('训练档位'), record.training.profile]] : []),
     ...(isRun && record.training?.algorithm
-      ? [['算法', record.training.algorithm.toUpperCase()]]
+      ? [[uiText('算法'), record.training.algorithm.toUpperCase()]]
       : []),
     ...(isRun && record.training?.engine
-      ? [['指定引擎', record.training.engine]]
+      ? [[uiText('指定引擎'), record.training.engine]]
       : []),
-    ...(isRun && record.metrics?.engine ? [['训练引擎', record.metrics.engine]] : []),
+    ...(isRun && record.metrics?.engine ? [[uiText('训练引擎'), record.metrics.engine]] : []),
     ...(isRun && record.metrics?.physicsBackend
-      ? [['物理后端', PHYSICS_BACKEND_LABELS[record.metrics.physicsBackend] || record.metrics.physicsBackend]]
+      ? [[uiText('物理后端'), PHYSICS_BACKEND_LABELS[record.metrics.physicsBackend] || record.metrics.physicsBackend]]
       : []),
-    ...(isRun && record.training?.numEnvs ? [['并行环境', record.training.numEnvs]] : []),
+    ...(isRun && record.training?.numEnvs ? [[uiText('并行环境'), record.training.numEnvs]] : []),
     ...(isRun && record.training?.maxIterations
-      ? [['最大迭代', record.training.maxIterations]]
+      ? [[uiText('最大迭代'), record.training.maxIterations]]
       : []),
-    ...(isArtifact && record.role && !record.placeholder ? [['制品角色', record.role]] : []),
-    ...(isArtifact ? [['制品状态', record.label || artifactPresentation(record).label]] : []),
-    ...(isArtifact && record.format ? [['格式', record.format]] : []),
+    ...(isArtifact && record.role && !record.placeholder ? [[uiText('制品角色'), record.role]] : []),
+    ...(isArtifact ? [[uiText('制品状态'), record.label || artifactPresentation(record).label]] : []),
+    ...(isArtifact && record.format ? [[uiText('格式'), record.format]] : []),
     ...(isTelemetry && record.telemetrySummary?.sampleCount != null
-      ? [['样本数', record.telemetrySummary.sampleCount]]
+      ? [[uiText('样本数'), record.telemetrySummary.sampleCount]]
       : []),
     ...(isTelemetry && record.telemetrySummary?.durationSeconds != null
-      ? [['时长', formatTelemetrySeconds(record.telemetrySummary.durationSeconds)]]
+      ? [[uiText('时长'), formatTelemetrySeconds(record.telemetrySummary.durationSeconds)]]
       : []),
-    ...((isEvaluation || isArtifact) && record.runId ? [['训练 Run', record.runId]] : []),
-    ...(isEvaluation && record.attested === true ? [['服务器签证', 'attested']] : []),
-    ...(isEvaluation && record.stale ? [['证据时效', '已被更新遥测取代']] : []),
-    ...(!isRun && !isArtifact && record.deviceId ? [['目标设备', record.deviceId]] : []),
+    ...((isEvaluation || isArtifact) && record.runId ? [[uiText('训练 Run'), record.runId]] : []),
+    ...(isEvaluation && record.attested === true ? [[uiText('服务器签证'), 'attested']] : []),
+    ...(isEvaluation && record.stale ? [[uiText('证据时效'), uiText('已被更新遥测取代')]] : []),
+    ...(!isRun && !isArtifact && record.deviceId ? [[uiText('目标设备'), record.deviceId]] : []),
   ];
   setText(
     'run-detail-title',
     isRun
       ? runRecordTitle(record)
       : isArtifact
-        ? '制品详情'
+        ? uiText('制品详情')
         : isTelemetry
-          ? '遥测证据详情'
+          ? uiText('遥测证据详情')
           : isEvaluation
-            ? '评测证据详情'
-            : '发布计划详情',
+            ? uiText('评测证据详情')
+            : uiText('发布计划详情'),
   );
   const detailStatus = $('run-detail-status');
   if (detailStatus) {
     const statusText = mockRun
-      ? '协议演示'
+      ? uiText('协议演示')
       : syntheticRun || demoTelemetry
-        ? '演示样例'
+        ? uiText('演示样例')
         : statusLabel(record.status);
     detailStatus.className =
       'state-badge ' +
       (mockRun || syntheticRun || demoTelemetry ? 'state-demo' : stateClass(record.status));
     detailStatus.textContent = statusText;
     detailStatus.title = mockRun || syntheticRun || demoTelemetry
-      ? '该记录不能作为真实设备评测或发布依据。'
-      : '当前记录状态';
+      ? uiText('该记录不能作为真实设备评测或发布依据。')
+      : uiText('当前记录状态');
   }
   body.innerHTML =
     '<div class="run-detail-grid">' +
@@ -1010,24 +1021,24 @@ function openRecordDetails(record) {
     escapeHtml(
       record.placeholder
         ? record.detail
-        : (isRun ? displayRunSummary(record) : record.summary) || '没有附加说明。',
+        : (isRun ? displayRunSummary(record) : record.summary) || uiText('没有附加说明。'),
     ) +
     '</div>' +
     (isRun && record.metrics && !syntheticRun
       ? renderRunMetricCards(record.metrics, RUN_DIAGNOSTIC_METRICS) + renderRunMetricsRaw(record)
       : '') +
     (isRun && runProgressPoints(record).length
-      ? '<div class="run-detail-live-chart"><strong class="run-detail-block-title">训练曲线（引擎回报）</strong>' +
-        '<canvas id="run-detail-progress-canvas" width="720" height="200" aria-label="训练奖励与成功率曲线"></canvas>' +
-        '<p class="small-note">绿线为每轮均值奖励（左轴），蓝线为近期成功率（右轴）。数据点由 worker 从引擎 stdout 解析，仅来自本次运行。</p></div>'
+      ? '<div class="run-detail-live-chart"><strong class="run-detail-block-title">' + uiText('训练曲线（引擎回报）') + '</strong>' +
+        '<canvas id="run-detail-progress-canvas" width="720" height="200" aria-label="' + uiText('训练奖励与成功率曲线') + '"></canvas>' +
+        '<p class="small-note">' + uiText('绿线为每轮均值奖励（左轴），蓝线为近期成功率（右轴）。数据点由 worker 从引擎 stdout 解析，仅来自本次运行。') + '</p></div>'
       : '') +
     (isRun && record.checkpoint
-      ? '<details class="run-detail-raw-fold"><summary>查看 Checkpoint 原始数据（JSON）</summary><pre class="run-detail-code">' +
+      ? '<details class="run-detail-raw-fold"><summary>' + uiText('查看 Checkpoint 原始数据（JSON）') + '</summary><pre class="run-detail-code">' +
         escapeHtml(JSON.stringify(record.checkpoint, null, 2)) +
         '</pre></details>'
       : '') +
     (isArtifact
-      ? '<details class="run-detail-raw-fold"><summary>查看制品元数据（JSON）</summary><pre class="run-detail-code">' +
+      ? '<details class="run-detail-raw-fold"><summary>' + uiText('查看制品元数据（JSON）') + '</summary><pre class="run-detail-code">' +
         escapeHtml(
           JSON.stringify(
             {
@@ -1044,12 +1055,12 @@ function openRecordDetails(record) {
         '</pre></details>'
       : '') +
     (isTelemetry
-      ? '<details class="run-detail-raw-fold"><summary>查看遥测摘要原始数据（JSON）</summary><pre class="run-detail-code">' +
+      ? '<details class="run-detail-raw-fold"><summary>' + uiText('查看遥测摘要原始数据（JSON）') + '</summary><pre class="run-detail-code">' +
         escapeHtml(JSON.stringify(record.telemetrySummary || {}, null, 2)) +
         '</pre></details>'
       : '') +
     (isEvaluation
-      ? '<div><strong class="run-detail-block-title">评测证据</strong><pre class="run-detail-code">' +
+      ? '<div><strong class="run-detail-block-title">' + uiText('评测证据') + '</strong><pre class="run-detail-code">' +
         escapeHtml(
           JSON.stringify(
             {
@@ -1070,40 +1081,40 @@ function openRecordDetails(record) {
         '</pre></div>'
       : '') +
     (mockRun
-      ? '<div class="run-progress-warning">Mock 仅验证协议与台账，不能部署到真实设备。</div>'
+      ? '<div class="run-progress-warning">' + uiText('Mock 仅验证协议与台账，不能部署到真实设备。') + '</div>'
       : syntheticRun || demoTelemetry
-        ? '<div class="run-progress-warning">合成样例仅验证导入与回放流程，不能作为真实 X5 评测或发布依据。</div>'
+        ? '<div class="run-progress-warning">' + uiText('合成样例仅验证导入与回放流程，不能作为真实 X5 评测或发布依据。') + '</div>'
       : '') +
     (isRun && !mockRun && !syntheticRun
       ? '<div class="run-board-sessions" id="run-board-sessions" data-run-id="' +
         escapeHtml(record.id) +
         '"><div class="run-retrain-heading">' +
-        '<strong class="run-detail-block-title">上板会话（板端运行证据）</strong>' +
+        '<strong class="run-detail-block-title">' + uiText('上板会话（板端运行证据）') + '</strong>' +
         '<button class="button button-ghost button-small" type="button" id="run-board-sessions-load">' +
-        '查看上板会话</button></div>' +
-        '<p class="run-retrain-hint">会话事件（起止 / 推理统计 / 停止原因）来自板端遥测标记；' +
-        '未 attested 的会话仅作审阅，不构成发布证据。</p>' +
+        uiText('查看上板会话') + '</button></div>' +
+        '<p class="run-retrain-hint">' + uiText('会话事件（起止 / 推理统计 / 停止原因）来自板端遥测标记；') +
+        uiText('未 attested 的会话仅作审阅，不构成发布证据。') + '</p>' +
         '<div class="run-retrain-body" id="run-board-sessions-body" role="status" aria-live="polite">' +
-        '尚未读取。点击「查看上板会话」读取板端策略会话记录。</div></div>'
+        uiText('尚未读取。点击「查看上板会话」读取板端策略会话记录。') + '</div></div>'
       : '') +
     (isRun && !mockRun && !syntheticRun && ['completed', 'ready'].includes(String(record.status))
       ? '<div class="run-retrain-card" id="run-retrain-card" data-run-id="' +
         escapeHtml(record.id) +
         '"><div class="run-retrain-heading">' +
-        '<strong class="run-detail-block-title">重训建议（遥测飞轮 · 只读分析）</strong>' +
+        '<strong class="run-detail-block-title">' + uiText('重训建议（遥测飞轮 · 只读分析）') + '</strong>' +
         '<button class="button button-ghost button-small" type="button" id="run-retrain-load">' +
-        '查看重训建议</button></div>' +
-        '<p class="run-retrain-hint">只读分析：平台不会自动发起训练，也不会改动任何运行状态；' +
-        '阈值是建议性的重训参考，不是发布门。</p>' +
+        uiText('查看重训建议') + '</button></div>' +
+        '<p class="run-retrain-hint">' + uiText('只读分析：平台不会自动发起训练，也不会改动任何运行状态；') +
+        uiText('阈值是建议性的重训参考，不是发布门。') + '</p>' +
         '<div class="run-retrain-body" id="run-retrain-body" role="status" aria-live="polite">' +
-        '尚未分析。点击「查看重训建议」读取板端遥测漂移信号。</div></div>'
+        uiText('尚未分析。点击「查看重训建议」读取板端遥测漂移信号。') + '</div></div>'
       : '');
   const replayId = (isTelemetry || isEvaluation) ? record.runId : '';
   if (isArtifact && record.runId) {
     const actions = retrainingElement('div', 'training-plans-actions');
     const result = document.createElement('a');
     result.className = 'button button-primary button-small';
-    result.textContent = '打开产出该策略的 Run →';
+    result.textContent = uiText('打开产出该策略的 Run →');
     result.href = recordedRunLink({ id: record.runId, taskId: record.taskId });
     actions.append(result);
     const parentRun = (state.overview?.runs || []).find((item) => item.id === record.runId);
@@ -1114,7 +1125,7 @@ function openRecordDetails(record) {
     if (canDownloadOnnx) {
       const onnxLink = document.createElement('a');
       onnxLink.className = 'button button-ghost button-small';
-      onnxLink.textContent = '下载 ONNX';
+      onnxLink.textContent = uiText('下载 ONNX');
       onnxLink.href = apiPath('/sim2real/runs/' + encodeURIComponent(record.runId) + '/artifact');
       onnxLink.download = 'policy-' + record.runId + '.onnx';
       actions.append(onnxLink);
@@ -1122,7 +1133,7 @@ function openRecordDetails(record) {
     if (parentRun && isOriginmanCpuBundleEligible(parentRun)) {
       const bundleLink = document.createElement('a');
       bundleLink.className = 'button button-ghost button-small';
-      bundleLink.textContent = '下载 X5 CPU 部署包 (.zip)';
+      bundleLink.textContent = uiText('下载 X5 CPU 部署包 (.zip)');
       bundleLink.href = apiPath('/sim2real/runs/' + encodeURIComponent(record.runId) + '/originman-cpu-bundle');
       bundleLink.download = 'originman-x5-cpu-' + record.runId.slice(0, 8) + '.zip';
       actions.append(bundleLink);
@@ -1131,7 +1142,7 @@ function openRecordDetails(record) {
   }
   if (replayId) {
     const inspect = document.createElement('button');
-    inspect.type = 'button'; inspect.className = 'button button-ghost button-small'; inspect.textContent = '查看遥测回放 →';
+    inspect.type = 'button'; inspect.className = 'button button-ghost button-small'; inspect.textContent = uiText('查看遥测回放 →');
     inspect.addEventListener('click', () => { dialog.close(); openRunReplay(replayId); });
     body.prepend(inspect);
   }
@@ -1204,10 +1215,7 @@ function renderRetrainingAdvice(body, advice, record) {
     retrainingElement(
       'span',
       'run-retrain-meta',
-      '板端样本 ' +
-        (Number.isFinite(boardSamples) ? boardSamples : '未知') +
-        ' 条' +
-        (advice?.checkedAt ? ' · 分析于 ' + formatDate(advice.checkedAt) : ''),
+      uiText('板端样本 {value} 条{value2}', { value: (Number.isFinite(boardSamples) ? boardSamples : uiText('未知')), value2: (advice?.checkedAt ? uiText(' · 分析于 {value}', { value: formatDate(advice.checkedAt) }) : '') }),
     ),
   );
   body.append(head);
@@ -1216,12 +1224,12 @@ function renderRetrainingAdvice(body, advice, record) {
     // Defensive: an unknown verdict is reported as "insufficient-evidence"
     // rather than silently shown as healthy.
     body.append(
-      retrainingElement('p', 'run-retrain-summary', '服务端返回了未知结论，已按“证据不足”呈现。'),
+      retrainingElement('p', 'run-retrain-summary', uiText('服务端返回了未知结论，已按“证据不足”呈现。')),
     );
   }
 
   body.append(
-    retrainingElement('p', 'run-retrain-summary', String(advice?.summary ?? '服务端未提供摘要。')),
+    retrainingElement('p', 'run-retrain-summary', String(advice?.summary ?? uiText('服务端未提供摘要。'))),
   );
 
   if (verdict.className === 'is-insufficient-evidence') {
@@ -1229,14 +1237,14 @@ function renderRetrainingAdvice(body, advice, record) {
       retrainingElement(
         'p',
         'run-retrain-advisory',
-        '证据不足是诚实结论，不是错误：先在板上跑一次策略会话并回传遥测，再评估是否需要重训。',
+        uiText('证据不足是诚实结论，不是错误：先在板上跑一次策略会话并回传遥测，再评估是否需要重训。'),
       ),
     );
   }
 
   const list = retrainingElement('div', 'run-retrain-signals');
   if (!signals.length) {
-    list.append(retrainingElement('div', 'run-retrain-signal', '服务端未返回任何漂移信号。'));
+    list.append(retrainingElement('div', 'run-retrain-signal', uiText('服务端未返回任何漂移信号。')));
   }
   signals.forEach((signal) => {
     const breached = signal?.breached === true;
@@ -1248,7 +1256,7 @@ function renderRetrainingAdvice(body, advice, record) {
       retrainingElement(
         'span',
         'run-retrain-signal-label',
-        String(signal?.label ?? signal?.id ?? '未命名信号'),
+        String(signal?.label ?? signal?.id ?? uiText('未命名信号')),
       ),
     );
     const value = formatRetrainingMeasure(signal?.value);
@@ -1257,17 +1265,17 @@ function renderRetrainingAdvice(body, advice, record) {
       retrainingElement(
         'strong',
         'run-retrain-signal-value',
-        (value ?? '不可比/无数据') + ' / 阈值 ' + (threshold ?? '不可比/无数据'),
+        (value ?? uiText('不可比/无数据')) + uiText(' / 阈值 ') + (threshold ?? uiText('不可比/无数据')),
       ),
     );
     if (breached) {
-      row.append(retrainingElement('span', 'run-retrain-signal-flag', '已越限（建议重训信号）'));
+      row.append(retrainingElement('span', 'run-retrain-signal-flag', uiText('已越限（建议重训信号）')));
     }
     row.append(
       retrainingElement(
         'small',
         'run-retrain-signal-evidence',
-        String(signal?.evidence ?? '无补充证据'),
+        String(signal?.evidence ?? uiText('无补充证据')),
       ),
     );
     list.append(row);
@@ -1278,38 +1286,38 @@ function renderRetrainingAdvice(body, advice, record) {
     retrainingElement(
       'p',
       'run-retrain-advisory',
-      '阈值是建议性的重训参考，不是发布门；发布判定仍由评测与发布证据独立决定。',
+      uiText('阈值是建议性的重训参考，不是发布门；发布判定仍由评测与发布证据独立决定。'),
     ),
   );
 
   if (advice?.suggestedTraining && typeof advice.suggestedTraining === 'object') {
     const suggested = retrainingElement('div', 'run-retrain-suggested');
     suggested.append(
-      retrainingElement('strong', 'run-detail-block-title', '建议的训练请求体（可调整档位）'),
+      retrainingElement('strong', 'run-detail-block-title', uiText('建议的训练请求体（可调整档位）')),
     );
     suggested.append(
       retrainingElement(
         'p',
         'run-retrain-readonly-note',
-        '需人工显式提交：平台不会自动发起训练。请求体按服务端建议预填；下方档位可改，提交前会再次确认。',
+        uiText('需人工显式提交：平台不会自动发起训练。请求体按服务端建议预填；下方档位可改，提交前会再次确认。'),
       ),
     );
     // Malleable advice (Bakusevych #29): the suggested profile is a starting
     // point, not a verdict. The operator can reshape it before the explicit
     // submit; the JSON preview below reflects the current pick.
     const profileRow = retrainingElement('div', 'run-retrain-profile-row');
-    const profileLabel = retrainingElement('label', 'run-retrain-profile-label', '训练档位');
+    const profileLabel = retrainingElement('label', 'run-retrain-profile-label', uiText('训练档位'));
     profileLabel.setAttribute('for', 'run-retrain-profile');
     const profileSelect = document.createElement('select');
     profileSelect.id = 'run-retrain-profile';
     profileSelect.className = 'run-retrain-profile-select';
-    profileSelect.setAttribute('aria-label', '选择重训档位');
+    profileSelect.setAttribute('aria-label', uiText('选择重训档位'));
     const suggestedProfile = String(advice.suggestedTraining.training?.profile || 'standard');
     const profileChoices = [
-      ['smoke', '冒烟 · 64 环境 / 5 轮'],
-      ['low-vram', '低显存 · 64 环境起步'],
-      ['standard', '标准 · 1024 环境'],
-      ['high-vram', '高显存 · 4096 环境'],
+      ['smoke', uiText('冒烟 · 64 环境 / 5 轮')],
+      ['low-vram', uiText('低显存 · 64 环境起步')],
+      ['standard', uiText('标准 · 1024 环境')],
+      ['high-vram', uiText('高显存 · 4096 环境')],
     ];
     for (const [value, text] of profileChoices) {
       const option = document.createElement('option');
@@ -1323,7 +1331,7 @@ function renderRetrainingAdvice(body, advice, record) {
     const adjustNote = retrainingElement(
       'span',
       'run-retrain-profile-note',
-      '已按建议预选；可改选更轻/更重的档位再提交。',
+      uiText('已按建议预选；可改选更轻/更重的档位再提交。'),
     );
     profileRow.append(profileLabel, profileSelect, adjustNote);
     suggested.append(profileRow);
@@ -1343,7 +1351,7 @@ function renderRetrainingAdvice(body, advice, record) {
       } catch {
         serialized = '';
       }
-      preview.textContent = serialized || '（无法序列化）';
+      preview.textContent = serialized || uiText('（无法序列化）');
     };
     profileSelect.addEventListener('change', renderPreview);
     renderPreview();
@@ -1358,7 +1366,7 @@ function renderRetrainingAdvice(body, advice, record) {
       const submit = retrainingElement(
         'button',
         'button button-primary button-small',
-        '按当前档位发起重训',
+        uiText('按当前档位发起重训'),
       );
       submit.type = 'button';
       submit.id = 'run-retrain-submit';
@@ -1376,7 +1384,7 @@ function renderRetrainingAdvice(body, advice, record) {
   }
 
   body.append(
-    retrainingElement('p', 'run-retrain-note', String(advice?.note ?? '服务端未附加说明。')),
+    retrainingElement('p', 'run-retrain-note', String(advice?.note ?? uiText('服务端未附加说明。'))),
   );
 
   const feedbackMount = retrainingElement('div', 'run-retrain-feedback');
@@ -1384,7 +1392,7 @@ function renderRetrainingAdvice(body, advice, record) {
   wireFeedbackControl(feedbackMount, {
     surface: 'retraining-advice',
     runId: record?.id,
-    contextLabel: '针对本次重训建议（阈值是建议性的，你的反馈会帮助校准它们）',
+    contextLabel: uiText('针对本次重训建议（阈值是建议性的，你的反馈会帮助校准它们）'),
   });
 }
 
@@ -1394,7 +1402,7 @@ function renderRetrainingAdviceError(body, error, record) {
     (error instanceof ApiError && error.status === 404) ||
     (payload && typeof payload === 'object' && payload.error === 'SIM2REAL_RUN_NOT_FOUND');
   const box = retrainingElement('div', 'run-retrain-error' + (notFound ? ' is-not-found' : ''));
-  box.append(retrainingElement('strong', null, notFound ? '运行记录不存在' : '暂时无法获取重训建议'));
+  box.append(retrainingElement('strong', null, notFound ? uiText('运行记录不存在') : uiText('暂时无法获取重训建议')));
   box.append(
     retrainingElement(
       'p',
@@ -1402,13 +1410,13 @@ function renderRetrainingAdviceError(body, error, record) {
       notFound
         ? String(
             (payload && typeof payload === 'object' && payload.message) ||
-              '运行记录不存在，或不属于当前账号——可能已被清理，请刷新记录列表后重试。',
+              uiText('运行记录不存在，或不属于当前账号——可能已被清理，请刷新记录列表后重试。'),
           )
-        : (error instanceof Error ? error.message : '未知错误') +
-            '。请稍后重试；本面板不会改动任何运行状态。',
+        : (error instanceof Error ? error.message : uiText('未知错误')) +
+            uiText('。请稍后重试；本面板不会改动任何运行状态。'),
     ),
   );
-  const retry = retrainingElement('button', 'button button-ghost button-small', '重试');
+  const retry = retrainingElement('button', 'button button-ghost button-small', uiText('重试'));
   retry.type = 'button';
   retry.id = 'run-retrain-retry';
   retry.addEventListener('click', () => {
@@ -1432,7 +1440,7 @@ async function loadRunRetrainingAdvice(record) {
   if (!body) return;
   if (button) button.disabled = true;
   body.replaceChildren(
-    retrainingElement('p', 'run-retrain-summary', '分析中：正在拉取板端遥测漂移信号…'),
+    retrainingElement('p', 'run-retrain-summary', uiText('分析中：正在拉取板端遥测漂移信号…')),
   );
   try {
     const payload = await request(
@@ -1441,7 +1449,7 @@ async function loadRunRetrainingAdvice(record) {
     if (card.dataset.runId !== record.id) return;
     const advice = payload?.advice;
     if (!advice || typeof advice !== 'object') {
-      throw new ApiError('服务端返回缺少 advice 字段', 0, payload);
+      throw new ApiError(uiText('服务端返回缺少 advice 字段'), 0, payload);
     }
     renderRetrainingAdvice(body, advice, record);
   } catch (error) {
@@ -1482,7 +1490,7 @@ async function submitRetrainingFromAdvice(record, advice) {
   const modelId = record?.modelId || selectedModel()?.id;
   if (!modelId) {
     // Fail closed: never POST a body whose model is unknown.
-    setStatus('无法发起重训：缺少模型 ID。已中止，未提交任何请求；请先在训练页选择模型。');
+    setStatus(uiText('无法发起重训：缺少模型 ID。已中止，未提交任何请求；请先在训练页选择模型。'));
     return;
   }
   const taskId = suggested.taskId ?? record?.taskId;
@@ -1492,28 +1500,30 @@ async function submitRetrainingFromAdvice(record, advice) {
   const selectedProfile = String($('run-retrain-profile')?.value || '');
   const profile = selectedProfile || suggested.training?.profile || 'standard';
   const acknowledged = await confirmAction({
-    title: '按建议发起重训',
-    note:
-      '即将提交一次新的本地训练（任务 ' +
-      (taskId ?? '未指定') +
-      '，档位 ' +
-      profile +
-      (selectedProfile && selectedProfile !== suggested.training?.profile
-        ? '（你已调整，非原始建议）'
-        : '') +
-      '）。\n这是操作员的显式动作：会真实发起一次本地强化学习训练；分析本身不会自动发起任何训练。',
-    approveLabel: '显式提交重训',
+    title: uiText('按建议发起重训'),
+    note: uiText(
+      '即将提交一次新的本地训练（任务 {taskId}，档位 {profile}{adjusted}）。\n这是操作员的显式动作：会真实发起一次本地强化学习训练；分析本身不会自动发起任何训练。',
+      {
+        taskId: taskId ?? uiText('未指定'),
+        profile,
+        adjusted:
+          selectedProfile && selectedProfile !== suggested.training?.profile
+            ? uiText('（你已调整，非原始建议）')
+            : '',
+      },
+    ),
+    approveLabel: uiText('显式提交重训'),
   });
   if (!acknowledged) {
-    setStatus('已取消：未提交任何请求。');
+    setStatus(uiText('已取消：未提交任何请求。'));
     return;
   }
-  const idleLabel = button ? button.textContent : '按当前档位发起重训';
+  const idleLabel = button ? button.textContent : uiText('按当前档位发起重训');
   if (button) {
     button.disabled = true;
-    button.textContent = '提交中…';
+    button.textContent = uiText('提交中…');
   }
-  setStatus('正在提交重训请求…');
+  setStatus(uiText('正在提交重训请求…'));
   try {
     const requestBody = retrainingRequestBody(record, advice, modelId);
     requestBody.requestedVia = 'workbench';
@@ -1525,25 +1535,21 @@ async function submitRetrainingFromAdvice(record, advice) {
     });
     const run = payload?.run || {};
     setStatus(
-      '已提交：训练任务 ' +
-        String(run.id ?? '（服务端未返回 id）') +
-        ' 已创建，可在「记录与版本」中跟踪。',
+      uiText('已提交：训练任务 {value} 已创建，可在「记录与版本」中跟踪。', { value: String(run.id ?? uiText('（服务端未返回 id）')) }),
     );
-    showToast('重训请求已记录（操作员显式提交）', 'success');
+    showToast(uiText('重训请求已记录（操作员显式提交）'), 'success');
     await loadOverview({ quiet: true });
   } catch (error) {
     setStatus(
-      '提交失败：' +
-        (error instanceof Error ? error.message : '未知错误') +
-        '。可点击按钮重试；本面板不会自动重发。',
+      uiText('提交失败：{value}。可点击按钮重试；本面板不会自动重发。', { value: (error instanceof Error ? error.message : uiText('未知错误')) }),
     );
     if (!(error instanceof ApiError && error.status === 401)) {
-      showToast(error instanceof Error ? error.message : '重训提交失败', 'error');
+      showToast(error instanceof Error ? error.message : uiText('重训提交失败'), 'error');
     }
   } finally {
     if (button) {
       button.disabled = false;
-      button.textContent = idleLabel || '按当前档位发起重训';
+      button.textContent = idleLabel || uiText('按当前档位发起重训');
     }
   }
 }
@@ -1561,18 +1567,18 @@ function wireRunRetrainingAdvice(record) {
 // dialog never fires a POST, and every server string reaches the DOM through
 // textContent (retrainingElement), never an innerHTML template.
 function formatBoardSessionTimestamp(stamp) {
-  if (!stamp) return '未知';
+  if (!stamp) return uiText('未知');
   const parsed = new Date(stamp);
   return Number.isNaN(parsed.getTime()) ? String(stamp) : formatDate(parsed.toISOString());
 }
 
 function boardSessionStopLabel(session) {
-  if (!session.stoppedAt) return '中断（未见停止事件，如进程被杀）';
+  if (!session.stoppedAt) return uiText('中断（未见停止事件，如进程被杀）');
   const reason = String(session.stopReason || 'unknown');
-  if (reason.startsWith('fault:')) return '故障：' + reason.slice('fault:'.length);
-  if (reason === 'operator-stop') return '操作员停止';
-  if (reason === 'sigterm') return '进程终止（sigterm）';
-  if (reason === 'telemetry-stale') return '遥测陈旧保护停止';
+  if (reason.startsWith('fault:')) return uiText('故障：{value}', { value: reason.slice('fault:'.length) });
+  if (reason === 'operator-stop') return uiText('操作员停止');
+  if (reason === 'sigterm') return uiText('进程终止（sigterm）');
+  if (reason === 'telemetry-stale') return uiText('遥测陈旧保护停止');
   return reason;
 }
 
@@ -1584,18 +1590,18 @@ function renderBoardSessions(body, sessions) {
       retrainingElement(
         'p',
         'run-retrain-summary',
-        '该 run 暂无上板会话记录：没有回传任何板端策略会话事件。先在 station 页完成一次策略 start→stop 并回传遥测。',
+        uiText('该 run 暂无上板会话记录：没有回传任何板端策略会话事件。先在 station 页完成一次策略 start→stop 并回传遥测。'),
       ),
     );
     return;
   }
-  const count = retrainingElement('p', 'run-retrain-meta', '共 ' + list.length + ' 个会话');
+  const count = retrainingElement('p', 'run-retrain-meta', uiText('共 {listLength} 个会话', { listLength: list.length }));
   body.append(count);
   list.forEach((session, index) => {
     const attested = session?.attested === true;
     const card = retrainingElement('div', 'run-board-session' + (attested ? '' : ' is-review-only'));
     const head = retrainingElement('div', 'run-board-session-head');
-    head.append(retrainingElement('strong', null, '会话 #' + (index + 1)));
+    head.append(retrainingElement('strong', null, uiText('会话 #{value}', { value: index + 1 })));
     head.append(
       retrainingElement(
         'span',
@@ -1608,33 +1614,33 @@ function renderBoardSessions(body, sessions) {
     }
     card.append(head);
     const fields = [
-      ['会话 ID', String(session?.sessionId ?? '未知')],
-      ['开始', formatBoardSessionTimestamp(session?.startedAt)],
-      ['结束', boardSessionStopLabel(session)],
-      ['推理次数', session?.inferenceCount != null ? String(session.inferenceCount) : '未知'],
+      [uiText('会话 ID'), String(session?.sessionId ?? uiText('未知'))],
+      [uiText('开始'), formatBoardSessionTimestamp(session?.startedAt)],
+      [uiText('结束'), boardSessionStopLabel(session)],
+      [uiText('推理次数'), session?.inferenceCount != null ? String(session.inferenceCount) : uiText('未知')],
       [
-        '平均推理延迟',
+        uiText('平均推理延迟'),
         session?.inferMs != null && Number.isFinite(Number(session.inferMs))
           ? Number(session.inferMs).toFixed(2) + ' ms'
-          : '未知',
+          : uiText('未知'),
       ],
       [
-        '发布命令数',
-        session?.published != null ? String(session.published) : '未知',
+        uiText('发布命令数'),
+        session?.published != null ? String(session.published) : uiText('未知'),
       ],
       [
-        '持续时长',
+        uiText('持续时长'),
         session?.durationSec != null && Number.isFinite(Number(session.durationSec))
           ? session.durationSec.toFixed(1) + ' s'
-          : '未知',
+          : uiText('未知'),
       ],
       [
-        '控制频率',
-        session?.controlHz != null ? String(session.controlHz) + ' Hz' : '未知',
+        uiText('控制频率'),
+        session?.controlHz != null ? String(session.controlHz) + ' Hz' : uiText('未知'),
       ],
       [
-        '设备',
-        String(session?.deviceId ?? '未知'),
+        uiText('设备'),
+        String(session?.deviceId ?? uiText('未知')),
       ],
     ];
     const grid = retrainingElement('div', 'run-detail-grid');
@@ -1662,7 +1668,7 @@ function renderBoardSessions(body, sessions) {
         retrainingElement(
           'p',
           'run-board-session-model',
-          '模型指纹：' + (modelLine || '事件未携带模型信息'),
+          uiText('模型指纹：{value}', { value: (modelLine || uiText('事件未携带模型信息')) }),
         ),
       );
     }
@@ -1672,7 +1678,7 @@ function renderBoardSessions(body, sessions) {
     retrainingElement(
       'p',
       'run-retrain-advisory',
-      '上板会话是只读证据回放：读取不触发任何板端动作；未 attested 的会话不满足发布闸门。',
+      uiText('上板会话是只读证据回放：读取不触发任何板端动作；未 attested 的会话不满足发布闸门。'),
     ),
   );
 }
@@ -1683,7 +1689,7 @@ function renderBoardSessionsError(body, error) {
     (error instanceof ApiError && error.status === 404) ||
     (payload && typeof payload === 'object' && payload.error === 'SIM2REAL_RUN_NOT_FOUND');
   const box = retrainingElement('div', 'run-retrain-error' + (notFound ? ' is-not-found' : ''));
-  box.append(retrainingElement('strong', null, notFound ? '运行记录不存在' : '暂时无法读取上板会话'));
+  box.append(retrainingElement('strong', null, notFound ? uiText('运行记录不存在') : uiText('暂时无法读取上板会话')));
   box.append(
     retrainingElement(
       'p',
@@ -1691,13 +1697,13 @@ function renderBoardSessionsError(body, error) {
       notFound
         ? String(
             (payload && typeof payload === 'object' && payload.message) ||
-              '运行记录不存在，或不属于当前账号——可能已被清理，请刷新记录列表后重试。',
+              uiText('运行记录不存在，或不属于当前账号——可能已被清理，请刷新记录列表后重试。'),
           )
-        : (error instanceof Error ? error.message : '未知错误') +
-            '。请稍后重试；本面板不会改动任何运行状态。',
+        : (error instanceof Error ? error.message : uiText('未知错误')) +
+            uiText('。请稍后重试；本面板不会改动任何运行状态。'),
     ),
   );
-  const retry = retrainingElement('button', 'button button-ghost button-small', '重试');
+  const retry = retrainingElement('button', 'button button-ghost button-small', uiText('重试'));
   retry.type = 'button';
   retry.id = 'run-board-sessions-retry';
   box.append(retry);
@@ -1712,7 +1718,7 @@ async function loadRunBoardSessions(record) {
   if (!body) return;
   if (button) button.disabled = true;
   body.replaceChildren(
-    retrainingElement('p', 'run-retrain-summary', '读取中：正在拉取板端策略会话事件…'),
+    retrainingElement('p', 'run-retrain-summary', uiText('读取中：正在拉取板端策略会话事件…')),
   );
   try {
     const payload = await request(
@@ -1721,7 +1727,7 @@ async function loadRunBoardSessions(record) {
     if (card.dataset.runId !== record.id) return;
     const sessions = payload?.sessions;
     if (!Array.isArray(sessions)) {
-      throw new ApiError('服务端返回缺少 sessions 数组', 0, payload);
+      throw new ApiError(uiText('服务端返回缺少 sessions 数组'), 0, payload);
     }
     renderBoardSessions(body, sessions);
   } catch (error) {
@@ -1780,7 +1786,7 @@ function wireFeedbackControl(mount, { surface, runId, contextLabel }) {
   mount.dataset.feedbackWired = '1';
 
   const box = feedbackElement('div', 'feedback-control');
-  box.append(feedbackElement('strong', 'feedback-control-title', '这条信息准确吗？'));
+  box.append(feedbackElement('strong', 'feedback-control-title', uiText('这条信息准确吗？')));
   if (contextLabel) {
     box.append(feedbackElement('small', 'feedback-control-context', String(contextLabel)));
   }
@@ -1790,40 +1796,38 @@ function wireFeedbackControl(mount, { surface, runId, contextLabel }) {
   note.className = 'feedback-control-note';
   note.rows = 2;
   note.maxLength = FEEDBACK_NOTE_LIMIT;
-  note.setAttribute('aria-label', '补充说明（可选）');
-  note.placeholder = '可选：说明哪里不准确，最多 ' + FEEDBACK_NOTE_LIMIT + ' 字';
+  note.setAttribute('aria-label', uiText('补充说明（可选）'));
+  note.placeholder = uiText('可选：说明哪里不准确，最多 {feedbackNoteLimit} 字', { feedbackNoteLimit: FEEDBACK_NOTE_LIMIT });
   const status = feedbackElement('span', 'feedback-control-status', '');
   status.setAttribute('role', 'status');
   status.setAttribute('aria-live', 'polite');
 
   const buttons = [
-    { verdict: 'accurate', label: '准确', className: 'feedback-vote-accurate' },
-    { verdict: 'inaccurate', label: '不准确', className: 'feedback-vote-inaccurate' },
+    { verdict: 'accurate', label: uiText('准确'), className: 'feedback-vote-accurate' },
+    { verdict: 'inaccurate', label: uiText('不准确'), className: 'feedback-vote-inaccurate' },
   ].map(({ verdict, label, className }) => {
     const button = feedbackElement('button', 'button button-ghost button-small ' + className, label);
     button.type = 'button';
     button.addEventListener('click', () => {
       const trimmed = (note.value || '').trim();
       if (trimmed.length > FEEDBACK_NOTE_LIMIT) {
-        status.textContent = '备注超过 ' + FEEDBACK_NOTE_LIMIT + ' 字上限，请精简后重试。';
+        status.textContent = uiText('备注超过 {feedbackNoteLimit} 字上限，请精简后重试。', { feedbackNoteLimit: FEEDBACK_NOTE_LIMIT });
         return;
       }
       for (const other of actions.querySelectorAll('button')) other.disabled = true;
-      button.textContent = '提交中…';
+      button.textContent = uiText('提交中…');
       status.textContent = '';
       void (async () => {
         try {
           await submitWorkspaceFeedback(surface, verdict, trimmed, runId);
-          status.textContent = verdict === 'accurate' ? '已记录：感谢确认。' : '已记录：感谢指出，会用于改进建议质量。';
+          status.textContent = verdict === 'accurate' ? uiText('已记录：感谢确认。') : uiText('已记录：感谢指出，会用于改进建议质量。');
           note.value = '';
           box.classList.add('is-submitted');
-          showToast('反馈已记录', 'success');
+          showToast(uiText('反馈已记录'), 'success');
         } catch (error) {
           status.textContent =
-            '反馈暂未保存：' +
-            (error instanceof Error ? error.message : '未知错误') +
-            '。可再点一次重试。';
-          showToast('反馈提交失败', 'error');
+            uiText('反馈暂未保存：{value}。可再点一次重试。', { value: (error instanceof Error ? error.message : uiText('未知错误')) });
+          showToast(uiText('反馈提交失败'), 'error');
         } finally {
           for (const other of actions.querySelectorAll('button')) other.disabled = false;
           button.textContent = label;
@@ -1855,12 +1859,12 @@ function wireRunRecordFeedback(record) {
     delete mount.dataset.feedbackWired;
   }
   const feedbackLabel = record?.recordType === 'telemetry'
-    ? '针对当前遥测证据'
+    ? uiText('针对当前遥测证据')
     : record?.recordType === 'evaluation'
-      ? '针对当前评测证据'
+      ? uiText('针对当前评测证据')
       : record?.recordType === 'artifact'
-        ? '针对当前模型制品'
-        : '针对当前打开的运行记录';
+        ? uiText('针对当前模型制品')
+        : uiText('针对当前打开的运行记录');
   wireFeedbackControl(mount, {
     surface: 'run-record',
     runId: record?.id,
@@ -1874,9 +1878,9 @@ function wireRunRecordFeedback(record) {
 // panel is passive and owner-scoped; failures degrade to a retry button,
 // never to fabricated numbers.
 const FEEDBACK_SUMMARY_SURFACE_LABELS = {
-  'retraining-advice': '重训建议',
-  'agent-reply': 'Agent 回复',
-  'run-record': '运行记录',
+  'retraining-advice': uiText('重训建议'),
+  'agent-reply': uiText('Agent 回复'),
+  'run-record': uiText('运行记录'),
 };
 
 function renderFeedbackSummary(mount, summary) {
@@ -1887,7 +1891,7 @@ function renderFeedbackSummary(mount, summary) {
       feedbackElement(
         'p',
         'feedback-summary-empty',
-        '还没有已记录的反馈。你在评测结果、运行记录和 Agent 回复下的「准确 / 不准确」会汇总到这里。',
+        uiText('还没有已记录的反馈。你在评测结果、运行记录和 Agent 回复下的「准确 / 不准确」会汇总到这里。'),
       ),
     );
     return;
@@ -1899,12 +1903,12 @@ function renderFeedbackSummary(mount, summary) {
     feedbackElement(
       'strong',
       'feedback-summary-title',
-      `近 ${String(summary?.windowDays || 30)} 天反馈汇总`,
+      uiText('近 {value} 天反馈汇总', { value: String(summary?.windowDays || 30) }),
     ),
     feedbackElement(
       'span',
       'feedback-summary-share' + (share >= 70 ? ' is-positive' : share <= 40 ? 'is-negative' : ''),
-      `${total} 条 · 准确 ${share}%`,
+      uiText('{total} 条 · 准确 {share}%', { total, share }),
     ),
   );
   mount.append(head);
@@ -1912,7 +1916,7 @@ function renderFeedbackSummary(mount, summary) {
   for (const row of Array.isArray(summary?.bySurface) ? summary.bySurface : []) {
     const item = feedbackElement('div', 'feedback-summary-row');
     const label =
-      FEEDBACK_SUMMARY_SURFACE_LABELS[row?.surface] || String(row?.surface || '其他');
+      FEEDBACK_SUMMARY_SURFACE_LABELS[row?.surface] || String(row?.surface || uiText('其他'));
     item.append(feedbackElement('span', 'feedback-summary-row-label', label));
     const accurateCount = Number(row?.accurate) || 0;
     const totalCount = Number(row?.total) || 0;
@@ -1925,7 +1929,7 @@ function renderFeedbackSummary(mount, summary) {
       feedbackElement(
         'span',
         'feedback-summary-row-value',
-        `${accurateCount}/${totalCount} 准确`,
+        uiText('{accurateCount}/{totalCount} 准确', { accurateCount, totalCount }),
       ),
     );
     list.append(item);
@@ -1935,7 +1939,7 @@ function renderFeedbackSummary(mount, summary) {
     feedbackElement(
       'p',
       'feedback-summary-note',
-      '反馈仅用于改进建议质量（运营遥测），不参与发布或晋级闸门。',
+      uiText('反馈仅用于改进建议质量（运营遥测），不参与发布或晋级闸门。'),
     ),
   );
 }
@@ -1949,7 +1953,7 @@ async function loadFeedbackSummary() {
     renderFeedbackSummary(mount, payload?.summary);
   } catch (error) {
     mount.replaceChildren();
-    const retry = feedbackElement('button', 'button button-ghost button-small', '重新加载');
+    const retry = feedbackElement('button', 'button button-ghost button-small', uiText('重新加载'));
     retry.type = 'button';
     retry.addEventListener('click', () => {
       delete mount.dataset.loading;
@@ -1959,7 +1963,7 @@ async function loadFeedbackSummary() {
       feedbackElement(
         'p',
         'feedback-summary-error',
-        '反馈汇总暂不可用：' + (error instanceof Error ? error.message : '未知错误') + '。',
+        uiText('反馈汇总暂不可用：{value}。', { value: (error instanceof Error ? error.message : uiText('未知错误')) }),
       ),
       retry,
     );
@@ -1999,7 +2003,7 @@ function applyClonedRecipe(recipe) {
   setView('train');
   if (typeof setTrainModule === 'function') setTrainModule('config');
   renderAll();
-  showToast('已将该轮配置载入训练页，请核对算力与参数后手动提交。', 'ok');
+  showToast(uiText('已将该轮配置载入训练页，请核对算力与参数后手动提交。'), 'ok');
 }
 
 function renderRecordsComparison(panel, report) {
@@ -2009,18 +2013,18 @@ function renderRecordsComparison(panel, report) {
   const copy = document.createElement('div');
   copy.className = 'records-recent-copy';
   const title = document.createElement('strong');
-  const dirLabel = report.rankingDirection === 'lower' ? '越低越好' : '越高越好';
-  title.textContent = `多轮横向对比 · 按${report.rankingMetricLabel || '最近提交'}排行（${dirLabel}）`;
+  const dirLabel = report.rankingDirection === 'lower' ? uiText('越低越好') : uiText('越高越好');
+  title.textContent = uiText('多轮横向对比 · 按{value}排行（{dirLabel}）', { value: report.rankingMetricLabel || uiText('最近提交'), dirLabel });
   const note = document.createElement('span');
   note.className = 'small-note';
   note.textContent =
     report.summary ||
-    '真实运行优先于 Mock；暂无足够真实指标构成进步差值，仍保留完整配置供复现。';
+    uiText('真实运行优先于 Mock；暂无足够真实指标构成进步差值，仍保留完整配置供复现。');
   copy.append(title, note);
   const refreshBtn = document.createElement('button');
   refreshBtn.type = 'button';
   refreshBtn.className = 'button button-ghost button-small';
-  refreshBtn.textContent = '刷新对比';
+  refreshBtn.textContent = uiText('刷新对比');
   refreshBtn.addEventListener('click', () => void loadRecordsComparison(panel));
   header.append(copy, refreshBtn);
   panel.append(header);
@@ -2029,7 +2033,7 @@ function renderRecordsComparison(panel, report) {
   if (!rows.length) {
     const empty = document.createElement('p');
     empty.className = 'small-note';
-    empty.textContent = '当前产品下暂无可对比的训练运行记录。';
+    empty.textContent = uiText('当前产品下暂无可对比的训练运行记录。');
     panel.append(empty);
     return;
   }
@@ -2040,7 +2044,7 @@ function renderRecordsComparison(panel, report) {
   table.className = 'data-table';
   const thead = document.createElement('thead');
   const headRow = document.createElement('tr');
-  for (const col of ['排名', '运行 / 任务', '引擎与档位', report.rankingMetricLabel || '主指标', '状态与证据', '操作']) {
+  for (const col of [uiText('排名'), uiText('运行 / 任务'), uiText('引擎与档位'), report.rankingMetricLabel || uiText('主指标'), uiText('状态与证据'), uiText('操作')]) {
     const th = document.createElement('th');
     th.scope = 'col';
     th.textContent = col;
@@ -2078,9 +2082,9 @@ function renderRecordsComparison(panel, report) {
     const tdStatus = document.createElement('td');
     const tags = [
       row.status,
-      row.mock ? 'Mock' : '真实',
-      row.qualityPassed === true ? '门禁通过' : row.qualityPassed === false ? '门禁未过' : '',
-      row.deployable ? '可部署' : '',
+      row.mock ? 'Mock' : uiText('真实'),
+      row.qualityPassed === true ? uiText('门禁通过') : row.qualityPassed === false ? uiText('门禁未过') : '',
+      row.deployable ? uiText('可部署') : '',
     ].filter(Boolean);
     tdStatus.textContent = tags.join(' · ');
 
@@ -2088,7 +2092,7 @@ function renderRecordsComparison(panel, report) {
     const cloneBtn = document.createElement('button');
     cloneBtn.type = 'button';
     cloneBtn.className = 'button button-ghost button-small';
-    cloneBtn.textContent = '复用配方';
+    cloneBtn.textContent = uiText('复用配方');
     cloneBtn.addEventListener('click', () => applyClonedRecipe(row.recipe));
     tdAction.append(cloneBtn);
 
@@ -2104,7 +2108,7 @@ async function loadRecordsComparison(panel) {
   panel.replaceChildren();
   const loading = document.createElement('p');
   loading.className = 'small-note';
-  loading.textContent = '正在读取运行对比与排行…';
+  loading.textContent = uiText('正在读取运行对比与排行…');
   panel.append(loading);
   try {
     const visibleRuns = recordCollection()
@@ -2121,7 +2125,7 @@ async function loadRecordsComparison(panel) {
     panel.replaceChildren();
     const err = document.createElement('p');
     err.className = 'small-note';
-    err.textContent = `加载运行对比失败：${error instanceof Error ? error.message : '请稍后重试'}`;
+    err.textContent = uiText('加载运行对比失败：{value}', { value: error instanceof Error ? error.message : uiText('请稍后重试') });
     panel.append(err);
   }
 }

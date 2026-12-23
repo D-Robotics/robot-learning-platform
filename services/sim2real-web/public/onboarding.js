@@ -1,4 +1,15 @@
 /* global BASE_PATH */
+// Message lookup keyed by the Chinese source; see i18n.js. Without the
+// runtime the source is shown as written, placeholders filled.
+function uiText(source, params) {
+  const runtime = globalThis.SimI18n;
+  if (runtime && typeof runtime.t === 'function') return runtime.t(source, params);
+  return params
+    ? source.replace(/\{([A-Za-z_]\w*)\}/g, (whole, name) =>
+        Object.hasOwn(params, name) ? String(params[name]) : whole,
+    )
+    : source;
+}
 (() => {
   const guide = document.getElementById('usage-guide');
   if (!guide) return;
@@ -56,7 +67,7 @@
     const product = document.body.dataset.product || 'originman';
     const view = document.body.dataset.activeView || 'overview';
     openContextualAgent(
-      `我是第一次使用这个工作台（当前机型 ${product}，页面 ${view}），请按最省事的顺序一步步带我走通体验、训练、评测和只读预检。`,
+      `我是第一次使用这个工作台（当前机型 ${product}，页面 ${view}），请按最省事的顺序一步步带我走通体验、训练、评测和只读预检。`, // i18n-protocol: a prompt sent to the agent, not interface copy
     );
   });
 
@@ -73,7 +84,7 @@
     bar.querySelector('[data-tip-ask-agent]')?.addEventListener('click', (event) => {
       const btn = event.currentTarget;
       const prompt = btn instanceof HTMLElement ? btn.dataset.tipPrompt || '' : '';
-      openContextualAgent(prompt || '请结合当前页面说明下一步应该怎么操作。');
+      openContextualAgent(prompt || '请结合当前页面说明下一步应该怎么操作。'); // i18n-protocol: a prompt sent to the agent, not interface copy
     });
     bar.querySelector('[data-tip-dismiss]')?.addEventListener('click', () => {
       try {
@@ -109,7 +120,7 @@
   function resetManual() {
     manualContent.replaceChildren();
     headings = [];
-    chapter.replaceChildren(new Option('跳转到章节…', ''));
+    chapter.replaceChildren(new Option(uiText('跳转到章节…'), ''));
     chapter.disabled = true;
     manualLoaded = false;
   }
@@ -127,7 +138,7 @@
     manualLoading = true;
     retry.hidden = true;
     status.hidden = false;
-    status.textContent = '正在加载使用手册…';
+    status.textContent = uiText('正在加载使用手册…');
     manualRequest = (async () => {
       try {
         const response = await fetch(BASE_PATH + '/help/article.json?doc=' + encodeURIComponent(doc));
@@ -144,7 +155,7 @@
         manualLoaded = true;
         status.hidden = true;
       } catch {
-        status.textContent = '暂时无法加载图文手册。';
+        status.textContent = uiText('暂时无法加载图文手册。');
         retry.hidden = false;
       } finally {
         manualLoading = false;
@@ -154,13 +165,13 @@
   }
 
   const DOC_TITLES = {
-    'user-guide': '图文使用手册',
-    'workbench-help': '工作台帮助',
-    'start-here': '新手上路',
-    'quick-reference': '一页速查表',
-    'engine-selection-guide': '引擎与算力选择',
-    faq: '常见问题排查',
-    'classroom-guide': '教师班级视图',
+    'user-guide': uiText('图文使用手册'),
+    'workbench-help': uiText('工作台帮助'),
+    'start-here': uiText('新手上路'),
+    'quick-reference': uiText('一页速查表'),
+    'engine-selection-guide': uiText('引擎与算力选择'),
+    faq: uiText('常见问题排查'),
+    'classroom-guide': uiText('教师班级视图'),
   };
   // Docs that the manual drawer can render locally (mirrors the server's
   // HELP_ARTICLES whitelist). Relative .md links between docs open here too.
@@ -172,7 +183,7 @@
     manualTitle.focus({ preventScroll: true });
     const doc = docKey || (sectionTitle ? 'workbench-help' : 'user-guide');
     await loadManual(doc);
-    manualTitle.textContent = DOC_TITLES[doc] || '帮助文档';
+    manualTitle.textContent = DOC_TITLES[doc] || uiText('帮助文档');
     if (!sectionTitle) {
       manualScroll.scrollTop = 0;
       return;

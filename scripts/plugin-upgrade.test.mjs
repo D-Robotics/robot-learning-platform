@@ -9,6 +9,7 @@ import {
   checkPluginUpdate,
   applyPluginUpgrade,
   detectRunningHostProcess,
+  resolveSetupNode,
   selectArchiveUrl,
   syncQoderInstalledRegistry,
 } from '../plugins/rdk-robot-learning-platform/scripts/upgrade-plugin.mjs';
@@ -457,4 +458,99 @@ test('a backup directory still held by another process does not fail a finished 
     JSON.parse(fs.readFileSync(path.join(installed, 'plugin.json'), 'utf8')).version,
     '0.7.36',
   );
+});
+
+test('an archive older than the published latest version is refused before anything changes', async (t) => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'rdk-upgrade-stale-'));
+  t.after(() => fs.rmSync(work, { recursive: true, force: true }));
+  const installed = makeInstalledPlugin(work, '0.7.35');
+  await assert.rejects(
+    applyPluginUpgrade({
+      pluginRoot: installed,
+      baseUrl: PLATFORM_URL,
+      host: 'qoder',
+      qoderRegistryPath: path.join(work, 'registry.json'),
+      fetchImpl: fetchServing(makeValidPluginZip('0.7.36', 'stale-marker'), '0.7.37'),
+      runSetup: async () => ({ ok: true }),
+    }),
+    /下载到 0\.7\.36，平台公布 0\.7\.37/,
+  );
+  assert.equal(
+    JSON.parse(fs.readFileSync(path.join(installed, 'plugin.json'), 'utf8')).version,
+    '0.7.35',
+  );
+  assert.equal(
+    fs.readFileSync(path.join(installed, 'scripts', 'marker.txt'), 'utf8'),
+    'marker-0.7.35',
+  );
+  assert.deepEqual(fs.readdirSync(work), ['rdk-robot-learning-platform']);
+});
+
+test('resolveSetupNode only keeps a Node that outlives the replaced plugin directories', () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'rdk-upgrade-node-'));
+  try {
+    const pluginRoot = path.join(work, 'cache', 'rdk-robot-learning-platform', '0.7.35');
+    const candidate = path.join(work, 'candidate');
+    fs.mkdirSync(path.join(pluginRoot, 'scripts'), { recursive: true });
+    fs.mkdirSync(path.join(candidate, 'mcp', 'runtime'), { recursive: true });
+    const write = (file) => fs.writeFileSync(file, '#!/bin/sh\nexit 0\n');
+    const inside = path.join(pluginRoot, 'mcp', 'runtime', 'node');
+    const outside = path.join(work, 'runtimes', 'node');
+    const bundled = path.join(candidate, 'mcp', 'runtime', 'node');
+    for (const file of [inside, outside, bundled]) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      write(file);
+    }
+    const configure = (command) =>
+      fs.writeFileSync(
+        path.join(pluginRoot, '.mcp.json'),
+        JSON.stringify({ mcpServers: { 'rdk-robot-learning-platform': { command } } }),
+      );
+    const answers =
+      (...accepted) =>
+      (executable) =>
+        accepted.includes(executable) ? { status: 0, stdout: '24.15.0\n' } : { status: 1 };
+    const env = { RDK_PLUGIN_RUNTIME_CACHE: path.join(work, 'cache', 'runtimes') };
+
+    configure(inside);
+    assert.deepEqual(
+      resolveSetupNode({ pluginRoot, candidate, run: answers(process.execPath), env }),
+      { node: process.execPath, source: 'running' },
+    );
+
+    configure(outside);
+    assert.deepEqual(resolveSetupNode({ pluginRoot, candidate, run: answers(outside), env }), {
+      node: outside,
+      source: 'configured',
+    });
+
+    configure(path.join(work, 'missing'));
+    const relocated = path.join(
+      env.RDK_PLUGIN_RUNTIME_CACHE,
+      'v24.15.0',
+      'darwin-arm64',
+      'node-v24.15.0-darwin-arm64',
+      'bin',
+      'node',
+    );
+    assert.deepEqual(
+      resolveSetupNode({
+        pluginRoot,
+        candidate,
+        platform: 'darwin',
+        arch: 'arm64',
+        run: answers(bundled, relocated),
+        env,
+      }),
+      { node: relocated, source: 'bundled' },
+    );
+    assert.equal(fs.readFileSync(relocated, 'utf8'), '#!/bin/sh\nexit 0\n');
+
+    assert.deepEqual(resolveSetupNode({ pluginRoot, candidate, run: answers(), env }), {
+      node: process.execPath,
+      source: 'fallback',
+    });
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
 });

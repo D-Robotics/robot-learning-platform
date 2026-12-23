@@ -7,6 +7,7 @@
  * without locking WASD/action controls during recording.
  */
 
+import { t } from './i18n/originman-mujoco-bridge.i18n.mjs';
 import { resolveAppUrl } from './originman-creative-decks.mjs';
 
 function resolveBridgeUrl(relPath, { window: win = globalThis.window, baseHref } = {}) {
@@ -71,7 +72,7 @@ export function createMujocoSessionClient({
     });
     const data = await res.json().catch(() => null);
     if (!res.ok) {
-      throw new Error(data?.message || data?.error || `仿真请求失败 (${res.status})`);
+      throw new Error(data?.message || data?.error || t('仿真请求失败 ({status})', { status: res.status }));
     }
     return data;
   }
@@ -103,7 +104,7 @@ export function createMujocoSessionClient({
       }
     } catch (err) {
       running = false;
-      onError?.(err instanceof Error ? err.message : 'MuJoCo 物理步进中断');
+      onError?.(err instanceof Error ? err.message : t('MuJoCo 物理步进中断'));
     } finally {
       stepping = false;
     }

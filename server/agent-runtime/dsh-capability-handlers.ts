@@ -712,6 +712,28 @@ export function createDshCapabilityHandlers(
           : {}),
       };
     },
+
+    async rdk_scoreboard_get(args: unknown, exec: ToolRunContext) {
+      const input = argsRecord(args);
+      const result = await run(exec.signal).fetch(
+        queryPath('/api/sim2real/tasks/scoreboard', {
+          taskId: argString(input, 'taskId'),
+        }),
+        { method: 'GET' },
+      );
+      if (!result.ok) fail(result.status, result.body, '标准任务成绩单读取失败');
+      // The route already builds an account-scoped read model from archived
+      // evaluation evidence. Its rows pass through untouched: a rounded number,
+      // a dropped mock flag or a null verdict turned into a decision would all
+      // be evidence the platform never produced.
+      return {
+        total: defined(result.body.total),
+        tasks: Array.isArray(result.body.tasks) ? result.body.tasks : [],
+        runsConsidered: defined(result.body.runsConsidered),
+        runsWithoutEvaluation: defined(result.body.runsWithoutEvaluation),
+      };
+    },
+
     async rdk_runs_list(args: unknown, exec: ToolRunContext) {
       const input = argsRecord(args);
       const result = await run(exec.signal).fetch(
