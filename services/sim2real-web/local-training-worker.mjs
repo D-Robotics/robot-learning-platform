@@ -31,16 +31,24 @@ import {
   constants,
   createReadStream,
   existsSync,
-  lstatSync,
   readFileSync,
-  readdirSync,
   realpathSync,
   statSync,
 } from 'node:fs';
 import { execFile, spawn } from 'node:child_process';
+import { hostname } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+
+import { createWorkerQueuePuller, workerQueueConfig } from './local-training-queue.mjs';
+import { createWorkerProbes } from './local-worker-probes.mjs';
+import {
+  referenceScreenBasis,
+  successfulReferenceScreen,
+} from './local-worker-reference-screen.mjs';
+
+export { parseNvidiaSmiGpuOutput } from './local-worker-probes.mjs';
 
 const HOST =
   String(process.env.RDK_SIM2REAL_LOCAL_WORKER_HOST || '127.0.0.1').trim() || '127.0.0.1';
@@ -65,7 +73,6 @@ const REFERENCE_ENGINE = 'originman-reference-ppo';
 const REFERENCE_TASK = 'originman-reference-track';
 const REFERENCE_SCREEN_TTL_MS = 5 * 60_000;
 const MAX_REFERENCE_SCREEN_RECEIPTS = 128;
-const MAX_REFERENCE_BASIS_ENTRIES = 12_000;
 const MAX_RESULT = 1 * 1024 * 1024;
 const MAX_ARTIFACT_BYTES = 10_000_000_000;
 const MAX_DANCE_VIDEO_BYTES = 50 * 1024 * 1024;
@@ -1476,22 +1483,38 @@ async function handleTrain(request, response) {
   ) {
     throw fail('the reference upload transport requires OriginMan reference tracking');
   }
+  const outcome = await submitTrainJob(source, {
+    owner: accountId(request, source),
+    idempotencyKey: requestKey(request, source),
+  });
+  json(response, outcome.status, outcome.body);
+}
+
+/**
+ * Shared submission path for `POST /train` (push) and the pull queue. Validates
+ * the request, deduplicates by idempotency key, reserves the job directory and
+ * hands the job to `pumpQueue`. Returns `{ status, body }` instead of writing
+ * the response so the queue client can report a rejection back to the platform.
+ */
+async function submitTrainJob(source, options = {}) {
   const engines = workerEngines();
   concurrencyLimits();
   if (!engines.size) {
-    json(response, 503, {
-      ok: false,
-      error: 'real_worker_not_configured',
-      message: '未配置真实训练引擎；当前 worker 不会伪造 PPO 完成。',
-    });
-    return;
+    return {
+      status: 503,
+      body: {
+        ok: false,
+        error: 'real_worker_not_configured',
+        message: '未配置真实训练引擎；当前 worker 不会伪造 PPO 完成。',
+      },
+    };
   }
   const normalized = validate(source);
   // Fail an unregistered engine at submit time (400) so the caller can retry
   // with a valid one; the launch-time check stays as the durable backstop.
   const engine = engineFor(source);
-  const owner = accountId(request, source);
-  const key = requestKey(request, source);
+  const owner = options.owner ?? accountId({ headers: {} }, source);
+  const key = options.idempotencyKey ?? requestKey({ headers: {} }, source);
   const fingerprint = requestFingerprint(source, owner);
   if (key) {
     const archivedId = archivedJobKeys.get(archivedJobKey(owner, key));
@@ -1507,15 +1530,27 @@ async function handleTrain(request, response) {
           409,
           'idempotency_conflict',
         );
-      json(response, 200, { ...publicJob(previous), idempotentReplay: true });
-      return;
+      return { status: 200, body: { ...publicJob(previous), idempotentReplay: true } };
     }
   }
   if (!engine || !engineExecutableReady(engine.executable))
     throw fail('所选训练引擎的解释器或可执行文件不可用。', 503, 'engine_executable_unavailable');
+  // A job claimed from the platform queue carries the platform-issued run id.
+  // A re-claim after a Worker crash must reuse the existing local job rather
+  // than overwrite its directory and lose the in-flight record.
+  const fixedRunId =
+    typeof options.fixedRunId === 'string' && SAFE_RUN_ID.test(options.fixedRunId)
+      ? options.fixedRunId
+      : null;
+  if (fixedRunId) {
+    const existing = jobs.get(fixedRunId) ?? (await readWorkerJob(fixedRunId, owner));
+    if (existing) return { status: 200, body: { ...publicJob(existing), idempotentReplay: true } };
+  }
   if (jobs.size >= MAX_OUTSTANDING_JOBS)
     throw fail('worker queue limit reached', 429, 'worker_queue_full');
-  const runId = `local-${normalized.modelId.replace(/[^a-zA-Z0-9._-]/g, '-').slice(0, 48)}-${randomUUID()}`;
+  const runId =
+    fixedRunId ??
+    `local-${normalized.modelId.replace(/[^a-zA-Z0-9._-]/g, '-').slice(0, 48)}-${randomUUID()}`;
   const dir = path.join(DATA_DIR, runId);
   const job = {
     runId,
@@ -1550,145 +1585,7 @@ async function handleTrain(request, response) {
   }
   if (job.status === 'queued') queuedJobs.push(job);
   void pumpQueue();
-  json(response, 202, publicJob(job));
-}
-
-// Only the repository's file-based reference adapter has a known screening
-// basis. Custom wrappers still get the original, live simulation check.
-function referenceScreenBasis(engine) {
-  if (
-    process.platform === 'win32' ||
-    ['PYTHONPATH', 'PYTHONHOME', 'LD_LIBRARY_PATH', 'LD_PRELOAD', 'MUJOCO_PLUGIN_PATH'].some(
-      (key) => process.env[key],
-    )
-  )
-    return null;
-  const assignment = 'RDK_ORIGINMAN_DANCE_BUNDLE_DIR=';
-  let bundle = process.env.RDK_ORIGINMAN_DANCE_BUNDLE_DIR;
-  let python = engine.executable;
-  let [adapter] = engine.args;
-  if (engine.executable === '/usr/bin/env' && engine.args.length === 3) {
-    if (!engine.args[0].startsWith(assignment)) return null;
-    bundle = engine.args[0].slice(assignment.length);
-    [, python, adapter] = engine.args;
-  } else if (engine.args.length !== 1) return null;
-  if (
-    !bundle ||
-    !adapter ||
-    ![bundle, adapter, python].every((file) => path.isAbsolute(file)) ||
-    !adapter.endsWith('/engines/originman-reference-ppo/adapter.py') ||
-    !/\/bin\/python(?:3(?:\.\d+)?)?$/.test(python)
-  )
-    return null;
-
-  try {
-    const engineRoot = path.dirname(adapter);
-    const root = path.resolve(engineRoot, '../..');
-    const danceRoot = path.join(root, 'engines/originman-dance-ppo');
-    const calibration = path.join(
-      root,
-      'plugins/rdk-robot-learning-platform/references/originman-reference-calibration.json',
-    );
-    const venv = path.resolve(path.dirname(python), '..');
-    const pyvenv = path.join(venv, 'pyvenv.cfg');
-    if (!/^include-system-site-packages\s*=\s*false\s*$/im.test(readFileSync(pyvenv, 'utf8')))
-      return null;
-    const lib = path.join(venv, 'lib');
-    const versions = readdirSync(lib).filter((name) => /^python3\.\d+$/.test(name));
-    if (versions.length !== 1) return null;
-    const site = path.join(lib, versions[0], 'site-packages');
-    const siteEntries = readdirSync(site);
-    const profile = readFileSync(calibration);
-    const maxTiltDeg = JSON.parse(profile.toString('utf8')).evaluation?.maxTiltDeg;
-    if (!Number.isFinite(maxTiltDeg) || maxTiltDeg <= 0 || maxTiltDeg > 180) return null;
-
-    const hash = createHash('sha256');
-    let files = 0;
-    function stamp(filename, walk = false, model = false) {
-      if (++files > MAX_REFERENCE_BASIS_ENTRIES) throw Error('screen basis too large');
-      const info = lstatSync(filename, { bigint: true });
-      if (!info.isFile() && !info.isDirectory()) throw Error('unknown screen basis entry');
-      hash.update(
-        JSON.stringify([
-          filename,
-          String(info.dev),
-          String(info.ino),
-          String(info.mode),
-          String(info.size),
-          String(info.mtimeNs),
-          String(info.ctimeNs),
-        ]),
-      );
-      if (model && info.isFile() && filename.endsWith('.xml')) {
-        const xml = readFileSync(filename, 'utf8');
-        if (
-          /<!DOCTYPE|<!ENTITY/i.test(xml) ||
-          [...xml.matchAll(/\b(?:file|meshdir|texturedir|assetdir)\s*=\s*(["'])(.*?)\1/gi)].some(
-            ([, , entry]) =>
-              entry.startsWith('/') || /[:\\&]/.test(entry) || entry.split('/').includes('..'),
-          )
-        )
-          throw Error('external screen asset');
-      }
-      if (!walk || !info.isDirectory()) return;
-      for (const child of readdirSync(filename).sort()) {
-        stamp(path.join(filename, child), true, model);
-      }
-    }
-    hash.update(JSON.stringify([engine, python, bundle]));
-    for (const file of [realpathSync(python), pyvenv, site, calibration]) stamp(file);
-    if (engine.executable !== python) stamp(realpathSync(engine.executable));
-    for (const folder of [engineRoot, danceRoot]) {
-      stamp(folder);
-      for (const name of readdirSync(folder)
-        .filter((entry) => entry.endsWith('.py') || entry === '__pycache__')
-        .sort())
-        stamp(path.join(folder, name), name === '__pycache__');
-    }
-    // Wheels can keep native simulation or BLAS dependencies beside the Python folders.
-    const dependencies = ['gymnasium', 'mujoco', 'numpy', 'scipy'];
-    for (const folder of dependencies) stamp(path.join(site, folder), true);
-    for (const name of siteEntries.sort()) {
-      if (dependencies.some((dep) => name === dep + '.libs' || name.startsWith(dep + '-')))
-        stamp(path.join(site, name), true);
-      else if (/\.pth$|^(?:site|user)customize\.py$|^__pycache__$/.test(name))
-        stamp(path.join(site, name), true);
-    }
-    const scene = path.join(bundle, 'model', 'scene.xml');
-    stamp(bundle, true, true);
-    return {
-      key: hash.digest('hex'),
-      maxTiltDeg,
-      profile,
-      sceneSha256: createHash('sha256').update(readFileSync(scene)).digest('hex'),
-    };
-  } catch {
-    return null;
-  }
-}
-
-function successfulReferenceScreen(report, trajectory, basis) {
-  if (!basis || report.invalid !== undefined || report.stanceProfile !== trajectory.stanceProfile)
-    return false;
-  const gate = report.gate;
-  const calibration = createHash('sha256').update(basis.profile);
-  if (typeof report.stanceProfile === 'string') calibration.update('\0' + report.stanceProfile);
-  return (
-    report.sceneSha256 === basis.sceneSha256 &&
-    report.calibrationSha256 === calibration.digest('hex') &&
-    typeof report.trajectorySha256 === 'string' &&
-    /^[a-f0-9]{64}$/.test(report.trajectorySha256) &&
-    gate?.completed === true &&
-    gate.firstFailedFrame === null &&
-    Number.isSafeInteger(gate.framesExpected) &&
-    gate.framesExpected > 0 &&
-    Array.isArray(trajectory.joint_pos) &&
-    gate.framesExpected === trajectory.joint_pos.length &&
-    gate.framesEvaluated === gate.framesExpected &&
-    Number.isFinite(gate.maxTiltDeg) &&
-    gate.maxTiltDeg >= 0 &&
-    gate.maxTiltDeg < basis.maxTiltDeg
-  );
+  return { status: 202, body: publicJob(job) };
 }
 
 async function handleReferenceScreen(request, response) {
@@ -2243,7 +2140,18 @@ async function handleCancel(request, response, runId) {
     });
     return;
   }
+  const cancelled = await cancelJobProgress(job);
+  json(response, cancelled ? 200 : 202, publicJob(job));
+}
+
+/**
+ * Stop a job that was already accepted: queued jobs are dropped without a
+ * process, running jobs get SIGTERM and stay `cancelling` until the child
+ * exits. Shared by the HTTP cancel route and the pull-queue cancel flag.
+ */
+async function cancelJobProgress(job) {
   job.cancelRequestedAt = new Date().toISOString();
+  const child = jobChildren.get(job);
   if (!child) {
     job.status = 'cancelled';
     job.finishedAt = new Date().toISOString();
@@ -2253,15 +2161,41 @@ async function handleCancel(request, response, runId) {
     activeJobs.delete(job);
     await persist(job);
     void pumpQueue();
-    json(response, 200, publicJob(job));
-    return;
+    return true;
   }
   job.status = 'cancelling';
   job.message = '已请求取消，正在等待训练进程退出。';
   if (job.timeout) clearTimeout(job.timeout);
   stopTrainingChild(job, child);
   await persist(job);
-  json(response, 202, publicJob(job));
+  return false;
+}
+
+const verifiedArtifactDigests = new Map();
+
+function artifactDigestMemoMatches(filePath, info, expectedSha) {
+  const cached = verifiedArtifactDigests.get(filePath);
+  return Boolean(
+    cached &&
+    cached.size === info.size &&
+    cached.mtimeMs === info.mtimeMs &&
+    cached.sha256 === expectedSha,
+  );
+}
+
+function rememberArtifactDigest(filePath, info, sha256) {
+  if (verifiedArtifactDigests.size >= 256) verifiedArtifactDigests.clear();
+  verifiedArtifactDigests.set(filePath, { size: info.size, mtimeMs: info.mtimeMs, sha256 });
+}
+
+function matchesIfNoneMatch(request, etag) {
+  const raw = request.headers?.['if-none-match'];
+  if (!raw) return false;
+  const value = Array.isArray(raw) ? raw.join(',') : String(raw);
+  return value.split(',').some((part) => {
+    const token = part.trim();
+    return token === '*' || token === etag || token === 'W/' + etag;
+  });
 }
 
 /**
@@ -2329,37 +2263,54 @@ async function handleArtifact(request, response) {
     json(response, 409, { ok: false, error: 'artifact_file_invalid', message: '制品文件无效。' });
     return;
   }
+  const artifactSha = String(job.artifact?.sha256 || '');
+  const etag = /^[a-f0-9]{64}$/.test(artifactSha) ? `"${artifactSha}"` : '';
+  if (etag && matchesIfNoneMatch(request, etag)) {
+    response.writeHead(304, {
+      etag,
+      'x-artifact-sha256': artifactSha,
+      'cache-control': 'no-store',
+    });
+    response.end();
+    return;
+  }
   // Verify the bytes still hash to the digest recorded at completion: a
   // corrupted or swapped file must never be staged as the trained policy.
-  if (job.artifact?.sha256) {
-    const digest = createHash('sha256');
-    let bytes = 0;
-    let handle;
-    try {
-      handle = await open(filePath, 'r');
-      for await (const chunk of handle.createReadStream()) {
-        bytes += chunk.length;
-        if (bytes > MAX_ARTIFACT_BYTES) break;
-        digest.update(chunk);
+  // Repeated downloads of an unchanged file (same size + mtime) reuse the
+  // previous verification instead of hashing up to 50 MB again.
+  if (artifactSha) {
+    if (!artifactDigestMemoMatches(filePath, info, artifactSha)) {
+      const digest = createHash('sha256');
+      let bytes = 0;
+      let handle;
+      try {
+        handle = await open(filePath, 'r');
+        for await (const chunk of handle.createReadStream()) {
+          bytes += chunk.length;
+          if (bytes > MAX_ARTIFACT_BYTES) break;
+          digest.update(chunk);
+        }
+      } finally {
+        await handle?.close().catch(() => undefined);
       }
-    } finally {
-      await handle?.close().catch(() => undefined);
-    }
-    if (digest.digest('hex') !== job.artifact.sha256 || bytes !== info.size) {
-      json(response, 409, {
-        ok: false,
-        error: 'artifact_digest_mismatch',
-        message: '制品字节与完成时记录的 SHA-256 不一致，拒绝下发。',
-      });
-      return;
+      if (digest.digest('hex') !== artifactSha || bytes !== info.size) {
+        json(response, 409, {
+          ok: false,
+          error: 'artifact_digest_mismatch',
+          message: '制品字节与完成时记录的 SHA-256 不一致，拒绝下发。',
+        });
+        return;
+      }
+      rememberArtifactDigest(filePath, info, artifactSha);
     }
   }
   const stream = createReadStream(filePath);
   response.statusCode = 200;
   response.setHeader('content-type', 'application/octet-stream');
   response.setHeader('content-length', info.size);
-  response.setHeader('x-artifact-sha256', String(job.artifact?.sha256 || ''));
+  response.setHeader('x-artifact-sha256', artifactSha);
   response.setHeader('x-artifact-bytes', String(info.size));
+  if (etag) response.setHeader('etag', etag);
   response.setHeader('cache-control', 'no-store');
   stream.on('error', () => response.destroy());
   stream.pipe(response);
@@ -2396,6 +2347,15 @@ async function handleReferenceTrajectory(request, response) {
     return;
   }
   const filePath = path.join(job.dir, 'reference.json');
+  const referenceEtag = `"${expectedSha}"`;
+  if (matchesIfNoneMatch(request, referenceEtag)) {
+    response.writeHead(304, {
+      etag: referenceEtag,
+      'x-artifact-sha256': expectedSha,
+    });
+    response.end();
+    return;
+  }
   const handle = await open(filePath, 'r').catch(() => null);
   if (!handle) {
     json(response, 404, { ok: false, error: 'reference_trajectory_missing' });
@@ -2420,6 +2380,7 @@ async function handleReferenceTrajectory(request, response) {
       'content-type': 'application/json; charset=utf-8',
       'content-length': bytes.length,
       'x-artifact-sha256': expectedSha,
+      etag: referenceEtag,
     });
     response.end(bytes);
   } finally {
@@ -2623,7 +2584,18 @@ async function handleRunVideo(request, response, kind) {
   }
   const file = workshop ? 'comparison.mp4' : 'dance-replay.mp4';
   const directory = recovered ? path.join(job.dir, recoveredReplayDir) : job.dir;
-  const handle = await open(path.join(directory, file), 'r').catch(() => null);
+  const filePath = path.join(directory, file);
+  const etag = `"${video.sha256}"`;
+  if (matchesIfNoneMatch(request, etag)) {
+    response.writeHead(304, {
+      etag,
+      'x-artifact-sha256': video.sha256,
+      'cache-control': 'no-store',
+    });
+    response.end();
+    return;
+  }
+  const handle = await open(filePath, 'r').catch(() => null);
   if (!handle) {
     json(response, 404, { ok: false, error: errorPrefix + '_missing' });
     return;
@@ -2637,17 +2609,20 @@ async function handleRunVideo(request, response, kind) {
     const bytes = Buffer.alloc(info.size + 1);
     const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
     const body = bytes.subarray(0, bytesRead);
-    if (
-      bytesRead !== info.size ||
-      createHash('sha256').update(body).digest('hex') !== video.sha256
-    ) {
+    const verified =
+      bytesRead === info.size &&
+      (artifactDigestMemoMatches(filePath, info, video.sha256) ||
+        createHash('sha256').update(body).digest('hex') === video.sha256);
+    if (!verified) {
       json(response, 409, { ok: false, error: errorPrefix + '_digest_mismatch' });
       return;
     }
+    rememberArtifactDigest(filePath, info, video.sha256);
     response.writeHead(200, {
       'content-type': 'video/mp4',
       'content-length': body.length,
       'x-artifact-sha256': video.sha256,
+      etag,
       'cache-control': 'no-store',
     });
     response.end(body);
@@ -2993,104 +2968,6 @@ async function handleLivePreviewScene(request, response) {
   }
 }
 
-const CUDA_DISABLED_VALUES = new Set(['', '-1', 'none', 'nodevfiles']);
-const WORKER_GPU_PROBE_TTL_MS = 60_000;
-let cachedGpuProbe = null;
-let gpuProbeInFlight = null;
-
-/**
- * Parse `nvidia-smi --query-gpu=index,uuid,name,memory.total --format=csv,noheader,nounits`
- * respecting `CUDA_VISIBLE_DEVICES`. Returns `{ cuda: false }` when CUDA is
- * masked or no visible GPU matches.
- */
-export function parseNvidiaSmiGpuOutput(
-  stdout,
-  cudaVisibleDevices = process.env.CUDA_VISIBLE_DEVICES,
-) {
-  let selector = null;
-  if (typeof cudaVisibleDevices === 'string') {
-    const trimmed = cudaVisibleDevices.trim();
-    if (CUDA_DISABLED_VALUES.has(trimmed.toLowerCase())) return { cuda: false };
-    const first = trimmed
-      .split(',')
-      .map((entry) => entry.trim())
-      .find(Boolean);
-    if (!first || CUDA_DISABLED_VALUES.has(first.toLowerCase())) return { cuda: false };
-    selector = first;
-  }
-  const rows = [];
-  for (const rawLine of String(stdout ?? '').split(/\r?\n/)) {
-    const match = /^(\d+)\s*,\s*([^,]+?)\s*,\s*(.+?)\s*,\s*([^,]+?)\s*$/.exec(rawLine.trim());
-    if (!match) continue;
-    const index = match[1];
-    const uuid = match[2].trim();
-    const gpuName = text(match[3], 160);
-    const memText = match[4].trim();
-    const vram = /^\d+(?:\.\d+)?$/.test(memText) ? Math.round(Number(memText)) : Number.NaN;
-    rows.push({
-      index,
-      uuid,
-      ...(gpuName ? { gpuName } : {}),
-      ...(Number.isSafeInteger(vram) && vram >= 0 && vram <= 2_000_000 ? { vramMb: vram } : {}),
-    });
-  }
-  if (!rows.length) return { cuda: false };
-  const selected =
-    selector == null
-      ? rows[0]
-      : rows.find(
-          (row) => row.index === selector || row.uuid.toLowerCase() === selector.toLowerCase(),
-        );
-  if (!selected) return { cuda: false };
-  return {
-    cuda: true,
-    ...(selected.gpuName ? { gpuName: selected.gpuName } : {}),
-    ...(selected.vramMb == null ? {} : { vramMb: selected.vramMb }),
-  };
-}
-
-async function probeWorkerGpuHardware({ engineIds = [] } = {}) {
-  const starterDevice = String(process.env.RDK_STARTER_ENGINE_DEVICE || '')
-    .trim()
-    .toLowerCase();
-  if (
-    starterDevice === 'cpu' &&
-    engineIds.length > 0 &&
-    engineIds.every((id) => id === 'starter-ppo' || id === 'default')
-  ) {
-    return { cuda: false };
-  }
-  const visible = process.env.CUDA_VISIBLE_DEVICES;
-  if (typeof visible === 'string') {
-    const trimmed = visible.trim();
-    if (CUDA_DISABLED_VALUES.has(trimmed.toLowerCase())) return { cuda: false };
-  }
-  const cacheKey = visible ?? '<unset>';
-  if (
-    cachedGpuProbe &&
-    cachedGpuProbe.key === cacheKey &&
-    Date.now() - cachedGpuProbe.checkedAt < WORKER_GPU_PROBE_TTL_MS
-  ) {
-    return cachedGpuProbe.result;
-  }
-  if (gpuProbeInFlight?.key === cacheKey) return gpuProbeInFlight.promise;
-  const promise = new Promise((resolve) => {
-    execFile(
-      'nvidia-smi',
-      ['--query-gpu=index,uuid,name,memory.total', '--format=csv,noheader,nounits'],
-      { timeout: 2000, maxBuffer: 64 * 1024, windowsHide: true },
-      (error, stdout) => {
-        const result = error ? { cuda: false } : parseNvidiaSmiGpuOutput(stdout, visible);
-        cachedGpuProbe = { key: cacheKey, checkedAt: Date.now(), result };
-        if (gpuProbeInFlight?.key === cacheKey) gpuProbeInFlight = null;
-        resolve(result);
-      },
-    );
-  });
-  gpuProbeInFlight = { key: cacheKey, promise };
-  return promise;
-}
-
 /** Reference-track request bodies carry whole trajectories and may cross slow classroom tunnels. */
 export const WORKER_HTTP_REQUEST_TIMEOUT_MS = 180_000;
 export const WORKER_HTTP_HEADERS_TIMEOUT_MS = 5_000;
@@ -3100,6 +2977,11 @@ export function applyWorkerHttpTimeouts(server) {
   server.headersTimeout = WORKER_HTTP_HEADERS_TIMEOUT_MS;
   return server;
 }
+
+const { probeWorkerGpuHardware, probeWorkerEnvironment } = createWorkerProbes({
+  workerEngines,
+  engineExecutableReady,
+});
 
 export function createLocalTrainingWorkerServer({ probeGpu } = {}) {
   const server = createServer(async (request, response) => {
@@ -3140,6 +3022,11 @@ export function createLocalTrainingWorkerServer({ probeGpu } = {}) {
             ? probeGpu({ engineIds })
             : probeWorkerGpuHardware({ engineIds })
         ).catch(() => ({ cuda: false }));
+        const environment = await probeWorkerEnvironment().catch(() => ({
+          python: null,
+          required: [],
+          missing: ['python'],
+        }));
         const cudaAvailable = rawGpu?.cuda === true;
         const gpuName = cudaAvailable ? text(rawGpu?.gpuName, 160) : '';
         const vramMb =
@@ -3171,6 +3058,7 @@ export function createLocalTrainingWorkerServer({ probeGpu } = {}) {
           cuda: cudaAvailable,
           ...(gpuName ? { gpuName } : {}),
           ...(vramMb == null ? {} : { vramMb }),
+          environment,
           contracts: ['microduck-policy-v1', 'rdk-duck-policy-v1', 'originbot-policy-v1'],
         });
         return;
@@ -3296,6 +3184,30 @@ export function createLocalTrainingWorkerServer({ probeGpu } = {}) {
   return server;
 }
 
+// Pull-queue client lives in `local-training-queue.mjs`; the worker supplies
+// its job-registry closures so the monolith budget stays flat.
+export { uploadArtifactBlob, workerQueueConfig } from './local-training-queue.mjs';
+
+export function startWorkerQueuePuller(config, options = {}) {
+  return createWorkerQueuePuller(config, {
+    getLiveJob: (runId) => jobs.get(runId),
+    readJob: readWorkerJob,
+    publicJobOf: publicJob,
+    ensureLoaded: ensureJobsLoaded,
+    submit: submitTrainJob,
+    cancel: cancelJobProgress,
+    listEngineIds: () =>
+      [...workerEngines().values()]
+        .filter((engine) => engineExecutableReady(engine.executable))
+        .map((engine) => engine.id),
+    hasCapacity: () => {
+      const limits = concurrencyLimits();
+      return activeJobs.size + queuedJobs.length < limits.total;
+    },
+    ...options,
+  });
+}
+
 function isDirectEntry() {
   if (!process.argv[1]) return false;
   try {
@@ -3311,7 +3223,15 @@ if (isDirectEntry()) {
   server.listen(PORT, HOST, 511, () =>
     console.log(`[sim2real-local] listening on http://${HOST}:${PORT}`),
   );
+  const queueConfig = workerQueueConfig();
+  const stopQueuePuller = queueConfig ? startWorkerQueuePuller(queueConfig) : null;
+  if (queueConfig) {
+    console.log(
+      `[sim2real-local] pull queue enabled: ${queueConfig.url} as ${queueConfig.workerId}`,
+    );
+  }
   const close = async () => {
+    stopQueuePuller?.();
     if (workerShuttingDown) return;
     workerShuttingDown = true;
     // An unconfirmed cancellation intentionally keeps its reservation, but
