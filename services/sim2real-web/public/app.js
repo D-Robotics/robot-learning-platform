@@ -317,6 +317,7 @@ const state = {
   selectedDeviceId: readWorkspacePreference('deviceId'),
   selectedComputeResourceId: '',
   computeResourceEditingId: '',
+  computeRemediations: {},
   activeDeployment: null,
   deploymentSource: null,
   deploymentIssue: null,
@@ -2237,6 +2238,9 @@ async function submitProject(event) {
     else dialog?.removeAttribute('open');
     renderAll();
     showToast(`项目“${projectDisplayName(project)}”已创建`, 'success');
+    document.dispatchEvent(
+      new CustomEvent('rdk-project-created', { detail: { id: project.id, name: projectDisplayName(project) } }),
+    );
   } catch (error) {
     setProjectDialogError(friendlyError(error, '项目创建失败，请稍后重试。'));
   } finally {
@@ -2484,6 +2488,7 @@ function renderComputeResources() {
     card.querySelector('.compute-resource-card-meta').textContent = [sourceLabel, resource.gpuName, resource.cuda ? 'CUDA' : '', resource.runnerUrl,
       Number.isInteger(resource.activeJobs) ? computeResourceLoad(resource) : '',
       ['online', 'offline'].includes(resource.status) && resource.message].filter(Boolean).join(' · ');
+    window.RdkComputeRemediation.renderRemediationCard(card, resource, state.computeRemediations?.[resource.id]);
     card.querySelectorAll('[data-resource-action]').forEach((button) => button.addEventListener('click', () => handleComputeResourceAction(button.dataset.resourceAction, resource)));
     list.append(card);
   }
@@ -2531,24 +2536,19 @@ async function handleComputeResourceAction(action, resource) {
       if (resource.source === 'local-agent') {
         const health = await fetch('http://127.0.0.1:19190/proxy/healthz', { signal: AbortSignal.timeout(3000) });
         const healthBody = await health.json().catch(() => ({}));
-        if (!health.ok || healthBody.ok !== true) throw new Error('本机 Agent 或 Worker 不可用');
-        const device = healthBody.device || healthBody;
-        const updated = await request('/sim2real/compute-resources/' + encodeURIComponent(resource.id), {
-          method: 'PATCH',
-          body: JSON.stringify({
-            status: 'online',
-            message: '浏览器已直连本机 Agent。',
-            lastCheckedAt: new Date().toISOString(),
-            ...(typeof device.gpuName === 'string' ? { gpuName: device.gpuName } : {}),
-            ...(device.cuda === true || device.cuda === false ? { cuda: device.cuda } : {}),
-            ...(Number.isFinite(Number(device.vramMb)) ? { vramMb: Number(device.vramMb) } : {}),
-          }),
-        });
-        payload = { connected: true, computeResource: updated.computeResource };
+        if (healthBody.error === 'agent_upstream_unreachable' || (!healthBody.ok && healthBody.ok !== false)) throw new Error('本机 Agent 或 Worker 不可用');
+        payload = await window.RdkComputeRemediation.testLocalAgent(resource, healthBody);
+        if (!payload) return;
       } else {
         payload = await request('/sim2real/compute-resources/' + encodeURIComponent(resource.id) + '/test', { method: 'POST' });
+        window.RdkComputeRemediation.recordTestRemediation(resource.id, payload);
       }
       showToast(payload.connected ? resource.name + ' 已连接' : resource.name + ' 连接失败', payload.connected ? 'success' : 'error');
+    } else if (action === 'repair') {
+      const remediation = state.computeRemediations?.[resource.id];
+      if (!remediation) return;
+      await window.RdkComputeRemediation.repairLocalAgent(resource, remediation, () => handleComputeResourceAction('test', resource));
+      return;
     }
     await loadOverview({ quiet: true });
   } catch (error) {
@@ -2729,7 +2729,7 @@ function renderIntegrations() {
       : state.serviceError
         ? '服务不可用'
         : overviewReady
-          ? '独立服务在线'
+          ? '服务正常'
           : '检查中',
   );
   syncServicePill();
@@ -2797,7 +2797,7 @@ function renderIntegrations() {
         }
       : {
           state: 'waiting',
-          label: hasModel ? '待配置' : '待选择',
+          label: hasModel ? '待配置后端' : '未选模型',
           title: hasModel ? '请配置可用的仿真或训练后端' : '请先选择或登记模型契约',
         };
   const readinessNode = $('workspace-readiness');
@@ -2877,7 +2877,7 @@ function renderIntegrations() {
     : !storageKnown
       ? '检查中'
       : storage.writable
-        ? '台账可写'
+        ? '可保存'
         : '需要共享存储';
   setText('status-storage', storageLabel);
   setText('status-storage-card', storageLabel);
@@ -2922,7 +2922,7 @@ function renderIntegrations() {
   setStatusSurface(
     storageCard,
     !storageKnown ? 'waiting' : storageReady ? 'ready' : 'blocked',
-    storageReady ? '台账可写' : '需要共享存储',
+    storageReady ? '可保存' : '需要共享存储',
   );
   const actionHint = state.runSubmitting
     ? ['waiting', '正在提交运行请求…']
@@ -4564,7 +4564,6 @@ function deriveLoopStates() {
 
 function renderWorkflowProgress() {
   const rail = $('workflow-progress-strip');
-  if (!rail) return;
   let { states, current } = deriveLoopStates();
   const goldenStages = Array.isArray(state.goldenPath?.stages) ? state.goldenPath.stages : [];
   if (goldenStages.length) {
@@ -4580,7 +4579,7 @@ function renderWorkflowProgress() {
   }
   const summary = $('workflow-progress-summary');
   if (summary) summary.textContent = ({ simulate: '回放可选，用于验证策略', train: '模型已就绪，开始配置训练', evaluate: '打开评测查看回放', deploy: '评测完成，可生成预检计划' })[current] || '按步骤完成闭环';
-  rail.querySelectorAll('[data-workflow-step]').forEach((item) => {
+  rail?.querySelectorAll('[data-workflow-step]').forEach((item) => {
     const key = item.dataset.workflowStep;
     item.classList.toggle('is-current', key === current);
     item.classList.toggle('is-complete', states[key] === 'complete');

@@ -137,6 +137,9 @@ try {
     await page.locator('#onboard-list .is-current').getAttribute('data-onboard-step'),
     'train',
   );
+  // Learner mode is the default: the engineering scorecard is expert-only.
+  // Switch to expert, then verify the fold still hides the score until opened.
+  await page.locator('#mode-toggle').click();
   assert.equal(await locator('platform-score-total').isVisible(), false);
   const readiness = page.locator('#project-readiness > summary');
   await readiness.focus();
@@ -144,6 +147,7 @@ try {
   await locator('platform-score-total').waitFor({ state: 'visible' });
   await page.keyboard.press('Enter');
   await locator('platform-score-total').waitFor({ state: 'hidden' });
+  await page.locator('#mode-toggle').click();
   await page.evaluate(() => window.scrollTo(0, 0));
   await screenshot('01-home');
   record('home gives one first-training action and hides the score until opened', true);
@@ -285,7 +289,7 @@ try {
   }
   assert.equal(writeRequests.length, 1, 'navigation and replay never submit training');
 
-  await page.locator('.studio-nav-link[data-view-target="overview"]').click();
+  await page.locator('.sidebar .nav-item[data-view-target="overview"]').click();
   await locator('overview-recent-run').click();
   await locator('run-detail-dialog').waitFor({ state: 'visible' });
   assert.match(await locator('run-detail-dialog').innerText(), new RegExp(run.id));

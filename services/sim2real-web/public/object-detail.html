@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>对象详情与血缘 · RDK Robot Learning</title>
+    <script src="./theme-boot.js?v=2"></script>
+    <link rel="stylesheet" href="./tokens.css?v=6" />
+    <link rel="stylesheet" href="./experiment.css?v=3" />
+    <link rel="stylesheet" href="./object-detail.css?v=1" />
+    <script type="module" src="./object-detail-page.mjs?v=1"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#object-main">跳到对象内容</a>
+    <header class="experiment-header">
+      <a class="experiment-brand" href="./"><span class="experiment-brand-mark" aria-hidden="true">D</span>RDK Robot Learning</a>
+      <span class="experiment-header-crumb">对象详情与血缘</span>
+      <nav class="page-subnav" aria-label="快捷导航">
+        <a href="./#overview">总览</a>
+        <a href="./#train/configure">训练</a>
+        <a href="./#evaluate">评测</a>
+        <a href="./#deploy/preflight">设备与发布</a>
+        <a href="./#records">记录</a>
+      </nav>
+      <span id="object-connection-status" class="experiment-connection-status" role="status" aria-live="polite">正在读取对象</span>
+      <button class="page-theme-toggle" type="button" data-theme-toggle aria-label="切换明暗主题" title="切换明暗主题">◐</button>
+    </header>
+    <main id="object-main" class="object-layout">
+      <aside aria-label="对象操作">
+        <p id="object-kind" class="eyebrow">对象详情</p>
+        <h1 id="object-title">正在读取…</h1>
+        <p id="object-subtitle" class="object-subtitle"></p>
+        <div class="object-actions">
+          <button id="object-copy-link" type="button">复制链接</button>
+          <button id="object-export-json" type="button">导出摘要 JSON</button>
+        </div>
+        <p id="object-copy-status" class="object-status" role="status" aria-live="polite"></p>
+        <p><a id="object-back-home" href="./">返回学习平台</a></p>
+        <p><a id="object-next-link" href="./">回到流程</a></p>
+      </aside>
+      <section class="experiment-content" aria-label="对象详情与血缘链">
+        <div id="object-error" class="experiment-error" role="alert" hidden></div>
+        <p id="object-login-prompt" class="run-login-prompt" hidden><a href="./login">登录后查看该对象</a></p>
+        <div id="object-content" class="experiment-content-stack" hidden>
+          <section class="experiment-summary object-summary" aria-label="对象摘要">
+            <div><span>类型</span><strong id="object-type-label">—</strong></div>
+            <div><span>状态</span><strong id="object-status-label">—</strong></div>
+            <div><span>最近更新</span><strong id="object-updated-label">—</strong></div>
+          </section>
+
+          <section aria-labelledby="object-lineage-title">
+            <div class="section-heading">
+              <h2 id="object-lineage-title">血缘链</h2>
+              <span>项目 → 数据集 → 运行 → 制品 → 评测 → 部署</span>
+            </div>
+            <ol id="lineage-chain" class="lineage-chain"></ol>
+            <p id="lineage-note" class="small-note"></p>
+          </section>
+
+          <section aria-labelledby="object-fields-title">
+            <div class="section-heading">
+              <h2 id="object-fields-title">对象字段</h2>
+              <span id="object-id-caption"></span>
+            </div>
+            <dl id="object-fields" class="object-fields"></dl>
+          </section>
+
+          <section aria-labelledby="object-related-title">
+            <div class="section-heading">
+              <h2 id="object-related-title">关联对象</h2>
+              <span>点击可跳转到对应详情</span>
+            </div>
+            <div id="object-related" class="object-related"></div>
+          </section>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

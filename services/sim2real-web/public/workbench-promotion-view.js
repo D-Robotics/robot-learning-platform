@@ -28,6 +28,8 @@ function renderPlatformScorecard() {
     grid.append(item);
     const guestNote = $('platform-scorecard-note');
     if (guestNote) guestNote.textContent = '登录后即可开始累计软件门槛评分。';
+    const guestNext = $('platform-scorecard-next');
+    if (guestNext) guestNext.textContent = '下一步：先登录，再完成一次仿真、训练或评测。';
     return;
   }
   delete total.dataset.state;
@@ -104,6 +106,13 @@ function renderPlatformScorecard() {
   if (note) note.textContent = points === 10
     ? '软件闭环已具备完整证据；真实 X5 运动安全记录仍需现场验收。'
     : '完成上面的下一步即可提高软件门槛；真实 X5 运动安全记录和签名制品会单独计入现场验收。';
+  const nextStep = $('platform-scorecard-next');
+  if (nextStep) {
+    const remaining = checks.filter(([, stateName]) => stateName !== 'ready');
+    nextStep.textContent = remaining.length
+      ? `下一步：${remaining.map(([label, , detail]) => `${label}（${detail}）`).join('；')}`
+      : '软件闭环证据已齐；下一步是真实设备现场验收。';
+  }
 }
 
 function renderProjectWorkspace() {
@@ -151,12 +160,26 @@ function renderProjectWorkspace() {
         : '<span class="empty-inline">还没有活动。完成一次仿真、训练或预检后会显示在这里。</span>';
     } else {
       for (const item of recent) {
-        const row = document.createElement('button');
-        row.type = 'button';
-        row.className = 'workspace-recent-item';
-        row.dataset.workspaceView = item.kindLabel === '部署' ? 'deploy' : 'records';
+        const row = document.createElement('div');
+        row.className = 'workspace-recent-row';
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'workspace-recent-item';
+        button.dataset.workspaceView = item.kindLabel === '部署' ? 'deploy' : 'records';
         const itemSummary = item.kindLabel === '运行' ? displayRunSummary(item) : item.summary;
-        row.innerHTML = `<span class="workspace-recent-dot ${stateClass(item.status)}"></span><span class="workspace-recent-copy"><strong>${escapeHtml(item.kindLabel)} · ${escapeHtml(itemSummary || item.taskId || item.backend || item.mode || '状态更新')}</strong><small>${escapeHtml(statusLabel(item.status))} · ${escapeHtml(formatDate(item.createdAt || item.updatedAt))}</small></span><span aria-hidden="true">→</span>`;
+        button.innerHTML = `<span class="workspace-recent-dot ${stateClass(item.status)}"></span><span class="workspace-recent-copy"><strong>${escapeHtml(item.kindLabel)} · ${escapeHtml(itemSummary || item.taskId || item.backend || item.mode || '状态更新')}</strong><small>${escapeHtml(statusLabel(item.status))} · ${escapeHtml(formatDate(item.createdAt || item.updatedAt))}</small></span><span aria-hidden="true">→</span>`;
+        row.append(button);
+        // Training curve + full lineage live on the run detail page; surface a
+        // direct link from the overview so the curve is one click from the main
+        // line instead of buried in the records list.
+        if (item.kindLabel === '运行' && item.id && typeof recordedRunLink === 'function') {
+          const link = document.createElement('a');
+          link.className = 'workspace-recent-link';
+          link.href = recordedRunLink(item);
+          link.textContent = '曲线 ↗';
+          link.setAttribute('aria-label', `打开运行「${itemSummary || item.taskId || item.id}」的训练曲线与详情`);
+          row.append(link);
+        }
         recentRoot.append(row);
       }
     }

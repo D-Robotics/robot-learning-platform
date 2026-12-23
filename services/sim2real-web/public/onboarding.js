@@ -102,35 +102,123 @@
   const narrow = window.matchMedia('(max-width: 1280px)');
   let manualLoaded = false;
   let manualLoading = false;
+  let manualDoc = 'user-guide';
+  let manualRequest = null;
   let headings = [];
 
-  async function loadManual() {
-    if (manualLoaded || manualLoading) return;
+  function resetManual() {
+    manualContent.replaceChildren();
+    headings = [];
+    chapter.replaceChildren(new Option('跳转到章节…', ''));
+    chapter.disabled = true;
+    manualLoaded = false;
+  }
+
+  async function loadManual(doc = 'user-guide') {
+    if (doc !== manualDoc) {
+      manualDoc = doc;
+      resetManual();
+    }
+    if (manualLoaded) return;
+    if (manualLoading) {
+      await manualRequest;
+      return;
+    }
     manualLoading = true;
     retry.hidden = true;
     status.hidden = false;
     status.textContent = '正在加载使用手册…';
-    try {
-      const response = await fetch(BASE_PATH + '/help/user-guide.json');
-      if (!response.ok) throw new Error('Usage manual unavailable');
-      const { html } = await response.json();
-      if (typeof html !== 'string' || !html.trim()) throw new Error('Usage manual missing');
-      // escape-audit:allow The same-origin route renders only repository Markdown with raw HTML disabled and MarkdownIt URL validation.
-      manualContent.innerHTML = html;
-      headings = [...manualContent.querySelectorAll('h2')];
-      headings.forEach((heading, index) => {
-        chapter.add(new Option(heading.textContent, String(index)));
-      });
-      chapter.disabled = headings.length === 0;
-      manualLoaded = true;
-      status.hidden = true;
-    } catch {
-      status.textContent = '暂时无法加载图文手册。';
-      retry.hidden = false;
-    } finally {
-      manualLoading = false;
-    }
+    manualRequest = (async () => {
+      try {
+        const response = await fetch(BASE_PATH + '/help/article.json?doc=' + encodeURIComponent(doc));
+        if (!response.ok) throw new Error('Usage manual unavailable');
+        const { html } = await response.json();
+        if (typeof html !== 'string' || !html.trim()) throw new Error('Usage manual missing');
+        // escape-audit:allow The same-origin route renders only repository Markdown with raw HTML disabled and MarkdownIt URL validation.
+        manualContent.innerHTML = html;
+        headings = [...manualContent.querySelectorAll('h2')];
+        headings.forEach((heading, index) => {
+          chapter.add(new Option(heading.textContent, String(index)));
+        });
+        chapter.disabled = headings.length === 0;
+        manualLoaded = true;
+        status.hidden = true;
+      } catch {
+        status.textContent = '暂时无法加载图文手册。';
+        retry.hidden = false;
+      } finally {
+        manualLoading = false;
+      }
+    })();
+    await manualRequest;
   }
+
+  const DOC_TITLES = {
+    'user-guide': '图文使用手册',
+    'workbench-help': '工作台帮助',
+    'start-here': '新手上路',
+    'quick-reference': '一页速查表',
+    'engine-selection-guide': '引擎与算力选择',
+    faq: '常见问题排查',
+    'classroom-guide': '教师班级视图',
+  };
+  // Docs that the manual drawer can render locally (mirrors the server's
+  // HELP_ARTICLES whitelist). Relative .md links between docs open here too.
+  const LOCAL_DOCS = new Set(Object.keys(DOC_TITLES));
+
+  async function openManual(sectionTitle, docKey) {
+    guide.close();
+    manual.hidden = false;
+    manualTitle.focus({ preventScroll: true });
+    const doc = docKey || (sectionTitle ? 'workbench-help' : 'user-guide');
+    await loadManual(doc);
+    manualTitle.textContent = DOC_TITLES[doc] || '帮助文档';
+    if (!sectionTitle) {
+      manualScroll.scrollTop = 0;
+      return;
+    }
+    const heading = headings.find((item) => (item.textContent || '').trim().includes(sectionTitle));
+    if (!heading) return;
+    manualTitle.textContent = heading.textContent.trim();
+    manualScroll.scrollTop +=
+      heading.getBoundingClientRect().top - manualScroll.getBoundingClientRect().top;
+  }
+  window.openContextHelp = (sectionTitle) => {
+    void openManual(sectionTitle);
+  };
+  window.openHelpDoc = (doc, sectionTitle) => {
+    if (!LOCAL_DOCS.has(doc)) return;
+    void openManual(sectionTitle || null, doc);
+  };
+
+  // Menu entries ("更多 → 新手上路 / 速查表 / 常见问题") open the matching doc.
+  document.addEventListener('click', (event) => {
+    const trigger = event.target instanceof Element ? event.target.closest('[data-help-doc]') : null;
+    if (!trigger) return;
+    const doc = trigger.getAttribute('data-help-doc') || '';
+    if (!LOCAL_DOCS.has(doc)) return;
+    event.preventDefault();
+    void openManual(null, doc);
+  });
+
+  // Links between repository docs (`quick-reference.md`, `faq.md`, …) stay
+  // inside the drawer when the server tagged them with a whitelisted doc key;
+  // everything else keeps the external GitHub link.
+  manualContent.addEventListener('click', (event) => {
+    const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+    if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return;
+    }
+    let doc = link.getAttribute('data-help-doc') || '';
+    if (!doc) {
+      const href = link.getAttribute('href') || '';
+      if (!/^[a-z0-9-]+\.md(?:#.*)?$/i.test(href)) return;
+      doc = href.replace(/\.md(?:#.*)?$/i, '');
+    }
+    if (!LOCAL_DOCS.has(doc)) return;
+    event.preventDefault();
+    void openManual(null, doc);
+  });
 
   function hideManual({ restoreFocus = true } = {}) {
     manual.hidden = true;
@@ -138,13 +226,10 @@
   }
 
   document.getElementById('usage-manual-open').addEventListener('click', () => {
-    guide.close();
-    manual.hidden = false;
-    manualTitle.focus({ preventScroll: true });
-    void loadManual();
+    void openManual(null);
   });
   document.getElementById('usage-manual-close').addEventListener('click', () => hideManual());
-  retry.addEventListener('click', () => void loadManual());
+  retry.addEventListener('click', () => void loadManual(manualDoc));
   chapter.addEventListener('change', () => {
     if (!chapter.value) return;
     const heading = headings[Number(chapter.value)];

@@ -349,6 +349,83 @@ export function mountOriginmanLiveStudio({
     makeDriveButton('turn-right'),
   );
 
+  // --- Mobile virtual joystick -------------------------------------------
+  // Touch-first equivalent of the WASD D-pad: drag to walk / turn, release to
+  // stop (dead-man semantics). Shown on coarse pointers and narrow screens;
+  // it writes into the same heldDriveKeys set so teleop, MuJoCo and sandbox
+  // all see one input path.
+  const joystickBase = el(
+    doc,
+    'div',
+    { className: 'originman-joystick-base' },
+    el(doc, 'div', { className: 'originman-joystick-knob' }),
+  );
+  const joystickEl = el(
+    doc,
+    'div',
+    {
+      className: 'originman-joystick',
+      role: 'application',
+      'aria-label': '手机虚拟摇杆：上下控制前进后退，左右控制转向，松手即停',
+    },
+    joystickBase,
+    el(doc, 'p', {
+      className: 'small-note originman-joystick-note',
+      text: '虚拟摇杆：上下前进 / 后退，左右转向，松手即停。',
+    }),
+  );
+  let joystickPointerId = null;
+  const JOYSTICK_DEAD_ZONE = 0.25;
+  function applyJoystick(event) {
+    const rect = joystickBase.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const dx = Math.max(-1, Math.min(1, (event.clientX - (rect.left + rect.width / 2)) / (rect.width / 2)));
+    const dy = Math.max(-1, Math.min(1, (event.clientY - (rect.top + rect.height / 2)) / (rect.height / 2)));
+    heldDriveKeys.delete('w');
+    heldDriveKeys.delete('s');
+    heldDriveKeys.delete('a');
+    heldDriveKeys.delete('d');
+    if (dy < -JOYSTICK_DEAD_ZONE) heldDriveKeys.add('w');
+    if (dy > JOYSTICK_DEAD_ZONE) heldDriveKeys.add('s');
+    if (dx < -JOYSTICK_DEAD_ZONE) heldDriveKeys.add('a');
+    if (dx > JOYSTICK_DEAD_ZONE) heldDriveKeys.add('d');
+    const knob = joystickBase.querySelector('.originman-joystick-knob');
+    if (knob instanceof HTMLElement) {
+      knob.style.transform = `translate(${dx * 26}px, ${dy * 26}px)`;
+    }
+    if (reviewMode) exitReviewMode();
+    applyHeldDrive();
+  }
+  function releaseJoystick(event) {
+    if (event && joystickPointerId !== null && event.pointerId !== joystickPointerId) return;
+    joystickPointerId = null;
+    heldDriveKeys.delete('w');
+    heldDriveKeys.delete('s');
+    heldDriveKeys.delete('a');
+    heldDriveKeys.delete('d');
+    const knob = joystickBase.querySelector('.originman-joystick-knob');
+    if (knob instanceof HTMLElement) knob.style.transform = '';
+    applyHeldDrive();
+  }
+  joystickBase.addEventListener('pointerdown', (event) => {
+    event.preventDefault();
+    joystickPointerId = event.pointerId;
+    try {
+      joystickBase.setPointerCapture?.(event.pointerId);
+    } catch {
+      /* pointer capture is best-effort */
+    }
+    applyJoystick(event);
+  });
+  joystickBase.addEventListener('pointermove', (event) => {
+    if (joystickPointerId !== event.pointerId) return;
+    event.preventDefault();
+    applyJoystick(event);
+  });
+  joystickBase.addEventListener('pointerup', releaseJoystick);
+  joystickBase.addEventListener('pointercancel', releaseJoystick);
+  joystickBase.addEventListener('lostpointercapture', releaseJoystick);
+
   // --- Gesture Action Chips ---
   const gestureButtons = Object.entries(ORIGINMAN_GESTURE_ACTIONS).map(([id, spec]) =>
     el(doc, 'button', {
@@ -1070,6 +1147,7 @@ export function mountOriginmanLiveStudio({
           { className: 'originman-sim-control-card' },
           el(doc, 'h4', { text: '移动与转向（按住生效）' }),
           dpadGrid,
+          joystickEl,
         ),
         el(
           doc,
