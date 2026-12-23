@@ -124,6 +124,18 @@
 | `RDK_SIM2REAL_SSE_MAX_STREAMS_PER_ACCOUNT` | `12` | 单账号 SSE 上限（1..1000），超限返回 429，防止一个账号占满全班名额 |
 | `RDK_SIM2REAL_SCREEN_BUSY_WAIT_MS` | `120000` | OriginMan 轨迹筛查遇到 Worker 正忙（同一时间只筛 1 条）时，平台带抖动退避排队等待的上限（0..600000）；`0` 恢复立即返回 409。浏览器断开即停止等待 |
 | `RDK_SIM2REAL_RECONCILE_BATCH` | `16` | 每 20 秒后台对账检查的活跃 Run 数（1..64） |
+| `RDK_SIM2REAL_ARTIFACT_CACHE_MAX_BYTES` | `536870912`（512 MiB） | 平台侧训练制品/视频磁盘缓存上限（`RDK_SIM2REAL_STORAGE_DIR/cache/artifacts`，按内容寻址、最旧优先淘汰）；`0` 关闭缓存。Worker 支持 `ETag`/`If-None-Match`，未变更的制品只做一次 304 校验；Worker 故障时回退到已验证缓存 |
+| `RDK_SIM2REAL_ARTIFACT_CACHE_TTL_MS` | `604800000`（7 天） | 制品缓存有效期；过期条目在读取时删除 |
+| `RDK_SIM2REAL_WORKER_QUEUE` | 关闭 | 置 `1` 启用拉取式任务队列：提交只入队、不向 Worker 发 `POST /train`（Worker 侧配 `RDK_SIM2REAL_WORKER_QUEUE_URL` 主动来领），平台不再需要到 Worker 的入站连接 |
+| `RDK_SIM2REAL_WORKER_QUEUE_TOKEN` | 空 | 拉取队列的 Worker 访问令牌（≥32 字节）；未配置或过弱时队列端点返回 503，不开放匿名领取 |
+| `RDK_SIM2REAL_WORKER_QUEUE_URL` | 空 | **Worker 侧**：平台根地址（如 `http://127.0.0.1:18102`）；设置后 Worker 启动拉取循环，未设置则保持推送模式 |
+| `RDK_SIM2REAL_WORKER_QUEUE_POLL_MS` | `2000` | **Worker 侧**：空闲轮询间隔（250–60000 ms） |
+| `RDK_SIM2REAL_WORKER_QUEUE_LEASE_SECONDS` | `60` | **Worker 侧**：租约与心跳间隔基准（15–600 秒）；过期后任务可被其他 Worker 接管 |
+| `RDK_SIM2REAL_BLOB_CHUNK_BYTES` | `4194304`（4 MiB） | 内容寻址大文件分片大小（64 KiB–64 MiB），由 Worker 分片上传、平台拼接校验 |
+| `RDK_SIM2REAL_BLOB_MAX_BYTES` | `2147483648`（2 GiB） | 单个 Blob 大小上限 |
+| `RDK_SIM2REAL_BLOB_SIGNING_SECRET` | 空 | Blob 短时签名 URL 的 HMAC 密钥（≥32 字节）；留空时使用 `RDK_SIM2REAL_WORKER_QUEUE_TOKEN` |
+
+队列后端与台账一致：默认写 `RDK_SIM2REAL_STORAGE_DIR/worker-queue.json`；多副本或 Postgres 部署设 `RDK_SIM2REAL_STORAGE_BACKEND=postgres` 并应用迁移 `db/postgres/004_worker_queue.sql`（表 `sim2real_worker_queue_state`，强制 RLS，仅服务角色在事务内 `SELECT ... FOR UPDATE` 后可读写），无需共享文件系统。
 
 模型、项目、数据集、制品、评测、部署记录的数量上限按**账号**计算（模型/项目各 100、数据集 500、制品/评测各 2000、部署 200），台账另有更大的全局上限兜底；一个班的学员各自建课程模型不会互相挤占。
 
