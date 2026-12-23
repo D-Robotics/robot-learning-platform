@@ -13674,6 +13674,7 @@ body.has-guest-gate .view-section:not([hidden]) {
   .originman-joystick {
     display: grid;
   }
+}
 
 /* ---- 标准任务成绩单（standard-task scoreboard）----
    外框复用 sim-context-panel，读取中 / 为空 / 读取失败 / 服务端提示复用目录
