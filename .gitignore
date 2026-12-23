@@ -72,3 +72,8 @@ engines/*/baseline-telemetry.jsonl
 engines/*/policy.onnx
 engines/*/training-summary.json
 engines/*/eval-report.json
+
+# Local agent workspace, Qoder worktrees and Miora design files
+.qoder/
+.workbuddy/
+*.miora
