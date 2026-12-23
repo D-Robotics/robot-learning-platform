@@ -13,11 +13,40 @@ import {
   parseRunResult,
   requestRobogoTraining,
   requestRobogoTrainingStatus,
+  runnerPayload,
   safeAccountId,
   type Sim2RealRobogoRunResult,
 } from './robogo-runner.js';
+import { enqueueWorkerQueueJob, readWorkerQueueJob } from './worker-job-queue.js';
+import { readBlob } from './blob-store.js';
+import {
+  MAX_LIVE_PREVIEW_JSON_BYTES,
+  MAX_LIVE_PREVIEW_SCENE_JSON_BYTES,
+  readBoundedJsonObject,
+  validateLivePreviewPayload,
+  validateLivePreviewScenePayload,
+  type LivePreviewClip,
+  type LivePreviewFrame,
+  type LivePreviewScenePayload,
+} from './training-preview.js';
+
+export {
+  validateLivePreviewPayload,
+  validateLivePreviewScenePayload,
+  type LivePreviewClip,
+  type LivePreviewFrame,
+  type LivePreviewScenePayload,
+};
 import { platformSetting } from './platform-config.js';
 import { Sim2RealError } from './sim2real-errors.js';
+import {
+  artifactCacheKey,
+  createSingleFlight,
+  defaultArtifactCacheDir,
+  deleteCachedArtifact,
+  readCachedArtifact,
+  writeCachedArtifact,
+} from './artifact-cache.js';
 
 const WEAK_RUNNER_TOKEN_RE =
   /^(?:replace(?:[-_ ]?with)?(?:[-_ ].*)?|change(?:[-_ ]?me)?(?:[-_ ].*)?|changeme(?:[-_ ]?.*)?|example(?:[-_ ].*)?|placeholder(?:[-_ ].*)?|default(?:[-_ ]?secret)?(?:[-_ ].*)?|dummy(?:[-_ ].*)?|password(?:[-_ ].*)?|your[-_ ]?(?:secret|key)(?:[-_ ].*)?|secret(?:[-_ ].*)?)$/i;
@@ -115,6 +144,36 @@ export function isLocalRunnerConfigured(raw?: string): boolean {
   return isRunnerConfigured(raw ?? platformSetting('RDK_SIM2REAL_LOCAL_RUNNER_URL') ?? '');
 }
 
+/**
+ * Pull-queue mode (`RDK_SIM2REAL_WORKER_QUEUE=1`): the platform enqueues jobs
+ * and the worker claims them, so no inbound connectivity to the worker is
+ * needed. Off by default to preserve the push protocol for existing workers.
+ */
+export function workerQueuePullEnabled(): boolean {
+  const raw = String(
+    platformSetting('RDK_SIM2REAL_WORKER_QUEUE') ?? process.env.RDK_SIM2REAL_WORKER_QUEUE ?? '',
+  )
+    .trim()
+    .toLowerCase();
+  return raw === '1' || raw === 'true' || raw === 'on' || raw === 'yes';
+}
+
+/** Render the queue-backed snapshot as the runner result the routes expect. */
+function workerQueueQueuedResult(
+  jobId: string,
+  createdAt: string,
+  message: string,
+): Sim2RealRobogoRunResult {
+  return parseRunResult({
+    status: 'queued',
+    runId: jobId,
+    externalRunId: jobId,
+    createdAt,
+    queuePosition: 1,
+    message,
+  });
+}
+
 export async function requestLocalTraining(input: {
   accountId: string;
   requestToken?: string | null;
@@ -129,6 +188,31 @@ export async function requestLocalTraining(input: {
   runnerToken?: string;
   timeoutMs?: number;
 }): Promise<Sim2RealRobogoRunResult> {
+  // Pull mode: no outbound call and no runner token needed. The job lands in
+  // the platform queue; a worker claims it over its own outbound connection.
+  if (workerQueuePullEnabled()) {
+    const payload = runnerPayload(
+      safeAccountId(input.accountId),
+      input.manifest,
+      input.training,
+      input.resumeFrom,
+      input.taskId,
+      input.idempotencyKey,
+      input.demonstrations,
+    );
+    const { job, duplicate } = await enqueueWorkerQueueJob({
+      accountId: input.accountId,
+      payload,
+      idempotencyKey: input.idempotencyKey,
+    });
+    return workerQueueQueuedResult(
+      job.jobId,
+      job.createdAt,
+      duplicate
+        ? '相同幂等键已在队列中，复用原作业；等待 GPU Worker 拉取。'
+        : '任务已进入平台队列，等待 GPU Worker 拉取执行。',
+    );
+  }
   const localToken = String(
     input.runnerToken ?? platformSetting('RDK_SIM2REAL_LOCAL_RUNNER_TOKEN') ?? '',
   ).trim();
@@ -158,6 +242,34 @@ export async function requestLocalTrainingStatus(input: {
   runnerToken?: string;
   timeoutMs?: number;
 }): Promise<Sim2RealRobogoRunResult> {
+  // A queued/leased job is answered from its latest worker report — the
+  // platform never polls the worker. Unknown ids fall through to the push
+  // protocol so runs created before the queue existed keep working.
+  const queued = await readWorkerQueueJob(input.externalRunId).catch(() => null);
+  if (queued && queued.accountId === safeAccountId(input.accountId)) {
+    const report =
+      queued.lastReport &&
+      typeof queued.lastReport === 'object' &&
+      !Array.isArray(queued.lastReport)
+        ? (queued.lastReport as Record<string, unknown>)
+        : null;
+    if (report) {
+      return parseRunResult({
+        ...report,
+        runId: typeof report.runId === 'string' && report.runId ? report.runId : queued.jobId,
+        externalRunId: queued.jobId,
+      });
+    }
+    return workerQueueQueuedResult(
+      queued.jobId,
+      queued.createdAt,
+      queued.status === 'pending'
+        ? '任务已进入平台队列，等待 GPU Worker 拉取。'
+        : queued.status === 'leased'
+          ? 'Worker 已领取任务，等待首个状态回报。'
+          : '任务已结束，尚无 Worker 回报。',
+    );
+  }
   const localToken = String(
     input.runnerToken ?? platformSetting('RDK_SIM2REAL_LOCAL_RUNNER_TOKEN') ?? '',
   ).trim();
@@ -295,26 +407,23 @@ export async function requestLocalReferenceReplay(input: {
   throw new Error('invalid reference replay status');
 }
 
-export async function fetchLocalRunArtifact(input: {
-  /** The worker gates every /runs/:id route on the owning account. */
-  accountId: string;
-  externalRunId: string;
-  fetchImpl?: typeof fetch;
-  runnerUrl?: string;
-  runnerToken?: string;
-  timeoutMs?: number;
-  kind?: 'dance-video' | 'workshop-video' | 'reference';
-}): Promise<{ bytes: Buffer; sha256: string } | null> {
-  const accountId = safeAccountId(input.accountId);
-  let runnerUrl: string;
-  try {
-    runnerUrl = normalizeRunnerUrl(
-      input.runnerUrl ?? platformSetting('RDK_SIM2REAL_LOCAL_RUNNER_URL') ?? '',
-      { localHttp: true },
-    );
-  } catch {
-    return null;
-  }
+const artifactFetchSingleFlight = createSingleFlight();
+
+async function downloadLocalRunArtifact(
+  input: {
+    accountId: string;
+    externalRunId: string;
+    fetchImpl?: typeof fetch;
+    runnerUrl?: string;
+    runnerToken?: string;
+    timeoutMs?: number;
+    kind?: 'dance-video' | 'workshop-video' | 'reference';
+  },
+  accountId: string,
+  runnerUrl: string,
+  cache: { enabled: boolean; dir: string; key: string },
+): Promise<{ bytes: Buffer; sha256: string } | null> {
+  const cached = cache.enabled ? await readCachedArtifact(cache.key, cache.dir) : null;
   const controller = new AbortController();
   const timer = setTimeout(
     () => controller.abort(),
@@ -346,15 +455,29 @@ export async function fetchLocalRunArtifact(input: {
           accept: expectedType,
           'x-sim2real-account': accountId,
           ...(token ? { authorization: `Bearer ${token}` } : {}),
+          ...(cached ? { 'if-none-match': `"${cached.sha256}"` } : {}),
         },
         redirect: 'error',
         signal: controller.signal,
       },
     );
-    if (
-      !response.ok ||
-      (input.kind && !(response.headers.get('content-type') || '').startsWith(expectedType))
-    )
+    // Worker supports ETag/If-None-Match: unchanged artifact returns 304 with
+    // no body, so repeat reads cost one small round-trip instead of re-sending
+    // (and re-hashing) up to 50 MB through the relay tunnel.
+    if (response.status === 304 && cached) {
+      return { bytes: cached.bytes, sha256: cached.sha256 };
+    }
+    if (!response.ok) {
+      const status = response.status;
+      if (cached && (status >= 500 || status === 429)) {
+        // Worker temporarily down/overloaded: keep serving the last bytes
+        // whose digest was verified against the run record.
+        return { bytes: cached.bytes, sha256: cached.sha256 };
+      }
+      if (cache.enabled) await deleteCachedArtifact(cache.key, cache.dir);
+      return null;
+    }
+    if (input.kind && !(response.headers.get('content-type') || '').startsWith(expectedType))
       return null;
     const declared = Number(response.headers.get('content-length') || 0);
     // Same ceiling the worker enforces (50 MB). A lie or an absent header is
@@ -384,13 +507,94 @@ export async function fetchLocalRunArtifact(input: {
     // the release evidence chain, so verify the downloaded bytes locally
     // before handing them to BoardStation for staging.
     const computedSha256 = createHash('sha256').update(bytes).digest('hex');
-    if (computedSha256 !== sha256) return null;
+    if (computedSha256 !== sha256) {
+      if (cache.enabled) await deleteCachedArtifact(cache.key, cache.dir);
+      return null;
+    }
+    if (cache.enabled) await writeCachedArtifact(cache.key, { bytes, sha256 }, cache.dir);
     return { bytes, sha256 };
   } catch {
+    // Transport failure/timeout: prefer the last verified cached bytes so a
+    // relay outage does not make already-verified evidence unreadable.
+    if (cached) return { bytes: cached.bytes, sha256: cached.sha256 };
     return null;
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Resolve an artifact whose bytes a queue-mode worker already uploaded into
+ * the content-addressed blob store. Only a digest recorded in the job's
+ * terminal report (which the platform itself persisted) is trusted, and the
+ * blob is returned only when its stored bytes still hash to that digest.
+ */
+async function readQueueReportedArtifactBlob(
+  accountId: string,
+  externalRunId: string,
+): Promise<{ bytes: Buffer; sha256: string } | null> {
+  const job = await readWorkerQueueJob(externalRunId).catch(() => null);
+  if (!job || job.accountId !== accountId) return null;
+  const report =
+    job.lastReport && typeof job.lastReport === 'object' && !Array.isArray(job.lastReport)
+      ? (job.lastReport as Record<string, unknown>)
+      : null;
+  const artifact =
+    report?.artifact && typeof report.artifact === 'object' && !Array.isArray(report.artifact)
+      ? (report.artifact as Record<string, unknown>)
+      : null;
+  const sha = String(artifact?.sha256 ?? '')
+    .trim()
+    .toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(sha)) return null;
+  const blob = await readBlob(sha).catch(() => null);
+  if (!blob) return null;
+  const computed = createHash('sha256').update(blob.bytes).digest('hex');
+  if (computed !== sha) return null;
+  return { bytes: blob.bytes, sha256: sha };
+}
+
+export async function fetchLocalRunArtifact(input: {
+  /** The worker gates every /runs/:id route on the owning account. */
+  accountId: string;
+  externalRunId: string;
+  fetchImpl?: typeof fetch;
+  runnerUrl?: string;
+  runnerToken?: string;
+  timeoutMs?: number;
+  kind?: 'dance-video' | 'workshop-video' | 'reference';
+  /** Overrides the cache directory; passing it also enables caching for an injected fetchImpl. */
+  cacheDir?: string;
+  disableCache?: boolean;
+}): Promise<{ bytes: Buffer; sha256: string } | null> {
+  const accountId = safeAccountId(input.accountId);
+  // Content-addressed path first: when a queue-mode worker uploaded the
+  // artifact blob (chunked + signed protocol), read the verified bytes from
+  // the platform store instead of pulling up to 50 MB back from the worker.
+  if (!input.kind) {
+    const fromBlob = await readQueueReportedArtifactBlob(accountId, input.externalRunId);
+    if (fromBlob) return fromBlob;
+  }
+  let runnerUrl: string;
+  try {
+    runnerUrl = normalizeRunnerUrl(
+      input.runnerUrl ?? platformSetting('RDK_SIM2REAL_LOCAL_RUNNER_URL') ?? '',
+      { localHttp: true },
+    );
+  } catch {
+    return null;
+  }
+  const kind = input.kind ?? 'artifact';
+  const cacheDir = input.cacheDir ?? defaultArtifactCacheDir();
+  // Injected fetch implementations are used by tests and by callers that
+  // deliberately want a fresh network read; the production path (global
+  // fetch) is cached.
+  const cacheEnabled =
+    !input.disableCache && (input.cacheDir !== undefined || input.fetchImpl === undefined);
+  const cacheKey = artifactCacheKey(accountId, input.externalRunId, kind);
+  const cache = { enabled: cacheEnabled, dir: cacheDir, key: cacheKey };
+  const load = () => downloadLocalRunArtifact(input, accountId, runnerUrl, cache);
+  return input.fetchImpl ? load() : artifactFetchSingleFlight(cacheKey, load);
 }
 
 /**
@@ -611,308 +815,6 @@ export async function fetchLocalRunLogs(input: {
   } finally {
     clearTimeout(timer);
   }
-}
-
-export interface LivePreviewFrame {
-  t: number;
-  rootPos: number[];
-  rootQuat: number[];
-  joints: number[];
-  refJoints?: number[];
-  tiltDeg?: number;
-}
-
-export interface LivePreviewClip {
-  schemaVersion: 1;
-  renderKind: 'mujoco-scene' | 'articulated-joints';
-  engine: string;
-  iteration: number;
-  totalIterations: number;
-  timesteps: number;
-  fps: number;
-  maxTiltDeg: number;
-  capturedAt: string;
-  meanReward?: number;
-  trackingRmseRad?: number;
-  capturedDurationSec?: number;
-  referenceDurationSec?: number;
-  terminatedEarly?: boolean;
-  fullEpisode?: boolean;
-  sceneSha256?: string;
-  bodyCount?: number;
-  frameCount?: number;
-  frameTimes?: number[];
-  frameTilts?: number[];
-  bodiesSamples?: string;
-  refBodiesSamples?: string;
-  comSamples?: number[][];
-  absoluteJoints?: boolean;
-  jointNames?: string[];
-  frames?: LivePreviewFrame[];
-}
-
-export interface LivePreviewScenePayload {
-  sceneSha256: string;
-  scene: {
-    version: number;
-    bodyCount: number;
-    geoms: unknown[];
-    meshes: Record<string, unknown>;
-  };
-}
-
-const MAX_LIVE_PREVIEW_SCENE_GEOMS = 512;
-const MAX_LIVE_PREVIEW_SCENE_MESHES = 128;
-const MAX_LIVE_PREVIEW_SCENE_JSON_BYTES = 6 * 1024 * 1024;
-const MAX_LIVE_PREVIEW_JSON_BYTES = 1024 * 1024;
-
-async function readBoundedJsonObject(
-  response: Response,
-  maxBytes: number,
-): Promise<Record<string, unknown> | null> {
-  const lengthHeader = response.headers.get('content-length');
-  if (lengthHeader !== null) {
-    const declared = Number(lengthHeader);
-    if (!Number.isFinite(declared) || declared < 0 || declared > maxBytes) {
-      await response.body?.cancel().catch(() => {});
-      return null;
-    }
-  }
-  if (!response.body) {
-    const text = await response.text();
-    if (Buffer.byteLength(text, 'utf8') > maxBytes) return null;
-    const parsed = JSON.parse(text) as unknown;
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
-  }
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value) continue;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel().catch(() => {});
-        return null;
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const parsed = JSON.parse(Buffer.concat(chunks, total).toString('utf8')) as unknown;
-  return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-    ? (parsed as Record<string, unknown>)
-    : null;
-}
-
-export function validateLivePreviewScenePayload(raw: unknown): LivePreviewScenePayload | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const r = raw as Record<string, unknown>;
-  const sceneSha256 = String(r.sceneSha256 ?? '').trim();
-  if (!/^[a-f0-9]{64}$/.test(sceneSha256)) return null;
-  const scene = r.scene as Record<string, unknown> | undefined;
-  if (!scene || typeof scene !== 'object' || Array.isArray(scene)) return null;
-  const bodyCount = Number(scene.bodyCount);
-  if (
-    scene.version !== 1 ||
-    !Number.isSafeInteger(bodyCount) ||
-    bodyCount < 2 ||
-    bodyCount > 128 ||
-    !Array.isArray(scene.geoms) ||
-    scene.geoms.length > MAX_LIVE_PREVIEW_SCENE_GEOMS ||
-    !scene.meshes ||
-    typeof scene.meshes !== 'object' ||
-    Array.isArray(scene.meshes)
-  ) {
-    return null;
-  }
-  const meshKeys = Object.keys(scene.meshes as Record<string, unknown>);
-  if (meshKeys.length > MAX_LIVE_PREVIEW_SCENE_MESHES) return null;
-  try {
-    if (
-      Buffer.byteLength(JSON.stringify({ sceneSha256, scene }), 'utf8') >
-      MAX_LIVE_PREVIEW_SCENE_JSON_BYTES
-    ) {
-      return null;
-    }
-  } catch {
-    return null;
-  }
-  return {
-    sceneSha256,
-    scene: {
-      version: 1,
-      bodyCount,
-      geoms: scene.geoms,
-      meshes: scene.meshes as Record<string, unknown>,
-    },
-  };
-}
-
-export function validateLivePreviewPayload(raw: unknown): LivePreviewClip | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const r = raw as Record<string, unknown>;
-  if (r.schemaVersion !== 1) return null;
-  const engine = String(r.engine ?? '').trim();
-  if (!engine || engine.length > 80) return null;
-  const fps = Number(r.fps);
-  const iteration = Number(r.iteration);
-  const totalIterations = Number(r.totalIterations);
-  const timesteps = Number(r.timesteps);
-  if (
-    !Number.isFinite(fps) ||
-    fps < 1 ||
-    fps > 120 ||
-    !Number.isSafeInteger(iteration) ||
-    iteration < 0 ||
-    !Number.isSafeInteger(totalIterations) ||
-    totalIterations < 1 ||
-    !Number.isSafeInteger(timesteps) ||
-    timesteps < 0
-  ) {
-    return null;
-  }
-  const meanReward = Number(r.meanReward);
-  const trackingRmseRad = Number(r.trackingRmseRad);
-  const maxTiltDeg = Number(r.maxTiltDeg);
-  const capturedDurationSec = Number(r.capturedDurationSec);
-  const referenceDurationSec = Number(r.referenceDurationSec);
-  const terminatedEarly = typeof r.terminatedEarly === 'boolean' ? r.terminatedEarly : undefined;
-  const fullEpisode = typeof r.fullEpisode === 'boolean' ? r.fullEpisode : undefined;
-  const base = {
-    schemaVersion: 1 as const,
-    engine,
-    iteration,
-    totalIterations,
-    timesteps,
-    fps,
-    maxTiltDeg: Number.isFinite(maxTiltDeg) ? maxTiltDeg : 0,
-    capturedAt:
-      typeof r.capturedAt === 'string' && r.capturedAt.length <= 64
-        ? r.capturedAt
-        : new Date().toISOString(),
-    ...(Number.isFinite(meanReward) ? { meanReward } : {}),
-    ...(Number.isFinite(trackingRmseRad) ? { trackingRmseRad } : {}),
-    ...(Number.isFinite(capturedDurationSec) && capturedDurationSec >= 0
-      ? { capturedDurationSec }
-      : {}),
-    ...(Number.isFinite(referenceDurationSec) && referenceDurationSec > 0
-      ? { referenceDurationSec }
-      : {}),
-    ...(terminatedEarly !== undefined ? { terminatedEarly } : {}),
-    ...(fullEpisode !== undefined ? { fullEpisode } : {}),
-  };
-
-  // Primary format: real MuJoCo STL world body pose stream (float32 base64)
-  if (typeof r.bodiesSamples === 'string' && r.bodiesSamples.length > 0) {
-    const bodyCount = Number(r.bodyCount);
-    const frameCount = Number(r.frameCount);
-    if (
-      !Number.isSafeInteger(bodyCount) ||
-      bodyCount < 2 ||
-      bodyCount > 128 ||
-      !Number.isSafeInteger(frameCount) ||
-      frameCount < 1 ||
-      frameCount > 320
-    ) {
-      return null;
-    }
-    const expectedBytes = frameCount * bodyCount * 7 * 4;
-    const rawBuf = Buffer.from(r.bodiesSamples, 'base64');
-    if (rawBuf.length !== expectedBytes) return null;
-    let refBodiesSamples: string | undefined;
-    if (typeof r.refBodiesSamples === 'string' && r.refBodiesSamples.length > 0) {
-      const refBuf = Buffer.from(r.refBodiesSamples, 'base64');
-      if (refBuf.length !== expectedBytes) return null;
-      refBodiesSamples = r.refBodiesSamples;
-    }
-    const sceneSha256 =
-      typeof r.sceneSha256 === 'string' && /^[a-f0-9]{64}$/.test(r.sceneSha256)
-        ? r.sceneSha256
-        : undefined;
-    const frameTimes =
-      Array.isArray(r.frameTimes) && r.frameTimes.length === frameCount
-        ? r.frameTimes.map((v) => (Number.isFinite(Number(v)) ? Number(v) : 0))
-        : undefined;
-    const frameTilts =
-      Array.isArray(r.frameTilts) && r.frameTilts.length === frameCount
-        ? r.frameTilts.map((v) => (Number.isFinite(Number(v)) ? Number(v) : 0))
-        : undefined;
-    const comSamples =
-      Array.isArray(r.comSamples) &&
-      r.comSamples.length === frameCount &&
-      r.comSamples.every(
-        (c) => Array.isArray(c) && c.length === 3 && c.every((n) => Number.isFinite(Number(n))),
-      )
-        ? (r.comSamples as number[][]).map((c) => c.map(Number))
-        : undefined;
-    return {
-      ...base,
-      renderKind: 'mujoco-scene',
-      bodyCount,
-      frameCount,
-      bodiesSamples: r.bodiesSamples,
-      ...(refBodiesSamples ? { refBodiesSamples } : {}),
-      ...(sceneSha256 ? { sceneSha256 } : {}),
-      ...(frameTimes ? { frameTimes } : {}),
-      ...(frameTilts ? { frameTilts } : {}),
-      ...(comSamples ? { comSamples } : {}),
-    };
-  }
-
-  // Fallback format: 20-DOF articulated joint frames
-  if (!Array.isArray(r.frames) || r.frames.length === 0 || r.frames.length > 400) {
-    return null;
-  }
-  const frames: LivePreviewFrame[] = [];
-  for (const item of r.frames) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
-    const f = item as Record<string, unknown>;
-    const rootPos = Array.isArray(f.rootPos) ? f.rootPos.map(Number) : null;
-    const rootQuat = Array.isArray(f.rootQuat) ? f.rootQuat.map(Number) : null;
-    const joints = Array.isArray(f.joints) ? f.joints.map(Number) : null;
-    if (
-      !rootPos ||
-      rootPos.length !== 3 ||
-      !rootPos.every(Number.isFinite) ||
-      !rootQuat ||
-      rootQuat.length !== 4 ||
-      !rootQuat.every(Number.isFinite) ||
-      !joints ||
-      joints.length !== 20 ||
-      !joints.every(Number.isFinite)
-    ) {
-      return null;
-    }
-    const refJoints =
-      Array.isArray(f.refJoints) &&
-      f.refJoints.length === 20 &&
-      f.refJoints.every((v) => Number.isFinite(Number(v)))
-        ? f.refJoints.map(Number)
-        : undefined;
-    const t = Number(f.t);
-    const tiltDeg = Number(f.tiltDeg);
-    frames.push({
-      t: Number.isFinite(t) ? t : 0,
-      rootPos,
-      rootQuat,
-      joints,
-      ...(refJoints ? { refJoints } : {}),
-      ...(Number.isFinite(tiltDeg) ? { tiltDeg } : {}),
-    });
-  }
-  return {
-    ...base,
-    renderKind: 'articulated-joints',
-    absoluteJoints: r.absoluteJoints !== false,
-    jointNames: Array.isArray(r.jointNames) ? r.jointNames.map(String).slice(0, 20) : [],
-    frames,
-  };
 }
 
 /**

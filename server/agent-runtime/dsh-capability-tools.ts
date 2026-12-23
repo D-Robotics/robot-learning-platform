@@ -37,7 +37,11 @@ const names: Array<[string, string, boolean]> = [
   ['rdk_compute_resource_update', '更新当前账号已登记的训练资源地址或凭据', false],
   ['rdk_training_preflight', '检查指定资源的训练环境', true],
   ['rdk_training_cancel', '取消当前账号的排队或运行中训练', false],
-  ['rdk_compute_resource_test', '测试指定训练资源的健康状态', true],
+  [
+    'rdk_compute_resource_test',
+    '测试指定训练资源的健康状态；GPU 缺训练环境时返回缺失项与一键安装引导',
+    true,
+  ],
   ['rdk_device_discover', '发现可连接的 RDK 设备', true],
   ['rdk_device_connect', '连接指定 RDK 设备并探测 BoardAgent', false],
   ['rdk_device_disconnect', '断开指定 RDK 设备的受控连接', false],

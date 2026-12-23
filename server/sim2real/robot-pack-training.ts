@@ -28,11 +28,8 @@ import type { RobotPackSummary } from '../../shared/robot-pack.js';
 import { loadRobotPacks, type RobotPackCatalog } from './robot-pack-catalog.js';
 import { createSim2RealModel, listSim2RealModels } from './sim2real-store.js';
 
-/** The engine that trains an arbitrary actuated MJCF declared by a task pack. */
-export const ROBOT_PACK_TRAINING_ENGINE = 'generic-mjcf-ppo';
-
 export type RobotPackTrainingEntry =
-  | { entry: 'robot-pack'; taskId: string; engine: typeof ROBOT_PACK_TRAINING_ENGINE }
+  | { entry: 'robot-pack'; taskId: string; engine: string }
   | { entry: 'workbench'; reason: string }
   | { entry: 'workshop'; reason: string }
   | { entry: 'unsupported'; reason: string };
@@ -64,36 +61,73 @@ interface ResolvedTrainingTask {
   displayName: string;
   adapterId: string;
   actionSize: number;
+  engine: string;
+  /** True when the task pack carries a declarative MJCF bootstrap contract. */
+  genericPack: boolean;
   contract: Record<string, unknown>;
 }
 
-function trainingTask(taskId: string): ResolvedTrainingTask | null {
+/**
+ * Resolve a task pack into the facts a starting model needs. The engine is
+ * whatever the task pack declares (`recommendedEngine`, defaulting to
+ * `starter-ppo` exactly like `resolveTaskPack`), never a constant in this
+ * module. `allowedEngines` is the robot's declared capability set: a task
+ * cannot route a robot to an engine the pack does not advertise.
+ */
+function trainingTask(
+  taskId: string,
+  allowedEngines?: readonly string[],
+): ResolvedTrainingTask | null {
   let pack: TaskPack;
   try {
     pack = resolveTaskPack(taskId);
   } catch {
     return null;
   }
-  if (!pack || pack.recommendedEngine !== ROBOT_PACK_TRAINING_ENGINE) return null;
+  if (!pack) return null;
+  const engine = String(pack.recommendedEngine || 'starter-ppo');
+  if (allowedEngines && !allowedEngines.includes(engine)) return null;
   return {
     displayName: String(pack.displayName || taskId),
     adapterId: String(pack.adapter?.id || taskId),
     actionSize: Number(pack.adapter?.policy?.actionSize),
+    engine,
+    genericPack: Boolean((pack as { mjcfTask?: unknown }).mjcfTask),
     contract: trainingRequestFor(pack, {}).contract as Record<string, unknown>,
   };
 }
 
-/** Where training for this robot starts; derived only from what the pack declares. */
+/**
+ * Where training for this robot starts, resolved from the pack's own data:
+ * an explicit `training` binding wins; otherwise the first declared task that
+ * resolves to a generic MJCF bootstrap contract (an arbitrary actuated MJCF
+ * needs no product-specific entry) opens the robot-pack path.
+ */
 export function robotPackTrainingEntry(robot: RobotPackSummary): RobotPackTrainingEntry {
-  if (robot.engines.includes(ROBOT_PACK_TRAINING_ENGINE)) {
-    const task = robot.tasks.find((taskId) => trainingTask(taskId) !== null);
-    if (task) return { entry: 'robot-pack', taskId: task, engine: ROBOT_PACK_TRAINING_ENGINE };
-  }
-  if (robot.id === 'originman') {
-    return { entry: 'workshop', reason: '请从 OriginMan 舞蹈 Workshop 发起训练。' };
-  }
-  if (robot.id === 'microduck' || robot.id === 'originbot') {
+  const declared = robot.training;
+  if (declared?.entry === 'workbench') {
     return { entry: 'workbench', reason: '请在工作台「训练」页选择该机型的模型发起。' };
+  }
+  if (declared?.entry === 'workshop') {
+    return { entry: 'workshop', reason: `请从 ${robot.displayName} Workshop 发起训练。` };
+  }
+  if (declared?.entry === 'robot-pack') {
+    const candidates = declared.taskId ? [declared.taskId] : robot.tasks;
+    const taskId = candidates.find((taskId) => {
+      const task = trainingTask(taskId, robot.engines);
+      return task !== null && (!declared.engine || task.engine === declared.engine);
+    });
+    if (taskId) {
+      const task = trainingTask(taskId, robot.engines)!;
+      return { entry: 'robot-pack', taskId, engine: declared.engine ?? task.engine };
+    }
+  }
+  const taskId = robot.tasks.find((candidate) => {
+    const task = trainingTask(candidate, robot.engines);
+    return task !== null && task.genericPack;
+  });
+  if (taskId) {
+    return { entry: 'robot-pack', taskId, engine: trainingTask(taskId, robot.engines)!.engine };
   }
   return { entry: 'unsupported', reason: '该机型包没有平台可直接执行的训练引擎。' };
 }
@@ -120,12 +154,12 @@ export function robotPackTrainingManifest(
   robot: RobotPackSummary,
   taskId: string,
 ): { manifest: Sim2RealModelManifest; label: string } {
-  const task = trainingTask(taskId);
+  const task = trainingTask(taskId, robot.engines);
   if (!task || !Number.isInteger(task.actionSize) || task.actionSize < 1) {
     throw new RobotPackTrainingError(
       422,
       'ROBOT_PACK_TASK_INVALID',
-      `任务 ${taskId} 不能由 ${ROBOT_PACK_TRAINING_ENGINE} 训练。`,
+      `任务 ${taskId} 不能由机型 ${robot.displayName} 声明的引擎训练。`,
     );
   }
   // An adapter named after its robot keeps the short ids; a pack with several
@@ -165,7 +199,7 @@ export function robotPackTrainingManifest(
     ],
     metadata: {
       source: `robot-pack:${robot.id}`,
-      notes: `task ${taskId}; adapter ${task.adapterId}; engine ${ROBOT_PACK_TRAINING_ENGINE}`,
+      notes: `task ${taskId}; adapter ${task.adapterId}; engine ${task.engine}`,
     },
   });
   if (!validation.manifest) {
@@ -235,6 +269,14 @@ export async function resolveRobotPackRunModel(
       'ROBOT_PACK_TASK_INVALID',
       `任务 ${taskId} 不属于机型 ${robot.displayName}。`,
       { tasks: robot.tasks },
+    );
+  }
+  const requestedTask = trainingTask(taskId, robot.engines);
+  if (!requestedTask) {
+    throw new RobotPackTrainingError(
+      422,
+      'ROBOT_PACK_TASK_INVALID',
+      `任务 ${taskId} 的引擎不在机型 ${robot.displayName} 的可执行引擎内。`,
     );
   }
   const derived = robotPackTrainingManifest(robot, taskId);

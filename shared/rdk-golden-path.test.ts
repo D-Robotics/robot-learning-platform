@@ -120,6 +120,8 @@ describe('RDK Golden Path', () => {
         {
           id: 'deployment-1',
           modelId: 'model-1',
+          runId: 'run-1',
+          evaluationId: 'eval-1',
           deviceId: 'x5-1',
           targetPlatform: 'rdk-x5',
           mode: 'preflight',
@@ -176,5 +178,83 @@ describe('RDK Golden Path', () => {
       state: 'succeeded',
       refs: ['train-1'],
     });
+  });
+
+  it('pins evaluation and deployment to the latest trained run', () => {
+    const run = (id: string, createdAt: string, sha256?: string) => ({
+      id,
+      modelId: 'model-1',
+      taskId: 'walk',
+      backend: 'local' as const,
+      status: 'completed' as const,
+      summary: '训练完成',
+      createdAt,
+      updatedAt: createdAt,
+      ...(sha256 ? { artifact: { sha256 } as never } : {}),
+    });
+    const evaluation = (id: string, runId: string, status: 'passed' | 'failed') => ({
+      id,
+      runId,
+      modelId: 'model-1',
+      taskId: 'walk',
+      datasetIds: [],
+      status,
+      summary: status,
+      source: 'platform' as const,
+      createdAt: '2026-01-05T00:00:00.000Z',
+      updatedAt: '2026-01-05T00:00:00.000Z',
+    });
+    const deployment = (id: string, runId?: string, evaluationId?: string) => ({
+      id,
+      modelId: 'model-1',
+      ...(runId ? { runId } : {}),
+      ...(evaluationId ? { evaluationId } : {}),
+      deviceId: 'x5-1',
+      targetPlatform: 'rdk-x5',
+      mode: 'preflight' as const,
+      status: 'ready' as const,
+      summary: '只读预检通过',
+      compatibility: {} as never,
+      steps: [],
+      createdAt: '2026-01-06T00:00:00.000Z',
+      updatedAt: '2026-01-06T00:00:00.000Z',
+    });
+
+    // Old run is evaluated and deployed; a newer run exists with no evidence.
+    const stale = deriveRdkGoldenPath({
+      ...base,
+      taskId: 'walk',
+      runs: [run('run-1', '2026-01-01T00:00:00.000Z'), run('run-2', '2026-01-02T00:00:00.000Z')],
+      evaluations: [evaluation('eval-1', 'run-1', 'passed')],
+      deployments: [deployment('dep-1', 'run-1', 'eval-1')],
+    });
+    expect(stale.stages.find((stage) => stage.key === 'evaluate')?.state).toBe('pending');
+    expect(stale.stages.find((stage) => stage.key === 'deploy')?.state).toBe('pending');
+    expect(stale.readyForRdkPreflight).toBe(false);
+
+    // Matching digest on the new run still cannot harvest old evaluation,
+    // while a legacy deployment without any linkage is never attributed.
+    const unlinked = deriveRdkGoldenPath({
+      ...base,
+      taskId: 'walk',
+      runs: [
+        run('run-1', '2026-01-01T00:00:00.000Z'),
+        run('run-2', '2026-01-02T00:00:00.000Z', 'a'.repeat(64)),
+      ],
+      evaluations: [evaluation('eval-1', 'run-1', 'passed')],
+      deployments: [deployment('dep-legacy')],
+    });
+    expect(unlinked.stages.find((stage) => stage.key === 'deploy')?.state).toBe('pending');
+
+    const fresh = deriveRdkGoldenPath({
+      ...base,
+      taskId: 'walk',
+      runs: [run('run-1', '2026-01-01T00:00:00.000Z'), run('run-2', '2026-01-02T00:00:00.000Z')],
+      evaluations: [evaluation('eval-2', 'run-2', 'passed')],
+      deployments: [deployment('dep-2', 'run-2', 'eval-2')],
+    });
+    expect(fresh.stages.find((stage) => stage.key === 'evaluate')?.state).toBe('succeeded');
+    expect(fresh.stages.find((stage) => stage.key === 'deploy')?.state).toBe('ready');
+    expect(fresh.readyForRdkPreflight).toBe(true);
   });
 });

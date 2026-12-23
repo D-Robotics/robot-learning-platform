@@ -938,12 +938,20 @@ export function createDshCapabilityHandlers(
     async rdk_compute_resource_test(args: unknown, exec: ToolRunContext) {
       const input = argsRecord(args);
       const id = requiredArg(input, 'computeResourceId', '请提供 computeResourceId。');
+      const engine = argString(input, 'engine');
       const result = await run(exec.signal).fetch(
         `/api/sim2real/compute-resources/${encodeURIComponent(id)}/test`,
-        { method: 'POST', json: {} },
+        { method: 'POST', json: { ...(engine ? { engine } : {}) } },
       );
       if (!result.ok) fail(result.status, result.body, '训练资源健康检查失败');
       const resource = objectValue(result.body.computeResource ?? result.body.resource);
+      const diagnostic = result.body.diagnostic;
+      const remediation = defined(
+        result.body.remediation ??
+          (diagnostic && typeof diagnostic === 'object'
+            ? (diagnostic as Record<string, unknown>).remediation
+            : undefined),
+      );
       return {
         id,
         ok: result.body.ok !== false,
@@ -953,7 +961,8 @@ export function createDshCapabilityHandlers(
         ...(typeof resource.mock === 'boolean' ? { mock: resource.mock } : {}),
         health: defined(resource.health ?? result.body.health),
         message: str(resource.message ?? result.body.message),
-        ...(result.body.diagnostic ? { diagnostic: result.body.diagnostic } : {}),
+        ...(diagnostic ? { diagnostic } : {}),
+        ...(remediation ? { remediation } : {}),
       };
     },
 

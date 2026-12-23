@@ -121,8 +121,30 @@ export function deriveRdkGoldenPath(input: Inputs): RdkGoldenPathSnapshot {
       (run) => (run.backend === 'local' || run.backend === 'robogo') && run.mock !== true,
     ),
   );
-  const latestEvaluation = newest(evaluations);
-  const latestDeployment = newest(deployments);
+  // Version pinning: evaluation and deployment evidence counts only when it
+  // belongs to the latest trained run (same runId / evaluationId / artifact
+  // digest). Before this, a fresh training run inherited an older version's
+  // passing evaluation and deployment, letting the path show all-green for a
+  // model that had never been evaluated. Legacy records with no linkage are
+  // never attributed to a newer run.
+  const latestEvaluation = latestRun
+    ? newest(evaluations.filter((evaluation) => evaluation.runId === latestRun.id))
+    : newest(evaluations);
+  const latestDeployment = newest(
+    deployments.filter((deployment) => {
+      if (!latestRun) return true;
+      if (deployment.runId === latestRun.id) return true;
+      if (latestEvaluation && deployment.evaluationId === latestEvaluation.id) return true;
+      if (
+        deployment.artifactSha256 &&
+        latestRun.artifact?.sha256 &&
+        deployment.artifactSha256 === latestRun.artifact.sha256
+      ) {
+        return true;
+      }
+      return false;
+    }),
+  );
   const datasetRefs = datasets.map((item) => item.id);
 
   const taskStage = taskId

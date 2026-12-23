@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import secrets
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -43,10 +44,17 @@ def read_health(port, token):
 
 
 def provision_node(root):
-    existing = shutil.which("node")
-    if existing:
-        major = int(subprocess.check_output(
-            [existing, "-p", "process.versions.node.split('.')[0]"], text=True, timeout=5).strip())
+    node_candidates = [shutil.which("node")]
+    for relative in ("rdk-sim2real/node/bin/node", ".local/share/rdk-learning/node/bin/node"):
+        node_candidates.append(str(Path.home() / relative))
+    for existing in node_candidates:
+        if not existing or not os.path.isfile(existing):
+            continue
+        try:
+            major = int(subprocess.check_output(
+                [existing, "-p", "process.versions.node.split('.')[0]"], text=True, timeout=5).strip())
+        except Exception:
+            continue
         if major in (22, 24) or major >= 26:
             return existing
     targets = {
@@ -57,9 +65,10 @@ def provision_node(root):
         raise ValueError("NODE_RUNTIME_UNSUPPORTED")
     arch, expected = targets[platform.machine()]
     folder = "node-v24.15.0-linux-" + arch
+    # npmmirror first: nodejs.org is frequently slow or unreachable from CN GPU hosts.
     node_urls = (
-        "https://nodejs.org/dist/v24.15.0/" + folder + ".tar.xz",
         "https://npmmirror.com/mirrors/node/v24.15.0/" + folder + ".tar.xz",
+        "https://nodejs.org/dist/v24.15.0/" + folder + ".tar.xz",
     )
     data = None
     last_exc = None
@@ -98,11 +107,11 @@ PIP_MIRRORS = {
 
 
 def pip_mirror_candidates(mirror="default"):
-    """Return ordered pip index arguments; default auto-falls back to CN mirrors on network failure."""
+    """Return ordered pip index arguments; default prefers CN mirrors and falls back to PyPI."""
     normalized = str(mirror or "default").strip().lower()
     if normalized in PIP_MIRRORS:
         return (["-i", PIP_MIRRORS[normalized]],)
-    return ([], ["-i", PIP_MIRRORS["aliyun"]], ["-i", PIP_MIRRORS["tuna"]])
+    return (["-i", PIP_MIRRORS["aliyun"]], ["-i", PIP_MIRRORS["tuna"]], [])
 
 
 def run_pip_install(python, packages, mirror="default", extra_args=None, timeout=1800, check=True):
@@ -124,26 +133,77 @@ def run_pip_install(python, packages, mirror="default", extra_args=None, timeout
     return False
 
 
-def detect_torch_index_url(cuda_mode):
+# PyTorch wheel 国内镜像（路径结构与 download.pytorch.org/whl 一致）。
+# 官方源在部分国内节点上下载极慢，默认先走镜像、失败再回退官方源。
+TORCH_WHEEL_MIRRORS = {
+    "nju": "https://mirrors.nju.edu.cn/pytorch/whl",
+    "sjtu": "https://mirror.sjtu.edu.cn/pytorch-wheels",
+}
+
+
+def torch_cuda_variant(cuda_mode):
     mode = str(cuda_mode or "cpu").strip().lower()
     if mode == "cpu":
-        return "https://download.pytorch.org/whl/cpu"
+        return "cpu"
     if mode in ("cu126", "cu128", "cu130"):
-        return f"https://download.pytorch.org/whl/{mode}"
+        return mode
     nvidia_smi = shutil.which("nvidia-smi")
     if not nvidia_smi:
-        return "https://download.pytorch.org/whl/cpu"
+        return "cpu"
     try:
         out = subprocess.check_output([nvidia_smi], text=True, timeout=8, stderr=subprocess.DEVNULL)
         match = re.search(r"CUDA Version:\s*(\d+)\.(\d+)", out)
         if match:
             major, minor = int(match.group(1)), int(match.group(2))
             if (major, minor) >= (12, 8):
-                return "https://download.pytorch.org/whl/cu128"
-            return "https://download.pytorch.org/whl/cu126"
-        return "https://download.pytorch.org/whl/cu128"
+                return "cu128"
+            return "cu126"
+        return "cu128"
     except Exception:
-        return "https://download.pytorch.org/whl/cu128"
+        return "cu128"
+
+
+def detect_torch_index_url(cuda_mode):
+    return f"https://download.pytorch.org/whl/{torch_cuda_variant(cuda_mode)}"
+
+
+def torch_index_candidates(cuda_mode, mirror="default"):
+    """Ordered PyTorch index URLs: explicit mirror -> CN mirrors -> official."""
+    variant = torch_cuda_variant(cuda_mode)
+    normalized = str(mirror or "default").strip().lower()
+    bases = []
+    if normalized in TORCH_WHEEL_MIRRORS:
+        bases.append(TORCH_WHEEL_MIRRORS[normalized])
+    bases.extend([TORCH_WHEEL_MIRRORS["nju"], TORCH_WHEEL_MIRRORS["sjtu"]])
+    urls = []
+    for base in bases:
+        url = f"{base}/{variant}"
+        if url not in urls:
+            urls.append(url)
+    official = f"https://download.pytorch.org/whl/{variant}"
+    if official not in urls:
+        urls.append(official)
+    return urls
+
+
+def install_torch(python, cuda_mode, version, mirror="default", timeout=2400):
+    """Install pinned torch wheel, falling back across mirrors and the official index."""
+    errors = []
+    for index_url in torch_index_candidates(cuda_mode, mirror):
+        cmd = [
+            str(python), "-m", "pip", "install", "--disable-pip-version-check",
+            "--retries", "2", "--timeout", "45",
+            "--only-binary=:all:", "--index-url", index_url, f"torch=={version}",
+        ]
+        try:
+            proc = subprocess.run(cmd, check=False, timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            errors.append(f"{index_url}: timeout")
+            continue
+        if proc.returncode == 0:
+            return index_url
+        errors.append(f"{index_url}: exit {proc.returncode}")
+    raise ValueError("PIP_TORCH_FAILED: " + "; ".join(errors))
 
 
 def detect_mujoco_gl(python, has_cuda):
@@ -215,28 +275,110 @@ def probe_cuda(python):
         return False, None
 
 
-def install_dependencies(root, profile="starter-cpu", cuda_mode="cpu", mirror="default"):
-    python = root / "venv/bin/python"
-    if not python.exists():
+MIN_WORKER_PYTHON = (3, 11)
+
+
+def python_version_of(executable):
+    try:
+        raw = subprocess.check_output(
+            [str(executable), "-c", "import sys; print('%d.%d' % sys.version_info[:2])"],
+            text=True,
+            timeout=10,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+        major, minor = raw.splitlines()[-1].split(".")
+        return int(major), int(minor)
+    except Exception:
+        return (0, 0)
+
+
+def uv_python_candidates():
+    """Interpreter paths managed by uv (e.g. `uv python install 3.12`)."""
+    roots = [Path.home() / ".local/share/uv/python", Path("/root/.local/share/uv/python")]
+    found = []
+    seen = set()
+    for uv_root in roots:
         try:
-            subprocess.run([sys.executable, "-m", "venv", str(root / "venv")], check=True, timeout=90)
-        except subprocess.CalledProcessError as exc:
-            raise ValueError("VENV_CREATE_FAILED") from exc
-    torch_index = detect_torch_index_url(cuda_mode)
-    if profile == "originman-gpu":
+            resolved = str(uv_root.resolve())
+        except OSError:
+            continue
+        if resolved in seen or not uv_root.is_dir():
+            continue
+        seen.add(resolved)
+        try:
+            entries = sorted(uv_root.iterdir(), key=lambda item: item.name, reverse=True)
+        except OSError:
+            continue
+        for entry in entries:
+            for name in ("bin/python3.13", "bin/python3.12", "bin/python3.11", "bin/python3"):
+                candidate = entry / name
+                if candidate.is_file():
+                    found.append(str(candidate))
+                    break
+    return found
+
+
+def select_python():
+    """Pick an interpreter >= 3.11 (MuJoCo 4.2 / worker env contract); auto-install via uv if possible."""
+    def collect():
+        candidates = []
+        env_python = os.environ.get("RDK_WORKER_PYTHON", "").strip()
+        if env_python:
+            candidates.append(env_python)
+        for name in ("python3.13", "python3.12", "python3.11"):
+            located = shutil.which(name)
+            if located:
+                candidates.append(located)
+        candidates.extend(uv_python_candidates())
+        candidates.append(sys.executable)
+        return candidates
+
+    for candidate in collect():
+        if python_version_of(candidate) >= MIN_WORKER_PYTHON:
+            return candidate
+    uv = shutil.which("uv")
+    if uv:
         try:
             subprocess.run(
-                [str(python), "-m", "pip", "install", "--disable-pip-version-check",
-                 "--retries", "3", "--timeout", "60",
-                 "--only-binary=:all:", "--index-url", torch_index, "torch==2.9.1"],
-                check=True, timeout=2400,
+                [uv, "python", "install", "3.12"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=180,
+                check=False,
             )
+        except Exception:
+            pass
+        for candidate in uv_python_candidates():
+            if python_version_of(candidate) >= MIN_WORKER_PYTHON:
+                return candidate
+    return None
+
+
+def install_dependencies(root, profile="starter-cpu", cuda_mode="cpu", mirror="default"):
+    python = root / "venv/bin/python"
+    if python.exists():
+        # Only rebuild a real interpreter that is too old; an unprobeable
+        # interpreter (custom shim or broken venv) is left alone.
+        version = python_version_of(python)
+        if version != (0, 0) and version < MIN_WORKER_PYTHON:
+            shutil.rmtree(root / "venv", ignore_errors=True)
+    if not python.exists():
+        base_python = select_python()
+        if not base_python:
+            raise ValueError("PYTHON_311_REQUIRED")
+        try:
+            subprocess.run([base_python, "-m", "venv", str(root / "venv")], check=True, timeout=120)
         except subprocess.CalledProcessError as exc:
-            raise ValueError("PIP_TORCH_FAILED") from exc
+            raise ValueError("VENV_CREATE_FAILED") from exc
+    if profile == "originman-gpu":
+        try:
+            install_torch(python, cuda_mode, "2.9.1", mirror=mirror)
+        except ValueError as exc:
+            raise ValueError(str(exc)) from exc
         try:
             run_pip_install(
                 python,
-                ["numpy==2.0.2", "scipy==1.13.1", "mujoco==3.3.7",
+                ["numpy==2.0.2", "scipy==1.13.1", "mujoco==4.2.0",
                  "gymnasium==0.29.1", "stable-baselines3==2.7.1",
                  "onnx==1.19.1", "onnxscript==0.7.2"],
                 mirror=mirror,
@@ -256,14 +398,9 @@ def install_dependencies(root, profile="starter-cpu", cuda_mode="cpu", mirror="d
         )
         return python
     try:
-        subprocess.run(
-            [str(python), "-m", "pip", "install", "--disable-pip-version-check",
-             "--retries", "3", "--timeout", "60",
-             "--only-binary=:all:", "--index-url", torch_index,
-             "torch==2.9.0"], check=True, timeout=1800
-        )
-    except subprocess.CalledProcessError as exc:
-        raise ValueError("PIP_TORCH_FAILED") from exc
+        install_torch(python, cuda_mode, "2.9.0", mirror=mirror, timeout=1800)
+    except ValueError as exc:
+        raise ValueError(str(exc)) from exc
     try:
         run_pip_install(
             python,
@@ -278,6 +415,39 @@ def install_dependencies(root, profile="starter-cpu", cuda_mode="cpu", mirror="d
     return python
 
 
+def stop_existing_worker(root, config):
+    """Stop a previously started Worker for this root before a forced reinstall."""
+    process_file = root / "process.json"
+    if process_file.exists():
+        try:
+            pid = json.loads(process_file.read_text()).get("pid")
+        except Exception:
+            pid = None
+        if isinstance(pid, int) and pid > 1 and pid != os.getpid():
+            try:
+                os.kill(pid, signal.SIGTERM)
+                for _ in range(20):
+                    time.sleep(0.1)
+                    try:
+                        os.kill(pid, 0)
+                    except OSError:
+                        break
+                else:
+                    os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+    manager = shutil.which("systemctl")
+    unit = "rdk-learning-worker-" + str(config.get("id", "worker"))[:24] + ".service"
+    if manager:
+        subprocess.run(
+            [manager, "--user", "stop", unit],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=20,
+            check=False,
+        )
+
+
 def install(root, config):
     os.umask(0o077)
     lock = (root / "install.lock").open("a")
@@ -285,8 +455,9 @@ def install(root, config):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         return
+    force = "--force" in sys.argv[2:]
     state = root / "state.json"
-    if state.exists():
+    if state.exists() and not force:
         previous = json.loads(state.read_text())
         if previous.get("state") in ("ready", "failed"):
             return
@@ -297,8 +468,12 @@ def install(root, config):
     mirror = str(config.get("mirror") or "default").strip().lower()
     atomic_json(state, {"state": "installing", "profile": profile})
     try:
-        if not shutil.which("openssl"):
+        # Direct installs (no SSH public key) never seal the token, so openssl
+        # is only required for the Studio SSH deployment flow.
+        if (root / "public.pem").exists() and not shutil.which("openssl"):
             raise ValueError("OPENSSL_REQUIRED")
+        if force:
+            stop_existing_worker(root, config)
         node = provision_node(root)
         try:
             with socket.socket() as probe:
@@ -333,8 +508,18 @@ def install(root, config):
                 "args": [str(root / "engines/originman-reference-ppo/adapter.py")],
             }
             bundle_dir = resolve_originman_bundle_dir(config.get("bundleDir"))
-        token = secrets.token_urlsafe(48)
-        atomic_json(root / "worker-secret.json", {"token": token})
+        secret_file = root / "worker-secret.json"
+        token = None
+        if secret_file.exists():
+            try:
+                existing_token = json.loads(secret_file.read_text()).get("token")
+            except Exception:
+                existing_token = None
+            if isinstance(existing_token, str) and len(existing_token) >= 16:
+                token = existing_token
+        if token is None:
+            token = secrets.token_urlsafe(48)
+        atomic_json(secret_file, {"token": token})
         env = {**{key: value for key, value in os.environ.items() if key in ("PATH", "HOME", "LANG", "TMPDIR", "LD_LIBRARY_PATH")},
                "RDK_SIM2REAL_LOCAL_WORKER_HOST": config.get("host", "127.0.0.1"),
                "RDK_SIM2REAL_LOCAL_WORKER_PORT": str(config["port"]),
@@ -437,7 +622,7 @@ def status(root, config):
 if __name__ == "__main__":
     directory = Path(__file__).resolve().parent
     configuration = json.loads((directory / "config.json").read_text())
-    if sys.argv[1:] == ["install"]:
+    if sys.argv[1:2] == ["install"] and all(arg == "--force" for arg in sys.argv[2:]):
         install(directory, configuration)
     elif sys.argv[1:] == ["status"]:
         status(directory, configuration)

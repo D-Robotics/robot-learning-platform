@@ -23,6 +23,7 @@ describe('pack-catalog', () => {
       'origin-nexus-01',
       'originbot',
       'originman',
+      'rdkdino',
       's100-generic-drive',
     ]);
     expect(catalog.adaptersWithoutRobotPack).toEqual([]);
@@ -146,6 +147,7 @@ describe('pack-catalog', () => {
         'origin-nexus-01',
         'originbot',
         'originman',
+        'rdkdino',
         's100-generic-drive',
       ]);
       expect(

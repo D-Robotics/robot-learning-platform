@@ -14,6 +14,9 @@ const ROOT_PATH = fileURLToPath(ROOT);
 const STARTER_FILES: Record<string, string> = {
   'install.py': 'services/sim2real-web/worker-bootstrap/install.py',
   'worker.mjs': 'services/sim2real-web/local-training-worker.mjs',
+  'local-training-queue.mjs': 'services/sim2real-web/local-training-queue.mjs',
+  'local-worker-probes.mjs': 'services/sim2real-web/local-worker-probes.mjs',
+  'local-worker-reference-screen.mjs': 'services/sim2real-web/local-worker-reference-screen.mjs',
   'engines/starter-ppo/runner.py': 'engines/starter-ppo/runner.py',
   'engines/reward_vocabulary.py': 'engines/reward_vocabulary.py',
 };
@@ -87,6 +90,9 @@ export function workerDeployCommand(input: {
       ? [
           'install.py',
           'worker.mjs',
+          'local-training-queue.mjs',
+          'local-worker-probes.mjs',
+          'local-worker-reference-screen.mjs',
           'engines/starter-ppo/runner.py',
           'engines/originman-dance-ppo/adapter.py',
           'engines/originman-reference-ppo/adapter.py',
@@ -94,6 +100,9 @@ export function workerDeployCommand(input: {
       : [
           'install.py',
           'worker.mjs',
+          'local-training-queue.mjs',
+          'local-worker-probes.mjs',
+          'local-worker-reference-screen.mjs',
           'engines/starter-ppo/runner.py',
           'engines/reward_vocabulary.py',
         ];

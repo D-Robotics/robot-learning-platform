@@ -49,6 +49,7 @@ export interface Sim2RealComputeRoutesDeps {
   checkRegisteredWorker: (
     secret: RegisteredWorker,
     owner?: string,
+    options?: { engine?: string; origin?: string; autoInstall?: boolean },
   ) => Promise<{
     updated: Awaited<ReturnType<typeof updateSim2RealComputeResource>>;
     diagnostic: Record<string, unknown>;
@@ -640,6 +641,25 @@ export function registerSim2RealComputeRoutes(
         return;
       }
       const checkedAt = new Date().toISOString();
+      const engineRaw = (request.body ?? {}).engine;
+      const engine =
+        typeof engineRaw === 'string' && /^[a-z][a-z0-9-]{1,31}$/.test(engineRaw)
+          ? engineRaw
+          : undefined;
+      const forwardedProto = String(request.headers['x-forwarded-proto'] ?? '')
+        .split(',')[0]
+        .trim();
+      const protocol =
+        forwardedProto === 'https' || request.protocol === 'https' ? 'https' : 'http';
+      const hostHeader =
+        request.headers['x-forwarded-host'] ??
+        (typeof request.get === 'function' ? request.get('host') : request.headers.host);
+      const host = String(hostHeader ?? '')
+        .split(',')[0]
+        .trim();
+      const origin = /^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}$/.test(host)
+        ? `${protocol}://${host}`
+        : undefined;
       if (secret.resource.source === 'local-agent') {
         const updated = await updateSim2RealComputeResource(
           secret.resource.id,
@@ -653,7 +673,10 @@ export function registerSim2RealComputeRoutes(
         response.json({ ok: true, computeResource: updated, connected: false, browserRelay: true });
         return;
       }
-      const { updated, diagnostic } = await checkRegisteredWorker(secret, owner);
+      const { updated, diagnostic } = await checkRegisteredWorker(secret, owner, {
+        engine,
+        origin,
+      });
       if (updated) {
         void emitSim2RealEvent(
           'compute.updated',
@@ -662,11 +685,13 @@ export function registerSim2RealComputeRoutes(
           owner,
         );
       }
+      const remediation = (diagnostic as { remediation?: unknown }).remediation;
       response.json({
         ok: true,
         computeResource: updated,
         connected: updated?.status === 'online',
         diagnostic,
+        ...(remediation ? { remediation } : {}),
         ...(updated?.status === 'online' ? { engines: updated.engines, mock: updated.mock } : {}),
       });
     }),
