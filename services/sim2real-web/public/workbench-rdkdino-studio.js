@@ -95,6 +95,7 @@ const rdkdinoStudio = {
     liveFrames: 0,
     truncated: false,
     replaying: false,
+    scrubbing: false,
     replayIndex: 0,
     replayTimer: null,
   },
@@ -343,6 +344,8 @@ function clearRdkdinoInputs() {
 function syncRdkdinoDrive() {
   if (!rdkdinoControlActive()) return;
   if (rdkdinoStudio.record.replaying) stopRdkdinoReplay();
+  rdkdinoStudio.record.scrubbing = false;
+  renderRdkdinoRecorder();
   const input = collectDriveInput();
   updateRdkdinoDriveButtons(input);
   setRdkdinoMotionActive('');
@@ -359,6 +362,8 @@ function stopRdkdinoDrive() {
   const viewer = rdkdinoStudio.viewer;
   clearRdkdinoInputs();
   if (rdkdinoStudio.record.replaying) stopRdkdinoReplay();
+  rdkdinoStudio.record.scrubbing = false;
+  renderRdkdinoRecorder();
   if (!viewer) return;
   if (physicsReady()) {
     queueRdkdinoPhysicsCommand(NEUTRAL_DRIVE, { immediate: true });
@@ -389,6 +394,7 @@ async function resetRdkdinoPhysics() {
   physics.cmd = { ...NEUTRAL_DRIVE };
   physics.lastSent = null;
   if (rdkdinoStudio.record.replaying) stopRdkdinoReplay();
+  rdkdinoStudio.record.scrubbing = false;
   setRdkdinoMotionActive('home');
   setText('rdkdino-pose-label', uiText('正在复位物理仿真…'));
   try {
@@ -397,6 +403,7 @@ async function resetRdkdinoPhysics() {
       body: {},
     });
     if (payload?.state) applyRdkdinoPhysicsState(payload.state);
+    renderRdkdinoRecorder();
   } catch (error) {
     if (rdkdinoControlActive()) {
       showToast(uiText('物理仿真复位失败：{message}', { message: errorMessage(error) }), 'error');
@@ -432,11 +439,15 @@ function applyRdkdinoPhysicsState(state, options = {}) {
     }
   }
   if (!viewer || !rdkdinoStudio.ready) return;
-  if (Array.isArray(state.qpos) && !rec.replaying) {
+  // Replay and scrub both pin the stage to a recorded frame; live 50 Hz states
+  // keep updating the session but must not overwrite the pose the user is
+  // inspecting until they drive, reset or resume playback.
+  const holdPose = rec.replaying || rec.scrubbing;
+  if (Array.isArray(state.qpos) && !holdPose) {
     viewer.setQpos(state.qpos);
     syncRdkdinoJointInputs(state.qpos);
   }
-  if (!rec.replaying && !options.keepPose) {
+  if (!holdPose && !options.keepPose) {
     if (state.fallen) {
       setText('rdkdino-pose-label', uiText('已摔倒 · 请复位姿态 (H)'));
     } else {
@@ -724,6 +735,7 @@ function startRdkdinoRecording() {
   }
   if (rec.active) return;
   if (rec.replaying) stopRdkdinoReplay();
+  rec.scrubbing = false;
   rec.rows = [];
   rec.replayIndex = 0;
   rec.truncated = false;
@@ -801,6 +813,7 @@ function toggleRdkdinoReplay() {
   const rows = rec.rows;
   if (rec.replaying) {
     stopRdkdinoReplay();
+    rec.scrubbing = true;
     setText(
       'rdkdino-pose-label',
       uiText('回放暂停 · 第 {index}/{total} 帧', {
@@ -808,6 +821,7 @@ function toggleRdkdinoReplay() {
         total: rows.length,
       }),
     );
+    renderRdkdinoRecorder();
     return;
   }
   if (!rows.length || !viewer || !rdkdinoStudio.ready) return;
@@ -815,6 +829,7 @@ function toggleRdkdinoReplay() {
   clearRdkdinoInputs();
   if (physicsReady()) queueRdkdinoPhysicsCommand(NEUTRAL_DRIVE, { immediate: true });
   rec.replaying = true;
+  rec.scrubbing = false;
   rec.replayIndex = 0;
   viewer.setQpos(rows[0].qpos);
   syncRdkdinoJointInputs(viewer.getQpos());
@@ -890,6 +905,7 @@ function clearRdkdinoRecording() {
   const rec = rdkdinoStudio.record;
   if (rec.replaying) stopRdkdinoReplay();
   if (rec.active) stopRdkdinoRecording({ silent: true });
+  rec.scrubbing = false;
   rec.rows = [];
   rec.replayIndex = 0;
   rec.liveFrames = 0;
@@ -931,6 +947,11 @@ function renderRdkdinoRecorder() {
       status.textContent = uiText('正在回放录制 · {frames} 帧 · {seconds} 秒', {
         frames: total,
         seconds,
+      });
+    } else if (rec.scrubbing && hasRows) {
+      status.textContent = uiText('已定位第 {index}/{total} 帧 · 操控或按 H 回到实时仿真', {
+        index: Math.min(rec.replayIndex + 1, total),
+        total,
       });
     } else if (hasRows) {
       status.textContent =
@@ -980,6 +1001,7 @@ function haltRdkdinoControl() {
   const rec = rdkdinoStudio.record;
   if (rec.active) stopRdkdinoRecording({ silent: true });
   if (rec.replaying) stopRdkdinoReplay();
+  rec.scrubbing = false;
   if (physicsReady()) {
     if (hadInput || !sameDrive(rdkdinoStudio.physics.lastSent, NEUTRAL_DRIVE)) {
       queueRdkdinoPhysicsCommand(NEUTRAL_DRIVE, { immediate: true });
@@ -1318,7 +1340,9 @@ function onRdkdinoKeyDown(event) {
     return;
   }
   if (event.code === 'KeyH') {
-    if (interactive || !rdkdinoStudio.ready) return;
+    // Letters never activate a focused button, so reset stays available even
+    // right after the operator clicked a control chip.
+    if (!rdkdinoStudio.ready) return;
     event.preventDefault();
     if (!event.repeat) {
       if (physicsReady()) void resetRdkdinoPhysics();
@@ -1341,10 +1365,12 @@ function onRdkdinoKeyDown(event) {
 
 function resetRdkdinoKinematicPose() {
   if (rdkdinoStudio.record.replaying) stopRdkdinoReplay();
+  rdkdinoStudio.record.scrubbing = false;
   clearRdkdinoInputs();
   rdkdinoStudio.viewer?.setMotion('home');
   setRdkdinoMotionActive('home');
   setText('rdkdino-pose-label', uiText('HOME 姿态'));
+  renderRdkdinoRecorder();
 }
 
 function onRdkdinoKeyUp(event) {
@@ -1443,6 +1469,7 @@ function bindRdkdinoStudioEvents() {
     if (rec.active) stopRdkdinoRecording({ silent: true });
     const value = Math.max(0, Math.min(rows.length - 1, Math.round(Number(event.target.value) || 0)));
     rec.replayIndex = value;
+    rec.scrubbing = true;
     viewer.setQpos(rows[value].qpos);
     syncRdkdinoJointInputs(viewer.getQpos());
     setRdkdinoMotionActive('');

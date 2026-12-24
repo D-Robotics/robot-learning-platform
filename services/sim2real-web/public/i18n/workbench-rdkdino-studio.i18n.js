@@ -62,6 +62,7 @@
     '● 开始录制 (R)': '● Start recording (R)',
     '正在录制 · {frames} 帧 · {seconds} 秒': 'Recording · {frames} frames · {seconds} s',
     '正在回放录制 · {frames} 帧 · {seconds} 秒': 'Replaying recording · {frames} frames · {seconds} s',
+    '已定位第 {index}/{total} 帧 · 操控或按 H 回到实时仿真': 'Pinned to frame {index}/{total} · drive or press H to return to live simulation',
     '已录制 {frames} 帧物理轨迹 · {seconds} 秒 · 50 Hz': 'Recorded {frames} physics frames · {seconds} s · 50 Hz',
     '已录制 {frames} 帧 · {seconds} 秒 · 50 Hz': 'Recorded {frames} frames · {seconds} s · 50 Hz',
     '尚未录制 · 可边操控边录制': 'Not recorded yet · drive while recording',
