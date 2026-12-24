@@ -1,0 +1,10 @@
+# RDKDino MuJoCo physics service runtime (Python 3.12).
+# PyTorch (CPU wheel) and the pinned Better Actuator Models source are installed
+# by install-rdkdino-web.sh so they can come from dedicated indexes / git.
+fastapi==0.168.4
+uvicorn==0.58.0
+mujoco==3.10.0
+onnxruntime==1.32.0
+onnx==1.24.0
+numpy==2.5.5
+colorama==0.4.6

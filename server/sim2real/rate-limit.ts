@@ -38,9 +38,14 @@ export const RATE_LIMIT_EXEMPT_PATHS: readonly string[] = Object.freeze([
  * requests/minute) through the local MuJoCo bridge, which would exhaust the
  * default 1 200/minute budget within 30 seconds.  The upstream MuJoCo service
  * keeps its own session cap and body bounds, so this stays an SPA-side
- * limiter, not the only net.
+ * limiter, not the only net.  The RDKDino physics bridge has the same shape at
+ * 50 Hz (long-polled state ≈2 400-3 000 requests/minute while the stage is
+ * visible); the Python physics service bounds sessions and idle time itself.
  */
-export const RATE_LIMIT_EXEMPT_PREFIXES: readonly string[] = Object.freeze(['/mujoco/api/']);
+export const RATE_LIMIT_EXEMPT_PREFIXES: readonly string[] = Object.freeze([
+  '/mujoco/api/',
+  '/api/v1/duck/robots/rdkdino/physics/',
+]);
 
 export function isRateLimitExemptPath(requestPath: unknown): boolean {
   const normalized = String(requestPath ?? '');
