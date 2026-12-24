@@ -70,6 +70,8 @@
     '尚未录制 · 可边操控边录制': 'Not recorded yet · drive while recording',
     '■ 停止回放': '■ Stop replay',
     '▶ 回放录制': '▶ Replay recording',
+    '导出 JSONL': 'Export JSONL',
+    '清空录制': 'Clear recording',
     '第 {index}/{total} 帧': 'Frame {index}/{total}',
     '自定义姿态': 'Custom pose',
     '正在提交训练…': 'Submitting training…',

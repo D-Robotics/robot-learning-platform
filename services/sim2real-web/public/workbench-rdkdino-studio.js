@@ -977,9 +977,15 @@ function renderRdkdinoRecorder() {
     replay.textContent = rec.replaying ? uiText('■ 停止回放') : uiText('▶ 回放录制');
   }
   const exportButton = $('rdkdino-record-export');
-  if (exportButton) exportButton.disabled = !hasRows;
+  if (exportButton) {
+    exportButton.disabled = !hasRows;
+    exportButton.textContent = uiText('导出 JSONL');
+  }
   const clearButton = $('rdkdino-record-clear');
-  if (clearButton) clearButton.disabled = !hasRows;
+  if (clearButton) {
+    clearButton.disabled = !hasRows;
+    clearButton.textContent = uiText('清空录制');
+  }
   const badge = $('rdkdino-rec-badge');
   if (badge) badge.hidden = !rec.active;
   const wrap = $('rdkdino-recorder-scrub-wrap');
