@@ -150,6 +150,15 @@
 
 容量规划与扩容路径见 [`scalability.md`](scalability.md)。生产环境请显式设置保留天数，避免遥测无界增长后在写入侧被 fail-closed 挡住。
 
+### GPU Worker 远程接入（SSH 中继隧道）
+
+当 GPU 节点 SSH 网关禁止 `-L` 本地转发时，经中转机反向暴露 Worker（中转 `47.110.142.255`，端口 `19095`）：
+
+1. **GPU 节点**：`/root/relay-tunnel.sh` 看护循环执行 `ssh -N -R 127.0.0.1:19095:127.0.0.1:19091 root@47.110.142.255`（受限公钥 `permitlisten="127.0.0.1:19095"`），断线 5 秒重连；容器无 systemd，节点重启后需重新以 `setsid nohup sh /root/relay-tunnel.sh >> /root/relay.log 2>&1 < /dev/null &` 启动。
+2. **平台/本机**：`ssh -N -L 127.0.0.1:19091:127.0.0.1:19095 47.110.142.255`；本机由 LaunchAgent `com.d-obs.gpu-relay-tunnel`（脚本 `~/d-obs-vision-local/gpu-relay-tunnel.sh`，激活脚本 `activate-gpu-relay-tunnel-launchagent.sh`）托管，掉线自动重连。
+3. **验证**：`curl -s http://127.0.0.1:19091/healthz` 返回 `{"ok":true,...,"worker":"sim2real-local"}`；平台 `.env` 的 `RDK_SIM2REAL_LOCAL_RUNNER_URL=http://127.0.0.1:19091/train` 即走该隧道。
+4. 已启用拉取式队列（`RDK_SIM2REAL_WORKER_QUEUE=1` + Worker 侧 `RDK_SIM2REAL_WORKER_QUEUE_URL`）时，平台不再需要到 Worker 的入站连接，可停用本隧道。
+
 ## 20–50 并发教室/团队 Nginx 反向代理参考配置
 
 生产 systemd unit 已配置 `LimitNOFILE=65536`，生产 env 模板已默认开启 `RDK_SIM2REAL_HTTP_KEEP_ALIVE_TIMEOUT_MS=65000` / `RDK_SIM2REAL_HTTP_HEADERS_TIMEOUT_MS=66000`（略高于 Nginx 默认 60s upstream keepalive，避免并发下的偶发 502 `ECONNRESET`）。反向代理侧按以下要点配置即可稳扛 30–50 并发（含教室单出口 NAT IP）：
