@@ -176,7 +176,7 @@ describe('robot pack training bootstrap', () => {
       actionSize: 12,
       controlHz: 50,
     });
-    expect(manifest.modelId).toBe('trainer-robot-ppo');
+    expect(manifest.modelId).toBe('trainer-robot-trainer-robot-pose-hold-ppo');
     expect(manifest.simulator).toMatchObject({ backends: ['local'] });
     expect(manifest.artifacts[0]).toMatchObject({ role: 'policy', format: 'onnx' });
     expect(manifest.metadata?.source).toBe('robot-pack:trainer-robot');
@@ -201,6 +201,43 @@ describe('robot pack training bootstrap', () => {
     expect(first.model.id).toBe(second.model.id);
     expect(first.taskId).toBe(task.id);
     expect(models.created).toHaveLength(1);
+  });
+
+  it('gives each task its own starting model, even beside a legacy robot-wide one', async () => {
+    const root = packRoot();
+    process.env.RDK_ROBOT_PACKS_DIR = root;
+    const secondTask = { ...task, id: 'trainer-robot-wave', displayName: 'Trainer Robot 挥手' };
+    fs.writeFileSync(path.join(root, 'tasks', `${secondTask.id}.json`), JSON.stringify(secondTask));
+    const packPath = path.join(root, 'robots', 'trainer-robot', 'pack.json');
+    const pack = JSON.parse(fs.readFileSync(packPath, 'utf8')) as { tasks: string[] };
+    pack.tasks = [task.id, secondTask.id];
+    fs.writeFileSync(packPath, JSON.stringify(pack));
+    const catalog = catalogOf(root);
+    // Accounts that trained before task scoping carry a robot-wide starter
+    // model; it must not block any task's own starting model.
+    const legacy = robotPackTrainingManifest(robotOf(catalog), task.id).manifest;
+    const models = memoryPort([
+      {
+        id: 'legacy',
+        builtin: false,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+        manifest: { ...legacy, modelId: 'trainer-robot-ppo' },
+      } as Sim2RealModelRecord,
+    ]);
+    const first = await resolveRobotPackRunModel(
+      'owner-a',
+      { robotId: 'trainer-robot', taskId: task.id },
+      { catalog, models },
+    );
+    const second = await resolveRobotPackRunModel(
+      'owner-a',
+      { robotId: 'trainer-robot', taskId: secondTask.id },
+      { catalog, models },
+    );
+    expect(first.model.id).not.toBe(second.model.id);
+    expect(second.model.manifest.modelId).toBe('trainer-robot-trainer-robot-wave-ppo');
+    expect(models.created).toHaveLength(2);
   });
 
   it('refuses to reuse a starting model whose task pack changed underneath it', async () => {
