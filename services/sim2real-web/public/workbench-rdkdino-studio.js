@@ -149,10 +149,23 @@ function teardownRdkdinoViewer() {
   if (list) list.replaceChildren();
 }
 
-function showRdkdinoUnavailable(info) {
-  setRdkdinoStageStatus(uiText('展示资产不可用'), 'unavailable');
+function showRdkdinoUnavailable(info, options = {}) {
+  const showInstall = options.showInstall !== false;
+  setRdkdinoStageStatus(
+    options.title || (showInstall ? uiText('展示资产不可用') : uiText('3D 展示加载失败')),
+    'unavailable',
+  );
   const card = $('rdkdino-unavailable');
-  if (card) card.hidden = false;
+  if (card) {
+    card.hidden = false;
+    const heading = card.querySelector('h3');
+    if (heading) {
+      heading.textContent =
+        options.cardTitle || (showInstall ? uiText('展示资产尚未安装') : uiText('3D 展示加载失败'));
+    }
+  }
+  const hint = $('rdkdino-install-hint');
+  if (hint) hint.hidden = !showInstall;
   setText(
     'rdkdino-unavailable-copy',
     [info?.message, info?.nextStep].filter(Boolean).join(' ') || uiText('展示资产暂不可用，请稍后重试。'),
@@ -188,12 +201,15 @@ async function mountRdkdinoViewer(display) {
       syncRdkdinoJointInputs(viewer.getQpos());
     },
     onError: (error) => {
-      showRdkdinoUnavailable({
-        message: uiText('3D 模型加载失败：{message}', {
-          message: error?.message || uiText('未知错误'),
-        }),
-        nextStep: uiText('确认浏览器支持 WebGL，且展示资产完整后重试。'),
-      });
+      showRdkdinoUnavailable(
+        {
+          message: uiText('3D 模型加载失败：{message}', {
+            message: error?.message || uiText('未知错误'),
+          }),
+          nextStep: uiText('确认浏览器支持 WebGL，且展示资产完整后重试。'),
+        },
+        { title: uiText('3D 模型加载失败'), cardTitle: uiText('3D 模型加载失败'), showInstall: false },
+      );
     },
     onPose: (qpos) => syncRdkdinoJointInputs(qpos),
   });
@@ -231,10 +247,13 @@ async function loadRdkdinoDisplay({ force = false } = {}) {
       await mountRdkdinoViewer(payload.display);
     } catch (error) {
       if (currentProduct() !== RDKDINO_ROBOT_ID) return;
-      showRdkdinoUnavailable({
-        message: error instanceof Error ? error.message : uiText('展示资产读取失败'),
-        nextStep: uiText('请确认服务在线后重试。'),
-      });
+      showRdkdinoUnavailable(
+        {
+          message: error instanceof Error ? error.message : uiText('展示资产读取失败'),
+          nextStep: uiText('请确认服务在线后重试。'),
+        },
+        { showInstall: false },
+      );
     }
   })();
   rdkdinoStudio.loading = task;

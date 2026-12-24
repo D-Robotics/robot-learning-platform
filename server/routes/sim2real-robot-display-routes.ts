@@ -19,17 +19,22 @@
  * When the checkout is absent the manifest route still answers 200 with
  * `available: false` and one actionable message, so the workbench can show
  * installation steps instead of a broken canvas.
+ *
+ * Both routes are read-only public surfaces with no owner-scoped data: the
+ * workbench supports a guest mode ("游客模式（可直接仿真）"), so a visitor who
+ * has not logged in must still be able to render the model. Neither route
+ * accepts or echoes a filesystem path; the manifest only exposes the declared
+ * env variable name and the relative display root.
  */
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { Request, Response, Router } from 'express';
+import type { Response, Router } from 'express';
 
 import { sendApiError, wrapAsync } from '../sim2real/http-helpers.js';
 import { loadRobotPacks, type RobotPackCatalog } from '../sim2real/robot-pack-catalog.js';
-import type { Sim2RealAuthPort } from '../sim2real/sim2real-auth.js';
 
 export const ROBOT_DISPLAY_ROUTE_PATHS = Object.freeze({
   manifest: '/robots/:robotId/display',
@@ -136,13 +141,7 @@ export type RobotDisplayResolution =
 
 export interface Sim2RealRobotDisplayRoutesDeps {
   api: (suffix: string) => string;
-  auth: Sim2RealAuthPort;
   noStore: (response: Response) => void;
-  requestOwner: (
-    request: Request,
-    response: Response,
-    auth: Sim2RealAuthPort,
-  ) => string | undefined | null;
   /** Test seams. Production wiring leaves them undefined. */
   loadPacks?: (options: { bypassCache: boolean }) => RobotPackCatalog;
   env?: NodeJS.ProcessEnv;
@@ -482,7 +481,7 @@ export function registerSim2RealRobotDisplayRoutes(
   router: Router,
   deps: Sim2RealRobotDisplayRoutesDeps,
 ): void {
-  const { api, auth, noStore, requestOwner } = deps;
+  const { api, noStore } = deps;
   const loadPacks = deps.loadPacks ?? (() => loadRobotPacks({ bypassCache: true }));
   const env = deps.env ?? process.env;
   const homeDir = deps.homeDir ?? (() => os.homedir());
@@ -497,7 +496,6 @@ export function registerSim2RealRobotDisplayRoutes(
   router.get(
     api(ROBOT_DISPLAY_ROUTE_PATHS.manifest),
     wrapAsync(async (request, response) => {
-      if (requestOwner(request, response, auth) === null) return;
       noStore(response);
       const robotId = robotDisplayId(request.params.robotId);
       if (!robotId) {
@@ -589,7 +587,6 @@ export function registerSim2RealRobotDisplayRoutes(
   router.get(
     api(ROBOT_DISPLAY_ROUTE_PATHS.glb),
     wrapAsync(async (request, response) => {
-      if (requestOwner(request, response, auth) === null) return;
       noStore(response);
       const robotId = robotDisplayId(request.params.robotId);
       if (!robotId) {

@@ -960,10 +960,12 @@
                 <div class="panel rdkdino-card rdkdino-unavailable" id="rdkdino-unavailable" hidden>
                   <h3 data-i18n="展示资产尚未安装">展示资产尚未安装</h3>
                   <p class="small-note" id="rdkdino-unavailable-copy"></p>
-                  <pre class="rdkdino-code"><code>git clone https://github.com/Hiwonder/rdkdino_rl ~/rdkdino_rl
+                  <div id="rdkdino-install-hint">
+                    <pre class="rdkdino-code"><code>git clone https://github.com/Hiwonder/rdkdino_rl ~/rdkdino_rl
 cd ~/rdkdino_rl &amp;&amp; uv sync
 export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
-                  <p class="small-note" data-i18n="模型与网格许可为 CC BY-NC-SA 4.0，平台不分发，需在部署主机上引用上游仓库。">模型与网格许可为 CC BY-NC-SA 4.0，平台不分发，需在部署主机上引用上游仓库。</p>
+                    <p class="small-note" data-i18n="模型与网格许可为 CC BY-NC-SA 4.0，平台不分发，需在部署主机上引用上游仓库。">模型与网格许可为 CC BY-NC-SA 4.0，平台不分发，需在部署主机上引用上游仓库。</p>
+                  </div>
                   <button class="button button-ghost button-small" id="rdkdino-retry" type="button" data-i18n="重新检测">重新检测</button>
                 </div>
               </aside>
