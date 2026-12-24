@@ -166,6 +166,28 @@ try {
     target: ['chrome100', 'safari16'],
     legalComments: 'eof',
   });
+  // Robot display viewer (three.js GLB + kinematics) for packs declaring
+  // `viewer.kind = webgl-display`; loaded on demand by the workbench.
+  await build({
+    entryPoints: ['services/sim2real-web/robot-display-webgl-source.mjs'],
+    outfile: 'dist-server/services/sim2real-web/public/robot-display-webgl.js',
+    bundle: true,
+    format: 'iife',
+    globalName: 'RobotDisplayWebGL',
+    target: ['chrome100', 'safari16'],
+    legalComments: 'eof',
+  });
+  // Robot display viewer (three.js GLB + kinematics) for packs declaring
+  // `viewer.kind = webgl-display`; loaded on demand by the workbench.
+  await build({
+    entryPoints: ['services/sim2real-web/robot-display-webgl-source.mjs'],
+    outfile: 'dist-server/services/sim2real-web/public/robot-display-webgl.js',
+    bundle: true,
+    format: 'iife',
+    globalName: 'RobotDisplayWebGL',
+    target: ['chrome100', 'safari16'],
+    legalComments: 'eof',
+  });
   copyFile(
     'server/sim2real/originman-teleop-rehearsal.mjs',
     'dist-server/server/sim2real/originman-teleop-rehearsal.mjs',

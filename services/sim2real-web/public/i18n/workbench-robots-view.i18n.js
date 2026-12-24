@@ -36,6 +36,7 @@
     '扩展层提供': 'Provided by the extension',
     '无板端运行时': 'No board runtime',
     '上游 WASM 沙箱': 'Upstream WASM sandbox',
+    '浏览器 3D 展示': 'Browser 3D display',
     '自定义查看器': 'Custom viewer',
     '无查看器': 'No viewer',
     '质量门通过': 'Quality gate passed',

@@ -2,31 +2,44 @@
   "schemaVersion": 1,
   "id": "rdkdino",
   "displayName": "RDKDino 双足恐龙机器人",
-  "description": "双足恐龙造型的桌面机器人。当前接入的是由厂商 RDKDino.fbx 转换而来的静态外观模型：可被机型目录识别、在 3D 查看器中渲染默认姿态；关节层级、执行器与板端契约待硬件规格确认。",
+  "description": "14 执行器双足恐龙机器人。仿真模型、执行器标定与任务以 Hiwonder 开源的 rdkdino_rl（mjlab：14 hinge 关节、BAM 舵机标定、61D 观测/14 路动作、50 Hz）为准，平台不随包分发模型。",
   "form": "legged",
   "adapters": ["rdkdino"],
   "integration": { "kind": "core" },
   "simulation": {
     "engine": "mujoco",
-    "engines": ["mujoco", "mjx"],
     "model": {
-      "source": "pack",
-      "path": "models/rdkdino/scene.xml",
-      "sha256": "8286bd26a11e9450f8fbac3ad8a7875aa2bdfdac104f66f9b0b83e5bd395f673"
+      "source": "upstream",
+      "fetch": "git clone https://github.com/Hiwonder/rdkdino_rl 后 uv sync（Python 3.12），并设置 RDK_RDKDINO_RL_DIR 指向该 checkout；MJCF 位于 src/mjlab_microduck/rdk_dino/robot/rdk_dino/mujoco/scene.xml（模型与网格为 CC BY-NC-SA 4.0，本仓库不分发）。"
     },
     "controlHz": 50
   },
-  "tasks": [],
-  "engines": [],
-  "viewer": { "kind": "mujoco-mjcf" },
+  "tasks": ["rdkdino-stand", "rdkdino-walk", "rdkdino-kick", "rdkdino-recover"],
+  "engines": ["microduck-rl"],
+  "training": { "entry": "robot-pack", "taskId": "rdkdino-walk", "engine": "microduck-rl" },
+  "viewer": {
+    "kind": "webgl-display",
+    "display": {
+      "env": "RDK_RDKDINO_RL_DIR",
+      "fallbacks": ["~/rdkdino_rl", "/opt/rdkdino_rl"],
+      "root": "src/mjlab_microduck/rdk_dino/robot/rdk_dino/display",
+      "kinematics": "robot_kinematics.json",
+      "glb": "robot_visual.glb",
+      "homeQpos": [
+        0, 0, 0.115154452338, 1, 0, 0, 0, -0.010737865515, -0.073631077819, -0.386563158547, 0.0,
+        0.386563158547, 0.411106851153, 0.349747619638, 0.0, 0.0, 0.010737865515, 0.073631077819,
+        0.386563158547, 0.0, -0.386563158547
+      ]
+    }
+  },
   "board": {
     "runtime": "none",
-    "note": "板卡型号、舵机总线、ROS 话题与关节表均未确认；当前为外观/查看级接入，不驱动真机，也不产生可部署制品。"
+    "note": "板端为 RDK X5 + 总线舵机（robotd IPC / robotctl，不是 ROS 话题）；平台只做训练契约，不驱动真机，也不产生可部署制品。"
   },
   "provenance": {
     "kind": "template",
     "mock": true,
-    "note": "视觉网格来自厂商提供的 RDKDino.fbx（静态模型，无骨骼/关节/碰撞/惯量）；MuJoCo 模型仅由视觉网格转换而来，未做动力学或真机验证。"
+    "note": "契约与任务取自 Hiwonder/rdkdino_rl 官方 MJCF 与文档（61D/14D、50 Hz、action_scale=1.0）；平台侧尚未完成真实 GPU 训练与实机验收。"
   },
   "verification": { "level": "template", "evidence": [] }
 }

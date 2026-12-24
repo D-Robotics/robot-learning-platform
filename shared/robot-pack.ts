@@ -38,8 +38,35 @@ export type RobotPackVerificationLevel = (typeof ROBOT_PACK_VERIFICATION_LEVELS)
 export const ROBOT_PACK_MODEL_SOURCES = ['pack', 'repo', 'external', 'upstream'] as const;
 export type RobotPackModelSource = (typeof ROBOT_PACK_MODEL_SOURCES)[number];
 
-export const ROBOT_PACK_VIEWER_KINDS = ['mujoco-mjcf', 'upstream-wasm', 'custom', 'none'] as const;
+export const ROBOT_PACK_VIEWER_KINDS = [
+  'mujoco-mjcf',
+  'upstream-wasm',
+  'webgl-display',
+  'custom',
+  'none',
+] as const;
 export type RobotPackViewerKind = (typeof ROBOT_PACK_VIEWER_KINDS)[number];
+
+/**
+ * Display assets an upstream checkout ships for the browser viewer: a
+ * kinematics JSON (bodies, joints, visual geometry placements) and a GLB mesh
+ * file. The platform never bundles or copies them; the server resolves them
+ * from a deployment-host checkout named by `env` (or one of `fallbacks`).
+ */
+export interface RobotPackViewerDisplay {
+  /** Environment variable holding the checkout root as an absolute path. */
+  env: string;
+  /** Optional fallback roots (`/abs/path` or `~/path`) tried when `env` is unset. */
+  fallbacks?: string[];
+  /** Directory of the display assets, relative to the checkout root. */
+  root: string;
+  /** Kinematics JSON, relative to the display directory. */
+  kinematics: string;
+  /** GLB mesh file, relative to the display directory. */
+  glb: string;
+  /** Optional display pose in `qpos` layout (root xyz + wxyz, then hinge joints). */
+  homeQpos?: number[];
+}
 
 export const ROBOT_PACK_BOARD_RUNTIMES = [
   'twist',
@@ -112,7 +139,7 @@ export interface RobotPackManifest {
   tasks: string[];
   /** Training engine ids the platform can run for this robot. */
   engines: string[];
-  viewer: { kind: RobotPackViewerKind; id?: string };
+  viewer: { kind: RobotPackViewerKind; id?: string; display?: RobotPackViewerDisplay };
   board: { runtime: RobotPackBoardRuntime; note?: string };
   training?: RobotPackTrainingBinding;
   mcp?: { toolset: string };
@@ -421,6 +448,45 @@ export function validateRobotPackManifest(
   if (!viewer) errors.push('viewer.kind is invalid');
   if (viewer === 'custom' && !nonEmpty(viewerValue.id)) {
     errors.push('viewer.id is required for a custom viewer');
+  }
+  if (viewer === 'webgl-display') {
+    const display = record(viewerValue.display);
+    const env = typeof display.env === 'string' ? display.env : '';
+    if (!/^[A-Z][A-Z0-9_]{2,63}$/.test(env)) {
+      errors.push('viewer.display.env must be an environment variable name');
+    }
+    const fallbacks =
+      display.fallbacks === undefined
+        ? []
+        : stringArray(display.fallbacks, 'viewer.display.fallbacks', errors);
+    if (fallbacks.length > 4) errors.push('viewer.display.fallbacks allows at most 4 roots');
+    for (const fallback of fallbacks) {
+      if (!isAbsolutePath(fallback) && !fallback.startsWith('~/')) {
+        errors.push('viewer.display.fallbacks must be absolute or ~/ paths');
+      }
+    }
+    if (!isSafeRelativePath(typeof display.root === 'string' ? display.root : '')) {
+      errors.push('viewer.display.root must be a relative path');
+    }
+    const kinematics = typeof display.kinematics === 'string' ? display.kinematics : '';
+    if (!isSafeRelativePath(kinematics) || !kinematics.endsWith('.json')) {
+      errors.push('viewer.display.kinematics must be a relative .json path');
+    }
+    const glb = typeof display.glb === 'string' ? display.glb : '';
+    if (!isSafeRelativePath(glb) || !glb.endsWith('.glb')) {
+      errors.push('viewer.display.glb must be a relative .glb path');
+    }
+    if (display.homeQpos !== undefined) {
+      const pose = display.homeQpos;
+      if (
+        !Array.isArray(pose) ||
+        pose.length < 7 ||
+        pose.length > 128 ||
+        pose.some((item) => typeof item !== 'number' || !Number.isFinite(item))
+      ) {
+        errors.push('viewer.display.homeQpos must be an array of finite numbers');
+      }
+    }
   }
 
   const boardValue = record(value.board);

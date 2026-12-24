@@ -323,6 +323,19 @@ def main() -> None:
                 "explicit": module.resolve_task_id(
                     {"taskId": "walk", "training": {"taskId": "Mjlab-Spin-Flat-MicroDuck"}}
                 ),
+                "microduckPrefixed": module.resolve_task_id({"taskId": "microduck-kick"}),
+                "rdkdinoWalk": module.resolve_task_id({"taskId": "rdkdino-walk"}),
+                "rdkdinoStand": module.resolve_task_id({"taskId": "rdkdino-stand"}),
+                "rdkdinoKick": module.resolve_task_id({"taskId": "rdkdino-kick"}),
+                "rdkdinoRecover": module.resolve_task_id({"taskId": "rdkdino-recover"}),
+                "rdkdinoPack": module.resolve_task_id(
+                    {
+                        "taskId": "rdkdino-kick",
+                        "task": {
+                            "mjlabTask": {"upstreamTaskId": "Mjlab-BallKick-Left-Flat-RDK_Dino"}
+                        },
+                    }
+                ),
                 "unknown": module.resolve_task_id({"taskId": "teleport"}),
             },
             "progressLines": curve["emittedLines"],

@@ -614,6 +614,14 @@ describe('workbench-robots-view against the repository catalog', () => {
           `robot-viewer.html?robot=${encodeURIComponent(entry.id)}`,
         );
         expect(links[0].textContent).toBe('3D 回放');
+      } else if (entry.viewer === 'webgl-display' && entry.capabilities?.viewer !== false) {
+        // Browser display packs open the workbench 3D view instead of the
+        // offline MuJoCo renderer, which cannot resolve upstream assets.
+        expect(links).toHaveLength(1);
+        expect(links[0].getAttribute('href')).toBe(
+          `./?robot=${encodeURIComponent(entry.id)}#simulate`,
+        );
+        expect(links[0].textContent).toBe('3D 回放');
       } else {
         expect(links).toHaveLength(0);
       }
@@ -629,7 +637,11 @@ describe('workbench-robots-view against the repository catalog', () => {
     }
     expect(mockBadges).toBe(catalog.robots.filter((entry) => entry.mock).length);
     expect(viewerLinks).toBe(
-      catalog.robots.filter((entry) => entry.simulation?.modelState === 'available').length,
+      catalog.robots.filter(
+        (entry) =>
+          entry.simulation?.modelState === 'available' ||
+          (entry.viewer === 'webgl-display' && entry.capabilities?.viewer !== false),
+      ).length,
     );
 
     const summary = api.summarizeRobots(api.normalizeCatalog({ ok: true, ...catalog }).robots);

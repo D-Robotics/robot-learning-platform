@@ -13777,3 +13777,303 @@ body.has-guest-gate .view-section:not([hidden]) {
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+
+/* ---- RDKDino 3D display studio (webgl-display packs) --------------------- */
+body[data-product='rdkdino'] [data-view-section='simulate'] > .module-step-strip,
+body[data-product='rdkdino'] [data-view-section='simulate'] .sim-layout {
+  display: none;
+}
+
+.studio-rdkdino-view {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(300px, 0.8fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.rdkdino-main {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.rdkdino-stage {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  min-height: 460px;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: var(--frame-navy);
+  box-shadow: var(--shadow-strong);
+}
+
+.rdkdino-stage canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+}
+
+.rdkdino-stage canvas:active {
+  cursor: grabbing;
+}
+
+.rdkdino-stage-badges {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.rdkdino-badge {
+  padding: 2px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--navy-deep);
+  color: var(--mist-text);
+  font-family: var(--font-label);
+  font-size: var(--fs-meta);
+  line-height: 1.4;
+}
+
+.rdkdino-stage-status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  background: var(--frame-navy);
+  color: var(--ice);
+  font-size: var(--fs-body);
+  text-align: center;
+}
+
+.rdkdino-stage-status[data-state='unavailable'] {
+  color: var(--gold-soft);
+}
+
+.rdkdino-spinner {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--mist-text);
+  border-top-color: var(--gold);
+  border-radius: 50%;
+  animation: rdkdino-spin 0.9s linear infinite;
+}
+
+.rdkdino-stage-status[data-state='unavailable'] .rdkdino-spinner {
+  display: none;
+}
+
+@keyframes rdkdino-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.rdkdino-stage-views {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 68%;
+}
+
+.rdkdino-chip {
+  padding: 4px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--navy-deep);
+  color: var(--mist);
+  font-size: var(--fs-meta);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.rdkdino-chip:hover {
+  border-color: var(--mist-text);
+  color: var(--white);
+}
+
+.rdkdino-chip.is-active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--white);
+}
+
+.rdkdino-stage-foot {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--mist-text);
+  font-size: var(--fs-meta);
+  pointer-events: none;
+}
+
+.rdkdino-stage-foot-note {
+  color: var(--muted-cool);
+}
+
+.rdkdino-joints-panel {
+  display: grid;
+  gap: 12px;
+}
+
+.rdkdino-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rdkdino-panel-head h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.rdkdino-panel-head .small-note {
+  margin: 0;
+}
+
+.rdkdino-joint-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 10px 16px;
+}
+
+.rdkdino-joint {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.rdkdino-joint-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rdkdino-joint-head code {
+  color: var(--muted-strong);
+  font-family: var(--font-label);
+  font-size: var(--fs-meta);
+  overflow-wrap: anywhere;
+}
+
+.rdkdino-joint-value {
+  color: var(--accent-text);
+  font-family: var(--font-label);
+  font-size: var(--fs-meta);
+}
+
+.rdkdino-joint input[type='range'] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.rdkdino-rail {
+  display: grid;
+  gap: 16px;
+}
+
+.rdkdino-card {
+  display: grid;
+  gap: 10px;
+}
+
+.rdkdino-card h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.rdkdino-card .small-note {
+  margin: 0;
+}
+
+.rdkdino-motion-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rdkdino-motion-chip {
+  padding: 6px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--panel-soft);
+  color: var(--muted-strong);
+  font-size: var(--fs-meta);
+  cursor: pointer;
+}
+
+.rdkdino-motion-chip.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.rdkdino-actions {
+  display: grid;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.rdkdino-unavailable {
+  border-color: var(--amber-border);
+  background: var(--amber-soft);
+}
+
+.rdkdino-code {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border-radius: var(--ui-radius-md);
+  background: var(--navy-deep);
+  color: var(--ice);
+  font-family: var(--font-label);
+  font-size: var(--fs-meta);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1080px) {
+  .studio-rdkdino-view {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 720px) {
+  .rdkdino-stage {
+    min-height: 320px;
+    aspect-ratio: 4 / 3;
+  }
+
+  .rdkdino-stage-views {
+    left: 12px;
+    max-width: 100%;
+    justify-content: flex-start;
+  }
+}

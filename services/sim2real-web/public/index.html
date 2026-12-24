@@ -58,6 +58,7 @@
             <option data-i18n="MicroDuck · 双足" value="microduck">MicroDuck · 双足</option>
             <option data-i18n="OriginBot · 小车" value="originbot">OriginBot · 小车</option>
             <option value="rdk-duck">RDK Duck · X5</option>
+            <option data-i18n="RDKDino · 双足" value="rdkdino">RDKDino · 双足</option>
             <option data-i18n="通用 RDK 设备" value="custom">通用 RDK 设备</option>
           </select>
         </div>
@@ -218,6 +219,7 @@
                 <option data-i18n="MicroDuck · 官方参考" value="microduck">MicroDuck · 官方参考</option>
                 <option data-i18n="OriginBot · X5 真机" value="originbot">OriginBot · X5 真机</option>
                 <option data-i18n="RDK Duck · X5 产品" value="rdk-duck">RDK Duck · X5 产品</option>
+                <option data-i18n="RDKDino · 双足恐龙机器人" value="rdkdino">RDKDino · 双足恐龙机器人</option>
                 <option data-i18n="通用 RDK 设备 · 自定义契约" value="custom">通用 RDK 设备 · 自定义契约</option>
             </select>
             <div class="sidebar-project-context">
@@ -893,6 +895,78 @@
                 <p data-i18n="核心训练主线推荐直接使用上方「自然语言编舞与持续改舞」；如需从本地视频、音乐、原厂 .d6a 动作组或关键帧提取 50 Hz 轨迹，可展开下方素材工坊导入。" class="small-note originman-creative-drawer-note">核心训练主线推荐直接使用上方「自然语言编舞与持续改舞」；如需从本地视频、音乐、原厂 .d6a 动作组或关键帧提取 50 Hz 轨迹，可展开下方素材工坊导入。</p>
                 <section class="originman-creative-lab" id="originman-creative-lab" aria-label="OriginMan 动作创作工坊" data-i18n-aria-label="OriginMan 动作创作工坊"></section>
               </details>
+            </div>
+            <div class="studio-rdkdino-view" id="studio-rdkdino-view" hidden>
+              <div class="rdkdino-main">
+                <div class="rdkdino-stage" id="rdkdino-stage">
+                  <canvas id="rdkdino-canvas" aria-label="RDKDino 3D 模型" data-i18n-aria-label="RDKDino 3D 模型"></canvas>
+                  <div class="rdkdino-stage-badges" aria-hidden="true">
+                    <span class="rdkdino-badge">14 DoF</span>
+                    <span class="rdkdino-badge">50 Hz</span>
+                    <span class="rdkdino-badge" data-i18n="MuJoCo MJCF">MuJoCo MJCF</span>
+                  </div>
+                  <div class="rdkdino-stage-status" id="rdkdino-stage-status" role="status" aria-live="polite">
+                    <span class="rdkdino-spinner" aria-hidden="true"></span>
+                    <span id="rdkdino-stage-status-text" data-i18n="正在加载 RDKDino 3D 模型…">正在加载 RDKDino 3D 模型…</span>
+                  </div>
+                  <div class="rdkdino-stage-views" role="group" aria-label="视角" data-i18n-aria-label="视角">
+                    <button class="rdkdino-chip is-active" type="button" data-rdkdino-view="quarter" data-i18n="斜视">斜视</button>
+                    <button class="rdkdino-chip" type="button" data-rdkdino-view="front" data-i18n="正面">正面</button>
+                    <button class="rdkdino-chip" type="button" data-rdkdino-view="side" data-i18n="侧面">侧面</button>
+                    <button class="rdkdino-chip" type="button" data-rdkdino-view="back" data-i18n="背面">背面</button>
+                    <button class="rdkdino-chip" type="button" data-rdkdino-view="top" data-i18n="俯视">俯视</button>
+                    <button class="rdkdino-chip rdkdino-chip-reset" type="button" data-rdkdino-view="reset" data-i18n="复位视角">复位视角</button>
+                  </div>
+                  <div class="rdkdino-stage-foot">
+                    <span id="rdkdino-pose-label" data-i18n="HOME 姿态">HOME 姿态</span>
+                    <span class="rdkdino-stage-foot-note" data-i18n="仅做运动学显示，不推进物理仿真">仅做运动学显示，不推进物理仿真</span>
+                  </div>
+                </div>
+                <div class="panel rdkdino-joints-panel">
+                  <div class="rdkdino-panel-head">
+                    <div>
+                      <h3 data-i18n="关节姿态">关节姿态</h3>
+                      <p class="small-note" data-i18n="拖动滑杆调整 14 个舵机关节，模型按官方 MJCF 运动学实时联动。">拖动滑杆调整 14 个舵机关节，模型按官方 MJCF 运动学实时联动。</p>
+                    </div>
+                    <button class="button button-ghost button-small" id="rdkdino-reset-joints" type="button" data-i18n="恢复 HOME">恢复 HOME</button>
+                  </div>
+                  <div class="rdkdino-joint-grid" id="rdkdino-joint-list"></div>
+                </div>
+              </div>
+              <aside class="rdkdino-rail">
+                <div class="panel rdkdino-card">
+                  <h3 data-i18n="示范动作">示范动作</h3>
+                  <p class="small-note" data-i18n="选择任务对应的展示姿态，查看关节空间中的动作幅度；这是展示动画，不是策略推理结果。">选择任务对应的展示姿态，查看关节空间中的动作幅度；这是展示动画，不是策略推理结果。</p>
+                  <div class="rdkdino-motion-bar" role="group" aria-label="示范动作" data-i18n-aria-label="示范动作">
+                    <button class="rdkdino-motion-chip is-active" type="button" data-rdkdino-motion="home" data-i18n="HOME 姿态">HOME 姿态</button>
+                    <button class="rdkdino-motion-chip" type="button" data-rdkdino-motion="stand" data-i18n="站起">站起</button>
+                    <button class="rdkdino-motion-chip" type="button" data-rdkdino-motion="walk" data-i18n="行走">行走</button>
+                    <button class="rdkdino-motion-chip" type="button" data-rdkdino-motion="kick" data-i18n="踢球">踢球</button>
+                    <button class="rdkdino-motion-chip" type="button" data-rdkdino-motion="recover" data-i18n="跌倒恢复">跌倒恢复</button>
+                  </div>
+                </div>
+                <div class="panel rdkdino-card">
+                  <h3 data-i18n="强化学习训练">强化学习训练</h3>
+                  <p class="small-note" data-i18n="以 Hiwonder/rdkdino_rl 官方 MJCF、BAM 执行器标定与 mjlab 任务为准，在 GPU 主机上训练并导出 policy.onnx。">以 Hiwonder/rdkdino_rl 官方 MJCF、BAM 执行器标定与 mjlab 任务为准，在 GPU 主机上训练并导出 policy.onnx。</p>
+                  <label class="field-label" for="rdkdino-task-select" data-i18n="训练任务">训练任务</label>
+                  <select id="rdkdino-task-select"></select>
+                  <p class="small-note" id="rdkdino-task-hint"></p>
+                  <div class="rdkdino-actions">
+                    <button class="button button-primary button-block" id="rdkdino-start-training" type="button" data-i18n="开始训练 →">开始训练 →</button>
+                    <a class="button button-ghost button-block" href="#robots" data-view-target="robots" data-i18n="在机型目录中查看 →">在机型目录中查看 →</a>
+                  </div>
+                  <p class="small-note" id="rdkdino-training-status" role="status"></p>
+                </div>
+                <div class="panel rdkdino-card rdkdino-unavailable" id="rdkdino-unavailable" hidden>
+                  <h3 data-i18n="展示资产尚未安装">展示资产尚未安装</h3>
+                  <p class="small-note" id="rdkdino-unavailable-copy"></p>
+                  <pre class="rdkdino-code"><code>git clone https://github.com/Hiwonder/rdkdino_rl ~/rdkdino_rl
+cd ~/rdkdino_rl &amp;&amp; uv sync
+export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
+                  <p class="small-note" data-i18n="模型与网格许可为 CC BY-NC-SA 4.0，平台不分发，需在部署主机上引用上游仓库。">模型与网格许可为 CC BY-NC-SA 4.0，平台不分发，需在部署主机上引用上游仓库。</p>
+                  <button class="button button-ghost button-small" id="rdkdino-retry" type="button" data-i18n="重新检测">重新检测</button>
+                </div>
+              </aside>
             </div>
             <div class="module-step-strip" aria-label="仿真工作流" data-i18n-aria-label="仿真工作流">
               <div class="module-step is-current"><span>01</span><div><strong data-i18n="任务与场景">任务与场景</strong><small data-i18n="选择动作任务和模型">选择动作任务和模型</small></div></div>
@@ -3255,6 +3329,7 @@
     <script defer src="./i18n/workbench-station-view.i18n.js?v=1"></script>
     <script defer src="./i18n/workbench-records-view.i18n.js?v=1"></script>
     <script defer src="./i18n/workbench-robots-view.i18n.js?v=1"></script>
+    <script defer src="./i18n/workbench-rdkdino-studio.i18n.js?v=1"></script>
     <script defer src="./i18n/compute-remediation.i18n.js?v=1"></script>
     <script defer src="./i18n/app.i18n.js?v=1"></script>
     <script defer src="./i18n/ui-shell.i18n.js?v=1"></script>
@@ -3277,6 +3352,7 @@
     <script defer src="./workbench-station-view.js?v=1"></script>
     <script defer src="./workbench-records-view.js?v=1"></script>
     <script defer src="./workbench-robots-view.js?v=2"></script>
+    <script defer src="./workbench-rdkdino-studio.js?v=1"></script>
     <dialog class="doctor-dialog" id="preflight-doctor-dialog" aria-labelledby="preflight-doctor-title">
       <div class="doctor-dialog-shell">
         <header class="doctor-dialog-head">

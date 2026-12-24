@@ -156,23 +156,66 @@ describe('robot inspect / plan API (P3)', () => {
     expect(missing.status).toBe(404);
   });
 
-  it('reports RDKDino as view-only with dual simulation backends and no invented training', () => {
+  it('inspects RDKDino from the upstream rdkdino_rl stack and plans 61D/14D 50 Hz training', () => {
     const catalog = loadRobotPacks({ bypassCache: true });
     const inspected = inspectRobot('rdkdino', catalog);
-    expect(inspected?.runnable).toBe(false);
-    expect(inspected?.simulation).toMatchObject({ engine: 'mujoco', engines: ['mujoco', 'mjx'] });
-    expect(inspected?.blockers).toEqual(
+    expect(inspected?.runnable).toBe(true);
+    expect(inspected?.simulation).toMatchObject({
+      engine: 'mujoco',
+      engines: ['mujoco'],
+      modelSource: 'upstream',
+      modelState: 'upstream',
+    });
+    // The upstream display assets render in the workbench 3D view; the offline
+    // MuJoCo scene renderer still never resolves an upstream model.
+    expect(inspected?.viewer).toMatchObject({ kind: 'webgl-display', inspectable: false });
+    expect(inspected?.blockers).toEqual([]);
+    expect(inspected?.trainingEntry).toMatchObject({
+      entry: 'robot-pack',
+      taskId: 'rdkdino-walk',
+      engine: 'microduck-rl',
+    });
+    expect(inspected?.tasks).toEqual(
       expect.arrayContaining([
-        'no_tasks_declared',
-        'no_engines_declared',
-        'no_supported_training_entry',
+        expect.objectContaining({
+          taskId: 'rdkdino-walk',
+          ok: true,
+          engine: 'microduck-rl',
+          kind: 'rdkdino-locomotion',
+          observationSize: 61,
+          actionSize: 14,
+          controlHz: 50,
+        }),
       ]),
     );
     const plan = buildRobotTrainingPlan({ robotId: 'rdkdino' }, catalog);
-    expect(plan.ok).toBe(false);
-    if (!plan.ok) {
-      expect(plan.status).toBe(409);
-      expect(plan.code).toBe('ROBOT_NOT_TRAINABLE');
+    expect(plan.ok).toBe(true);
+    if (plan.ok) {
+      expect(plan.status).toBe(200);
+      expect(plan.plan).toMatchObject({
+        robotId: 'rdkdino',
+        taskId: 'rdkdino-walk',
+        engine: 'microduck-rl',
+        adapterId: 'rdkdino',
+        kind: 'rdkdino-locomotion',
+        release: { deployable: false, requiresEvaluation: true, requiresDeploymentPreflight: true },
+      });
+      expect(plan.plan.contract).toMatchObject({
+        observationSize: 61,
+        actionSize: 14,
+        controlHz: 50,
+        physicsTimestepSeconds: 0.005,
+        decimation: 4,
+        actionOutput: 'joint-position-offset',
+        actionScale: { joint: 1, units: 'rad offset from home position' },
+      });
+      expect(plan.plan.warnings).toEqual(
+        expect.arrayContaining([
+          'simulation_model_upstream',
+          'board_runtime_none_no_deployable_artifact',
+          'robot_pack_mock',
+        ]),
+      );
     }
   });
 });

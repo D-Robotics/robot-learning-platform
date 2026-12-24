@@ -352,6 +352,62 @@ describe('robot-pack contract', () => {
     expect(hasError(result, 'mcp.toolset')).toBe(true);
   });
 
+  it('validates webgl-display declarations and flags unsafe or incomplete display fields', () => {
+    const display = {
+      env: 'RDK_TEST_DISPLAY_DIR',
+      fallbacks: ['~/checkout', '/opt/checkout'],
+      root: 'src/display',
+      kinematics: 'robot_kinematics.json',
+      glb: 'robot_visual.glb',
+      homeQpos: [0, 0, 0.2, 1, 0, 0, 0],
+    };
+    const valid = validateRobotPackManifest(
+      pack({ viewer: { kind: 'webgl-display', display } }),
+      context(),
+    );
+    expect(valid.errors).toEqual([]);
+    expect(valid.summary?.viewer).toBe('webgl-display');
+    expect(valid.summary?.capabilities.viewer).toBe(true);
+
+    const badEnv = validateRobotPackManifest(
+      pack({ viewer: { kind: 'webgl-display', display: { ...display, env: 'lower' } } }),
+      context(),
+    );
+    expect(hasError(badEnv, 'viewer.display.env')).toBe(true);
+
+    const badRoot = validateRobotPackManifest(
+      pack({ viewer: { kind: 'webgl-display', display: { ...display, root: '../escape' } } }),
+      context(),
+    );
+    expect(hasError(badRoot, 'viewer.display.root')).toBe(true);
+
+    const badGlb = validateRobotPackManifest(
+      pack({ viewer: { kind: 'webgl-display', display: { ...display, glb: 'model.bin' } } }),
+      context(),
+    );
+    expect(hasError(badGlb, 'viewer.display.glb')).toBe(true);
+
+    const badFallback = validateRobotPackManifest(
+      pack({
+        viewer: { kind: 'webgl-display', display: { ...display, fallbacks: ['relative/path'] } },
+      }),
+      context(),
+    );
+    expect(hasError(badFallback, 'viewer.display.fallbacks')).toBe(true);
+
+    const badPose = validateRobotPackManifest(
+      pack({ viewer: { kind: 'webgl-display', display: { ...display, homeQpos: [0, 0, 0] } } }),
+      context(),
+    );
+    expect(hasError(badPose, 'viewer.display.homeQpos')).toBe(true);
+
+    const missing = validateRobotPackManifest(
+      pack({ viewer: { kind: 'webgl-display' } }),
+      context(),
+    );
+    expect(hasError(missing, 'viewer.display')).toBe(true);
+  });
+
   it('binds every baseline to a task of this robot and to archived evidence', () => {
     const valid = validateRobotPackManifest(
       pack({
