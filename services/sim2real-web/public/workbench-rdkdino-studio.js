@@ -606,15 +606,6 @@ function renderRdkdinoPhysicsMode() {
 // Recording (physics traces are pulled from the service's 50 Hz history)
 // ---------------------------------------------------------------------------
 
-function currentRecordingSeconds() {
-  const rec = rdkdinoStudio.record;
-  if (rec.active && rec.traceKind === 'physics') {
-    return rec.liveFrames / RDKDINO_RECORD_HZ;
-  }
-  const rows = rec.rows;
-  return rows.length ? Number(rows[rows.length - 1].t) || 0 : 0;
-}
-
 function sampleRdkdinoPose() {
   const rec = rdkdinoStudio.record;
   const viewer = rdkdinoStudio.viewer;

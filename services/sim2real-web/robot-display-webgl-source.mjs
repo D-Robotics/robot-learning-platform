@@ -83,7 +83,10 @@ export function createDriveState(baseQpos) {
 
 /** Yaw about the MuJoCo Z axis from a wxyz quaternion. */
 export function yawFromWxyz(w, x, y, z) {
-  return Math.atan2(2 * ((w ?? 1) * (z ?? 0) + (x ?? 0) * (y ?? 0)), 1 - 2 * ((y ?? 0) ** 2 + (z ?? 0) ** 2));
+  return Math.atan2(
+    2 * ((w ?? 1) * (z ?? 0) + (x ?? 0) * (y ?? 0)),
+    1 - 2 * ((y ?? 0) ** 2 + (z ?? 0) ** 2),
+  );
 }
 
 /**
@@ -106,7 +109,11 @@ export function driveQpos(state, baseQpos, joints) {
   const setOffset = (jointName, delta) => {
     const index = address.get(jointName);
     if (index === undefined) return;
-    qpos[index] = clamp((home.get(jointName) ?? 0) + delta, limit(jointName)[0], limit(jointName)[1]);
+    qpos[index] = clamp(
+      (home.get(jointName) ?? 0) + delta,
+      limit(jointName)[0],
+      limit(jointName)[1],
+    );
   };
   const bump = (jointName, delta) => {
     const index = address.get(jointName);
@@ -133,7 +140,11 @@ export function driveQpos(state, baseQpos, joints) {
   qpos[2] += (0.008 * Math.abs(Math.sin(phase)) - 0.004) * strideAmp;
 
   if (state.kickRemaining > 0) {
-    const cycle = clamp((DRIVE_TUNING.kickDuration - state.kickRemaining) / DRIVE_TUNING.kickDuration, 0, 1);
+    const cycle = clamp(
+      (DRIVE_TUNING.kickDuration - state.kickRemaining) / DRIVE_TUNING.kickDuration,
+      0,
+      1,
+    );
     const windup = Math.sin(Math.PI * Math.min(1, cycle * 2.4));
     const swing = Math.sin(Math.PI * clamp((cycle - 0.42) / 0.45, 0, 1));
     const side = state.kickSide === 'right' ? 'right' : 'left';
@@ -165,8 +176,7 @@ export function stepDrive(state, input, dt, baseQpos, joints) {
   if (Math.abs(next.turn) < 0.004) next.turn = 0;
   const speed = input?.boost ? DRIVE_TUNING.boostSpeed : DRIVE_TUNING.speed;
   next.yaw += next.turn * DRIVE_TUNING.turnRate * step;
-  const travel =
-    next.forward * speed * (next.forward < 0 ? DRIVE_TUNING.reverseFactor : 1) * step;
+  const travel = next.forward * speed * (next.forward < 0 ? DRIVE_TUNING.reverseFactor : 1) * step;
   next.x += Math.cos(next.yaw) * travel;
   next.y += Math.sin(next.yaw) * travel;
   const effort = Math.max(Math.abs(next.forward), Math.abs(next.turn) * 0.85);
@@ -685,7 +695,12 @@ export function createViewer(options) {
         if (Number.isFinite(currentQpos[0]) || Number.isFinite(currentQpos[1])) {
           driveState = createDriveState(currentQpos);
           if (Number.isFinite(currentQpos[3])) {
-            driveState.yaw = yawFromWxyz(currentQpos[3], currentQpos[4], currentQpos[5], currentQpos[6]);
+            driveState.yaw = yawFromWxyz(
+              currentQpos[3],
+              currentQpos[4],
+              currentQpos[5],
+              currentQpos[6],
+            );
           }
           driveState.forward = 0;
           driveState.turn = 0;
@@ -722,7 +737,12 @@ export function createViewer(options) {
           x: Number(currentQpos[0]) || 0,
           y: Number(currentQpos[1]) || 0,
           z: Number(currentQpos[2]) || 0,
-          yaw: yawFromWxyz(currentQpos[3] ?? 1, currentQpos[4] ?? 0, currentQpos[5] ?? 0, currentQpos[6] ?? 0),
+          yaw: yawFromWxyz(
+            currentQpos[3] ?? 1,
+            currentQpos[4] ?? 0,
+            currentQpos[5] ?? 0,
+            currentQpos[6] ?? 0,
+          ),
         },
         input: { ...driveInput },
         mode: manualDrive ? 'drive' : motion ? 'motion' : 'pose',
