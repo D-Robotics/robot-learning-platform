@@ -14,7 +14,13 @@
     },
     "controlHz": 50
   },
-  "tasks": ["rdkdino-stand", "rdkdino-walk", "rdkdino-kick", "rdkdino-recover"],
+  "tasks": [
+    "rdkdino-stand",
+    "rdkdino-standup-supine",
+    "rdkdino-walk",
+    "rdkdino-kick",
+    "rdkdino-recover"
+  ],
   "engines": ["microduck-rl"],
   "training": { "entry": "robot-pack", "taskId": "rdkdino-walk", "engine": "microduck-rl" },
   "viewer": {

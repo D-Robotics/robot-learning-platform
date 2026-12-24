@@ -116,6 +116,7 @@ TASK_BY_PLATFORM_ID = {
     "rdkdino-turn": "Mjlab-Velocity-Flat-RDK_Dino",
     "rdkdino-velocity": "Mjlab-Velocity-Flat-RDK_Dino",
     "rdkdino-stand": "Mjlab-StandUp-Flat-RDK_Dino",
+    "rdkdino-standup-supine": "Mjlab-StandUp-Supine-Flat-RDK_Dino",
     "rdkdino-kick": "Mjlab-BallKick-Left-Flat-RDK_Dino",
     "rdkdino-recover": "Mjlab-VelStand-Rough-RDK_Dino",
 }
