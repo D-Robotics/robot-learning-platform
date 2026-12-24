@@ -166,7 +166,9 @@ describe('robot inspect / plan API (P3)', () => {
       modelSource: 'upstream',
       modelState: 'upstream',
     });
-    expect(inspected?.viewer).toMatchObject({ kind: 'none', inspectable: false });
+    // The upstream display assets render in the workbench 3D view; the offline
+    // MuJoCo scene renderer still never resolves an upstream model.
+    expect(inspected?.viewer).toMatchObject({ kind: 'webgl-display', inspectable: false });
     expect(inspected?.blockers).toEqual([]);
     expect(inspected?.trainingEntry).toMatchObject({
       entry: 'robot-pack',
