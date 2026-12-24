@@ -4,6 +4,11 @@
 
 ## 1.1.9 平台更新 — 2026-12-22
 
+- 奖励/任务设计接入自然语言（「选→设计→训练」）：新增 `server/sim2real/reward-design.ts`，把机型任务可调的上游奖励/课程项做成**已对 `mjlab train --help` 实证**的目录（RDKDino 爬起任务 17 个奖励项），并校验调用方按自然语言目标设计的 `rewardOverrides` / `curriculumOverrides`：未知项名进 `unknownTerms` 并判失败，未实证目录如实标 `catalogVerified:false`，不猜测项名。`shared/sim2real.ts` 的 `normalizeTrainingSpec` 保留这两组覆盖，`engines/microduck-rl-adapter` 把它们翻译为 `--env.rewards.<kebab>.weight` / 课程参数，从提交到上游 flag 全链不断点。新增只读路由 `POST /api/v1/duck/reward-design`（RBAC 归 `read`，不写台账）。
+- 自主评测→诊断→重训闭环：新增 `server/sim2real/auto-training-loop.ts` 纯规划器与只读路由 `POST /api/v1/duck/auto-training-plan`。有界自主（默认 smoke、2 轮，上限 5 轮 / 110 秒）：提交→仿真评测→诊断→只在已实证项上做有界调整→重训，达质量门或轮数/时限上限即停；无评测证据即停（`no-evidence`）而非凭空诊断，每轮证据原样保留、未达标不声称通过。与只读板端漂移分析 `retraining-advisor.ts` 职责分离。
+- 上述两项接入内嵌 Agent、`duck-lab-mcp` 与外部插件三层自然语言表面：新增 `rdk_reward_design`（只读）与 `rdk_training_auto_iterate`（占用算力，非只读），工具目录快照同步为 66 个工具。插件默认工具面由 77 增至 79（两个新工具始终暴露，不进可选工具集），`rdk_robot_train` 增加 `rewardOverrides` / `curriculumOverrides` 入参，设计结果可一键转成训练提交。插件侧编排走平台纯 REST 路由，密封核心 `mcp/retained-core.mjs` 未改动。
+- 工程：新增 `npm run update:plugin-provenance`（`scripts/refresh-plugin-provenance.mjs`），就地重算插件 `provenance.json` 的 `wrapperSources` 与 `FILES.sha256`，并接入 `verify:plugin` 前置 `--check`；密封核心摘要漂移时直接失败，不允许绕过打包器改核心。
+
 - 内容寻址大文件制品分发（P0）：新增 `server/sim2real/blob-store.ts` 与 `/blobs` 路由（init → 分片 PUT → complete，支持断点续传、`Range`/`ETag`/`If-None-Match` 与短时 HMAC 签名 URL，未授权 401/未配置 503 fail-closed）。Worker 终态回报前把 ONNX 制品按 `RDK_SIM2REAL_BLOB_CHUNK_BYTES` 分片上传（`RDK_SIM2REAL_BLOB_MAX_BYTES` 限大小），平台拉取制品优先按回报里的 SHA-256 命中 Blob 并校验，扩展了 `local-training-queue.test.mjs` 分片上传用例。
 - 拉取队列多进程安全（P0）：`RDK_SIM2REAL_STORAGE_BACKEND=postgres` 时队列文档改存 `sim2real_worker_queue_state`（`db/postgres/004_worker_queue.sql`，强制 RLS，事务内 `SELECT ... FOR UPDATE`），多个平台副本可共享队列；文件模式保持原 `worker-queue.json`。
 - 机型能力去硬编码（P1）：机型包新增显式 `training` 入口绑定（`robot-pack`/`workbench`/`workshop`，可带 `engine`/`taskId`）与 `simulation.engines` 多仿真引擎声明；`robot-pack-training.ts` 从包数据推导训练入口与引擎，删除按机型 id/引擎常量特判，任务引擎不在机型声明集合内时返回 422。内置机型补 `training` 与 RDKDino `mujoco`+`mjx` 双引擎。

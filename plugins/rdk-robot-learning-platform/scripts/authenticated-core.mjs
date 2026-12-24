@@ -1699,6 +1699,17 @@ export async function connectAuthenticatedCore({
         AbortSignal.timeout(60_000),
         ...(signal ? [signal] : []),
       ]);
+      // A designed reward/curriculum spec (from rdk_reward_design) or a full
+      // training plan (from the autonomous loop) rides in `training`; the
+      // platform normalizer keeps rewardOverrides/curriculumOverrides end to end.
+      const training = {
+        ...(args.profile ? { profile: args.profile } : {}),
+        ...(args.training && typeof args.training === 'object' ? args.training : {}),
+        ...(args.rewardOverrides !== undefined ? { rewardOverrides: args.rewardOverrides } : {}),
+        ...(args.curriculumOverrides !== undefined
+          ? { curriculumOverrides: args.curriculumOverrides }
+          : {}),
+      };
       const result = await readWorkspaceJson(
         '/runs',
         requestSignal,
@@ -1708,11 +1719,14 @@ export async function connectAuthenticatedCore({
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
             robotId: String(args.robotId).trim(),
-            idempotencyKey: `robot-pack-${randomBytes(16).toString('hex')}`,
+            idempotencyKey:
+              typeof args.idempotencyKey === 'string' && args.idempotencyKey.trim()
+                ? args.idempotencyKey.trim()
+                : `robot-pack-${randomBytes(16).toString('hex')}`,
             ...(typeof args.taskId === 'string' && args.taskId.trim()
               ? { taskId: args.taskId.trim() }
               : {}),
-            ...(args.profile ? { training: { profile: args.profile } } : {}),
+            ...(Object.keys(training).length ? { training } : {}),
           }),
         },
         cookie,
@@ -1742,6 +1756,66 @@ export async function connectAuthenticatedCore({
         runsWithoutEvaluation: value.runsWithoutEvaluation,
         workspaceAccountId: accountId,
       };
+    },
+    async readRewardDesign(args = {}, { signal } = {}) {
+      const { accountId, cookie } = await verifiedWorkspaceSession();
+      const value = await readWorkspaceJson(
+        '/reward-design',
+        signal,
+        accountId,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            robotId: String(args.robotId ?? '').trim(),
+            taskId: String(args.taskId ?? '').trim(),
+            ...(args.rewardOverrides !== undefined
+              ? { rewardOverrides: args.rewardOverrides }
+              : {}),
+            ...(args.curriculumOverrides !== undefined
+              ? { curriculumOverrides: args.curriculumOverrides }
+              : {}),
+          }),
+        },
+        cookie,
+      );
+      return { ...value, workspaceAccountId: accountId };
+    },
+    async planAutoTraining(args = {}, { signal } = {}) {
+      const { accountId, cookie } = await verifiedWorkspaceSession();
+      const value = await readWorkspaceJson(
+        '/auto-training-plan',
+        signal,
+        accountId,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(args),
+        },
+        cookie,
+      );
+      return { ...value, workspaceAccountId: accountId };
+    },
+    async evaluateTrainingRun(runId, { signal } = {}) {
+      if (typeof runId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(runId))
+        throw Error('原 Run 标识无效。');
+      const { accountId, cookie } = await verifiedWorkspaceSession();
+      const requestSignal = AbortSignal.any([
+        AbortSignal.timeout(60_000),
+        ...(signal ? [signal] : []),
+      ]);
+      const value = await readWorkspaceJson(
+        '/runs/' + encodeURIComponent(runId) + '/evaluate',
+        requestSignal,
+        accountId,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({}),
+        },
+        cookie,
+      );
+      return { ...value, workspaceAccountId: accountId };
     },
     async submitOriginmanMotion(args, { signal, expectedAccountId } = {}) {
       const { accountId, cookie } = await verifiedWorkspaceSession();

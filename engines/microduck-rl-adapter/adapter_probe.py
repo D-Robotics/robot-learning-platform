@@ -307,6 +307,61 @@ def missing_stack_exit_code() -> tuple[int, bool]:
         return completed.returncode, result_path.exists()
 
 
+def reward_override_probe(module) -> dict:
+    """Pin the reward/curriculum design override translation (the 选→设计 leap).
+
+    These flags are what make an AI-designed reward actually drive the upstream
+    run. Verified against mjlab 1.3.0 ``train --help`` dotted-path format.
+    """
+    training = {
+        "rewardOverrides": {
+            "body_ang_vel": {"weight": -0.05},
+            "self_collisions": {"weight": -10, "params": {"asset_cfg": {"name": "trunk"}}},
+            "upright_sharp": {"params": {"height_low": 0.1}},
+        },
+        "curriculumOverrides": {
+            "ground_state_mix": {
+                "params": {
+                    "param_stages": [
+                        {"step": 0, "params": {"standing_prob": 0.2, "face_down_prob": 0.5}},
+                        {"step": 12000, "params": {"standing_prob": 0.5}},
+                    ]
+                }
+            },
+            "push_magnitude": {"params": {"max_push": 0.8}},
+        },
+    }
+    # The adapter logs to stdout; capture that noise so the probe's JSON stays clean.
+    with redirect_stdout(io.StringIO()):
+        basic = module.reward_override_args(training, {})
+        # Request-level overrides win over task-pack defaults.
+        precedence = module.reward_override_args(
+            {"rewardOverrides": {"body_ang_vel": {"weight": -0.2}}},
+            {"mjlabTask": {"rewardOverrides": {"body_ang_vel": {"weight": -0.025}}}},
+        )
+        # Task-pack defaults apply when the request carries none.
+        pack_default = module.reward_override_args(
+            {}, {"mjlabTask": {"rewardOverrides": {"gentle_rise": {"weight": 2.0}}}}
+        )
+        # Injection safety: a term name with shell/CLI metacharacters is rejected.
+        injection = module.reward_override_args(
+            {"rewardOverrides": {"body_ang_vel; rm -rf /": {"weight": 1}, "--evil": {"weight": 1}}}, {}
+        )
+        # Out-of-range weight is dropped, not applied.
+        out_of_range = module.reward_override_args(
+            {"rewardOverrides": {"body_ang_vel": {"weight": 99999}}}, {}
+        )
+        empty = module.reward_override_args({}, {})
+    return {
+        "basic": basic,
+        "precedence": precedence,
+        "packDefault": pack_default,
+        "injection": injection,
+        "outOfRange": out_of_range,
+        "empty": empty,
+    }
+
+
 def main() -> None:
     module = load_adapter("microduck_rl_adapter_probe")
     curve = parse_curve(module)
@@ -354,6 +409,7 @@ def main() -> None:
             ),
             "missingStackExitCode": exit_code,
             "missingStackWroteResult": wrote_result,
+            "rewardOverrides": reward_override_probe(module),
             "exportGate": gate_pure_contract(),
             "hasUv": bool(shutil.which("uv") or os.environ.get("RDK_MICRODUCK_RL_UV")),
             "ansiStripped": not re.search(r"\x1b", json.dumps(curve["emittedLines"])),

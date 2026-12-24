@@ -63,6 +63,16 @@ const names: Array<[string, string, boolean]> = [
   ['rdk_board_sessions', '汇总运行中的板端策略会话和停止原因', true],
   ['rdk_run_logs', '读取本地训练运行的有界日志', true],
   ['rdk_retraining_advice', '根据运行、评测和遥测生成重训建议', true],
+  [
+    'rdk_reward_design',
+    '奖励/课程设计入口（选→设计）：返回任务已实证的奖励/课程项目录，并校验 AI 设计的 rewardOverrides/curriculumOverrides；校验通过的设计传给 rdk_training_submit 即真正驱动上游训练',
+    true,
+  ],
+  [
+    'rdk_training_auto_iterate',
+    '有界自主训练闭环：提交→评测→诊断→自动调奖励/课程→重训，直到达质量门或轮数/时限上限；每轮证据原样保留，未达标不声称通过',
+    false,
+  ],
   ['rdk_replay_video', '为满足证据条件的真机运行渲染回放视频', false],
   ['rdk_simulator_open', '打开浏览器参考仿真', true],
   ['rdk_evaluation_summarize', '汇总训练评测证据', true],

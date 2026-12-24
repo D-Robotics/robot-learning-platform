@@ -70,16 +70,16 @@ MCP 客户端自行 spawn 本服务，进程环境即配置：
 `tools/list`、`tools/call`、`ping`；传输为按行分隔的 JSON-RPC 2.0（MCP stdio
 约定），stdout 仅承载协议流量，运行日志走 stderr。
 
-## 工具目录（63 + 1）
+## 工具目录（65 + 1）
 
-`tools/list` 返回 63 个 `rdk_*` 业务工具加 1 个连接诊断工具，全部带
+`tools/list` 返回 65 个 `rdk_*` 业务工具加 1 个连接诊断工具，全部带
 `readOnlyHint` 标注（与内嵌 Agent 目录一致），危险生命周期操作额外带
 `destructiveHint`：
 
 | 分组 | 工具 | 只读 |
 | --- | --- | --- |
 | 工作区与台账 | `rdk_workspace_overview` `rdk_workspace_summary` `rdk_golden_path` `rdk_projects_list` `rdk_project_create` `rdk_datasets_list` `rdk_dataset_register` `rdk_models_list` `rdk_model_validate` `rdk_model_register` `rdk_runs_list` `rdk_artifacts_list` `rdk_evaluations_list` `rdk_lineage_get` `rdk_compute_resources_list` `rdk_compute_resource_register` `rdk_compute_resource_update` `rdk_compute_resource_test` `rdk_robots_list` `rdk_scoreboard_get` | 除 create/register/update 外 |
-| 训练与评测 | `rdk_training_preflight` `rdk_training_submit` `rdk_training_cancel` `rdk_training_status` `rdk_run_logs` `rdk_runs_replay` `rdk_telemetry_list` `rdk_board_sessions` `rdk_retraining_advice` `rdk_replay_video` `rdk_simulator_open` `rdk_evaluation_summarize` `rdk_feedback_summary` | 除 submit / cancel / replay_video 外 |
+| 训练与评测 | `rdk_training_preflight` `rdk_training_submit` `rdk_training_cancel` `rdk_training_status` `rdk_run_logs` `rdk_runs_replay` `rdk_telemetry_list` `rdk_board_sessions` `rdk_retraining_advice` `rdk_replay_video` `rdk_simulator_open` `rdk_evaluation_summarize` `rdk_feedback_summary` `rdk_reward_design` `rdk_training_auto_iterate` | 除 submit / cancel / replay_video / auto_iterate 外 |
 | 制品与部署 | `rdk_artifact_promote` `rdk_deployment_preflight` `rdk_deployment_status` `rdk_deployment_history` `rdk_deployment_version_switch` `rdk_deployment_cancel` | preflight/status/history 只读 |
 | 设备连接 | `rdk_device_discover` `rdk_device_connect` `rdk_device_disconnect` | discover 只读 |
 | 板端状态 | `rdk_board_health` `rdk_board_onboarding_preflight` `rdk_board_station_status` `rdk_board_station_command` `rdk_board_policy_status` `rdk_board_policy_files` | 全部只读 |
@@ -120,6 +120,22 @@ MCP 工具参数中的 `idempotencyKey`（字符串，仅限字母、数字与 `
   原样（未判定就是未判定）。数据只含训练运行留存的仿真评测证据，不含真机
   评测，仅限当前账号；没有评测证据的运行不参与排名，只计入
   `runsWithoutEvaluation`。
+- `rdk_reward_design` 是「选→设计」入口：读取某机型任务**已对上游
+  `train --help` 实证**的奖励/课程项目录，并校验调用方设计的
+  `rewardOverrides` / `curriculumOverrides`。它只读，不创建训练；把返回的
+  `design.rewardOverrides` / `design.curriculumOverrides` 传给
+  `rdk_training_submit`（或插件的 `rdk_robot_train`）才真正驱动上游训练，
+  adapter 翻译为 `--env.rewards.<term>.weight`。目录未实证的任务如实返回
+  `catalogVerified:false`，须先在 GPU 跑 `train --help` 发现项名，不得猜测；
+  未知项名进 `design.unknownTerms` 并判 `ok:false`，不会被静默接受。
+- `rdk_training_auto_iterate` 是**有界**自主闭环：提交训练 → 仿真评测 →
+  诊断 → 只在已实证项上做有界奖励/课程调整 → 重训，达质量门或轮数/时限
+  上限即停（默认 smoke、2 轮，上限 5 轮 / 110 秒）。没有评测证据即停
+  （`no-evidence`），不凭空诊断；每轮证据原样保留、不四舍五入，未达标不
+  声称通过。它占用训练算力，因此 `readOnlyHint:false`；全程不触碰真机。
+  平台侧对应两条纯只读路由 `POST /api/v1/duck/reward-design` 与
+  `POST /api/v1/duck/auto-training-plan`（RBAC 归 `read`，不写台账），
+  编排（submit/status/evaluate）由调用方完成。
 
 ## 验证
 
@@ -128,6 +144,6 @@ npm run verify:mcp     # 协议层 + HTTP 适配 + 真实平台路由 + 子进�
 ```
 
 套件起真实 standalone 应用于临时端口，走版本化 API 断言：目录完整性
-（64 工具与只读/破坏性标注）、前缀改写、训练提交与幂等重放、平台拒绝与
+（66 工具与只读/破坏性标注）、前缀改写、训练提交与幂等重放、平台拒绝与
 未知工具错误映射、`rdk_platform_status`、以及 spawn 真实 server.ts 的 stdio
 协议往返。已纳入 `npm run verify` 与 `verify:ci:agents` 链。

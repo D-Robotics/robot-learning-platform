@@ -1,6 +1,6 @@
 # MCP 工具目录（由仓库契约生成）
 
-下表列出插件中对应平台核心能力的 64 个工具。平台核心的完整描述符见 [tool-catalog.json](tool-catalog.json)。
+下表列出插件中对应平台核心能力的 66 个工具。平台核心的完整描述符见 [tool-catalog.json](tool-catalog.json)。
 
 生成真源：目标仓库 `server/agent-runtime/dsh-capability-tools.ts`、`dsh-capability-handlers.ts`、`services/duck-lab-mcp/server.ts`。在 `RDK_ROBOT_LEARNING_PLATFORM_ROOT` 执行：
 
@@ -52,13 +52,15 @@ node --import tsx/esm scripts/update-platform-plugin-catalog.mjs --check
 | `rdk_board_station_command` | 执行白名单内的只读板端命令。只读操作。 | true | false | `id*: string` |
 | `rdk_board_policy_status` | 读取板端策略运行时与延迟证据状态。只读操作。 | true | false | — |
 | `rdk_board_policy_files` | 列出板端已暂存的 ONNX 策略制品。只读操作。 | true | false | — |
-| `rdk_training_submit` | 提交受控 GPU 强化学习训练任务。需要平台安全门控。 | false | false | `modelId: string`, `backend: string`, `profile: string`, `engine: string`, `demonstrationRunId: string`, `syntheticSmoke: boolean`, `originmanWorkshop: object`, `idempotencyKey: string`, `originmanDance: object`, `ppo: any`, `taskTuning: any`, `resumeFrom: any`, `algorithm: string`, `numEnvs: number`, `maxIterations: number`, `runName: string`, `taskId: string`, `projectId: string`, `experimentId: string`, `label: string`, `datasetIds: array<string>`, `computeResourceId: string`, `video: boolean` |
+| `rdk_training_submit` | 提交受控 GPU 强化学习训练任务。需要平台安全门控。 | false | false | `modelId: string`, `backend: string`, `profile: string`, `engine: string`, `demonstrationRunId: string`, `syntheticSmoke: boolean`, `originmanWorkshop: object`, `idempotencyKey: string`, `originmanDance: object`, `ppo: any`, `taskTuning: any`, `rewardOverrides: any`, `curriculumOverrides: any`, `resumeFrom: any`, `algorithm: string`, `numEnvs: number`, `maxIterations: number`, `runName: string`, `taskId: string`, `projectId: string`, `experimentId: string`, `label: string`, `datasetIds: array<string>`, `computeResourceId: string`, `video: boolean` |
 | `rdk_training_status` | 读取训练任务状态和指标。只读操作。 | true | false | `runId: string`, `progressLimit: number` |
 | `rdk_runs_replay` | 读取运行的遥测回放和聚合评测证据。只读操作。 | true | false | `runId*: string` |
 | `rdk_telemetry_list` | 读取运行的遥测分片和样本数量。只读操作。 | true | false | `runId*: string`, `limit: number` |
 | `rdk_board_sessions` | 汇总运行中的板端策略会话和停止原因。只读操作。 | true | false | `runId*: string` |
 | `rdk_run_logs` | 读取本地训练运行的有界日志。只读操作。 | true | false | `runId*: string`, `after: number` |
 | `rdk_retraining_advice` | 根据运行、评测和遥测生成重训建议。只读操作。 | true | false | `runId*: string` |
+| `rdk_reward_design` | 奖励/课程设计入口（选→设计）：返回任务已实证的奖励/课程项目录，并校验 AI 设计的 rewardOverrides/curriculumOverrides；校验通过的设计传给 rdk_training_submit 即真正驱动上游训练。只读操作。 | true | false | `robotId*: string`, `taskId*: string`, `rewardOverrides: any`, `curriculumOverrides: any` |
+| `rdk_training_auto_iterate` | 有界自主训练闭环：提交→评测→诊断→自动调奖励/课程→重训，直到达质量门或轮数/时限上限；每轮证据原样保留，未达标不声称通过。需要平台安全门控。 | false | false | `robotId*: string`, `taskId*: string`, `modelId: string`, `profile: string`, `maxRounds: number`, `minSuccessRate: number`, `maxFallRate: number`, `deadlineSeconds: number`, `numEnvs: number`, `maxIterations: number`, `baseRewardOverrides: any`, `baseCurriculumOverrides: any` |
 | `rdk_replay_video` | 为满足证据条件的真机运行渲染回放视频。需要平台安全门控。 | false | false | `runId*: string` |
 | `rdk_simulator_open` | 打开浏览器参考仿真。只读操作。 | true | false | — |
 | `rdk_evaluation_summarize` | 汇总训练评测证据。只读操作。 | true | false | `runId: string` |

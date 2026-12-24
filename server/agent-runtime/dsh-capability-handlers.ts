@@ -23,6 +23,9 @@ import { randomUUID } from 'node:crypto';
 import { listManuals } from 'rdk-docs-mcp/dist/catalog.js';
 import { fetchText } from 'rdk-docs-mcp/dist/http.js';
 import { getPage, listToc, searchDocs } from 'rdk-docs-mcp/dist/service.js';
+import { rewardDesignCatalog, validateRewardDesign } from '../sim2real/reward-design.js';
+import { planAutoTrainingIteration } from '../sim2real/auto-training-loop.js';
+import type { AutoTrainingEvaluation, AutoTrainingBaseSpec } from '../sim2real/auto-training-loop.js';
 
 export type LoopbackFetch = (
   path: string,
@@ -475,6 +478,31 @@ function firstModelId(body: Record<string, unknown>): string {
   const models = Array.isArray(body.models) ? body.models : [];
   const model = (models[0] ?? {}) as Record<string, unknown>;
   return typeof model.id === 'string' ? model.id : 'builtin-microduck';
+}
+
+/** Abort-aware sleep for bounded polling loops inside a tool call. */
+function delayWithSignal(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve();
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function clampNumber(value: number, low: number, high: number): number {
+  return Math.max(low, Math.min(high, value));
+}
+
+function numberOrNull(value: unknown): number | null {
+  const parsed = Number(value);
+  return value != null && Number.isFinite(parsed) ? parsed : null;
 }
 
 function firstDeviceId(body: Record<string, unknown>): string | null {
@@ -1212,6 +1240,10 @@ export function createDshCapabilityHandlers(
         ...(input.originmanDance !== undefined ? { originmanDance: input.originmanDance } : {}),
         ...(input.ppo !== undefined ? { ppo: input.ppo } : {}),
         ...(input.taskTuning !== undefined ? { taskTuning: input.taskTuning } : {}),
+        ...(input.rewardOverrides !== undefined ? { rewardOverrides: input.rewardOverrides } : {}),
+        ...(input.curriculumOverrides !== undefined
+          ? { curriculumOverrides: input.curriculumOverrides }
+          : {}),
       };
       const idempotencyKey =
         argString(input, 'idempotencyKey', 200) || dshIdempotencyKey('training');
@@ -1402,6 +1434,174 @@ export function createDshCapabilityHandlers(
       );
       if (!result.ok) fail(result.status, result.body, '重训建议读取失败');
       return { runId, advice: defined(result.body.advice) };
+    },
+
+    async rdk_reward_design(args: unknown, _exec: ToolRunContext) {
+      const input = argsRecord(args);
+      const robotId = requiredArg(input, 'robotId', '请提供 robotId（取自 rdk_robots_list）。');
+      const taskId = requiredArg(input, 'taskId', '请提供 taskId（机型包里的任务 id）。');
+      const catalog = rewardDesignCatalog(robotId, taskId);
+      const validation = validateRewardDesign(
+        robotId,
+        taskId,
+        input.rewardOverrides,
+        input.curriculumOverrides,
+      );
+      return {
+        robotId,
+        taskId,
+        catalog: {
+          catalogVerified: catalog.catalogVerified,
+          upstreamTaskId: catalog.upstreamTaskId,
+          rewardTerms: catalog.rewardTerms,
+          curriculumTerms: catalog.curriculumTerms,
+          note: catalog.note,
+        },
+        design: {
+          ok: validation.ok,
+          errors: validation.errors,
+          unknownTerms: validation.unknownTerms,
+          rewardOverrides: defined(validation.rewardOverrides),
+          curriculumOverrides: defined(validation.curriculumOverrides),
+        },
+        note:
+          '这是「选→设计」入口：把 design.rewardOverrides / design.curriculumOverrides 传给 ' +
+          'rdk_training_submit 即真正驱动上游训练（adapter 翻译为 --env.rewards.<term>.weight）。' +
+          '目录未实证的任务须先在 GPU 跑 train --help 发现项名，不要猜测。',
+      };
+    },
+
+    async rdk_training_auto_iterate(args: unknown, exec: ToolRunContext) {
+      const input = argsRecord(args);
+      const robotId = requiredArg(input, 'robotId', '请提供 robotId。');
+      const taskId = requiredArg(input, 'taskId', '请提供 taskId。');
+      const maxRounds = clampNumber(Math.round(argNumber(input, 'maxRounds') ?? 2), 1, 5);
+      const profile = argString(input, 'profile') || 'smoke';
+      const minSuccessRate = argNumber(input, 'minSuccessRate') ?? 0.8;
+      const maxFallRate = argNumber(input, 'maxFallRate') ?? 0.3;
+      const deadlineSeconds = clampNumber(argNumber(input, 'deadlineSeconds') ?? 100, 10, 110);
+      const baseTraining: AutoTrainingBaseSpec = {
+        profile,
+        ...(argNumber(input, 'numEnvs') === undefined ? {} : { numEnvs: argNumber(input, 'numEnvs') }),
+        ...(argNumber(input, 'maxIterations') === undefined
+          ? {}
+          : { maxIterations: argNumber(input, 'maxIterations') }),
+        ...(input.baseRewardOverrides !== undefined
+          ? { rewardOverrides: input.baseRewardOverrides as AutoTrainingBaseSpec['rewardOverrides'] }
+          : {}),
+        ...(input.baseCurriculumOverrides !== undefined
+          ? {
+              curriculumOverrides:
+                input.baseCurriculumOverrides as AutoTrainingBaseSpec['curriculumOverrides'],
+            }
+          : {}),
+      };
+      const overview = await run(exec.signal).fetch('/api/sim2real/overview', { method: 'GET' });
+      if (!overview.ok) fail(overview.status, overview.body, '工作区读取失败');
+      const modelId = argString(input, 'modelId') || firstModelId(overview.body);
+      const qualityGate = { minSuccessRate, maxFallRate };
+      const rounds: Array<Record<string, unknown>> = [];
+      let evaluation: AutoTrainingEvaluation | null = null;
+      let bestRunId: string | null = null;
+      let bestSuccessRate = -1;
+      let finalVerdict = 'max-rounds';
+      const deadline = Date.now() + deadlineSeconds * 1000;
+
+      for (let iteration = 0; iteration < maxRounds; iteration += 1) {
+        if (exec.signal.aborted || Date.now() >= deadline) {
+          finalVerdict = 'deadline';
+          break;
+        }
+        const plan = planAutoTrainingIteration({
+          robotId,
+          taskId,
+          iteration,
+          maxRounds,
+          evaluation,
+          qualityGate,
+          baseTraining,
+        });
+        if (plan.action === 'stop') {
+          finalVerdict = plan.reason;
+          rounds.push({ iteration, action: 'stop', reason: plan.reason, summary: plan.summary });
+          break;
+        }
+        const submit = await run(exec.signal).fetch('/api/sim2real/runs', {
+          method: 'POST',
+          idempotencyKey: dshIdempotencyKey('auto-iterate'),
+          json: {
+            modelId,
+            backend: 'local',
+            taskId,
+            training: plan.training,
+            requestedVia: 'agent',
+          },
+        });
+        if (!submit.ok) fail(submit.status, submit.body, '自主闭环训练提交失败');
+        const submittedRun = objectValue(submit.body.run);
+        const runId = str(submittedRun.id);
+        if (!runId) throw new CapabilityError('DSH_CAPABILITY_FAILED', '训练提交未返回 runId。');
+        let status = 'queued';
+        let metrics: Record<string, unknown> = {};
+        while (Date.now() < deadline && !exec.signal.aborted) {
+          const st = await run(exec.signal).fetch(
+            `/api/sim2real/runs/${encodeURIComponent(runId)}`,
+            { method: 'GET' },
+          );
+          if (st.ok) {
+            const trainingRun = objectValue(st.body.run);
+            status = str(trainingRun.status);
+            metrics = objectValue(trainingRun.metrics);
+          }
+          if (['completed', 'failed', 'cancelled'].includes(status)) break;
+          await delayWithSignal(2000, exec.signal);
+        }
+        let evalMetrics: Record<string, unknown> = {};
+        if (status === 'completed') {
+          const ev = await run(exec.signal).fetch(
+            `/api/sim2real/runs/${encodeURIComponent(runId)}/evaluate`,
+            { method: 'POST', json: {} },
+          );
+          if (ev.ok) evalMetrics = objectValue(objectValue(ev.body.run).metrics);
+        }
+        const successRate = numberOrNull(evalMetrics.successRate ?? metrics.successRate);
+        const fallRate = numberOrNull(evalMetrics.fallRate ?? metrics.fallRate);
+        evaluation = {
+          successRate,
+          fallRate,
+          reward: numberOrNull(evalMetrics.reward ?? metrics.reward),
+        };
+        rounds.push({
+          iteration,
+          action: 'retrain',
+          runId,
+          status,
+          diagnosis: plan.diagnosis,
+          summary: plan.summary,
+          evaluation,
+        });
+        if (successRate != null && successRate > bestSuccessRate) {
+          bestSuccessRate = successRate;
+          bestRunId = runId;
+        }
+        if (status !== 'completed') {
+          finalVerdict = `run-${status || 'timeout'}`;
+          break;
+        }
+      }
+      return {
+        robotId,
+        taskId,
+        maxRounds,
+        qualityGate,
+        rounds,
+        finalVerdict,
+        bestRunId: defined(bestRunId),
+        bestSuccessRate: bestSuccessRate >= 0 ? bestSuccessRate : null,
+        note:
+          '有界自主闭环：评测→诊断→改奖励/课程→重训，达质量门或轮数/时限上限即停。' +
+          '每轮证据原样保留，不四舍五入；未达标不声称通过。',
+      };
     },
 
     async rdk_replay_video(args: unknown, exec: ToolRunContext) {

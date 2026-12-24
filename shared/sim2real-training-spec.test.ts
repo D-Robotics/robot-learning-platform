@@ -113,3 +113,54 @@ describe('training spec engine routing', () => {
     expect(junk.engine).toBeUndefined();
   });
 });
+
+describe('reward/curriculum design overrides (选→设计 leap)', () => {
+  it('accepts a bounded design and carries it into the training spec', () => {
+    const { spec, errors } = normalizeTrainingSpec({
+      profile: 'smoke',
+      engine: 'microduck-rl',
+      rewardOverrides: {
+        body_ang_vel: { weight: -0.05 },
+        self_collisions: { weight: -10, params: { asset_cfg: { name: 'trunk' } } },
+      },
+      curriculumOverrides: {
+        ground_state_mix: {
+          params: { param_stages: [{ step: 0, params: { standing_prob: 0.2 } }] },
+        },
+      },
+    });
+    expect(errors).toEqual([]);
+    expect(spec?.rewardOverrides?.body_ang_vel).toEqual({ weight: -0.05 });
+    expect(spec?.rewardOverrides?.self_collisions?.params).toEqual({
+      asset_cfg: { name: 'trunk' },
+    });
+    expect(spec?.curriculumOverrides?.ground_state_mix?.params).toEqual({
+      param_stages: [{ step: 0, params: { standing_prob: 0.2 } }],
+    });
+  });
+  it('omits overrides when none are designed (a plain run is unchanged)', () => {
+    const { spec, errors } = normalizeTrainingSpec({ profile: 'smoke', engine: 'microduck-rl' });
+    expect(errors).toEqual([]);
+    expect(spec?.rewardOverrides).toBeUndefined();
+    expect(spec?.curriculumOverrides).toBeUndefined();
+  });
+  it('rejects injection, out-of-range weights and malformed designs at submission', () => {
+    for (const input of [
+      { rewardOverrides: { 'body_ang_vel; rm -rf /': { weight: 1 } } },
+      { rewardOverrides: { '--evil': { weight: 1 } } },
+      { rewardOverrides: { body_ang_vel: { weight: 99999 } } },
+      { rewardOverrides: { body_ang_vel: { weight: 'NaN' } } },
+      { rewardOverrides: { body_ang_vel: {} } },
+      { rewardOverrides: { body_ang_vel: { params: { name: 'bad token!' } } } },
+      { rewardOverrides: { body_ang_vel: { params: { nested: { a: { b: { c: { d: 1 } } } } } } } },
+      { curriculumOverrides: { ground_state_mix: { params: { param_stages: ['not-a-stage'] } } } },
+    ]) {
+      const { errors } = normalizeTrainingSpec({
+        profile: 'smoke',
+        engine: 'microduck-rl',
+        ...input,
+      });
+      expect(errors.length).toBeGreaterThan(0);
+    }
+  });
+});

@@ -598,6 +598,65 @@ paths:
         "200": { description: Updated plan and trainingSubmitted false }
         "404": { description: Plan missing in this account }
         "409": { description: Revision conflict or duplicate name }
+  /api/v1/duck/reward-design:
+    post:
+      tags: [workspace]
+      operationId: readRewardDesign
+      summary: Resolve the reward/curriculum design catalog and validate an AI-designed spec
+      description: >-
+        Read-only "select to design" entry. Returns the catalog of tunable
+        upstream reward/curriculum terms for a robot task (catalogVerified false
+        when the task has no verified catalog) plus validation of the supplied
+        rewardOverrides/curriculumOverrides. The returned design overrides are
+        what an agent passes to POST /runs training to drive upstream mjlab
+        flags. Never creates a run.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [robotId, taskId]
+              properties:
+                robotId: { type: string, maxLength: 64 }
+                taskId: { type: string, maxLength: 64 }
+                rewardOverrides: { type: object }
+                curriculumOverrides: { type: object }
+      responses:
+        "200": { description: Catalog and design validation result }
+        "400": { description: Invalid robotId/taskId or malformed overrides }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+  /api/v1/duck/auto-training-plan:
+    post:
+      tags: [workspace]
+      operationId: planAutoTrainingIteration
+      summary: Plan one bounded step of the autonomous evaluate-diagnose-retrain loop
+      description: >-
+        Pure planner. Given the latest simulation evaluation (null on round 0),
+        the quality gate and the base training spec, returns either a stop
+        verdict (quality-passed / max-rounds / no-evidence) or the next round's
+        training spec with bounded reward/curriculum deltas on catalog-verified
+        terms. The caller orchestrates submit/status/evaluate around it via the
+        ordinary /runs routes. Never creates a run.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [robotId, taskId]
+              properties:
+                robotId: { type: string, maxLength: 64 }
+                taskId: { type: string, maxLength: 64 }
+                iteration: { type: integer, minimum: 0 }
+                maxRounds: { type: integer, minimum: 1, maximum: 5 }
+                evaluation: { type: object, nullable: true }
+                qualityGate: { type: object }
+                baseTraining: { type: object }
+      responses:
+        "200": { description: Stop verdict or next-round training plan }
+        "400": { description: Invalid identifiers or malformed base training }
+        "401": { $ref: "#/components/responses/AuthRequired" }
   /api/v1/duck/projects:
     get:
       tags: [workspace]

@@ -360,6 +360,8 @@
         "originmanDance": { "type": "object" },
         "ppo": {},
         "taskTuning": {},
+        "rewardOverrides": {},
+        "curriculumOverrides": {},
         "resumeFrom": {},
         "algorithm": { "type": "string" },
         "numEnvs": { "type": "number" },
@@ -441,6 +443,46 @@
       "additionalProperties": true
     },
     "annotations": { "readOnlyHint": true, "destructiveHint": false }
+  },
+  {
+    "name": "rdk_reward_design",
+    "description": "奖励/课程设计入口（选→设计）：返回任务已实证的奖励/课程项目录，并校验 AI 设计的 rewardOverrides/curriculumOverrides；校验通过的设计传给 rdk_training_submit 即真正驱动上游训练。只读操作。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "robotId": { "type": "string" },
+        "taskId": { "type": "string" },
+        "rewardOverrides": {},
+        "curriculumOverrides": {}
+      },
+      "required": ["robotId", "taskId"],
+      "additionalProperties": true
+    },
+    "annotations": { "readOnlyHint": true, "destructiveHint": false }
+  },
+  {
+    "name": "rdk_training_auto_iterate",
+    "description": "有界自主训练闭环：提交→评测→诊断→自动调奖励/课程→重训，直到达质量门或轮数/时限上限；每轮证据原样保留，未达标不声称通过。需要平台安全门控。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "robotId": { "type": "string" },
+        "taskId": { "type": "string" },
+        "modelId": { "type": "string" },
+        "profile": { "type": "string" },
+        "maxRounds": { "type": "number" },
+        "minSuccessRate": { "type": "number" },
+        "maxFallRate": { "type": "number" },
+        "deadlineSeconds": { "type": "number" },
+        "numEnvs": { "type": "number" },
+        "maxIterations": { "type": "number" },
+        "baseRewardOverrides": {},
+        "baseCurriculumOverrides": {}
+      },
+      "required": ["robotId", "taskId"],
+      "additionalProperties": true
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": false }
   },
   {
     "name": "rdk_replay_video",
