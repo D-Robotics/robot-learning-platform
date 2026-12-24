@@ -27,6 +27,7 @@ import {
 } from '../sim2real/compute-worker-health.js';
 import { registerResimulatedDanceVideoRoute } from './resimulated-dance-video-routes.js';
 import { registerSim2RealTrainingPlanRoutes } from './sim2real-training-plan-routes.js';
+import { registerSim2RealRewardDesignRoutes } from './sim2real-reward-design-routes.js';
 import { registerSim2RealDeploymentRoutes } from './sim2real-deployment-routes.js';
 import { registerSim2RealComputeRoutes } from './sim2real-compute-routes.js';
 import { registerSim2RealWorkerQueueRoutes } from './sim2real-worker-queue-routes.js';
@@ -1300,7 +1301,12 @@ function mutationAccess(request: Request): MutationAccess {
   const method = String(request.method || '').toUpperCase();
   if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) return null;
   const pathname = requestPathname(request);
-  if (pathname.endsWith('/models/validate') || pathname.endsWith('/board-station/commands')) {
+  if (
+    pathname.endsWith('/models/validate') ||
+    pathname.endsWith('/board-station/commands') ||
+    pathname.endsWith('/reward-design') ||
+    pathname.endsWith('/auto-training-plan')
+  ) {
     return SIM2REAL_PERMISSIONS.read;
   }
   if (
@@ -2448,6 +2454,12 @@ export function createSim2RealRouter(
   registerSim2RealRobotInspectRoutes(router, prefix);
 
   registerSim2RealTrainingPlanRoutes(
+    router,
+    (request, response) => requestOwner(request, response, auth),
+    prefix,
+  );
+  // Reward/curriculum design catalog + bounded autonomous-loop planning (pure).
+  registerSim2RealRewardDesignRoutes(
     router,
     (request, response) => requestOwner(request, response, auth),
     prefix,

@@ -42,6 +42,8 @@ import {
   ORIGINMAN_TELEOP_ACTION_TOOL,
   ORIGINMAN_TELEOP_CONFIGURE_TOOL,
   ORIGINMAN_TELEOP_STATUS_TOOL,
+  AUTO_ITERATE_TOOL,
+  REWARD_DESIGN_TOOL,
   ROBOT_TRAIN_TOOL,
   ROBOTS_LIST_TOOL,
   SCOREBOARD_TOOL,
@@ -1322,14 +1324,25 @@ export async function handleOriginmanExperienceTool({
     };
   } else if (params.name === ROBOT_TRAIN_TOOL.name) {
     if (
-      Object.keys(input).some((key) => !['robotId', 'taskId', 'profile'].includes(key)) ||
+      Object.keys(input).some(
+        (key) =>
+          !['robotId', 'taskId', 'profile', 'rewardOverrides', 'curriculumOverrides'].includes(key),
+      ) ||
       typeof input.robotId !== 'string' ||
       !/^[a-z][a-z0-9-]{1,63}$/.test(input.robotId) ||
       (input.taskId !== undefined && (typeof input.taskId !== 'string' || !input.taskId.trim())) ||
-      (input.profile !== undefined && !['smoke', 'standard'].includes(input.profile))
+      (input.profile !== undefined && !['smoke', 'standard'].includes(input.profile)) ||
+      (input.rewardOverrides !== undefined &&
+        (typeof input.rewardOverrides !== 'object' ||
+          input.rewardOverrides === null ||
+          Array.isArray(input.rewardOverrides))) ||
+      (input.curriculumOverrides !== undefined &&
+        (typeof input.curriculumOverrides !== 'object' ||
+          input.curriculumOverrides === null ||
+          Array.isArray(input.curriculumOverrides)))
     )
       throw Error(
-        '请提供机型 id（robotId，取自 rdk_robots_list）；可选 taskId 与 profile（smoke 或 standard）。',
+        '请提供机型 id（robotId，取自 rdk_robots_list）；可选 taskId、profile（smoke 或 standard）与 rewardOverrides/curriculumOverrides（取自 rdk_reward_design 的设计覆盖，须为对象）。',
       );
     if (!upstream.startRobotTraining) throw Error('请先连接机器人学习平台，再从机型目录发起训练。');
     const value = await upstream.startRobotTraining(input, { signal });
@@ -1437,6 +1450,252 @@ export async function handleOriginmanExperienceTool({
         .join('\n'),
       delivery:
         '先用一句话回答“哪个机型最好”（第 1 名机型及其成功率下界），数字原样引用，不四舍五入、不换算成百分比；Mock 运行、质量门未判定、是否优于基线未判定必须照实说明，不把仿真成绩说成真机表现。本轮为只读查询，不要自行发起训练。',
+    };
+  } else if (params.name === REWARD_DESIGN_TOOL.name) {
+    if (
+      Object.keys(input).some(
+        (key) => !['robotId', 'taskId', 'rewardOverrides', 'curriculumOverrides'].includes(key),
+      ) ||
+      typeof input.robotId !== 'string' ||
+      !/^[a-z][a-z0-9-]{1,63}$/.test(input.robotId) ||
+      typeof input.taskId !== 'string' ||
+      !input.taskId.trim() ||
+      input.taskId.length > 64 ||
+      (input.rewardOverrides !== undefined &&
+        (typeof input.rewardOverrides !== 'object' ||
+          input.rewardOverrides === null ||
+          Array.isArray(input.rewardOverrides))) ||
+      (input.curriculumOverrides !== undefined &&
+        (typeof input.curriculumOverrides !== 'object' ||
+          input.curriculumOverrides === null ||
+          Array.isArray(input.curriculumOverrides)))
+    )
+      throw Error(
+        '请提供 robotId 与 taskId；可选 rewardOverrides/curriculumOverrides 须为对象（你的奖励/课程设计）。',
+      );
+    if (!upstream.readRewardDesign) throw Error('请先连接机器人学习平台，再读取奖励设计目录。');
+    const value = await upstream.readRewardDesign(input, { signal });
+    const catalog = value.catalog ?? {};
+    const design = value.design ?? {};
+    const rewardCount = Array.isArray(catalog.rewardTerms) ? catalog.rewardTerms.length : 0;
+    const curriculumCount = Array.isArray(catalog.curriculumTerms)
+      ? catalog.curriculumTerms.length
+      : 0;
+    const designPassed = design.ok === true;
+    payload = {
+      ...value,
+      motionAuthorized: false,
+      studentReply: catalog.catalogVerified
+        ? `任务 ${input.taskId} 的奖励目录已实证：${rewardCount} 个奖励项、${curriculumCount} 个课程项可调。` +
+          (designPassed
+            ? '你的设计校验通过，可把 design.rewardOverrides / design.curriculumOverrides 传给 rdk_robot_train 或 rdk_training_submit 真正驱动上游训练。'
+            : `设计未通过：${(design.errors ?? []).join('；') || '请核对项名与取值'}。未知项：${
+                (design.unknownTerms ?? []).join('、') || '无'
+              }。`) +
+          '本次为只读查询，尚未创建任何训练。'
+        : `任务 ${input.taskId} 暂无已实证奖励目录（catalogVerified:false）。请先在 GPU 跑 uv run train <UPSTREAM_TASK> --help 发现可调项名后再设计，不要猜测项名。本次为只读查询。`,
+      ...(designPassed && (design.rewardOverrides || design.curriculumOverrides)
+        ? {
+            nextChoices: [
+              {
+                name: ROBOT_TRAIN_TOOL.name,
+                arguments: {
+                  robotId: input.robotId,
+                  taskId: input.taskId,
+                  ...(design.rewardOverrides ? { rewardOverrides: design.rewardOverrides } : {}),
+                  ...(design.curriculumOverrides
+                    ? { curriculumOverrides: design.curriculumOverrides }
+                    : {}),
+                },
+                label: `用这套奖励设计为 ${input.robotId} 发起训练`,
+              },
+            ],
+          }
+        : {}),
+      delivery:
+        '先用一句话说明目录是否实证、设计是否通过；通过时引导用户用 nextChoices 发起训练或继续调整，未通过时照实列出 errors/unknownTerms，不把未实证目录说成可调。本轮只读，不要自行提交训练。',
+    };
+  } else if (params.name === AUTO_ITERATE_TOOL.name) {
+    if (
+      Object.keys(input).some(
+        (key) =>
+          ![
+            'robotId',
+            'taskId',
+            'maxRounds',
+            'profile',
+            'minSuccessRate',
+            'maxFallRate',
+            'deadlineSeconds',
+            'numEnvs',
+            'maxIterations',
+            'baseRewardOverrides',
+            'baseCurriculumOverrides',
+          ].includes(key),
+      ) ||
+      typeof input.robotId !== 'string' ||
+      !/^[a-z][a-z0-9-]{1,63}$/.test(input.robotId) ||
+      typeof input.taskId !== 'string' ||
+      !input.taskId.trim() ||
+      input.taskId.length > 64 ||
+      (input.profile !== undefined && !['smoke', 'standard'].includes(input.profile)) ||
+      (input.maxRounds !== undefined &&
+        (!Number.isInteger(input.maxRounds) || input.maxRounds < 1 || input.maxRounds > 5)) ||
+      (input.deadlineSeconds !== undefined &&
+        (typeof input.deadlineSeconds !== 'number' ||
+          input.deadlineSeconds < 10 ||
+          input.deadlineSeconds > 110)) ||
+      (input.minSuccessRate !== undefined &&
+        (typeof input.minSuccessRate !== 'number' ||
+          input.minSuccessRate < 0 ||
+          input.minSuccessRate > 1)) ||
+      (input.maxFallRate !== undefined &&
+        (typeof input.maxFallRate !== 'number' || input.maxFallRate < 0 || input.maxFallRate > 1))
+    )
+      throw Error(
+        '请提供 robotId 与 taskId；可选 maxRounds(1-5)、profile(smoke|standard)、minSuccessRate/maxFallRate(0-1)、deadlineSeconds(10-110)、numEnvs、maxIterations、baseRewardOverrides/baseCurriculumOverrides。',
+      );
+    if (
+      !upstream.planAutoTraining ||
+      !upstream.startRobotTraining ||
+      !upstream.readTrainingRun ||
+      !upstream.evaluateTrainingRun
+    )
+      throw Error('请先连接机器人学习平台，再运行自主训练闭环。');
+    const maxRounds = input.maxRounds ?? 2;
+    const profile = input.profile ?? 'smoke';
+    const minSuccessRate = input.minSuccessRate ?? 0.8;
+    const maxFallRate = input.maxFallRate ?? 0.3;
+    const deadlineSeconds = input.deadlineSeconds ?? 100;
+    const baseTraining = {
+      profile,
+      ...(input.numEnvs !== undefined ? { numEnvs: input.numEnvs } : {}),
+      ...(input.maxIterations !== undefined ? { maxIterations: input.maxIterations } : {}),
+      ...(input.baseRewardOverrides !== undefined
+        ? { rewardOverrides: input.baseRewardOverrides }
+        : {}),
+      ...(input.baseCurriculumOverrides !== undefined
+        ? { curriculumOverrides: input.baseCurriculumOverrides }
+        : {}),
+    };
+    const qualityGate = { minSuccessRate, maxFallRate };
+    const deadline = Date.now() + deadlineSeconds * 1000;
+    const rounds = [];
+    let evaluation = null;
+    let bestRunId = null;
+    let bestSuccessRate = -1;
+    let finalVerdict = 'max-rounds';
+    const sleep = (ms) =>
+      new Promise((resolve, reject) => {
+        if (signal?.aborted) {
+          reject(signal.reason ?? new Error('Aborted'));
+          return;
+        }
+        const onAbort = () => {
+          clearTimeout(timer);
+          reject(signal.reason ?? new Error('Aborted'));
+        };
+        const timer = setTimeout(() => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve();
+        }, ms);
+        signal?.addEventListener('abort', onAbort, { once: true });
+      });
+    const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+    for (let iteration = 0; iteration < maxRounds; iteration += 1) {
+      if (signal?.aborted || Date.now() >= deadline) {
+        finalVerdict = 'deadline';
+        break;
+      }
+      const planned = await upstream.planAutoTraining(
+        {
+          robotId: input.robotId,
+          taskId: input.taskId,
+          iteration,
+          maxRounds,
+          evaluation,
+          qualityGate,
+          baseTraining,
+        },
+        { signal },
+      );
+      const plan = planned.plan;
+      if (!plan || plan.action === 'stop') {
+        finalVerdict = plan?.reason ?? 'no-evidence';
+        rounds.push({ iteration, action: 'stop', reason: finalVerdict, summary: plan?.summary });
+        break;
+      }
+      const submitted = await upstream.startRobotTraining(
+        {
+          robotId: input.robotId,
+          taskId: input.taskId,
+          training: plan.training,
+          idempotencyKey: `auto-iterate-${operationId}-${iteration}`,
+        },
+        { signal },
+      );
+      const runId = submitted.run?.id;
+      if (!runId) throw Error('自主闭环训练提交未返回 runId。');
+      let status = 'queued';
+      let metrics = {};
+      while (Date.now() < deadline && !signal?.aborted) {
+        const current = await upstream.readTrainingRun(runId, { signal });
+        status = current.status;
+        metrics = current.metrics ?? {};
+        if (['completed', 'failed', 'cancelled', 'canceled'].includes(status)) break;
+        await sleep(2000);
+      }
+      let evalMetrics = {};
+      if (status === 'completed') {
+        const evaluated = await upstream.evaluateTrainingRun(runId, { signal });
+        evalMetrics = evaluated.run?.metrics ?? {};
+      }
+      const successRate = num(evalMetrics.successRate ?? metrics.successRate);
+      const fallRate = num(evalMetrics.fallRate ?? metrics.fallRate);
+      evaluation = { successRate, fallRate, reward: num(evalMetrics.reward ?? metrics.reward) };
+      rounds.push({
+        iteration,
+        action: 'retrain',
+        runId,
+        status,
+        diagnosis: plan.diagnosis,
+        summary: plan.summary,
+        evaluation,
+      });
+      if (successRate != null && successRate > bestSuccessRate) {
+        bestSuccessRate = successRate;
+        bestRunId = runId;
+      }
+      if (status !== 'completed') {
+        finalVerdict = `run-${status || 'timeout'}`;
+        break;
+      }
+    }
+    payload = {
+      ok: true,
+      robotId: input.robotId,
+      taskId: input.taskId,
+      maxRounds,
+      qualityGate,
+      rounds,
+      finalVerdict,
+      bestRunId,
+      bestSuccessRate: bestSuccessRate >= 0 ? bestSuccessRate : null,
+      motionAuthorized: false,
+      ...(bestRunId
+        ? { nextTool: 'rdk_training_status', nextArguments: { runId: bestRunId } }
+        : {}),
+      studentReply:
+        `自主闭环结束（${finalVerdict}）：共 ${rounds.length} 轮记录。` +
+        (bestRunId
+          ? `最好一次 ${bestRunId}，成功率 ${bestSuccessRate}。`
+          : '没有产生可用的评测成功率。') +
+        (finalVerdict === 'quality-passed'
+          ? '已达质量门。'
+          : '未达质量门，保留每轮证据交你决策，未声称通过。') +
+        '训练在平台算力上执行，未触碰任何真机。',
+      delivery:
+        '用 studentReply 简短回报闭环结论与最好一次成功率（原样引用，不四舍五入、不换算百分比）；只在用户明确要求时再用 rdk_training_status 跟进 bestRunId，不要自行轮询，也不要把未达标的训练说成通过。',
     };
   } else {
     return { handled: false, payload: undefined };

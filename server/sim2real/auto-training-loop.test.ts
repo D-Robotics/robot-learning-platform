@@ -1,0 +1,89 @@
+import { describe, expect, it } from 'vitest';
+
+import { planAutoTrainingIteration } from './auto-training-loop.js';
+import type { AutoTrainingIterationInput } from './auto-training-loop.js';
+
+const base: AutoTrainingIterationInput = {
+  robotId: 'rdkdino',
+  taskId: 'rdkdino-standup-supine',
+  iteration: 0,
+  maxRounds: 3,
+  evaluation: null,
+  qualityGate: { minSuccessRate: 0.8, maxFallRate: 0.3 },
+  baseTraining: {
+    profile: 'smoke',
+    maxIterations: 1000,
+    rewardOverrides: { self_collisions: { weight: -5 } },
+  },
+};
+
+describe('planAutoTrainingIteration', () => {
+  it('submits the base design on round 0 with no evaluation', () => {
+    const plan = planAutoTrainingIteration(base);
+    expect(plan.action).toBe('retrain');
+    if (plan.action === 'retrain') {
+      expect(plan.iteration).toBe(0);
+      expect(plan.diagnosis).toBe('initial');
+      expect(plan.training.maxIterations).toBe(1000);
+    }
+  });
+  it('stops when the quality gate passes', () => {
+    const plan = planAutoTrainingIteration({
+      ...base,
+      iteration: 1,
+      evaluation: { successRate: 0.95, fallRate: 0.1 },
+    });
+    expect(plan.action).toBe('stop');
+    if (plan.action === 'stop') expect(plan.reason).toBe('quality-passed');
+  });
+  it('stops at the round budget without passing', () => {
+    const plan = planAutoTrainingIteration({
+      ...base,
+      iteration: 2,
+      maxRounds: 3,
+      evaluation: { successRate: 0.4, fallRate: 0.1 },
+    });
+    expect(plan.action).toBe('stop');
+    if (plan.action === 'stop') expect(plan.reason).toBe('max-rounds');
+  });
+  it('stops rather than guessing when there is no evidence', () => {
+    const plan = planAutoTrainingIteration({ ...base, iteration: 1, evaluation: null });
+    expect(plan.action).toBe('stop');
+    if (plan.action === 'stop') expect(plan.reason).toBe('no-evidence');
+  });
+  it('strengthens stability penalties when falling too much', () => {
+    const plan = planAutoTrainingIteration({
+      ...base,
+      iteration: 1,
+      evaluation: { successRate: 0.3, fallRate: 0.6 },
+    });
+    expect(plan.action).toBe('retrain');
+    if (plan.action === 'retrain') {
+      expect(plan.diagnosis).toContain('摔倒率');
+      // base -5 plus a -2 delta = -7
+      expect(plan.training.rewardOverrides?.self_collisions?.weight).toBe(-7);
+      expect(plan.training.curriculumOverrides?.push_magnitude?.params?.max_push).toBeLessThan(1.0);
+    }
+  });
+  it('trains longer and sharpens the goal when not falling but not succeeding', () => {
+    const plan = planAutoTrainingIteration({
+      ...base,
+      iteration: 1,
+      evaluation: { successRate: 0.5, fallRate: 0.1 },
+    });
+    expect(plan.action).toBe('retrain');
+    if (plan.action === 'retrain') {
+      expect(plan.training.maxIterations).toBe(1500);
+      expect(plan.training.rewardOverrides?.upright_sharp?.weight).toBe(1);
+    }
+  });
+  it('respects the confidence lower bound in the gate', () => {
+    const plan = planAutoTrainingIteration({
+      ...base,
+      iteration: 1,
+      qualityGate: { minSuccessRate: 0.8, ciLowerBound: 0.7 },
+      evaluation: { successRate: 0.85, fallRate: 0.1, ciLowerBound: 0.5 },
+    });
+    expect(plan.action).toBe('retrain');
+  });
+});

@@ -2304,14 +2304,16 @@ test('0.7.23 curates default tools/list to core surface, supports RDK_MCP_TOOLSE
       { env },
     );
 
-  // 1. Default curated surface: exactly 77 full-loop tools (robot catalog/train/scoreboard/compute-onboarding/preflight-doctor/iterate/eval/deploy/sim2real/X5/OriginMan full natural-language + teleop pipeline), zero arm/board-extra/advanced/legacy/studio/unavailable
+  // 1. Default curated surface: exactly 79 full-loop tools (robot catalog/train/scoreboard/reward-design/auto-iterate/compute-onboarding/preflight-doctor/iterate/eval/deploy/sim2real/X5/OriginMan full natural-language + teleop pipeline), zero arm/board-extra/advanced/legacy/studio/unavailable
   const defaultProxy = make({});
   const defaultCatalog = (await defaultProxy('tools/list')).tools;
   const defaultNames = new Set(defaultCatalog.map((t) => t.name));
-  assert.equal(defaultCatalog.length, 77);
+  assert.equal(defaultCatalog.length, 79);
   for (const requiredCore of [
     'rdk_preflight_doctor',
     'rdk_scoreboard_get',
+    'rdk_reward_design',
+    'rdk_training_auto_iterate',
     'rdk_training_preflight',
     'rdk_compute_resource_register',
     'rdk_artifact_promote',
@@ -2354,20 +2356,20 @@ test('0.7.23 curates default tools/list to core surface, supports RDK_MCP_TOOLSE
   assert.deepEqual(pluginStatus.diagnostics.toolsets.active, ['core']);
   assert.deepEqual(pluginStatus.activeTools, [...defaultNames].sort());
 
-  // 2. Desktop Studio relay env automatically enables studio compute tools (77 -> 80)
+  // 2. Desktop Studio relay env automatically enables studio compute tools (79 -> 82)
   const studioProxy = make({
     RDK_LEARNING_STUDIO_HOST_ORIGIN: 'http://127.0.0.1:19999',
     RDK_LEARNING_STUDIO_HOST_TOKEN: 'studio-secret',
   });
   const studioNames = new Set((await studioProxy('tools/list')).tools.map((t) => t.name));
-  assert.equal(studioNames.size, 80);
+  assert.equal(studioNames.size, 82);
   for (const name of MCP_TOOLSETS.studio) assert.ok(studioNames.has(name));
 
-  // 3. Opt-in toolsets: arm (+4), board-extra (+6), hardware alias (+10), all (115 working, still excluding 9 unavailable)
+  // 3. Opt-in toolsets: arm (+4), board-extra (+6), hardware alias (+10), all (117 working, still excluding 9 unavailable)
   const armExtra = (await make({ RDK_MCP_TOOLSETS: 'arm,board-extra' })('tools/list')).tools;
-  assert.equal(armExtra.length, 77 + MCP_TOOLSETS.arm.length + MCP_TOOLSETS['board-extra'].length);
+  assert.equal(armExtra.length, 79 + MCP_TOOLSETS.arm.length + MCP_TOOLSETS['board-extra'].length);
   const allWorking = (await make({ RDK_MCP_TOOLSETS: 'all' })('tools/list')).tools;
-  assert.equal(allWorking.length, 115);
+  assert.equal(allWorking.length, 117);
   for (const broken of MCP_TOOLSETS.unavailable) {
     assert.equal(
       allWorking.some((t) => t.name === broken),
@@ -2376,7 +2378,7 @@ test('0.7.23 curates default tools/list to core surface, supports RDK_MCP_TOOLSE
     );
   }
   const fullRaw = (await make({ RDK_MCP_TOOLSETS: 'all,studio,unavailable' })('tools/list')).tools;
-  assert.equal(fullRaw.length, 123);
+  assert.equal(fullRaw.length, 125);
 
   // 3b. Studio folds any wire name longer than 64 characters into a hashed alias that
   // its own dispatcher then rejects, so every name must fit: listed and callable alike.
@@ -5999,4 +6001,414 @@ test('rdk_scoreboard_get reads the account scoreboard through the versioned rout
   assert.equal(signedOut.structuredContent.error.platformCode, 'LOGIN_REQUIRED');
   assert.equal(signedOut.structuredContent.error.needsLogin, true);
   assert.equal(signedOut.structuredContent.tasks, undefined);
+});
+
+test('rdk_reward_design reads the verified reward catalog and validates a design without creating training', async (t) => {
+  const { connectAuthenticatedCore } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/authenticated-core.mjs');
+  const { experienceProxy } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
+  const catalog = {
+    catalogVerified: true,
+    upstreamTaskId: 'RDKDino-Standup-Supine',
+    rewardTerms: Array.from({ length: 17 }, (_, index) => ({
+      name: `term_${index}`,
+      defaultWeight: index / 10,
+    })),
+    curriculumTerms: [{ name: 'push_magnitude', params: { max_push: 1 } }],
+    note: '已对 mjlab train --help 实证。',
+  };
+  const knownRewardTerms = new Set(['upright_sharp', 'self_collisions']);
+  const calls = [];
+  let unverified = false;
+  let session = { authenticated: true, accountId: 'fixture-owner' };
+  const auth = {
+    audience: 'https://fixture.example',
+    status: async () => session,
+    cookie: async () => 'session=fixture',
+  };
+  const upstream = await connectAuthenticatedCore({
+    authentication: auth,
+    fetchImpl: async (url, options) => {
+      const route = url.replace('https://fixture.example/api/v1/duck', '');
+      const body = options.body ? JSON.parse(options.body) : {};
+      calls.push({ route, method: options.method, body });
+      assert.equal(options.headers.cookie, 'session=fixture');
+      if (route !== '/reward-design')
+        return Response.json({ ok: false, error: 'NOT_FOUND' }, { status: 404 });
+      const unknownTerms = Object.keys(body.rewardOverrides ?? {}).filter(
+        (name) => !knownRewardTerms.has(name),
+      );
+      const passed = unknownTerms.length === 0;
+      return Response.json({
+        ok: true,
+        schemaVersion: 1,
+        robotId: body.robotId,
+        taskId: body.taskId,
+        catalog: unverified
+          ? { ...catalog, catalogVerified: false, rewardTerms: [], curriculumTerms: [] }
+          : catalog,
+        design: {
+          ok: passed,
+          errors: unknownTerms.map((name) => `未知奖励项：${name}`),
+          unknownTerms,
+          ...(passed && body.rewardOverrides ? { rewardOverrides: body.rewardOverrides } : {}),
+          ...(passed && body.curriculumOverrides
+            ? { curriculumOverrides: body.curriculumOverrides }
+            : {}),
+        },
+        note: '把 design 覆盖传给 rdk_robot_train 即真正驱动上游训练。',
+      });
+    },
+    connect: () => ({
+      request: async (method) => (method === 'tools/list' ? { tools: [] } : {}),
+      close: async () => {},
+    }),
+  });
+  t.after(() => upstream.close());
+  const proxy = experienceProxy(upstream, { authentication: auth });
+  const call = (arguments_) =>
+    proxy('tools/call', { name: 'rdk_reward_design', arguments: arguments_ });
+
+  // Always exposed on the default curated surface, and labelled read-only: it
+  // designs, it never submits.
+  const listed = await proxy('tools/list', {});
+  const tool = listed.tools.find((item) => item.name === 'rdk_reward_design');
+  assert.equal(tool?.annotations?.readOnlyHint, true);
+  assert.equal(tool?.annotations?.destructiveHint, false);
+  assert.deepEqual(tool?.inputSchema?.required, ['robotId', 'taskId']);
+  assert.equal(tool?.inputSchema?.additionalProperties, false);
+
+  const designed = {
+    robotId: 'rdkdino',
+    taskId: 'rdkdino-standup-supine',
+    rewardOverrides: { upright_sharp: { weight: 3 }, self_collisions: { weight: -8 } },
+    curriculumOverrides: { push_magnitude: { params: { max_push: 0.6 } } },
+  };
+  const ok = await call(designed);
+  assert.equal(ok.isError, undefined);
+  assert.deepEqual(calls, [{ route: '/reward-design', method: 'POST', body: designed }]);
+  assert.deepEqual(ok.structuredContent.catalog, catalog);
+  assert.equal(ok.structuredContent.design.ok, true);
+  assert.deepEqual(ok.structuredContent.design.rewardOverrides, designed.rewardOverrides);
+  assert.deepEqual(ok.structuredContent.design.curriculumOverrides, designed.curriculumOverrides);
+  assert.equal(ok.structuredContent.workspaceAccountId, 'fixture-owner');
+  assert.equal(ok.structuredContent.motionAuthorized, false);
+  assert.match(ok.structuredContent.studentReply, /17 个奖励项、1 个课程项/);
+  assert.match(ok.structuredContent.studentReply, /校验通过/);
+  assert.match(ok.structuredContent.studentReply, /只读查询，尚未创建任何训练/);
+  // The design is handed to the training tool as a ready-to-run choice.
+  assert.equal(ok.structuredContent.nextChoices?.[0]?.name, 'rdk_robot_train');
+  assert.deepEqual(ok.structuredContent.nextChoices[0].arguments, designed);
+  assert.match(ok.structuredContent.delivery, /不要自行提交训练/);
+
+  // An invented term is reported as unknown, never silently accepted.
+  const unknown = await call({
+    robotId: 'rdkdino',
+    taskId: 'rdkdino-standup-supine',
+    rewardOverrides: { not_a_real_term: { weight: 1 } },
+  });
+  assert.equal(unknown.isError, undefined);
+  assert.equal(unknown.structuredContent.design.ok, false);
+  assert.deepEqual(unknown.structuredContent.design.unknownTerms, ['not_a_real_term']);
+  assert.match(unknown.structuredContent.studentReply, /设计未通过/);
+  assert.match(unknown.structuredContent.studentReply, /not_a_real_term/);
+  assert.equal(unknown.structuredContent.nextChoices, undefined);
+
+  // An unverified catalog must not be advertised as tunable.
+  unverified = true;
+  const bare = await call({ robotId: 'rdkdino', taskId: 'rdkdino-standup-supine' });
+  assert.equal(bare.isError, undefined);
+  assert.equal(bare.structuredContent.catalog.catalogVerified, false);
+  assert.match(bare.structuredContent.studentReply, /catalogVerified:false/);
+  assert.match(bare.structuredContent.studentReply, /train <UPSTREAM_TASK> --help/);
+  assert.match(bare.structuredContent.studentReply, /不要猜测项名/);
+  unverified = false;
+
+  // Rejected input never reaches the platform.
+  const before = calls.length;
+  for (const invalid of [
+    { nope: 1 },
+    { robotId: 'rdkdino' },
+    { taskId: 'rdkdino-standup-supine' },
+    { robotId: 'RDKDino', taskId: 'rdkdino-standup-supine' },
+    { robotId: 'rdkdino', taskId: '   ' },
+    { robotId: 'rdkdino', taskId: 'rdkdino-standup-supine', rewardOverrides: [] },
+    { robotId: 'rdkdino', taskId: 'rdkdino-standup-supine', curriculumOverrides: null },
+  ]) {
+    const rejected = await call(invalid);
+    assert.equal(rejected.isError, true, JSON.stringify(invalid));
+    assert.match(JSON.stringify(rejected), /请提供 robotId 与 taskId/);
+  }
+  assert.equal(calls.length, before);
+
+  // A missing login is reported as such, never as an empty catalog.
+  session = { authenticated: false, needsLogin: true, reason: '学习平台授权已失效，请重新授权。' };
+  const signedOut = await call({ robotId: 'rdkdino', taskId: 'rdkdino-standup-supine' });
+  assert.equal(signedOut.isError, true);
+  assert.equal(signedOut.structuredContent.error.platformCode, 'LOGIN_REQUIRED');
+  assert.equal(signedOut.structuredContent.catalog, undefined);
+});
+
+test('rdk_training_auto_iterate runs a bounded evaluate-diagnose-retrain loop and never claims an unpassed gate', async (t) => {
+  const { connectAuthenticatedCore } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/authenticated-core.mjs');
+  const { experienceProxy } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/experience-mcp.mjs');
+  const calls = [];
+  let submitted = 0;
+  let outcomes = [];
+  let stopAtFirstPlan = false;
+  let session = { authenticated: true, accountId: 'fixture-owner' };
+  const auth = {
+    audience: 'https://fixture.example',
+    status: async () => session,
+    cookie: async () => 'session=fixture',
+  };
+  // Mirrors server/sim2real/auto-training-loop.ts semantics; the real planner is
+  // covered by sim2real-reward-design-routes.test.ts against the live route.
+  const planFor = (body) => {
+    const { iteration, evaluation, qualityGate, baseTraining, maxRounds } = body;
+    if (stopAtFirstPlan)
+      return {
+        action: 'stop',
+        reason: 'no-evidence',
+        summary: '没有可用的仿真评测成功率证据，停止自主循环（不凭空诊断）。',
+        evaluation: null,
+      };
+    if (iteration === 0 && evaluation == null)
+      return {
+        action: 'retrain',
+        iteration: 0,
+        diagnosis: 'initial',
+        summary: '首轮：按基础奖励设计提交训练。',
+        training: { ...baseTraining },
+      };
+    if (evaluation == null || evaluation.successRate == null)
+      return {
+        action: 'stop',
+        reason: 'no-evidence',
+        summary: '没有可用的仿真评测成功率证据，停止自主循环（不凭空诊断）。',
+        evaluation,
+      };
+    const fallRate = evaluation.fallRate ?? 0;
+    if (evaluation.successRate >= qualityGate.minSuccessRate && fallRate <= qualityGate.maxFallRate)
+      return {
+        action: 'stop',
+        reason: 'quality-passed',
+        summary: `达标停止：成功率 ${evaluation.successRate}（门 ${qualityGate.minSuccessRate}）。`,
+        evaluation,
+      };
+    if (iteration + 1 >= maxRounds)
+      return {
+        action: 'stop',
+        reason: 'max-rounds',
+        summary: `达最大轮数 ${maxRounds} 仍未达标：成功率 ${evaluation.successRate}。`,
+        evaluation,
+      };
+    return {
+      action: 'retrain',
+      iteration: iteration + 1,
+      diagnosis: `成功率 ${evaluation.successRate} 未达门 ${qualityGate.minSuccessRate}：增加迭代并锐化直立目标奖励。`,
+      summary: `第 ${iteration + 1} 轮重训。`,
+      training: {
+        ...baseTraining,
+        maxIterations: Math.round((baseTraining.maxIterations ?? 1000) * 1.5),
+        rewardOverrides: {
+          ...(baseTraining.rewardOverrides ?? {}),
+          upright_sharp: {
+            weight: (baseTraining.rewardOverrides?.upright_sharp?.weight ?? 0) + 1,
+          },
+        },
+      },
+    };
+  };
+  const upstream = await connectAuthenticatedCore({
+    authentication: auth,
+    fetchImpl: async (url, options) => {
+      const route = url.replace('https://fixture.example/api/v1/duck', '');
+      const body = options.body ? JSON.parse(options.body) : {};
+      calls.push({ route, method: options.method, body });
+      assert.equal(options.headers.cookie, 'session=fixture');
+      if (route === '/auto-training-plan')
+        return Response.json({
+          ok: true,
+          schemaVersion: 1,
+          robotId: body.robotId,
+          taskId: body.taskId,
+          iteration: body.iteration,
+          maxRounds: body.maxRounds,
+          qualityGate: body.qualityGate,
+          plan: planFor(body),
+        });
+      if (route === '/runs') {
+        const index = submitted;
+        submitted += 1;
+        return Response.json({
+          ok: true,
+          run: { id: `run-auto-${index}`, status: 'queued', taskId: body.taskId },
+        });
+      }
+      const runMatch = /^\/runs\/(run-auto-\d+)(\/evaluate)?$/.exec(route);
+      if (!runMatch) return Response.json({ ok: false, error: 'NOT_FOUND' }, { status: 404 });
+      const index = Number(runMatch[1].replace('run-auto-', ''));
+      const outcome = outcomes[index] ?? { status: 'completed', metrics: {} };
+      if (runMatch[2])
+        return Response.json({
+          ok: true,
+          run: { id: runMatch[1], status: 'completed', metrics: outcome.metrics },
+          evaluation: { sampleCount: 81 },
+        });
+      return Response.json({
+        ok: true,
+        run: { id: runMatch[1], status: outcome.status, metrics: {} },
+      });
+    },
+    connect: () => ({
+      request: async (method) => (method === 'tools/list' ? { tools: [] } : {}),
+      close: async () => {},
+    }),
+  });
+  t.after(() => upstream.close());
+  const proxy = experienceProxy(upstream, { authentication: auth });
+  const call = (arguments_) =>
+    proxy('tools/call', { name: 'rdk_training_auto_iterate', arguments: arguments_ });
+  const reset = (nextOutcomes) => {
+    calls.length = 0;
+    submitted = 0;
+    outcomes = nextOutcomes;
+    stopAtFirstPlan = false;
+  };
+  const base = {
+    robotId: 'rdkdino',
+    taskId: 'rdkdino-standup-supine',
+    maxIterations: 100,
+    baseRewardOverrides: { upright_sharp: { weight: 2 } },
+  };
+
+  // Consumes compute, so it must not be advertised as read-only.
+  const listed = await proxy('tools/list', {});
+  const tool = listed.tools.find((item) => item.name === 'rdk_training_auto_iterate');
+  assert.equal(tool?.annotations?.readOnlyHint, false);
+  assert.equal(tool?.annotations?.destructiveHint, false);
+  assert.deepEqual(tool?.inputSchema?.required, ['robotId', 'taskId']);
+
+  // 1. Gate passed on the first round: the loop stops instead of burning budget.
+  const passing = { successRate: 0.9135802469135802, fallRate: 0.04938271604938271, reward: 12.5 };
+  reset([{ status: 'completed', metrics: passing }]);
+  const passed = await call(base);
+  assert.equal(passed.isError, undefined);
+  assert.equal(passed.structuredContent.finalVerdict, 'quality-passed');
+  assert.equal(passed.structuredContent.rounds.length, 2);
+  assert.equal(passed.structuredContent.rounds[0].action, 'retrain');
+  assert.equal(passed.structuredContent.rounds[0].diagnosis, 'initial');
+  assert.deepEqual(passed.structuredContent.rounds[0].evaluation, passing);
+  assert.equal(passed.structuredContent.rounds[1].action, 'stop');
+  assert.equal(passed.structuredContent.bestRunId, 'run-auto-0');
+  assert.equal(passed.structuredContent.bestSuccessRate, passing.successRate);
+  assert.equal(passed.structuredContent.motionAuthorized, false);
+  assert.deepEqual(passed.structuredContent.nextArguments, { runId: 'run-auto-0' });
+  assert.match(passed.structuredContent.studentReply, /已达质量门/);
+  assert.match(passed.structuredContent.studentReply, /0\.9135802469135802/);
+  assert.doesNotMatch(passed.structuredContent.studentReply, /\d%/);
+  assert.match(passed.structuredContent.studentReply, /未触碰任何真机/);
+  assert.match(passed.structuredContent.delivery, /不四舍五入/);
+  // The designed overrides reach the platform verbatim, and only one run is created.
+  const submissions = calls.filter((entry) => entry.route === '/runs');
+  assert.equal(submissions.length, 1);
+  assert.equal(submissions[0].method, 'POST');
+  assert.deepEqual(submissions[0].body.training, {
+    profile: 'smoke',
+    maxIterations: 100,
+    rewardOverrides: { upright_sharp: { weight: 2 } },
+  });
+  assert.match(submissions[0].body.idempotencyKey, /^auto-iterate-.+-0$/);
+  assert.ok(calls.some((entry) => entry.route === '/runs/run-auto-0/evaluate'));
+  // The measured evidence is fed back into the next plan request: the loop closes.
+  const plans = calls.filter((entry) => entry.route === '/auto-training-plan');
+  assert.equal(plans.length, 2);
+  assert.equal(plans[0].body.iteration, 0);
+  assert.equal(plans[0].body.evaluation, null);
+  assert.deepEqual(plans[1].body.evaluation, passing);
+  assert.deepEqual(plans[1].body.qualityGate, { minSuccessRate: 0.8, maxFallRate: 0.3 });
+
+  // 2. No evidence at all: stop honestly, create nothing.
+  reset([]);
+  stopAtFirstPlan = true;
+  const noEvidence = await call(base);
+  assert.equal(noEvidence.isError, undefined);
+  assert.equal(noEvidence.structuredContent.finalVerdict, 'no-evidence');
+  assert.equal(noEvidence.structuredContent.rounds.length, 1);
+  assert.equal(noEvidence.structuredContent.bestRunId, null);
+  assert.equal(noEvidence.structuredContent.bestSuccessRate, null);
+  assert.equal(noEvidence.structuredContent.nextTool, undefined);
+  assert.match(noEvidence.structuredContent.studentReply, /没有产生可用的评测成功率/);
+  assert.match(noEvidence.structuredContent.studentReply, /未达质量门/);
+  assert.equal(
+    calls.some((entry) => entry.route === '/runs'),
+    false,
+  );
+
+  // 3. Failing rounds inside a 3-round budget: bounded adjustment, best evidence
+  // kept, no pass claimed. The planner stops at max-rounds before overspending.
+  reset([
+    { status: 'completed', metrics: { successRate: 0.2, fallRate: 0.1, reward: 1 } },
+    { status: 'completed', metrics: { successRate: 0.3, fallRate: 0.1, reward: 2 } },
+  ]);
+  const failed = await call({ ...base, maxRounds: 3 });
+  assert.equal(failed.isError, undefined);
+  assert.equal(failed.structuredContent.finalVerdict, 'max-rounds');
+  assert.equal(failed.structuredContent.rounds.length, 3);
+  assert.equal(failed.structuredContent.bestRunId, 'run-auto-1');
+  assert.equal(failed.structuredContent.bestSuccessRate, 0.3);
+  assert.match(failed.structuredContent.studentReply, /未达质量门/);
+  assert.match(failed.structuredContent.studentReply, /未声称通过/);
+  const retrySubmissions = calls.filter((entry) => entry.route === '/runs');
+  assert.equal(retrySubmissions.length, 2);
+  assert.notEqual(retrySubmissions[0].body.idempotencyKey, retrySubmissions[1].body.idempotencyKey);
+  // The diagnosis became a real, bounded training change on a catalog term.
+  assert.equal(retrySubmissions[1].body.training.maxIterations, 150);
+  assert.deepEqual(retrySubmissions[1].body.training.rewardOverrides, {
+    upright_sharp: { weight: 3 },
+  });
+  assert.match(failed.structuredContent.rounds[1].diagnosis, /增加迭代并锐化直立目标奖励/);
+
+  // 4. A failed run ends the loop; it is never evaluated into a fake success.
+  reset([{ status: 'failed', metrics: {} }]);
+  const broken = await call(base);
+  assert.equal(broken.isError, undefined);
+  assert.equal(broken.structuredContent.finalVerdict, 'run-failed');
+  assert.equal(broken.structuredContent.rounds[0].status, 'failed');
+  assert.equal(broken.structuredContent.bestRunId, null);
+  assert.equal(
+    calls.some((entry) => entry.route.endsWith('/evaluate')),
+    false,
+  );
+  assert.match(broken.structuredContent.studentReply, /未达质量门/);
+
+  // Rejected input never reaches the platform.
+  reset([]);
+  for (const invalid of [
+    { nope: 1 },
+    { robotId: 'rdkdino' },
+    { ...base, maxRounds: 6 },
+    { ...base, maxRounds: 0 },
+    { ...base, profile: 'turbo' },
+    { ...base, deadlineSeconds: 5 },
+    { ...base, deadlineSeconds: 600 },
+    { ...base, minSuccessRate: 1.5 },
+    { ...base, maxFallRate: -1 },
+  ]) {
+    const rejected = await call(invalid);
+    assert.equal(rejected.isError, true, JSON.stringify(invalid));
+    assert.match(JSON.stringify(rejected), /请提供 robotId 与 taskId/);
+  }
+  assert.deepEqual(calls, []);
+
+  // A missing login is reported as such, never as a finished loop.
+  session = { authenticated: false, needsLogin: true, reason: '学习平台授权已失效，请重新授权。' };
+  const signedOut = await call(base);
+  assert.equal(signedOut.isError, true);
+  assert.equal(signedOut.structuredContent.error.platformCode, 'LOGIN_REQUIRED');
+  assert.equal(signedOut.structuredContent.rounds, undefined);
 });

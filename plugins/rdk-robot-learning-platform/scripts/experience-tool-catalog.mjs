@@ -294,6 +294,16 @@ export const ROBOT_TRAIN_TOOL = {
         enum: ['smoke', 'standard'],
         description: '可选：训练档位。smoke 为快检，预算小；默认 standard。',
       },
+      rewardOverrides: {
+        type: 'object',
+        description:
+          '可选：奖励项设计覆盖（取自 rdk_reward_design 的 design.rewardOverrides），形如 {upright_sharp:{weight:3}}；真正驱动上游训练。',
+      },
+      curriculumOverrides: {
+        type: 'object',
+        description:
+          '可选：课程项设计覆盖（取自 rdk_reward_design 的 design.curriculumOverrides）。',
+      },
     },
     required: ['robotId'],
     additionalProperties: false,
@@ -321,6 +331,92 @@ export const SCOREBOARD_TOOL = {
     additionalProperties: false,
   },
   annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
+};
+
+/** Same name as the platform's own `rdk_reward_design`; the retained core does not ship it yet. */
+export const REWARD_DESIGN_TOOL = {
+  name: 'rdk_reward_design',
+  title: '奖励/课程设计目录与校验',
+  description:
+    '「选→设计」入口：读取某机型任务可调的上游奖励/课程项目录（已对 mjlab train --help 实证），并校验你按自然语言目标设计的 rewardOverrides/curriculumOverrides。把返回的 design.rewardOverrides / design.curriculumOverrides 传给 rdk_robot_train 或 rdk_training_submit 即真正驱动上游训练（adapter 翻译为 --env.rewards.<term>.weight）。被问“怎么设计奖励/让它站起来更稳/调奖励/自定义奖励”时先调本工具拿目录再设计。目录未实证的任务如实标 catalogVerified:false，须先在 GPU 跑 train --help 发现项名，不要猜测项名。只读，不创建任何训练。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      robotId: {
+        type: 'string',
+        pattern: '^[a-z][a-z0-9-]{1,63}$',
+        description: '机型 id，取自 rdk_robots_list。',
+      },
+      taskId: {
+        type: 'string',
+        maxLength: 64,
+        description: '该机型包里的任务 id，如 rdkdino-standup-supine。',
+      },
+      rewardOverrides: {
+        type: 'object',
+        description:
+          '可选：你设计的奖励项覆盖，形如 {self_collisions:{weight:-8},upright_sharp:{weight:3}}；省略则只返回目录。',
+      },
+      curriculumOverrides: {
+        type: 'object',
+        description: '可选：课程项覆盖，形如 {push_magnitude:{params:{max_push:0.6}}}。',
+      },
+    },
+    required: ['robotId', 'taskId'],
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
+};
+
+/** Same name as the platform's own `rdk_training_auto_iterate`; the retained core does not ship it yet. */
+export const AUTO_ITERATE_TOOL = {
+  name: 'rdk_training_auto_iterate',
+  title: '自主评测→诊断→重训闭环',
+  description:
+    '有界自主闭环：按基础奖励设计提交训练→仿真评测→诊断→在已实证项上做有界奖励/课程调整→重训，达质量门或轮数/时限上限即停。被问“自动训练到达标/自动调奖励直到站起来/自主迭代训练”时用本工具。每轮证据原样保留、不四舍五入，未达标不声称通过；无评测证据即停而非凭空诊断。占用训练算力，动真机前请与用户确认机型。默认 smoke 快检、最多 2 轮（上限 5）、总时限 100s（上限 110）；提交后按回执 bestRunId 用 rdk_training_status 跟进。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      robotId: { type: 'string', pattern: '^[a-z][a-z0-9-]{1,63}$', description: '机型 id。' },
+      taskId: { type: 'string', maxLength: 64, description: '该机型包里的任务 id。' },
+      maxRounds: {
+        type: 'integer',
+        minimum: 1,
+        maximum: 5,
+        description: '可选：最大轮数，默认 2。',
+      },
+      profile: {
+        type: 'string',
+        enum: ['smoke', 'standard'],
+        description: '可选：训练档位，默认 smoke 快检。',
+      },
+      minSuccessRate: {
+        type: 'number',
+        minimum: 0,
+        maximum: 1,
+        description: '可选：成功率质量门，默认 0.8。',
+      },
+      maxFallRate: {
+        type: 'number',
+        minimum: 0,
+        maximum: 1,
+        description: '可选：摔倒率上限，默认 0.3。',
+      },
+      deadlineSeconds: {
+        type: 'number',
+        minimum: 10,
+        maximum: 110,
+        description: '可选：总时限秒，默认 100。',
+      },
+      numEnvs: { type: 'integer', minimum: 1, description: '可选：并行环境数。' },
+      maxIterations: { type: 'integer', minimum: 1, description: '可选：基础迭代数。' },
+      baseRewardOverrides: { type: 'object', description: '可选：基础奖励设计覆盖。' },
+      baseCurriculumOverrides: { type: 'object', description: '可选：基础课程覆盖。' },
+    },
+    required: ['robotId', 'taskId'],
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
 };
 
 export function parseBoardRunSummaryInput(input = {}) {
@@ -747,6 +843,8 @@ export const EXPERIENCE_TOOLS = [
   ROBOTS_LIST_TOOL,
   ROBOT_TRAIN_TOOL,
   SCOREBOARD_TOOL,
+  REWARD_DESIGN_TOOL,
+  AUTO_ITERATE_TOOL,
   DANCE_REPLAY_READ_TOOL,
   ...WORKSHOP_TOOLS,
   DEVELOPMENT_TARGET_TOOL,

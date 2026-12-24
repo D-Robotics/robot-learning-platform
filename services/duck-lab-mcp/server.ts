@@ -273,6 +273,8 @@ export const TOOL_PARAM_HINTS: Record<string, ToolParamHint> = {
       originmanDance: { type: 'object' },
       ppo: {},
       taskTuning: {},
+      rewardOverrides: {},
+      curriculumOverrides: {},
       resumeFrom: {},
       algorithm: { type: 'string' },
       numEnvs: { type: 'number' },
@@ -324,6 +326,32 @@ export const TOOL_PARAM_HINTS: Record<string, ToolParamHint> = {
     required: ['runId'],
     properties: {
       runId: { type: 'string' },
+    },
+  },
+  rdk_reward_design: {
+    required: ['robotId', 'taskId'],
+    properties: {
+      robotId: { type: 'string' },
+      taskId: { type: 'string' },
+      rewardOverrides: {},
+      curriculumOverrides: {},
+    },
+  },
+  rdk_training_auto_iterate: {
+    required: ['robotId', 'taskId'],
+    properties: {
+      robotId: { type: 'string' },
+      taskId: { type: 'string' },
+      modelId: { type: 'string' },
+      profile: { type: 'string' },
+      maxRounds: { type: 'number' },
+      minSuccessRate: { type: 'number' },
+      maxFallRate: { type: 'number' },
+      deadlineSeconds: { type: 'number' },
+      numEnvs: { type: 'number' },
+      maxIterations: { type: 'number' },
+      baseRewardOverrides: {},
+      baseCurriculumOverrides: {},
     },
   },
   rdk_replay_video: {

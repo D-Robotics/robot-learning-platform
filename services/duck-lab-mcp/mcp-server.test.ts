@@ -512,8 +512,8 @@ describe('duck-lab-mcp protocol surface', () => {
       result?: { tools?: Array<Record<string, unknown>> };
     };
     const tools = response.result?.tools ?? [];
-    // The embedded catalog (63 rdk_* tools) plus rdk_platform_status.
-    expect(tools).toHaveLength(64);
+    // The embedded catalog (65 rdk_* tools) plus rdk_platform_status.
+    expect(tools).toHaveLength(66);
     const byName = new Map(tools.map((tool) => [tool.name as string, tool]));
     expect(byName.get('rdk_robots_list')).toMatchObject({
       annotations: { readOnlyHint: true, destructiveHint: false },
