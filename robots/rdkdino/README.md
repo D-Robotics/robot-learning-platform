@@ -29,5 +29,5 @@
 2. **mujoco-web 注册表**：`services/mujoco-web/registry/` 要求 `actuator_names` 非空且数量等于 `nu`，当前模型不满足，未登记。
 3. **关节与动力学建模**：需要硬件规格（舵机数量与型号、关节名/轴向/限位、home 位姿、质量、控制频率、板卡型号、ROS 话题或通信协议、传感器）才能把视觉模型升级为可仿真、可驱动的关节模型；不得凭空猜测这些数字。
 4. **板端契约与 profile**：板卡与 ROS 话题未确认，暂未创建 `profiles/rdkdino-profile.json`，契约 `adapters/rdkdino.json` 使用 `board.platform=external-gpu` 的占位形态。
-5. **授权**：`RDKDino.fbx` 与产品图来自厂商产品文件（贴图路径含 `E:\YI\Hiwonder\产品文件\V1\`），包内没有 LICENSE/授权文件。公开仓库提交前须确认模型与图像的再分发许可；`preview.jpg` 是由该模型派生的渲染图。
+5. **授权**：`RDKDino.fbx` 来自厂商提供文件（原始 FBX 的贴图路径含 `E:\YI\Hiwonder\产品文件\V1\`），包内没有 LICENSE/授权文件。已核对：本目录只包含由该 FBX 派生的减面几何（`assets/rdkdino_*.obj`）、纯色材质（`scene.xml`）与自渲染的 `preview.jpg`，**不含** Hiwonder 贴图、产品图或原始 FBX。2026-12-24 决定：按内部评估用途保留，公开再分发（含 `preview.jpg`）前需取得厂商书面授权；如未取得授权，发布物应剔除本目录与 `adapters/rdkdino.json`。
 6. **产品图**：原包 12 张 4096×4096 白底图（约 95MB）未入库；如需在目录页展示，先压缩到网页尺寸并确认授权，再决定是否给机型目录增加图片字段。
