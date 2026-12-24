@@ -12,7 +12,12 @@ physics half without copying any upstream asset into this repository:
   (`load_velocity_replay` / `reset_velocity_replay` / `step_velocity_physics`);
 * the browser receives joint positions (the same 21-wide `qpos` vector the
   kinematic viewer already renders), so the existing three.js stage shows the
-  real physics rollout and records a complete 50 Hz trace.
+  real physics rollout and records a complete 50 Hz trace;
+* when a get-up ONNX (trained via `Mjlab-StandUp-Supine-Flat-RDK_Dino`) is
+  present in a recovery policy dir, a detected fall automatically swaps to
+  that policy until the robot is upright again, then hands control back to
+  walking — no manual reset needed.  Without it, falls freeze for a manual
+  reset exactly as before.
 
 Nothing here exposes the checkout path to clients.  The service binds loopback
 only; the platform proxies it same-origin under
@@ -59,6 +64,18 @@ DEFAULT_SESSION_IDLE_SECONDS = 180.0
 JANITOR_INTERVAL_SECONDS = 15.0
 LOAD_ERROR_MESSAGE = "RDKDino 物理仿真服务未能加载上游模型与策略。"
 POLICY_FILENAME = "walking.onnx"
+# Fall-recovery ("get up") policy.  Trained with the upstream
+# Mjlab-StandUp-Supine-Flat-RDK_Dino task; it shares the exact 61D obs /
+# 14D action contract of the walking teacher, so recovery is a plain ONNX
+# session swap on the same MuJoCo data (upstream eval_rdk_dino_standup.py
+# builds the identical observation layout).  The file is NOT distributed
+# with the upstream checkout: drop it into one of the recovery dirs below.
+RECOVERY_POLICY_FILENAMES = ("standup-supine.onnx", "standup.onnx", "stand.onnx")
+RECOVERY_TIMEOUT_SECONDS = 15.0
+RECOVERY_UPRIGHT_TILT_DEG = 25.0
+RECOVERY_UPRIGHT_HEIGHT_MARGIN_M = 0.015
+RECOVERY_UPRIGHT_HOLD_SECONDS = 0.4
+RECOVERY_FALLBACK_HOME_Z = 0.115
 
 
 def _env_int(name: str, fallback: int, low: int, high: int) -> int:
@@ -84,6 +101,15 @@ def _env_float(name: str, fallback: float, low: float, high: float) -> float:
 MAX_SESSIONS = _env_int("RDK_RDKDINO_WEB_MAX_SESSIONS", DEFAULT_MAX_SESSIONS, 1, 16)
 SESSION_IDLE_SECONDS = _env_float(
     "RDK_RDKDINO_WEB_SESSION_IDLE_SECONDS", DEFAULT_SESSION_IDLE_SECONDS, 10.0, 3600.0
+)
+# Tuning/testing overrides for the fall detector and the get-up window.
+FALL_TILT_DEG = _env_float("RDK_RDKDINO_WEB_FALL_TILT_DEG", FALL_TILT_DEG, 5.0, 90.0)
+FALL_HEIGHT_M = _env_float("RDK_RDKDINO_WEB_FALL_HEIGHT_M", FALL_HEIGHT_M, 0.02, 0.15)
+RECOVERY_TIMEOUT_SECONDS = _env_float(
+    "RDK_RDKDINO_WEB_RECOVERY_TIMEOUT_SECONDS", RECOVERY_TIMEOUT_SECONDS, 3.0, 60.0
+)
+RECOVERY_UPRIGHT_TILT_DEG = _env_float(
+    "RDK_RDKDINO_WEB_RECOVERY_UPRIGHT_TILT_DEG", RECOVERY_UPRIGHT_TILT_DEG, 0.1, 60.0
 )
 
 
@@ -150,6 +176,39 @@ def resolve_upstream() -> UpstreamState:
         error_code="RDKDINO_UPSTREAM_NOT_FOUND",
         error_message="未找到 Hiwonder/rdkdino_rl 上游仓库（需要 MJCF、展示资产与 walking.onnx 策略）。",
     )
+
+
+def _recovery_policy_dirs() -> list[Path]:
+    dirs: list[Path] = []
+    explicit = os.environ.get("RDK_RDKDINO_RECOVERY_POLICY_DIR", "").strip()
+    if explicit:
+        dirs.append(Path(explicit).expanduser())
+    here = Path(__file__).resolve().parent
+    dirs.append(here / "policies")
+    # Production layout: /opt/rdkdino-web/current/app.py -> /opt/rdkdino-web/policies
+    dirs.append(here.parent / "policies")
+    for root in _upstream_candidates():
+        dirs.append(root / "training" / "rdk_dino" / "policies")
+    unique: list[Path] = []
+    seen: set[str] = set()
+    for directory in dirs:
+        key = str(directory)
+        if key not in seen:
+            seen.add(key)
+            unique.append(directory)
+    return unique
+
+
+def resolve_recovery_policy() -> Path | None:
+    for directory in _recovery_policy_dirs():
+        for name in RECOVERY_POLICY_FILENAMES:
+            candidate = directory / name
+            try:
+                if candidate.is_file():
+                    return candidate
+            except OSError:
+                continue
+    return None
 
 
 def _import_infer_policy(root: Path) -> Any:
@@ -224,10 +283,15 @@ def _health_payload() -> dict[str, Any]:
         "available": state.available,
         "controlHz": CONTROL_HZ,
         "policy": POLICY_FILENAME,
+        "recoveryPolicy": None,
         "activeSessions": active,
         "maxSessions": MAX_SESSIONS,
         "sessionIdleSeconds": SESSION_IDLE_SECONDS,
     }
+    if state.available:
+        recovery = resolve_recovery_policy()
+        if recovery is not None:
+            payload["recoveryPolicy"] = recovery.name
     if not state.available:
         payload["error"] = state.error_code or "RDKDINO_UPSTREAM_NOT_FOUND"
         payload["message"] = state.error_message or LOAD_ERROR_MESSAGE
@@ -262,6 +326,43 @@ class _LoadedRobot:
     joint_qpos_indices: list[int]
     joint_names: list[str]
     trunk_id: int
+    home_z: float
+    recovery_session: Any = None
+    recovery_name: str | None = None
+
+
+def _load_recovery_session(policy: Any, joint_names: list[str]) -> tuple[Any, str | None]:
+    """Load the optional get-up ONNX and verify it is hot-swappable.
+
+    The recovery policy must accept the same 61D observation and emit the
+    same 14 joint targets in the same order; anything else is rejected so a
+    mismatched file can never drive the robot.
+    """
+    path = resolve_recovery_policy()
+    if path is None:
+        return None, None
+    try:
+        import onnxruntime as ort
+
+        session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+        inputs = session.get_inputs()
+        outputs = session.get_outputs()
+        if not inputs or not outputs:
+            return None, None
+        if int(inputs[0].shape[-1]) != 61 or int(outputs[0].shape[-1]) != 14:
+            return None, None
+        metadata = session.get_modelmeta().custom_metadata_map
+        names = metadata.get("joint_names", "")
+        if names and names.split(",") != list(joint_names):
+            return None, None
+        scale = float(metadata.get("action_scale", "nan"))
+        if math.isfinite(scale) and scale > 0:
+            policy.recovery_action_scale = scale
+        else:
+            policy.recovery_action_scale = float(policy.action_scale)
+        return session, path.name
+    except Exception:
+        return None, None
 
 
 def _round(value: Any, digits: int = 5) -> float:
@@ -311,6 +412,11 @@ def _load_robot(runtime: UpstreamRuntime) -> _LoadedRobot:
     joint_names = [name for _, name in hinges]
     joint_qpos_indices = [int(index) for index in policy.joint_qpos_indices]
     trunk_id = int(model.body("trunk_base").id)
+    try:
+        home_z = float(model.key_qpos[model.key("home").id][2])
+    except Exception:
+        home_z = RECOVERY_FALLBACK_HOME_Z
+    recovery_session, recovery_name = _load_recovery_session(policy, joint_names)
     return _LoadedRobot(
         model=model,
         data=data,
@@ -319,6 +425,9 @@ def _load_robot(runtime: UpstreamRuntime) -> _LoadedRobot:
         joint_qpos_indices=joint_qpos_indices,
         joint_names=joint_names,
         trunk_id=trunk_id,
+        home_z=home_z,
+        recovery_session=recovery_session,
+        recovery_name=recovery_name,
     )
 
 
@@ -347,6 +456,13 @@ class RdkdinoSession:
         self.history: deque[dict[str, Any]] = deque(maxlen=HISTORY_FRAMES)
         self.applied_velocity = (0.0, 0.0, 0.0)
         self.mode = "standing"
+        self.home_z = robot.home_z
+        self.recovery_session = robot.recovery_session
+        self.recovery_name = robot.recovery_name
+        self.recovering = False
+        self.recovery_started = 0.0
+        self.upright_since: float | None = None
+        self._walking_action_scale = float(robot.policy.action_scale)
         self.thread: threading.Thread | None = None
         self._publish(stepped=True)
 
@@ -466,6 +582,7 @@ class RdkdinoSession:
             },
             "tiltDeg": _round(tilt_deg, 1),
             "fallen": bool(self.fallen),
+            "recovering": bool(self.recovering),
             "mode": self.mode,
         }
         with self.lock:
@@ -483,6 +600,10 @@ class RdkdinoSession:
                 self.condition.notify_all()
 
     def _reset(self) -> None:
+        policy = self.policy
+        policy.current_policy = "walking"
+        policy.ort_session = policy.walking_session
+        policy.action_scale = self._walking_action_scale
         self.infer_policy.reset_velocity_replay(
             self.model, self.data, self.controller, self.policy
         )
@@ -492,14 +613,102 @@ class RdkdinoSession:
             self.fallen = False
             self.fault = ""
             self.mode = "standing"
+            self.recovering = False
+            self.upright_since = None
             self.command = DriveCommand()
             self.touch()
         self._publish(stepped=True)
 
+    def _pose_metrics(self) -> tuple[float, float]:
+        tilt_deg = 0.0
+        try:
+            cosine = max(-1.0, min(1.0, float(self.data.xmat[self.trunk_id, 8])))
+            tilt_deg = math.degrees(math.acos(cosine))
+        except Exception:
+            tilt_deg = 0.0
+        height = float(self.data.qpos[2]) if len(self.data.qpos) > 2 else 1.0
+        return tilt_deg, height
+
+    def _start_recovery(self) -> None:
+        """Swap in the get-up ONNX (identical 61D obs / 14D action contract).
+
+        Mirrors upstream episodic-behavior switching: zero the 13D command,
+        swap the inference session, keep the BAM delay history intact.
+        """
+        policy = self.policy
+        policy.head_offset = np.zeros_like(policy.head_offset)
+        policy.body_cmd = np.zeros_like(policy.body_cmd)
+        policy.current_policy = "standup"
+        policy.ort_session = self.recovery_session
+        policy.action_scale = float(
+            getattr(policy, "recovery_action_scale", self._walking_action_scale)
+        )
+        policy.set_vel_cmd(0.0, 0.0, 0.0)
+        policy.command = np.zeros(13, dtype=np.float32)
+        self.applied_velocity = (0.0, 0.0, 0.0)
+        self.recovering = True
+        self.recovery_started = time.monotonic()
+        self.upright_since = None
+        self.mode = "recovering"
+        self.fallen = False
+        self.fault = ""
+
+    def _end_recovery(self, success: bool) -> None:
+        policy = self.policy
+        policy.current_policy = "walking"
+        policy.ort_session = policy.walking_session
+        policy.action_scale = self._walking_action_scale
+        policy.set_vel_cmd(0.0, 0.0, 0.0)
+        self.applied_velocity = (0.0, 0.0, 0.0)
+        self.recovering = False
+        self.upright_since = None
+        self.mode = "standing"
+        if success:
+            self.fallen = False
+            self.fault = ""
+        else:
+            self.fallen = True
+            self.fault = "自动爬起失败，请按 H 复位"
+
+    def _advance_recovery(self) -> None:
+        action = np.asarray(self.policy.infer(), dtype=np.float32)
+        if not np.isfinite(action).all():
+            with self.lock:
+                self._end_recovery(success=False)
+                self.fault = "策略输出异常，请复位"
+            self._publish(stepped=False)
+            return
+        self.infer_policy.step_velocity_physics(
+            self.model, self.data, self.controller, self.policy, action
+        )
+        tilt_deg, height = self._pose_metrics()
+        now = time.monotonic()
+        with self.lock:
+            if not (math.isfinite(height) and math.isfinite(tilt_deg)):
+                self._end_recovery(success=False)
+                self.fault = "仿真数值异常，请复位"
+            elif (
+                tilt_deg < RECOVERY_UPRIGHT_TILT_DEG
+                and height > self.home_z - RECOVERY_UPRIGHT_HEIGHT_MARGIN_M
+            ):
+                if self.upright_since is None:
+                    self.upright_since = now
+                elif now - self.upright_since >= RECOVERY_UPRIGHT_HOLD_SECONDS:
+                    self._end_recovery(success=True)
+            else:
+                self.upright_since = None
+                if now - self.recovery_started > RECOVERY_TIMEOUT_SECONDS:
+                    self._end_recovery(success=False)
+        self._publish(stepped=True)
+
     def _advance(self) -> None:
         with self.lock:
+            recovering = self.recovering
             command = self.command
             current_mode = self.mode
+        if recovering:
+            self._advance_recovery()
+            return
         velocity = self._applied_velocity_for(command)
         if velocity != self.applied_velocity:
             self.applied_velocity = velocity
@@ -519,20 +728,17 @@ class RdkdinoSession:
             return
         self.infer_policy.step_velocity_physics(self.model, self.data, self.controller, self.policy, action)
 
-        tilt_deg = 0.0
-        try:
-            cosine = max(-1.0, min(1.0, float(self.data.xmat[self.trunk_id, 8])))
-            tilt_deg = math.degrees(math.acos(cosine))
-        except Exception:
-            tilt_deg = 0.0
-        height = float(self.data.qpos[2]) if len(self.data.qpos) > 2 else 1.0
+        tilt_deg, height = self._pose_metrics()
         with self.lock:
             if not (math.isfinite(height) and math.isfinite(tilt_deg)):
                 self.fallen = True
                 self.fault = "仿真数值异常，请复位"
             elif tilt_deg > FALL_TILT_DEG or height < FALL_HEIGHT_M:
-                self.fallen = True
-                self.fault = "检测到摔倒，请复位"
+                if self.recovery_session is not None:
+                    self._start_recovery()
+                else:
+                    self.fallen = True
+                    self.fault = "检测到摔倒，请复位"
         self._publish(stepped=True)
 
     def _run(self) -> None:
@@ -692,6 +898,7 @@ def create_session() -> Any:
         "sessionId": session.id,
         "controlHz": CONTROL_HZ,
         "policy": POLICY_FILENAME,
+        "recoveryPolicy": session.recovery_name,
         "jointNames": list(session.joint_names),
         "state": session.wait_for_state(None, 0),
     }

@@ -77,3 +77,6 @@ engines/*/eval-report.json
 .qoder/
 .workbuddy/
 *.miora
+
+# RDKDino recovery policies are trained artifacts (CC BY-NC-SA models, not distributed)
+services/rdkdino-web/policies/

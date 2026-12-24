@@ -61,6 +61,9 @@ echo "==> installing application code"
 install -d -m 0755 "$APP_DIR/current"
 install -m 0644 "$SOURCE_DIR/app.py" "$APP_DIR/current/app.py"
 
+echo "==> preparing recovery policy directory (drop standup-supine.onnx here)"
+install -d -m 0755 "$APP_DIR/policies"
+
 if ! id -u "$SERVICE_USER" >/dev/null 2>&1; then
   echo "==> creating service user $SERVICE_USER"
   useradd --system --home-dir "$APP_DIR" --shell /usr/sbin/nologin "$SERVICE_USER"

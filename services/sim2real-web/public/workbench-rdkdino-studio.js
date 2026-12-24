@@ -75,6 +75,7 @@ const rdkdinoStudio = {
     seq: 0,
     state: null,
     error: '',
+    recoveryPolicy: null,
     pollToken: 0,
     timer: null,
     cmd: { ...NEUTRAL_DRIVE },
@@ -448,7 +449,9 @@ function applyRdkdinoPhysicsState(state, options = {}) {
     syncRdkdinoJointInputs(state.qpos);
   }
   if (!holdPose && !options.keepPose) {
-    if (state.fallen) {
+    if (state.recovering || state.mode === 'recovering') {
+      setText('rdkdino-pose-label', uiText('自动爬起中…'));
+    } else if (state.fallen) {
       setText('rdkdino-pose-label', uiText('已摔倒 · 请复位姿态 (H)'));
     } else {
       const cmd = state.cmd || {};
@@ -559,6 +562,7 @@ async function connectRdkdinoPhysics() {
     physics.sessionId = created.sessionId;
     physics.seq = 0;
     physics.status = 'ready';
+    physics.recoveryPolicy = created.recoveryPolicy || health.recoveryPolicy || null;
     physics.lastSent = null;
     physics.cmd = { ...NEUTRAL_DRIVE };
     applyRdkdinoPhysicsState(created.state, { initial: true, keepPose: true });
@@ -595,7 +599,9 @@ function renderRdkdinoPhysicsMode() {
   const note = $('rdkdino-stage-mode-note');
   if (note) {
     if (ready) {
-      note.textContent = uiText('MuJoCo 物理仿真 · 上游 walking.onnx 策略 · 50 Hz');
+      note.textContent = physics.recoveryPolicy
+        ? uiText('MuJoCo 物理仿真 · walking.onnx + 摔倒自动爬起 · 50 Hz')
+        : uiText('MuJoCo 物理仿真 · 上游 walking.onnx 策略 · 50 Hz');
       note.dataset.state = 'physics';
     } else if (physics.status === 'checking') {
       note.textContent = uiText('正在连接 MuJoCo 物理仿真…');

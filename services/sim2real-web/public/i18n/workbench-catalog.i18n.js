@@ -70,6 +70,8 @@
     '使用自己的策略包': 'Use your own policy package',
     '站起': 'Stand up',
     '从倒地姿态站起并保持平衡（Mjlab-StandUp-Flat-RDK_Dino）': 'Stand up from a fallen pose and keep balance (Mjlab-StandUp-Flat-RDK_Dino)',
+    '仰卧爬起': 'Supine get-up',
+    '摔倒后背朝地时自动翻身爬起（Mjlab-StandUp-Supine-Flat-RDK_Dino）': 'Roll over and get up automatically when fallen on its back (Mjlab-StandUp-Supine-Flat-RDK_Dino)',
     '速度跟踪步态与转向控制（Mjlab-Velocity-Flat-RDK_Dino）': 'Velocity-tracking gait and steering control (Mjlab-Velocity-Flat-RDK_Dino)',
     '左脚踢球与动作衔接（Mjlab-BallKick-Left-Flat-RDK_Dino）': 'Left-foot ball kick and motion chaining (Mjlab-BallKick-Left-Flat-RDK_Dino)',
     '跌倒恢复': 'Fall recovery',

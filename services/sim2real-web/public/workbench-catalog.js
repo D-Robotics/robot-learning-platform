@@ -139,6 +139,10 @@ function uiText(source, params) {
       label: uiText('站起'),
       hint: uiText('从倒地姿态站起并保持平衡（Mjlab-StandUp-Flat-RDK_Dino）'),
     },
+    'rdkdino-standup-supine': {
+      label: uiText('仰卧爬起'),
+      hint: uiText('摔倒后背朝地时自动翻身爬起（Mjlab-StandUp-Supine-Flat-RDK_Dino）'),
+    },
     'rdkdino-walk': {
       label: uiText('行走'),
       hint: uiText('速度跟踪步态与转向控制（Mjlab-Velocity-Flat-RDK_Dino）'),
@@ -165,6 +169,7 @@ function uiText(source, params) {
 
   const RDKDINO_TASK_IDS = Object.freeze([
     'rdkdino-stand',
+    'rdkdino-standup-supine',
     'rdkdino-walk',
     'rdkdino-kick',
     'rdkdino-recover',
