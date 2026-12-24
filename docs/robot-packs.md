@@ -91,7 +91,7 @@
 | `workshop` | OriginMan：从舞蹈 Workshop 发起 | 409 `ROBOT_PACK_TRAINING_UNSUPPORTED` |
 | `unsupported` | 机型包没有平台可直接执行的引擎 | 409 `ROBOT_PACK_TRAINING_UNSUPPORTED` |
 
-起步模型由平台推导，不需要事先准备策略：机器人按 `custom` 产品线登记（公开平台对清单定义的机器人统一如此校验），契约维度取自任务包的适配器，并带一个只用于通过契约校验的占位制品。模型在账号下首次使用时创建、之后复用；任务包改动后与已有模型不一致时返回 `ROBOT_PACK_CONTRACT_MISMATCH`，不会拿旧契约继续训练。
+起步模型由平台推导，不需要事先准备策略：机器人按 `custom` 产品线登记（公开平台对清单定义的机器人统一如此校验），契约维度取自任务包的适配器，并带一个只用于通过契约校验的占位制品。模型按「机型 + 任务」隔离（modelId 含 taskId），在账号下首次使用时创建、之后复用；同一任务的任务包改动后与已有模型不一致时返回 `ROBOT_PACK_CONTRACT_MISMATCH`，不会拿旧契约继续训练。
 
 ```bash
 curl -X POST https://<host>/api/v1/duck/runs \

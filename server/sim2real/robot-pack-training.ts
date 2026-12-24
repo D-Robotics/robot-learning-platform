@@ -179,9 +179,14 @@ export function robotPackTrainingManifest(
     : null;
   const productId: Sim2RealRobotId = productProfile ? (robot.id as Sim2RealRobotId) : 'custom';
   const contractPrefix = productProfile?.contractIdPrefix || 'custom-policy-';
+  // The starting model is scoped by task: two tasks of one robot share the
+  // adapter contract but not the manifest (displayName/notes carry the task),
+  // so a robot-wide id would make every task after the first collide with the
+  // model the first one created (ROBOT_PACK_CONTRACT_MISMATCH).
+  const modelId = boundedId('', [...scope, taskId, 'ppo'], 64);
   const validation = validateSim2RealManifest({
     schemaVersion: 1,
-    modelId: boundedId('', [...scope, 'ppo'], 64),
+    modelId,
     displayName: label.slice(0, 120),
     version: MODEL_VERSION,
     robot: { id: productId, variant: robot.id.slice(0, 16) },
