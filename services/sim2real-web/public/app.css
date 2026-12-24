@@ -14059,6 +14059,144 @@ body[data-product='rdkdino'] [data-view-section='simulate'] .sim-layout {
   overflow-wrap: anywhere;
 }
 
+.rdkdino-joint-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rdkdino-joint-cn {
+  color: var(--muted-strong);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+}
+
+.rdkdino-joint input[type='range']:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.rdkdino-badge[data-state='physics'] {
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.rdkdino-badge[data-state='checking'],
+.rdkdino-badge[data-state='unavailable'] {
+  border-color: var(--line-strong);
+  color: var(--muted-strong);
+}
+
+.rdkdino-drive-pad {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.rdkdino-drive-btn {
+  padding: 10px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-radius-md);
+  background: var(--panel-soft);
+  color: var(--muted-strong);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.rdkdino-drive-btn:hover {
+  border-color: var(--accent);
+  color: var(--white);
+}
+
+.rdkdino-drive-btn.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.rdkdino-drive-forward {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.rdkdino-drive-left {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.rdkdino-drive-stop {
+  grid-column: 2;
+  grid-row: 2;
+}
+
+.rdkdino-drive-right {
+  grid-column: 3;
+  grid-row: 2;
+}
+
+.rdkdino-drive-back {
+  grid-column: 2;
+  grid-row: 3;
+}
+
+.rdkdino-recorder {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-radius-md);
+  background: var(--panel-soft);
+}
+
+.rdkdino-recorder-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.rdkdino-recorder-scrub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rdkdino-recorder-scrub input[type='range'] {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--accent);
+}
+
+.rdkdino-record-toggle.is-recording {
+  border-color: var(--amber-border);
+  background: var(--amber-soft);
+  color: var(--accent-text);
+}
+
+.rdkdino-rec-badge {
+  border-color: var(--amber-border);
+  background: var(--amber-soft);
+  color: var(--accent-text);
+}
+
+.studio-rdkdino-view[data-drive-mode='physics'] [data-rdkdino-kinematic-only] {
+  display: none;
+}
+
+.studio-rdkdino-view [data-rdkdino-physics-only] {
+  display: none;
+}
+
+.studio-rdkdino-view[data-drive-mode='physics'] [data-rdkdino-physics-only] {
+  display: inline;
+}
+
 @media (max-width: 1080px) {
   .studio-rdkdino-view {
     grid-template-columns: minmax(0, 1fr);

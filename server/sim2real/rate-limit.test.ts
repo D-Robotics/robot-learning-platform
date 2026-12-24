@@ -119,6 +119,20 @@ describe('rate limit configuration', () => {
     expect(isRateLimitExemptPath('/mujoco/microduck/')).toBe(false);
     expect(isRateLimitExemptPath('/mujoco-foo/api/sessions')).toBe(false);
   });
+
+  it('exempts the RDKDino physics bridge used by the 50 Hz state long-poll', () => {
+    for (const path of [
+      '/api/v1/duck/robots/rdkdino/physics/healthz',
+      '/api/v1/duck/robots/rdkdino/physics/sessions',
+      '/api/v1/duck/robots/rdkdino/physics/sessions/abc/state',
+      '/api/v1/duck/robots/rdkdino/physics/sessions/abc/cmd',
+    ]) {
+      expect(isRateLimitExemptPath(path)).toBe(true);
+    }
+    // The prefix is exact: lookalike paths and the display route stay limited.
+    expect(isRateLimitExemptPath('/api/v1/duck/robots/rdkdino/display')).toBe(false);
+    expect(isRateLimitExemptPath('/api/v1/duck/robots/rdkdino/physics')).toBe(false);
+  });
 });
 
 describe('rate limit middleware', () => {

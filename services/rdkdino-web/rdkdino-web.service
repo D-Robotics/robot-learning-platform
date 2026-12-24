@@ -1,0 +1,29 @@
+[Unit]
+Description=RDK Studio RDKDino MuJoCo Physics Service
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/opt/rdkdino-web/current/app.py
+ConditionPathExists=/opt/rdkdino-web/venv/bin/python
+
+[Service]
+Type=simple
+User=rdkdino
+Group=rdkdino
+WorkingDirectory=/opt/rdkdino-web/current
+Environment=RDK_RDKDINO_RL_DIR=/opt/rdkdino_rl
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=XDG_CACHE_HOME=/tmp/rdkdino-web-cache
+Environment=TORCH_HOME=/tmp/rdkdino-web-cache/torch
+# Listen on loopback only: the platform reaches it through its authenticated
+# bridge at /api/v1/duck/robots/rdkdino/physics/*, never from the browser.
+ExecStart=/opt/rdkdino-web/venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 18103 --workers 1
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

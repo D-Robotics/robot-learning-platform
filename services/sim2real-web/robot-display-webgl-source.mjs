@@ -8,7 +8,10 @@
  * with the same display contract works without code changes.
  *
  * Rendering is forward kinematics only: recorded joint positions are applied to
- * the body tree, no physics is stepped and no robot is driven.
+ * the body tree, no physics is stepped and no robot is driven. The same
+ * forward-kinematics loop drives the optional manual gait control (WASD-like
+ * drive input + one-shot kicks), so the workbench can offer interactive motion
+ * playback and 50 Hz pose recording without claiming a physics rollout.
  *
  * Bundled by `scripts/copy-server-assets.mjs` into `robot-display-webgl.js`
  * (IIFE, global `RobotDisplayWebGL`) because the workbench loads it on demand
@@ -51,6 +54,136 @@ export const VIEW_PRESETS = Object.freeze({
 });
 
 const MOTION_NAMES = Object.freeze(['home', 'stand', 'walk', 'kick', 'recover']);
+
+/**
+ * Manual drive tuning for the kinematic display. These are display speeds
+ * (m/s on the virtual floor), not actuator commands and not physics limits.
+ */
+export const DRIVE_TUNING = Object.freeze({
+  speed: 0.28,
+  boostSpeed: 0.55,
+  reverseFactor: 0.62,
+  turnRate: 2.1,
+  kickDuration: 2.2,
+});
+
+/** Mutable root/gait state for the manual drive loop. */
+export function createDriveState(baseQpos) {
+  return {
+    x: Number.isFinite(baseQpos?.[0]) ? baseQpos[0] : 0,
+    y: Number.isFinite(baseQpos?.[1]) ? baseQpos[1] : 0,
+    yaw: 0,
+    phase: 0,
+    forward: 0,
+    turn: 0,
+    kickRemaining: 0,
+    kickSide: 'left',
+  };
+}
+
+/** Yaw about the MuJoCo Z axis from a wxyz quaternion. */
+export function yawFromWxyz(w, x, y, z) {
+  return Math.atan2(
+    2 * ((w ?? 1) * (z ?? 0) + (x ?? 0) * (y ?? 0)),
+    1 - 2 * ((y ?? 0) ** 2 + (z ?? 0) ** 2),
+  );
+}
+
+/**
+ * Pose for one manual-drive state: root position + yaw quaternion plus a
+ * procedural gait. Feet slide slightly because nothing is solved dynamically;
+ * the workbench labels it as kinematic display.
+ */
+export function driveQpos(state, baseQpos, joints) {
+  const qpos = baseQpos.slice();
+  qpos[0] = state.x;
+  qpos[1] = state.y;
+  qpos[2] = Number.isFinite(baseQpos[2]) ? baseQpos[2] : 0;
+  qpos[3] = Math.cos(state.yaw / 2);
+  qpos[4] = 0;
+  qpos[5] = 0;
+  qpos[6] = Math.sin(state.yaw / 2);
+  const address = new Map(joints.map((joint) => [joint.name, joint.qposAddress]));
+  const home = new Map(joints.map((joint) => [joint.name, joint.home]));
+  const limit = (jointName) => JOINT_LIMITS[jointName] || DEFAULT_LIMIT;
+  const setOffset = (jointName, delta) => {
+    const index = address.get(jointName);
+    if (index === undefined) return;
+    qpos[index] = clamp(
+      (home.get(jointName) ?? 0) + delta,
+      limit(jointName)[0],
+      limit(jointName)[1],
+    );
+  };
+  const bump = (jointName, delta) => {
+    const index = address.get(jointName);
+    if (index === undefined) return;
+    const current = Number.isFinite(qpos[index]) ? qpos[index] : (home.get(jointName) ?? 0);
+    qpos[index] = clamp(current + delta, limit(jointName)[0], limit(jointName)[1]);
+  };
+
+  const moveAmp = Math.abs(state.forward);
+  const turnAmp = Math.abs(state.turn);
+  const strideAmp = clamp(Math.max(moveAmp, turnAmp * 0.85), 0, 1.25);
+  const direction = state.forward < 0 ? -1 : 1;
+  const phase = state.phase;
+  const stride = Math.sin(phase) * strideAmp * direction;
+  setOffset('left_hip_pitch', 0.34 * stride);
+  setOffset('right_hip_pitch', 0.34 * stride);
+  setOffset('left_knee', -0.42 * Math.max(0, Math.cos(phase)) * strideAmp);
+  setOffset('right_knee', -0.42 * Math.max(0, -Math.cos(phase)) * strideAmp);
+  setOffset('left_ankle', -0.16 * stride);
+  setOffset('right_ankle', -0.16 * stride);
+  setOffset('left_hip_roll', 0.1 * state.turn * strideAmp);
+  setOffset('right_hip_roll', 0.1 * state.turn * strideAmp);
+  setOffset('head_yaw', 0.2 * state.turn + 0.08 * Math.sin(phase * 0.5) * strideAmp);
+  qpos[2] += (0.008 * Math.abs(Math.sin(phase)) - 0.004) * strideAmp;
+
+  if (state.kickRemaining > 0) {
+    const cycle = clamp(
+      (DRIVE_TUNING.kickDuration - state.kickRemaining) / DRIVE_TUNING.kickDuration,
+      0,
+      1,
+    );
+    const windup = Math.sin(Math.PI * Math.min(1, cycle * 2.4));
+    const swing = Math.sin(Math.PI * clamp((cycle - 0.42) / 0.45, 0, 1));
+    const side = state.kickSide === 'right' ? 'right' : 'left';
+    const other = side === 'left' ? 'right' : 'left';
+    bump(`${side}_hip_pitch`, 0.55 * swing - 0.25 * windup);
+    bump(`${side}_knee`, -0.75 * windup + 0.55 * swing);
+    bump(`${side}_ankle`, -0.3 * swing);
+    bump(`${other}_hip_pitch`, -0.12 * windup);
+    bump(`${other}_knee`, 0.18 * windup);
+    bump('head_yaw', (side === 'left' ? -0.18 : 0.18) * windup);
+    qpos[2] += 0.01 * windup;
+  }
+  return qpos;
+}
+
+/**
+ * Advances the manual drive by `dt` seconds. Pure: returns the next state and
+ * qpos so the integration can be tested without a WebGL context.
+ */
+export function stepDrive(state, input, dt, baseQpos, joints) {
+  const step = clamp(Number.isFinite(dt) ? dt : 0, 0, 0.05);
+  const targetForward = clamp(Number(input?.forward) || 0, -1, 1);
+  const targetTurn = clamp(Number(input?.turn) || 0, -1, 1);
+  const blend = clamp(step * 9, 0, 1);
+  const next = { ...state };
+  next.forward += (targetForward - state.forward) * blend;
+  next.turn += (targetTurn - state.turn) * blend;
+  if (Math.abs(next.forward) < 0.004) next.forward = 0;
+  if (Math.abs(next.turn) < 0.004) next.turn = 0;
+  const speed = input?.boost ? DRIVE_TUNING.boostSpeed : DRIVE_TUNING.speed;
+  next.yaw += next.turn * DRIVE_TUNING.turnRate * step;
+  const travel = next.forward * speed * (next.forward < 0 ? DRIVE_TUNING.reverseFactor : 1) * step;
+  next.x += Math.cos(next.yaw) * travel;
+  next.y += Math.sin(next.yaw) * travel;
+  const effort = Math.max(Math.abs(next.forward), Math.abs(next.turn) * 0.85);
+  next.phase += step * Math.PI * 2 * (0.9 + 0.9 * effort) * (input?.boost ? 1.15 : 1);
+  if (next.kickRemaining > 0) next.kickRemaining = Math.max(0, next.kickRemaining - step);
+  return { state: next, qpos: driveQpos(next, baseQpos, joints) };
+}
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -285,6 +418,8 @@ export function createViewer(options) {
   key.shadow.camera.top = 0.7;
   key.shadow.camera.bottom = -0.7;
   key.shadow.bias = -0.0004;
+  key.target.position.set(0, 0.22, 0);
+  scene.add(key.target);
   scene.add(key);
   const rim = new THREE.DirectionalLight(0x7fb4ff, 1.25);
   rim.position.set(-1.8, 1.4, -1.6);
@@ -294,12 +429,12 @@ export function createViewer(options) {
   scene.add(fill);
 
   const floor = new THREE.Mesh(
-    new THREE.CircleGeometry(1.9, 64).rotateX(-Math.PI / 2),
+    new THREE.CircleGeometry(26, 64).rotateX(-Math.PI / 2),
     new THREE.ShadowMaterial({ opacity: 0.42 }),
   );
   floor.receiveShadow = true;
   scene.add(floor);
-  const grid = new THREE.GridHelper(3.6, 48, 0x33486a, 0x1c2b40);
+  const grid = new THREE.GridHelper(40, 160, 0x33486a, 0x1c2b40);
   grid.material.transparent = true;
   grid.material.opacity = 0.42;
   grid.position.y = 0.0005;
@@ -315,6 +450,15 @@ export function createViewer(options) {
   let currentQpos = baseQpos.slice();
   let motion = null;
   let motionStart = 0;
+  let manualDrive = false;
+  let driveInput = { forward: 0, turn: 0, boost: false };
+  let driveState = createDriveState(baseQpos);
+  let lastFrameAt = performance.now();
+  const rootAnchor = {
+    x: Number.isFinite(baseQpos[0]) ? baseQpos[0] : 0,
+    y: Number.isFinite(baseQpos[1]) ? baseQpos[1] : 0,
+  };
+  const followDelta = new THREE.Vector3();
   let disposed = false;
   let active = true;
   let lastPoseNotify = 0;
@@ -343,6 +487,40 @@ export function createViewer(options) {
         }
       }
     }
+    // Keep the moving robot inside the orbit target / shadow frustum. MuJoCo
+    // root (x, y, z) maps into the rotated robotRoot as three (x, z, -y).
+    const nextX = Number.isFinite(qpos[0]) ? qpos[0] : rootAnchor.x;
+    const nextY = Number.isFinite(qpos[1]) ? qpos[1] : rootAnchor.y;
+    const dx = nextX - rootAnchor.x;
+    const dy = nextY - rootAnchor.y;
+    if (dx !== 0 || dy !== 0) {
+      rootAnchor.x = nextX;
+      rootAnchor.y = nextY;
+      followDelta.set(dx, 0, -dy);
+      camera.position.add(followDelta);
+      controls.target.add(followDelta);
+      target.add(followDelta);
+      key.position.add(followDelta);
+      key.target.position.add(followDelta);
+      rim.position.add(followDelta);
+      fill.position.add(followDelta);
+    }
+  }
+
+  function syncDriveFromQpos(qpos) {
+    driveState = createDriveState(qpos);
+    if (Number.isFinite(qpos?.[3])) {
+      driveState.yaw = yawFromWxyz(qpos[3], qpos[4], qpos[5], qpos[6]);
+    }
+    driveState.forward = 0;
+    driveState.turn = 0;
+    driveState.kickRemaining = 0;
+    driveInput = { forward: 0, turn: 0, boost: false };
+  }
+
+  function resetDrive() {
+    driveState = createDriveState(baseQpos);
+    driveInput = { forward: 0, turn: 0, boost: false };
   }
 
   function frameRobot() {
@@ -397,11 +575,21 @@ export function createViewer(options) {
 
   renderer.setAnimationLoop(() => {
     if (disposed || !active) return;
+    const now = performance.now();
+    const dt = Math.min(0.05, Math.max(0, (now - lastFrameAt) / 1000));
+    lastFrameAt = now;
     resize();
-    if (motion) {
-      const elapsed = (performance.now() - motionStart) / 1000;
+    if (manualDrive) {
+      const step = stepDrive(driveState, driveInput, dt, baseQpos, joints);
+      driveState = step.state;
+      applyQpos(step.qpos);
+      if (onPose && now - lastPoseNotify > 66) {
+        lastPoseNotify = now;
+        onPose(currentQpos.slice());
+      }
+    } else if (motion) {
+      const elapsed = (now - motionStart) / 1000;
       applyQpos(motionQpos(motion, elapsed, baseQpos, joints));
-      const now = performance.now();
       if (onPose && now - lastPoseNotify > 66) {
         lastPoseNotify = now;
         onPose(currentQpos.slice());
@@ -481,6 +669,8 @@ export function createViewer(options) {
     setQpos(qpos) {
       if (disposed) return;
       motion = null;
+      manualDrive = false;
+      syncDriveFromQpos(qpos);
       applyQpos(qpos);
       onPose?.(currentQpos.slice());
     },
@@ -489,14 +679,80 @@ export function createViewer(options) {
       const next = currentQpos.slice();
       next[qposAddress] = value;
       motion = null;
+      manualDrive = false;
+      syncDriveFromQpos(next);
       applyQpos(next);
       onPose?.(currentQpos.slice());
     },
     getQpos() {
       return currentQpos.slice();
     },
+    /** Target input for the manual gait display: forward/turn in -1..1. */
+    setDrive(input) {
+      if (disposed) return;
+      if (!manualDrive) {
+        motion = null;
+        if (Number.isFinite(currentQpos[0]) || Number.isFinite(currentQpos[1])) {
+          driveState = createDriveState(currentQpos);
+          if (Number.isFinite(currentQpos[3])) {
+            driveState.yaw = yawFromWxyz(
+              currentQpos[3],
+              currentQpos[4],
+              currentQpos[5],
+              currentQpos[6],
+            );
+          }
+          driveState.forward = 0;
+          driveState.turn = 0;
+        }
+        manualDrive = true;
+      }
+      driveInput = {
+        forward: clamp(Number(input?.forward) || 0, -1, 1),
+        turn: clamp(Number(input?.turn) || 0, -1, 1),
+        boost: Boolean(input?.boost),
+      };
+      lastFrameAt = performance.now();
+    },
+    /** Smoothly brings manual drive input back to zero without leaving the pose. */
+    clearDrive() {
+      driveInput = { forward: 0, turn: 0, boost: false };
+    },
+    /** One-shot kick overlay on the manual gait (2.2 s cycle). */
+    kick(side) {
+      if (disposed) return;
+      if (!manualDrive) {
+        motion = null;
+        driveState = createDriveState(currentQpos);
+        manualDrive = true;
+      }
+      driveState.kickRemaining = DRIVE_TUNING.kickDuration;
+      driveState.kickSide = side === 'right' ? 'right' : 'left';
+      lastFrameAt = performance.now();
+    },
+    getPose() {
+      return {
+        qpos: currentQpos.slice(),
+        root: {
+          x: Number(currentQpos[0]) || 0,
+          y: Number(currentQpos[1]) || 0,
+          z: Number(currentQpos[2]) || 0,
+          yaw: yawFromWxyz(
+            currentQpos[3] ?? 1,
+            currentQpos[4] ?? 0,
+            currentQpos[5] ?? 0,
+            currentQpos[6] ?? 0,
+          ),
+        },
+        input: { ...driveInput },
+        mode: manualDrive ? 'drive' : motion ? 'motion' : 'pose',
+        motion,
+      };
+    },
     setMotion(name) {
       if (disposed) return;
+      manualDrive = false;
+      resetDrive();
       if (!name || name === 'home' || !MOTION_NAMES.includes(name)) {
         motion = null;
         applyQpos(baseQpos);
@@ -505,6 +761,7 @@ export function createViewer(options) {
       }
       motion = name;
       motionStart = performance.now();
+      lastFrameAt = motionStart;
     },
     stopMotion() {
       motion = null;
@@ -518,6 +775,7 @@ export function createViewer(options) {
     setView,
     setActive(value) {
       active = Boolean(value);
+      lastFrameAt = performance.now();
     },
     resize,
     dispose() {
@@ -544,4 +802,13 @@ export function createViewer(options) {
   return viewer;
 }
 
-export default { createViewer, collectJoints, VIEW_PRESETS };
+export default {
+  createViewer,
+  collectJoints,
+  VIEW_PRESETS,
+  DRIVE_TUNING,
+  createDriveState,
+  driveQpos,
+  stepDrive,
+  yawFromWxyz,
+};

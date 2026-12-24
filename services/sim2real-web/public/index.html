@@ -903,7 +903,8 @@
                   <div class="rdkdino-stage-badges" aria-hidden="true">
                     <span class="rdkdino-badge">14 DoF</span>
                     <span class="rdkdino-badge">50 Hz</span>
-                    <span class="rdkdino-badge" data-i18n="MuJoCo MJCF">MuJoCo MJCF</span>
+                    <span class="rdkdino-badge" id="rdkdino-physics-badge" data-i18n="运动学演示">运动学演示</span>
+                    <span class="rdkdino-badge rdkdino-rec-badge" id="rdkdino-rec-badge" data-i18n="● 录制中" hidden>● 录制中</span>
                   </div>
                   <div class="rdkdino-stage-status" id="rdkdino-stage-status" role="status" aria-live="polite">
                     <span class="rdkdino-spinner" aria-hidden="true"></span>
@@ -919,14 +920,14 @@
                   </div>
                   <div class="rdkdino-stage-foot">
                     <span id="rdkdino-pose-label" data-i18n="HOME 姿态">HOME 姿态</span>
-                    <span class="rdkdino-stage-foot-note" data-i18n="仅做运动学显示，不推进物理仿真">仅做运动学显示，不推进物理仿真</span>
+                    <span class="rdkdino-stage-foot-note" id="rdkdino-stage-mode-note" data-i18n="运动学演示 · 不推进物理仿真">运动学演示 · 不推进物理仿真</span>
                   </div>
                 </div>
                 <div class="panel rdkdino-joints-panel">
                   <div class="rdkdino-panel-head">
                     <div>
                       <h3 data-i18n="关节姿态">关节姿态</h3>
-                      <p class="small-note" data-i18n="拖动滑杆调整 14 个舵机关节，模型按官方 MJCF 运动学实时联动。">拖动滑杆调整 14 个舵机关节，模型按官方 MJCF 运动学实时联动。</p>
+                      <p class="small-note"><span data-rdkdino-kinematic-only data-i18n="拖动滑杆调整 14 个舵机关节，模型按官方 MJCF 运动学实时联动。">拖动滑杆调整 14 个舵机关节，模型按官方 MJCF 运动学实时联动。</span><span data-rdkdino-physics-only data-i18n="物理仿真模式下关节由 walking.onnx 策略驱动，滑杆实时显示当前关节姿态；按 H 复位。">物理仿真模式下关节由 walking.onnx 策略驱动，滑杆实时显示当前关节姿态；按 H 复位。</span></p>
                     </div>
                     <button class="button button-ghost button-small" id="rdkdino-reset-joints" type="button" data-i18n="恢复 HOME">恢复 HOME</button>
                   </div>
@@ -934,7 +935,40 @@
                 </div>
               </div>
               <aside class="rdkdino-rail">
-                <div class="panel rdkdino-card">
+                <div class="panel rdkdino-card" id="rdkdino-control-card">
+                  <h3 data-i18n="手动操控与录制">手动操控与录制</h3>
+                  <p class="small-note" data-i18n="W/S 前进后退、A/D 转向、Shift 加速、空格停止、H 复位姿态；物理仿真模式由 MuJoCo + walking.onnx 策略驱动，也可按住下方按钮操控。">W/S 前进后退、A/D 转向、Shift 加速、空格停止、H 复位姿态；物理仿真模式由 MuJoCo + walking.onnx 策略驱动，也可按住下方按钮操控。</p>
+                  <div class="rdkdino-drive-pad" role="group" aria-label="方向操控" data-i18n-aria-label="方向操控">
+                    <button class="rdkdino-drive-btn rdkdino-drive-forward" type="button" data-rdkdino-drive="forward" data-i18n="▲ 前进">▲ 前进</button>
+                    <button class="rdkdino-drive-btn rdkdino-drive-left" type="button" data-rdkdino-drive="left" data-i18n="◀ 左转">◀ 左转</button>
+                    <button class="rdkdino-drive-btn rdkdino-drive-stop" type="button" data-rdkdino-drive="stop" data-i18n="■ 停止">■ 停止</button>
+                    <button class="rdkdino-drive-btn rdkdino-drive-right" type="button" data-rdkdino-drive="right" data-i18n="右转 ▶">右转 ▶</button>
+                    <button class="rdkdino-drive-btn rdkdino-drive-back" type="button" data-rdkdino-drive="back" data-i18n="▼ 后退">▼ 后退</button>
+                  </div>
+                  <div class="rdkdino-motion-bar" role="group" aria-label="动作与加速" data-i18n-aria-label="动作与加速">
+                    <button class="rdkdino-motion-chip" type="button" data-rdkdino-drive="reset" data-i18n="复位姿态 (H)">复位姿态 (H)</button>
+                    <button class="rdkdino-motion-chip" type="button" data-rdkdino-drive="boost" data-i18n="加速 (Shift)">加速 (Shift)</button>
+                    <button class="rdkdino-motion-chip" type="button" data-rdkdino-drive="kick-left" data-rdkdino-kinematic-only data-i18n="左脚踢球 (Q)">左脚踢球 (Q)</button>
+                    <button class="rdkdino-motion-chip" type="button" data-rdkdino-drive="kick-right" data-rdkdino-kinematic-only data-i18n="右脚踢球 (E)">右脚踢球 (E)</button>
+                  </div>
+                  <div class="rdkdino-recorder">
+                    <div class="rdkdino-recorder-row">
+                      <button class="button button-primary button-small rdkdino-record-toggle" id="rdkdino-record-toggle" type="button" aria-pressed="false" disabled></button>
+                      <span class="small-note" id="rdkdino-record-status" role="status"></span>
+                    </div>
+                    <div class="rdkdino-recorder-row">
+                      <button class="button button-ghost button-small" id="rdkdino-replay-toggle" type="button" disabled></button>
+                      <button class="button button-ghost button-small" id="rdkdino-record-export" type="button" disabled></button>
+                      <button class="button button-ghost button-small" id="rdkdino-record-clear" type="button" disabled></button>
+                    </div>
+                    <div class="rdkdino-recorder-scrub" id="rdkdino-recorder-scrub-wrap" hidden>
+                      <input type="range" id="rdkdino-record-scrub" min="0" max="0" step="1" value="0" aria-label="回放时间轴" data-i18n-aria-label="回放时间轴">
+                      <span class="small-note" id="rdkdino-record-frame"></span>
+                    </div>
+                  </div>
+                  <p class="small-note" data-i18n="录制内容为 50 Hz 关节轨迹：物理仿真模式下是 MuJoCo + walking.onnx 策略的真实 rollout，运动学模式下是正运动学演示；均可回放并导出 JSONL。">录制内容为 50 Hz 关节轨迹：物理仿真模式下是 MuJoCo + walking.onnx 策略的真实 rollout，运动学模式下是正运动学演示；均可回放并导出 JSONL。</p>
+                </div>
+                <div class="panel rdkdino-card" data-rdkdino-kinematic-only>
                   <h3 data-i18n="示范动作">示范动作</h3>
                   <p class="small-note" data-i18n="选择任务对应的展示姿态，查看关节空间中的动作幅度；这是展示动画，不是策略推理结果。">选择任务对应的展示姿态，查看关节空间中的动作幅度；这是展示动画，不是策略推理结果。</p>
                   <div class="rdkdino-motion-bar" role="group" aria-label="示范动作" data-i18n-aria-label="示范动作">

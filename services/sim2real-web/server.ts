@@ -60,6 +60,7 @@ import {
   isConcurrencyLimitError,
 } from '../../server/sim2real/concurrency-control.js';
 import { createMujocoApiBridge } from '../../server/sim2real/mujoco-bridge.js';
+import { createRdkdinoPhysicsBridge } from '../../server/sim2real/rdkdino-physics-bridge.js';
 import { createResponseCompressionMiddleware } from '../../server/sim2real/response-compression.js';
 import { redactInternalError } from '../../server/sim2real/http-helpers.js';
 import { createSim2RealObservability } from '../../server/sim2real/observability.js';
@@ -1807,6 +1808,12 @@ export function createSim2RealWebApp(options: Sim2RealWebAppOptions = {}): Expre
   // existing route to persist the detected metadata. The sim2real router
   // itself only creates plans and runs the fixed preflight probe.
   app.use(createDeviceBoardDetectRouter(runOnDevice, { auth: studioSsoAuth }));
+  // RDKDino physics bridge: proxies the loopback Python physics service
+  // (services/rdkdino-web, CPU MuJoCo + upstream walking policy) so the 3D
+  // stage can stream real 50 Hz joint positions same-origin. Registered before
+  // the versioned API router so the dedicated prefix is never parsed as a
+  // business route (guest mode is allowed, like the display-asset routes).
+  app.all('/api/v1/duck/robots/rdkdino/physics/{*splat}', createRdkdinoPhysicsBridge());
   // Studio SSO is injected at the standalone composition root. The Sim2Real
   // business router only sees the auth port, so the product can be extracted
   // into another repository or paired with a native OIDC adapter later.
