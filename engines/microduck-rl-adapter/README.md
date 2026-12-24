@@ -65,6 +65,24 @@ RDK_MICRODUCK_RL_DIR=/root/microduck_rl
 * `RDK_MICRODUCK_RL_DIR` 不设时适配器会依次尝试 `~/microduck_rl`、`/opt/microduck_rl`；
 * 其他可选变量：`RDK_MICRODUCK_RL_UV`（uv 绝对路径）、`RDK_MICRODUCK_RL_FORCE_CPU`（调试用，把并行环境钳到 64）。
 
+### RDK Dino（`Hiwonder/rdkdino_rl`，同一适配器）
+
+RDK Dino 的机型包与任务包（`robots/rdkdino`、`tasks/rdkdino-*`）复用本适配器：上游仓库
+`Hiwonder/rdkdino_rl` 同样以包名 `mjlab_microduck` 提供 `uv run train <TASK_ID>` 与
+`uv run scripts/export.py`，任务注册表为 `Mjlab-*-RDK_Dino`（8 个任务），要求 Python
+3.12–3.13 与 CUDA。模型资产为 CC BY-NC-SA 4.0，平台仓库不分发，需在 GPU 主机单独拉取：
+
+```bash
+git clone https://github.com/Hiwonder/rdkdino_rl ~/rdkdino_rl
+cd ~/rdkdino_rl && uv sync
+export RDK_RDKDINO_RL_DIR=/root/rdkdino_rl   # 不设时尝试 ~/rdkdino_rl、/opt/rdkdino_rl
+```
+
+适配器按任务 id 选择仓库：`Mjlab-*-RDK_Dino` 走 `RDK_RDKDINO_RL_DIR`（或同时含
+`src/mjlab_microduck/rdk_dino/` 的 `RDK_MICRODUCK_RL_DIR` 组合 fork），其余走 MicroDuck 仓库。
+平台任务 id `rdkdino-walk/stand/kick/recover` 与任务包里的 `mjlabTask.upstreamTaskId` 都会
+解析到对应的上游任务；导出图同样过下面的导出一致性门。
+
 `GET /healthz` 会回报 `"engines":["default","microduck-rl"]`，工作台的引擎选择器据此点亮
 「microduck-rl · mjlab 并行物理（CUDA）」，未注册的 worker 上该选项是禁用并标注原因的。
 
@@ -192,7 +210,7 @@ X11 转发 / 远程桌面自己跑，要么用平台侧的等价物：
 
 | 现象 | 原因 / 处理 |
 | --- | --- |
-| 任务 `failed`，退出码 3 | 找不到上游仓库或 `uv`：检查 `RDK_MICRODUCK_RL_DIR` 与 `which uv` |
+| 任务 `failed`，退出码 3 | 找不到上游仓库或 `uv`：检查 `RDK_MICRODUCK_RL_DIR`（RDK Dino 任务为 `RDK_RDKDINO_RL_DIR`）与 `which uv` |
 | `training engine "microduck-rl" is not registered` | worker 没读到 `RDK_SIM2REAL_TRAIN_ENGINES_JSON`，重启 worker 后看 `/healthz` |
 | 上游报无 CUDA 设备 | worker 进程没拿到 GPU（`CUDA_VISIBLE_DEVICES` 被限制）；日志里会打印实际可见设备 |
 | 曲线为空但训练成功 | 上游换了 stdout 格式；对比 `training-summary.json.rewardCurve` 与任务目录里的原始输出 |

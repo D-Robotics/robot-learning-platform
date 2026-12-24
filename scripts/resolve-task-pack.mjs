@@ -163,8 +163,11 @@ export function resolveTaskPack(taskId, context = {}) {
 
   const decisionHz = Number(adapter.runtime?.decisionHz) || 10;
   const controlHz = Number(context.controlHz) || decisionHz;
-  const physicsTimestepSeconds = Number(context.physicsTimestepSeconds) || 0.02;
-  const decimation = Math.max(1, Math.round(controlHz * physicsTimestepSeconds));
+  const physicsTimestepSeconds =
+    Number(context.physicsTimestepSeconds) || Number(task.physicsTimestepSeconds) || 0.02;
+  // Physics steps per control step: (1 / controlHz) / physicsTimestepSeconds.
+  // 50 Hz over a 20 ms default step = 1; 50 Hz over a 5 ms step (RDK Dino) = 4.
+  const decimation = Math.max(1, Math.round(1 / (controlHz * physicsTimestepSeconds)));
 
   // Observation history stacking (the RPO-style "stack N past frames" policy
   // input). The frame layout stays the adapter's observationSize; the history
@@ -266,6 +269,7 @@ export function resolveTaskPack(taskId, context = {}) {
     evaluationConfig: task.evaluationConfig,
     qualityGate: task.qualityGate,
     microduckTask: task.microduckTask,
+    mjlabTask: task.mjlabTask,
     isaacTask: task.isaacTask,
     mjcfTask,
     ...(resolvedTaskId !== taskId ? { requestedTaskId: taskId, resolvedTaskId } : {}),

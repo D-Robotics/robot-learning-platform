@@ -35,6 +35,7 @@ Run it through the worker only:
   RDK_SIM2REAL_TRAIN_EXECUTABLE=<repo>/.venv/bin/python
   RDK_SIM2REAL_TRAIN_ARGS_JSON=["<abs>/engines/microduck-rl-adapter/adapter.py"]
   RDK_MICRODUCK_RL_DIR=<abs path to the microduck_rl checkout>
+  RDK_RDKDINO_RL_DIR=<abs path to the rdkdino_rl checkout (RDK_Dino tasks)>
 """
 
 from __future__ import annotations
@@ -76,6 +77,16 @@ KNOWN_TASKS = {
     "Mjlab-RollerSlope-Flat-MicroDuck",
     "Mjlab-RollerStandUp-Flat-MicroDuck",
     "Mjlab-Spin-Flat-MicroDuck",
+    # Hiwonder RDK Dino (Hiwonder/rdkdino_rl — same mjlab_microduck package,
+    # separate checkout because its MJCF/assets are CC BY-NC-SA 4.0).
+    "Mjlab-Velocity-Flat-RDK_Dino",
+    "Mjlab-StandUp-Flat-RDK_Dino",
+    "Mjlab-StandUp-Supine-Flat-RDK_Dino",
+    "Mjlab-SitStand-Flat-RDK_Dino",
+    "Mjlab-VelStand-Rough-RDK_Dino",
+    "Mjlab-GroundPick-Flat-RDK_Dino",
+    "Mjlab-BallKick-Left-Flat-RDK_Dino",
+    "Mjlab-BallKick-Right-Flat-RDK_Dino",
 }
 
 #: platform action-task id (request.taskId) -> upstream task id suffix.
@@ -95,6 +106,14 @@ TASK_BY_PLATFORM_ID = {
     "skate": "Mjlab-Velocity-Flat-MicroDuck-Rollers",
     "roller": "Mjlab-Velocity-Flat-MicroDuck-Rollers",
     "spin": "Mjlab-Spin-Flat-MicroDuck",
+    # RDK Dino packs (tasks/rdkdino-*.json) — the robot-specific prefix keeps
+    # them apart from the MicroDuck aliases above.
+    "rdkdino-walk": "Mjlab-Velocity-Flat-RDK_Dino",
+    "rdkdino-turn": "Mjlab-Velocity-Flat-RDK_Dino",
+    "rdkdino-velocity": "Mjlab-Velocity-Flat-RDK_Dino",
+    "rdkdino-stand": "Mjlab-StandUp-Flat-RDK_Dino",
+    "rdkdino-kick": "Mjlab-BallKick-Left-Flat-RDK_Dino",
+    "rdkdino-recover": "Mjlab-VelStand-Rough-RDK_Dino",
 }
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
@@ -157,23 +176,53 @@ def resolve_task_id(request: dict) -> str:
     model = request.get("model") if isinstance(request.get("model"), dict) else {}
     simulator = request.get("simulator") if isinstance(request.get("simulator"), dict) else {}
     training = request.get("training") if isinstance(request.get("training"), dict) else {}
+    task = request.get("task") if isinstance(request.get("task"), dict) else {}
+    mjlab_task = task.get("mjlabTask") if isinstance(task.get("mjlabTask"), dict) else {}
+    microduck_task = task.get("microduckTask") if isinstance(task.get("microduckTask"), dict) else {}
     for candidate in (
         training.get("taskId"),
         training.get("upstreamTaskId"),
         simulator.get("taskId"),
         model.get("taskId"),
+        # Resolved task packs carry their upstream id; the platform task id is
+        # an alias (microduck-walk / rdkdino-walk), not the trainer's task id.
+        mjlab_task.get("upstreamTaskId"),
+        microduck_task.get("upstreamTaskId"),
     ):
         text = str(candidate or "").strip()
         if text.startswith("Mjlab-"):
             return text
-    platform_id = str(request.get("taskId") or "").strip().lower()
+    platform_id = str(request.get("taskId") or task.get("id") or "").strip().lower()
+    if platform_id.startswith("microduck-"):
+        platform_id = platform_id[len("microduck-") :]
     template = TASK_BY_PLATFORM_ID.get(platform_id)
     if template:
         return template.format(terrain=terrain_of(request))
     return "Mjlab-Velocity-Flat-MicroDuck"
 
 
-def find_repo() -> Path | None:
+def is_rdk_dino_task(task_id: str) -> bool:
+    return str(task_id).endswith("-RDK_Dino")
+
+
+def find_repo(task_id: str = "") -> Path | None:
+    if is_rdk_dino_task(task_id):
+        for candidate in (env_path("RDK_RDKDINO_RL_DIR"), env_path("RDK_RDKDINO_RL_ROOT")):
+            if candidate and (candidate / "pyproject.toml").is_file():
+                return candidate
+        for candidate in (Path.home() / "rdkdino_rl", Path("/opt/rdkdino_rl")):
+            if (candidate / "pyproject.toml").is_file():
+                return candidate.resolve()
+        # A combined fork may live under the MicroDuck env var; only accept it
+        # when the checkout actually ships the RDK_Dino plugin.
+        for candidate in (env_path("RDK_MICRODUCK_RL_DIR"), env_path("RDK_MICRODUCK_RL_ROOT")):
+            if (
+                candidate
+                and (candidate / "pyproject.toml").is_file()
+                and (candidate / "src" / "mjlab_microduck" / "rdk_dino").is_dir()
+            ):
+                return candidate
+        return None
     for candidate in (env_path("RDK_MICRODUCK_RL_DIR"), env_path("RDK_MICRODUCK_RL_ROOT")):
         if candidate and (candidate / "pyproject.toml").is_file():
             return candidate
@@ -503,22 +552,32 @@ def main() -> None:
     if observation_size <= 0 or action_size <= 0:
         raise ValueError("contract.observationSize and contract.actionSize are required")
 
-    repo = find_repo()
+    task_id = resolve_task_id(request)
+    repo = find_repo(task_id)
     uv = find_uv()
     if repo is None or uv is None:
+        if is_rdk_dino_task(task_id):
+            deploy = (
+                "  git clone https://github.com/Hiwonder/rdkdino_rl ~/rdkdino_rl\n"
+                "  cd ~/rdkdino_rl && uv sync\n"
+                "  export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl\n"
+            )
+        else:
+            deploy = (
+                "  git clone https://github.com/pollen-robotics/microduck_rl ~/microduck_rl\n"
+                "  cd ~/microduck_rl && uv sync\n"
+                "  export RDK_MICRODUCK_RL_DIR=$HOME/microduck_rl\n"
+            )
         stderr(
             "[microduck-rl] REFUSED — upstream stack not found "
             "(repo={}, uv={}). Deploy it first:\n"
-            "  git clone https://github.com/pollen-robotics/microduck_rl ~/microduck_rl\n"
-            "  cd ~/microduck_rl && uv sync\n"
-            "  export RDK_MICRODUCK_RL_DIR=$HOME/microduck_rl\n"
-            "This adapter never fabricates a completed training run.".format(repo, uv)
+            "{}"
+            "This adapter never fabricates a completed training run.".format(repo, uv, deploy)
         )
         sys.exit(EXIT_MISSING_STACK)
 
     venv_python = repo / ".venv" / "bin" / "python"
     python = str(venv_python) if venv_python.is_file() else sys.executable
-    task_id = resolve_task_id(request)
     if task_id not in KNOWN_TASKS:
         stdout("task {} is not in the adapter's known list; the upstream registry decides".format(task_id))
 

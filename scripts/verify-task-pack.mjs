@@ -233,6 +233,33 @@ for (const taskId of ['microduck-stand', 'microduck-walk', 'microduck-kick', 'mi
   assert.ok(pack.microduckTask?.upstreamTaskId, `${taskId}: upstream task id`);
   assert.equal(pack.qualityGate?.gateOn, 'ciLowerBound', `${taskId}: quality gate`);
 }
+// RDK Dino packs follow the upstream Hiwonder/rdkdino_rl contract: 61D/14D,
+// 50 Hz over a 5 ms physics step (decimation 4), action_scale 1.0, and the
+// mjlab RDK_Dino task ids rather than the MicroDuck ones.
+for (const taskId of ['rdkdino-stand', 'rdkdino-walk', 'rdkdino-kick', 'rdkdino-recover']) {
+  const pack = resolveTaskPack(taskId);
+  const request = trainingRequestFor(pack, { profile: 'smoke' });
+  assert.equal(pack.kind, 'rdkdino-locomotion', `${taskId}: task kind`);
+  assert.equal(pack.recommendedEngine, 'microduck-rl', `${taskId}: engine recommendation`);
+  assert.equal(pack.adapter.actuator.kind, 'joint', `${taskId}: joint actuator`);
+  assert.equal(pack.adapter.policy.observationSize, 61, `${taskId}: observation size`);
+  assert.equal(pack.adapter.policy.actionSize, 14, `${taskId}: action size`);
+  assert.equal(pack.adapter.runtime.decisionHz, 50, `${taskId}: decision rate`);
+  assert.equal(request.contract.physicsTimestepSeconds, 0.005, `${taskId}: physics timestep`);
+  assert.equal(request.contract.decimation, 4, `${taskId}: decimation`);
+  assert.equal(request.contract.actionOutput, 'joint-position-offset', `${taskId}: action output`);
+  assert.deepEqual(
+    request.contract.actionScale,
+    { joint: 1, units: 'rad offset from home position' },
+    `${taskId}: action scale`,
+  );
+  assert.match(
+    pack.mjlabTask?.upstreamTaskId ?? '',
+    /-RDK_Dino$/,
+    `${taskId}: upstream mjlab task id`,
+  );
+  assert.equal(pack.qualityGate?.gateOn, 'ciLowerBound', `${taskId}: quality gate`);
+}
 // Observation-history stacking: the RPO-style pack must resolve into a
 // stacked contract (frames x frameWidth) with one layout entry per stacked
 // frame, pinned to the engine that implements the rolling-frame input. The

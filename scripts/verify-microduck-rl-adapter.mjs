@@ -45,6 +45,14 @@ assert.equal(probe.taskIds.walk, 'Mjlab-Velocity-Flat-MicroDuck');
 assert.equal(probe.taskIds.kick, 'Mjlab-BallKick-Flat-MicroDuck');
 assert.equal(probe.taskIds.roughSit, 'Mjlab-SitStand-Rough-MicroDuck');
 assert.equal(probe.taskIds.explicit, 'Mjlab-Spin-Flat-MicroDuck');
+// Workbench requests carry the platform task id (microduck-kick / rdkdino-walk)
+// and the resolved pack; both must land on the robot's own upstream task.
+assert.equal(probe.taskIds.microduckPrefixed, 'Mjlab-BallKick-Flat-MicroDuck');
+assert.equal(probe.taskIds.rdkdinoWalk, 'Mjlab-Velocity-Flat-RDK_Dino');
+assert.equal(probe.taskIds.rdkdinoStand, 'Mjlab-StandUp-Flat-RDK_Dino');
+assert.equal(probe.taskIds.rdkdinoKick, 'Mjlab-BallKick-Left-Flat-RDK_Dino');
+assert.equal(probe.taskIds.rdkdinoRecover, 'Mjlab-VelStand-Rough-RDK_Dino');
+assert.equal(probe.taskIds.rdkdinoPack, 'Mjlab-BallKick-Left-Flat-RDK_Dino');
 assert.equal(probe.taskIds.unknown, 'Mjlab-Velocity-Flat-MicroDuck');
 for (const id of Object.values(probe.taskIds)) {
   assert.match(id, /^Mjlab-[A-Za-z]+-/);

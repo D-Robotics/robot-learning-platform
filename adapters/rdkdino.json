@@ -5,7 +5,7 @@
   "board": {
     "platform": "external-gpu",
     "family": "rdkdino",
-    "model": "RDKDino（板卡与舵机总线待确认）"
+    "model": "RDK Dino（Hiwonder rdkdino_rl 官方 MJCF 契约）"
   },
   "actuator": {
     "kind": "joint",
@@ -15,7 +15,43 @@
   },
   "runtime": {
     "decisionHz": 50,
-    "actionProjection": "custom"
+    "actionProjection": "custom",
+    "actionOutput": "joint-position-offset",
+    "observationLayout": "rdkdino-61d-v1",
+    "jointNames": [
+      "left_hip_yaw",
+      "left_hip_roll",
+      "left_hip_pitch",
+      "left_knee",
+      "left_ankle",
+      "neck_pitch",
+      "head_pitch",
+      "head_yaw",
+      "head_roll",
+      "right_hip_yaw",
+      "right_hip_roll",
+      "right_hip_pitch",
+      "right_knee",
+      "right_ankle"
+    ],
+    "homePositionRad": [
+      -0.010737865515,
+      -0.073631077819,
+      -0.386563158547,
+      0.0,
+      0.386563158547,
+      0.411106851153,
+      0.349747619638,
+      0.0,
+      0.0,
+      0.010737865515,
+      0.073631077819,
+      0.386563158547,
+      0.0,
+      -0.386563158547
+    ],
+    "actionScaleRad": 1.0,
+    "commandVectorSize": 13
   },
   "safety": {
     "maxLinear": 0.05,
@@ -23,15 +59,15 @@
     "sensorStallSec": 0.2
   },
   "policy": {
-    "observationAdapterId": "rdkdino-observation-v1",
-    "actionAdapterId": "rdkdino-action-v1",
-    "observationSize": 1,
-    "actionSize": 1
+    "observationAdapterId": "rdkdino-61d-v1",
+    "actionAdapterId": "rdkdino-14d-joint-position-v1",
+    "observationSize": 61,
+    "actionSize": 14
   },
-  "capabilities": ["simulation-model", "3d-viewer"],
+  "capabilities": ["simulation-model", "mjlab-61d-14d", "50hz-control"],
   "provenance": {
     "kind": "template",
     "mock": true,
-    "note": "训练专用占位契约：尚未确认板卡、ROS 话题、关节名/限位与 home 位姿，因此不声明 ros 块，policy 维度为 1/1 占位；补齐硬件规格后应改用路径 a 的 joint-position-offset 契约，并同步更新 policy 维度与机型包。"
+    "note": "训练专用契约：61D 观测 / 14 路动作、50 Hz、action_scale=1.0、关节顺序与 HOME 取自 Hiwonder/rdkdino_rl 官方 MJCF 与 docs/rdk_dino_velocity_policy.md；平台侧尚未用该契约完成真实 GPU 训练与真机验收，保持 template/mock。"
   }
 }
