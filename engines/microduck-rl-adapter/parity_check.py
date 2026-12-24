@@ -4,8 +4,10 @@
 The platform's export gate proves the exported *graph* is well-formed; this
 checker proves the graph computes the same actions as the *checkpoint* it came
 from. It reconstructs the actor MLP straight from the checkpoint's state_dict
-(rsl_rl convention: an ELU stack named `actor.*` or `actor_mean.*`), feeds the
-same random observations to both, and reports the worst absolute error.
+(rsl_rl convention: an ELU stack named `actor.*`/`actor_mean.*`, or Hiwonder's
+RDK Dino runner `actor_state_dict` with `mlp.*` plus `obs_normalizer._mean/_std`
+— the normalizer is baked into the exported graph, so it is applied here too).
+Feeds the same random observations to both, and reports the worst absolute error.
 
 Deliberately upstream-free: it needs only torch + onnxruntime + numpy, so it
 runs in the worker venv right after export. When the state-dict layout is not
@@ -37,14 +39,14 @@ def _actor_layers(state_dict: dict) -> list[tuple]:
     "cannot check", not as success.
     """
     prefix = None
-    for candidate in ("actor.", "actor_mean.", "actor_net."):
+    for candidate in ("actor.", "actor_mean.", "actor_net.", "mlp."):
         keys = [key for key in state_dict if key.startswith(candidate)]
         if keys:
             prefix = candidate
             break
     if prefix is None:
         raise LookupError(
-            "no actor layer keys found (looked for actor./actor_mean./actor_net.); got: "
+            "no actor layer keys found (looked for actor./actor_mean./actor_net./mlp.); got: "
             + ", ".join(sorted(state_dict)[:12])
         )
     # torch Sequential indices are non-consecutive (activations sit between
@@ -94,10 +96,22 @@ def check_parity(checkpoint_path: Path, onnx_path: Path, *, samples: int = 32,
     import onnxruntime as ort
 
     checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
-    state_dict = checkpoint.get("model_state_dict", checkpoint.get("model", checkpoint))
+    state_dict = None
+    if isinstance(checkpoint, dict):
+        # rsl_rl's OnPolicyRunner stores model_state_dict (actor.* layer
+        # names); RDK Dino's custom runners store actor_state_dict (mlp.* plus
+        # the baked-in obs_normalizer buffers). Accept both, never guess.
+        for key in ("model_state_dict", "actor_state_dict", "model", "actor"):
+            candidate = checkpoint.get(key)
+            if candidate is not None and hasattr(candidate, "keys"):
+                state_dict = candidate
+                break
+    if state_dict is None:
+        state_dict = checkpoint
     if not hasattr(state_dict, "keys"):
         raise LookupError(f"checkpoint has no state_dict-like payload (type {type(state_dict).__name__})")
-    layers = _actor_layers(dict(state_dict))
+    state_dict = dict(state_dict)
+    layers = _actor_layers(state_dict)
     obs_dim = layers[0][0].shape[1]
     action_dim = layers[-1][0].shape[0]
 
@@ -110,8 +124,32 @@ def check_parity(checkpoint_path: Path, onnx_path: Path, *, samples: int = 32,
 
     rng = np.random.default_rng(seed)
     observations = rng.normal(0.0, 0.5, (samples, obs_dim)).astype(np.float32)
-    reference = _torch_forward(layers, observations)
-    exported = session.run([output_name], {input_name: observations})[0]
+    # Upstream exports actor(normalizer(obs)) whenever the checkpoint carries
+    # EmpiricalNormalization buffers (mjlab's obs_normalization=True). The
+    # normalizer is part of the graph, so the checkpoint-side reference must
+    # apply it too — using rsl_rl's default eps=1e-2 when no eps is stored.
+    mean = state_dict.get("obs_normalizer._mean")
+    std = state_dict.get("obs_normalizer._std")
+    normalized = observations
+    if mean is not None and std is not None:
+        mean_np = mean.detach().cpu().float().numpy().reshape(1, -1)
+        std_np = std.detach().cpu().float().numpy().reshape(1, -1)
+        normalized = (observations - mean_np) / (std_np + 1e-2)
+    reference = _torch_forward(layers, normalized.astype(np.float32))
+    input_shape = vector_inputs[0].shape
+    # Some exporters (RDK Dino runner) emit a fixed batch-1 input instead of a
+    # dynamic batch axis; probe the batch as-is when allowed, else loop.
+    fixed_batch_one = bool(input_shape) and input_shape[0] == 1
+    if fixed_batch_one:
+        exported = np.concatenate(
+            [
+                session.run([output_name], {input_name: observations[i : i + 1]})[0]
+                for i in range(samples)
+            ],
+            axis=0,
+        )
+    else:
+        exported = session.run([output_name], {input_name: observations})[0]
     if exported.shape != reference.shape:
         raise LookupError(f"output shape {exported.shape} != checkpoint actor shape {reference.shape}")
     worst = float(np.max(np.abs(exported - reference)))

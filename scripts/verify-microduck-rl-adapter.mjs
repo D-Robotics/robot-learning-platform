@@ -141,6 +141,7 @@ assert.equal(probe.experiments.emptyDirHasNoCheckpoint, true);
 assert.deepEqual(probe.exportCommand, [
   '/usr/local/bin/uv',
   'run',
+  '--no-sync',
   'scripts/export.py',
   'Mjlab-Velocity-Flat-MicroDuck',
   '--checkpoint-file',

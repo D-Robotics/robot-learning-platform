@@ -62,6 +62,8 @@ RDK_MICRODUCK_RL_DIR=/root/microduck_rl
 
 * 两个 `executable` 必须是**绝对路径**（worker 强制，且不走 shell）；
 * `microduck-rl` 引擎用的是 microduck_rl 自己的 venv python，适配器再由它调 `uv run`；
+  适配器固定用 `uv run --no-sync train/export`：依赖只在部署时 `uv sync` 一次，训练任务
+  启动不再访问包索引（避免慢网/断网时卡在同步上）；
 * `RDK_MICRODUCK_RL_DIR` 不设时适配器会依次尝试 `~/microduck_rl`、`/opt/microduck_rl`；
 * 其他可选变量：`RDK_MICRODUCK_RL_UV`（uv 绝对路径）、`RDK_MICRODUCK_RL_FORCE_CPU`（调试用，把并行环境钳到 64）。
 

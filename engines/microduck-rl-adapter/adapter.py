@@ -36,6 +36,10 @@ Run it through the worker only:
   RDK_SIM2REAL_TRAIN_ARGS_JSON=["<abs>/engines/microduck-rl-adapter/adapter.py"]
   RDK_MICRODUCK_RL_DIR=<abs path to the microduck_rl checkout>
   RDK_RDKDINO_RL_DIR=<abs path to the rdkdino_rl checkout (RDK_Dino tasks)>
+
+``uv run --no-sync`` is deliberate: the operator runs ``uv sync`` once when
+deploying the checkout, and a training job must not re-hit the package index
+(or stall on a slow one) before training starts.
 """
 
 from __future__ import annotations
@@ -449,6 +453,7 @@ def export_command(uv: str, task_id: str, checkpoint: Path, onnx_path: Path) -> 
     return [
         uv,
         "run",
+        "--no-sync",
         "scripts/export.py",
         task_id,
         "--checkpoint-file",
@@ -603,6 +608,7 @@ def main() -> None:
     command = [
         uv,
         "run",
+        "--no-sync",
         "train",
         task_id,
         "--env.scene.num-envs",
