@@ -2416,7 +2416,7 @@ export function createSim2RealRouter(
   registerSim2RealRobotViewerRoutes(router, { api, auth, noStore, requestOwner });
   // Robot display assets for the browser viewer (upstream kinematics JSON + GLB
   // served same-origin from a checkout named by an environment variable).
-  registerSim2RealRobotDisplayRoutes(router, { api, auth, noStore, requestOwner });
+  registerSim2RealRobotDisplayRoutes(router, { api, noStore });
 
   registerSim2RealAuditRoutes(
     router,

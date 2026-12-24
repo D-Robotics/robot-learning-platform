@@ -7,7 +7,6 @@ import express, { Router as createRouter } from 'express';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { RobotPackCatalog } from '../sim2real/robot-pack-catalog.js';
-import { LOCAL_SIM2REAL_AUTH, type Sim2RealAuthPort } from '../sim2real/sim2real-auth.js';
 import {
   ROBOT_DISPLAY_LIMITS,
   ROBOT_DISPLAY_ROUTE_PATHS,
@@ -109,12 +108,6 @@ async function harness(
     glb?: Buffer | null;
     env?: NodeJS.ProcessEnv;
     summaryViewer?: string;
-    auth?: Sim2RealAuthPort;
-    requestOwner?: (
-      request: express.Request,
-      response: express.Response,
-      auth: Sim2RealAuthPort,
-    ) => string | undefined | null;
   } = {},
 ): Promise<Harness> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'rdk-robot-display-'));
@@ -148,24 +141,12 @@ async function harness(
     externalTaskFiles: [],
   } as unknown as RobotPackCatalog;
   const env: NodeJS.ProcessEnv = options.env ?? { [ENV_NAME]: checkout };
-  const auth = options.auth ?? LOCAL_SIM2REAL_AUTH;
-  const requestOwner =
-    options.requestOwner ??
-    ((request, response, port) => {
-      if (port.isMultiUserDeployment() && !port.resolvePrincipal(request)) {
-        response.status(401).json({ ok: false, code: 'AUTH_REQUIRED' });
-        return null;
-      }
-      return undefined;
-    });
 
   const app = express();
   const router = createRouter();
   registerSim2RealRobotDisplayRoutes(router, {
     api: (suffix) => `/api/v1/duck${suffix}`,
-    auth,
     noStore: (response) => response.setHeader('Cache-Control', 'no-store'),
-    requestOwner,
     loadPacks: () => catalog,
     env,
     homeDir: () => home,
@@ -347,17 +328,23 @@ describe('robot display routes — manifest', () => {
     expect(((await malformed.json()) as { code: string }).code).toBe('SIM2REAL_INVALID_ROBOT_ID');
   });
 
-  it('stops before serving when the owner check rejects the request', async () => {
-    const auth: Sim2RealAuthPort = {
-      isMultiUserDeployment: () => true,
-      resolvePrincipal: () => null,
-      resolveAccessToken: () => null,
+  it('serves read-only display assets without an authenticated owner (guest workbench)', async () => {
+    // The workbench lets visitors simulate as guests; the 3D display must load
+    // for them too. The routes expose no owner-scoped data and accept no paths.
+    const { request } = await harness();
+    const manifest = await request(manifestPath);
+    expect(manifest.status).toBe(200);
+    const body = (await manifest.json()) as {
+      available: boolean;
+      display: { glb: { url: string } };
     };
-    const { request } = await harness({ auth });
-    const response = await request(manifestPath);
-    expect(response.status).toBe(401);
-    const body = (await response.json()) as { ok: boolean };
-    expect(body.ok).toBe(false);
+    expect(body.available).toBe(true);
+    expect(body.display.glb.url).toBe(glbPath);
+    const glb = await request(glbPath);
+    expect(glb.status).toBe(200);
+    expect(Buffer.from(await glb.arrayBuffer())).toEqual(GLB_BYTES);
+    const notFound = await request('/api/v1/duck/robots/nosuch/display/glb');
+    expect(notFound.status).toBe(404);
   });
 });
 
