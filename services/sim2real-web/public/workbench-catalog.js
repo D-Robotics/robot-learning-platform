@@ -53,6 +53,14 @@ function uiText(source, params) {
       contractId: 'rdk-duck-policy-v1',
       simulatorPath: '',
     },
+    rdkdino: {
+      id: 'rdkdino',
+      displayName: 'RDKDino',
+      projectName: uiText('RDKDino · 双足恐龙机器人'),
+      kitName: uiText('RDKDino 14 舵机双足机器人'),
+      contractId: 'rdkdino-policy-v1',
+      simulatorPath: '',
+    },
     custom: {
       id: 'custom',
       displayName: uiText('通用 RDK 设备'),
@@ -127,6 +135,22 @@ function uiText(source, params) {
       scene: uiText('6 鸭 · 双方各 3 · 双球门 · GPU 并行'),
     },
     custom: { label: uiText('自定义动作'), hint: uiText('使用自己的策略包') },
+    'rdkdino-stand': {
+      label: uiText('站起'),
+      hint: uiText('从倒地姿态站起并保持平衡（Mjlab-StandUp-Flat-RDK_Dino）'),
+    },
+    'rdkdino-walk': {
+      label: uiText('行走'),
+      hint: uiText('速度跟踪步态与转向控制（Mjlab-Velocity-Flat-RDK_Dino）'),
+    },
+    'rdkdino-kick': {
+      label: uiText('踢球'),
+      hint: uiText('左脚踢球与动作衔接（Mjlab-BallKick-Left-Flat-RDK_Dino）'),
+    },
+    'rdkdino-recover': {
+      label: uiText('跌倒恢复'),
+      hint: uiText('粗糙地形速度跟踪与站起恢复（Mjlab-VelStand-Rough-RDK_Dino）'),
+    },
     'goal-navigation': { label: uiText('目标导航'), hint: uiText('基于 odom/IMU 的目标点导航') },
     'visual-twist': { label: uiText('视觉跟随'), hint: uiText('相机观测到线速度/角速度') },
     'data-collection': { label: uiText('数据采集'), hint: uiText('同步记录图像、状态和动作') },
@@ -139,6 +163,13 @@ function uiText(source, params) {
     'custom',
   ]);
 
+  const RDKDINO_TASK_IDS = Object.freeze([
+    'rdkdino-stand',
+    'rdkdino-walk',
+    'rdkdino-kick',
+    'rdkdino-recover',
+  ]);
+
   const TASK_OPTION_GROUPS = Object.freeze([
     { label: uiText('基础动作'), ids: ['walk', 'turn', 'sit', 'recover', 'kick'] },
     {
@@ -147,6 +178,27 @@ function uiText(source, params) {
     },
     { label: uiText('足球 · 引擎侧场景'), match: (id) => id.startsWith('football-') },
   ]);
+
+  function taskIdsForProduct(productId) {
+    if (productId === 'originbot') return ORIGINBOT_TASK_IDS;
+    if (productId === 'rdkdino') return RDKDINO_TASK_IDS;
+    return Object.keys(ACTION_TASKS).filter(
+      (id) => !ORIGINBOT_TASK_IDS.includes(id) && !RDKDINO_TASK_IDS.includes(id),
+    );
+  }
+
+  function defaultTaskForProduct(productId) {
+    if (productId === 'originbot') return 'goal-navigation';
+    if (productId === 'rdkdino') return 'rdkdino-walk';
+    return 'walk';
+  }
+
+  function missingModelCopy(productId) {
+    if (productId === 'rdk-duck') return uiText('暂无 RDK Duck 模型 · 请导入 manifest');
+    if (productId === 'originbot') return uiText('暂无 OriginBot 模型 · 请导入 manifest');
+    if (productId === 'rdkdino') return uiText('暂无 RDKDino 模型 · 可在仿真视图直接发起训练');
+    return uiText('暂无模型');
+  }
 
   function taskEngineRequirement(taskId) {
     if (taskId.startsWith('football-')) return 'microduck-football';
@@ -161,7 +213,11 @@ function uiText(source, params) {
     MICRODUCK_CONTROLS,
     ACTION_TASKS,
     ORIGINBOT_TASK_IDS,
+    RDKDINO_TASK_IDS,
     TASK_OPTION_GROUPS,
     taskEngineRequirement,
+    taskIdsForProduct,
+    defaultTaskForProduct,
+    missingModelCopy,
   });
 })(typeof globalThis !== 'undefined' ? globalThis : window);

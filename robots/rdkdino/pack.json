@@ -17,7 +17,21 @@
   "tasks": ["rdkdino-stand", "rdkdino-walk", "rdkdino-kick", "rdkdino-recover"],
   "engines": ["microduck-rl"],
   "training": { "entry": "robot-pack", "taskId": "rdkdino-walk", "engine": "microduck-rl" },
-  "viewer": { "kind": "none" },
+  "viewer": {
+    "kind": "webgl-display",
+    "display": {
+      "env": "RDK_RDKDINO_RL_DIR",
+      "fallbacks": ["~/rdkdino_rl", "/opt/rdkdino_rl"],
+      "root": "src/mjlab_microduck/rdk_dino/robot/rdk_dino/display",
+      "kinematics": "robot_kinematics.json",
+      "glb": "robot_visual.glb",
+      "homeQpos": [
+        0, 0, 0.115154452338, 1, 0, 0, 0, -0.010737865515, -0.073631077819, -0.386563158547, 0.0,
+        0.386563158547, 0.411106851153, 0.349747619638, 0.0, 0.0, 0.010737865515, 0.073631077819,
+        0.386563158547, 0.0, -0.386563158547
+      ]
+    }
+  },
   "board": {
     "runtime": "none",
     "note": "板端为 RDK X5 + 总线舵机（robotd IPC / robotctl，不是 ROS 话题）；平台只做训练契约，不驱动真机，也不产生可部署制品。"

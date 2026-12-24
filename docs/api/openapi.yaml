@@ -856,6 +856,52 @@ paths:
           content: { video/mp4: { schema: { type: string, format: binary } } }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { description: Unknown robot, or the replay has not been rendered or no longer matches its digest. }
+  /api/v1/duck/robots/{robotId}/display:
+    get:
+      tags: [workspace]
+      summary: Describe a robot pack's browser display assets (kinematics JSON and GLB)
+      description: >-
+        Read-only. Re-reads the pack's validated `viewer.display` declaration and
+        resolves the upstream display assets on the service host (environment
+        variable, then declared fallbacks). Kinematics JSON is shape-checked and
+        projected onto known fields; the GLB is described with size and digest
+        and served by the sibling route. A robot without display assets answers
+        200 with available=false and one actionable reason. See
+        docs/robot-packs.md.
+      operationId: getRobotDisplay
+      parameters:
+        - in: path
+          name: robotId
+          required: true
+          schema: { type: string, pattern: "^[a-z][a-z0-9-]{1,63}$" }
+      responses:
+        "200": { description: Display assets available, or an unavailable reason. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+        "404": { description: Unknown robot, or a pack that failed validation. }
+  /api/v1/duck/robots/{robotId}/display/glb:
+    get:
+      tags: [workspace]
+      summary: GLB mesh file of a robot pack's browser display assets
+      description: >-
+        Read-only. Streams the declared GLB only when it is a regular file inside
+        the realpath of the declared display directory and within the size budget.
+        Carries a digest ETag (If-None-Match answers 304) and supports single
+        byte ranges (206).
+      operationId: getRobotDisplayGlb
+      parameters:
+        - in: path
+          name: robotId
+          required: true
+          schema: { type: string, pattern: "^[a-z][a-z0-9-]{1,63}$" }
+      responses:
+        "200":
+          description: GLB bytes; single byte ranges supported (206).
+          content: { model/gltf-binary: { schema: { type: string, format: binary } } }
+        "304": { description: Unchanged (If-None-Match matched the digest ETag). }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+        "404": { description: Unknown robot, or display assets missing/unreadable. }
   /api/v1/duck/datasets:
     get:
       tags: [workspace]

@@ -34,6 +34,7 @@ import { registerSim2RealBlobRoutes } from './sim2real-blob-routes.js';
 import { registerSim2RealRobotInspectRoutes } from './sim2real-robot-inspect-routes.js';
 import { registerSim2RealCatalogBridgeRoutes } from './sim2real-catalog-bridge-routes.js';
 import { registerSim2RealRobotViewerRoutes } from './sim2real-robot-viewer-routes.js';
+import { registerSim2RealRobotDisplayRoutes } from './sim2real-robot-display-routes.js';
 import { registerOriginmanRunMediaRoutes } from './originman-run-media-routes.js';
 import { registerSim2RealRunOperationsRoutes } from './sim2real-run-operations-routes.js';
 import { registerSim2RealRunsRoutes } from './sim2real-runs-routes.js';
@@ -485,7 +486,9 @@ function safeMode(value: unknown): Sim2RealDeploymentMode | null {
 }
 
 function requestedProduct(value: unknown): Sim2RealRobotId {
-  return value === 'rdk-duck' || value === 'originbot' ? value : 'microduck';
+  return typeof value === 'string' && Object.hasOwn(SIM2REAL_PRODUCT_PROFILES, value)
+    ? (value as Sim2RealRobotId)
+    : 'microduck';
 }
 
 function ownerKey(owner: string | undefined): string | null {
@@ -871,6 +874,7 @@ function availableContractsFor(models: readonly Sim2RealModelRecord[]): {
     'rdk-duck': [],
     originbot: [],
     originman: [],
+    rdkdino: [],
     custom: [],
   };
   const byKey = new Map<string, Sim2RealAvailableContract>();
@@ -2410,6 +2414,9 @@ export function createSim2RealRouter(
   // Robot-agnostic 3D viewer: renders a validated robot pack's MuJoCo model offline
   // (docs/robot-viewer.md). Read-only; the client sends ids only, never a path.
   registerSim2RealRobotViewerRoutes(router, { api, auth, noStore, requestOwner });
+  // Robot display assets for the browser viewer (upstream kinematics JSON + GLB
+  // served same-origin from a checkout named by an environment variable).
+  registerSim2RealRobotDisplayRoutes(router, { api, auth, noStore, requestOwner });
 
   registerSim2RealAuditRoutes(
     router,

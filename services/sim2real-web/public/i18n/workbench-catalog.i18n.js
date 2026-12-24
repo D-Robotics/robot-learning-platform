@@ -6,6 +6,8 @@
     'OriginMan · 人形机器人': 'OriginMan · Humanoid robot',
     'OriginMan 人形机器人': 'OriginMan humanoid robot',
     'RDK X5 + 配件套件': 'RDK X5 + accessory kit',
+    'RDKDino · 双足恐龙机器人': 'RDKDino · Bipedal dinosaur robot',
+    'RDKDino 14 舵机双足机器人': 'RDKDino 14-servo bipedal robot',
     '通用 RDK 设备': 'Generic RDK device',
     '通用 RDK 设备 · 自定义契约': 'Generic RDK device · Custom contract',
     '任意 RDK 板卡 + 差速底盘/自定义执行器': 'Any RDK board + differential-drive chassis/custom actuator',
@@ -66,6 +68,12 @@
     '6 鸭 · 双方各 3 · 双球门 · GPU 并行': '6 ducks · 3 per side · two goals · GPU parallel',
     '自定义动作': 'Custom motion',
     '使用自己的策略包': 'Use your own policy package',
+    '站起': 'Stand up',
+    '从倒地姿态站起并保持平衡（Mjlab-StandUp-Flat-RDK_Dino）': 'Stand up from a fallen pose and keep balance (Mjlab-StandUp-Flat-RDK_Dino)',
+    '速度跟踪步态与转向控制（Mjlab-Velocity-Flat-RDK_Dino）': 'Velocity-tracking gait and steering control (Mjlab-Velocity-Flat-RDK_Dino)',
+    '左脚踢球与动作衔接（Mjlab-BallKick-Left-Flat-RDK_Dino）': 'Left-foot ball kick and motion chaining (Mjlab-BallKick-Left-Flat-RDK_Dino)',
+    '跌倒恢复': 'Fall recovery',
+    '粗糙地形速度跟踪与站起恢复（Mjlab-VelStand-Rough-RDK_Dino）': 'Velocity tracking and stand-up recovery on rough terrain (Mjlab-VelStand-Rough-RDK_Dino)',
     '目标导航': 'Goal navigation',
     '基于 odom/IMU 的目标点导航': 'Goal-point navigation based on odom/IMU',
     '视觉跟随': 'Visual following',
@@ -75,6 +83,10 @@
     '基础动作': 'Basic motions',
     '循环策略 · 引擎侧场景': 'Recurrent policy · engine-side scene',
     '足球 · 引擎侧场景': 'Soccer · engine-side scene',
+    '暂无 RDK Duck 模型 · 请导入 manifest': 'No RDK Duck model yet · Import a manifest',
+    '暂无 OriginBot 模型 · 请导入 manifest': 'No OriginBot model yet · Import a manifest',
+    '暂无 RDKDino 模型 · 可在仿真视图直接发起训练': 'No RDKDino model yet · start training from the simulation view',
+    '暂无模型': 'No model yet',
   };
   if (typeof module === 'object' && module.exports) module.exports = messages;
   if (root.SimI18n) root.SimI18n.register('en', messages);

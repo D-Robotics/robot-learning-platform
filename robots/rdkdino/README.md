@@ -8,7 +8,7 @@
 
 | 文件 | 说明 |
 | --- | --- |
-| `pack.json` | 机型包清单：`form=legged`、模型 `source=upstream`、`tasks=rdkdino-{stand,walk,kick,recover}`、`engines=["microduck-rl"]`、`training.entry=robot-pack`、`verification=template` |
+| `pack.json` | 机型包清单：`form=legged`、模型 `source=upstream`、`tasks=rdkdino-{stand,walk,kick,recover}`、`engines=["microduck-rl"]`、`training.entry=robot-pack`、`verification=template`、`viewer.kind=webgl-display`（声明上游展示资产位置与 HOME 姿态） |
 | `adapters/rdkdino.json` | 训练契约：61D 观测 / 14 路关节位置偏移动作、50 Hz、`action_scale=1.0`、关节顺序与 HOME 取自官方 MJCF |
 | `tasks/rdkdino-*.json` | 四个任务包，`mjlabTask.upstreamTaskId` 对应上游注册表：`Mjlab-Velocity-Flat-RDK_Dino`、`Mjlab-StandUp-Flat-RDK_Dino`、`Mjlab-BallKick-Left-Flat-RDK_Dino`、`Mjlab-VelStand-Rough-RDK_Dino` |
 
@@ -41,7 +41,10 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl
 ## 当前限制
 
 1. 平台侧尚未用该契约跑过真实 GPU 训练与评测，验证等级保持 `template`。
-2. `viewer.kind=none`：平台不分发模型，3D 查看器与 `mujoco-web` 注册表暂不可用。
+2. `viewer.kind=webgl-display`：平台不分发模型，浏览器 3D 展示直接读取上游 checkout 的
+   `display/robot_kinematics.json` 与 `display/robot_visual.glb`（经 `RDK_RDKDINO_RL_DIR`、
+   `~/rdkdino_rl`、`/opt/rdkdino_rl` 顺序解析）。未安装上游仓库时工作台显示安装引导而不是空白画布；
+   展示只做运动学与关节姿态回放，不推进物理仿真，`mujoco-web` 注册表仍不可用。
 3. 上游板端为 RDK X5 + 15 舵机总线（`robotd` IPC / `robotctl`，无 ROS 话题），平台只做训练，
    不驱动真机、不产生可部署制品（`deployable=false`）。
 4. 上游仓库未包含 `training/` 下的 `velocity.onnx` / 检查点与 CAD；如需部署版行走策略需另向厂商索取。

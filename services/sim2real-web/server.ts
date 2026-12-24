@@ -2219,6 +2219,27 @@ export function createSim2RealWebApp(options: Sim2RealWebAppOptions = {}): Expre
     next();
   });
 
+  // Same fallback for the generic robot display viewer bundle
+  // (`viewer.kind = webgl-display`, built by scripts/copy-server-assets.mjs).
+  const BUILT_ROBOT_DISPLAY_WEBGL = path.resolve(
+    SERVICE_ROOT,
+    '../../dist-server/services/sim2real-web/public/robot-display-webgl.js',
+  );
+  app.get('/robot-display-webgl.js', (_request, response, next) => {
+    const direct = path.join(PUBLIC_ROOT, 'robot-display-webgl.js');
+    for (const candidate of [direct, BUILT_ROBOT_DISPLAY_WEBGL]) {
+      try {
+        accessSync(candidate, fsConstants.R_OK);
+        response.setHeader('Cache-Control', 'no-cache');
+        response.sendFile(candidate);
+        return;
+      } catch {
+        // Try next candidate.
+      }
+    }
+    next();
+  });
+
   app.use(
     express.static(PUBLIC_ROOT, {
       // Serve the HTML entry through the small dynamic handler below so the

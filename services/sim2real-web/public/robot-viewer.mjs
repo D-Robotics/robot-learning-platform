@@ -28,6 +28,7 @@ const VERIFICATION_LABELS = {
 const VIEWER_LABELS = {
   'mujoco-mjcf': 'MuJoCo MJCF',
   'upstream-wasm': t('上游 WASM 查看器'),
+  'webgl-display': t('浏览器 3D 展示'),
   custom: t('自定义查看器'),
   none: t('未声明'),
 };

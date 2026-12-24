@@ -120,6 +120,7 @@
   const VIEWER_LABELS = Object.freeze({
     'mujoco-mjcf': 'MuJoCo MJCF',
     'upstream-wasm': t('上游 WASM 沙箱'),
+    'webgl-display': t('浏览器 3D 展示'),
     custom: t('自定义查看器'),
     none: t('无查看器'),
   });
@@ -251,15 +252,19 @@
    * the viewer would have nothing to load.
    */
   function canOpenRobotViewer(robot) {
-    return Boolean(
-      robot && text(robot.id) && robot.simulation && robot.simulation.modelState === 'available',
-    );
+    if (!robot || !text(robot.id)) return false;
+    if (robot.simulation && robot.simulation.modelState === 'available') return true;
+    // An upstream checkout that ships browser display assets renders in the
+    // workbench 3D view; the offline MuJoCo renderer never resolves upstream.
+    return robot.viewer === 'webgl-display' && robot.capabilities?.viewer !== false;
   }
 
   function robotViewerHref(robot) {
-    return canOpenRobotViewer(robot)
-      ? `${VIEWER_PAGE}?robot=${encodeURIComponent(text(robot.id))}`
-      : '';
+    if (!canOpenRobotViewer(robot)) return '';
+    if (robot.viewer === 'webgl-display' && robot.simulation?.modelState !== 'available') {
+      return `./?robot=${encodeURIComponent(text(robot.id))}#simulate`;
+    }
+    return `${VIEWER_PAGE}?robot=${encodeURIComponent(text(robot.id))}`;
   }
 
   /**

@@ -12,6 +12,7 @@ const messages = {
     '契约验证级': 'Contract-verified',
     '真机验证级': 'Hardware-verified',
     '上游 WASM 查看器': 'Upstream WASM viewer',
+    '浏览器 3D 展示': 'Browser 3D display',
     '自定义查看器': 'Custom viewer',
     '未声明': 'Not declared',
     '随包分发': 'Bundled in the pack',

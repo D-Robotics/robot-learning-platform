@@ -117,7 +117,8 @@ export const SIM2REAL_CONTRACT_LIMITS = Object.freeze({
 });
 
 /** Product lines share a workflow, not a policy contract. */
-export type Sim2RealRobotId = 'microduck' | 'rdk-duck' | 'originbot' | 'originman' | 'custom';
+export type Sim2RealRobotId =
+  'microduck' | 'rdk-duck' | 'originbot' | 'originman' | 'rdkdino' | 'custom';
 
 export type Sim2RealProductContractMode = 'fixed' | 'manifest-defined';
 
@@ -166,6 +167,14 @@ export const SIM2REAL_PRODUCT_PROFILES: Readonly<Record<Sim2RealRobotId, Sim2Rea
       contractIdPrefix: 'rdk-duck-policy-',
       targetPlatforms: ['rdk-x5', 'rdk-s100'],
       accessories: ['camera', 'imu', 'servo', 'ball'],
+    },
+    rdkdino: {
+      id: 'rdkdino',
+      displayName: 'RDKDino',
+      contractMode: 'manifest-defined',
+      contractIdPrefix: 'rdkdino-policy-',
+      targetPlatforms: [],
+      accessories: ['imu', 'servo'],
     },
     custom: {
       id: 'custom',
@@ -950,6 +959,7 @@ const ALLOWED_ROBOT_IDS = new Set<Sim2RealRobotId>([
   'rdk-duck',
   'originbot',
   'originman',
+  'rdkdino',
   'custom',
 ]);
 const ALLOWED_TRAINING_PROFILES = new Set<Sim2RealTrainingProfile>([
@@ -1668,7 +1678,7 @@ export function validateSim2RealManifest(input: unknown): Sim2RealValidationResu
   const robotId = safeText(robot.id, 40);
   const variant = safeText(robot.variant, 16) as Sim2RealRobotVariant;
   if (!ALLOWED_ROBOT_IDS.has(robotId as Sim2RealRobotId)) {
-    errors.push('robot.id must be microduck, rdk-duck, originbot, originman, or custom');
+    errors.push('robot.id must be microduck, rdk-duck, originbot, originman, rdkdino, or custom');
   }
   if (robotId === 'microduck' && !ALLOWED_VARIANTS.has(variant)) {
     errors.push('robot.variant must be legs, rollers, or both for microduck');

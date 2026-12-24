@@ -1638,7 +1638,8 @@ function syncSidebarSubitemHighlight() {
 // 与手动提交训练相同的进度卡。上下文重置与产品切换保持一致。
 async function openRobotPackTraining(run) {
   if (!run?.id || !run.modelId) return;
-  state.productId = 'custom';
+  const productId = PRODUCT_PROFILES[run.productId] ? run.productId : 'custom';
+  state.productId = productId; // Product-line robots keep their profile; other packs use custom.
   state.productSelectedByUser = true;
   const project = selectedProject();
   if (project?.modelIds?.length) state.projectId = '';
@@ -1656,11 +1657,11 @@ async function openRobotPackTraining(run) {
   // The starting model was created together with the run, so read it back before
   // the progress card looks the run up by product × model.
   await loadOverview({ quiet: true });
-  if (state.productId !== 'custom' || state.selectedModelId !== run.modelId) return;
+  if (state.productId !== productId || state.selectedModelId !== run.modelId) return;
   state.submittedTraining = { id: run.id, scope: replayContextKey() };
   saveWorkspaceContext();
   try {
-    window.localStorage?.setItem('rdk-duck-lab-product-v2', 'custom');
+    window.localStorage?.setItem('rdk-duck-lab-product-v2', productId);
   } catch {
     // Preference persistence is optional in file:// and privacy contexts.
   }
@@ -2366,8 +2367,8 @@ function renderSelects() {
   if (topbarProduct) topbarProduct.value = state.productId;
   renderStudioHeroStage();
   if (taskSelect) {
-    const taskIds = state.productId === 'originbot' ? ORIGINBOT_TASK_IDS : Object.keys(ACTION_TASKS).filter((id) => !ORIGINBOT_TASK_IDS.includes(id));
-    if (!taskIds.includes(state.taskId)) state.taskId = state.productId === 'originbot' ? 'goal-navigation' : 'walk';
+    const taskIds = globalThis.RDK_WORKBENCH_CATALOG.taskIdsForProduct(state.productId);
+    if (!taskIds.includes(state.taskId)) state.taskId = globalThis.RDK_WORKBENCH_CATALOG.defaultTaskForProduct(state.productId);
     syncTaskSelect(taskSelect, taskIds, state.taskId);
     // Keep the task context visibly in sync with the native select.  The
     // action library below describes the model's controls, while this note
@@ -2398,8 +2399,7 @@ function renderSelects() {
         ? models.map((model) => ({ value: model.id, textContent: modelLabel(model) }))
         : [{
             value: '',
-            textContent:
-              state.productId === 'rdk-duck' ? uiText('暂无 RDK Duck 模型 · 请导入 manifest') : state.productId === 'originbot' ? uiText('暂无 OriginBot 模型 · 请导入 manifest') : uiText('暂无模型'),
+            textContent: globalThis.RDK_WORKBENCH_CATALOG.missingModelCopy(state.productId),
           }],
       state.selectedModelId,
     );
@@ -4083,6 +4083,7 @@ function renderStudioHeroStage() {
     microduck: [['14 DoF', uiText('双足仿生')], ['50 Hz', uiText('WebGL 仿真')], ['JSONL', uiText('轨迹录制')]],
     originbot: [['RDK X5', uiText('差速底盘')], [uiText('多传感'), uiText('导航避障')], ['ROS 2', uiText('真机协议')]],
     'rdk-duck': [['42D / 12D', uiText('标准契约')], ['RDK X5', uiText('目标平台')], [uiText('只读预检'), uiText('安全发布')]],
+    rdkdino: [['14 DoF', uiText('双足恐龙')], ['50 Hz', uiText('关节空间控制')], ['mjlab', uiText('强化学习训练')]],
     custom: [[uiText('自定义'), uiText('观测与动作')], [uiText('多引擎'), 'RL / BC / VLA'], [uiText('全链路'), uiText('证据追溯')]],
   }[state.productId] || [['RDK', uiText('学习工作台')], ['50 Hz', uiText('仿真验证')], [uiText('受控'), uiText('真机部署')]];
   heroSpecs.forEach(([val, lbl], idx) => {
@@ -4123,6 +4124,7 @@ function renderStudioHeroStage() {
         copy: uiText('已预置标准基础模板，可直接检查契约字段并接入自有算力训练。'),
         showTasks: false,
       },
+      rdkdino: { badge: uiText('RDKDino · 14 舵机双足恐龙'), title: uiText('RDKDino 3D 模型与强化学习'), copy: uiText('查看官方 MJCF 运动学的 3D 模型与关节姿态，选择任务后在 GPU 主机上训练并导出 policy.onnx。'), showTasks: false },
       custom: {
         badge: uiText('自定义契约 · 通用 RDK 设备'),
         title: uiText('接入任意 RDK 机器人'),
@@ -4260,7 +4262,10 @@ function renderNextAction() {
   // 出现「先做仿真」和「部署到 RDK」两套矛盾指引。
   const goldenNext = state.goldenPath?.nextAction;
   const courseRun = state.productId === 'originman' && originmanCourseRun();
-  if (state.productId === 'originman') {
+  if (state.productId === 'rdkdino') {
+    view = 'simulate'; title = uiText('RDKDino 3D 模型与强化学习');
+    copy = uiText('在 3D 视图中查看官方模型与关节姿态，选择行走、站起、踢球或跌倒恢复任务后直接提交训练。'); label = uiText('打开 RDKDino 3D 视图 →');
+  } else if (state.productId === 'originman') {
     const guest = state.authRequired === true;
     view = courseRun ? 'records' : 'simulate';
     title = courseRun ? uiText('继续 OriginMan 跟跳练习') : uiText('OriginMan 舞蹈课堂');
@@ -5941,6 +5946,7 @@ function renderStationPolicyRunOptions() {
   );
 }
 
+
 function renderAll() {
   renderSelects();
   ensureReplayScope();
@@ -7596,7 +7602,9 @@ function wireEvents() {
         ? uiText('已切换到 RDK Duck · 已载入基础模板，可校验或按需修改')
         : next === 'originbot'
           ? uiText('已切换到 OriginBot · 默认模板可直接仿真与训练')
-          : next === 'originman'
+          : next === 'rdkdino'
+            ? uiText('已切换到 RDKDino · 可在 3D 视图查看官方模型并提交训练')
+            : next === 'originman'
             ? (state.authRequired ? uiText('已切换到 OriginMan · 可先预览舞蹈课堂，登录后解锁训练') : uiText('已切换到 OriginMan · 人形机器人'))
             : next === 'custom'
               ? uiText('已切换到通用 RDK 设备 · 可导入自定义契约')

@@ -20,9 +20,11 @@ import {
   type TaskPack,
 } from '../../scripts/resolve-task-pack.mjs';
 import {
+  SIM2REAL_PRODUCT_PROFILES,
   validateSim2RealManifest,
   type Sim2RealModelManifest,
   type Sim2RealModelRecord,
+  type Sim2RealRobotId,
 } from '../../shared/sim2real.js';
 import type { RobotPackSummary } from '../../shared/robot-pack.js';
 import { loadRobotPacks, type RobotPackCatalog } from './robot-pack-catalog.js';
@@ -169,15 +171,23 @@ export function robotPackTrainingManifest(
   const label = task.displayName.includes(robot.displayName)
     ? task.displayName
     : `${robot.displayName} · ${task.displayName}`;
+  // A robot that also exists as a product line (RDKDino) registers its
+  // starting model under that product so the workbench shows it there; every
+  // other manifest-defined pack uses the shared `custom` profile.
+  const productProfile = Object.hasOwn(SIM2REAL_PRODUCT_PROFILES, robot.id)
+    ? SIM2REAL_PRODUCT_PROFILES[robot.id as Sim2RealRobotId]
+    : null;
+  const productId: Sim2RealRobotId = productProfile ? (robot.id as Sim2RealRobotId) : 'custom';
+  const contractPrefix = productProfile?.contractIdPrefix || 'custom-policy-';
   const validation = validateSim2RealManifest({
     schemaVersion: 1,
     modelId: boundedId('', [...scope, 'ppo'], 64),
     displayName: label.slice(0, 120),
     version: MODEL_VERSION,
-    robot: { id: 'custom', variant: robot.id.slice(0, 16) },
+    robot: { id: productId, variant: robot.id.slice(0, 16) },
     contract: {
-      id: boundedId('custom-policy-', scope, 80),
-      robotId: 'custom',
+      id: boundedId(contractPrefix, scope, 80),
+      robotId: productId,
       jointCount: task.actionSize,
       observationSize: Number(task.contract.observationSize),
       actionSize: task.actionSize,
