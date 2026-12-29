@@ -4,6 +4,8 @@
 
 这个仓库的文档按"读者要做什么"分组。新读者请先看 [`start-here.md`](start-here.md)（按角色分流与目标→入口表），或从根目录 [`README.md`](../README.md) 开始。
 
+[强化学习策略与数字资产](research/robot-rl-policy-evidence/README.md) 收录 RDKDino 策略评测和 OriginMan SuperMimic 的仿真证据。
+
 ## 先读这五篇
 
 | 文档 | 用途 |
