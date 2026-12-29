@@ -1,0 +1,227 @@
+{
+  "schema": "robot-rl-simulation-evidence/v1",
+  "simulation_only": true,
+  "policy_sha256": {
+    "rdkdino-walking": "5156ce903aaff983c19722a6177e2f86688780b012555132a85bcbbac7fb4caf",
+    "rdkdino-terrain": "d2778d337c571a7457401b182b29b05cc9880bda76481b09a20d5c184f07e454",
+    "rdkdino-recovery": "80f36dd403cd686da2cea756b7f8ff013987683e4ed1c47da0bead8605227610",
+    "rdkdino-precision-turn": "dc9ab41ef5ef0f2c3b01d3f25e723bc9730a8b8a95ca131030d4c978309567cd",
+    "rdkdino-vision-soccer-locomotion": "ff9ad3eb21cc2511e30c34227ef4fc4a71203b3fe30b01a11f12d32f6f1ade49",
+    "originman-supermimic": "ffabfb6ab41236320f5b56df50b106ebba0e10d9116ffc8c9433b88065ba0b26"
+  },
+  "source_videos": [
+    {
+      "id": "force-matrix",
+      "original_video_sha256": "1a354f625c029cd937fce4fa61dc8f4399be4d51a0aaf60e95a1764186901f01",
+      "report_sha256": "21c058f5a3b7c9fadafb48c6f8ce193cff6997317e50985d4efc7bed916af7d9"
+    },
+    {
+      "id": "repeated-force",
+      "original_video_sha256": "660d0c8e770ad6162635b200575ee9b77cc00a438be3bda54953232aeba4c546",
+      "report_sha256": "544033c94abd5025480629ae1828320c6011eee7eb6a435bc452ae12a2c7ae04"
+    },
+    {
+      "id": "terrain",
+      "original_video_sha256": "53aedb2866c80a77919af95a66cf25305a2bf644a6d094dc61a443fa902b367c",
+      "report_sha256": "67af7df23ec72b05b59d7c5c9fb8fc708ffe8dbd8389d1a234b5f4e43ee310ae"
+    },
+    {
+      "id": "stairs",
+      "original_video_sha256": "7e4258c5872ff97c20a9046daa3f927324aa5cea7a8b2800b8f2ce8b65edbf7d",
+      "report_sha256": "faa4f1b1e303cff490a6ae8e4533c7890f7ad266371b5c09516cdfa6fa9fb9af"
+    },
+    {
+      "id": "precision-turn",
+      "original_video_sha256": "a84a3812c1eee4dd95987dc20712c2612cbbf5403869accf756d7c81a2ae0ee0",
+      "report_sha256": "be157bb3f953619b1b78fad9784e2239b63cd58337eb48c4a427dc9f81fa90ea"
+    },
+    {
+      "id": "low-clearance",
+      "original_video_sha256": "c525f0c3d919d60ac594c286f8ee2a1a0ab960f5635ea2187bb4646e28782b76",
+      "report_sha256": "3ba919eadb3537e030d143e3355a454fd047d28b26d39be1687339eafdf71419"
+    },
+    {
+      "id": "recovery-handoff",
+      "original_video_sha256": "12194d47797e8cb635b2b75c26edc53c98a0f032d7a81641f7aa4ea74ef5b178",
+      "report_sha256": "e20d1f141e41f2e1b83bdf53792ac94219088173207b826edddf4bb689721513"
+    },
+    {
+      "id": "visual-occlusion",
+      "original_video_sha256": "bcde6ef74dece8d50882bef4f70fe36e77266ea34d55785a5bcacedbebce4828",
+      "report_sha256": "4ae73a7d2d1fd80d33001fc4c642f22482f053f8ceec9eb4c85e04831d4f5d92"
+    },
+    {
+      "id": "visual-soccer",
+      "original_video_sha256": "3ba0c4d17eb4fcdafbcf6db927301335a9ea13f8ff3720710e76b613a18a0d40",
+      "report_sha256": "f78688862fd7e96a0af76612e245b8432b01b7672ba20b0a3a9801d1699d4b40"
+    },
+    {
+      "id": "supermimic",
+      "original_video_sha256": "ffb18a93afa36781bb05893b1b3989418415a153c1abe5b388f6cba48b92a6c0",
+      "report_sha256": "602f63300e99e752efd17e50f5aca3e6e5910b90b36a7c48160222f402fcca3d"
+    }
+  ],
+  "rdkdino_force_matrix": {
+    "duration_s": 53.52,
+    "pulse_duration_s": 0.2,
+    "selected_cases": [
+      {
+        "amplitude_bw": 0.15,
+        "delay_ms": 30,
+        "passed": 8
+      },
+      {
+        "amplitude_bw": 0.25,
+        "delay_ms": 30,
+        "passed": 8
+      },
+      {
+        "amplitude_bw": 0.28,
+        "delay_ms": 15,
+        "passed": 8
+      }
+    ],
+    "controller": {
+      "variant": "bounded_head",
+      "observation_dim": 61,
+      "action_dim": 14,
+      "hold_at_home": [
+        "head_yaw",
+        "head_roll"
+      ],
+      "pitch_joints": [
+        "neck_pitch",
+        "head_pitch"
+      ],
+      "pitch_home_half_range_rad": 0.12,
+      "pitch_max_delta_per_control_tick_rad": 0.02,
+      "application_point": "after_policy_infer_before_delay_buffer"
+    },
+    "head_motion_gate": {
+      "neck_pitch": {
+        "max_offset_deg": 20.0,
+        "max_rate_deg_s": 160.0
+      },
+      "head_pitch": {
+        "max_offset_deg": 30.0,
+        "max_rate_deg_s": 200.0
+      },
+      "head_yaw": {
+        "max_offset_deg": 5.0,
+        "max_rate_deg_s": 80.0
+      },
+      "head_roll": {
+        "max_offset_deg": 5.0,
+        "max_rate_deg_s": 80.0
+      }
+    }
+  },
+  "rdkdino_repeated_force": {
+    "duration_s": 57.0,
+    "evaluation": {
+      "15ms-nominal": {
+        "passed": 6,
+        "trials": 6
+      },
+      "15ms-high": {
+        "passed": 5,
+        "trials": 6
+      },
+      "30ms-nominal": {
+        "passed": 4,
+        "trials": 6
+      },
+      "30ms-high": {
+        "passed": 0,
+        "trials": 6
+      }
+    }
+  },
+  "rdkdino_terrain": {
+    "duration_s": 32.52,
+    "selected_cases": [
+      {
+        "course": "flat",
+        "seed": 7411,
+        "command_speed_mps": 0.22,
+        "delay_ticks": 6,
+        "crossing_tick": 240,
+        "trace_sha256": "64b76c0ca7ea159535a73717065441683afe01798515d7455f8ceac58dd80dea",
+        "head_motion_passed": true
+      },
+      {
+        "course": "cobbles",
+        "seed": 7411,
+        "command_speed_mps": 0.34,
+        "delay_ticks": 3,
+        "crossing_tick": 189,
+        "trace_sha256": "f7bf164ad8f8219422b38b7fbcfb144b26b14a33862e70e35e552ae6321814dd",
+        "head_motion_passed": true
+      },
+      {
+        "course": "bridge",
+        "seed": 7411,
+        "command_speed_mps": 0.22,
+        "delay_ticks": 6,
+        "crossing_tick": 291,
+        "trace_sha256": "4f6d159558ee1ba81bde9f6a4e65862c44e5769fc93a29a185f8d45602574524",
+        "head_motion_passed": true
+      },
+      {
+        "course": "stairs",
+        "seed": 3026,
+        "command_speed_mps": 0.28,
+        "delay_ticks": 3,
+        "crossing_tick": 217,
+        "trace_sha256": "8811b25770ffa71ca102db43c1bba2d56346771d33f6127a56208df4fabc5b92",
+        "head_motion_passed": true
+      },
+      {
+        "course": "slick",
+        "seed": 3026,
+        "command_speed_mps": 0.28,
+        "delay_ticks": 3,
+        "crossing_tick": 205,
+        "trace_sha256": "cfd09c8c68089f3e4f7d32531322db3e53071651fe9c956b4272e05bf99aaa93",
+        "head_motion_passed": true
+      },
+      {
+        "course": "mixed_holdout",
+        "seed": 9317,
+        "command_speed_mps": 0.34,
+        "delay_ticks": 3,
+        "crossing_tick": 311,
+        "trace_sha256": "7cba883ba4fa7ae73dc5f53af469824fc525d48209765395a9c9359b2a2e7a7d",
+        "head_motion_passed": true
+      }
+    ]
+  },
+  "originman_supermimic": {
+    "input_source": "synthetic_3d_keypoints",
+    "duration_s": 16.0,
+    "physics_hz": 500,
+    "control_hz": 50,
+    "synthetic_seed": 79,
+    "truth_gate_passed": true,
+    "forearm_bone_error_p95_deg": [
+      49.705261073088224,
+      69.78455356873029
+    ]
+  },
+  "public_replays": [
+    {
+      "path": "repeated_force.mp4",
+      "sha256": "a5e90973e60dbd0c56af1e2d0f33c9bdc08080bd6de65ec3c0fa7b9f4422fb4a",
+      "duration_s": 57.0,
+      "fps": 25,
+      "derived_from": "telemetry.json"
+    },
+    {
+      "path": "terrain.mp4",
+      "sha256": "04bb83909e84931f722b22a40a2b31f04877a43ca91263311ee0d5470e6962b2",
+      "duration_s": 32.52,
+      "fps": 25,
+      "derived_from": "telemetry.json"
+    }
+  ]
+}
