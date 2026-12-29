@@ -35,14 +35,14 @@
       <div class="downloads-intro">
         <p data-i18n="RDK Studio 插件" class="eyebrow">RDK Studio 插件</p>
         <h1 data-i18n="下载 RDK Robot Learning 插件">下载 RDK Robot Learning 插件</h1>
-        <p data-i18n="在 RDK Studio 的对话里进入 OriginMan 舞蹈 Workshop、发起训练、查看评测与回放。安装包自带运行时，本机不需要安装 Node 或 Python，也不需要执行 npm install。" class="downloads-lead">在 RDK Studio 的对话里进入 OriginMan 舞蹈 Workshop、发起训练、查看评测与回放。安装包自带运行时，本机不需要安装 Node 或 Python，也不需要执行 npm install。</p>
+        <p data-i18n="在 RDK Studio 中训练机器人、查看评测与回放。" class="downloads-lead">在 RDK Studio 中训练机器人、查看评测与回放。</p>
       </div>
 
       <section class="downloads-card downloads-card-primary" aria-labelledby="downloads-universal-title" data-package="universal">
         <div class="downloads-card-head">
           <h2 data-i18n="Studio 通用包" id="downloads-universal-title">Studio 通用包</h2>
         </div>
-        <p data-i18n="内置 Apple 芯片 Mac 和 Windows x64 的 Node 运行时。">内置 Apple 芯片 Mac 和 Windows x64 的 Node 运行时。</p>
+
         <p data-i18n="{1}：Apple 芯片 Mac 和 Windows x64。" class="downloads-platform"><strong data-i18n="适用机型">适用机型</strong>：Apple 芯片 Mac 和 Windows x64。</p>
         <p class="downloads-env-hint" id="downloads-env-hint" role="status" hidden></p>
         <dl class="downloads-meta">
@@ -53,13 +53,19 @@
           <a data-i18n="下载 Studio 通用包" class="downloads-button" data-field="url" href="https://rdkstudio.d-robotics.cc/ducklab-mcp/plugins/rdk-robot-learning-platform-studio-universal-latest.zip" download>下载 Studio 通用包</a>
           <button data-i18n="复制 SHA-256" class="downloads-copy" type="button" data-copy hidden>复制 SHA-256</button>
         </div>
-        <p class="downloads-sha"><span>SHA-256</span><code data-field="sha256"></code></p>
-        <ol class="downloads-steps">
+        <details class="downloads-details"><summary data-i18n="查看 SHA-256 校验值">查看 SHA-256 校验值</summary>
+<p class="downloads-sha"><span>SHA-256</span><code data-field="sha256"></code></p>
+</details>
+        <details class="downloads-details"><summary data-i18n="安装步骤">安装步骤</summary>
+<ol class="downloads-steps">
           <li data-i18n="解压 ZIP，得到 {1} 目录。">解压 ZIP，得到 <code>rdk-robot-learning-platform</code> 目录。</li>
           <li data-i18n="打开 RDK Studio，在扩展中心选择「添加 → 从目录导入插件」，选中该目录并启用；升级时勾选覆盖安装。">打开 RDK Studio，在扩展中心选择「添加 → 从目录导入插件」，选中该目录并启用；升级时勾选覆盖安装。</li>
           <li data-i18n="在扩展中心的 MCP 页对「rdk-robot-learning-platform」点击「测试连接」，成功后新建对话说「开始 OriginMan Workshop」。首次访问账号数据时按页面提示登录。">在扩展中心的 MCP 页对「rdk-robot-learning-platform」点击「测试连接」，成功后新建对话说「开始 OriginMan Workshop」。首次访问账号数据时按页面提示登录。</li>
         </ol>
-        <p data-i18n="如果连接测试失败或 MCP 列表没有该连接，请完全退出 Studio 后运行包内的 {1} 或 {2}。安装器会准备运行时并登记连接。重新打开 Studio 后再测试连接。" class="downloads-muted">如果连接测试失败或 MCP 列表没有该连接，请完全退出 Studio 后运行包内的 <code>setup-studio-windows.cmd</code> 或 <code>setup-studio-macos.command</code>。安装器会准备运行时并登记连接。重新打开 Studio 后再测试连接。</p>
+</details>
+        <details class="downloads-details"><summary data-i18n="连接失败怎么办">连接失败怎么办</summary>
+<p data-i18n="如果连接测试失败或 MCP 列表没有该连接，请完全退出 Studio 后运行包内的 {1} 或 {2}。安装器会准备运行时并登记连接。重新打开 Studio 后再测试连接。" class="downloads-muted">如果连接测试失败或 MCP 列表没有该连接，请完全退出 Studio 后运行包内的 <code>setup-studio-windows.cmd</code> 或 <code>setup-studio-macos.command</code>。安装器会准备运行时并登记连接。重新打开 Studio 后再测试连接。</p>
+</details>
       </section>
 
       <details class="downloads-details" id="downloads-base" data-package="base" hidden>

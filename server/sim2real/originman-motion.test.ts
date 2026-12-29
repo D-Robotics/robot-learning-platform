@@ -423,3 +423,80 @@ it('hashes the same ordered samples after serialization and rejects stale previe
     prepared,
   );
 });
+
+it('compiles all ten classroom choices into distinct, pinned 50 Hz training and playback trajectories', async () => {
+  vi.stubEnv('RDK_ORIGINMAN_MOTION_DIR', '');
+  const catalog = await listOriginmanMotion();
+  const ids = [
+    'example-arms-preset',
+    'arms-overhead',
+    'single-arm-wave',
+    'alternating-knee-lift',
+    'squat-rise',
+    'cross-and-open',
+    'open-pose',
+    'side-lean',
+    'side-tap',
+    'weight-shift',
+  ];
+  expect(catalog.presets?.map((p) => p.id)).toEqual(ids);
+  const digests = new Set<string>();
+  for (const presetId of ids) {
+    const { trajectory, provenance } = await prepareOriginmanMotion({ presetId });
+    const { trajectorySha256 } = provenance;
+    expect(trajectory.fps).toBe(50);
+    expect(trajectory.joint_pos.length).toBeGreaterThanOrEqual(100);
+    expect(
+      trajectory.joint_pos.every((frame) => frame.length === 20 && !frame[0] && !frame[1]),
+    ).toBe(true);
+    expect(provenance.source).toBe('preset:' + presetId);
+    expect(provenance.bpm).toBe(
+      presetId === 'squat-rise' ? 95 : presetId === 'alternating-knee-lift' ? 105 : 100,
+    );
+    const pinned = await preparePinnedOriginmanMotion({ presetId }, trajectorySha256);
+    expect(pinned.trajectory).toEqual(trajectory);
+    const { playback } = await readOriginmanMotionPlayback({
+      presetId,
+      expectedTrajectorySha256: trajectorySha256,
+    });
+    expect(playback).toMatchObject({
+      method: 'fk-composed',
+      frames: trajectory.joint_pos.length,
+      trajectorySha256,
+    });
+    expect(playback.jointPos).toEqual(trajectory.joint_pos);
+    await expect(
+      readOriginmanMotionPlayback({ presetId, expectedTrajectorySha256: 'f'.repeat(64) }),
+    ).rejects.toMatchObject({ status: 409 });
+    digests.add(trajectorySha256);
+  }
+  expect(digests.size).toBe(10);
+});
+
+it('merges lessons into an enabled classroom without replacing configured or unavailable material', async () => {
+  const dir = await library();
+  const file = path.join(dir, 'catalog.json');
+  const data = JSON.parse(await readFile(file, 'utf8'));
+  expect((await listOriginmanMotion()).presets).toHaveLength(1);
+  data.presets.push({ ...data.presets[0], id: 'example-arms-preset', displayName: '原有示例' });
+  data.presets.push({ ...data.presets[0], id: 'side-tap', displayName: '原有舞蹈' });
+  data.unavailableMotions = [{ id: 'single-arm-wave', displayName: '不可用', reason: 'stability' }];
+  await writeFile(file, JSON.stringify(data));
+  const catalog = await listOriginmanMotion();
+  expect(catalog.presets.slice(0, 3).map((p) => p.displayName)).toEqual([
+    '26 段',
+    '原有示例',
+    '原有舞蹈',
+  ]);
+  expect(catalog.presets.filter((p) => p.id === 'side-tap')).toHaveLength(1);
+  expect(catalog.presets.some((p) => p.id === 'single-arm-wave')).toBe(false);
+  const presetId = 'alternating-knee-lift';
+  expect(catalog.presets.find((p) => p.id === presetId)).toMatchObject({ classroom: true });
+  expect(catalog.presets.find((p) => p.id === 'side-tap')).not.toHaveProperty('classroom');
+  const { provenance, trajectory } = await prepareOriginmanMotion({ presetId });
+  const result = await readOriginmanMotionPlayback({
+    presetId,
+    expectedTrajectorySha256: provenance.trajectorySha256,
+  });
+  expect(result.playback.jointPos).toEqual(trajectory.joint_pos);
+});

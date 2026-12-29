@@ -1184,7 +1184,14 @@ function toggleReplay() {
 }
 
 function openRunReplay(runId) {
-  const run = runsForCurrentModel().find((item) => item.id === runId);
+  const run = runsForCurrentModel().find((item) => item.id === runId) ||
+    (!state.authRequired && state.productId === 'originman' && originmanTrainingRuns().find(item => item.id === runId));
+  if (run && window.DeskRun?.open(run.id, null, document.body.dataset.activeView === 'evaluate')) return;
+  if (window.openDinoWalk?.(run)) return;
+  if (run?.taskId === 'originman-reference-track' && originmanCourseEvaluated(run)) {
+    window.location.assign(recordedRunLink(run));
+    return;
+  }
   // Dance runs ship a rendered replay video instead of raw telemetry frames: open
   // the run detail and start that video rather than an empty telemetry player.
   if (run?.metrics?.originmanDance?.video) {
@@ -1621,6 +1628,271 @@ function clearTelemetry() {
     empty.scrollIntoView({ block: 'nearest' });
   }
   showToast(uiText('已清除本地遥测证据'));
+}
+
+document.getElementById('desk-live-train')?.addEventListener('click', () => {
+  document.querySelector('[data-studio-dance-train="quick"]')?.click();
+});
+
+document.getElementById('originman-live-tools')?.addEventListener('toggle', ({currentTarget: tools}) => {
+  const button = document.getElementById('originman-open-live');
+  const recording = tools.hasAttribute('data-recording');
+  button?.setAttribute('aria-expanded', String(tools.open || recording));
+  if (tools.open || recording || !button?.getClientRects().length) return;
+  document.getElementById('studio-originman-dance').scrollIntoView({ block: 'start', behavior: 'instant' });
+  button.focus({ preventScroll: true });
+});
+document.getElementById('originman-open-live')?.addEventListener('click', () => {
+  const tools = document.getElementById('originman-live-tools');
+  document.getElementById('studio-dance-video')?.pause();
+  tools.open = true;
+  const reveal = () => {
+    if (!tools.open) return;
+    tools.scrollIntoView({ block: 'start', behavior: 'instant' });
+    const focus = tools.querySelector('.originman-sim-canvas') || tools.querySelector('summary');
+    focus?.focus({ preventScroll: true });
+  };
+  if (tools.querySelector('.originman-sim-grid')) reveal();
+  else tools.addEventListener('toggle', () => requestAnimationFrame(reveal), { once: true });
+});
+
+function restoreDeskMotion(clips) {
+  const params = new URLSearchParams(location.search);
+  let preset = params.get('presetId');
+  if (!preset && !params.has('lesson') && !params.has('fromRun')) {
+    try { preset = sessionStorage.getItem('rdk-classroom-preset'); } catch { /* optional */ }
+  }
+  const id = preset === 'example-arms-preset' ? 'alternating-arms' : preset;
+  if (!id || state.productId !== 'originman') return;
+  const button = Array.from(clips).find(item => item.dataset.danceStudioMotion === id);
+  button?.dispatchEvent(new Event('rdk:select-preset'));
+}
+
+function renderDeskHome(course, description, latestId) {
+  const recent = $('desk-latest');
+  const summary = $('overview-recent-run');
+  const training = $('studio-hero-secondary');
+  const next = course ? recent : summary;
+  if (training && next && training.nextElementSibling !== next) next.before(training);
+  if (recent) {
+    recent.hidden = !course;
+    recent.textContent = course ? uiText('最近训练 · {description}', {description}) : '';
+  }
+  if (course) setText('next-action-copy', state.productId === 'originman'
+    ? uiText('选择舞蹈，预览动作后开始跟跳训练。') : uiText('切换动作查看示范，再确认训练设置。'));
+  if (summary) summary.textContent = course && latestId === course.id ? uiText('快速查看摘要') : uiText('打开最近运行');
+}
+
+function deskHistoryMeta(run) {
+  const { trainingSteps, loggedIterations } = run.metrics || {};
+  const count = Number.isSafeInteger(trainingSteps) && trainingSteps > 0
+    ? uiText('{steps} 步', {steps: trainingSteps.toLocaleString()})
+    : Number.isSafeInteger(loggedIterations) && loggedIterations > 0
+      ? uiText('{rounds} 轮', {rounds: loggedIterations.toLocaleString()}) : '';
+  return [formatDate(run.createdAt), count].filter(Boolean).join(' · ');
+}
+
+function deskWalkProgress(run, last) {
+  if (run.taskId === 'originman-reference-track' && run.status === 'completed' && originmanCourseEvaluated(run)) {
+    const ref = run.metrics.originmanReference;
+    if (Number.isInteger(ref.framesEvaluated) && Number.isInteger(ref.framesExpected)) {
+      return uiText('训练完成 · 评测覆盖 {done}/{total} 帧 · 采样奖励 {reward}', {
+        done: ref.framesEvaluated, total: ref.framesExpected, reward: formatMetricNumber(last.meanReward, 3),
+      });
+    }
+  }
+  if (run.taskId !== 'rdkdino-walk' || !window.isDinoWalkReplay?.(run)) return '';
+  const rounds = run.metrics.loggedIterations;
+  return Number.isInteger(rounds) && rounds > 0
+    ? uiText('已完成 {rounds} 轮 · 第 {point} 轮采样奖励 {value}', {rounds, point: last.iteration, value: formatMetricNumber(last.meanReward, 3)}) : '';
+}
+
+// Summaries use the same run/trajectory and policy checks as the two replay viewers.
+// Training metrics are separate from imported telemetry and never imply board readiness.
+function deskTrainingResult(run) {
+  if (!run?.id || run.mock !== false || run.status !== 'completed') return;
+  const m = run.metrics;
+  const reference = m?.originmanReference;
+  const detail = recordedRunLink(run);
+  if (run.taskId === 'originman-reference-track' && originmanCourseEvaluated(run) &&
+      Number.isFinite(reference.trackingRmseRad) && Number.isFinite(reference.zeroResidualRmseRad) &&
+      reference.zeroResidualRmseRad > 0 && Number.isInteger(reference.framesEvaluated) &&
+      Number.isInteger(reference.framesExpected) && reference.framesExpected > 0) {
+    const { gain, quick, candidate, baseline } = globalThis.originmanReferenceComparison(run);
+    const improvement = gain === null ? uiText('无法对比') : Math.abs(gain) < 0.005 ? uiText('与基线一致')
+      : gain > 0 ? uiText('降低 {value}%', {value: gain.toFixed(2)}) : uiText('增加 {value}%', {value: (-gain).toFixed(2)});
+    const policy = reference.policySelection === 'ppo' ? uiText('已采用训练模型')
+      : reference.policySelection === 'reference-baseline' ? uiText('沿用基线控制器') : uiText('未注明策略');
+    const selected = reference.policySelection === 'ppo';
+    const goal = gain !== null && selected && candidate / baseline <= 0.75;
+    const passed = reference.qualityGatePassed === true;
+    const result = !passed ? uiText('未通过动作评测') : quick ? uiText('快检完成，效果待验证')
+      : !selected ? policy : gain === null ? uiText('暂时无法比较') :
+        goal ? uiText('稳定跳完，已达目标') : uiText('稳定跳完，精度未达标');
+    const name = run.training?.originmanReferenceComposition?.displayName || uiText('参考轨迹跟跳');
+    return {
+      title: name,
+      note: result,
+      facts: [
+        [uiText('比起训练前'), gain === null ? uiText('无法对比') : Math.abs(gain) < 0.005 ? uiText('差不多')
+          : gain > 0 ? uiText('动作偏差少了 {value}%', {value: gain.toFixed(2)})
+            : uiText('动作偏差多了 {value}%', {value: (-gain).toFixed(2)})],
+        [uiText('视频内容'), !reference.video ? uiText('暂无视频') : selected ? uiText('本次训练的动作')
+          : reference.policySelection === 'reference-baseline' ? uiText('原来的动作') : policy],
+        [uiText('下一步'), !passed ? uiText('检查动作后重试') : quick ? uiText('确认动作后正式训练')
+          : goal ? uiText('对照示范检查节奏') : uiText('查看没跟上的地方')]],
+      detailNote: reference.qualityGatePassed ? [quick ? uiText('仅快检') : uiText('稳定性通过'), policy,
+        gain === null ? '' : quick ? uiText('正式目标为误差降低 25%') :
+          candidate / baseline <= 0.75 ? uiText('已达 25% 降幅目标') :
+          uiText('距 25% 目标还差 {gap} 个百分点', {gap: (25 - gain).toFixed(2)})].filter(Boolean).join(' · ') : uiText('未通过动作评测'),
+      metrics: gain === null ? [[uiText('训练模型误差对比参考'), improvement],
+        [uiText('所选策略跟踪误差'), reference.trackingRmseRad.toFixed(6) + ' rad'],
+        [uiText('完成帧数'), reference.framesEvaluated + ' / ' + reference.framesExpected]] : [
+        [reference.referenceLeadFrames > 0 ? uiText('基线误差 · 提前 {ms} ms 补偿', { ms: 20 * reference.referenceLeadFrames }) : uiText('基线误差'), globalThis.originmanErrorAngle(baseline)], [uiText('训练模型误差'), globalThis.originmanErrorAngle(candidate)],
+        [uiText('误差较基线'), improvement], [uiText('完成帧数'), reference.framesEvaluated + ' / ' + reference.framesExpected]],
+      highlight: passed && selected && !quick && !goal && gain !== null,
+      action: uiText('查看跟跳结果'), href: detail,
+      video: reference.video?.file === 'dance-replay.mp4' && reference.video.policySha256 === run.artifact?.sha256 &&
+        reference.video.sourceReplaySha256 === reference.replay?.sha256 &&
+        [reference.video.sha256, run.artifact?.sha256, reference.replay?.sha256].every(v => /^[a-f0-9]{64}$/.test(v))
+        ? reference.policySelection === 'reference-baseline' ? uiText('视频 · 基线控制器')
+          : reference.policySelection === 'ppo' && reference.selectedCheckpointSteps > 0 &&
+            /^preset:[a-z0-9_-]{1,64}$/.test(run.training?.originmanReferenceComposition?.source)
+            ? uiText('视频并排对照') : uiText('看交付视频 · 训练模型') : '',
+    };
+  }
+  if (!window.isDinoWalkReplay?.(run)) return;
+  const motion = m.dinoWalk;
+  const pair = motion.guidance || motion.selection;
+  const cases = motion.after;
+  const offset = cases.every(c => !c.fell && Number.isFinite(c.lateralM)) ? Math.max(...cases.map(c => Math.abs(c.lateralM))) : null;
+  const tilt = cases.every(c => Number.isFinite(c.peakTiltDeg)) ? Math.max(...cases.map(c => c.peakTiltDeg)) : null;
+  const yaw = cases.every(c => Number.isFinite(c.yawDeg)) ? Math.max(...cases.map(c => Math.abs(c.yawDeg))) : null;
+  const worst = cases.find(c => Math.abs(c.yawDeg) === yaw);
+  const farthest = cases.find(c => Math.abs(c.lateralM) === offset);
+  const atSpeed = (name, sample) => Number.isFinite(sample?.target)
+    ? name + ' · ' + sample.target.toFixed(2) + ' m/s' : name;
+  const note = !pair ? uiText('仅模型 · 仿真结果') : pair.passed === true ? uiText('纠偏后通过直行复验')
+    : yaw > 8 ? uiText('直行未通过 · 纠偏后航向误差 {yaw}°，上限 8°', {yaw: yaw.toFixed(2)}) : uiText('纠偏后仍未通过直行复验');
+  const speeds = [uiText('低速'), uiText('中速'), uiText('高速')];
+  const over = cases.filter(c => !c.fell && Number.isFinite(c.yawDeg) && Math.abs(c.yawDeg) > 8);
+  const heading = pair?.passed === false && over.length && cases.every(c => !c.fell && Number.isFinite(c.yawDeg))
+    ? uiText('模型 + 纠偏 · 三档都没摔倒，{speeds}停下时身体没对正', {speeds: over.map(c => speeds[cases.indexOf(c)]).join(' / ')})
+    : note;
+  const link = new URL('./', location.href);
+  link.searchParams.set('robot', 'rdkdino');
+  link.searchParams.set('walkRun', run.id);
+  link.hash = 'simulate';
+  return {
+    title: uiText('行走'), note: [heading, motion.tracks ? '' : uiText('三档实测，仅中速有回放')].filter(Boolean).join(' · '),
+    facts: cases.map((c, i) => [atSpeed(speeds[i], c), c.fell ? uiText('摔倒')
+      : !Number.isFinite(c.yawDeg) ? uiText('暂无数据') : !pair ? Math.abs(c.yawDeg).toFixed(2) + '°'
+        : over.includes(c) ? uiText('朝向偏差 {angle}° · 超过 8°', {angle: Math.abs(c.yawDeg).toFixed(2)})
+          : uiText('朝向偏差 {angle}° · 限内', {angle: Math.abs(c.yawDeg).toFixed(2)})]),
+    detailNote: note,
+    metrics: [[uiText('未摔倒'), cases.filter(c => !c.fell).length + ' / 3'],
+      [atSpeed(pair ? uiText('纠偏后最大终点偏移') : uiText('最大终点偏移'), farthest), Number.isFinite(offset) ? (100 * offset).toFixed(2) + ' cm' : '—'],
+      ...(pair && !cases[1].fell && Number.isFinite(cases[1].lateralM)
+        ? [[atSpeed(uiText('中速回放终点偏移'), cases[1]), (100 * Math.abs(cases[1].lateralM)).toFixed(2) + ' cm']] : []),
+      pair && yaw !== null ? [atSpeed(uiText('最大航向误差'), worst), yaw.toFixed(2) + '°'] :
+        [uiText('峰值倾角'), Number.isFinite(tilt) ? tilt.toFixed(1) + '°' : '—']],
+    action: motion.tracks ? uiText('回放三档行走') : uiText('回放中速行走'), href: detail, simulation: link.href,
+  };
+}
+
+function renderDeskResult(host, run, result, others) {
+  if (!host) return;
+  const signature = result ? JSON.stringify([run.id, run.createdAt, result, others]) : '';
+  if (host.dataset.summary === signature) return;
+  host.dataset.summary = signature;
+  host.hidden = !result;
+  host.replaceChildren();
+  if (!result) return;
+  function make(tag, name, value) {
+    const el = document.createElement(tag);
+    el.className = name;
+    if (value != null) el.textContent = value;
+    return el;
+  }
+  const head = make('div', 'desk-outcome-title');
+  head.append(make('h3', '', result.title), make('span', '', result.note));
+  const info = make('div', 'desk-outcome-info');
+  info.append(make('small', '', [uiText('最近一次仿真结果'), formatDate(run.createdAt)].join(' · ')), head);
+  const actions = make('div', 'desk-outcome-actions');
+  if (result.simulation) {
+    const details = make('a', 'button button-ghost', uiText('在仿真中打开'));
+    details.href = result.simulation;
+    actions.append(details);
+  }
+  if (result.video) {
+    const video = make('a', 'button button-ghost', result.video);
+    const url = new URL(result.href, location.href);
+    url.hash = 'replay-heading';
+    video.href = url.href;
+    actions.append(video);
+  }
+  const play = make('a', 'button button-primary', result.action);
+  play.href = result.href;
+  actions.append(play);
+  function values(entries) {
+    const row = make('dl', 'desk-outcome-values');
+    for (const [name, value] of entries) {
+      const metric = make('div', '');
+      const description = make('dd', '', value);
+      if (entries === result.facts && name === uiText('下一步') && result.highlight && result.video) {
+        const jump = make('a', 'desk-moment', value);
+        jump.href = result.href + '#dance-coach';
+        description.replaceChildren(jump);
+      }
+      metric.append(make('dt', '', name), description);
+      row.append(metric);
+    }
+    return row;
+  }
+  const details = make('details', 'desk-outcome-data');
+  details.append(make('summary', '', uiText('查看评测数据')));
+  if (result.detailNote !== result.note) details.append(make('p', '', result.detailNote));
+  details.append(values(result.metrics));
+  host.classList.add('desk-outcome');
+  host.append(info, actions, values(result.facts), details);
+  if (!others) return;
+  const list = make('div', 'desk-result-comparisons');
+  const dance = run.taskId === 'originman-reference-track';
+  list.append(make('h3', '', others.length
+    ? dance ? uiText('同一动作的其他训练') : uiText('其他行走训练')
+    : dance ? uiText('该动作只有一次训练结果') : uiText('只有一次行走训练结果')));
+  if (!others.length) list.append(make('p', '', dance
+    ? uiText('先对照训练模型和参考动作。再完成一次相同动作的训练，就能在这里比较两次结果。')
+    : uiText('先在回放里对比三档速度和纠偏效果。再次训练后可在这里比较结果。')));
+  for (const other of others) {
+    const link = make('a', '', [formatDate(other.at), other.id.slice(0, 8), other.note].join(' · '));
+    link.href = other.href;
+    list.append(link);
+  }
+  host.append(list);
+}
+
+function renderDeskResults(runs) {
+  const latest = runs[0];
+  const outcome = deskTrainingResult(latest);
+  renderDeskResult($('desk-history-result'), latest, outcome);
+  const review = outcome ? latest : runs.find(run => deskTrainingResult(run));
+  const result = outcome || deskTrainingResult(review);
+  const digest = review?.metrics?.originmanReference?.trajectorySha256;
+  const others = [];
+  if (result) for (const run of runs) {
+    if (run.id === review.id || run.taskId !== review.taskId) continue;
+    if (run.taskId === 'originman-reference-track' &&
+        (!digest || digest !== run.metrics?.originmanReference?.trajectorySha256)) continue;
+    const item = deskTrainingResult(run);
+    if (!item) continue;
+    others.push({id: run.id, at: run.createdAt, note: item.note, href: item.href});
+    if (others.length === 4) break;
+  }
+  renderDeskResult($('desk-evaluation-result'), review, result, others);
+  const description = $('desk-evaluation-result')?.querySelector('.desk-outcome-info');
+  if (description) description.id = 'desk-evaluation-label';
+  $('evaluation-empty')?.setAttribute('aria-labelledby', description ? 'desk-evaluation-label' : 'evaluation-empty-title');
 }
 
 function renderEvaluation() {
@@ -2105,4 +2377,76 @@ function runsForCurrentModelSortedForCompare() {
   return [...runsForCurrentModel()].sort((a, b) =>
     String(b.createdAt || '').localeCompare(String(a.createdAt || '')),
   );
+}
+
+// ---- 真机实时对照（评估页，OriginBot 只读遥测 2s 快照） -------------------
+// 与效果对比图并排显示当下真机侧写：电压、IMU 航向、里程计。数据缺失时
+// 如实显示「无数据」，绝不合成。轮询只在 evaluate 视图内进行。
+
+async function originbotCompareRefresh() {
+  if (state.authRequired) {
+    const panel = $('originbot-compare-panel');
+    if (panel) panel.dataset.live = 'off';
+    setText('ob-compare-voltage', '—');
+    setText('ob-compare-heading', '—');
+    setText('ob-compare-odom', '—');
+    setText('ob-compare-source', uiText('登录后可查看板端实时遥测'));
+    return;
+  }
+  try {
+    const payload = await request(stationDevicePath('/sim2real/board-station/status'));
+    if (payload?.available === false || payload?.state === 'offline') {
+      const panel = $('originbot-compare-panel');
+      if (panel) panel.dataset.live = 'off';
+      setText('ob-compare-voltage', uiText('无数据'));
+      setText('ob-compare-heading', uiText('无数据'));
+      setText('ob-compare-odom', uiText('无数据'));
+      setText('ob-compare-source', uiText('板卡离线 · {value}', { value: String(payload.message || uiText('等待实体板卡接入')) }));
+      return;
+    }
+    const status = payload?.status || {};
+    // The board agent exposes the adapter telemetry under both `originbot`
+    // (legacy clients) and `telemetry` (generic clients). Prefer the generic
+    // field so this panel keeps working for custom hardware profiles.
+    const ob = stationTelemetrySnapshot(status);
+    const panel = $('originbot-compare-panel');
+    const hasTelemetry = telemetryHasData(ob);
+    if (panel) panel.dataset.live = hasTelemetry ? 'on' : 'off';
+    const caption = panel?.querySelector('.panel-caption');
+    if (caption) {
+      const profileName = status.profile?.displayName || status.board?.model || status.adapterId;
+      caption.textContent = profileName ? uiText('{profileName} · 只读遥测', { profileName }) : uiText('当前适配包 · 只读遥测');
+    }
+    if (hasTelemetry) {
+      const v = Number(ob.batteryVoltage ?? ob.battery?.voltage ?? status.power?.voltage);
+      setText('ob-compare-voltage', Number.isFinite(v) ? v.toFixed(2) + ' V' : '—');
+      const quat = stationImuQuaternion(ob);
+      const z = quat?.z;
+      const w = quat?.w;
+      setText(
+        'ob-compare-heading',
+        Number.isFinite(z) && Number.isFinite(w)
+          ? (2 * Math.atan2(z, w) * (180 / Math.PI)).toFixed(1) + '°'
+          : '—',
+      );
+      const odom = ob.odom || {};
+      const px = Number(odom.positionX);
+      const lx = Number(odom.linearX);
+      setText(
+        'ob-compare-odom',
+        Number.isFinite(px) || Number.isFinite(lx)
+          ? `${Number.isFinite(px) ? px.toFixed(2) + ' m' : '—'} / ${Number.isFinite(lx) ? lx.toFixed(2) + ' m/s' : '—'}`
+          : '—',
+      );
+      setText('ob-compare-source', uiText('板端 agent · ros2 topic echo（只读）'));
+    } else {
+      setText('ob-compare-voltage', uiText('无数据'));
+      setText('ob-compare-heading', uiText('无数据'));
+      setText('ob-compare-odom', uiText('无数据'));
+      setText('ob-compare-source', uiText('bringup 未运行'));
+    }
+  } catch {
+    // 板端不可达时保持上一帧数值并把来源标灰，不弹错误横幅打断评测页。
+    setText('ob-compare-source', uiText('板端不可达'));
+  }
 }

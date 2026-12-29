@@ -58,7 +58,7 @@
     "ui/experiment.html": "6477178223aed0a1ead32fe4806c32396a4c830dea2b9975be28f12613b1010b",
     "ui/licenses.json": "a599a96d9a7c8019ff6aa53694023adf50221e4d878542e3437799cdaac3cdd5",
     "scripts/platform-tools.mjs": "54d0c57ccbf4bd43a0eb73e369cda811981b4fe068e9657e74a90ab25f15f599",
-    "scripts/platform-operations.json": "40aea60203fdb8e395f73a01ebdc29ec4301f4be5f8c7196efaf40ae4b026f5b",
+    "scripts/platform-operations.json": "071b590d59627b99b0811bf1f463b7c96d559810aca2412dfc10112abdbbe829",
     "scripts/plugin-runtime.mjs": "c2be52f34bbab141f6536030ac0751618fab9ee9afa56590216e6b27cbb70e19"
   },
   "uiBuild": {

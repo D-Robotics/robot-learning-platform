@@ -152,6 +152,7 @@
     '制品已{label}：{value}（{value2}）': 'Artifact {label} succeeded: {value} ({value2})',
     '制品已{label}': 'Artifact {label} succeeded',
     '制品{label}失败': 'Artifact {label} failed',
+    '已有仿真评测': 'Simulation results ready',
   };
   if (typeof module === 'object' && module.exports) module.exports = messages;
   if (root.SimI18n) root.SimI18n.register('en', messages);

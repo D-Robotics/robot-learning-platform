@@ -3,6 +3,7 @@
 (function (root) {
   'use strict';
   const messages = {
+    '请用 rdk_training_status 只读查询 runId={runId}，只复盘这次运行。区分模拟数据、训练状态和评测结果，引用指标并建议下一步。如有 recoveryAdvice，先查 course 的课程覆盖和 fullGrid 全量统计，区分未起身和再次倒地。勿用 examples 推断整组指标。分开报告原策略和连续动作实测结果，核对备选的头部载荷，提出只改变一个变量的复测方案。不要用备选改写原成绩。查不到就停止，不要提交训练或操作设备。': 'Use rdk_training_status to review only runId={runId} in read-only mode. Distinguish mock data, training status and evaluation results. Cite metrics and suggest a next step. If recoveryAdvice is available, check course coverage and fullGrid statistics. Do not extrapolate from examples. Separate original outcomes from tested sequences. Distinguish failure to rise from repeat falls, compare head loads and propose a single-variable retest. Preserve original scores. Stop if unavailable. Do not submit training or operate devices.',
     '发送任务 ↗': 'Send task ↗',
     '正在确认看图配置…': 'Checking the vision model configuration…',
     '可规划 · 真机操作需确认': 'Planning ready · Real robot actions require confirmation',

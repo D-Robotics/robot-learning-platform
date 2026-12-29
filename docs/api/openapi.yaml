@@ -21,6 +21,74 @@ tags:
 security:
   - cookieAuth: []
 paths:
+  /api/v1/duck/practice-review:
+    get:
+      tags: [workspace]
+      summary: Read the last explicitly shared practice review for the current account
+      operationId: getPracticeReview
+      responses:
+        "200":
+          description: Review with server expiry, or a null review when no active share exists.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, review]
+                properties:
+                  ok: { const: true }
+                  review: { type: [object, "null"] }
+                  expiresAt: { type: integer }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+    post:
+      tags: [workspace]
+      summary: Replace the current account's in-memory share for ten minutes
+      operationId: sharePracticeReview
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind]
+              properties:
+                kind: { enum: [motion, drill, run] }
+                robot: { enum: [rdkdino, microduck] }
+                task: { enum: [walk, ball] }
+                at: { type: number }
+                distance: { type: number }
+                recovery: { type: boolean }
+                kick: { type: boolean }
+                runId: { type: string, maxLength: 120 }
+                duration: { type: number }
+                completedAt: { type: [number, "null"] }
+                forwardMeters: { type: number }
+                turnDegrees: { type: number }
+                source: { enum: [physics] }
+                event: { enum: [fallen, peak, recovering, end] }
+                frames: { type: integer }
+                frame: { type: integer }
+                step: { type: integer }
+                seq: { type: integer }
+                seconds: { type: number }
+                tilt: { type: [number, "null"] }
+                forward: { type: number }
+                turn: { type: number }
+      responses:
+        "200": { description: Share receipt with id and expiry in epoch milliseconds. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+    delete:
+      tags: [workspace]
+      summary: Revoke the share only if its id still matches
+      operationId: revokePracticeReview
+      parameters:
+        - in: query
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: The removed flag indicates whether this share was revoked. }
+        "401": { $ref: "#/components/responses/AuthRequired" }
   /api/v1/duck/model-hub:
     get:
       tags: [workspace]

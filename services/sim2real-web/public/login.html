@@ -135,6 +135,7 @@
   @media (prefers-reduced-motion: reduce) {
     .backdrop-card, .spinner { animation: none; }
   }
+  .intro-features summary { cursor: pointer; padding-block: var(--space-3); }
 </style>
 </head>
 <body>
@@ -144,17 +145,19 @@
     <div class="intro-logo" aria-hidden="true">D</div>
     <div>
       <p class="intro-brand">RDK ROBOT LEARNING PLATFORM</p>
-      <h2 data-i18n="仿真、训练到真机部署，{1}一次登录全程打通。" class="intro-title">仿真、训练到真机部署，<br>一次登录全程打通。</h2>
+      <h2 data-i18n="保存训练记录，随时查看回放。" class="intro-title">保存训练记录，随时查看回放。</h2>
     </div>
-    <ul class="intro-points">
+    <details class="intro-features"><summary data-i18n="工作台功能">工作台功能</summary>
+<ul class="intro-points">
       <li data-i18n="浏览器 MuJoCo 仿真与轨迹录制，训练记录随账号留存">浏览器 MuJoCo 仿真与轨迹录制，训练记录随账号留存</li>
       <li data-i18n="多引擎强化学习训练，策略制品签发与受控部署">多引擎强化学习训练，策略制品签发与受控部署</li>
       <li data-i18n="真机评测证据全链路可溯，部署有审批与回滚">真机评测证据全链路可溯，部署有审批与回滚</li>
     </ul>
+</details>
   </section>
   <section class="panel">
     <h1 data-i18n="登录工作台" id="login-title">登录工作台</h1>
-    <p data-i18n="使用 User Center 账号继续你的机器人学习工作区。" class="sub">使用 User Center 账号继续你的机器人学习工作区。</p>
+    <p data-i18n="使用 RDK 账号登录。" class="sub">使用 RDK 账号登录。</p>
     <p class="error" id="error" role="alert"></p>
     <form id="form" method="post" action="#" autocomplete="on">
       <label data-i18n="账号" for="userName">账号</label>
@@ -189,7 +192,7 @@
     </section>
     <p class="register-status" id="register-status" role="status" hidden></p>
     <p class="sso"><a data-i18n="使用企业 SSO 授权登录 →" id="sso-link" href="./api/sim2real/auth/uc/login">使用企业 SSO 授权登录 →</a></p>
-    <p class="sso sso-secondary"><a data-i18n="← 返回工作台（继续游客试玩）" href="./">← 返回工作台（继续游客试玩）</a></p>
+    <p class="sso sso-secondary"><a data-i18n="免登录体验仿真" href="./">免登录体验仿真</a></p>
     <p data-i18n="登录视为您已同意平台的使用条款与隐私政策{1}RDK Robot Learning Platform · Robot Learning Workbench" class="foot">登录视为您已同意平台的使用条款与隐私政策<br>RDK Robot Learning Platform · Robot Learning Workbench</p>
   </section>
 </main>

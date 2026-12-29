@@ -1,3 +1,4 @@
+import { registerPracticeReview } from './sim2real-practice-review.js';
 import { ExperimentError } from '../sim2real/experiment-sessions.js';
 import { getWorkshopRun } from '../sim2real/workshop-run-evidence.js';
 import { registerComputeSshRoutes } from './sim2real-compute-ssh-routes.js';
@@ -2345,6 +2346,7 @@ export function createSim2RealRouter(
         : {}),
     });
   };
+  registerPracticeReview(router, api('/practice-review'), classroomOwner, getSim2RealRun);
   registerOriginmanClassroomRoutes(router, {
     api,
     owner: classroomOwner,

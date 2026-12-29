@@ -558,7 +558,7 @@ test('OriginmanLiveTraining3D computes per-body error heatmap, switches round hi
     }),
   };
 
-  const bodyCount = 4;
+  const bodyCount = 23; // world, torso, head, rigid camera, legs and arms
   const frameCount = 2;
   const packBodies = (offsetZ, rotXRad) => {
     const raw = new Float32Array(frameCount * bodyCount * 7);
@@ -570,6 +570,11 @@ test('OriginmanLiveTraining3D computes per-body error heatmap, switches round hi
         raw[o + 2] = 0.22 + (b > 0 ? offsetZ : 0);
         raw[o + 3] = b > 0 ? qw : 1;
         raw[o + 4] = b > 0 ? qx : 0;
+        if (b === 4) raw[o] = 0.0345685;
+        if (f === 1 && b === 22 && rotXRad > 0) {
+          raw[o + 3] = Math.cos(rotXRad);
+          raw[o + 4] = Math.sin(rotXRad);
+        }
       }
     }
     return Buffer.from(raw.buffer).toString('base64');
@@ -685,6 +690,18 @@ test('OriginmanLiveTraining3D computes per-body error heatmap, switches round hi
     assert.ok(replaySlot);
     assert.equal(replaySlot.hidden, false);
     assert.match(replaySlot.textContent, /训练演进 3D 交互回放/);
+    const peak = replaySlot.querySelector('.run-live-3d-diag button');
+    assert.equal(peak.hidden, false);
+    let revealPose;
+    replaySlot.querySelector('.run-live-3d-viewport').scrollIntoView = (opts) => {
+      revealPose = opts;
+    };
+    peak.click();
+    assert.equal(revealPose?.block, 'nearest');
+    assert.equal(viewer.getPlaybackState().playCursor, 1);
+    assert.equal(viewer.getPlaybackState().playTimeSec, 0.04);
+    assert.match(replaySlot.querySelector('.run-live-3d-diag').textContent, /右手 51\.6°/);
+    assert.equal(replaySlot.querySelector('.run-live-3d-controls button').textContent, '播放');
   } finally {
     viewer.dispose();
     dom.window.close();
@@ -873,8 +890,27 @@ test('OriginmanLiveTraining3D finishes current round before seamlessly swapping 
     assert.ok(viewer.getPlaybackState().playCursor > 1.0);
 
     // Poll Round 5 and Round 9 while Round 1 is mid-playback: must NOT interrupt Round 1!
+    // Race the two clocks. A newer motion snapshot may only be shown after
+    // the run progress has caught up. Refresh once per incoming iteration.
+    const stage = document.createElement('div'),
+      refresh = document.createElement('button');
+    stage.id = 'run-live-stage';
+    refresh.id = 'run-live-refresh';
+    let refreshes = 0;
+    refresh.onclick = () => refreshes++;
+    document.body.append(stage, refresh);
+    stage.dataset.iteration = '1';
     serverClip = makeClip(5);
     await viewer.pollOnce();
+    await viewer.pollOnce();
+    assert.equal(refreshes, 1);
+    assert.equal(viewer.getPlaybackState().iteration, 1);
+    assert.notEqual(viewer.getPlaybackState().pendingIteration, 5);
+    stage.dataset.iteration = '5';
+    await viewer.pollOnce();
+    assert.equal(viewer.getPlaybackState().pendingIteration, 5);
+    stage.remove();
+    refresh.remove();
     serverClip = makeClip(9);
     await viewer.pollOnce();
     const midState = viewer.getPlaybackState();
@@ -1058,6 +1094,7 @@ assert clip["frameCount"] <= 260
     capturedAt: `2026-12-03T00:00:${String(iteration).padStart(2, '0')}Z`,
   });
   let currentServerClip = makeFinalClip(12);
+  let releaseLastLivePoll;
   const host = document.getElementById('run-live-3d-panel');
   const viewer = mountOriginmanLiveTraining3D({
     container: host,
@@ -1066,11 +1103,21 @@ assert clip["frameCount"] <= 260
     pollIntervalMs: 60_000,
     fetchImpl: async (url) => {
       if (String(url).includes('/live-preview-scene')) {
+        if (!currentServerClip) return Response.json({ ok: true, available: false });
         return Response.json({
           ok: true,
           available: true,
           sceneSha256: 'd'.repeat(64),
           scene: { version: 1, bodyCount, geoms: [], meshes: { 0: { vertices: '', faces: '' } } },
+        });
+      }
+      if (String(url).includes('visual-scene')) {
+        return Response.json({ scene: { bodyCount: bodyCount + 1, meshes: { 0: {} } } });
+      }
+      if (!currentServerClip) {
+        return new Promise((resolve) => {
+          releaseLastLivePoll = () =>
+            resolve(Response.json({ ok: true, available: true, preview: makeFinalClip(1) }));
         });
       }
       return Response.json({ ok: true, available: true, preview: currentServerClip });
@@ -1093,8 +1140,125 @@ assert clip["frameCount"] <= 260
     await new Promise((resolve) => setTimeout(resolve, 30));
     assert.equal(viewer.isReplayDocked(), true);
     assert.equal(viewer.getPlaybackState().iteration, 123);
+
+    // A short run may finish before the first live response. Do not cache
+    // another model's scene or let a late training poll replace the replay.
+    currentServerClip = null;
+    const run = { id: 'fast', taskId: 'originman-reference-track', status: 'running' };
+    viewer.updateRun({ run });
+    await new Promise((resolve) => setImmediate(resolve));
+    currentServerClip = makeFinalClip(2);
+    viewer.updateRun({ run: { ...run, status: 'completed' } });
+    await new Promise((resolve) => setImmediate(resolve));
+    releaseLastLivePoll();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(viewer.getPlaybackState().iteration, 2);
+    assert.equal(viewer.getRendererKind(), 'mujoco-stl');
+    assert.equal(
+      document.querySelector('#run-replay-3d-slot .run-live-3d-scrubber').disabled,
+      false,
+    );
   } finally {
     viewer.dispose();
     dom.window.close();
+  }
+});
+
+test('desktop replay switches in place and restores the verified video when the 3D preview is unavailable', async (t) => {
+  const dom = new JSDOM('<div id="desk-result-host"><iframe></iframe></div>', {
+    url: 'https://platform.test/',
+    pretendToBeVisual: true,
+  });
+  t.after(() => dom.window.close());
+  const window = dom.window.document.querySelector('iframe').contentWindow;
+  const { document } = window;
+  document.open();
+  document.write(
+    fs.readFileSync(new URL('./public/originman-reference-run.html', import.meta.url), 'utf8'),
+  );
+  document.close();
+  const get = (id) => document.getElementById(id);
+  const section = get('replay-section');
+  const video = get('run-video');
+  video.pause = () => {};
+  video.src = 'https://platform.test/replay.mp4';
+  video.hidden = get('run-replay-jump').hidden = get('dance-pair-toggle').hidden = false;
+  let release;
+  const response = new Promise((resolve) => {
+    release = resolve;
+  });
+  const viewer = mountOriginmanLiveTraining3D({
+    container: get('run-live-3d-panel'),
+    document,
+    window,
+    fetchImpl: () => response,
+  });
+  t.after(() => viewer.dispose());
+  const run = {
+    id: 'confirmed',
+    taskId: 'originman-reference-track',
+    status: 'completed',
+    mock: false,
+    metrics: { trainingSteps: 8192 },
+  };
+  section.dataset.evaluatedStep = '8192';
+  viewer.updateRun({ run });
+  assert.equal(section.dataset.view, 'model');
+  assert.equal(get('run-compare-jump').getAttribute('aria-current'), 'true');
+  get('run-replay-jump').click();
+  assert.equal(section.dataset.view, 'video');
+  viewer.updateRun({ run });
+  assert.equal(section.dataset.view, 'video', 'refresh must not replace the chosen player');
+  assert.ok(get('dance-front').hidden, 'a video alone cannot provide a different camera angle');
+  const jump = get('run-quality-jump');
+  const details = get('quality-body').closest('details');
+  assert.equal(details.open, false);
+  jump.addEventListener('click', (event) => event.preventDefault(), { once: true });
+  jump.click();
+  assert.equal(details.open, true, 'review should reveal the numbers without a second click');
+  get('run-compare-jump').click();
+  assert.equal(section.dataset.view, 'model');
+  release(Response.json({ ok: true, available: false }));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(section.dataset.view, undefined);
+  assert.equal(document.querySelector('.dance-views'), null);
+  assert.ok(get('run-replay-jump').closest('aside'));
+  assert.equal(video.hidden, false);
+});
+
+test('manual replay uses clip time and both labels follow the moving playhead', () => {
+  const dom = new JSDOM('<div id="room"></div>', { pretendToBeVisual: true });
+  const { window } = dom;
+  const { document } = window;
+  window.OriginmanWebGL = { supported: () => false };
+  let tick;
+  window.requestAnimationFrame = (fn) => {
+    tick = fn;
+    return 1;
+  };
+  const studio = mountOriginmanLiveStudio({
+    container: document.getElementById('room'),
+    document,
+    window,
+    fetchImpl: async () => Response.json({ ok: true, mujocoAvailable: false, controlHz: 50 }),
+  });
+  try {
+    for (let i = 0; i < 100; i++) studio.engine.step(0.02);
+    studio.toggleRecording();
+    for (let i = 0; i < 60; i++) studio.engine.step(0.02);
+    studio.toggleRecording();
+    [...document.querySelectorAll('button')]
+      .find((b) => b.textContent.includes('回放录制'))
+      .click();
+    const hud = document.querySelector('.originman-sim-hud-pill');
+    const badge = document.querySelector('.originman-sim-status-badge');
+    assert.match(hud.textContent, /0\.00s.*1\/60/);
+    tick(100);
+    tick(140);
+    assert.match(hud.textContent, /0\.04s.*3\/60/);
+    assert.match(badge.textContent, /3\/60/);
+  } finally {
+    studio.dispose();
+    window.close();
   }
 });

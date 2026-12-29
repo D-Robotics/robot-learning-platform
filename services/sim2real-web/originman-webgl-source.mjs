@@ -142,6 +142,10 @@ function createStudioRig(canvas, options = {}) {
     if (typeof values.targetZ === 'number' && Number.isFinite(values.targetZ)) {
       camTarget.targetZ = values.targetZ;
     }
+    if (Number.isFinite(values.fov)) {
+      camera.fov = clamp(values.fov, 20, 80);
+      camera.updateProjectionMatrix();
+    }
     if (values.immediate) {
       Object.assign(camCurrent, camTarget);
       applyCameraPose();
@@ -170,7 +174,7 @@ function createStudioRig(canvas, options = {}) {
     const h = Math.max(180, Math.round(rect?.height || canvas.clientHeight || 540));
     renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, 2));
     renderer.setSize(w, h, false);
-    camera.aspect = w / h;
+    camera.aspect = rect?.width && rect.height ? rect.width / rect.height : w / h;
     camera.updateProjectionMatrix();
     dirty = true;
   }
@@ -257,6 +261,20 @@ function createStudioRig(canvas, options = {}) {
   const forwardStrip = new THREE.Mesh(forwardStripGeo, forwardStripMat);
   forwardStrip.position.set(0.24, 0, 0.0014);
   stageGroup.add(forwardStrip);
+
+  // Match the fixed MuJoCo replay floor and X axis. Keep the reference
+  // materials distinct so that the two sources remain identifiable.
+  if (options.comparison) {
+    scene.background.setHex(0x85898f);
+    scene.fog.color.copy(scene.background);
+    fineGrid.visible = majorRing.visible = false;
+    floorMat.map = null;
+    floorMat.color.setHex(0xbec6d0);
+    forwardStrip.position.x = 0;
+    forwardStrip.scale.set(14, 1.35, 1);
+    forwardStripMat.color.setHex(0x386bb0);
+    forwardStripMat.opacity = 0.9;
+  }
 
   function setStageEnvironment({ ice = false, floorTiltRollDeg = 0, floorTiltPitchDeg = 0 } = {}) {
     if (ice) {
@@ -378,8 +396,15 @@ function createStudioRig(canvas, options = {}) {
   };
 }
 
-export function create(canvas, description, onStats, onError, onDisplay = () => {}) {
-  const rig = createStudioRig(canvas, { preset: 'quarter', follow: true });
+export function create(
+  canvas,
+  description,
+  onStats,
+  onError,
+  onDisplay = () => {},
+  { comparison = false, training = false } = {},
+) {
+  const rig = createStudioRig(canvas, { preset: 'quarter', follow: true, comparison });
   const { renderer, scene, camera, arrow } = rig;
   const bodies = Array.from({ length: description.bodyCount }, () => new THREE.Group());
   bodies.forEach((body) => scene.add(body));
@@ -405,8 +430,8 @@ export function create(canvas, description, onStats, onError, onDisplay = () => 
   ghostBodies.forEach((b) => ghostGroup.add(b));
   scene.add(ghostGroup);
   const ghostMat = new THREE.MeshStandardMaterial({
-    color: 0x38bdf8,
-    emissive: 0x0284c7,
+    color: training ? 0x52e6a6 : 0x38bdf8,
+    emissive: training ? 0x00855c : 0x0284c7,
     emissiveIntensity: 0.42,
     roughness: 0.28,
     metalness: 0.14,
@@ -449,6 +474,10 @@ export function create(canvas, description, onStats, onError, onDisplay = () => 
         : isDefaultSteel
           ? new THREE.Color(0xeef3f9)
           : new THREE.Color(...geom.rgba.slice(0, 3));
+    if (comparison || training) {
+      const tint = comparison ? 0x43be98 : 0x79b7fa;
+      baseColor.lerp(new THREE.Color(tint), isAnodizedBracket || isGrip ? 0.42 : 0.86);
+    }
     const material = new THREE.MeshStandardMaterial({
       color: baseColor.clone(),
       roughness: isGrip ? 0.48 : isAnodizedBracket ? 0.34 : isDefaultSteel ? 0.3 : 0.62,
@@ -684,6 +713,11 @@ export function create(canvas, description, onStats, onError, onDisplay = () => 
     launchProjectile(opts) {
       projectiles.launch(opts);
       rig.markDirty();
+    },
+    jointScreenPoint(name) {
+      const i = JOINT_ORDER.indexOf(name);
+      if (i < 0) return null;
+      return bodies[i + 2]?.getWorldPosition(new THREE.Vector3()).project(camera);
     },
     showFrame(a, b, alpha) {
       replaySample = { a, b, alpha, time: a.time + (b.time - a.time) * alpha, lag: 0 };
