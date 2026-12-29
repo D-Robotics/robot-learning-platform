@@ -1079,7 +1079,7 @@ test('straight-walk advice uses the full verdict, including falls and extra chec
   assert.match(walkReviewAdvice(walk), /不用重练/);
   guidance.passed = false;
   guidance.holdout.push({ passed: false, maxYawDeg: 10 });
-  assert.match(walkReviewAdvice(walk), /额外测试.*10.00.*长训重练/);
+  assert.match(walkReviewAdvice(walk), /额外测试.*10\.00.*调整训练设置后重练/);
   after[2].fell = true;
   assert.match(walkReviewAdvice(walk), /高速摔倒.*重练/);
   assert.doesNotMatch(walkReviewAdvice({ after }), /不用重练/);
