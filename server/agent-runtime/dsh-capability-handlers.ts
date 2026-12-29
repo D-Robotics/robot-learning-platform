@@ -501,7 +501,31 @@ export function createDshCapabilityHandlers(
     fetch: (path: string, init: { method: string; json?: unknown; idempotencyKey?: string }) =>
       call(fetchImpl, signal, path, init),
   });
+  const hubAction = (action: 'review' | 'withdraw' | 'import' | 'reproduce') =>
+    async (args: unknown, exec: ToolRunContext) => {
+      const input = argsRecord(args);
+      if (typeof input.id !== 'string' || !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(input.id) || input.confirm !== true)
+        throw new CapabilityError('INVALID_ARGUMENT', '请提供完整投稿 ID 并确认操作。');
+      if (action === 'review' && (input.decision !== 'approve' && input.decision !== 'reject' ||
+        input.decision === 'reject' && (typeof input.reason !== 'string' || !input.reason.trim())))
+        throw new CapabilityError('INVALID_ARGUMENT', '请选择审核决定，退回时需要原因。');
+      const result = await run(exec.signal).fetch('/api/sim2real/model-hub/' + input.id + '/' + action, {
+        method:'POST', json: action === 'review' ? {decision: input.decision, reason: input.reason} : {},
+      });
+      if (!result.ok || result.body.ok !== true) fail(result.status, result.body, '模型广场操作失败');
+      return {...result.body, id: input.id, action};
+    };
   return {
+    rdk_model_hub_review: hubAction('review'),
+    rdk_model_hub_import: hubAction('import'),
+    rdk_model_hub_withdraw: hubAction('withdraw'),
+    rdk_model_hub_reproduce: hubAction('reproduce'),
+    async rdk_model_hub_list(_args: unknown, exec: ToolRunContext) {
+      const result = await run(exec.signal).fetch('/api/sim2real/model-hub', {method:'GET'});
+      if (!result.ok || result.body.ok !== true || !Array.isArray(result.body.items))
+        fail(result.status, result.body, '无法读取模型广场');
+      return result.body;
+    },
     async rdk_workspace_overview(_args: unknown, exec: ToolRunContext) {
       const result = await run(exec.signal).fetch('/api/sim2real/overview', { method: 'GET' });
       if (!result.ok) fail(result.status, result.body, '工作区读取失败');

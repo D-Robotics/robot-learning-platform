@@ -2309,13 +2309,11 @@ export function createSim2RealRouter(
     }),
   );
 
+  const classroomOwner = (request: Request, response: Response) =>
+    requestOwner(request, response, auth);
   registerSim2RealWorkspaceRoutes(
     router,
-    {
-      requestOwner: (request, response) => requestOwner(request, response, auth),
-      storageError,
-      signDanceVideoToken,
-    },
+    { auth, requestOwner: classroomOwner, storageError, signDanceVideoToken },
     { prefix },
   );
   registerSim2RealWorkshopRoutes(
@@ -2328,8 +2326,6 @@ export function createSim2RealRouter(
     },
     { prefix },
   );
-  const classroomOwner = (request: Request, response: Response) =>
-    requestOwner(request, response, auth);
   const fetchClassroomArtifact = async (
     run: Sim2RealRunRecord,
     owner: string | undefined,

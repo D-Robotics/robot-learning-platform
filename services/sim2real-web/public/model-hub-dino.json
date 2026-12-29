@@ -1,0 +1,11 @@
+{
+  "robot":"RDKDino","task":"rdkdino-walk","protocol":"motion-v1:rdkdino-walk","simulationOnly":true,
+  "source":"https://github.com/Hiwonder/rdkdino_rl",
+  "credit":"Hiwonder RDK Dino · walking.onnx · MuJoCo replay rendered by RDK Robot Learning",
+  "license":"https://creativecommons.org/licenses/by-nc-sa/4.0/",
+  "policySha256":"017254d6933cce73ca363b6e01cae3775e011f81fe5fed288b1314559f2cf43c",
+  "replaySha256":"836652aad4e4d0a13f8981ee3634383d90214cd4fd8be8a7ba4f2f08170a221c",
+  "controlHz":50,"durationSeconds":2.5,
+  "commandsMpsRadps":[[0.1,0],[0.15,0],[0.2,0],[0.12,0.45],[0.12,-0.45]],
+  "videoCase":3,"cases":[true,true,true,true,true]
+}

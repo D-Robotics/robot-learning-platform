@@ -41,6 +41,8 @@ import {
   updateSim2RealEvaluation,
   updateSim2RealProject,
 } from '../sim2real/sim2real-store.js';
+import { registerModelHub } from './sim2real-model-hub.js';
+import type { Sim2RealAuthPort } from '../sim2real/sim2real-auth.js';
 import { registerHostedDatasetRoutes } from './sim2real-hosted-dataset-routes.js';
 import { HOSTED_DATASET_SCHEME } from '../sim2real/hosted-dataset.js';
 import { compareRuns } from '../sim2real/run-comparison.js';
@@ -51,6 +53,7 @@ import { sendApiError, wrapAsync } from '../sim2real/http-helpers.js';
 import { deriveRdkGoldenPath } from '../../shared/rdk-golden-path.js';
 
 type WorkspaceDeps = {
+  auth: Sim2RealAuthPort;
   requestOwner: (request: Request, response: Response) => string | undefined | null;
   storageError: (request: Request, response: Response, error: unknown, scope: string) => void;
   signDanceVideoToken?: (runId: string, owner: string | undefined, videoSha256: string) => string;
@@ -576,6 +579,7 @@ export function registerSim2RealWorkspaceRoutes(
   options: { prefix: string },
 ): void {
   const api = (suffix: string) => `${options.prefix}${suffix}`;
+  registerModelHub(router, api('/model-hub'), deps.auth, deps.requestOwner);
   registerHostedDatasetRoutes(router, deps, options.prefix, datasetPayload);
   router.get(
     api('/projects'),

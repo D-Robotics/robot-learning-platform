@@ -62,6 +62,7 @@ const EXTRA_ROOT_FILES = new Set([
   'devices.json',
   'device-connections.json',
   'platform-config.json',
+  'local-accounts.json',
 ]);
 // DSH keeps resumable conversation fragments in this cache directory. It is
 // intentionally ephemeral and may contain files with an application-owned
@@ -82,6 +83,11 @@ const APPLICATION_STORAGE = new Map([
   ],
   ['dance-trajectories', [[], /^[a-f0-9]{64}\.npz$/]],
   ['experiment-sessions', [[SHA256_NAME], SESSION_FILE]],
+  // The hub uses SQLite's default rollback journal. Require a clean, closed
+  // database for backup. Unexpected sidecars fail the filename check.
+  ['model-hub', [[], /^(community|local)\.sqlite$/]],
+  ['originman-reference-trajectories', [[SHA256_NAME], /^(index|[a-f0-9]{64})\.json$/]],
+  ['robot-viewer', [[], /^[a-f0-9]{64}\.(json|jpg)$/]],
   ['policy-artifacts', [[SHA256_NAME], /^[a-f0-9]{64}\.onnx$/]],
   ['relay-artifacts', [[], /^[a-f0-9]{64}\.onnx$/]],
   [

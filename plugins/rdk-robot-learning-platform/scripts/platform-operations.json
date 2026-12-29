@@ -1,0 +1,1730 @@
+{
+  "listModelHub": [
+    "GET",
+    "/api/v1/duck/model-hub",
+    "rdk_model_hub_list",
+    "List published models, personal submissions, authorized reviews and private reward history",
+    []
+  ],
+  "submitHubModel": [
+    "POST",
+    "/api/v1/duck/model-hub",
+    "rdk_model_hub_submit",
+    "Submit an ONNX model or a completed training run for community review",
+    []
+  ],
+  "getHubFile": [
+    "GET",
+    "/api/v1/duck/model-hub/{id}/files/{kind}",
+    "rdk_model_hub_download",
+    "Read an authorized ONNX download or replay",
+    []
+  ],
+  "reviewHubModel": [
+    "POST",
+    "/api/v1/duck/model-hub/{id}/review",
+    "rdk_model_hub_review",
+    "Publish or return another author’s submission",
+    []
+  ],
+  "withdrawHubModel": [
+    "POST",
+    "/api/v1/duck/model-hub/{id}/withdraw",
+    "rdk_model_hub_withdraw",
+    "Remove files and reverse author rewards",
+    []
+  ],
+  "importHubModel": [
+    "POST",
+    "/api/v1/duck/model-hub/{id}/import",
+    "rdk_model_hub_import",
+    "Retain a private copy and register a draft artifact",
+    []
+  ],
+  "verifyHubModel": [
+    "POST",
+    "/api/v1/duck/model-hub/{id}/reproduce",
+    "rdk_model_hub_reproduce",
+    "Repeat the task-specific MuJoCo check and award once",
+    []
+  ],
+  "getHealth": ["GET", "/healthz", "rdk_platform_status", "Liveness and dependency summary", []],
+  "getReadiness": ["GET", "/readyz", "rdk_platform_status", "Readiness probe", []],
+  "getSsoSession": [
+    "GET",
+    "/api/sso/session",
+    "browser",
+    "Current cookie identity or an auth-required challenge",
+    []
+  ],
+  "startPluginAuthorization": [
+    "POST",
+    "/api/sso/plugin/start",
+    "rdk_auth_login",
+    "Begin learning plugin browser authorization",
+    []
+  ],
+  "showPluginAuthorization": [
+    "GET",
+    "/api/sso/plugin/authorize",
+    "rdk_auth_login",
+    "Show the account and connection code confirmation form",
+    ["id"]
+  ],
+  "confirmPluginAuthorization": [
+    "POST",
+    "/api/sso/plugin/authorize",
+    "rdk_auth_login",
+    "Confirm an authorization with a verified browser session and connection code",
+    []
+  ],
+  "pollPluginAuthorization": [
+    "POST",
+    "/api/sso/plugin/poll",
+    "rdk_auth_login",
+    "Poll the matching authorization using its private bearer secret",
+    []
+  ],
+  "ssoLogin": [
+    "POST",
+    "/api/sso/login",
+    "browser",
+    "Relay credentials to the Studio account center and adopt its cookie",
+    []
+  ],
+  "ssoLogout": [
+    "POST",
+    "/api/sso/logout",
+    "rdk_auth_logout",
+    "Clear the shared session cookie",
+    []
+  ],
+  "getTaskPackFailureCases": [
+    "GET",
+    "/api/v1/duck/task-packs/{taskId}/failure-cases",
+    "read",
+    "Read the public seed failure-case pack for a task pack",
+    []
+  ],
+  "getOverview": [
+    "GET",
+    "/api/v1/duck/overview",
+    "read",
+    "Read the account-scoped workspace snapshot",
+    ["productId"]
+  ],
+  "getWorkbenchEntry": [
+    "GET",
+    "/api/v1/duck/workbench",
+    "read",
+    "Resolve a workbench view entry fragment for embedded hosts",
+    ["view"]
+  ],
+  "getWorkspaceSummary": [
+    "GET",
+    "/api/v1/duck/workspace-summary",
+    "read",
+    "Read a lightweight workspace summary",
+    []
+  ],
+  "getResearchLoopSummary": [
+    "GET",
+    "/api/v1/duck/research-loop/summary",
+    "read",
+    "Read aggregate research feedback-loop metrics",
+    ["days"]
+  ],
+  "getRdkGoldenPath": [
+    "GET",
+    "/api/v1/duck/golden-path",
+    "read",
+    "Read the canonical RDK Golden Path state",
+    ["projectId", "modelId", "taskId"]
+  ],
+  "listAuditEvents": [
+    "GET",
+    "/api/v1/duck/audit",
+    "read",
+    "Read the owner-scoped mutation audit trail",
+    ["limit", "resourceType", "outcome"]
+  ],
+  "getAuditHealth": [
+    "GET",
+    "/api/v1/duck/audit/health",
+    "read",
+    "Check audit stream availability",
+    []
+  ],
+  "listOriginManModelTemplates": [
+    "GET",
+    "/api/v1/duck/model-templates/originman",
+    "read",
+    "Read the platform-provided OriginMan training input contracts",
+    []
+  ],
+  "listOriginManMotion": [
+    "GET",
+    "/api/v1/duck/originman-motion/catalog",
+    "read",
+    "Read the shared configured OriginMan preset and motion IDs without submitting a run",
+    []
+  ],
+  "previewOriginManMotion": [
+    "POST",
+    "/api/v1/duck/originman-motion/preview",
+    "rdk_originman_motion_preview",
+    "Validate a shared preset or ordered motion sequence and return bounded preview samples",
+    []
+  ],
+  "getOriginManMotionVisualScene": [
+    "GET",
+    "/api/v1/duck/originman-motion/visual-scene",
+    "read",
+    "Read the shared MuJoCo mesh description used by catalog previews",
+    []
+  ],
+  "getOriginManMotionPlayback": [
+    "POST",
+    "/api/v1/duck/originman-motion/playback",
+    "rdk_originman_motion_preview",
+    "Read shared baked body poses for a verified preset or motion without starting a training run",
+    []
+  ],
+  "listImportedOriginManMotions": [
+    "GET",
+    "/api/v1/duck/originman-motion/imported",
+    "read",
+    "List custom OriginMan reference trajectories imported by the signed-in account",
+    []
+  ],
+  "importOriginManMotion": [
+    "POST",
+    "/api/v1/duck/originman-motion/import",
+    "rdk_originman_motion_import",
+    "Parse, validate, and retain a custom OriginMan trajectory (.d6a, .npz, or .json)",
+    []
+  ],
+  "getOriginManReferenceTracking": [
+    "GET",
+    "/api/v1/duck/originman-reference",
+    "read",
+    "Read shared reference-tracking calibration and example trajectory, plus account workers when signed in",
+    []
+  ],
+  "validateOriginManReferenceTrajectory": [
+    "POST",
+    "/api/v1/duck/originman-reference/validate",
+    "write",
+    "Check the reference format and motion limits without starting a run",
+    []
+  ],
+  "screenOriginManReferenceTrajectory": [
+    "POST",
+    "/api/v1/duck/originman-reference/screen",
+    "write",
+    "Run a zero-residual physics screen on the selected account Worker without starting training",
+    []
+  ],
+  "prepareOriginManReferenceModel": [
+    "POST",
+    "/api/v1/duck/originman-reference/model",
+    "write",
+    "Find or register the account's simulation-only reference-tracking policy contract",
+    []
+  ],
+  "listTrainingPlans": [
+    "GET",
+    "/api/v1/duck/training-plans",
+    "read",
+    "List named training plans for the authenticated account",
+    []
+  ],
+  "createTrainingPlan": [
+    "POST",
+    "/api/v1/duck/training-plans",
+    "write",
+    "Save a named training plan without creating a run",
+    []
+  ],
+  "readTrainingPlan": [
+    "GET",
+    "/api/v1/duck/training-plans/{id}",
+    "read",
+    "Load one training plan from the authenticated account",
+    []
+  ],
+  "updateTrainingPlan": [
+    "PUT",
+    "/api/v1/duck/training-plans/{id}",
+    "write",
+    "Save changes to one plan using its current revision",
+    []
+  ],
+  "listProjects": [
+    "GET",
+    "/api/v1/duck/projects",
+    "read",
+    "List account-scoped learning projects",
+    []
+  ],
+  "createProject": [
+    "POST",
+    "/api/v1/duck/projects",
+    "rdk_project_create",
+    "Create a learning project",
+    []
+  ],
+  "getProject": [
+    "GET",
+    "/api/v1/duck/projects/{id}",
+    "read",
+    "Read a project with linked datasets and runs",
+    []
+  ],
+  "updateProject": [
+    "PATCH",
+    "/api/v1/duck/projects/{id}",
+    "write",
+    "Update project metadata and asset links",
+    []
+  ],
+  "compareProjectRuns": [
+    "GET",
+    "/api/v1/duck/projects/{id}/runs/compare",
+    "read",
+    "Compare and rank experiment runs in a project",
+    ["runIds", "metric"]
+  ],
+  "listTaskScoreboard": [
+    "GET",
+    "/api/v1/duck/tasks/scoreboard",
+    "read",
+    "Rank robots per standard task by their best evaluated run",
+    ["taskId"]
+  ],
+  "compareRuns": [
+    "GET",
+    "/api/v1/duck/runs/compare",
+    "read",
+    "Compare and rank account-scoped runs across tasks or projects",
+    ["runIds", "taskId", "modelId", "projectId", "metric", "limit"]
+  ],
+  "listCatalogPacks": [
+    "GET",
+    "/api/v1/duck/catalog/packs",
+    "read",
+    "Discover declarative robot adapters, task packs, robot packs, product profiles, and product layers",
+    ["platform", "engine", "adapterId", "kind"]
+  ],
+  "getSim2RealRegistration": [
+    "GET",
+    "/api/v1/duck/auth/registration",
+    "browser",
+    "Whether this deployment offers invite-code self-registration",
+    []
+  ],
+  "registerSim2RealAccount": [
+    "POST",
+    "/api/v1/duck/auth/register",
+    "browser",
+    "Create an account from a single-use invite code",
+    []
+  ],
+  "getRobotView": [
+    "GET",
+    "/api/v1/duck/robots/{robotId}/view",
+    "read",
+    "Describe a robot pack's MuJoCo model and render it for the 3D viewer",
+    ["trajectory", "camera"]
+  ],
+  "getRobotViewStill": [
+    "GET",
+    "/api/v1/duck/robots/{robotId}/view/still",
+    "download",
+    "Still frame of a robot view, digest-verified on every serve",
+    ["sha256"]
+  ],
+  "getRobotViewVideo": [
+    "GET",
+    "/api/v1/duck/robots/{robotId}/view/video",
+    "download",
+    "Trajectory replay of a robot view, digest-verified on every serve",
+    ["sha256"]
+  ],
+  "getRobotDisplay": [
+    "GET",
+    "/api/v1/duck/robots/{robotId}/display",
+    "read",
+    "Describe a robot pack's browser display assets (kinematics JSON and GLB)",
+    []
+  ],
+  "getRobotDisplayGlb": [
+    "GET",
+    "/api/v1/duck/robots/{robotId}/display/glb",
+    "download",
+    "GLB mesh file of a robot pack's browser display assets",
+    []
+  ],
+  "listDatasets": ["GET", "/api/v1/duck/datasets", "read", "List dataset metadata references", []],
+  "createDataset": [
+    "POST",
+    "/api/v1/duck/datasets",
+    "rdk_dataset_register",
+    "Register a dataset metadata reference",
+    []
+  ],
+  "validateModelManifest": [
+    "POST",
+    "/api/v1/duck/models/validate",
+    "rdk_model_validate",
+    "Validate a manifest without persisting it",
+    []
+  ],
+  "listModels": ["GET", "/api/v1/duck/models", "read", "List account-scoped model manifests", []],
+  "createModel": [
+    "POST",
+    "/api/v1/duck/models",
+    "rdk_model_register",
+    "Register an immutable model manifest",
+    []
+  ],
+  "getModel": ["GET", "/api/v1/duck/models/{modelId}", "read", "Read one registered model", []],
+  "listDanceGoals": [
+    "GET",
+    "/api/v1/duck/dance-goals",
+    "read",
+    "List the current account’s recent platform-owned dance goals",
+    []
+  ],
+  "startDanceGoal": [
+    "POST",
+    "/api/v1/duck/dance-goals",
+    "write",
+    "Start or retrieve an idempotent OriginMan background simulation experiment",
+    []
+  ],
+  "getDanceGoal": [
+    "GET",
+    "/api/v1/duck/dance-goals/{id}",
+    "read",
+    "Read the original account-owned dance goal and per-round budget",
+    []
+  ],
+  "continueDanceGoal": [
+    "POST",
+    "/api/v1/duck/dance-goals/{id}/continue",
+    "write",
+    "Continue the current account's dance goal after its last failed round",
+    []
+  ],
+  "listRuns": ["GET", "/api/v1/duck/runs", "read", "List account-scoped runs", []],
+  "createRun": [
+    "POST",
+    "/api/v1/duck/runs",
+    "rdk_training_submit",
+    "Start or register a browser, local, RoboGo or contract run",
+    []
+  ],
+  "readOriginManDanceEvaluation": [
+    "GET",
+    "/api/v1/duck/runs/{runId}/dance-evaluation",
+    "read",
+    "Read an existing independent OriginMan dance evaluation report",
+    []
+  ],
+  "startOriginManDanceEvaluation": [
+    "POST",
+    "/api/v1/duck/runs/{runId}/dance-evaluation",
+    "rdk_originman_dance_evaluate",
+    "Generate or retrieve an independent report for the exact original ONNX policy",
+    []
+  ],
+  "getOriginManDanceEvaluationVideo": [
+    "GET",
+    "/api/v1/duck/runs/{runId}/dance-evaluation/replay",
+    "download",
+    "Stream the verified MP4 from an independent dance evaluation",
+    []
+  ],
+  "getRun": [
+    "GET",
+    "/api/v1/duck/runs/{runId}",
+    "read",
+    "Read an exact Run or a uniquely matching Run ID prefix",
+    []
+  ],
+  "getRunArtifact": [
+    "GET",
+    "/api/v1/duck/runs/{runId}/artifact",
+    "download",
+    "Download the digest-verified ONNX policy for a completed local Run",
+    []
+  ],
+  "getOriginmanRunCpuBundle": [
+    "GET",
+    "/api/v1/duck/runs/{runId}/originman-cpu-bundle",
+    "download",
+    "Download a digest-verified RDK X5 CPU deployment zip for an OriginMan reference-v2 Run",
+    []
+  ],
+  "getOriginmanReferenceReplayStatus": [
+    "GET",
+    "/api/v1/duck/runs/{runId}/reference-replay",
+    "read",
+    "Read recovery status for the current account's recorded OriginMan reference replay",
+    []
+  ],
+  "recoverOriginmanReferenceReplay": [
+    "POST",
+    "/api/v1/duck/runs/{runId}/reference-replay",
+    "write",
+    "Render the original simulation trajectory from a completed OriginMan reference Run",
+    []
+  ],
+  "getDanceRunVideo": [
+    "GET",
+    "/api/v1/duck/runs/{runId}/dance-video",
+    "download",
+    "Read the verified simulation video for a completed OriginMan dance Run",
+    []
+  ],
+  "getResimulatedDanceRunVideo": [
+    "GET",
+    "/api/v1/duck/runs/{runId}/resimulated-dance-video",
+    "download",
+    "Read a labeled resimulation of an archived OriginMan dance policy",
+    []
+  ],
+  "getBoardDanceReplayReceipt": [
+    "GET",
+    "/api/v1/duck/runs/{runId}/board-dance-receipt",
+    "read",
+    "Read the verified X5 board closed-loop dance replay receipt",
+    []
+  ],
+  "getBoardDanceReplayVideo": [
+    "GET",
+    "/api/v1/duck/runs/{runId}/board-dance-video",
+    "download",
+    "Stream the MP4 dance replay driven by real RDK X5 CPU ONNX inference",
+    []
+  ],
+  "reconcileRun": [
+    "POST",
+    "/api/v1/duck/runs/{runId}/reconcile",
+    "write",
+    "Attach a confirmed external id without relaunching work",
+    []
+  ],
+  "claimRelayRun": [
+    "POST",
+    "/api/v1/duck/runs/{runId}/relay/claim",
+    "service",
+    "Claim a run submitted by the user's browser Local GPU Agent",
+    []
+  ],
+  "syncRelayRun": [
+    "POST",
+    "/api/v1/duck/runs/{runId}/relay/sync",
+    "service",
+    "Sync status from a browser Local GPU Agent",
+    []
+  ],
+  "uploadRelayArtifact": [
+    "POST",
+    "/api/v1/duck/runs/{runId}/relay/artifact",
+    "service",
+    "Upload a digest-verified artifact from a browser Local GPU Agent",
+    []
+  ],
+  "getRunPolicyOnnx": [
+    "GET",
+    "/api/v1/duck/runs/{runId}/policy.onnx",
+    "download",
+    "Download the completed run's ONNX policy bytes for the browser trial",
+    []
+  ],
+  "appendTelemetry": [
+    "POST",
+    "/api/v1/duck/telemetry",
+    "service",
+    "Append one ordered telemetry chunk",
+    []
+  ],
+  "listTelemetry": [
+    "GET",
+    "/api/v1/duck/runs/{runId}/telemetry",
+    "read",
+    "List accepted telemetry chunks",
+    ["includeSamples"]
+  ],
+  "appendRunTelemetry": [
+    "POST",
+    "/api/v1/duck/runs/{runId}/telemetry",
+    "service",
+    "Append a chunk using the run id in the path",
+    []
+  ],
+  "getReplay": [
+    "GET",
+    "/api/v1/duck/runs/{runId}/replay",
+    "read",
+    "Read the replay summary",
+    ["includeFrames"]
+  ],
+  "getRunLogs": [
+    "GET",
+    "/api/v1/duck/runs/{runId}/logs",
+    "read",
+    "Read incremental engine stdout/stderr log lines",
+    ["after"]
+  ],
+  "getRunLivePreview": [
+    "GET",
+    "/api/v1/duck/runs/{runId}/live-preview",
+    "read",
+    "Read the latest lightweight 3D live training motion snapshot",
+    []
+  ],
+  "pushRunLivePreview": [
+    "POST",
+    "/api/v1/duck/runs/{runId}/live-preview",
+    "service",
+    "Push a lightweight 3D live training motion snapshot",
+    []
+  ],
+  "getRunLivePreviewScene": [
+    "GET",
+    "/api/v1/duck/runs/{runId}/live-preview-scene",
+    "read",
+    "Read the compiled MuJoCo 3D mesh scene description for live training playback",
+    []
+  ],
+  "pushRunLivePreviewScene": [
+    "POST",
+    "/api/v1/duck/runs/{runId}/live-preview-scene",
+    "service",
+    "Push a compiled MuJoCo 3D mesh scene description for a run",
+    []
+  ],
+  "renderReplayVideo": [
+    "POST",
+    "/api/v1/duck/runs/{runId}/replay-video",
+    "rdk_replay_video",
+    "Render the run's camera frames into an MP4 artifact",
+    []
+  ],
+  "downloadReplayVideo": [
+    "GET",
+    "/api/v1/duck/runs/{runId}/replay-video",
+    "download",
+    "Download the rendered replay video bytes",
+    []
+  ],
+  "getRetrainingAdvice": [
+    "GET",
+    "/api/v1/duck/runs/{runId}/retraining-advice",
+    "read",
+    "Read-only drift analysis and optional retraining suggestion",
+    []
+  ],
+  "listBoardSessions": [
+    "GET",
+    "/api/v1/duck/runs/{runId}/board-sessions",
+    "read",
+    "Reconstruct board policy sessions from lifecycle events",
+    []
+  ],
+  "getRunsCorrelation": [
+    "GET",
+    "/api/v1/duck/runs-correlation",
+    "read",
+    "SimplerEnv-style sim-real correlation across runs",
+    []
+  ],
+  "evaluateRun": [
+    "POST",
+    "/api/v1/duck/runs/{runId}/evaluate",
+    "rdk_evaluation_summarize",
+    "Evaluate accepted telemetry against an optional reference",
+    []
+  ],
+  "createSim2RealAgentPlan": [
+    "POST",
+    "/api/sim2real/agent/plan",
+    "browser",
+    "Parse a Chinese task into a guarded Sim2Real tool plan",
+    []
+  ],
+  "executeSim2RealAgentPlan": [
+    "POST",
+    "/api/sim2real/agent/execute",
+    "browser",
+    "Start an asynchronous guarded Agent run",
+    []
+  ],
+  "getSim2RealAgentRun": [
+    "GET",
+    "/api/sim2real/agent/runs/{runId}",
+    "browser",
+    "Read Agent run status, tool events and evidence",
+    []
+  ],
+  "listSim2RealAgentCapabilities": [
+    "GET",
+    "/api/sim2real/agent/capabilities",
+    "browser",
+    "Discover the capabilities exposed by this deployment",
+    []
+  ],
+  "listDshApprovals": [
+    "GET",
+    "/api/sim2real/dsh/approvals",
+    "browser",
+    "List pending DSH tool approvals for the current owner",
+    []
+  ],
+  "decideDshApproval": [
+    "POST",
+    "/api/sim2real/dsh/approvals/{approvalId}",
+    "browser",
+    "Approve or reject one pending DSH tool request",
+    []
+  ],
+  "askSim2RealDsh": [
+    "POST",
+    "/api/sim2real/dsh/chat",
+    "browser",
+    "Send one prompt to the deployment-owned DSH runtime",
+    []
+  ],
+  "getSim2RealDshTurn": [
+    "GET",
+    "/api/sim2real/dsh/chat/turns/{turnId}",
+    "browser",
+    "Poll the outcome of a detached DSH chat turn",
+    []
+  ],
+  "cancelSim2RealDshTurn": [
+    "POST",
+    "/api/sim2real/dsh/chat/turns/{turnId}/cancel",
+    "browser",
+    "Cancel a detached DSH chat turn",
+    []
+  ],
+  "getSim2RealAuthSession": [
+    "GET",
+    "/api/sim2real/auth/session",
+    "rdk_platform_status",
+    "Current workbench session for the top-bar account menu",
+    []
+  ],
+  "logoutStudioDirectSession": [
+    "GET",
+    "/api/sim2real/auth/studio-direct/logout",
+    "browser",
+    "Invalidate the direct-login session cookies and return to the login page",
+    []
+  ],
+  "loginStudioDirectForm": [
+    "POST",
+    "/api/sim2real/auth/studio-direct/login",
+    "browser",
+    "Direct-login form relay for the studio-cookie surface",
+    []
+  ],
+  "loginStudioDirectJson": [
+    "POST",
+    "/api/sim2real/auth/studio-direct/login.json",
+    "browser",
+    "Direct-login JSON relay for the studio-cookie surface",
+    []
+  ],
+  "loginUserCenter": [
+    "GET",
+    "/api/sim2real/auth/uc/login",
+    "browser",
+    "User Center OAuth2 authorization-code entry",
+    []
+  ],
+  "callbackUserCenter": [
+    "GET",
+    "/api/sim2real/auth/uc/callback",
+    "browser",
+    "User Center OAuth2 code callback",
+    []
+  ],
+  "logoutUserCenter": [
+    "GET",
+    "/api/sim2real/auth/uc/logout",
+    "browser",
+    "Clear the user-center session cookie",
+    []
+  ],
+  "streamDuckEvents": [
+    "GET",
+    "/api/v1/duck/events",
+    "browser",
+    "Server-sent events stream for workbench domain events",
+    []
+  ],
+  "streamDuckEventsAlias": [
+    "GET",
+    "/api/v1/duck/events/stream",
+    "browser",
+    "Alias of the SSE events stream",
+    []
+  ],
+  "listDeployments": [
+    "GET",
+    "/api/v1/duck/deployments",
+    "read",
+    "List account-scoped deployment plans",
+    []
+  ],
+  "createDeployment": [
+    "POST",
+    "/api/v1/duck/deployments",
+    "write",
+    "Create a preflight, canary or live deployment plan",
+    []
+  ],
+  "recordBoardRunDeployment": [
+    "POST",
+    "/api/v1/duck/deployments/board-runs",
+    "rdk_record_board_run",
+    "Record a verified physical-board or offline CPU-bundle execution in the deployment ledger (mode=board-run, attested",
+    []
+  ],
+  "getDeployment": [
+    "GET",
+    "/api/v1/duck/deployments/{deploymentId}",
+    "read",
+    "Read a deployment plan",
+    []
+  ],
+  "cancelDeployment": [
+    "POST",
+    "/api/v1/duck/deployments/{deploymentId}/cancel",
+    "rdk_deployment_cancel",
+    "Cancel a deployment plan before board action",
+    []
+  ],
+  "getDeploymentHistory": [
+    "GET",
+    "/api/v1/duck/deployments/{deploymentId}/history",
+    "read",
+    "Read deployment lifecycle history and verification evidence",
+    []
+  ],
+  "decideDeploymentApproval": [
+    "POST",
+    "/api/v1/duck/deployments/{deploymentId}/approval",
+    "browser",
+    "Record the human approval decision for a canary/live plan",
+    []
+  ],
+  "switchDeploymentVersion": [
+    "POST",
+    "/api/v1/duck/deployments/{deploymentId}/version-switch",
+    "rdk_deployment_version_switch",
+    "Create a guarded preflight plan for another model version",
+    []
+  ],
+  "runPreflight": [
+    "POST",
+    "/api/v1/duck/deployments/{deploymentId}/preflight",
+    "rdk_deployment_preflight",
+    "Execute the fixed read-only board preflight",
+    []
+  ],
+  "detectBoard": [
+    "POST",
+    "/api/devices/{deviceId}/board/detect",
+    "browser",
+    "Probe and optionally persist board passport metadata",
+    ["persist"]
+  ],
+  "getBoardStationPolicy": [
+    "GET",
+    "/api/v1/duck/board-station/policy",
+    "read",
+    "Read board policy runtime state",
+    ["deviceId"]
+  ],
+  "getBoardStationOnboardingPreflight": [
+    "GET",
+    "/api/v1/duck/board-station/onboarding/preflight",
+    "read",
+    "Read the structured board onboarding preflight passport",
+    ["deviceId"]
+  ],
+  "getLocalBridgeStatus": [
+    "GET",
+    "/api/v1/duck/local-bridge/status",
+    "read",
+    "Read the current Local Bridge discovery status",
+    []
+  ],
+  "createLocalBridgePairingCode": [
+    "POST",
+    "/api/v1/duck/local-bridge/pairing-code",
+    "browser",
+    "Create a short-lived Local Bridge pairing command",
+    []
+  ],
+  "connectLocalBridgeDevice": [
+    "POST",
+    "/api/v1/duck/local-bridge/devices/{bridgeDeviceId}/connect",
+    "browser",
+    "Register a discovered Local Bridge device in Sim2Real",
+    []
+  ],
+  "listBoardStationPolicyFiles": [
+    "GET",
+    "/api/v1/duck/board-station/policy/files",
+    "read",
+    "List staged policy files in the board policies directory",
+    ["deviceId"]
+  ],
+  "rehearseOriginManDanceCpu": [
+    "POST",
+    "/api/v1/duck/board-station/originman-dance-cpu-rehearsal",
+    "rdk_x5_cpu_rehearse",
+    "Rehearse an OriginMan Dance v2 ONNX on the selected X5 CPU",
+    ["deviceId"]
+  ],
+  "stageAndPreflightOriginManCpuBundle": [
+    "POST",
+    "/api/v1/duck/board-station/originman-cpu-bundle/stage-preflight",
+    "rdk_x5_cpu_rehearse",
+    "Stage an OriginMan X5 CPU bundle on the selected X5 and run read-only --preflight",
+    ["deviceId"]
+  ],
+  "getOriginManBoardEnvironment": [
+    "GET",
+    "/api/v1/duck/board-station/originman-env",
+    "read",
+    "Read-only diagnostics for OriginMan X5 runtime readiness",
+    ["deviceId"]
+  ],
+  "prepareOriginManBoardEnvironment": [
+    "POST",
+    "/api/v1/duck/board-station/originman-env/prepare",
+    "rdk_originman_board_env",
+    "Execute controlled OriginMan X5 environment preparation (stop/start originman.service, optional onnxruntime/opencv ",
+    ["deviceId"]
+  ],
+  "calibrateOriginManCpuBundle": [
+    "POST",
+    "/api/v1/duck/board-station/originman-cpu-bundle/calibrate",
+    "rdk_originman_board_calibrate",
+    "Zero-actuation passive servo zero check or validated joint_map.json update on staged X5 bundle",
+    ["deviceId"]
+  ],
+  "startOriginManCpuBundleRun": [
+    "POST",
+    "/api/v1/duck/board-station/originman-cpu-bundle/run",
+    "rdk_originman_board_run",
+    "Start managed OriginMan X5 live policy execution after stage-preflight and spotter confirmation",
+    ["deviceId"]
+  ],
+  "getOriginManCpuBundleStatus": [
+    "GET",
+    "/api/v1/duck/board-station/originman-cpu-bundle/status",
+    "read",
+    "Read managed OriginMan X5 live run state and automatically record finished runs into ledger",
+    ["deviceId"]
+  ],
+  "stopOriginManCpuBundleRun": [
+    "POST",
+    "/api/v1/duck/board-station/originman-cpu-bundle/stop",
+    "rdk_originman_board_stop",
+    "Always-on emergency stop for active managed OriginMan X5 execution",
+    ["deviceId"]
+  ],
+  "runOriginManDanceBoardClosedLoop": [
+    "POST",
+    "/api/v1/duck/board-station/originman-dance-board-closed-loop",
+    "rdk_x5_closed_loop",
+    "Drive OriginMan MuJoCo closed-loop dance replay using real RDK X5 CPU inference",
+    ["deviceId"]
+  ],
+  "stageBoardStationPolicy": [
+    "POST",
+    "/api/v1/duck/board-station/policy/stage",
+    "rdk_board_policy_stage",
+    "Stage a training artifact into the board policies directory",
+    ["deviceId"]
+  ],
+  "loadBoardStationPolicy": [
+    "POST",
+    "/api/v1/duck/board-station/policy/load",
+    "rdk_board_policy_load",
+    "Load an allowlisted ONNX policy from the board policies directory",
+    ["deviceId"]
+  ],
+  "startBoardStationPolicy": [
+    "POST",
+    "/api/v1/duck/board-station/policy/start",
+    "rdk_board_policy_start",
+    "Start constrained policy motion after all gates are enabled",
+    ["deviceId"]
+  ],
+  "resetBoardStationPolicy": [
+    "POST",
+    "/api/v1/duck/board-station/policy/reset",
+    "rdk_board_policy_reset",
+    "Reset a sticky policy runtime fault",
+    ["deviceId"]
+  ],
+  "stopBoardStationPolicy": [
+    "POST",
+    "/api/v1/duck/board-station/policy/stop",
+    "rdk_board_stop",
+    "Stop policy motion and publish zero output",
+    ["deviceId"]
+  ],
+  "getBoardStationHealth": [
+    "GET",
+    "/api/v1/duck/board-station/health",
+    "read",
+    "Station capability probe for the workbench",
+    ["deviceId"]
+  ],
+  "getBoardStationStatus": [
+    "GET",
+    "/api/v1/duck/board-station/status",
+    "read",
+    "One board status snapshot (CPU, memory, power, TROS topics)",
+    ["deviceId"]
+  ],
+  "getBoardStationStatusStream": [
+    "GET",
+    "/api/v1/duck/board-station/status/stream",
+    "browser",
+    "Forwarded NDJSON status heartbeat",
+    ["deviceId"]
+  ],
+  "getBoardStationCamera": [
+    "GET",
+    "/api/v1/duck/board-station/camera.mjpeg",
+    "browser",
+    "Forwarded MJPEG camera stream",
+    ["deviceId"]
+  ],
+  "postBoardStationCommand": [
+    "POST",
+    "/api/v1/duck/board-station/commands",
+    "rdk_board_station_command",
+    "Dispatch one allowlisted read-only station command",
+    ["deviceId"]
+  ],
+  "getBoardStationDevices": [
+    "GET",
+    "/api/v1/duck/board-station/devices",
+    "read",
+    "Devices usable as the station target",
+    []
+  ],
+  "getBoardStationDrive": [
+    "GET",
+    "/api/v1/duck/board-station/drive",
+    "read",
+    "Constrained-drive state (motion canary)",
+    ["deviceId"]
+  ],
+  "postBoardStationDrive": [
+    "POST",
+    "/api/v1/duck/board-station/drive",
+    "browser",
+    "One clamped, time-boxed motion command",
+    ["deviceId"]
+  ],
+  "postBoardStationDriveStop": [
+    "POST",
+    "/api/v1/duck/board-station/drive/stop",
+    "browser",
+    "Emergency zero-speed stop (always available)",
+    ["deviceId"]
+  ],
+  "postBoardStationPolicyInfer": [
+    "POST",
+    "/api/v1/duck/board-station/policy-infer",
+    "browser",
+    "Batch inference on the loaded board model",
+    ["deviceId"]
+  ],
+  "getBoardStationArm": [
+    "GET",
+    "/api/v1/duck/board-station/arm",
+    "read",
+    "Constrained-arm (D6A) state",
+    ["deviceId"]
+  ],
+  "postBoardStationArmMove": [
+    "POST",
+    "/api/v1/duck/board-station/arm/move",
+    "rdk_board_arm_move",
+    "One clamped Cartesian move (blocking arm_sdk)",
+    ["deviceId"]
+  ],
+  "postBoardStationArmGripper": [
+    "POST",
+    "/api/v1/duck/board-station/arm/gripper",
+    "rdk_board_arm_gripper",
+    "Clamped gripper close/open",
+    ["deviceId"]
+  ],
+  "postBoardStationArmStop": [
+    "POST",
+    "/api/v1/duck/board-station/arm/stop",
+    "rdk_board_arm_stop",
+    "Refuse-new + best-effort home (always available)",
+    ["deviceId"]
+  ],
+  "getBoardStationSwitches": [
+    "GET",
+    "/api/v1/duck/board-station/switches",
+    "read",
+    "Platform-side motion switch states",
+    []
+  ],
+  "putBoardStationSwitches": [
+    "PUT",
+    "/api/v1/duck/board-station/switches",
+    "browser",
+    "Toggle the platform-side motion switches",
+    []
+  ],
+  "getBoardStationConfig": [
+    "GET",
+    "/api/v1/duck/board-station/config",
+    "browser",
+    "Read board-side motion switch config via unified station proxy",
+    ["deviceId"]
+  ],
+  "postBoardStationConfig": [
+    "POST",
+    "/api/v1/duck/board-station/config",
+    "browser",
+    "Update allowlisted board-side motion switches via unified station proxy",
+    ["deviceId"]
+  ],
+  "getBoardStationOriginmanTeleop": [
+    "GET",
+    "/api/v1/duck/board-station/originman-teleop",
+    "read",
+    "Read-only OriginMan Mode A teleop status and camera availability",
+    ["deviceId"]
+  ],
+  "postBoardStationOriginmanTeleop": [
+    "POST",
+    "/api/v1/duck/board-station/originman-teleop",
+    "rdk_originman_teleop_action",
+    "Send strictly validated OriginMan Mode A game teleop command",
+    ["deviceId"]
+  ],
+  "postBoardStationOriginmanTeleopStop": [
+    "POST",
+    "/api/v1/duck/board-station/originman-teleop/stop",
+    "rdk_originman_teleop_action",
+    "OriginMan Mode A teleop emergency stop (always available)",
+    ["deviceId"]
+  ],
+  "getAdminPlatformConfig": [
+    "GET",
+    "/api/v1/duck/admin/platform-config",
+    "browser",
+    "Read the platform-wide operational configuration",
+    []
+  ],
+  "putAdminPlatformConfig": [
+    "PUT",
+    "/api/v1/duck/admin/platform-config",
+    "browser",
+    "Validate and persist hot-apply operational settings",
+    []
+  ],
+  "getDesktopRelayCapabilities": [
+    "GET",
+    "/api/v1/duck/desktop-relay/capabilities",
+    "service",
+    "Read the Studio desktop connector protocol version",
+    []
+  ],
+  "registerDesktopRelaySession": [
+    "POST",
+    "/api/v1/duck/desktop-relay/sessions",
+    "service",
+    "Register an account-scoped Studio desktop connector and its devices",
+    []
+  ],
+  "closeDesktopRelaySession": [
+    "DELETE",
+    "/api/v1/duck/desktop-relay/sessions/{sessionId}",
+    "service",
+    "Release the authenticated connector session",
+    []
+  ],
+  "pollDesktopRelayCommand": [
+    "GET",
+    "/api/v1/duck/desktop-relay/sessions/{sessionId}/commands",
+    "service",
+    "Wait for an authorized request for this connector",
+    []
+  ],
+  "completeDesktopRelayCommand": [
+    "POST",
+    "/api/v1/duck/desktop-relay/sessions/{sessionId}/results",
+    "service",
+    "Return an authorized request result",
+    []
+  ],
+  "listDeviceConnections": [
+    "GET",
+    "/api/v1/duck/device-connections",
+    "read",
+    "List saved connections, tunnel flags and Studio device discovery",
+    []
+  ],
+  "createDeviceConnection": [
+    "POST",
+    "/api/v1/duck/device-connections",
+    "rdk_device_register",
+    "Save SSH coordinates for one board",
+    []
+  ],
+  "deleteDeviceConnection": [
+    "DELETE",
+    "/api/v1/duck/device-connections/{connectionId}",
+    "rdk_device_remove",
+    "Remove a saved connection and tear down its tunnel",
+    []
+  ],
+  "connectDeviceConnection": [
+    "POST",
+    "/api/v1/duck/device-connections/{connectionId}/connect",
+    "rdk_device_connect",
+    "Open the SSH tunnel and probe the board agent",
+    []
+  ],
+  "downloadBoardAgentBundle": [
+    "GET",
+    "/api/v1/duck/board-agent/bundle",
+    "download",
+    "Download deterministic offline installer ZIP for rdk-board-agent (RDK X5/S100)",
+    ["profile"]
+  ],
+  "deployDeviceConnectionAgent": [
+    "POST",
+    "/api/v1/duck/device-connections/{connectionId}/deploy-agent",
+    "browser",
+    "Install or upgrade rdk-board-agent over SSH and reconnect the tunnel",
+    []
+  ],
+  "disconnectDeviceConnection": [
+    "POST",
+    "/api/v1/duck/device-connections/{connectionId}/disconnect",
+    "rdk_device_disconnect",
+    "Tear down this connection's tunnel",
+    []
+  ],
+  "getDeviceConnectionConfig": [
+    "GET",
+    "/api/v1/duck/device-connections/{connectionId}/config",
+    "browser",
+    "Board-side motion switch states (through the tunnel)",
+    []
+  ],
+  "putDeviceConnectionConfig": [
+    "POST",
+    "/api/v1/duck/device-connections/{connectionId}/config",
+    "browser",
+    "Flip the board-side motion switches (agent restarts)",
+    []
+  ],
+  "downloadComputeSshBundle": [
+    "GET",
+    "/api/v1/duck/compute-ssh/bundles/{sha}",
+    "service",
+    "Download an immutable source bundle for Studio SSH Worker installation",
+    []
+  ],
+  "startComputeSshDeployment": [
+    "POST",
+    "/api/v1/duck/compute-ssh/deployments",
+    "browser",
+    "Install a starter PPO CPU Worker through an existing owner-scoped Studio SSH connection",
+    []
+  ],
+  "getComputeSshDeployment": [
+    "GET",
+    "/api/v1/duck/compute-ssh/deployments/{deploymentId}",
+    "read",
+    "Resolve the original deployment and Studio device for the current account",
+    []
+  ],
+  "pollComputeSshDeployment": [
+    "POST",
+    "/api/v1/duck/compute-ssh/deployments/{deploymentId}/poll",
+    "browser",
+    "Poll the original remote installation and register its Worker once ready",
+    []
+  ],
+  "listComputeResources": [
+    "GET",
+    "/api/v1/duck/compute-resources",
+    "read",
+    "List account-owned GPU workers",
+    []
+  ],
+  "createComputeResource": [
+    "POST",
+    "/api/v1/duck/compute-resources",
+    "rdk_compute_resource_register",
+    "Register a GPU worker",
+    []
+  ],
+  "getPreflightDoctor": [
+    "GET",
+    "/api/v1/duck/preflight-doctor",
+    "read",
+    "Full-chain 5-hop read-only preflight doctor (auth/contract, platform, compute, board, deployable runs)",
+    ["computeResourceId", "deviceId"]
+  ],
+  "recommendComputeResource": [
+    "POST",
+    "/api/v1/duck/compute-resources/recommend",
+    "write",
+    "Read-only compute pool recommendation and queue ETA estimation",
+    []
+  ],
+  "updateComputeResource": [
+    "PATCH",
+    "/api/v1/duck/compute-resources/{id}",
+    "rdk_compute_resource_update",
+    "Update a GPU worker",
+    []
+  ],
+  "deleteComputeResource": [
+    "DELETE",
+    "/api/v1/duck/compute-resources/{id}",
+    "rdk_compute_resource_remove",
+    "Remove a GPU worker",
+    []
+  ],
+  "inspectTrainingEnvironment": [
+    "POST",
+    "/api/v1/duck/training/preflight",
+    "rdk_training_preflight",
+    "Check the requested task and device using the selected Worker",
+    []
+  ],
+  "inspectComputeResourceEnvironment": [
+    "POST",
+    "/api/v1/duck/compute-resources/{id}/preflight",
+    "write",
+    "Verify the task environment on one registered resource",
+    []
+  ],
+  "cancelTrainingRun": [
+    "POST",
+    "/api/v1/duck/runs/{runId}/cancel",
+    "rdk_training_cancel",
+    "Request cancellation on the original Worker",
+    []
+  ],
+  "testComputeResource": [
+    "POST",
+    "/api/v1/duck/compute-resources/{id}/test",
+    "rdk_compute_resource_test",
+    "Probe a GPU worker health endpoint",
+    []
+  ],
+  "uploadDataset": [
+    "POST",
+    "/api/v1/duck/datasets/upload",
+    "rdk_dataset_upload",
+    "Upload and register an account-scoped dataset file",
+    ["name", "version", "filename", "format", "contractId", "sourceRunId", "sampleCount"]
+  ],
+  "downloadDataset": [
+    "GET",
+    "/api/v1/duck/datasets/{id}/file",
+    "download",
+    "Download an account-scoped hosted dataset file",
+    []
+  ],
+  "getDataset": [
+    "GET",
+    "/api/v1/duck/datasets/{id}",
+    "read",
+    "Read one immutable dataset snapshot",
+    []
+  ],
+  "updateDatasetStatus": [
+    "PATCH",
+    "/api/v1/duck/datasets/{id}",
+    "write",
+    "Advance a dataset lifecycle state",
+    []
+  ],
+  "revokeDataset": [
+    "POST",
+    "/api/v1/duck/datasets/{id}/revoke",
+    "write",
+    "Revoke an immutable dataset snapshot",
+    []
+  ],
+  "listArtifacts": [
+    "GET",
+    "/api/v1/duck/artifacts",
+    "read",
+    "List immutable model artifacts and legacy catalog entries",
+    ["type", "modelId", "runId", "projectId", "taskId", "status", "limit"]
+  ],
+  "createArtifact": [
+    "POST",
+    "/api/v1/duck/artifacts",
+    "write",
+    "Register one immutable artifact version",
+    []
+  ],
+  "getArtifact": [
+    "GET",
+    "/api/v1/duck/artifacts/{id}",
+    "read",
+    "Read one immutable artifact version",
+    []
+  ],
+  "updateArtifactStatus": [
+    "PATCH",
+    "/api/v1/duck/artifacts/{id}",
+    "write",
+    "Advance an artifact lifecycle state",
+    []
+  ],
+  "validateArtifact": [
+    "POST",
+    "/api/v1/duck/artifacts/{id}/validate",
+    "write",
+    "Validate an artifact version before publication",
+    []
+  ],
+  "publishArtifact": [
+    "POST",
+    "/api/v1/duck/artifacts/{id}/publish",
+    "write",
+    "Publish an immutable artifact version",
+    []
+  ],
+  "revokeArtifact": [
+    "POST",
+    "/api/v1/duck/artifacts/{id}/revoke",
+    "write",
+    "Revoke an artifact version while retaining evidence",
+    []
+  ],
+  "listEvaluations": [
+    "GET",
+    "/api/v1/duck/evaluations",
+    "read",
+    "List first-class evaluation evidence",
+    ["runId", "artifactId", "status", "limit"]
+  ],
+  "createEvaluation": [
+    "POST",
+    "/api/v1/duck/evaluations",
+    "write",
+    "Register evaluation evidence for a run",
+    []
+  ],
+  "getEvaluation": [
+    "GET",
+    "/api/v1/duck/evaluations/{id}",
+    "read",
+    "Read one evaluation evidence record",
+    []
+  ],
+  "updateEvaluation": [
+    "PATCH",
+    "/api/v1/duck/evaluations/{id}",
+    "write",
+    "Advance evaluation status or append result evidence",
+    []
+  ],
+  "getLineage": [
+    "GET",
+    "/api/v1/duck/lineage",
+    "read",
+    "Read the owner-scoped dataset to deployment lineage graph",
+    ["runId", "artifactId", "evaluationId", "projectId"]
+  ],
+  "getRunLineage": [
+    "GET",
+    "/api/v1/duck/runs/{runId}/lineage",
+    "read",
+    "Read lineage anchored at one run",
+    []
+  ],
+  "createFeedback": [
+    "POST",
+    "/api/v1/duck/feedback",
+    "write",
+    "Record one piece of granular workspace feedback",
+    []
+  ],
+  "listFeedback": [
+    "GET",
+    "/api/v1/duck/feedback",
+    "read",
+    "List the caller's feedback with the closed contract values",
+    []
+  ],
+  "getFeedbackSummary": [
+    "GET",
+    "/api/v1/duck/feedback/summary",
+    "read",
+    "Aggregate reliance summary of the caller's feedback",
+    []
+  ],
+  "getWorkspaceNotices": [
+    "GET",
+    "/api/v1/duck/notices",
+    "read",
+    "Read workspace notices (anonymous; packaging and health identity)",
+    []
+  ],
+  "getOriginmanClassroom": [
+    "GET",
+    "/api/v1/duck/workshops/originman",
+    "read",
+    "Read the OriginMan classroom contract and reference availability",
+    []
+  ],
+  "getOriginmanClassroomPreview": [
+    "GET",
+    "/api/v1/duck/workshops/originman/model-preview",
+    "read",
+    "Read the configured classroom scene preview",
+    []
+  ],
+  "getOriginmanClassroomReferenceVideo": [
+    "GET",
+    "/api/v1/duck/workshops/originman/reference-video",
+    "download",
+    "Read the digest-verified instructor reference video",
+    ["format"]
+  ],
+  "getOriginmanClassroomSimulatorStatus": [
+    "GET",
+    "/api/v1/duck/workshops/originman/simulator-status",
+    "read",
+    "Read OriginMan interactive simulator runtime availability",
+    []
+  ],
+  "createOriginmanClassroomSimulation": [
+    "POST",
+    "/api/v1/duck/workshops/originman/sessions",
+    "rdk_originman_simulator",
+    "Open an account-scoped OriginMan MuJoCo session",
+    []
+  ],
+  "commandOriginmanClassroomSimulation": [
+    "POST",
+    "/api/v1/duck/workshops/originman/sessions/{id}/command",
+    "rdk_originman_simulator",
+    "Advance, reset, or perturb the caller's simulation",
+    []
+  ],
+  "rehearseOriginmanClassroomTeleop": [
+    "POST",
+    "/api/v1/duck/workshops/originman/sessions/{id}/teleop-rehearsal",
+    "rdk_originman_simulator",
+    "Rehearse remote-control link behavior inside a simulation session",
+    []
+  ],
+  "closeOriginmanClassroomSimulation": [
+    "DELETE",
+    "/api/v1/duck/workshops/originman/sessions/{id}",
+    "rdk_originman_simulator",
+    "Release the caller's simulation session",
+    []
+  ],
+  "getOriginmanClassroomReplay": [
+    "GET",
+    "/api/v1/duck/runs/{runId}/workshop-video",
+    "download",
+    "Read an evaluation replay verified against its original training policy",
+    ["format"]
+  ],
+  "getWorkshop": [
+    "GET",
+    "/api/v1/duck/workshop-sessions",
+    "read",
+    "Read owner-scoped current Workshop and history",
+    []
+  ],
+  "postWorkshop": [
+    "POST",
+    "/api/v1/duck/workshop-sessions",
+    "rdk_workshop",
+    "Record learner intent or claim one workflow step; submissions use normal runs API",
+    []
+  ],
+  "listWorkshopSetupResources": [
+    "GET",
+    "/api/v1/duck/workshop-sessions/setup",
+    "read",
+    "List the current learner's selectable Workshop compute resources",
+    []
+  ],
+  "createWorkshopSetupDraft": [
+    "POST",
+    "/api/v1/duck/workshop-sessions/setup",
+    "rdk_workshop",
+    "Prepare a Workshop draft on an explicitly selected compute resource",
+    []
+  ],
+  "getWorkshopContextid": [
+    "GET",
+    "/api/v1/duck/workshop-sessions/{contextId}",
+    "read",
+    "Read owner-scoped current Workshop and history",
+    []
+  ],
+  "getWorkshopComparison": [
+    "GET",
+    "/api/v1/duck/workshop-sessions/{contextId}/comparison",
+    "read",
+    "Compare up to three owner-scoped Workshop rounds",
+    ["with"]
+  ],
+  "postWorkshopContextidSelect": [
+    "POST",
+    "/api/v1/duck/workshop-sessions/{contextId}/select",
+    "rdk_workshop",
+    "Record learner intent or claim one workflow step; submissions use normal runs API",
+    []
+  ],
+  "postWorkshopContextidReference": [
+    "POST",
+    "/api/v1/duck/workshop-sessions/{contextId}/reference",
+    "rdk_workshop",
+    "Record learner intent or claim one workflow step; submissions use normal runs API",
+    []
+  ],
+  "postWorkshopContextidPause": [
+    "POST",
+    "/api/v1/duck/workshop-sessions/{contextId}/pause",
+    "rdk_workshop",
+    "Record learner intent or claim one workflow step; submissions use normal runs API",
+    []
+  ],
+  "postWorkshopContextidContinue": [
+    "POST",
+    "/api/v1/duck/workshop-sessions/{contextId}/continue",
+    "rdk_workshop",
+    "Record learner intent or claim one workflow step; submissions use normal runs API",
+    []
+  ],
+  "postWorkshopContextidClaimPhase": [
+    "POST",
+    "/api/v1/duck/workshop-sessions/{contextId}/claim/{phase}",
+    "rdk_workshop",
+    "Record learner intent or claim one workflow step; submissions use normal runs API",
+    []
+  ],
+  "getExperimentCapabilities": [
+    "GET",
+    "/api/v1/duck/experiments/capabilities",
+    "read",
+    "Discover owner-scoped experiment references",
+    []
+  ],
+  "rememberExperiment": [
+    "POST",
+    "/api/v1/duck/experiments",
+    "rdk_experiment_remember",
+    "Bind existing training and same-parent evaluation to an owner-scoped experiment",
+    []
+  ],
+  "resumeExperiment": [
+    "GET",
+    "/api/v1/duck/experiments/{contextId}",
+    "read",
+    "Re-read the current owner's original Runs and verified experiment view",
+    []
+  ],
+  "streamExperimentEvents": [
+    "GET",
+    "/api/v1/duck/experiments/{contextId}/events",
+    "browser",
+    "Replay owner-scoped snapshots with a bounded SSE connection",
+    ["after"]
+  ],
+  "initBlobUpload": [
+    "POST",
+    "/api/v1/duck/blobs",
+    "service",
+    "Initialize a content-addressed blob upload",
+    []
+  ],
+  "putBlobPart": [
+    "PUT",
+    "/api/v1/duck/blobs/{sha256}/parts/{index}",
+    "service",
+    "Upload one chunk of a content-addressed blob",
+    ["uploadId"]
+  ],
+  "completeBlobUpload": [
+    "POST",
+    "/api/v1/duck/blobs/{sha256}/complete",
+    "service",
+    "Assemble and verify a content-addressed blob upload",
+    []
+  ],
+  "getBlob": [
+    "GET",
+    "/api/v1/duck/blobs/{sha256}",
+    "service",
+    "Download a content-addressed blob (Range and If-None-Match supported)",
+    []
+  ],
+  "claimWorkerQueueJob": [
+    "POST",
+    "/api/v1/duck/worker-queue/claim",
+    "service",
+    "Claim one queued training job (pull-queue Worker protocol)",
+    []
+  ],
+  "heartbeatWorkerQueueJob": [
+    "POST",
+    "/api/v1/duck/worker-queue/jobs/{jobId}/heartbeat",
+    "service",
+    "Renew a queue job lease and optionally report a run snapshot",
+    []
+  ],
+  "reportWorkerQueueJob": [
+    "POST",
+    "/api/v1/duck/worker-queue/jobs/{jobId}/report",
+    "service",
+    "Report a queue job snapshot or terminal result",
+    []
+  ],
+  "inspectRobotPack": [
+    "GET",
+    "/api/v1/duck/robots/{robotId}/inspect",
+    "read",
+    "Inspect a robot pack's training and simulation capabilities",
+    []
+  ],
+  "planRobotPackTraining": [
+    "GET",
+    "/api/v1/duck/robots/{robotId}/plan",
+    "read",
+    "Resolve a concrete training plan for a robot pack",
+    ["taskId", "engine", "profile", "maxIterations", "numEnvs"]
+  ]
+}

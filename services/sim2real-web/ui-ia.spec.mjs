@@ -6,6 +6,13 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const html = fs.readFileSync(path.join(here, 'public', 'index.html'), 'utf8');
+for (const id of ['top-menu-model-hub', 'records-model-hub']) {
+  assert.ok(html.includes(`id="${id}" href="./model-hub.html"`), id);
+}
+const hub = fs.readFileSync(path.join(here, 'public/model-hub.html'), 'utf8');
+assert.match(hub, /src="\.\/model-hub\.mjs/);
+assert.match(hub, /name="model"[^>]*accept="\.onnx"/);
+assert.match(hub, /name="video"[^>]*accept="video\/mp4,video\/webm"/);
 const app = [
   'workbench-core.js',
   'workbench-promotion-view.js',

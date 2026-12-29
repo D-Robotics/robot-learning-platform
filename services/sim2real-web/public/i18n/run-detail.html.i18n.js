@@ -3,6 +3,7 @@
 (function (root) {
   'use strict';
   const messages = {
+    '分享到模型广场': 'Share on Model Hub',
     '本次运行 · RDK Robot Learning': 'This run · RDK Robot Learning',
     '跳到运行内容': 'Skip to run content',
     '本次训练运行': 'This training run',

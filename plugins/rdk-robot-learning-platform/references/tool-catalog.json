@@ -78,6 +78,61 @@
     "annotations": { "readOnlyHint": false, "destructiveHint": false }
   },
   {
+    "name": "rdk_model_hub_list",
+    "description": "查看模型广场、复测项目、本人积分和投稿状态。只读操作。",
+    "inputSchema": { "type": "object", "additionalProperties": true },
+    "annotations": { "readOnlyHint": true, "destructiveHint": false }
+  },
+  {
+    "name": "rdk_model_hub_import",
+    "description": "导入已发布投稿为私人制品草稿。需要平台安全门控。",
+    "inputSchema": {
+      "type": "object",
+      "properties": { "id": { "type": "string" }, "confirm": { "type": "boolean" } },
+      "required": ["id", "confirm"],
+      "additionalProperties": true
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": false }
+  },
+  {
+    "name": "rdk_model_hub_review",
+    "description": "按审核人决定通过或退回投稿。需要平台安全门控。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "confirm": { "type": "boolean" },
+        "decision": { "type": "string", "enum": ["approve", "reject"] },
+        "reason": { "type": "string" }
+      },
+      "required": ["id", "confirm", "decision"],
+      "additionalProperties": true
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": true }
+  },
+  {
+    "name": "rdk_model_hub_withdraw",
+    "description": "撤回自己的投稿并退回奖励积分。需要平台安全门控。",
+    "inputSchema": {
+      "type": "object",
+      "properties": { "id": { "type": "string" }, "confirm": { "type": "boolean" } },
+      "required": ["id", "confirm"],
+      "additionalProperties": true
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": true }
+  },
+  {
+    "name": "rdk_model_hub_reproduce",
+    "description": "独立复测他人的已发布模型。需要平台安全门控。",
+    "inputSchema": {
+      "type": "object",
+      "properties": { "id": { "type": "string" }, "confirm": { "type": "boolean" } },
+      "required": ["id", "confirm"],
+      "additionalProperties": true
+    },
+    "annotations": { "readOnlyHint": false, "destructiveHint": false }
+  },
+  {
     "name": "rdk_models_list",
     "description": "列出当前账号登记的模型 manifest。只读操作。",
     "inputSchema": { "type": "object", "additionalProperties": true },

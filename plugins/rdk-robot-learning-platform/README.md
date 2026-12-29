@@ -1,5 +1,12 @@
 # RDK Robot Learning 插件（Qoder / Studio） 1.1.9
 
+## 1.2.0 模型广场和操作目录
+
+先说“查看 RDK Dino 行走模型和我的积分”，或“把我这次站立训练的模型和仿真视频提交审核”。确认分享授权后可按训练 ID 投稿，或把指定的 ONNX、MP4/WebM 放入 `~/Downloads/RDK-Learning/share`。下载文件写入独立子目录。账号、审核资格和奖励依据均由平台核验。
+
+跨任务操作可查询 `rdk_platform_catalog`，用 `rdk_platform_read` 对比运行、查训练计划，用 `rdk_platform_write` 保存已确认的变更。详见[工作区与模型广场](skills/workspace-data/SKILL.md)。交互页面和后台服务在目录中单独标识。
+
+
 **RDK Studio 下载通用 ZIP，解压后从扩展中心导入插件目录。** Windows x64 和 Apple 芯片 Mac 使用随包运行时。导入后在 MCP 页测试连接，再开新对话说「开始 OriginMan Workshop」。基础 ZIP 供 Qoder 和手工配置 MCP 的宿主使用，需先运行对应的 setup。详见 [Studio 安装与首次检查](references/workshop-first-run.md)。
 
 自建算力请看 [Worker 接入协议](references/runner-contract.md)，包括 `GET /healthz` 和 `POST /train`。

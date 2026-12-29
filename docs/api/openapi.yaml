@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: RDK Robot Learning Platform API
-  version: 1.1.9
+  version: 1.2.0
   description: >-
     Versioned control-plane contract for the standalone MicroDuck/RDK Duck
     Sim2Real workflow. The legacy /api/sim2real paths are aliases.
@@ -21,6 +21,103 @@ tags:
 security:
   - cookieAuth: []
 paths:
+  /api/v1/duck/model-hub:
+    get:
+      tags: [workspace]
+      summary: List published models, personal submissions, authorized reviews and private reward history
+      operationId: listModelHub
+      responses:
+        "200": { description: Viewer-specific model cards, balance, ledger, identity and capabilities. }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+    post:
+      tags: [workspace]
+      summary: Submit an ONNX model or a completed training run for community review
+      operationId: submitHubModel
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [title, author, robot, task, description, consent]
+              properties:
+                title: { type: string, maxLength: 64 }
+                author: { type: string, maxLength: 32 }
+                robot: { type: string, maxLength: 40 }
+                task: { type: string, maxLength: 64 }
+                description: { type: string, maxLength: 600 }
+                mode: { type: string, enum: [manual], description: Skip automatic scoring and require a replay. }
+                danceAction: { type: string, description: OriginMan four-beat action from the server checks catalog. }
+                consent: { type: string, enum: ["yes"] }
+                runId: { type: string, description: Owned completed non-mock ONNX run in place of model. }
+                model: { type: string, format: binary, description: Inline ONNX up to 50 MiB. }
+                video: { type: string, format: binary, description: MP4 or WebM up to 30 MiB. Optional for automatic simulation checks. }
+      responses:
+        "200": { description: Pending submission or local publication. }
+        "409": { description: Duplicate model or training evidence mismatch. }
+        "422": { description: Invalid video or unsupported ONNX graph. }
+  /api/v1/duck/model-hub/{id}/files/{kind}:
+    get:
+      tags: [workspace]
+      summary: Read an authorized ONNX download or replay
+      operationId: getHubFile
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: kind, in: path, required: true, schema: { type: string, enum: [model, video] } }
+      responses:
+        "200": { description: Success. }
+        "404": { description: Not found or outside the current visibility scope. }
+        "206": { description: Requested media byte range. }
+  /api/v1/duck/model-hub/{id}/review:
+    post:
+      tags: [workspace]
+      summary: Publish or return another author’s submission
+      operationId: reviewHubModel
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [approve, reject] }
+                reason: { type: string, maxLength: 240, description: Required for rejection. }
+      responses:
+        "200": { description: Success. }
+        "404": { description: Not found or outside the current visibility scope. }
+  /api/v1/duck/model-hub/{id}/withdraw:
+    post:
+      tags: [workspace]
+      summary: Remove files and reverse author rewards
+      operationId: withdrawHubModel
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Success. }
+        "404": { description: Not found or outside the current visibility scope. }
+  /api/v1/duck/model-hub/{id}/import:
+    post:
+      tags: [workspace]
+      summary: Retain a private copy and register a draft artifact
+      operationId: importHubModel
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Success. }
+        "404": { description: Not found or outside the current visibility scope. }
+  /api/v1/duck/model-hub/{id}/reproduce:
+    post:
+      tags: [workspace]
+      summary: Repeat the task-specific MuJoCo check and award once
+      operationId: verifyHubModel
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Success. }
+        "404": { description: Not found or outside the current visibility scope. }
   /healthz:
     get:
       tags: [service]

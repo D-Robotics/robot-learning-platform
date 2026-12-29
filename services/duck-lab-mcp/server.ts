@@ -46,6 +46,8 @@ const PLATFORM_STATUS_TOOL = 'rdk_platform_status';
  * not a destructive state transition.
  */
 const DESTRUCTIVE_TOOLS: ReadonlySet<string> = new Set([
+  'rdk_model_hub_withdraw',
+  'rdk_model_hub_review',
   'rdk_artifact_promote',
   'rdk_deployment_cancel',
   'rdk_training_cancel',
@@ -89,6 +91,28 @@ export type ToolParamHint = {
  * list. The drift test skips these ids after asserting the override exists.
  */
 export const MANUAL_PARAM_HINT_OVERRIDES: Record<string, ToolParamHint> = {
+  // The four mutations share one handler factory.
+  rdk_model_hub_import: {
+    required: ['id', 'confirm'],
+    properties: { id: { type: 'string' }, confirm: { type: 'boolean' } },
+  },
+  rdk_model_hub_reproduce: {
+    required: ['id', 'confirm'],
+    properties: { id: { type: 'string' }, confirm: { type: 'boolean' } },
+  },
+  rdk_model_hub_withdraw: {
+    required: ['id', 'confirm'],
+    properties: { id: { type: 'string' }, confirm: { type: 'boolean' } },
+  },
+  rdk_model_hub_review: {
+    required: ['id', 'confirm', 'decision'],
+    properties: {
+      id: { type: 'string' },
+      confirm: { type: 'boolean' },
+      decision: { type: 'string', enum: ['approve', 'reject'] },
+      reason: { type: 'string' },
+    },
+  },
   rdk_lineage_get: {
     required: [],
     properties: {
@@ -198,6 +222,7 @@ export const TOOL_PARAM_HINTS: Record<string, ToolParamHint> = {
       verificationLevel: { type: 'string' },
     },
   },
+  rdk_model_hub_list: { required: [], properties: {} },
   rdk_scoreboard_get: { required: [], properties: { taskId: { type: 'string' } } },
   rdk_compute_resource_register: {
     required: ['name', 'runnerUrl'],
