@@ -287,7 +287,7 @@ try {
     range.dispatchEvent(new Event('input'));
   });
   await page.waitForFunction((before) => {
-    const points = document
+    const points = globalThis.document
       .querySelector('.lesson-stage .wave-profile polyline')
       ?.getAttribute('points');
     return points && points !== before;
@@ -301,7 +301,7 @@ try {
   assert.equal(await page.locator('.lesson-stage .hand-trail:visible').count(), 0);
   await lesson('play').click();
   await page.waitForFunction(() => {
-    const trails = [...document.querySelectorAll('.lesson-stage .hand-trail path')];
+    const trails = [...globalThis.document.querySelectorAll('.lesson-stage .hand-trail path')];
     return trails.length === 2 && trails.every((path) => path.getAttribute('d')?.includes(' L'));
   });
   await lesson('mine').click();
