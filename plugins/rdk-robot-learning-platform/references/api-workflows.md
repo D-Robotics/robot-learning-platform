@@ -1,6 +1,6 @@
-# 没有专用 MCP 工具的版本化 API 工作流
+# 平台操作目录与版本化 API 工作流
 
-以下是已有平台能力的入口导航，不增加新的 `rdk_*` 工具。调用前从 `RDK_ROBOT_LEARNING_PLATFORM_ROOT/docs/api/openapi.yaml`、对应 `server/routes/` 和测试读取当前 request schema、响应、权限、配额及状态机；本文不复制业务裁决。所有相对端点以 `/api/v1/duck` 为前缀，目标 base 为 `RDK_SIM2REAL_MCP_BASE_URL`。
+先查 `rdk_platform_catalog`，按返回的模式选择专用工具、读取、写入、下载或工作台。详见[数据和共享](../skills/workspace-data/SKILL.md)。调用前从 `RDK_ROBOT_LEARNING_PLATFORM_ROOT/docs/api/openapi.yaml`、对应 `server/routes/` 和测试读取当前 request schema、响应、权限、配额及状态机；本文不复制业务裁决。所有相对端点以 `/api/v1/duck` 为前缀，目标 base 为 `RDK_SIM2REAL_MCP_BASE_URL`。
 
 优先使用工作台实际控件或已有认证上下文的 HTTP 客户端。认证取实际部署 Cookie/短期 token/可信上下文，不猜 Authorization 支持，不把凭据放 URL 或输出。MCP 进程的认证不是任意 shell 工具自动拥有的会话。必要输入/权限缺失时只完成准备与可读检查，不关闭鉴权。
 
@@ -17,7 +17,7 @@
 | dataset ready/撤销 | `PATCH /datasets/{id}`、`POST /datasets/{id}/revoke` | 按 registered/ready/revoked 状态机；撤销保留来源，不删除内容证据。 |
 | 任务失败案例 | `GET /task-packs/{taskId}/failure-cases` | 读取现有任务失败归档，保留失败原因。 |
 
-原始 JSONL/LeRobot 内容准备和哈希通过 [CLI](cli-capabilities.md)；平台登记对象引用与版本。不存在专用 dataset upload MCP 工具。
+原始 JSONL/LeRobot 内容准备和哈希通过 [CLI](cli-capabilities.md)；平台登记对象引用与版本。使用 `rdk_dataset_upload` 上传文件。
 
 ## 资源与运行
 

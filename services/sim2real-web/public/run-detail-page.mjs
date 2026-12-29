@@ -1,3 +1,4 @@
+import { renderModelHubLink } from './model-hub-link.mjs';
 import { t as i18nText } from './i18n/run-detail-page.i18n.mjs';
 import { renderDanceReferenceLinks } from './dance-reference-links.mjs';
 import { anotherWorkshopWorker } from './originman-worker-capacity.mjs';
@@ -1356,6 +1357,7 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
     download.removeAttribute('href');
   }
   download.hidden = !canDownload;
+  renderModelHubLink(document, runId, canDownload && run.mock === false);
   const cpuBundleDownload = document.getElementById('run-cpu-bundle-download');
   const canCpuBundle =
     canDownload &&

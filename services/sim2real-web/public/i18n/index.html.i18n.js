@@ -3,6 +3,8 @@
 (function (root) {
   'use strict';
   const messages = {
+    '模型广场': 'Model Hub',
+    '打开模型广场': 'Open Model Hub',
     'RDK Robot Learning Studio：面向多种 RDK 设备的仿真、训练、评测与部署工作台': 'RDK Robot Learning Studio: a workbench for simulation, training, evaluation and deployment across RDK devices',
     '跳到主要内容': 'Skip to main content',
     'RDK Robot Learning Studio · 机器人学习工作台': 'RDK Robot Learning Studio · Robot Learning Workbench',

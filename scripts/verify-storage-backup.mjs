@@ -64,6 +64,18 @@ try {
   await writeFile(path.join(storage, 'devices.json'), '{"devices":[]}\n', { mode: 0o600 });
   await writeFile(path.join(storage, 'device-connections.json'), '[]', { mode: 0o600 });
   await writeFile(path.join(storage, 'platform-config.json'), platformConfig, { mode: 0o600 });
+  const hubFiles = [
+    'local-accounts.json',
+    'model-hub/community.sqlite',
+    'model-hub/local.sqlite',
+    `originman-reference-trajectories/${'c'.repeat(64)}/index.json`,
+    `robot-viewer/${'a'.repeat(64)}.jpg`,
+  ];
+  for (const name of hubFiles) {
+    const file = path.join(storage, name);
+    await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+    await writeFile(file, name, { mode: 0o600 });
+  }
 
   const video = Buffer.from('verified dance fixture');
   const digest = createHash('sha256').update(video).digest('hex');
@@ -100,7 +112,7 @@ try {
   const first = await createBackup({ storageDir: storage, output: snapshot });
   assert.equal(first.manifest.consistency, 'quiesced');
   const verified = await verifySnapshot(snapshot);
-  assert.equal(verified.files, 12);
+  assert.equal(verified.files, 12 + hubFiles.length);
   assert.ok(verified.manifest.files.some((file) => file.path === tracePath));
   assert.ok(verified.manifest.files.some((file) => file.path === session));
   assert.ok(
@@ -140,6 +152,8 @@ try {
 
   const result = await restoreBackup({ snapshotDir: snapshot, storageDir: restored, yes: true });
   assert.equal(result.restoredTo, restored);
+  for (const name of hubFiles)
+    assert.equal(await readFile(path.join(restored, name), 'utf8'), name);
   assert.deepEqual(await readFile(path.join(restored, videoPath)), video);
   assert.deepEqual(await readFile(path.join(restored, evaluationVideoPath)), video);
   assert.deepEqual(await readFile(path.join(restored, tracePath)), trace);

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { PLATFORM_TOOLS } from './platform-tools.mjs';
 import {
   ORIGINMAN_MOTION_TOOLS,
   filterOriginmanMotionCatalog,
@@ -433,77 +434,8 @@ export function experimentModelResult(payload) {
   };
 }
 
-// Capture at import time so an old cached process cannot claim newly replaced files.
-const loadedSources = Object.fromEntries(
-  [
-    'mcp-app-resource.mjs',
-    'guided-input.mjs',
-    'classroom-guide.mjs',
-    'robot-onboarding.mjs',
-    'experience-mcp.mjs',
-    'experience-formatters.mjs',
-    'experience-tool-catalog.mjs',
-    'experience-originman-handlers.mjs',
-    'experience.mjs',
-    'workflow-inspection.mjs',
-    'workspace-evidence.mjs',
-    'experiment-context.mjs',
-    'short-training.mjs',
-    'plugin-auth.mjs',
-    'authenticated-core.mjs',
-    'battery-gate.mjs',
-    'plugin-errors.mjs',
-    'course-setup.mjs',
-    'submission-journal.mjs',
-    'workshop-course.mjs',
-    'originman-dance-config.mjs',
-    'originman-motion.mjs',
-    'dance-coaching.mjs',
-    'dance-training.mjs',
-    'dance-evaluation.mjs',
-    'dance-iteration.mjs',
-    'workshop-entry.mjs',
-    'development-targets.mjs',
-    'compute-onboarding.mjs',
-    'preflight-doctor.mjs',
-    'playback-plan.mjs',
-  ].map((name) => [
-    'scripts/' + name,
-    createHash('sha256')
-      .update(readFileSync(new URL(name, import.meta.url)))
-      .digest('hex'),
-  ]),
-);
-if (UI_HTML)
-  loadedSources['ui/experiment.html'] = createHash('sha256').update(UI_HTML).digest('hex');
-export function pluginRuntimeIdentity() {
-  try {
-    const declared = JSON.parse(
-      readFileSync(new URL('../provenance.json', import.meta.url), 'utf8'),
-    );
-    if (
-      !/^\d+\.\d+\.\d+$/.test(declared.version ?? '') ||
-      Object.entries(loadedSources).some(([name, hash]) => declared.wrapperSources?.[name] !== hash)
-    )
-      return {
-        version: null,
-        loadedSourcesMatch: false,
-        reason: '当前进程与分发来源记录不一致，需刷新连接。',
-      };
-    return {
-      version: declared.version,
-      loadedSourcesMatch: true,
-      source: 'local-distribution-provenance',
-      note: '仅核对本进程加载的编排模块与本地分发记录；不是服务端版本或签名认证。',
-    };
-  } catch {
-    return {
-      version: null,
-      loadedSourcesMatch: false,
-      reason: '当前入口未提供可核对的便携分发记录。',
-    };
-  }
-}
+import { pluginRuntimeIdentity } from './plugin-runtime.mjs';
+export { pluginRuntimeIdentity };
 
 const RUN_LOOKUP_INSTRUCTIONS =
   '收到完整 Run ID 或至少 8 位的 Run ID 前缀（包括只发一个 ID），或追问同一会话里刚刚确认的 Run 时，用 rdk_training_status({runId}) 实时查询原记录。Studio 尚未加载时，先用 mcp__rdk-robot-learning-platform__search（或 mcp__studio__discover_configured_tools、load_tools.names）按目录返回的完整名登记，默认 mcp__rdk-robot-learning-platform__rdk_training_status；登记后在当前轮调用。唯一匹配时只用回执的完整 Run ID 和 studioNavigation 在右侧打开原结果。回执 stopWorkflow=true 时展示 studentReply 后结束，不查最新 Run、不列近期记录、不改查其他任务。';
@@ -1291,6 +1223,7 @@ export function experienceProxy(
           '\n面向用户统一称 RDK Robot Learning Platform（RDK 机器人学习平台）。缺少目标工具时，先调用 mcp__rdk-robot-learning-platform__search 列出工具，再按完整名调用；该入口不在本轮时，改调一次 mcp__studio__discover_configured_tools 或 load_tools。仍未找到、拒绝或调用失败时，说明本轮未连接学习平台连接器并结束，严禁把 rdk_* MCP 名传给 capability_invoke，严禁自己写本机脚本或直连 JSON-RPC 旁路。连接诊断用 rdk_platform_status，版本用 rdk_plugin_status，一句话全链路排查（账号/契约/平台/开发机GPU/X5真机/代理）直接用 rdk_preflight_doctor（云端连接下本机 18102 无监听无关）。' +
           '\n入口路由：通用任务用 rdk_learning_guide；“开始 OriginMan Workshop”直接调 rdk_workshop({intent:"start"}) 打开舞蹈工作台；未指明课程的“开启 Workshop”与视觉 Workshop 插件并存时先确认课程。凡目标包含“上 OriginMan 真机运行”，优先路由到可上真机的参考跟跳 v2：查预置、原子动作及同时询问的在线卡，用 rdk_originman_motion_library；只问预置传 kind:"presets"；导入本地 .d6a/.npz/.json 自定义动作或查看已导入列表用 rdk_originman_motion_import；预览用 rdk_originman_motion_preview，确认后原样传 nextArguments 给 rdk_originman_dance_train（支持 resumeFromRunId 断点续训，提交后先按 studioNavigation 打开训练可视化页再等待）。自动多轮调优（支持参考跟跳 v2 扩预算/续训达上机标准与节拍舞 v2 调奖）直接用 rdk_originman_dance_iterate；一键仿真验收用 rdk_originman_dance_acceptance；对比用 rdk_originman_dance_compare；3D 互动仿真试用策略用 rdk_originman_simulator。' +
           '\n机型：“有哪些机器人”“支持什么机型”“某机型能不能训练”直接调 rdk_robots_list；用户确认机型后要从机型目录直接开训，调 rdk_robot_train({robotId})，该操作占用训练算力，提交后按回执的 nextTool 跟进。' +
+          '\n模型广场、投稿、审核、复测、积分先调用 rdk_model_hub_list。先核实原任务和分享许可，复测仅引用服务器成绩。其他能力先用 rdk_platform_catalog 查询入口，不能向用户索要凭据或替人审批。' +
           '\n成绩单：“哪个机型在标准任务上做得最好”“机型排行/成绩单”直接调 rdk_scoreboard_get（可传 taskId 只看一个标准任务）；数字原样引用，不四舍五入、不换算成百分比，Mock 运行、质量门未判定、是否优于基线未判定照实说明，不把仿真成绩说成真机表现。' +
           '\n算力与 Run：“有哪些算力机可用”“空闲 GPU”直接调 rdk_compute_resources_list；“models list”“有哪些模型”直接调 rdk_models_list；问插件当前能做什么先调 rdk_plugin_status({includeTools:true})，只基于 activeTools 汇总能力，不把隐藏工具、仓库命令或连接未验证的业务当成当前能力，切换默认开发机或一键部署 GPU/OriginMan 训练环境用 rdk_development_targets（switch-compute / deploy-compute）；严禁把训练算力机当成普通板卡用 device_connect_ssh / switch_device，也严禁绕过平台 SSH 裸跑离线脚本（如 train_motion.py）或 sleep 轮询。用户明确要求舞蹈跟跳训练预检时，用选定算力 ID 调 rdk_training_preflight（engine=originman-reference-ppo，device 按本次设置），预检结束后等待手动提交。查已知 Run 留存/ONNX/回放用 rdk_training_status，展示 artifactRetention、links.policyDownload 与已核验 links.replay（追问刚跑的 Run 时在当前轮按需登记后重新查询）；只有用户明确要求等待正在运行的任务时才用 rdk_training_wait。' +
           '\n' +
@@ -1342,6 +1275,17 @@ export function experienceProxy(
     if (method === 'tools/list') {
       const result = validateCatalogPage(await upstream.request(method, params, { signal }));
       const forUi = (tool) => {
+        if (tool.name === 'rdk_workbench_open') {
+          const inputSchema = structuredClone(tool.inputSchema);
+          const view = inputSchema?.properties?.view;
+          if (Array.isArray(view?.enum) && !view.enum.includes('model-hub'))
+            view.enum.push('model-hub');
+          tool = {
+            ...tool,
+            inputSchema,
+            description: '模型广场与积分用 view=model-hub。' + tool.description,
+          };
+        }
         if (tool.name === 'rdk_training_status') {
           const inputSchema = tool.inputSchema ? structuredClone(tool.inputSchema) : undefined;
           if (inputSchema?.properties && !inputSchema.properties.progressLimit) {
@@ -1584,7 +1528,24 @@ export function experienceProxy(
           runVisualizationLink,
           persistReferenceDancePlan,
         });
-        if (originmanResult.handled) {
+        if (PLATFORM_TOOLS.some((t) => t.name === params.name)) {
+          if (!upstream.platformOperation)
+            throw new PluginRequestError('PLATFORM_UNAVAILABLE', '请加载完整的学习平台插件。', {
+              httpStatus: 503,
+            });
+          payload = await upstream.platformOperation(params.name, input, { signal });
+          if (params.name === 'rdk_platform_catalog') {
+            for (const row of payload.rows) {
+              const toolset = TOOL_TO_TOOLSET.get(row.mode);
+              if (toolset) row.toolset = toolset;
+              if (row.mode.startsWith('rdk_'))
+                row.visible = isToolExposed(row.mode, enabledToolsets, {
+                  hostFamily: host.family,
+                  env,
+                });
+            }
+          }
+        } else if (originmanResult.handled) {
           payload = originmanResult.payload;
         } else if (params.name === 'rdk_workbench_open') {
           payload = resolveWorkbenchEntry(baseUrl, params.arguments ?? {});
