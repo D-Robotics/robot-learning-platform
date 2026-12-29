@@ -1567,7 +1567,7 @@ export async function handleOriginmanExperienceTool({
     const minSuccessRate = input.minSuccessRate ?? 0.8;
     const maxFallRate = input.maxFallRate ?? 0.3;
     const deadlineSeconds = input.deadlineSeconds ?? 100;
-    const baseTraining = {
+    let baseTraining = {
       profile,
       ...(input.numEnvs !== undefined ? { numEnvs: input.numEnvs } : {}),
       ...(input.maxIterations !== undefined ? { maxIterations: input.maxIterations } : {}),
@@ -1602,7 +1602,7 @@ export async function handleOriginmanExperienceTool({
         signal?.addEventListener('abort', onAbort, { once: true });
       });
     const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-    for (let iteration = 0; iteration < maxRounds; iteration += 1) {
+    for (let iteration = 0; iteration <= maxRounds; iteration += 1) {
       if (signal?.aborted || Date.now() >= deadline) {
         finalVerdict = 'deadline';
         break;
@@ -1625,6 +1625,13 @@ export async function handleOriginmanExperienceTool({
         rounds.push({ iteration, action: 'stop', reason: finalVerdict, summary: plan?.summary });
         break;
       }
+      // The final planning call only judges the last completed run. Even a
+      // mismatched server cannot turn that decision into another submission.
+      if (iteration >= maxRounds || signal?.aborted || Date.now() >= deadline) {
+        finalVerdict = iteration >= maxRounds ? 'max-rounds' : 'deadline';
+        break;
+      }
+      baseTraining = plan.training;
       const submitted = await upstream.startRobotTraining(
         {
           robotId: input.robotId,
@@ -1637,22 +1644,48 @@ export async function handleOriginmanExperienceTool({
       const runId = submitted.run?.id;
       if (!runId) throw Error('自主闭环训练提交未返回 runId。');
       let status = 'queued';
-      let metrics = {};
       while (Date.now() < deadline && !signal?.aborted) {
         const current = await upstream.readTrainingRun(runId, { signal });
         status = current.status;
-        metrics = current.metrics ?? {};
         if (['completed', 'failed', 'cancelled', 'canceled'].includes(status)) break;
         await sleep(2000);
       }
-      let evalMetrics = {};
+      evaluation = null;
       if (status === 'completed') {
         const evaluated = await upstream.evaluateTrainingRun(runId, { signal });
-        evalMetrics = evaluated.run?.metrics ?? {};
+        const record = evaluated.run;
+        if (
+          evaluated.ok !== false &&
+          record?.id === runId &&
+          record.mock !== true &&
+          (!record.taskId || record.taskId === input.taskId)
+        ) {
+          const task = record.taskEvaluation;
+          const nominal = task?.taskId === input.taskId ? task.trained?.envelopes?.nominal : null;
+          const metrics = nominal ?? record.metrics;
+          const count = nominal
+            ? (nominal.episodes ?? task.trained.episodesPerEnvelope)
+            : metrics?.evaluationEpisodes;
+          const successRate = num(metrics?.successRate);
+          const fallRate = num(metrics?.fallRate);
+          if (
+            Number.isSafeInteger(count) &&
+            count > 0 &&
+            successRate != null &&
+            successRate >= 0 &&
+            successRate <= 1 &&
+            fallRate != null &&
+            fallRate >= 0 &&
+            fallRate <= 1
+          ) {
+            evaluation = {
+              successRate,
+              fallRate,
+              reward: num(nominal ? nominal.meanReward : metrics.reward),
+            };
+          }
+        }
       }
-      const successRate = num(evalMetrics.successRate ?? metrics.successRate);
-      const fallRate = num(evalMetrics.fallRate ?? metrics.fallRate);
-      evaluation = { successRate, fallRate, reward: num(evalMetrics.reward ?? metrics.reward) };
       rounds.push({
         iteration,
         action: 'retrain',
@@ -1662,7 +1695,12 @@ export async function handleOriginmanExperienceTool({
         summary: plan.summary,
         evaluation,
       });
-      if (successRate != null && successRate > bestSuccessRate) {
+      const successRate = evaluation?.successRate;
+      if (
+        successRate != null &&
+        (successRate > bestSuccessRate ||
+          (successRate >= minSuccessRate && evaluation.fallRate <= maxFallRate))
+      ) {
         bestSuccessRate = successRate;
         bestRunId = runId;
       }
@@ -1686,7 +1724,7 @@ export async function handleOriginmanExperienceTool({
         ? { nextTool: 'rdk_training_status', nextArguments: { runId: bestRunId } }
         : {}),
       studentReply:
-        `自主闭环结束（${finalVerdict}）：共 ${rounds.length} 轮记录。` +
+        `自主闭环结束（${finalVerdict}）：共提交 ${rounds.filter((round) => round.action === 'retrain').length} 轮训练。` +
         (bestRunId
           ? `最好一次 ${bestRunId}，成功率 ${bestSuccessRate}。`
           : '没有产生可用的评测成功率。') +

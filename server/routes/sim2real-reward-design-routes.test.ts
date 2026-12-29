@@ -155,7 +155,7 @@ test('reward-design and auto-training-plan are pure, owner-gated and never submi
       baseTraining: { profile: 'smoke', maxIterations: 100 },
     });
     assert.equal(retrain.plan.action, 'retrain');
-    assert.equal(retrain.plan.iteration, 2);
+    assert.equal(retrain.plan.iteration, 1);
     assert.equal(retrain.plan.training.maxIterations, 150);
     assert.equal(retrain.plan.training.rewardOverrides.upright_sharp.weight, 1);
 
@@ -176,7 +176,7 @@ test('reward-design and auto-training-plan are pure, owner-gated and never submi
     const [, maxRounds] = await call('/auto-training-plan', {
       robotId,
       taskId,
-      iteration: 2,
+      iteration: 3,
       maxRounds: 3,
       evaluation: { successRate: 0.4, fallRate: 0.1 },
       qualityGate: { minSuccessRate: 0.8 },
@@ -185,6 +185,23 @@ test('reward-design and auto-training-plan are pure, owner-gated and never submi
     assert.equal(maxRounds.plan.action, 'stop');
     assert.equal(maxRounds.plan.reason, 'max-rounds');
 
+    for (const qualityGate of [
+      { minSuccessRate: -1 },
+      { maxFallRate: 2 },
+      { minSuccessRate: '0.8' },
+    ]) {
+      assert.equal((await call('/auto-training-plan', { robotId, taskId, qualityGate }))[0], 400);
+    }
+    for (const invalid of [
+      { iteration: -1 },
+      { maxRounds: 0 },
+      { maxRounds: 6 },
+      { iteration: 4, maxRounds: 2 },
+      { baseTraining: { maxIterations: -1 } },
+      { baseTraining: { rewardOverrides: { misspelled: { weight: 3 } } } },
+    ]) {
+      assert.equal((await call('/auto-training-plan', { robotId, taskId, ...invalid }))[0], 400);
+    }
     // Neither pure route ever created a run.
     assert.equal(runWrites, 0);
   } finally {

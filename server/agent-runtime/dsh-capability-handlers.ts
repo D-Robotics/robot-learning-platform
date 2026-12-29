@@ -24,7 +24,7 @@ import { listManuals } from 'rdk-docs-mcp/dist/catalog.js';
 import { fetchText } from 'rdk-docs-mcp/dist/http.js';
 import { getPage, listToc, searchDocs } from 'rdk-docs-mcp/dist/service.js';
 import { rewardDesignCatalog, validateRewardDesign } from '../sim2real/reward-design.js';
-import { planAutoTrainingIteration } from '../sim2real/auto-training-loop.js';
+import { planAutoTrainingIteration, validRate } from '../sim2real/auto-training-loop.js';
 import type { AutoTrainingEvaluation, AutoTrainingBaseSpec } from '../sim2real/auto-training-loop.js';
 
 export type LoopbackFetch = (
@@ -496,13 +496,8 @@ function delayWithSignal(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-function clampNumber(value: number, low: number, high: number): number {
-  return Math.max(low, Math.min(high, value));
-}
-
 function numberOrNull(value: unknown): number | null {
-  const parsed = Number(value);
-  return value != null && Number.isFinite(parsed) ? parsed : null;
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
 function firstDeviceId(body: Record<string, unknown>): string | null {
@@ -1475,30 +1470,31 @@ export function createDshCapabilityHandlers(
       const input = argsRecord(args);
       const robotId = requiredArg(input, 'robotId', '请提供 robotId。');
       const taskId = requiredArg(input, 'taskId', '请提供 taskId。');
-      const maxRounds = clampNumber(Math.round(argNumber(input, 'maxRounds') ?? 2), 1, 5);
+      const maxRounds = argNumber(input, 'maxRounds') ?? 2;
+      if ((input.maxRounds !== undefined && !Number.isFinite(input.maxRounds)) ||
+          !Number.isInteger(maxRounds) || maxRounds < 1 || maxRounds > 5)
+        throw new CapabilityError('DSH_CAPABILITY_REJECTED', '训练轮数上限必须是 1 到 5 之间的整数。');
       const profile = argString(input, 'profile') || 'smoke';
       const minSuccessRate = argNumber(input, 'minSuccessRate') ?? 0.8;
       const maxFallRate = argNumber(input, 'maxFallRate') ?? 0.3;
-      const deadlineSeconds = clampNumber(argNumber(input, 'deadlineSeconds') ?? 100, 10, 110);
-      const baseTraining: AutoTrainingBaseSpec = {
+      const deadlineSeconds = argNumber(input, 'deadlineSeconds') ?? 100;
+      if ((input.deadlineSeconds !== undefined && !Number.isFinite(input.deadlineSeconds)) ||
+          deadlineSeconds < 10 || deadlineSeconds > 110)
+        throw new CapabilityError('DSH_CAPABILITY_REJECTED', '请提供 10 到 110 秒的训练等待时限。');
+      if (['minSuccessRate', 'maxFallRate'].some(key => input[key] !== undefined && !validRate(input[key])))
+        throw new CapabilityError('DSH_CAPABILITY_REJECTED', '成功率和摔倒率门槛必须是 0 到 1 之间的数值。');
+      const design = validateRewardDesign(robotId, taskId, input.baseRewardOverrides, input.baseCurriculumOverrides);
+      if (!design.ok) throw new CapabilityError('DSH_CAPABILITY_REJECTED', design.errors.join('；'));
+      let baseTraining: AutoTrainingBaseSpec = {
         profile,
         ...(argNumber(input, 'numEnvs') === undefined ? {} : { numEnvs: argNumber(input, 'numEnvs') }),
         ...(argNumber(input, 'maxIterations') === undefined
           ? {}
           : { maxIterations: argNumber(input, 'maxIterations') }),
-        ...(input.baseRewardOverrides !== undefined
-          ? { rewardOverrides: input.baseRewardOverrides as AutoTrainingBaseSpec['rewardOverrides'] }
-          : {}),
-        ...(input.baseCurriculumOverrides !== undefined
-          ? {
-              curriculumOverrides:
-                input.baseCurriculumOverrides as AutoTrainingBaseSpec['curriculumOverrides'],
-            }
-          : {}),
+        ...(design.rewardOverrides ? { rewardOverrides: design.rewardOverrides } : {}),
+        ...(design.curriculumOverrides ? { curriculumOverrides: design.curriculumOverrides } : {}),
       };
-      const overview = await run(exec.signal).fetch('/api/sim2real/overview', { method: 'GET' });
-      if (!overview.ok) fail(overview.status, overview.body, '工作区读取失败');
-      const modelId = argString(input, 'modelId') || firstModelId(overview.body);
+      const modelId = argString(input, 'modelId');
       const qualityGate = { minSuccessRate, maxFallRate };
       const rounds: Array<Record<string, unknown>> = [];
       let evaluation: AutoTrainingEvaluation | null = null;
@@ -1507,8 +1503,8 @@ export function createDshCapabilityHandlers(
       let finalVerdict = 'max-rounds';
       const deadline = Date.now() + deadlineSeconds * 1000;
 
-      for (let iteration = 0; iteration < maxRounds; iteration += 1) {
-        if (exec.signal.aborted || Date.now() >= deadline) {
+      for (let iteration = 0; iteration <= maxRounds; iteration += 1) {
+        if (exec.signal.aborted || (iteration === 0 && Date.now() >= deadline)) {
           finalVerdict = 'deadline';
           break;
         }
@@ -1526,11 +1522,16 @@ export function createDshCapabilityHandlers(
           rounds.push({ iteration, action: 'stop', reason: plan.reason, summary: plan.summary });
           break;
         }
+        if (iteration >= maxRounds || Date.now() >= deadline) {
+          finalVerdict = iteration >= maxRounds ? 'max-rounds' : 'deadline';
+          break;
+        }
+        baseTraining = plan.training;
         const submit = await run(exec.signal).fetch('/api/sim2real/runs', {
           method: 'POST',
           idempotencyKey: dshIdempotencyKey('auto-iterate'),
           json: {
-            modelId,
+            ...(modelId ? { modelId } : { robotId }),
             backend: 'local',
             taskId,
             training: plan.training,
@@ -1542,35 +1543,42 @@ export function createDshCapabilityHandlers(
         const runId = str(submittedRun.id);
         if (!runId) throw new CapabilityError('DSH_CAPABILITY_FAILED', '训练提交未返回 runId。');
         let status = 'queued';
-        let metrics: Record<string, unknown> = {};
         while (Date.now() < deadline && !exec.signal.aborted) {
           const st = await run(exec.signal).fetch(
             `/api/sim2real/runs/${encodeURIComponent(runId)}`,
             { method: 'GET' },
           );
-          if (st.ok) {
-            const trainingRun = objectValue(st.body.run);
-            status = str(trainingRun.status);
-            metrics = objectValue(trainingRun.metrics);
-          }
+          if (!st.ok) fail(st.status, st.body, '无法读取训练状态');
+          status = str(objectValue(st.body.run).status);
           if (['completed', 'failed', 'cancelled'].includes(status)) break;
           await delayWithSignal(2000, exec.signal);
         }
-        let evalMetrics: Record<string, unknown> = {};
+        // Only take rates from one evaluated population for this run.
+        // A training progress snapshot cannot stand in for a failed evaluation.
+        evaluation = null;
         if (status === 'completed') {
           const ev = await run(exec.signal).fetch(
             `/api/sim2real/runs/${encodeURIComponent(runId)}/evaluate`,
             { method: 'POST', json: {} },
           );
-          if (ev.ok) evalMetrics = objectValue(objectValue(ev.body.run).metrics);
+          if (!ev.ok && (ev.status === 401 || ev.status === 403)) fail(ev.status, ev.body, '评测请求被拒绝');
+          const record = objectValue(ev.body.run);
+          if (ev.ok && ev.body.ok !== false && record.id === runId && record.mock !== true &&
+              (!record.taskId || record.taskId === taskId)) {
+            const task = objectValue(record.taskEvaluation);
+            const trained = objectValue(task.trained);
+            const nominal = objectValue(objectValue(trained.envelopes).nominal);
+            const measured = objectValue(record.metrics);
+            const useTask = task.taskId === taskId && Object.keys(nominal).length > 0;
+            const metrics = useTask ? nominal : measured;
+            const count = numberOrNull(useTask ? nominal.episodes ?? trained.episodesPerEnvelope : measured.evaluationEpisodes);
+            if (count != null && Number.isSafeInteger(count) && count > 0 &&
+                validRate(metrics.successRate) && validRate(metrics.fallRate)) {
+              evaluation = { successRate: metrics.successRate, fallRate: metrics.fallRate,
+                reward: numberOrNull(useTask ? metrics.meanReward : metrics.reward) };
+            }
+          }
         }
-        const successRate = numberOrNull(evalMetrics.successRate ?? metrics.successRate);
-        const fallRate = numberOrNull(evalMetrics.fallRate ?? metrics.fallRate);
-        evaluation = {
-          successRate,
-          fallRate,
-          reward: numberOrNull(evalMetrics.reward ?? metrics.reward),
-        };
         rounds.push({
           iteration,
           action: 'retrain',
@@ -1580,8 +1588,10 @@ export function createDshCapabilityHandlers(
           summary: plan.summary,
           evaluation,
         });
-        if (successRate != null && successRate > bestSuccessRate) {
-          bestSuccessRate = successRate;
+        if (evaluation?.successRate != null && evaluation.fallRate != null &&
+            (evaluation.successRate > bestSuccessRate ||
+             (evaluation.successRate >= minSuccessRate && evaluation.fallRate <= maxFallRate))) {
+          bestSuccessRate = evaluation.successRate;
           bestRunId = runId;
         }
         if (status !== 'completed') {

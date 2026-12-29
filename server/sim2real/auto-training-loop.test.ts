@@ -39,12 +39,35 @@ describe('planAutoTrainingIteration', () => {
   it('stops at the round budget without passing', () => {
     const plan = planAutoTrainingIteration({
       ...base,
-      iteration: 2,
+      iteration: 3,
       maxRounds: 3,
       evaluation: { successRate: 0.4, fallRate: 0.1 },
     });
     expect(plan.action).toBe('stop');
     if (plan.action === 'stop') expect(plan.reason).toBe('max-rounds');
+  });
+  it.each([
+    { successRate: 0.99 },
+    { successRate: 0.99, fallRate: -1 },
+    { successRate: 90, fallRate: 0.05 },
+    { successRate: 0.99, fallRate: NaN },
+    { successRate: 0.99, fallRate: 2 },
+  ])('refuses incomplete or out-of-range evidence %j', (evaluation) => {
+    expect(planAutoTrainingIteration({ ...base, iteration: 1, evaluation })).toMatchObject({
+      action: 'stop',
+      reason: 'no-evidence',
+    });
+  });
+  it('uses the remaining round and the actual smoke budget', () => {
+    expect(
+      planAutoTrainingIteration({
+        ...base,
+        iteration: 1,
+        maxRounds: 2,
+        baseTraining: { profile: 'smoke' },
+        evaluation: { successRate: 0.3, fallRate: 0.1 },
+      }),
+    ).toMatchObject({ action: 'retrain', iteration: 1, training: { maxIterations: 8 } });
   });
   it('stops rather than guessing when there is no evidence', () => {
     const plan = planAutoTrainingIteration({ ...base, iteration: 1, evaluation: null });

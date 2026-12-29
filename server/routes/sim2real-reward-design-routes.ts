@@ -1,9 +1,10 @@
 import type { Request, Response, Router } from 'express';
-import { normalizeRewardOverrides } from '../../shared/sim2real.js';
+import { MICRODUCK_TRAINING_PROFILES } from '../../shared/sim2real.js';
 import { sendApiError, wrapAsync } from '../sim2real/http-helpers.js';
 import { rewardDesignCatalog, validateRewardDesign } from '../sim2real/reward-design.js';
 import {
   planAutoTrainingIteration,
+  validRate,
   type AutoTrainingBaseSpec,
   type AutoTrainingEvaluation,
   type AutoTrainingQualityGate,
@@ -54,10 +55,6 @@ function nullableNumber(value: unknown): number | null {
   return finiteNumber(value) ?? null;
 }
 
-function clamp(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, value));
-}
-
 function parseEvaluation(input: unknown): AutoTrainingEvaluation | null {
   if (input == null) return null;
   const value = bag(input);
@@ -71,42 +68,52 @@ function parseEvaluation(input: unknown): AutoTrainingEvaluation | null {
 
 function parseQualityGate(input: unknown): AutoTrainingQualityGate {
   const value = bag(input);
+  for (const key of ['minSuccessRate', 'maxFallRate', 'ciLowerBound']) {
+    if (value[key] !== undefined && !validRate(value[key]))
+      throw new RewardDesignError('质量门指标必须是 0 到 1 之间的数值。');
+  }
   const minSuccessRate = finiteNumber(value.minSuccessRate);
   const maxFallRate = finiteNumber(value.maxFallRate);
   const ciLowerBound = finiteNumber(value.ciLowerBound);
   return {
-    minSuccessRate: minSuccessRate === undefined ? 0.8 : clamp(minSuccessRate, 0, 1),
-    ...(maxFallRate === undefined ? {} : { maxFallRate: clamp(maxFallRate, 0, 1) }),
-    ...(ciLowerBound === undefined ? {} : { ciLowerBound: clamp(ciLowerBound, 0, 1) }),
+    minSuccessRate: minSuccessRate ?? 0.8,
+    ...(maxFallRate === undefined ? {} : { maxFallRate }),
+    ...(ciLowerBound === undefined ? {} : { ciLowerBound }),
   };
 }
 
-function parseBaseTraining(input: unknown): AutoTrainingBaseSpec {
+function parseBaseTraining(input: unknown, robotId: string, taskId: string): AutoTrainingBaseSpec {
   const value = bag(input);
   const profile =
     typeof value.profile === 'string' && value.profile.trim() ? value.profile.trim() : 'smoke';
-  if (!/^[a-z][a-z0-9-]{0,31}$/.test(profile))
+  if (!Object.hasOwn(MICRODUCK_TRAINING_PROFILES, profile))
     throw new RewardDesignError('baseTraining.profile 无效。');
   const numEnvs = finiteNumber(value.numEnvs);
   const maxIterations = finiteNumber(value.maxIterations);
-  const errors: string[] = [];
-  const rewardOverrides = normalizeRewardOverrides(
+  if (
+    value.numEnvs !== undefined &&
+    (!numEnvs || !Number.isInteger(numEnvs) || numEnvs < 1 || numEnvs > 16384)
+  )
+    throw new RewardDesignError('numEnvs 必须是 1 到 16384 之间的整数。');
+  if (
+    value.maxIterations !== undefined &&
+    (!maxIterations ||
+      !Number.isInteger(maxIterations) ||
+      maxIterations < 1 ||
+      maxIterations > 2000000)
+  )
+    throw new RewardDesignError('maxIterations 必须是 1 到 2000000 之间的整数。');
+  const { ok, errors, rewardOverrides, curriculumOverrides } = validateRewardDesign(
+    robotId,
+    taskId,
     value.rewardOverrides,
-    'rewardOverrides',
-    errors,
-  );
-  const curriculumOverrides = normalizeRewardOverrides(
     value.curriculumOverrides,
-    'curriculumOverrides',
-    errors,
   );
-  if (errors.length) throw new RewardDesignError(errors.join('；'));
+  if (!ok) throw new RewardDesignError(errors.join('；'));
   return {
     profile,
-    ...(numEnvs === undefined ? {} : { numEnvs: Math.max(1, Math.round(numEnvs)) }),
-    ...(maxIterations === undefined
-      ? {}
-      : { maxIterations: Math.max(1, Math.round(maxIterations)) }),
+    ...(numEnvs === undefined ? {} : { numEnvs }),
+    ...(maxIterations === undefined ? {} : { maxIterations }),
     ...(rewardOverrides ? { rewardOverrides } : {}),
     ...(curriculumOverrides ? { curriculumOverrides } : {}),
   };
@@ -184,13 +191,22 @@ export function registerSim2RealRewardDesignRoutes(
       const body = bag(request.body);
       const robotId = requiredId(body.robotId, 'robotId');
       const taskId = requiredId(body.taskId, 'taskId');
-      const iterationRaw = finiteNumber(body.iteration);
-      const iteration = iterationRaw === undefined ? 0 : Math.max(0, Math.round(iterationRaw));
-      const maxRoundsRaw = finiteNumber(body.maxRounds);
-      const maxRounds = maxRoundsRaw === undefined ? 2 : clamp(Math.round(maxRoundsRaw), 1, 5);
+      const iteration = body.iteration === undefined ? 0 : finiteNumber(body.iteration);
+      const maxRounds = body.maxRounds === undefined ? 2 : finiteNumber(body.maxRounds);
+      if (
+        iteration == null ||
+        !Number.isInteger(iteration) ||
+        iteration < 0 ||
+        maxRounds == null ||
+        !Number.isInteger(maxRounds) ||
+        maxRounds < 1 ||
+        maxRounds > 5 ||
+        iteration > maxRounds
+      )
+        throw new RewardDesignError('轮数上限为 1 到 5，已完成轮数不能超出上限。');
       const evaluation = parseEvaluation(body.evaluation);
       const qualityGate = parseQualityGate(body.qualityGate);
-      const baseTraining = parseBaseTraining(body.baseTraining);
+      const baseTraining = parseBaseTraining(body.baseTraining, robotId, taskId);
       const plan = planAutoTrainingIteration({
         robotId,
         taskId,

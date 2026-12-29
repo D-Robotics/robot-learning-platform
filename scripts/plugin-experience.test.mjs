@@ -6184,14 +6184,14 @@ test('rdk_training_auto_iterate runs a bounded evaluate-diagnose-retrain loop an
         summary: '首轮：按基础奖励设计提交训练。',
         training: { ...baseTraining },
       };
-    if (evaluation == null || evaluation.successRate == null)
+    if (evaluation == null || evaluation.successRate == null || evaluation.fallRate == null)
       return {
         action: 'stop',
         reason: 'no-evidence',
         summary: '没有可用的仿真评测成功率证据，停止自主循环（不凭空诊断）。',
         evaluation,
       };
-    const fallRate = evaluation.fallRate ?? 0;
+    const fallRate = evaluation.fallRate;
     if (evaluation.successRate >= qualityGate.minSuccessRate && fallRate <= qualityGate.maxFallRate)
       return {
         action: 'stop',
@@ -6199,7 +6199,7 @@ test('rdk_training_auto_iterate runs a bounded evaluate-diagnose-retrain loop an
         summary: `达标停止：成功率 ${evaluation.successRate}（门 ${qualityGate.minSuccessRate}）。`,
         evaluation,
       };
-    if (iteration + 1 >= maxRounds)
+    if (iteration >= maxRounds)
       return {
         action: 'stop',
         reason: 'max-rounds',
@@ -6208,7 +6208,7 @@ test('rdk_training_auto_iterate runs a bounded evaluate-diagnose-retrain loop an
       };
     return {
       action: 'retrain',
-      iteration: iteration + 1,
+      iteration,
       diagnosis: `成功率 ${evaluation.successRate} 未达门 ${qualityGate.minSuccessRate}：增加迭代并锐化直立目标奖励。`,
       summary: `第 ${iteration + 1} 轮重训。`,
       training: {
@@ -6256,12 +6256,20 @@ test('rdk_training_auto_iterate runs a bounded evaluate-diagnose-retrain loop an
       if (runMatch[2])
         return Response.json({
           ok: true,
-          run: { id: runMatch[1], status: 'completed', metrics: outcome.metrics },
+          run: {
+            id: runMatch[1],
+            status: 'completed',
+            metrics: { evaluationEpisodes: 20, ...outcome.metrics },
+          },
           evaluation: { sampleCount: 81 },
         });
       return Response.json({
         ok: true,
-        run: { id: runMatch[1], status: outcome.status, metrics: {} },
+        run: {
+          id: runMatch[1],
+          status: outcome.status,
+          metrics: { successRate: 0.99, fallRate: 0 },
+        },
       });
     },
     connect: () => ({
@@ -6296,7 +6304,7 @@ test('rdk_training_auto_iterate runs a bounded evaluate-diagnose-retrain loop an
   // 1. Gate passed on the first round: the loop stops instead of burning budget.
   const passing = { successRate: 0.9135802469135802, fallRate: 0.04938271604938271, reward: 12.5 };
   reset([{ status: 'completed', metrics: passing }]);
-  const passed = await call(base);
+  const passed = await call({ ...base, maxRounds: 1 });
   assert.equal(passed.isError, undefined);
   assert.equal(passed.structuredContent.finalVerdict, 'quality-passed');
   assert.equal(passed.structuredContent.rounds.length, 2);
@@ -6349,22 +6357,44 @@ test('rdk_training_auto_iterate runs a bounded evaluate-diagnose-retrain loop an
     false,
   );
 
+  reset([
+    { status: 'completed', metrics: { successRate: 0.9, fallRate: 0.7 } },
+    { status: 'completed', metrics: { successRate: 0.88, fallRate: 0.05 } },
+  ]);
+  const last = await call(base);
+  assert.equal(last.structuredContent.finalVerdict, 'quality-passed');
+  assert.equal(last.structuredContent.bestRunId, 'run-auto-1');
+  assert.equal(submitted, 2);
+  for (const metrics of [
+    { successRate: 0.95 },
+    { successRate: 98, fallRate: 0.1 },
+    { successRate: 0.99, fallRate: 0.1, evaluationEpisodes: 0 },
+  ]) {
+    reset([{ status: 'completed', metrics }]);
+    const absent = await call(base);
+    assert.equal(absent.structuredContent.finalVerdict, 'no-evidence');
+    assert.equal(absent.structuredContent.bestRunId, null);
+    assert.equal(submitted, 1);
+  }
   // 3. Failing rounds inside a 3-round budget: bounded adjustment, best evidence
   // kept, no pass claimed. The planner stops at max-rounds before overspending.
   reset([
     { status: 'completed', metrics: { successRate: 0.2, fallRate: 0.1, reward: 1 } },
     { status: 'completed', metrics: { successRate: 0.3, fallRate: 0.1, reward: 2 } },
+    { status: 'completed', metrics: { successRate: 0.25, fallRate: 0.1, reward: 3 } },
   ]);
   const failed = await call({ ...base, maxRounds: 3 });
   assert.equal(failed.isError, undefined);
   assert.equal(failed.structuredContent.finalVerdict, 'max-rounds');
-  assert.equal(failed.structuredContent.rounds.length, 3);
+  assert.equal(failed.structuredContent.rounds.length, 4);
   assert.equal(failed.structuredContent.bestRunId, 'run-auto-1');
   assert.equal(failed.structuredContent.bestSuccessRate, 0.3);
   assert.match(failed.structuredContent.studentReply, /未达质量门/);
   assert.match(failed.structuredContent.studentReply, /未声称通过/);
   const retrySubmissions = calls.filter((entry) => entry.route === '/runs');
-  assert.equal(retrySubmissions.length, 2);
+  assert.equal(retrySubmissions.length, 3);
+  assert.equal(retrySubmissions[2].body.training.maxIterations, 225);
+  assert.equal(retrySubmissions[2].body.training.rewardOverrides.upright_sharp.weight, 4);
   assert.notEqual(retrySubmissions[0].body.idempotencyKey, retrySubmissions[1].body.idempotencyKey);
   // The diagnosis became a real, bounded training change on a catalog term.
   assert.equal(retrySubmissions[1].body.training.maxIterations, 150);

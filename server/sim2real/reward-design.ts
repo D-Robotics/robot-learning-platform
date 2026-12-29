@@ -218,7 +218,7 @@ const CATALOGS: Record<string, RewardDesignCatalog> = {
 /** Resolve the design catalog for a task; unverified tasks say so honestly. */
 export function rewardDesignCatalog(robotId: string, taskId: string): RewardDesignCatalog {
   const known = CATALOGS[taskId];
-  if (known) return known;
+  if (Object.hasOwn(CATALOGS, taskId) && known.robotId === robotId) return known;
   return {
     robotId,
     taskId,

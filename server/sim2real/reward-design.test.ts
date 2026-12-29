@@ -10,6 +10,10 @@ describe('reward design catalog', () => {
     expect(catalog.rewardTerms.map((t) => t.name)).toContain('self_collisions');
     expect(catalog.curriculumTerms.map((t) => t.name)).toContain('ground_state_mix');
   });
+  it('binds the verified catalog to its own robot and task', () => {
+    expect(rewardDesignCatalog('microduck', 'rdkdino-standup-supine').catalogVerified).toBe(false);
+    expect(rewardDesignCatalog('rdkdino', 'constructor').catalogVerified).toBe(false);
+  });
   it('honestly reports an unverified task instead of guessing terms', () => {
     const catalog = rewardDesignCatalog('rdkdino', 'rdkdino-teleport');
     expect(catalog.catalogVerified).toBe(false);

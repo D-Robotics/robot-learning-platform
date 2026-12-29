@@ -136,6 +136,10 @@ MCP 工具参数中的 `idempotencyKey`（字符串，仅限字母、数字与 `
   平台侧对应两条纯只读路由 `POST /api/v1/duck/reward-design` 与
   `POST /api/v1/duck/auto-training-plan`（RBAC 归 `read`，不写台账），
   编排（submit/status/evaluate）由调用方完成。
+  `iteration` 表示已完成的训练轮数。每轮提交使用上一轮调整后的配置，
+  最后一轮完成后再规划一次，只判定结果。评测必须对应本次运行，
+  优先使用任务评测的 nominal 工况，或带有正整数评测回合数的运行指标。
+  成功率、摔倒率均须在 0 到 1 之间，缺失时不以训练进度代替。
 
 ## 验证
 

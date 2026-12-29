@@ -1,4 +1,7 @@
-import type { Sim2RealRewardOverrides } from '../../shared/sim2real.js';
+import {
+  MICRODUCK_TRAINING_PROFILES,
+  type Sim2RealRewardOverrides,
+} from '../../shared/sim2real.js';
 import { rewardDesignCatalog } from './reward-design.js';
 
 /**
@@ -75,6 +78,10 @@ export type AutoTrainingPlan =
       training: AutoTrainingBaseSpec;
     };
 
+export function validRate(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1;
+}
+
 const DEFAULT_MAX_FALL_RATE = 0.3;
 const MAX_ITERATION_CAP = 200_000;
 
@@ -114,17 +121,25 @@ export function planAutoTrainingIteration(input: AutoTrainingIterationInput): Au
     };
   }
 
-  if (evaluation == null || evaluation.successRate == null) {
+  if (
+    evaluation == null ||
+    !validRate(evaluation.successRate) ||
+    !validRate(evaluation.fallRate) ||
+    !validRate(qualityGate.minSuccessRate) ||
+    !validRate(maxFallRate) ||
+    (qualityGate.ciLowerBound != null &&
+      (!validRate(qualityGate.ciLowerBound) || !validRate(evaluation.ciLowerBound)))
+  ) {
     return {
       action: 'stop',
       reason: 'no-evidence',
-      summary: '没有可用的仿真评测成功率证据，停止自主循环（不凭空诊断）。',
+      summary: '缺少有效的成功率、摔倒率或质量门证据，已停止自动训练。',
       evaluation,
     };
   }
 
   const successRate = evaluation.successRate;
-  const fallRate = evaluation.fallRate ?? 0;
+  const fallRate = evaluation.fallRate;
   const ciOk =
     qualityGate.ciLowerBound == null ||
     (evaluation.ciLowerBound != null && evaluation.ciLowerBound >= qualityGate.ciLowerBound);
@@ -141,7 +156,7 @@ export function planAutoTrainingIteration(input: AutoTrainingIterationInput): Au
     };
   }
 
-  if (iteration + 1 >= maxRounds) {
+  if (iteration >= maxRounds) {
     return {
       action: 'stop',
       reason: 'max-rounds',
@@ -158,7 +173,13 @@ export function planAutoTrainingIteration(input: AutoTrainingIterationInput): Au
   const curriculumNames = new Set(catalog.curriculumTerms.map((t) => t.name));
   const deltas: Record<string, number> = {};
   let diagnosis: string;
-  let nextIterations = baseTraining.maxIterations ?? 1000;
+  const profile = baseTraining.profile ?? 'smoke';
+  let nextIterations =
+    baseTraining.maxIterations ??
+    (Object.hasOwn(MICRODUCK_TRAINING_PROFILES, profile)
+      ? MICRODUCK_TRAINING_PROFILES[profile as keyof typeof MICRODUCK_TRAINING_PROFILES]
+          .maxIterations
+      : MICRODUCK_TRAINING_PROFILES.smoke.maxIterations);
   let curriculumOverrides = baseTraining.curriculumOverrides;
 
   if (fallRate > maxFallRate) {
@@ -172,7 +193,13 @@ export function planAutoTrainingIteration(input: AutoTrainingIterationInput): Au
         (baseTraining.curriculumOverrides?.push_magnitude?.params?.max_push as number) ?? 1.0;
       curriculumOverrides = {
         ...(curriculumOverrides ?? {}),
-        push_magnitude: { params: { max_push: Math.max(0.1, basePush * 0.7) } },
+        push_magnitude: {
+          ...curriculumOverrides?.push_magnitude,
+          params: {
+            ...curriculumOverrides?.push_magnitude?.params,
+            max_push: Math.max(0.1, basePush * 0.7),
+          },
+        },
       };
     }
   } else {
@@ -180,16 +207,21 @@ export function planAutoTrainingIteration(input: AutoTrainingIterationInput): Au
     diagnosis =
       `成功率 ${successRate} 未达门 ${qualityGate.minSuccessRate}（摔倒率 ${fallRate} 正常）：` +
       '增加迭代并锐化直立/站立目标奖励。';
-    nextIterations = Math.min(MAX_ITERATION_CAP, Math.round(nextIterations * 1.5));
+    nextIterations = Math.max(
+      nextIterations,
+      Math.min(MAX_ITERATION_CAP, Math.round(nextIterations * 1.5)),
+    );
     if (rewardNames.has('upright_sharp')) deltas.upright_sharp = 1;
     if (rewardNames.has('height_stand')) deltas.height_stand = 1;
     if (rewardNames.has('gentle_rise')) deltas.gentle_rise = 0.5;
   }
 
   const rewardOverrides = mergedReward(baseTraining.rewardOverrides, deltas);
+  if (!Object.keys(deltas).length)
+    diagnosis = '质量门未通过。当前目录没有对应的可调奖励项，保留原有奖励。';
   return {
     action: 'retrain',
-    iteration: iteration + 1,
+    iteration,
     diagnosis,
     summary: `第 ${iteration + 1} 轮重训：${diagnosis}`,
     training: {
