@@ -1,3 +1,4 @@
+import { matchRunPrefix } from './run-prefix.js';
 import { withLocalWalkReplay } from './walk-replay.js';
 import { createHash, randomUUID } from 'node:crypto';
 import * as fsSync from 'node:fs';
@@ -2941,26 +2942,13 @@ export async function lookupSim2RealRun(
   const ledger = await readLedger();
   const index = ledgerReadIndex(ledger);
   const exact = index.runsById.get(wanted);
-  if (exact && ownerMatches(exact, owner)) {
-    return {
-      run: await withLocalWalkReplay(copy(withoutRunPrivate(exact)), ledgerPath),
-      ambiguous: false,
-    };
-  }
-  if (!/^[a-f0-9][a-f0-9-]{7,34}$/i.test(wanted)) return { run: null, ambiguous: false };
-
-  const prefix = wanted.toLowerCase();
-  const ownerRuns = index.runsByOwner.get(owner ?? '') ?? [];
-  let matched: StoredRun | undefined;
-  for (const item of ownerRuns) {
-    if (typeof item.id !== 'string' || !item.id.toLowerCase().startsWith(prefix)) continue;
-    if (matched) return { run: null, ambiguous: true };
-    matched = item;
-  }
-  return {
-    run: matched ? await withLocalWalkReplay(copy(withoutRunPrivate(matched)), ledgerPath) : null,
-    ambiguous: false,
-  };
+  const { run, ambiguous } =
+    exact && ownerMatches(exact, owner)
+      ? { run: exact, ambiguous: false }
+      : matchRunPrefix(wanted, index.runsByOwner.get(owner ?? '') ?? []);
+  if (!run) return { run: null, ambiguous };
+  const replay = await withLocalWalkReplay(copy(withoutRunPrivate(run)), ledgerPath);
+  return { run: replay, ambiguous: false };
 }
 
 export interface Sim2RealRunIdempotencyMatch {
