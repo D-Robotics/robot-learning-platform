@@ -1074,12 +1074,15 @@ function renderStationConnectionEntry() {
   const device = selectedDevice();
   const isGuest = state.authRequired === true;
   const summary = isGuest ? uiText('游客模式 · 登录后可发现并连接 RDK 板卡。')
-    : ready && !mock && (state.station.device || device) ? uiText('设备已连接。可在设备列表切换目标。')
+    : ready && !mock && (state.station.device || device) ? uiText('已连接设备。')
     : !stationDiscovery ? uiText('正在查找工作区设备…')
-      : stationDiscovery.error ? uiText('暂时无法读取全部设备。可从 RDK Studio 刷新列表，或查看连接诊断。')
-        : stationDiscovery.count ? uiText('找到 {count} 台设备。请在列表中连接或设为目标。', { count: stationDiscovery.count })
+      : stationDiscovery.error ? uiText('暂时无法读取全部设备。请刷新列表或查看连接诊断。')
+        : stationDiscovery.repairOnly ? uiText('设备已离线。请选择要恢复的设备，点「重新配对」。')
+        : stationDiscovery.count ? uiText('找到 {count} 台设备。', { count: stationDiscovery.count })
           : device ? uiText('当前目标尚未连接。可刷新列表或查看连接诊断。')
-            : uiText('尚未连接设备。请选择一种连接方式。');
+            : uiText('尚未连接设备。请选择连接方式。');
+  const refresh = $('station-device-refresh');
+  if (refresh) refresh.hidden = isGuest;
   const status = $('station-device-manager-note');
   if (status && status.textContent !== summary) status.textContent = summary;
   const boardDiagnostic = isGuest ? '' : String(offlineReason || '').trim();
@@ -1360,18 +1363,19 @@ async function stationDeviceManagerLoad() {
     const row = stationBridgeRow({ bridgeId: device.bridgeId }, device);
     row.dataset.bridgeOffline = '1';
     const badge = row.querySelector('.station-device-badge');
-    badge.textContent = uiText('已登记 · Bridge 离线');
+    badge.textContent = uiText('离线');
     badge.classList.replace('live', 'down');
     row.querySelector('.station-device-item-meta').textContent =
-      uiText('{value}@{value2} · Local Bridge 未在线（桌面端直连不会自动同步，点「重新配对」在本机电脑终端启动）', { value: device.username || 'root', value2: device.host || uiText('本机网络') });
+      `${device.username || 'root'}@${device.host || uiText('本机网络')}`;
     const button = row.querySelector('.station-device-connect');
     button.dataset.action = 'bridge-select';
     button.dataset.deviceId = device.id;
     button.textContent = uiText('设为目标');
+    button.classList.add('button-quiet');
     row.querySelector('[data-action="bridge-connect"]')?.remove();
     if (device.host) {
       const repair = document.createElement('button');
-      repair.className = 'button button-quiet';
+      repair.className = 'button button-ghost';
       repair.type = 'button';
       repair.dataset.action = 'bridge-repair';
       repair.textContent = uiText('重新配对');
@@ -1392,7 +1396,8 @@ async function stationDeviceManagerLoad() {
   for (const connection of connections) list.append(stationDeviceRow(connection));
   const count = connections.length + bridgeDevices.length + registeredDevices.length;
   list.hidden = !list.childElementCount;
-  stationDiscovery = { count, error: errors.join(' · ') };
+  const repairOnly = count > 0 && registeredDevices.length === count && registeredDevices.every(d => d.host);
+  stationDiscovery = { count, repairOnly, error: errors.join(' · ') };
   renderStationConnectionEntry();
   if (bridgeDevices.length) stationLog(uiText('已发现 {bridgeDevicesLength} 台本地 Bridge 设备，可直接连接', { bridgeDevicesLength: bridgeDevices.length }), 'ok');
   stationBridgePollResume();
@@ -1549,7 +1554,7 @@ function wireDeviceManagerEvents() {
       if ($('station-device-host') && host) $('station-device-host').value = host;
       if ($('station-device-user')) $('station-device-user').value = user;
       if ($('station-device-port')) $('station-device-port').value = port;
-      showPairingHint(uiText('已自动填入 {value}（{user}，端口 {port}）。输入板卡 SSH 密码后点「生成配对脚本（推荐）」，在本机电脑终端运行一次即可让 Bridge 恢复在线并与 RDK Studio 网页版联动。', { value: host || uiText('板卡地址'), user, port }));
+      showPairingHint(uiText('已填入 {user}@{value} 和端口 {port}。输入 SSH 密码，生成配对脚本并在本机电脑终端运行。', { value: host || uiText('板卡地址'), user, port }));
       addressDetails?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
       $('station-device-password')?.focus();
       return;

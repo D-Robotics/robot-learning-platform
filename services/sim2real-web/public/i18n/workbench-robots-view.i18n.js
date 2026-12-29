@@ -112,7 +112,7 @@
     '{message}（HTTP {status}）': '{message} (HTTP {status})',
     '归档的真机证据': 'Archived real-robot evidence',
     '机型包声明为真机验证级，但目录没有返回任何证据文件。': 'The robot pack claims the hardware-verified level, but the catalog returned no evidence file.',
-    '契约、任务与引擎': 'Contracts, tasks and engines',
+    '机型详情与验证记录': 'Model details and verification records',
     '机型 ID': 'Robot ID',
     '契约': 'Contracts',
     '、': ', ',

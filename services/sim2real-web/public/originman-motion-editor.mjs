@@ -1,5 +1,5 @@
 import { t as tr } from './i18n/originman-motion-editor.i18n.mjs';
-import { mountMotionPlayback } from './originman-motion-playback.mjs?v=2';
+import { mountMotionPlayback } from './originman-motion-playback.mjs?v=6';
 import {
   classifyOriginmanSafetyTier,
   maxSafetyTierOfBlocks,
@@ -241,11 +241,11 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
   const durationLabel = byId('motion-duration');
   const joint = byId('motion-joint');
   const curve = byId('motion-curve');
-  const visual = mountMotionPlayback({ document, api, onQuickTrain });
+  let catalog;
+  const visual = mountMotionPlayback({ document, api, onQuickTrain, getCatalog: () => catalog });
   const showPreset = byId('motion-show-preset');
   const trainPreset = byId('motion-train-preset');
   const showAction = byId('motion-show-action');
-  let catalog;
   let preview;
   let submission;
   let generation = 0;
@@ -477,12 +477,175 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
     setCatalogControls();
   }
 
+  // Open the bundled lesson only when the editor becomes visible on desktop.
+  // The preview reads the selected trajectory. It never prepares or submits a run.
+  const playback = document.getElementById('motion-playback');
+  const desktop = document.defaultView.matchMedia?.('(min-width: 1081px)');
+  function isLesson(item) {
+    return item && (catalog?.catalogSource === 'built-in-example' ||
+      item.classroom === true || item.id === 'example-arms-preset');
+  }
+  function previewLesson() {
+    if (!desktop?.matches || !playback?.hidden || mode.value !== 'preset' ||
+        !preset.value || !isLesson(catalog?.presets.find(item => item.id === preset.value)) ||
+        !preset.getClientRects().length || !document.querySelector('.robot-desk')) return;
+    void visual?.open({ presetId: preset.value }, { reveal: false });
+  }
+  if (playback && document.defaultView.IntersectionObserver) {
+    new document.defaultView.IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) previewLesson();
+    }).observe(preset);
+    desktop?.addEventListener?.('change', previewLesson);
+  }
+
+  // Use the verified training trajectory in class. Keep the original video
+  // accessible even when the local scene or WebGL is unavailable.
+  const stage = document.getElementById('studio-dance-3d');
+  const toggle = document.getElementById('studio-dance-toggle');
+  const video = document.getElementById('studio-dance-video');
+  const lesson = stage && mountMotionPlayback({ document, api, panel: stage, getCatalog: () => catalog });
+  let useVideo = false;
+  let displayed;
+  function syncStage(match, preview = false) {
+    if (!lesson || !toggle || !video) return;
+    const available = desktop?.matches && isLesson(match);
+    toggle.hidden = !available;
+    toggle.textContent = useVideo ? tr('看 3D 动作') : tr('切换到原视频');
+    const visible = stage.parentElement.getClientRects().length > 0;
+    const id = visible && available && !useVideo ? match.id : null;
+    video.hidden = Boolean(id);
+    const autoplay=(preview || displayed !== id) && id && !document.defaultView.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (displayed === id) {
+      if (autoplay) lesson.restart?.();
+      return;
+    }
+    displayed = id;
+    if (!id) return lesson.reset();
+    video.pause();
+    void lesson.open({ presetId: id }, { reveal: false, autoplay: Boolean(autoplay) });
+  }
+  if (lesson) {
+    toggle.addEventListener('click', () => { useVideo = !useVideo; showClassroomAvailability(); });
+    desktop?.addEventListener?.('change', () => showClassroomAvailability());
+    const live = document.getElementById('originman-live-tools');
+    live?.addEventListener('toggle', () => { if (live.open) lesson.pause(); });
+    const Observer = document.defaultView.IntersectionObserver;
+    if (Observer) new Observer(([entry]) => {
+      if (entry.isIntersecting) showClassroomAvailability();
+      else if (stage.parentElement.getClientRects().length === 0) syncStage(null);
+      else lesson.pause();
+    }).observe(stage.parentElement);
+  }
+
+  const demoNotice = byId('demo-notice');
+  function classroomPreset(id) {
+    return catalog.presets.find(item => item.id === id) ||
+      (id === 'alternating-arms'
+        && catalog.presets.find(item => item.id === 'example-arms-preset'));
+  }
+  const filter = byId('trainable-only');
+  const choices = byId('demo-choices');
+  const demoOptions = byId('demo-options');
+  const classroomButtons = () => [...document.querySelectorAll('[data-dance-studio-motion]')];
+  const canTrainDemo = button => Boolean(classroomPreset(button.dataset.danceStudioMotion));
+  let onlyTrainable = false;
+  filter?.addEventListener('click', () => {
+    if (!catalog) return;
+    onlyTrainable = !onlyTrainable;
+    const first = classroomButtons().find(canTrainDemo);
+    // The filter changes the visible demonstration only. It never submits a run.
+    if (onlyTrainable && first && !classroomButtons().some(b => b.classList.contains('is-active') && canTrainDemo(b))) {
+      first.click();
+    }
+    showClassroomAvailability();
+  });
+  let requestedPreview;
+  function showClassroomAvailability(preview = false) {
+    const message = byId('classroom-availability');
+    const selected = document.querySelector('[data-dance-studio-motion].is-active');
+    if (preview===true) requestedPreview=selected;
+    if (!message || !catalog || !selected) return;
+    const match = classroomPreset(selected.dataset.danceStudioMotion);
+    syncStage(match, requestedPreview===selected);
+    requestedPreview=null;
+    const name = selected.textContent.trim();
+    if (filter) {
+      const demos = classroomButtons();
+      const count = demos.filter(canTrainDemo).length;
+      if (!match) onlyTrainable = false;
+      filter.hidden = !count || count === demos.length;
+      filter.setAttribute('aria-pressed', String(onlyTrainable));
+      filter.textContent = onlyTrainable ? tr('显示全部（{count}）', { count: demos.length }) : tr('只看可训练（{count}）', { count });
+      for (const button of demos) button.hidden = onlyTrainable && !canTrainDemo(button);
+    }
+    const quick = document.querySelector('[data-studio-dance-train="quick"]');
+    const formal = document.querySelector('[data-studio-dance-train="formal"]');
+    const fromLive = document.getElementById('desk-live-train');
+    if (fromLive) fromLive.textContent = match ? tr('配置「{name}」跟跳', { name }) : tr('选择动作，配置快检');
+    if (quick) quick.textContent = match ? tr('配置快检「{name}」', { name }) : tr('选择动作，配置快检');
+    if (formal) formal.textContent = match ? tr('配置正式长训') : tr('选择动作，配置正式长训');
+    const hero = document.getElementById('studio-hero-secondary');
+    if (hero && document.body.dataset.product === 'originman') {
+      hero.textContent = match ? tr('配置「{name}」跟跳', { name }) : tr('选择可训练的动作');
+    }
+    message.textContent = match
+      ? tr('已选「{name}」。快检体验流程，长训比较效果。', { name: match.displayName })
+      : tr('「{name}」只有示例回放。请另选一支可训练的舞蹈，或导入自己的轨迹。', { name });
+  }
+  function clearExampleNotice() {
+    if (demoNotice) demoNotice.hidden = true;
+    if (demoOptions) demoOptions.hidden = true;
+  }
+  function offerTrainableChoices() {
+    if (!choices) return;
+    // The full library stays available in the selector.
+    choices.replaceChildren(...catalog.presets.slice(0, 3).map((item, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = index === 0 ? 'button button-primary' : 'button button-ghost';
+      button.textContent = tr('改练「{name}」', { name: item.displayName || item.id });
+      button.addEventListener('click', () => {
+        if (locked || preset.disabled) return;
+        preset.value = item.id;
+        preset.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+        preset.focus({ preventScroll: true });
+      });
+      return button;
+    }));
+  }
+  function selectClassroomExample(selection) {
+    if (!selection?.demoName || mode.value !== 'preset') return false;
+    const match = classroomPreset(selection.presetId);
+    // An unrecognised demo must not fall through to the first list item.
+    if (!match && !preset.querySelector('option[value=""]')) {
+      const placeholder = new Option(tr('请选择可训练的舞蹈'), '');
+      placeholder.disabled = true;
+      preset.prepend(placeholder);
+    }
+    preset.value = match ? match.id : '';
+    preset.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+    if (!match) offerTrainableChoices();
+    if (demoOptions) demoOptions.hidden = Boolean(match && desktop?.matches);
+    if (choices) choices.hidden = Boolean(match);
+    const importButton = demoOptions?.querySelector('button[data-studio-reference-mode]');
+    if (importButton) importButton.hidden = Boolean(match);
+    if (demoNotice) {
+      demoNotice.textContent = match
+        ? tr('已选「{name}」。可先预览实际训练轨迹。', { name: match.displayName })
+        : tr('「{name}」只有示例回放。请另选一支可训练的舞蹈，或导入自己的轨迹。', { name: selection.demoName });
+      demoNotice.hidden = Boolean(match && desktop?.matches);
+    }
+    return true;
+  }
+
   function showMode() {
+    clearExampleNotice();
     visual?.reset();
     byId('import-section').hidden = !isUpload();
     byId('screen-file-control').hidden = !isUpload();
     controls.hidden = isUpload();
     byId('motion-presets').hidden = mode.value !== 'preset';
+    if (showPreset) showPreset.hidden = mode.value !== 'preset';
     byId('motion-blocks').hidden = mode.value !== 'blocks';
     byId('motion-draft').hidden = mode.value !== 'blocks';
     invalidate();
@@ -495,7 +658,7 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
     retry.hidden = true;
     catalogSource.textContent = tr('正在读取动作库…');
     const applySelection = (selection) => {
-      if (!catalog || !selection) return;
+      if (!catalog || !selection || selectClassroomExample(selection)) return;
       if (mode.value === 'preset' && catalog.presets.some(({ id }) => id === selection.presetId)) {
         preset.value = selection.presetId;
         void visual?.open({ presetId: preset.value,
@@ -527,8 +690,16 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
     };
     try {
       catalog = await api('originman-motion/catalog');
-      catalogSource.textContent = catalog.catalogSource === 'built-in-example'
-        ? tr('当前提供教学示例。已有动作文件可在「导入自己的轨迹」中使用。')
+      for (const item of [...catalog.presets, ...catalog.motions]) {
+        if (catalog.catalogSource === 'built-in-example' || item.classroom) {
+          if (item.displayName === '交替摆臂示例') item.displayName = tr('交替摆臂示例');
+          const demo = classroomButtons().find(button => button.dataset.danceStudioMotion === item.id);
+          if (demo) item.displayName = demo.textContent.trim();
+        }
+      }
+      showClassroomAvailability();
+      catalogSource.textContent = catalog.catalogSource === 'built-in-example' && catalog.presets.length === 1
+        ? tr('内置教学示例')
         : catalog.presets.length + tr(' 支预置 · ') + catalog.motions.length + tr(' 个动作');
       const presetGroups = groupOriginmanPresets(catalog.presets);
       if (presetGroups.length > 1) {
@@ -552,7 +723,7 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
       const syncPresetTier = () => {
         if (!presetTierBadge || !catalog) return;
         const hit = catalog.presets.find((item) => item.id === preset.value);
-        if (!hit) {
+        if (!hit || catalog.catalogSource === 'built-in-example') {
           presetTierBadge.hidden = true;
           return;
         }
@@ -571,8 +742,10 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
       populateActions();
       applySelection(initialSelection);
       initialSelection = undefined;
+      previewLesson();
       syncPresetTier();
       setPrepareState();
+      changed();
       if (restoreFocus && !isUpload()) (mode.value === 'preset' ? preset : search).focus();
     } catch (error) {
       catalogSource.textContent = error instanceof TypeError ? tr('暂时无法读取动作库。') : error.message;
@@ -580,6 +753,8 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
       if (restoreFocus && !isUpload()) retry.focus();
     } finally {
       loading = false;
+      const waiting = document.getElementById('studio-dance-wait');
+      if (waiting) waiting.hidden = true;
     }
   }
 
@@ -627,7 +802,18 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
 
   mode.addEventListener('change', showMode);
   retry.addEventListener('click', () => loadCatalog(true));
-  preset.addEventListener('change', () => { visual?.reset(); invalidate(); });
+  preset.addEventListener('change', () => {
+    const demo = catalog && preset.value && classroomButtons().find(button =>
+      classroomPreset(button.dataset.danceStudioMotion)?.id === preset.value);
+    if (demo && !demo.classList.contains('is-active')) {
+      demo.dispatchEvent(new document.defaultView.Event('rdk:select-preset'));
+    }
+    clearExampleNotice();
+    visual?.reset();
+    setCatalogControls();
+    invalidate();
+    previewLesson();
+  });
   action.addEventListener('change', () => { visual?.reset(); setCatalogControls(); });
   showPreset?.addEventListener('click', () => void visual?.open({ presetId: preset.value }));
   trainPreset?.addEventListener('click', () => {
@@ -686,7 +872,7 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
         durationLabel.textContent = Number(preview.seconds).toFixed(1) + tr(' 秒');
       }
       const length = preview.seconds.toFixed(2) + tr(' 秒 · ') + preview.frames + tr(' 帧');
-      status.textContent = tr('已校验通过 · {detail}', { detail: (preview.referenceMode === 'source-exact'
+      status.textContent = tr('动作格式校验通过 · {detail}', { detail: (preview.referenceMode === 'source-exact'
         ? length + tr(' · 保留交付轨迹的原始采样和节奏。')
         : preview.referenceMode === 'timing-preserved'
           ? length + tr(' · 保留交付节奏，动作幅度按仿真场景适配。')
@@ -737,6 +923,10 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
       mode.value = nextMode;
       const done = showMode();
       if (catalog && selection) {
+        if (selectClassroomExample(selection)) {
+          initialSelection = undefined;
+          return done;
+        }
         if (nextMode === 'preset' && catalog.presets.some(({ id }) => id === selection.presetId)) {
           preset.value = selection.presetId;
           invalidate();
@@ -760,6 +950,7 @@ export function mountOriginmanMotion({ api, changed, onQuickTrain, initialMode, 
       return catalog;
     },
     getCatalog: () => catalog,
+    showClassroomAvailability,
     getDraftSnapshot: () => ({
       mode: mode.value,
       presetId: preset.value,

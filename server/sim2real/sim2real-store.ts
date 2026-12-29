@@ -1,3 +1,5 @@
+import { matchRunPrefix } from './run-prefix.js';
+import { withLocalWalkReplay } from './walk-replay.js';
 import { createHash, randomUUID } from 'node:crypto';
 import * as fsSync from 'node:fs';
 import * as fs from 'node:fs/promises';
@@ -2780,10 +2782,9 @@ export async function createSim2RealModel(
 export async function listSim2RealRuns(owner?: string): Promise<Sim2RealRunRecord[]> {
   const external = resolveActiveExternalStoragePort();
   if (external) return external.listRuns(owner);
-  const ledger = await readLedger();
-  return (ledgerReadIndex(ledger).runsByOwner.get(owner ?? '') ?? [])
-    .slice(0, PUBLIC_RUN_LIST_CAP)
-    .map((item) => copy(withoutRunPrivate(item)));
+  const runs = ledgerReadIndex(await readLedger()).runsByOwner.get(owner ?? '') ?? [];
+  const recent = runs.slice(0, PUBLIC_RUN_LIST_CAP).map((item) => copy(withoutRunPrivate(item)));
+  return Promise.all(recent.map((run) => withLocalWalkReplay(run, ledgerPath)));
 }
 
 /** Internal maintenance targets; these ownership references never enter API responses. */
@@ -2926,7 +2927,9 @@ export async function getSim2RealRun(
   if (!wanted) return null;
   const ledger = await readLedger();
   const found = ledgerReadIndex(ledger).runsById.get(wanted);
-  return found && ownerMatches(found, owner) ? copy(withoutRunPrivate(found)) : null;
+  return found && ownerMatches(found, owner)
+    ? withLocalWalkReplay(copy(withoutRunPrivate(found)), ledgerPath)
+    : null;
 }
 
 export async function lookupSim2RealRun(
@@ -2939,20 +2942,13 @@ export async function lookupSim2RealRun(
   const ledger = await readLedger();
   const index = ledgerReadIndex(ledger);
   const exact = index.runsById.get(wanted);
-  if (exact && ownerMatches(exact, owner)) {
-    return { run: copy(withoutRunPrivate(exact)), ambiguous: false };
-  }
-  if (!/^[a-f0-9][a-f0-9-]{7,34}$/i.test(wanted)) return { run: null, ambiguous: false };
-
-  const prefix = wanted.toLowerCase();
-  const ownerRuns = index.runsByOwner.get(owner ?? '') ?? [];
-  let matched: StoredRun | undefined;
-  for (const item of ownerRuns) {
-    if (typeof item.id !== 'string' || !item.id.toLowerCase().startsWith(prefix)) continue;
-    if (matched) return { run: null, ambiguous: true };
-    matched = item;
-  }
-  return { run: matched ? copy(withoutRunPrivate(matched)) : null, ambiguous: false };
+  const { run, ambiguous } =
+    exact && ownerMatches(exact, owner)
+      ? { run: exact, ambiguous: false }
+      : matchRunPrefix(wanted, index.runsByOwner.get(owner ?? '') ?? []);
+  if (!run) return { run: null, ambiguous };
+  const replay = await withLocalWalkReplay(copy(withoutRunPrivate(run)), ledgerPath);
+  return { run: replay, ambiguous: false };
 }
 
 export interface Sim2RealRunIdempotencyMatch {

@@ -114,9 +114,13 @@ test('reference Run detail page distinguishes 8192-step quick check baseline fal
       },
     },
   });
+  assert.equal(quickById('run-step-quality').textContent, '快检完成，沿用基线控制器');
+  assert.match(quickById('run-next-action').textContent, /误差比基线高 1.32%/);
+  assert.equal(quickById('run-quality-jump').hidden, false);
   assert.match(quickById('quality-summary').textContent, /链路快检通过.*8,192 步仅验证流程/);
   assert.match(quickById('run-next-action').textContent, /提升到正式训练（如 50 万–200 万步）/);
-  assert.doesNotMatch(quickById('run-next-action').textContent, /播放/);
+  assert.doesNotMatch(quickById('run-next-action').textContent, /播放|下载的模型仅供对照/);
+  assert.match(quickById('run-next-action').textContent, /交付沿用基线控制器，未采用训练模型/);
 
   const replaySha = digest('c');
   const ppoById = await renderFixture(t, {
@@ -226,6 +230,8 @@ test('reference Run detail page classifies 8192-step smoke with small PPO gain a
       },
     },
   });
+  assert.equal(smokePpoById('run-step-quality').textContent, '快检通过，仅验证流程');
+  assert.match(smokePpoById('run-next-action').textContent, /误差比基线低 1.17%/);
   assert.match(smokePpoById('quality-summary').textContent, /链路快检通过.*8,192 步仅验证流程/);
   assert.doesNotMatch(smokePpoById('quality-summary').textContent, /PPO 训练有效/);
   assert.match(smokePpoById('run-cpu-bundle-download').textContent, /仅验链路，不推荐上机/);

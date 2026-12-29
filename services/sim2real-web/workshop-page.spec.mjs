@@ -1920,7 +1920,7 @@ test('originman motion preview collapses joint curve inspection with Chinese lab
   assert.equal(details.tagName, 'DETAILS');
   assert.equal(details.hidden, false);
   assert.equal(details.open, false, 'joint curve drawer stays collapsed by default for beginners');
-  assert.match(get('motion-status').textContent, /^已校验通过 · 18\.40 秒 · 920 帧/);
+  assert.match(get('motion-status').textContent, /^动作格式校验通过 · 18\.40 秒 · 920 帧/);
   assert.equal(get('motion-summary-meta').textContent, ' · 共 4 关节，摆幅最大：右肘 140°');
   assert.equal(get('motion-duration').textContent, '18.4 秒');
 
@@ -2098,85 +2098,140 @@ test('originman reference workbench shows beginner budget/BPM hints and Chinese 
   );
 });
 
-test('quick-train button on preset dance validates, picks an online GPU worker, and submits in one click', async (t) => {
-  const page = await fs.readFile(new URL('./public/index.html', import.meta.url), 'utf8');
-  const digest = 'b'.repeat(64);
-  const runs = [];
-  const url = new URL('https://platform.test/course/?robot=originman&mode=preset#train/configure');
-  const { get, navigations, mount } = referencePageFixture(t, page, url, async (target, init) => {
-    const route = target.pathname.split('/api/v1/duck/')[1];
-    if (route === 'originman-reference') {
-      return Response.json({
-        ok: true,
-        authenticated: true,
-        calibration: {
-          robot: { jointOrder: ['head_pan', 'r_el'], massKg: 3 },
-          source: {},
-          servoMap: [],
+for (const screenFirst of [false, true]) {
+  test(
+    screenFirst
+      ? 'preset screening validates and checks a trajectory without submitting until explicitly trained'
+      : 'quick-train button on preset dance validates, picks an online GPU worker, and submits in one click',
+    async (t) => {
+      const page = await fs.readFile(new URL('./public/index.html', import.meta.url), 'utf8');
+      const digest = 'b'.repeat(64);
+      const runs = [];
+      let screens = 0;
+      const url = new URL(
+        'https://platform.test/course/?robot=originman&mode=preset#train/configure',
+      );
+      const { get, navigations, mount } = referencePageFixture(
+        t,
+        page,
+        url,
+        async (target, init) => {
+          const route = target.pathname.split('/api/v1/duck/')[1];
+          if (route === 'originman-reference') {
+            return Response.json({
+              ok: true,
+              authenticated: true,
+              calibration: {
+                robot: { jointOrder: ['head_pan', 'r_el'], massKg: 3 },
+                source: {},
+                servoMap: [],
+              },
+            });
+          }
+          if (route === 'compute-resources') {
+            return Response.json({ ok: true, computeResources: [readyReferenceWorker] });
+          }
+          if (route === 'originman-motion/catalog') {
+            return Response.json({
+              ok: true,
+              catalogSource: 'library',
+              presets: [
+                {
+                  id: 'moonwalk',
+                  displayName: '太空步',
+                  seconds: 8.2,
+                  referenceMode: 'source-exact',
+                },
+              ],
+              motions: [],
+            });
+          }
+          if (route === 'originman-motion/preview') {
+            return Response.json({
+              ok: true,
+              preview: {
+                frames: 410,
+                seconds: 8.2,
+                beats: 14,
+                referenceMode: 'source-exact',
+                trajectorySha256: digest,
+                stanceProfile: 'source-neutral-v1',
+                joints: [{ name: 'r_el', min: -0.5, max: 0.7, values: [-0.5, 0.7] }],
+              },
+            });
+          }
+          if (route === 'originman-reference/model') {
+            return Response.json({ ok: true, modelId: 'om-ref-model-1' });
+          }
+          if (route === 'runs') {
+            runs.push(JSON.parse(init.body));
+            return Response.json({ ok: true, run: { id: 'run-quick-1' } });
+          }
+          if (route === 'originman-reference/screen') {
+            const body = JSON.parse(init.body);
+            if (++screens === 1)
+              return Response.json({ ok: false, message: '服务暂不可用' }, { status: 503 });
+            assert.equal(body.expectedTrajectorySha256, digest);
+            assert.equal(body.computeResourceId, 'classroom');
+            return Response.json({
+              ok: true,
+              result: {
+                passed: true,
+                trajectorySha256: digest,
+                stanceProfile: 'source-neutral-v1',
+                framesExpected: 410,
+                framesEvaluated: 410,
+                maxTiltDeg: 1,
+              },
+            });
+          }
+          throw new Error('Unexpected route: ' + route);
         },
-      });
-    }
-    if (route === 'compute-resources') {
-      return Response.json({ ok: true, computeResources: [readyReferenceWorker] });
-    }
-    if (route === 'originman-motion/catalog') {
-      return Response.json({
-        ok: true,
-        catalogSource: 'library',
-        presets: [
-          { id: 'moonwalk', displayName: '太空步', seconds: 8.2, referenceMode: 'source-exact' },
-        ],
-        motions: [],
-      });
-    }
-    if (route === 'originman-motion/preview') {
-      return Response.json({
-        ok: true,
-        preview: {
-          frames: 410,
-          seconds: 8.2,
-          beats: 14,
-          referenceMode: 'source-exact',
-          trajectorySha256: digest,
-          stanceProfile: 'source-neutral-v1',
-          joints: [{ name: 'r_el', min: -0.5, max: 0.7, values: [-0.5, 0.7] }],
-        },
-      });
-    }
-    if (route === 'originman-reference/model') {
-      return Response.json({ ok: true, modelId: 'om-ref-model-1' });
-    }
-    if (route === 'runs') {
-      runs.push(JSON.parse(init.body));
-      return Response.json({ ok: true, run: { id: 'run-quick-1' } });
-    }
-    throw new Error('Unexpected route: ' + route);
-  });
-  const controller = mount();
-  await controller.start();
-  await settle();
+      );
+      const controller = mount();
+      await controller.start();
+      await settle();
 
-  // Initial load keeps worker unselected (existing invariant) and shows clear submit hint
-  assert.equal(get('worker').value, '');
-  assert.equal(get('submit').disabled, true);
-  assert.match(get('submit-hint').textContent, /用这支训练/);
+      // Initial load keeps worker unselected (existing invariant) and shows clear submit hint
+      assert.equal(get('worker').value, '');
+      assert.equal(get('submit').disabled, true);
+      assert.match(get('submit-hint').textContent, /用这支训练/);
 
-  // Preset quick-train button is immediately clickable
-  const trainPreset = get('motion-train-preset');
-  assert.equal(trainPreset.disabled, false);
-  trainPreset.click();
-  await settle();
+      // Optional screening prepares the preset but must never enqueue a training job.
+      if (screenFirst) {
+        const screen = get('screen-current');
+        assert.equal(screen.disabled, false);
+        screen.click();
+        await settle();
+        assert.match(get('screen-status').textContent, /未取得筛查结果/);
+        assert.doesNotMatch(get('screen-status').textContent, /通过 0 项/);
+        assert.equal(get('screen-blocker').hidden, true);
+        assert.equal(screen.disabled, false);
+        screen.click();
+        await settle();
+        assert.match(get('screen-status').textContent, /通过 1 项/);
+        assert.equal(runs.length, 0);
+        assert.deepEqual(navigations, []);
+      }
 
-  assert.equal(get('worker').value, 'classroom');
-  assert.equal(get('envs').value, '64');
-  assert.equal(runs.length, 1);
-  assert.equal(runs[0].computeResourceId, 'classroom');
-  assert.equal(runs[0].training.originmanReference.expectedTrajectorySha256, digest);
-  assert.equal(
-    navigations.at(-1),
-    'https://platform.test/course/originman-reference-run.html?runId=run-quick-1',
+      // Preset quick-train button is immediately clickable
+      const trainPreset = get('motion-train-preset');
+      assert.equal(trainPreset.disabled, false);
+      trainPreset.click();
+      await settle();
+
+      assert.equal(get('worker').value, 'classroom');
+      assert.equal(get('envs').value, '64');
+      assert.equal(runs.length, 1);
+      assert.equal(runs[0].computeResourceId, 'classroom');
+      assert.equal(runs[0].training.originmanReference.expectedTrajectorySha256, digest);
+      assert.equal(
+        navigations.at(-1),
+        'https://platform.test/course/originman-reference-run.html?runId=run-quick-1',
+      );
+    },
   );
-});
+}
 
 test('natural language choreography card generates safe blocks, refines iteratively, and consumes optimize handoff', async (t) => {
   const { saveOptimizeHandoff } = await import('./public/originman-nl-choreo.mjs');

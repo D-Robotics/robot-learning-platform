@@ -8,24 +8,27 @@
     <script src="./theme-boot.js?v=2"></script>
     <link rel="stylesheet" href="./tokens.css?v=4" />
     <link rel="stylesheet" href="./experiment.css?v=live-progress-2" />
-    <link rel="stylesheet" href="./run-detail.css?v=4" />
+    <link rel="stylesheet" href="./run-detail.css?v=6" />
+    <link rel="stylesheet" href="./walk-mode.css?v=2" />
     <!-- i18n:scripts:start (regenerate with: npm run i18n -- html <page>) -->
     <script defer src="./i18n.js?v=2"></script>
     <script defer src="./i18n/run-detail.html.i18n.js?v=1"></script>
     <script defer src="./i18n/theme-boot.i18n.js?v=1"></script>
+    <script defer src="./i18n/workbench-catalog.i18n.js?v=1"></script>
     <!-- i18n:scripts:end -->
-    <script type="module" src="./run-detail-page.mjs?v=hub-1"></script>
+    <script defer src="./workbench-catalog.js?v=2"></script>
+    <script type="module" src="./run-detail-page.mjs?v=desk-2"></script>
     <script type="module" src="./originman-live-training-3d.mjs?v=1"></script>
   </head>
   <body>
     <a data-i18n="跳到运行内容" class="skip-link" href="#run-main">跳到运行内容</a>
     <header class="experiment-header">
       <a class="experiment-brand" href="./"><span class="experiment-brand-mark" aria-hidden="true">D</span>RDK Robot Learning</a>
-      <span data-i18n="本次训练运行" class="experiment-header-crumb">本次训练运行</span>
+      <span data-i18n="训练结果" class="experiment-header-crumb">训练结果</span>
       <nav class="page-subnav" aria-label="快捷导航" data-i18n-aria-label="快捷导航">
         <a data-i18n="总览" href="./#overview">总览</a>
-        <a data-i18n="课堂" href="./?robot=originman#simulate">课堂</a>
-        <a data-i18n="训练" href="./?robot=originman#train/configure">训练</a>
+        <a id="run-sim-link" data-i18n="仿真" href="./#simulate">仿真</a>
+        <a data-i18n="训练" href="./#train/configure">训练</a>
         <a data-i18n="评测" href="./#evaluate">评测</a>
         <a data-i18n="记录" href="./#records/run-history">记录</a>
       </nav>
@@ -36,13 +39,30 @@
       <aside aria-label="本次运行导航" data-i18n-aria-label="本次运行导航">
         <p data-i18n="机器人学习 · 仿真" id="run-kind" class="eyebrow">机器人学习 · 仿真</p>
         <h1 data-i18n="本次运行" id="run-title">本次运行</h1>
+        <p data-i18n="模拟任务，仅用于验证流程。" id="run-demo-hint" hidden>模拟任务，仅用于验证流程。</p>
+        <section class="walk-current" hidden aria-live="polite">
+          <span class="walk-speed-result"><span data-i18n="本档 · 纠偏后">本档 · 纠偏后</span><span data-i18n="本档 · 仅模型">本档 · 仅模型</span> <b></b></span>
+          <span class="walk-location" hidden><span data-i18n="终点离直线">终点离直线</span> <output></output></span>
+          <span><span data-i18n="停下时身体偏转">停下时身体偏转</span> <strong></strong></span>
+          <div class="walk-bearing" hidden>
+            <svg viewBox="0 0 200 52" aria-hidden="true">
+              <path d="M9 26 H191" stroke="currentColor" stroke-dasharray="5 4" stroke-width="2"></path>
+              <path class="walk-vector" d="M9 26 H169 M160 20 L169 26 160 32" fill="none" stroke-width="3" stroke-linecap="round"></path>
+            </svg>
+            <small data-i18n="虚线是直行方向，箭头是终点身体朝向。">虚线是直行方向，箭头是终点身体朝向。</small>
+          </div>
+          <small id="walk-head-note" hidden></small>
+        </section>
         <ol class="experiment-steps">
           <li data-i18n="读取本次运行" id="run-step-progress" aria-current="step">读取本次运行</li>
           <li data-i18n="核对训练与质量证据" id="run-step-quality">核对训练与质量证据</li>
           <li data-i18n="查看本次回放" id="run-step-replay">查看本次回放</li>
         </ol>
         <p data-i18n="正在按链接中的 Run ID 读取详情。" id="run-next-action" aria-live="polite">正在按链接中的 Run ID 读取详情。</p>
+        <a data-i18n="查看三档评测 ↓" id="run-walk-quality" href="#walk-outcome-title" hidden>查看三档评测 ↓</a>
+        <a data-i18n="回放本次步行" id="run-walk-replay" hidden>回放本次步行</a>
         <button data-i18n="刷新本次运行" id="refresh-run" type="button">刷新本次运行</button>
+        <a data-i18n="← 返回训练记录" id="run-back-to-history" href="./#train/submit" hidden>← 返回训练记录</a>
         <p><a data-i18n="返回学习平台" id="run-platform-home" href="./">返回学习平台</a></p>
       </aside>
       <section class="experiment-content" aria-label="运行详情与仿真结果" data-i18n-aria-label="运行详情与仿真结果">
@@ -55,6 +75,17 @@
           <div><span data-i18n="训练引擎">训练引擎</span><strong id="run-engine">—</strong></div>
         </section>
 
+        <details id="run-review" hidden>
+          <summary data-i18n="助手复盘与分享">助手复盘与分享</summary>
+          <div class="run-live-actions">
+            <a id="run-review-agent" data-i18n="用助手复盘本次运行">用助手复盘本次运行</a>
+            <button type="button" id="run-review-share" data-i18n="共享给插件">共享给插件</button>
+            <span id="run-shared" role="status"></span>
+            <button type="button" id="run-review-copy" data-i18n="复制复盘请求给插件">复制复盘请求给插件</button>
+            <span id="run-review-status" role="status"></span>
+          </div>
+          <textarea readonly hidden rows="4" id="run-review-draft" aria-label="插件复盘请求" data-i18n-aria-label="插件复盘请求"></textarea>
+        </details>
         <section id="run-live-stage" class="run-live-stage run-section-live" aria-labelledby="run-live-headline" hidden>
           <div class="run-live-head">
             <div class="run-live-title-wrap">
@@ -89,6 +120,69 @@
           </div>
         </section>
 
+        <section id="walk-preview" hidden aria-labelledby="walk-preview-title">
+          <div class="walk-preview-line">
+            <h2 id="walk-preview-title" data-i18n="行走回放">行走回放</h2>
+            <div id="walk-preview-speed" class="walk-speed" hidden role="group" aria-label="目标速度（米/秒）" data-i18n-aria-label="目标速度（米/秒）">
+              <button type="button" value="8" aria-pressed="false">0.08<small hidden data-i18n="原录像">原录像</small><small hidden data-i18n="补录不计分">补录不计分</small></button>
+              <button type="button" value="12" aria-pressed="true">0.12<small hidden data-i18n="原录像">原录像</small><small hidden data-i18n="补录不计分">补录不计分</small></button>
+              <button type="button" value="18" aria-pressed="false">0.18<small hidden data-i18n="原录像">原录像</small><small hidden data-i18n="补录不计分">补录不计分</small></button>
+              <span>m/s</span>
+            </div>
+            <div id="walk-preview-mode" class="walk-mode" data-mode="guided" hidden role="group" aria-label="步行回放模式" data-i18n-aria-label="步行回放模式">
+              <button type="button" id="walk-preview-guided" aria-pressed="true" data-i18n="模型 + 纠偏">模型 + 纠偏</button>
+              <button type="button" id="walk-preview-raw" aria-pressed="false" data-i18n="仅模型">仅模型</button>
+            </div>
+          </div>
+          <p id="walk-preview-message" role="status"></p>
+          <div id="walk-preview-stage" hidden>
+            <div class="walk-preview-viewport">
+              <details class="walk-plot" hidden>
+                <summary><span data-i18n="行走轨迹">行走轨迹</span><span hidden data-i18n="补录轨迹">补录轨迹</span><small class="raw-path" data-i18n="仅模型">仅模型</small><small class="guided-path" data-i18n="模型 + 纠偏">模型 + 纠偏</small><button class="walk-extra" type="button" hidden popovertarget="walk-resim" data-i18n="核对补录差异">核对补录差异</button></summary>
+                <svg viewBox="0 0 200 84" aria-hidden="true"></svg>
+                <div class="raw-path"><span data-i18n="仅模型">仅模型</span><output aria-live="off"></output></div>
+                <div class="guided-path"><span data-i18n="模型 + 纠偏">模型 + 纠偏</span><output aria-live="off"></output></div>
+                <div class="walk-heading" hidden><span data-i18n="终点航向误差">终点航向误差</span><b></b></div>
+                <svg class="walk-compass" viewBox="0 0 200 35" hidden aria-hidden="true">
+                  <path class="track-axis" d="M8 17H192" stroke-width="2"></path>
+                  <path class="walk-direction" d="M8 17H167M159 12L167 17 159 22" stroke-width="3" fill="none"></path>
+                </svg>
+                <section id="walk-resim" popover aria-labelledby="walk-resim-title">
+                  <h3 id="walk-resim-title" data-i18n="补录数据 · 不计入评测">补录数据 · 不计入评测</h3>
+                  <p data-i18n="此档没有原始录像。用同一模型重新仿真，数值可能与原评测不同。">此档没有原始录像。用同一模型重新仿真，数值可能与原评测不同。</p>
+                  <strong class="walk-extra-mode"></strong>
+                  <table class="walk-origin">
+                    <thead><tr><th data-i18n="本档数据">本档数据</th><th data-i18n="终点偏移">终点偏移</th><th data-i18n="航向误差">航向误差</th></tr></thead>
+                    <tbody>
+                      <tr><th data-i18n="原评测 · 计分">原评测 · 计分</th><td></td><td></td></tr>
+                      <tr><th data-i18n="补录 · 不计分">补录 · 不计分</th><td></td><td></td></tr>
+                    </tbody>
+                  </table>
+                  <h4 data-i18n="补录轨迹明细">补录轨迹明细</h4>
+                  <dl>
+                    <div><dt data-i18n="当前帧">当前帧</dt><dd class="walk-extra-position"></dd></div>
+                    <div><dt data-i18n="实速">实速</dt><dd class="walk-extra-speed"></dd></div>
+                  </dl>
+                  <span data-i18n="终点偏移">终点偏移</span>
+                  <button type="button" popovertarget="walk-resim" popovertargetaction="hide" data-i18n="关闭">关闭</button>
+                </section>
+              </details>
+              <canvas id="walk-preview-canvas" aria-label="本次步行训练的仿真轨迹" data-i18n-aria-label="本次步行训练的仿真轨迹"></canvas>
+            </div>
+            <div class="walk-preview-line">
+              <button id="walk-preview-play" type="button" data-i18n="播放">播放</button>
+              <input id="walk-preview-time" type="range" min="0" value="0" aria-label="步行回放时间轴" data-i18n-aria-label="步行回放时间轴" />
+              <span id="walk-preview-position"></span>
+            </div>
+          </div>
+        </section>
+        <section id="walk-outcome" aria-labelledby="walk-outcome-title" hidden>
+          <div class="walk-score-head">
+            <h2 id="walk-outcome-title" data-i18n="三档评测 · 原评测计分">三档评测 · 原评测计分</h2>
+            <label hidden><input type="checkbox" id="walk-all" aria-controls="walk-outcome-data"><span data-i18n="对比纠偏前后">对比纠偏前后</span></label>
+          </div>
+          <div id="walk-outcome-data"></div>
+        </section>
         <section id="run-overview-section" class="run-section-overview" aria-labelledby="run-overview-heading">
           <div class="section-heading">
             <h2 data-i18n="本轮运行" id="run-overview-heading">本轮运行</h2>
@@ -121,12 +215,15 @@
             </div>
             <pre data-i18n="等待读取。" id="run-logs-output" class="run-logs-terminal" tabindex="0" aria-label="本轮引擎日志" data-i18n-aria-label="本轮引擎日志">等待读取。</pre>
           </details>
-          <div class="comparison-scroll">
+          <details id="run-config-details" class="experiment-details run-section-config" open>
+            <summary data-i18n="查看训练参数">查看训练参数</summary>
+            <div class="comparison-scroll">
             <table id="run-config-table" hidden>
               <caption data-i18n="平台记录的训练配置">平台记录的训练配置</caption>
               <tbody id="run-config-body"></tbody>
             </table>
-          </div>
+            </div>
+          </details>
         </section>
 
         <section aria-labelledby="dance-heading" id="dance-section" class="run-section-dance" hidden>
@@ -153,11 +250,12 @@
           <p id="quality-baseline" hidden><a data-i18n="打开对照 Run 的分段测量" id="quality-baseline-link">打开对照 Run 的分段测量</a></p>
           <div class="comparison-scroll">
             <table id="quality-table" hidden>
-              <caption data-i18n="本次 Run 返回的分段测量">本次 Run 返回的分段测量</caption>
-              <thead><tr><th data-i18n="舞段" scope="col">舞段</th><th data-i18n="实测结果" scope="col">实测结果</th></tr></thead>
+              <caption data-i18n="本轮评测明细">本轮评测明细</caption>
+              <thead><tr><th data-i18n="评测项" scope="col">评测项</th><th data-i18n="实测结果" scope="col">实测结果</th></tr></thead>
               <tbody id="quality-body"></tbody>
             </table>
           </div>
+          <div id="recovery-review" hidden></div>
         </section>
 
         <section id="independent-review" class="run-section-independent" aria-labelledby="independent-review-heading" hidden>

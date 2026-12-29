@@ -1,3 +1,4 @@
+import classroom from './originman-classroom.json' with { type: 'json' };
 import {
   originmanReferenceDigest,
   REFERENCE_DIGEST_VERSION,
@@ -78,27 +79,62 @@ type Catalog = {
   directory?: string;
 };
 
-const builtIn: Catalog = {
-  motions: [
-    {
-      id: 'example-arms',
-      displayName: '交替摆臂示例',
-      category: '教学示例',
-      frames: demo.joint_pos.length,
-      sha256: digest(JSON.stringify(demo)),
-      clipped: false,
-    },
-  ],
-  presets: [
-    {
-      id: 'example-arms-preset',
-      displayName: '交替摆臂示例',
-      bpm: 100,
-      blocks: [{ id: 'example-arms', repeats: 1 }],
-      transitionSeconds: 0.4,
-    },
-  ],
-};
+function differentiate(positions: number[][]) {
+  return positions.map((row, index) => {
+    const before = Math.max(0, index - 1);
+    const after = Math.min(positions.length - 1, index + 1);
+    return row.map((_, joint) => {
+      const speed = ((positions[after][joint] - positions[before][joint]) * FPS) / (after - before);
+      // Match the trajectory validator's tolerance for sampled position deltas.
+      return Math.abs(speed) <= SPEED_LIMIT + 1e-4
+        ? Math.max(-SPEED_LIMIT, Math.min(SPEED_LIMIT, Number(speed.toFixed(8))))
+        : speed;
+    });
+  });
+}
+
+// The original four-second exercise keeps its IDs and source digest for saved
+// recipes. The other nine are built by scripts/build-originman-classroom.py.
+const classroomTrajectories = new Map<string, OriginmanReferenceTrajectory>();
+const builtIn: Catalog = { motions: [], presets: [] };
+function addLesson(
+  id: string,
+  presetId: string,
+  displayName: string,
+  bpm: number,
+  trajectory: OriginmanReferenceTrajectory,
+  clipped: boolean,
+) {
+  if (classroomTrajectories.has(id) || builtIn.presets.some((item) => item.id === presetId))
+    throw Error('Duplicate built-in OriginMan lesson');
+  classroomTrajectories.set(id, trajectory);
+  builtIn.motions.push({
+    id,
+    displayName,
+    category: '教学示例',
+    frames: trajectory.joint_pos.length,
+    sha256: digest(JSON.stringify(trajectory)),
+    clipped,
+  });
+  builtIn.presets.push({
+    id: presetId,
+    displayName,
+    bpm,
+    blocks: [{ id, repeats: 1 }],
+    transitionSeconds: 0.4,
+  });
+}
+addLesson('example-arms', 'example-arms-preset', '交替摆臂示例', 100, demo, false);
+for (const clip of classroom.clips) {
+  const trajectory = validateOriginmanReferenceTrajectory({
+    schemaVersion: 1,
+    fps: classroom.fps,
+    joint_names: classroom.jointNames,
+    joint_pos: clip.jointPos,
+    joint_vel: differentiate(clip.jointPos),
+  });
+  addLesson(clip.id, clip.id, clip.displayName, clip.bpm, trajectory, clip.clipped);
+}
 
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value))
@@ -320,6 +356,19 @@ async function loadCatalog(): Promise<Catalog> {
       new Set(safePresets.map(({ id }) => id)).size !== safePresets.length
     )
       throw Error('Duplicate catalog identifier');
+    // Extend the classroom already enabled by the operator. Preserve the
+    // configured order, references, unavailable IDs and custom-only catalogs.
+    if (safePresets.some(({ id }) => id === 'example-arms-preset')) {
+      const reserved = new Set(
+        [...safeMotions, ...safeUnavailable, ...safePresets].map(({ id }) => id),
+      );
+      for (const preset of builtIn.presets) {
+        const motion = builtIn.motions.find((m) => m.id === preset.blocks[0]?.id);
+        if (!motion || reserved.has(preset.id) || reserved.has(motion.id)) continue;
+        safeMotions.push(motion);
+        safePresets.push(preset);
+      }
+    }
     const loaded: Catalog = {
       motions: safeMotions,
       presets: safePresets,
@@ -367,6 +416,7 @@ export async function listOriginmanMotion(options: { kind?: unknown } = {}) {
   const buildPresets = () =>
     catalog.presets.map((preset) => ({
       id: preset.id,
+      ...(catalog.directory && builtIn.presets.includes(preset) && { classroom: true }),
       displayName: preset.displayName,
       bpm: preset.bpm,
       seconds:
@@ -420,7 +470,12 @@ async function readTrajectoryAsset(
 }
 
 async function readMotion(catalog: Catalog, motion: Motion) {
-  if (!catalog.directory) return demo;
+  if (builtIn.motions.includes(motion)) {
+    const clip = classroomTrajectories.get(motion.id);
+    if (!clip) throw new OriginmanMotionError('当前课堂动作不可用。', 404);
+    return clip;
+  }
+  if (!catalog.directory) throw new OriginmanMotionError('当前课堂动作不可用。', 404);
   try {
     return await readTrajectoryAsset(
       path.join(catalog.directory, motion.id + '.json'),
@@ -574,17 +629,7 @@ export async function prepareOriginmanMotion(input: unknown) {
 
   if (positions.length < FPS)
     throw new OriginmanMotionError('编排至少需要 1 秒，请增加片段或重复次数。', 422);
-  const velocities = positions.map((row, index) => {
-    const before = Math.max(0, index - 1);
-    const after = Math.min(positions.length - 1, index + 1);
-    return row.map((_, joint) => {
-      const speed = ((positions[after][joint] - positions[before][joint]) * FPS) / (after - before);
-      // Match the trajectory validator's tolerance for sampled position deltas.
-      return Math.abs(speed) <= SPEED_LIMIT + 1e-4
-        ? Math.max(-SPEED_LIMIT, Math.min(SPEED_LIMIT, Number(speed.toFixed(8))))
-        : speed;
-    });
-  });
+  const velocities = differentiate(positions);
   if (selected.every(({ id }) => motions.get(id)?.poseOnly))
     throw new OriginmanMotionError('定格片段需要与至少一个动态动作搭配。', 422);
   let trajectory;
@@ -660,6 +705,50 @@ export async function readOriginmanMotionScene() {
   return data;
 }
 
+// ReferenceTracking starts in Config(crouch=0.5), then applies the
+// calibration overrides. Keep preview offsets relative to this same pose.
+const previewStance = ORIGINMAN_REFERENCE_JOINTS.map((joint) => {
+  const overrides: Record<string, number> = originmanReferenceCalibration.robot.stanceRadOverrides;
+  return (
+    overrides[joint] ??
+    (joint.endsWith('_knee') ? 0.5 : /_(hip|ank)_pitch$/.test(joint) ? -0.25 : 0)
+  );
+});
+
+function composedPlayback(
+  prepared: Awaited<ReturnType<typeof prepareOriginmanMotion>>,
+  minimumStride: number,
+) {
+  const frames = prepared.trajectory.joint_pos.length;
+  const stride = Math.max(minimumStride, Math.ceil(frames / 240));
+  const sampledJointPos: number[][] = [];
+  for (let i = 0; i < frames; i += stride) {
+    sampledJointPos.push(prepared.trajectory.joint_pos[i]);
+  }
+  if ((frames - 1) % stride !== 0) {
+    sampledJointPos.push(prepared.trajectory.joint_pos[frames - 1]);
+  }
+  const blockNames = new Map(prepared.provenance.blocks.map((b) => [b.id, b.displayName || b.id]));
+  return {
+    playback: {
+      schemaVersion: 1,
+      method: 'fk-composed',
+      fps: FPS,
+      stride,
+      frames,
+      jointNames: prepared.trajectory.joint_names,
+      stance: previewStance,
+      jointPos: sampledJointPos,
+      ranges: prepared.provenance.ranges.map((r) => ({
+        ...r,
+        displayName: blockNames.get(r.id) || r.id,
+      })),
+      trajectorySha256: prepared.provenance.trajectorySha256,
+    },
+    displayName: prepared.provenance.displayName,
+  };
+}
+
 export async function readOriginmanMotionPlayback(input: unknown) {
   const args = record(input);
   if (args.blocks !== undefined) {
@@ -674,35 +763,7 @@ export async function readOriginmanMotionPlayback(input: unknown) {
       ...(transitionSeconds !== undefined ? { transitionSeconds } : {}),
       ...(displayName !== undefined ? { displayName } : {}),
     });
-    const frames = prepared.trajectory.joint_pos.length;
-    const stride = Math.max(2, Math.ceil(frames / 240));
-    const sampledJointPos: number[][] = [];
-    for (let i = 0; i < frames; i += stride) {
-      sampledJointPos.push(prepared.trajectory.joint_pos[i]);
-    }
-    if ((frames - 1) % stride !== 0) {
-      sampledJointPos.push(prepared.trajectory.joint_pos[frames - 1]);
-    }
-    const blockNames = new Map(
-      prepared.provenance.blocks.map((b) => [b.id, b.displayName || b.id]),
-    );
-    return {
-      playback: {
-        schemaVersion: 1,
-        method: 'fk-composed',
-        fps: FPS,
-        stride,
-        frames,
-        jointNames: prepared.trajectory.joint_names,
-        jointPos: sampledJointPos,
-        ranges: prepared.provenance.ranges.map((r) => ({
-          ...r,
-          displayName: blockNames.get(r.id) || r.id,
-        })),
-        trajectorySha256: prepared.provenance.trajectorySha256,
-      },
-      displayName: prepared.provenance.displayName,
-    };
+    return composedPlayback(prepared, 2);
   }
   const { presetId, motionId, expectedTrajectorySha256, ...extra } = args;
   if (Object.keys(extra).length || (presetId === undefined) === (motionId === undefined))
@@ -721,6 +782,19 @@ export async function readOriginmanMotionPlayback(input: unknown) {
     throw new OriginmanMotionError('动作或预置 ID 无效。');
   const item = (kind === 'preset' ? catalog.presets : catalog.motions).find((row) => row.id === id);
   if (!item) throw new OriginmanMotionError('该素材已不在可用动作库中。', 404);
+  // Classroom previews come from the same compiled offsets the worker
+  // receives. Never substitute footage of a previous training run.
+  if (
+    !catalog.directory ||
+    (kind === 'preset' ? builtIn.presets : builtIn.motions).some((entry) => entry === item)
+  ) {
+    const recipe = kind === 'preset' ? { presetId: id } : { blocks: [{ id }] };
+    const prepared =
+      expectedTrajectorySha256 === undefined
+        ? await prepareOriginmanMotion(recipe)
+        : await preparePinnedOriginmanMotion(recipe, expectedTrajectorySha256);
+    return composedPlayback(prepared, 1);
+  }
   let sourceSha256: string;
   let poseOnly = false;
   if ('sha256' in item) {

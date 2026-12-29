@@ -20,8 +20,9 @@
          is preserved exactly (verified by a full pixel diff of 62 viewport x
          theme x view screenshots). See services/sim2real-web/ui-layout-invariants.mjs
          for the guards that keep new overrides from re-introducing layering. -->
-    <link rel="stylesheet" href="./tokens.css?v=6" />
-    <link rel="stylesheet" href="./app.css?v=84" />
+    <link rel="stylesheet" href="./tokens.css?v=8" />
+    <link rel="stylesheet" href="./app.css?v=108" />
+    <link rel="stylesheet" href="./walk-mode.css?v=2" />
     <link rel="stylesheet" href="./originman-scene.css?v=6" />
   </head>
   <body>
@@ -53,6 +54,7 @@
         </a>
         <div class="studio-robot-switcher">
           <span class="studio-robot-dot" aria-hidden="true"></span>
+          <button class="desk-portrait" id="desk-choose-open" aria-haspopup="dialog" type="button" aria-label="选择机器人" data-i18n-aria-label="选择机器人"><span data-i18n="切换">切换</span></button>
           <select id="topbar-product-select" aria-label="切换机器人设备" data-i18n-aria-label="切换机器人设备">
             <option data-i18n="OriginMan · 人形" value="originman">OriginMan · 人形</option>
             <option data-i18n="MicroDuck · 双足" value="microduck">MicroDuck · 双足</option>
@@ -76,7 +78,7 @@
         </div>
         <nav class="studio-topnav" aria-label="主导航" data-i18n-aria-label="主导航">
           <button data-i18n="总览" class="studio-nav-link is-active" type="button" data-view-target="overview">总览</button>
-          <button data-i18n="课堂" class="studio-nav-link" id="studio-nav-simulate" type="button" data-view-target="simulate">课堂</button>
+          <button data-i18n="仿真" class="studio-nav-link" id="studio-nav-simulate" type="button" data-view-target="simulate">仿真</button>
           <button data-i18n="训练" class="studio-nav-link" type="button" data-view-target="train">训练</button>
           <button data-i18n="评测" class="studio-nav-link" type="button" data-view-target="evaluate">评测</button>
           <button data-i18n="真机" class="studio-nav-link" id="studio-nav-real" type="button" data-view-target="deploy" data-smart-real-device="true">真机</button>
@@ -90,7 +92,7 @@
           >
         </div>
         <div class="top-actions">
-          <button class="button button-ghost studio-agent-btn" type="button" data-agent-open title="打开 Agent 任务助手" data-i18n-title="打开 Agent 任务助手">
+          <button class="button button-ghost studio-agent-btn" type="button" data-agent-open aria-label="打开 Agent 任务助手" data-i18n-aria-label="打开 Agent 任务助手" title="打开 Agent 任务助手" data-i18n-title="打开 Agent 任务助手">
             <span aria-hidden="true">✦</span><span>Agent</span>
           </button>
           <button class="cmdk-trigger" id="command-palette-trigger" type="button" title="命令面板（⌘K）" data-i18n-title="命令面板（⌘K）">
@@ -113,64 +115,54 @@
               class="button"
               id="top-menu-button"
               type="button"
-              aria-haspopup="menu"
+              aria-haspopup="menu" aria-controls="top-menu-list"
               aria-expanded="false"
               title="工作区设置与工具" data-i18n-title="工作区设置与工具"
             >
               更多 <span aria-hidden="true">⌄</span>
             </button>
-            <div class="top-menu-list" role="menu" id="top-menu-list" hidden>
-              <button data-i18n="快速打开（命令面板）" class="top-menu-item top-menu-mobile-only" type="button" role="menuitem" id="top-menu-cmdk">
-                快速打开（命令面板）
-              </button>
-              <button data-i18n="新手指引" class="top-menu-item top-menu-mobile-only" type="button" role="menuitem" id="top-menu-onboarding">
-                新手指引
-              </button>
-              <!-- 桌面端（≥1081px）depth-led 外壳隐藏侧栏，这个菜单就是机型目录在
-                   宽屏上的主导航入口；窄屏则走侧栏抽屉里的同名条目。 -->
-              <button data-i18n="机型目录" class="top-menu-item" type="button" role="menuitem" data-view-target="robots">
-                机型目录
-              </button>
-              <button data-i18n="设备控制台" class="top-menu-item" type="button" role="menuitem" data-view-target="station">
-                设备控制台
-              </button>
-              <button data-i18n="预检与发布" class="top-menu-item" type="button" role="menuitem" data-view-target="deploy">
-                预检与发布
-              </button>
-              <button data-i18n="证据与记录" class="top-menu-item" type="button" role="menuitem" data-view-target="records">
-                证据与记录
-              </button>
-              <a data-i18n="模型广场" class="top-menu-item" role="menuitem" id="top-menu-model-hub" href="./model-hub.html">模型广场</a>
-              <button data-i18n="执行资源（算力）" class="top-menu-item" type="button" role="menuitem" data-view-target="resources">
-                执行资源（算力）
-              </button>
-              <button data-i18n="平台配置（管理员）" class="top-menu-item" id="top-menu-admin" type="button" role="menuitem" data-view-target="admin" hidden>
-                平台配置（管理员）
-              </button>
-              <hr class="top-menu-sep" />
-              <button data-i18n="系统通知 · 关" class="top-menu-item" type="button" role="menuitemcheckbox" id="notify-toggle" aria-checked="false">
-                系统通知 · 关
-              </button>
-              <button data-i18n="刷新工作区" class="top-menu-item" type="button" role="menuitem" id="refresh-button">
-                刷新工作区
-              </button>
-              <button data-i18n="全链路一键体检" class="top-menu-item" type="button" role="menuitem" id="preflight-doctor-open" aria-haspopup="dialog" aria-controls="preflight-doctor-dialog">
-                全链路一键体检
-              </button>
-              <button data-i18n="Studio 实时跟随 · 关" class="top-menu-item" type="button" role="menuitemcheckbox" id="live-sync-follow-toggle" aria-checked="false">
-                Studio 实时跟随 · 关
-              </button>
-              <a data-i18n="下载 Studio 学习插件" class="top-menu-item" role="menuitem" href="./downloads.html">下载 Studio 学习插件</a>
-              <a data-i18n="教师班级视图" class="top-menu-item" role="menuitem" href="./classroom.html">教师班级视图</a>
-              <button data-i18n="新手上路（按角色）" class="top-menu-item" type="button" role="menuitem" data-help-doc="start-here">新手上路（按角色）</button>
-              <button data-i18n="一页速查表" class="top-menu-item" type="button" role="menuitem" data-help-doc="quick-reference">一页速查表</button>
-              <button data-i18n="常见问题排查" class="top-menu-item" type="button" role="menuitem" data-help-doc="faq">常见问题排查</button>
-              <button data-i18n="使用指引" class="top-menu-item" id="top-menu-guide" type="button" role="menuitem" aria-haspopup="dialog" aria-controls="usage-guide">使用指引</button>
-              <div class="top-menu-item top-menu-account" id="account-menu-item" hidden>
-                <span data-i18n="账号" class="top-menu-account-k">账号</span>
-                <span id="account-name" class="top-menu-account-name"></span>
+            <div class="top-menu-list" role="menu" id="top-menu-list" aria-labelledby="top-menu-button" hidden>
+              <div id="menu-home" role="group" data-menu-page>
+                <button data-i18n="搜索功能" class="top-menu-item" type="button" role="menuitem" id="top-menu-cmdk" aria-haspopup="dialog" aria-controls="command-palette">搜索功能</button>
+                <button type="button" class="top-menu-item" role="menuitem" id="more-library" data-menu-open="menu-library" aria-controls="menu-library" aria-expanded="false" data-i18n="模型与记录">模型与记录</button>
+                <button type="button" class="top-menu-item" role="menuitem" id="more-devices" data-menu-open="menu-devices" aria-controls="menu-devices" aria-expanded="false" data-i18n="设备与训练机">设备与训练机</button>
+                <button type="button" class="top-menu-item" role="menuitem" id="more-settings" data-menu-open="menu-settings" aria-controls="menu-settings" aria-expanded="false" data-i18n="工作台设置">工作台设置</button>
+                <button type="button" class="top-menu-item" role="menuitem" id="more-help" data-menu-open="menu-help" aria-controls="menu-help" aria-expanded="false" data-i18n="帮助与教学">帮助与教学</button>
               </div>
-              <a data-i18n="退出登录" class="top-menu-item" role="menuitem" id="logout-link" hidden>退出登录</a>
+              <div id="menu-library" data-menu-page role="group" aria-labelledby="more-library" hidden>
+                <button type="button" class="top-menu-item" role="menuitem" data-menu-back data-i18n="返回">返回</button>
+                <button data-i18n="浏览机型" class="top-menu-item" type="button" role="menuitem" data-view-target="robots">浏览机型</button>
+                <a data-i18n="浏览模型" class="top-menu-item" role="menuitem" id="top-menu-model-hub" href="./model-hub.html">浏览模型</a>
+                <button data-i18n="查看数据和记录" class="top-menu-item" type="button" role="menuitem" data-view-target="records">查看数据和记录</button>
+              </div>
+              <div id="menu-devices" data-menu-page role="group" aria-labelledby="more-devices" hidden>
+                <button type="button" class="top-menu-item" role="menuitem" data-menu-back data-i18n="返回">返回</button>
+                <button data-i18n="连接真机" class="top-menu-item" type="button" role="menuitem" data-view-target="station">连接真机</button>
+                <button data-i18n="管理训练机" class="top-menu-item" type="button" role="menuitem" data-view-target="resources">管理训练机</button>
+                <button data-i18n="检查并发布模型" class="top-menu-item" type="button" role="menuitem" data-view-target="deploy">检查并发布模型</button>
+                <button data-i18n="检查运行环境" class="top-menu-item" type="button" role="menuitem" id="preflight-doctor-open" aria-haspopup="dialog" aria-controls="preflight-doctor-dialog">检查运行环境</button>
+              </div>
+              <div id="menu-settings" data-menu-page role="group" aria-labelledby="more-settings" hidden>
+                <button type="button" class="top-menu-item" role="menuitem" data-menu-back data-i18n="返回">返回</button>
+                <button data-i18n="训练结束通知 · 关" class="top-menu-item" type="button" role="menuitemcheckbox" id="notify-toggle" aria-checked="false">训练结束通知 · 关</button>
+                <button data-i18n="自动跳转到新动态 · 关" class="top-menu-item" type="button" role="menuitemcheckbox" id="live-sync-follow-toggle" aria-checked="false">自动跳转到新动态 · 关</button>
+                <button data-i18n="刷新工作区" class="top-menu-item" type="button" role="menuitem" id="refresh-button">刷新工作区</button>
+                <button data-i18n="管理员设置" class="top-menu-item" id="top-menu-admin" type="button" role="menuitem" data-view-target="admin" hidden>管理员设置</button>
+                <div class="top-menu-item top-menu-account" id="account-menu-item" hidden>
+                  <span data-i18n="账号" class="top-menu-account-k">账号</span>
+                  <span id="account-name" class="top-menu-account-name"></span>
+                </div>
+                <a data-i18n="退出登录" class="top-menu-item" role="menuitem" id="logout-link" hidden>退出登录</a>
+              </div>
+              <div id="menu-help" data-menu-page role="group" aria-labelledby="more-help" hidden>
+                <button type="button" class="top-menu-item" role="menuitem" data-menu-back data-i18n="返回">返回</button>
+                <button data-i18n="使用指引" class="top-menu-item" id="top-menu-guide" type="button" role="menuitem" aria-haspopup="dialog" aria-controls="usage-guide">使用指引</button>
+                <button data-i18n="按角色入门" class="top-menu-item" type="button" role="menuitem" data-help-doc="start-here">按角色入门</button>
+                <button data-i18n="操作速查" class="top-menu-item" type="button" role="menuitem" data-help-doc="quick-reference">操作速查</button>
+                <button data-i18n="常见问题" class="top-menu-item" type="button" role="menuitem" data-help-doc="faq">常见问题</button>
+                <a data-i18n="下载 Studio 学习插件" class="top-menu-item" role="menuitem" href="./downloads.html">下载 Studio 学习插件</a>
+                <a data-i18n="查看班级" class="top-menu-item" role="menuitem" href="./classroom.html">查看班级</a>
+              </div>
             </div>
           </div>
           <div class="account-menu-wrap" id="account-menu-wrap" hidden
@@ -270,7 +262,7 @@
               <div class="nav-subitems">
                 <button data-i18n="模型与契约" class="nav-subitem" type="button" data-view-target="train" data-flow-child="prepare" data-train-step="1">模型与契约</button>
                 <button data-i18n="训练配置" class="nav-subitem" type="button" data-view-target="train" data-flow-child="configure" data-train-step="2">训练配置</button>
-                <button data-i18n="Run 与进度" class="nav-subitem" type="button" data-view-target="train" data-flow-child="submit" data-train-step="3">Run 与进度</button>
+                <button data-i18n="训练记录与进度" class="nav-subitem" type="button" data-view-target="train" data-flow-child="submit" data-train-step="3">训练记录与进度</button>
               </div>
             </details>
             <details class="sidebar-nav-group" data-sidebar-group="build-evaluation">
@@ -318,17 +310,17 @@
           <section class="auth-gate" id="auth-gate" hidden>
             <div class="auth-gate-banner">
               <strong data-i18n="游客试玩" class="auth-gate-banner-title">游客试玩</strong>
-              <span data-i18n="仿真与示例回放可直接体验；保存训练记录或连接真机时再登录。" class="auth-gate-banner-copy">仿真与示例回放可直接体验；保存训练记录或连接真机时再登录。</span>
-              <button data-i18n="展开登录表单"
+              <span data-i18n="保存正式训练记录或连接真机时再登录。" class="auth-gate-banner-copy">保存正式训练记录或连接真机时再登录。</span>
+              <button data-i18n="账号登录"
                 class="button button-ghost button-small"
                 id="auth-gate-toggle"
                 type="button"
                 aria-expanded="false"
                 aria-controls="auth-gate-panel"
               >
-                展开登录表单
+                账号登录
               </button>
-              <a data-i18n="完整登录页 →" class="auth-gate-banner-link" id="auth-gate-banner-login" href="./login">完整登录页 →</a>
+              <a data-i18n="更多登录方式" class="auth-gate-banner-link" id="auth-gate-banner-login" href="./login">更多登录方式</a>
             </div>
             <div class="auth-gate-panel" id="auth-gate-panel" hidden>
               <strong data-i18n="登录 RDK 账号" class="auth-gate-title">登录 RDK 账号</strong>
@@ -470,20 +462,150 @@
             </div>
           </section>
 
+          <section id="browser-lesson" aria-labelledby="lesson-title" hidden>
+            <header class="lesson-heading">
+              <h2 id="lesson-title" class="desk-title" tabindex="-1"></h2>
+              <span data-i18n="浏览器练习">浏览器练习</span>
+              <button id="lesson-formal" type="button" class="lesson-link" data-i18n="切换到正式训练">切换到正式训练</button>
+            </header>
+            <div class="lesson-grid">
+              <div class="lesson-player">
+                <div class="lesson-stage">
+                  <canvas id="lesson-canvas" data-i18n-aria-label="三维动作回放" aria-label="三维动作回放"></canvas>
+                  <div id="lesson-loading" role="status"></div>
+                  <span id="lesson-source"></span>
+                  <span id="lesson-peer-label" hidden></span>
+                  <span id="lesson-peer-pin" aria-hidden="true" hidden></span>
+                  <div class="lesson-angles">
+                    <button type="button" id="lesson-oblique" hidden data-i18n="斜看摆臂">斜看摆臂</button>
+                    <select id="lesson-view" aria-label="回放视角" data-i18n-aria-label="回放视角" disabled>
+                      <option value="quarter" data-i18n="斜视">斜视</option>
+                      <option value="front" data-i18n="正面">正面</option>
+                      <option value="side" data-i18n="侧面">侧面</option>
+                      <option value="back" data-i18n="背面">背面</option>
+                      <option value="top" data-i18n="俯视">俯视</option>
+                    </select>
+                  </div>
+                  <div id="lesson-marker" hidden>
+                    <span id="lesson-difference"></span>
+                    <svg viewBox="0 0 116 58" aria-hidden="true" focusable="false">
+                      <path d="M 58 53 V 5" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+                      <path id="lesson-vector" d="M 58 53 V 5" stroke-width="3" stroke-linecap="round"/>
+                    </svg>
+                    <small id="lesson-magnification"></small>
+                  </div>
+                  <span id="lesson-pin" aria-hidden="true" hidden></span>
+                </div>
+                <div class="lesson-tools">
+                  <button type="button" class="button button-ghost" id="lesson-play" data-i18n="播放">播放</button>
+                  <div class="lesson-timeline">
+                    <input type="range" min="0" value="0" step="1" id="lesson-seek" aria-label="回放进度" data-i18n-aria-label="回放进度">
+                    <button type="button" id="lesson-peak" hidden></button>
+                  </div>
+                  <output id="lesson-clock" aria-live="off"></output>
+                  <label class="lesson-loop" hidden><input id="lesson-loop" type="checkbox"><span data-i18n="循环">循环</span></label>
+                  <select id="lesson-speed" aria-label="回放速度" data-i18n-aria-label="回放速度">
+                    <option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option>
+                  </select>
+                </div>
+              </div>
+              <aside class="lesson-side">
+                <h3 id="lesson-name" aria-live="polite"></h3>
+                <p id="lesson-info"></p>
+                <details id="lesson-route" hidden>
+                  <summary id="lesson-paths"></summary>
+                  <p id="lesson-pace"></p>
+                  <div class="lesson-chart-title">
+                    <span id="lesson-split" hidden></span>
+                    <span id="lesson-lateral" hidden data-i18n="↕ 左右偏移 · 2 cm/格">↕ 左右偏移 · 2 cm/格</span>
+                  </div>
+                  <div class="lesson-chart-title">
+                    <span id="lesson-interval" hidden></span>
+                    <span id="lesson-scale"></span>
+                  </div>
+                  <div class="lesson-path-row">
+                    <span id="lesson-path-key"></span>
+                    <svg viewBox="0 0 280 48" aria-hidden="true" focusable="false">
+                      <path class="lesson-side-ticks" stroke="currentColor" fill="none"/>
+                      <path id="lesson-axis" stroke="currentColor" stroke-dasharray="4 4" d="M 8 24 H 272"/>
+                      <polyline fill="none" id="lesson-line" stroke-width="2.5"/>
+                      <circle id="lesson-dot" r="5"/>
+                    </svg>
+                  </div>
+                  <div class="lesson-path-row" id="lesson-other" hidden>
+                    <span id="lesson-guide-label"></span>
+                    <svg viewBox="0 0 280 48" aria-hidden="true" focusable="false">
+                      <path class="lesson-side-ticks" stroke="currentColor" fill="none"/>
+                      <path id="lesson-guide-axis" stroke="currentColor" stroke-dasharray="4 4" d="M 8 24 H 272"/>
+                      <polyline fill="none" id="lesson-guide" stroke-width="2.5"/>
+                      <circle id="lesson-guide-dot" r="5"/>
+                    </svg>
+                  </div>
+                  <div class="lesson-path-row" id="lesson-ruler" hidden>
+                    <span data-i18n="前进 (cm)">前进 (cm)</span>
+                    <svg viewBox="0 0 280 48" aria-hidden="true" focusable="false"></svg>
+                  </div>
+                </details>
+                <label for="lesson-motion" id="lesson-label"></label>
+                <select id="lesson-motion"></select>
+                <div id="lesson-compare" hidden role="group" aria-label="选择对照动作" data-i18n-aria-label="选择对照动作">
+                  <button type="button" id="lesson-both" hidden data-i18n="并排对照">并排对照</button>
+                  <button type="button" id="lesson-mine" data-i18n="本次训练">本次训练</button>
+                  <button type="button" id="lesson-target" data-i18n="示范动作">示范动作</button>
+                </div>
+                <progress id="lesson-progress" max="48" hidden aria-label="训练进度" data-i18n-aria-label="训练进度"></progress>
+                <p id="lesson-status" role="status"></p>
+                <button type="button" id="lesson-go" class="button button-primary button-block"></button>
+                <button type="button" id="lesson-next" class="button button-ghost button-block" hidden></button>
+                <button type="button" id="lesson-repeat" class="lesson-link" hidden data-i18n="换动作或重练">换动作或重练</button>
+                <button type="button" id="lesson-last" class="lesson-link" hidden data-i18n="查看上次练习">查看上次练习</button>
+              </aside>
+              <details id="lesson-details">
+                <summary data-i18n="查看练习详情">查看练习详情</summary>
+                <div class="lesson-data">
+                  <div id="lesson-facts" hidden></div>
+                  <p id="lesson-reduction" hidden></p>
+                  <div id="lesson-route-data" hidden>
+                    <p id="lesson-overlay-key"></p>
+                    <svg id="lesson-overlay" viewBox="0 0 280 48" aria-hidden="true" focusable="false">
+                      <path id="lesson-overlay-axis" stroke="currentColor" stroke-dasharray="4 4" d="M 8 24 H 272"/>
+                      <polyline fill="none" id="lesson-overlay-guide" stroke-width="5"/>
+                      <polyline fill="none" id="lesson-overlay-line" stroke-width="2"/>
+                      <circle id="lesson-overlay-dot" r="4"/>
+                    </svg>
+                    <p id="lesson-distance"></p>
+                    <p id="lesson-average"></p>
+                  </div>
+                  <div>
+                    <p id="lesson-limits"></p>
+                    <p data-i18n="用一部分画面学习动作，其余画面用来评测。结果不能用于控制真机。">用一部分画面学习动作，其余画面用来评测。结果不能用于控制真机。</p>
+                  </div>
+                </div>
+                <details id="lesson-method">
+                  <summary data-i18n="计算方法与来源">计算方法与来源</summary>
+                  <p id="lesson-metrics"></p>
+                  <p id="lesson-credit" hidden>Hiwonder RDKDino · MuJoCo · <a href="https://github.com/Hiwonder/rdk-dino_rl" target="_blank" rel="noopener">walking.onnx</a> · <span data-i18n="动作采样与网格简化">动作采样与网格简化</span> · <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener">CC BY-NC-SA 4.0</a></p>
+                </details>
+              </details>
+            </div>
+          </section>
           <section class="studio-guest-gate" id="studio-guest-gate" hidden aria-labelledby="studio-guest-gate-title">
             <div class="studio-guest-gate-card">
               <h2 data-i18n="登录后解锁完整工程能力" id="studio-guest-gate-title">登录后解锁完整工程能力</h2>
               <p data-i18n="登录 RDK 账号后可提交强化学习训练、保存评测证据并连接真机。" id="studio-guest-gate-copy">登录 RDK 账号后可提交强化学习训练、保存评测证据并连接真机。</p>
-              <ul class="studio-guest-gate-list" id="studio-guest-gate-list">
+              <details class="desk-reveal"><summary data-i18n="登录后可以做什么">登录后可以做什么</summary>
+<ul class="studio-guest-gate-list" id="studio-guest-gate-list">
                 <li data-i18n="自动绑定当前机型默认契约，直接配置步数与算力开训">自动绑定当前机型默认契约，直接配置步数与算力开训</li>
                 <li data-i18n="实时查看奖励曲线、视频回放并导出可部署 ONNX 策略">实时查看奖励曲线、视频回放并导出可部署 ONNX 策略</li>
                 <li data-i18n="只读预检保护板卡，安全推进灰度与正式发布">只读预检保护板卡，安全推进灰度与正式发布</li>
               </ul>
+</details>
               <div class="studio-guest-gate-actions">
-                <button data-i18n="登录工作区 →" class="button button-primary" id="studio-guest-login-btn" type="button">登录工作区 →</button>
+                <button data-i18n="登录工作台" class="button button-primary" id="studio-guest-login-btn" type="button">登录工作台</button>
+                <button type="button" class="button button-primary lesson-entry" id="practice-guest" hidden data-i18n="先在浏览器练习">先在浏览器练习</button>
                 <button data-i18n="返回体验 OriginMan 舞蹈课堂" class="button button-ghost" id="studio-guest-play-btn" type="button">返回体验 OriginMan 舞蹈课堂</button>
               </div>
-              <button data-i18n="仍要浏览只读界面" class="studio-guest-peek" id="studio-guest-peek-btn" type="button">仍要浏览只读界面</button>
+              <button data-i18n="只读浏览" class="studio-guest-peek" id="studio-guest-peek-btn" type="button">只读浏览</button>
             </div>
           </section>
 
@@ -505,6 +627,7 @@
                   <h3 data-i18n="OriginMan 舞蹈课堂" id="next-action-title">OriginMan 舞蹈课堂</h3>
                   <p data-i18n="先看教学回放，再选择一支预置舞蹈跑一次快检训练，直接查看评测与 ONNX 策略。" id="next-action-copy">先看教学回放，再选择一支预置舞蹈跑一次快检训练，直接查看评测与 ONNX 策略。</p>
                   <div class="next-card-actions">
+                    <div id="desk-latest" hidden></div>
                     <button data-i18n="打开舞蹈课堂 →"
                       class="button button-primary"
                       id="next-action-button"
@@ -513,6 +636,7 @@
                     >
                       打开舞蹈课堂 →
                     </button>
+                    <a class="button button-ghost" id="microduck-challenge" href="./?robot=microduck#simulate" data-i18n="MicroDuck 物理挑战">MicroDuck 物理挑战</a>
                     <button data-i18n="配置训练" class="button button-ghost" id="studio-hero-secondary" type="button" data-view-target="train">配置训练</button>
                     <button data-i18n="打开最近运行" class="button button-ghost" id="overview-recent-run" type="button" hidden>打开最近运行</button>
                   </div>
@@ -531,7 +655,7 @@
                   </div>
                   <video
                     id="studio-hero-video"
-                    autoplay
+                    controls
                     muted
                     loop
                     playsinline
@@ -543,10 +667,23 @@
                   <div class="studio-motion-bar" role="group" aria-label="切换 OriginMan 示范动作" data-i18n-aria-label="切换 OriginMan 示范动作">
                     <button data-i18n="交替摆臂" class="studio-motion-chip is-active" type="button" data-studio-motion="alternating-arms" data-studio-label="交替摆臂 · 100 BPM">交替摆臂</button>
                     <button data-i18n="双臂上举" class="studio-motion-chip" type="button" data-studio-motion="arms-overhead" data-studio-label="双臂上举 · 100 BPM">双臂上举</button>
-                    <button data-i18n="单臂挥手" class="studio-motion-chip" type="button" data-studio-motion="single-arm-wave" data-studio-label="单臂挥手 · 100 BPM">单臂挥手</button>
-                    <button data-i18n="交替抬膝" class="studio-motion-chip" type="button" data-studio-motion="alternating-knee-lift" data-studio-label="交替抬膝 · 100 BPM">交替抬膝</button>
-                    <button data-i18n="下蹲起立" class="studio-motion-chip" type="button" data-studio-motion="squat-rise" data-studio-label="下蹲起立 · 100 BPM">下蹲起立</button>
+                    <button data-i18n="左臂前后摆" title="单臂挥手" data-i18n-title="单臂挥手" class="studio-motion-chip" type="button" data-studio-motion="single-arm-wave" data-studio-label="单臂挥手 · 100 BPM">左臂前后摆</button>
+                    <button data-i18n="交替抬膝" class="studio-motion-chip" type="button" data-studio-motion="alternating-knee-lift" data-studio-label="交替抬膝 · 105 BPM">交替抬膝</button>
+                    <button data-i18n="下蹲起立" class="studio-motion-chip" type="button" data-studio-motion="squat-rise" data-studio-label="下蹲起立 · 95 BPM">下蹲起立</button>
+                    <button data-i18n="交叉展开" class="studio-motion-chip" type="button" data-studio-motion="cross-and-open" data-studio-label="交叉展开 · 100 BPM">交叉展开</button>
+                    <button data-i18n="张开姿态" class="studio-motion-chip" type="button" data-studio-motion="open-pose" data-studio-label="张开姿态 · 100 BPM">张开姿态</button>
+                    <button data-i18n="侧倾" class="studio-motion-chip" type="button" data-studio-motion="side-lean" data-studio-label="侧倾 · 100 BPM">侧倾</button>
+                    <button data-i18n="侧点步" class="studio-motion-chip" type="button" data-studio-motion="side-tap" data-studio-label="侧点步 · 100 BPM">侧点步</button>
+                    <button data-i18n="重心转移" class="studio-motion-chip" type="button" data-studio-motion="weight-shift" data-studio-label="重心转移 · 100 BPM">重心转移</button>
                   </div>
+                </div>
+                <div class="studio-media-video-wrap" id="dino-hero-media" hidden>
+                  <div class="studio-media-head">
+                    <span data-i18n="行走与转向 · 仿真示例" class="studio-media-pill" id="dino-hero-title">行走与转向 · 仿真示例</span>
+                    <a class="studio-media-link" href="./model-hub.html" data-i18n="模型广场">模型广场</a>
+                  </div>
+                  <video controls muted loop playsinline preload="none" aria-label="RDKDino 行走示例" data-i18n-aria-label="RDKDino 行走示例" data-dino-example></video>
+                  <div id="dino-home-tasks" class="action-options" role="group" aria-label="选择练习动作" data-i18n-aria-label="选择练习动作"></div>
                 </div>
                 <div class="studio-media-alt" id="studio-hero-alt" hidden>
                   <span class="studio-media-pill" id="studio-hero-alt-badge">MuJoCo WebGL · 50 Hz</span>
@@ -837,24 +974,41 @@
             <div class="studio-originman-view" id="studio-originman-dance" hidden>
               <div class="studio-originman-stage">
                 <div class="studio-media-head">
-                  <span data-i18n="交替摆臂 · 100 BPM · 4 拍" class="studio-media-pill" id="studio-dance-title">交替摆臂 · 100 BPM · 4 拍</span>
-                  <a data-i18n="回放目录 ↗" class="studio-media-link" href="./originman-dance-references/index.html">回放目录 ↗</a>
+                  <span data-i18n="交替摆臂 · 100 BPM" class="studio-media-pill" id="studio-dance-title">交替摆臂 · 100 BPM</span>
+                  <button type="button" id="reference-trainable-only" class="studio-media-link" aria-pressed="false" data-i18n="只看可训练" hidden>只看可训练</button>
+                  <button type="button" class="button button-ghost button-small" id="studio-dance-toggle" aria-controls="studio-dance-3d studio-dance-video" data-i18n="切换到原视频" hidden>切换到原视频</button>
+                  <a data-i18n="全部示范 ↗" class="studio-media-link" href="./originman-dance-references/index.html">全部示范 ↗</a>
                 </div>
+                <p id="studio-dance-wait" role="status" class="small-note" data-i18n="正在准备舞蹈预览…">正在准备舞蹈预览…</p>
+                <section id="studio-dance-3d" aria-labelledby="studio-dance-title" hidden>
+                  <h4 hidden></h4>
+                  <canvas aria-label="OriginMan 三维仿真画面" data-i18n-aria-label="OriginMan 三维仿真画面" hidden></canvas>
+                  <p role="status" class="small-note"></p>
+                  <div class="motion-playback-controls" hidden>
+                    <button data-i18n="播放" class="button button-ghost button-small" type="button">播放</button>
+                    <input type="range" min="0" max="0" step="0.02" aria-label="仿真预览进度" data-i18n-aria-label="仿真预览进度" />
+                    <output aria-label="当前播放时间" data-i18n-aria-label="当前播放时间"></output>
+                    <select aria-label="播放速度" data-i18n-aria-label="播放速度"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option></select>
+                    <button data-i18n="正面" class="button button-ghost button-small" type="button" data-view-angle="0">正面</button>
+                    <button data-i18n="侧面" class="button button-ghost button-small" type="button" data-view-angle="90">侧面</button>
+                    <button data-i18n="斜侧" class="button button-ghost button-small" type="button" data-view-angle="35">斜侧</button>
+                  </div>
+                </section>
                 <video
                   id="studio-dance-video"
                   controls
                   playsinline
-                  preload="metadata"
+                  preload="auto"
                   poster="./originman-dance-references/alternating-arms/poster.jpg"
                   src="./originman-dance-references/alternating-arms/replay.mp4"
                   aria-label="OriginMan 舞蹈动作仿真回放" data-i18n-aria-label="OriginMan 舞蹈动作仿真回放"
                 ></video>
                 <div class="studio-motion-bar" role="group" aria-label="选择 OriginMan 示范动作" data-i18n-aria-label="选择 OriginMan 示范动作">
                   <button data-i18n="交替摆臂" class="studio-motion-chip is-active" type="button" data-dance-studio-motion="alternating-arms" data-dance-studio-label="交替摆臂 · 100 BPM · 4 拍">交替摆臂</button>
-                  <button data-i18n="双臂上举" class="studio-motion-chip" type="button" data-dance-studio-motion="arms-overhead" data-dance-studio-label="双臂上举 · 100 BPM · 4 拍">双臂上举</button>
-                  <button data-i18n="单臂挥手" class="studio-motion-chip" type="button" data-dance-studio-motion="single-arm-wave" data-dance-studio-label="单臂挥手 · 100 BPM · 4 拍">单臂挥手</button>
-                  <button data-i18n="交替抬膝" class="studio-motion-chip" type="button" data-dance-studio-motion="alternating-knee-lift" data-dance-studio-label="交替抬膝 · 100 BPM · 4 拍">交替抬膝</button>
-                  <button data-i18n="下蹲起立" class="studio-motion-chip" type="button" data-dance-studio-motion="squat-rise" data-dance-studio-label="下蹲起立 · 100 BPM · 4 拍">下蹲起立</button>
+                  <button data-i18n="双臂后举" class="studio-motion-chip" type="button" data-dance-studio-motion="arms-overhead" data-dance-studio-label="双臂后举 · 100 BPM · 4 拍">双臂后举</button>
+                  <button data-i18n="左臂前后摆" title="单臂挥手" data-i18n-title="单臂挥手" class="studio-motion-chip" type="button" data-dance-studio-motion="single-arm-wave" data-dance-studio-label="单臂挥手 · 100 BPM · 4 拍">左臂前后摆</button>
+                  <button data-i18n="交替抬膝" class="studio-motion-chip" type="button" data-dance-studio-motion="alternating-knee-lift" data-dance-studio-label="交替抬膝 · 105 BPM · 4 拍">交替抬膝</button>
+                  <button data-i18n="下蹲起立" class="studio-motion-chip" type="button" data-dance-studio-motion="squat-rise" data-dance-studio-label="下蹲起立 · 95 BPM · 4 拍">下蹲起立</button>
                   <button data-i18n="交叉展开" class="studio-motion-chip" type="button" data-dance-studio-motion="cross-and-open" data-dance-studio-label="交叉展开 · 100 BPM · 4 拍">交叉展开</button>
                   <button data-i18n="张开姿态" class="studio-motion-chip" type="button" data-dance-studio-motion="open-pose" data-dance-studio-label="张开姿态 · 100 BPM · 4 拍">张开姿态</button>
                   <button data-i18n="侧倾" class="studio-motion-chip" type="button" data-dance-studio-motion="side-lean" data-dance-studio-label="侧倾 · 100 BPM · 4 拍">侧倾</button>
@@ -864,81 +1018,208 @@
               </div>
               <aside class="studio-originman-rail">
                 <div class="panel studio-originman-card">
-                  <h3 data-i18n="自然语言编舞与 RL 训练">自然语言编舞与 RL 训练</h3>
-                  <p data-i18n="一句话生成可真机落地的编舞序列，支持增量改舞、3D 预览、自动物理筛查、RTX 5090 强化学习与 RDK X5 一键托管落地。" class="small-note">一句话生成可真机落地的编舞序列，支持增量改舞、3D 预览、自动物理筛查、RTX 5090 强化学习与 RDK X5 一键托管落地。</p>
+                  <h3 data-i18n="动作训练">动作训练</h3>
+                  <p class="small-note" id="dance-review-hint" hidden data-i18n="练完到「评测」看并排回放。">练完到「评测」看并排回放。</p>
+                  <p id="reference-classroom-availability" role="status" data-i18n="先选动作，再核对训练机和步数。示例回放只用于观察动作。" class="small-note">先选动作，再核对训练机和步数。示例回放只用于观察动作。</p>
                   <div class="studio-originman-actions">
-                    <button data-i18n="快检跟跳 · 8,192 步 →" class="button button-primary button-block" type="button" data-studio-dance-train="quick">快检跟跳 · 8,192 步 →</button>
-                    <button data-i18n="正式长训 · 50 万步 →" class="button button-ghost button-block" type="button" data-studio-dance-train="formal">正式长训 · 50 万步 →</button>
+                    <button type="button" class="button button-ghost button-block lesson-entry" id="practice-dance" data-i18n="准备训练 · 浏览器练习" hidden>准备训练 · 浏览器练习</button>
+                    <details class="desk-reveal" id="dance-training-options" open>
+                      <summary data-i18n="正式训练">正式训练</summary>
+                    <button data-i18n="配置快速跟跳" class="button button-primary button-block" type="button" data-studio-dance-train="quick">配置快速跟跳</button>
+                    <button data-i18n="配置正式长训" class="button button-ghost button-block" type="button" data-studio-dance-train="formal">配置正式长训</button>
+                    </details>
+                    <button type="button" class="button button-ghost button-block" id="originman-open-live" aria-controls="originman-live-tools" aria-expanded="false" data-i18n="自由操控与录制">自由操控与录制</button>
                   </div>
                 </div>
-                <div class="panel studio-originman-card">
-                  <h3 data-i18n="进入核心编舞主线">进入核心编舞主线</h3>
-                  <p data-i18n="自然语言编排、动作库微调、RL 续训与真机落地都在同一闭环完成。" class="small-note">自然语言编排、动作库微调、RL 续训与真机落地都在同一闭环完成。</p>
+                <details class="panel studio-originman-card studio-sim-switch-card">
+                  <summary data-i18n="其他编舞方式">其他编舞方式</summary>
                   <div class="studio-originman-links">
-                    <a class="studio-originman-link" href="./?robot=originman&amp;mode=blocks&amp;focus=nl#train/configure" data-studio-reference-mode="blocks" data-studio-reference-focus="nl"><strong data-i18n="自然语言编舞与持续改舞（推荐）">自然语言编舞与持续改舞（推荐）</strong><span data-i18n="一句话生成真机稳态舞段，支持多轮自然语言精细微调 →">一句话生成真机稳态舞段，支持多轮自然语言精细微调 →</span></a>
-                    <a class="studio-originman-link" href="./?robot=originman&amp;mode=preset#train/configure" data-studio-reference-mode="preset"><strong data-i18n="预置舞蹈跟跳">预置舞蹈跟跳</strong><span data-i18n="从 23 支分级预置舞蹈快速开始并 3D 预览 →">从 23 支分级预置舞蹈快速开始并 3D 预览 →</span></a>
-                    <a class="studio-originman-link" href="./?robot=originman&amp;mode=blocks#train/configure" data-studio-reference-mode="blocks"><strong data-i18n="动作组自由编排">动作组自由编排</strong><span data-i18n="按真机安全分级挑选 96 动作拼接序列与曲线抽检 →">按真机安全分级挑选 96 动作拼接序列与曲线抽检 →</span></a>
+                    <a class="studio-originman-link" href="./?robot=originman&amp;mode=blocks&amp;focus=nl#train/configure" data-studio-reference-mode="blocks" data-studio-reference-focus="nl"><strong data-i18n="用文字编舞">用文字编舞</strong><span data-i18n="描述动作，再逐步调整">描述动作，再逐步调整</span></a>
+                    <a class="studio-originman-link" href="./?robot=originman&amp;mode=preset#train/configure" data-studio-reference-mode="preset"><strong data-i18n="预置舞蹈跟跳">预置舞蹈跟跳</strong><span data-i18n="选择动作库里的舞蹈并预览">选择动作库里的舞蹈并预览</span></a>
+                    <a class="studio-originman-link" href="./?robot=originman&amp;mode=blocks#train/configure" data-studio-reference-mode="blocks"><strong data-i18n="动作组自由编排">动作组自由编排</strong><span data-i18n="挑选动作、调整顺序和节拍">挑选动作、调整顺序和节拍</span></a>
                     <a class="studio-originman-link" href="./?robot=originman&amp;mode=upload#train/configure" data-studio-reference-mode="upload"><strong data-i18n="导入参考轨迹">导入参考轨迹</strong><span data-i18n="上传 50 Hz NPZ / JSON 并做物理筛查 →">上传 50 Hz NPZ / JSON 并做物理筛查 →</span></a>
                   </div>
-                </div>
-                <div class="panel studio-originman-card studio-sim-switch-card" id="originman-sim-switch-card">
-                  <h3 data-i18n="切换其他机型仿真场">切换其他机型仿真场</h3>
+                </details>
+                <details class="panel studio-originman-card studio-sim-switch-card" id="originman-sim-switch-card">
+                  <summary data-i18n="切换其他机型仿真场">切换其他机型仿真场</summary>
                   <p data-i18n="OriginMan 已在下方提供原版 21-STL 3D 实时操控与 50 Hz 录制工作台；如需体验其他机型，可一键切换。" class="small-note">OriginMan 已在下方提供原版 21-STL 3D 实时操控与 50 Hz 录制工作台；如需体验其他机型，可一键切换。</p>
                   <div class="studio-sim-switch-actions">
                     <button data-i18n="MicroDuck 3D 操控与录制 →" class="button button-ghost button-small" type="button" data-switch-sim-product="microduck">MicroDuck 3D 操控与录制 →</button>
+                    <button data-i18n="RDKDino 3D 操控与录制 →" class="button button-ghost button-small" type="button" data-switch-sim-product="rdkdino">RDKDino 3D 操控与录制 →</button>
                     <button data-i18n="OriginBot 小车仿真 →" class="button button-ghost button-small" type="button" data-switch-sim-product="originbot">OriginBot 小车仿真 →</button>
                   </div>
-                </div>
+                </details>
               </aside>
-              <section class="originman-sim-studio" id="originman-sim-studio" aria-label="OriginMan 3D 实时仿真操控与录制工作台" data-i18n-aria-label="OriginMan 3D 实时仿真操控与录制工作台"></section>
+              <details id="originman-live-tools">
+                <summary><span data-i18n="返回舞蹈预览">返回舞蹈预览</span><span data-i18n="录制中，停止录制后可返回">录制中，停止录制后可返回</span></summary>
+                <section class="originman-sim-studio" id="originman-sim-studio" aria-label="OriginMan 3D 实时仿真操控与录制工作台" data-i18n-aria-label="OriginMan 3D 实时仿真操控与录制工作台"></section>
+                <div class="desk-live-lesson">
+                  <span class="small-note" data-i18n="浏览器练习用所选舞蹈。自己的录制可在「导出或送入训练」中使用。">浏览器练习用所选舞蹈。自己的录制可在「导出或送入训练」中使用。</span>
+                  <button type="button" class="button button-primary" id="desk-live-practice" data-i18n="练习所选舞蹈">练习所选舞蹈</button>
+                  <button type="button" class="button button-ghost" id="desk-live-train" data-i18n="配置快速跟跳">配置快速跟跳</button>
+                </div>
+              </details>
               <details class="originman-creative-drawer" id="originman-creative-drawer">
-                <summary data-i18n="可选：从外部素材导入自定义动作（视频动捕 / BGM 卡点 / .d6a / Keypose）">可选：从外部素材导入自定义动作（视频动捕 / BGM 卡点 / .d6a / Keypose）</summary>
+                <summary data-i18n="导入视频、音乐或动作文件">导入视频、音乐或动作文件</summary>
                 <p data-i18n="核心训练主线推荐直接使用上方「自然语言编舞与持续改舞」；如需从本地视频、音乐、原厂 .d6a 动作组或关键帧提取 50 Hz 轨迹，可展开下方素材工坊导入。" class="small-note originman-creative-drawer-note">核心训练主线推荐直接使用上方「自然语言编舞与持续改舞」；如需从本地视频、音乐、原厂 .d6a 动作组或关键帧提取 50 Hz 轨迹，可展开下方素材工坊导入。</p>
                 <section class="originman-creative-lab" id="originman-creative-lab" aria-label="OriginMan 动作创作工坊" data-i18n-aria-label="OriginMan 动作创作工坊"></section>
               </details>
             </div>
-            <div class="studio-rdkdino-view" id="studio-rdkdino-view" hidden>
+            <div class="studio-rdkdino-view" id="studio-rdkdino-view" data-drive-mode="pending" hidden>
               <div class="rdkdino-main">
+                <section class="action-example" id="dino-sim-example" hidden>
+                  <h3 id="dino-example-title"></h3>
+                  <video controls muted loop playsinline preload="none" aria-label="RDKDino 行走示例" data-i18n-aria-label="RDKDino 行走示例" data-dino-example></video>
+                  <div id="dino-sim-tasks" class="action-options" role="group" aria-label="选择示例动作" data-i18n-aria-label="选择示例动作"></div>
+                  <p data-i18n="示例仅供观看。启用交互仿真后可操控和录制。" class="small-note">示例仅供观看。启用交互仿真后可操控和录制。</p>
+                  <small>Hiwonder RDK Dino · <a href="./rdkdino-examples/credits.json" target="_blank" rel="noopener">CC BY-NC-SA 4.0</a></small>
+                </section>
                 <div class="rdkdino-stage" id="rdkdino-stage">
+                  <details class="walk-plot" hidden>
+                    <summary><span data-i18n="行走轨迹">行走轨迹</span><span hidden data-i18n="补录轨迹">补录轨迹</span><small class="raw-path" data-i18n="仅模型">仅模型</small><small class="guided-path" data-i18n="模型 + 纠偏">模型 + 纠偏</small><button class="walk-extra" type="button" hidden popovertarget="walk-resim" data-i18n="核对补录差异">核对补录差异</button></summary>
+                    <svg viewBox="0 0 200 84" aria-hidden="true"></svg>
+                    <div class="raw-path"><span data-i18n="仅模型">仅模型</span><output aria-live="off"></output></div>
+                    <div class="guided-path"><span data-i18n="模型 + 纠偏">模型 + 纠偏</span><output aria-live="off"></output></div>
+                    <div class="walk-heading" hidden><span data-i18n="终点航向误差">终点航向误差</span><b></b></div>
+                    <svg class="walk-compass" viewBox="0 0 200 35" hidden aria-hidden="true">
+                      <path class="track-axis" d="M8 17H192" stroke-width="2"></path>
+                      <path class="walk-direction" d="M8 17H167M159 12L167 17 159 22" stroke-width="3" fill="none"></path>
+                    </svg>
+                    <section id="walk-resim" popover aria-labelledby="walk-resim-title">
+                      <h3 id="walk-resim-title" data-i18n="补录数据 · 不计入评测">补录数据 · 不计入评测</h3>
+                      <p data-i18n="此档没有原始录像。用同一模型重新仿真，数值可能与原评测不同。">此档没有原始录像。用同一模型重新仿真，数值可能与原评测不同。</p>
+                      <strong class="walk-extra-mode"></strong>
+                      <table class="walk-origin">
+                        <thead><tr><th data-i18n="本档数据">本档数据</th><th data-i18n="终点偏移">终点偏移</th><th data-i18n="航向误差">航向误差</th></tr></thead>
+                        <tbody>
+                          <tr><th data-i18n="原评测 · 计分">原评测 · 计分</th><td></td><td></td></tr>
+                          <tr><th data-i18n="补录 · 不计分">补录 · 不计分</th><td></td><td></td></tr>
+                        </tbody>
+                      </table>
+                      <h4 data-i18n="补录轨迹明细">补录轨迹明细</h4>
+                      <dl>
+                        <div><dt data-i18n="当前帧">当前帧</dt><dd class="walk-extra-position"></dd></div>
+                        <div><dt data-i18n="实速">实速</dt><dd class="walk-extra-speed"></dd></div>
+                      </dl>
+                      <span data-i18n="终点偏移">终点偏移</span>
+                      <button type="button" popovertarget="walk-resim" popovertargetaction="hide" data-i18n="关闭">关闭</button>
+                    </section>
+                  </details>
                   <canvas id="rdkdino-canvas" aria-label="RDKDino 3D 模型" data-i18n-aria-label="RDKDino 3D 模型"></canvas>
                   <div class="rdkdino-stage-badges" aria-hidden="true">
                     <span class="rdkdino-badge">14 DoF</span>
                     <span class="rdkdino-badge">50 Hz</span>
-                    <span class="rdkdino-badge" id="rdkdino-physics-badge" data-i18n="运动学演示">运动学演示</span>
+                    <span class="rdkdino-badge" id="rdkdino-physics-badge" data-i18n="仿真准备中…">仿真准备中…</span>
                     <span class="rdkdino-badge rdkdino-rec-badge" id="rdkdino-rec-badge" data-i18n="● 录制中" hidden>● 录制中</span>
                   </div>
                   <div class="rdkdino-stage-status" id="rdkdino-stage-status" role="status" aria-live="polite">
                     <span class="rdkdino-spinner" aria-hidden="true"></span>
                     <span id="rdkdino-stage-status-text" data-i18n="正在加载 RDKDino 3D 模型…">正在加载 RDKDino 3D 模型…</span>
                   </div>
-                  <div class="rdkdino-stage-views" role="group" aria-label="视角" data-i18n-aria-label="视角">
-                    <button class="rdkdino-chip is-active" type="button" data-rdkdino-view="quarter" data-i18n="斜视">斜视</button>
-                    <button class="rdkdino-chip" type="button" data-rdkdino-view="front" data-i18n="正面">正面</button>
-                    <button class="rdkdino-chip" type="button" data-rdkdino-view="side" data-i18n="侧面">侧面</button>
-                    <button class="rdkdino-chip" type="button" data-rdkdino-view="back" data-i18n="背面">背面</button>
-                    <button class="rdkdino-chip" type="button" data-rdkdino-view="top" data-i18n="俯视">俯视</button>
-                    <button class="rdkdino-chip rdkdino-chip-reset" type="button" data-rdkdino-view="reset" data-i18n="复位视角">复位视角</button>
-                  </div>
+                  <details class="rdkdino-stage-views">
+                    <summary data-i18n-title="切换视角" title="切换视角"><span data-i18n="斜视">斜视</span></summary>
+                    <div role="group" aria-label="视角" data-i18n-aria-label="视角">
+                      <button class="rdkdino-chip is-active" type="button" data-rdkdino-view="quarter" data-i18n="斜视">斜视</button>
+                      <button class="rdkdino-chip" type="button" data-rdkdino-view="front" data-i18n="正面">正面</button>
+                      <button class="rdkdino-chip" type="button" data-rdkdino-view="side" data-i18n="侧面">侧面</button>
+                      <button class="rdkdino-chip" type="button" data-rdkdino-view="back" data-i18n="背面">背面</button>
+                      <button class="rdkdino-chip" type="button" data-rdkdino-view="top" data-i18n="俯视">俯视</button>
+                      <button class="rdkdino-chip rdkdino-chip-reset" type="button" data-rdkdino-view="reset" data-i18n="复位视角">复位视角</button>
+                    </div>
+                  </details>
                   <div class="rdkdino-stage-foot">
-                    <span id="rdkdino-pose-label" data-i18n="HOME 姿态">HOME 姿态</span>
-                    <span class="rdkdino-stage-foot-note" id="rdkdino-stage-mode-note" data-i18n="运动学演示 · 不推进物理仿真">运动学演示 · 不推进物理仿真</span>
+                    <span id="rdkdino-pose-label" data-i18n="初始姿态">初始姿态</span>
+                    <span class="rdkdino-stage-foot-note" id="rdkdino-stage-mode-note" data-i18n="正在加载模型…">正在加载模型…</span>
                   </div>
                 </div>
+                <section class="panel rdkdino-card" id="rdkdino-walk-review" hidden>
+                  <div class="rdkdino-recorder-row">
+                    <div id="rdkdino-walk-speed" class="walk-speed" hidden role="group" aria-label="目标速度（米/秒）" data-i18n-aria-label="目标速度（米/秒）">
+                      <button type="button" value="8" aria-pressed="false">0.08<small hidden data-i18n="原录像">原录像</small><small hidden data-i18n="补录">补录</small></button>
+                      <button type="button" value="12" aria-pressed="true">0.12<small hidden data-i18n="原录像">原录像</small><small hidden data-i18n="补录">补录</small></button>
+                      <button type="button" value="18" aria-pressed="false">0.18<small hidden data-i18n="原录像">原录像</small><small hidden data-i18n="补录">补录</small></button>
+                      <span>m/s</span>
+                    </div>
+                    <div id="rdkdino-walk-mode" class="walk-mode" data-mode="guided" hidden role="group" aria-label="步行回放模式" data-i18n-aria-label="步行回放模式">
+                      <button type="button" id="rdkdino-walk-guided" aria-pressed="true" data-i18n="模型 + 纠偏">模型 + 纠偏</button>
+                      <button type="button" id="rdkdino-walk-raw" aria-pressed="false" data-i18n="仅模型">仅模型</button>
+                    </div>
+                  </div>
+                  <div class="rdkdino-recorder-scrub">
+                    <button type="button" id="rdkdino-walk-play" class="button button-secondary button-small" data-i18n="播放">播放</button>
+                    <input type="range" id="rdkdino-walk-time" min="0" max="0" value="0" aria-label="步行回放时间轴" data-i18n-aria-label="步行回放时间轴">
+                  </div>
+                  <p class="small-note" id="rdkdino-walk-position" hidden></p>
+                  <div class="rdkdino-recorder-row">
+                    <h3 data-i18n="步行训练回放">步行训练回放</h3>
+                    <select id="rdkdino-walk-run" aria-label="训练记录与模型摘要" data-i18n-aria-label="训练记录与模型摘要"></select>
+                    <a class="button button-ghost button-small" id="rdkdino-walk-file" download="policy.onnx" data-i18n="下载模型">下载模型</a>
+                    <a class="button button-ghost button-small" id="rdkdino-walk-controller" hidden download="dino_line_control.py" data-i18n="下载直行控制器">下载直行控制器</a>
+                  </div>
+                  <details class="desk-walk-details">
+                    <summary data-i18n="速度、偏移与复验详情">速度、偏移与复验详情</summary>
+                    <p class="small-note" id="rdkdino-walk-result"></p>
+                    <p class="small-note" id="rdkdino-walk-lateral"></p>
+                    <p class="small-note" id="rdkdino-walk-reward"></p>
+                    <p class="small-note" id="rdkdino-walk-guidance" hidden></p>
+                    <p class="small-note" data-i18n="本次 ONNX 的 MuJoCo 仿真 · 直行 6 秒后停车 · 控制 50 Hz，回放 25 帧/秒。">本次 ONNX 的 MuJoCo 仿真 · 直行 6 秒后停车 · 控制 50 Hz，回放 25 帧/秒。</p>
+                  </details>
+                </section>
                 <div class="panel rdkdino-joints-panel">
                   <div class="rdkdino-panel-head">
                     <div>
                       <h3 data-i18n="关节姿态">关节姿态</h3>
                       <p class="small-note"><span data-rdkdino-kinematic-only data-i18n="拖动滑杆调整 14 个舵机关节，模型按官方 MJCF 运动学实时联动。">拖动滑杆调整 14 个舵机关节，模型按官方 MJCF 运动学实时联动。</span><span data-rdkdino-physics-only data-i18n="物理仿真模式下关节由 walking.onnx 策略驱动，滑杆实时显示当前关节姿态；按 H 复位。">物理仿真模式下关节由 walking.onnx 策略驱动，滑杆实时显示当前关节姿态；按 H 复位。</span></p>
                     </div>
+                    <label class="small-note"><input type="checkbox" id="rdkdino-high-resolution"> <span data-i18n="使用原始高清模型">使用原始高清模型</span></label>
                     <button class="button button-ghost button-small" id="rdkdino-reset-joints" type="button" data-i18n="恢复 HOME">恢复 HOME</button>
                   </div>
                   <div class="rdkdino-joint-grid" id="rdkdino-joint-list"></div>
                 </div>
               </div>
               <aside class="rdkdino-rail">
+                <section id="rdkdino-walk-summary" class="panel rdkdino-card" hidden>
+                  <section class="walk-current" hidden aria-live="polite">
+                    <span class="walk-speed-result"><span data-i18n="本档 · 纠偏后">本档 · 纠偏后</span><span data-i18n="本档 · 仅模型">本档 · 仅模型</span> <b></b></span>
+                    <span class="walk-location" hidden><span data-i18n="终点离直线">终点离直线</span> <output></output></span>
+                    <span><span data-i18n="停下时身体偏转">停下时身体偏转</span> <strong></strong></span>
+                    <div class="walk-bearing" hidden>
+                      <svg viewBox="0 0 200 52" aria-hidden="true">
+                        <path d="M9 26 H191" stroke="currentColor" stroke-dasharray="5 4" stroke-width="2"></path>
+                        <path class="walk-vector" d="M9 26 H169 M160 20 L169 26 160 32" fill="none" stroke-width="3" stroke-linecap="round"></path>
+                      </svg>
+                      <small data-i18n="虚线是直行方向，箭头是终点身体朝向。">虚线是直行方向，箭头是终点身体朝向。</small>
+                    </div>
+                  </section>
+                  <h3 data-i18n="三档总评">三档总评</h3>
+                  <p class="small-note" id="rdkdino-walk-selection" hidden></p>
+                  <table aria-label="三档直行结果" data-i18n-aria-label="三档直行结果">
+                    <thead><tr><th data-i18n="目标 m/s">目标 m/s</th><th data-i18n="实测 m/s">实测 m/s</th><th data-i18n="终点偏移">终点偏移</th><th id="rdkdino-walk-yaw" data-i18n="航向误差">航向误差</th></tr></thead>
+                    <tbody id="rdkdino-walk-speeds"></tbody>
+                  </table>
+                  <details id="rdkdino-endpoint" hidden>
+                    <summary data-i18n="对比三档数据 · 仅模型 → 纠偏后">对比三档数据 · 仅模型 → 纠偏后</summary>
+                    <table>
+                      <thead><tr><th>m/s</th><th data-i18n="偏移（cm）">偏移（cm）</th><th data-i18n="航向误差">航向误差</th></tr></thead>
+                      <tbody></tbody>
+                    </table>
+                  </details>
+                  <p class="small-note" id="rdkdino-walk-difference" hidden></p>
+                  <p class="small-note" id="rdkdino-walk-head" hidden data-i18n="本次轨迹中头部多次接近关节限位。航向按躯干朝向计算。">本次轨迹中头部多次接近关节限位。航向按躯干朝向计算。</p>
+                  <a class="button button-ghost" id="rdkdino-walk-report" data-i18n="返回训练结果与三档评测">返回训练结果与三档评测</a>
+                  <button class="button button-primary" type="button" id="rdkdino-exit-walk" data-i18n="退出回放，返回手动操控">退出回放，返回手动操控</button>
+                </section>
+                <section class="panel rdkdino-card">
+                  <h3 id="rdkdino-selected-task"></h3>
+                  <p id="practice-walk-hint" class="small-note" data-i18n="默认练内置示范。想练自己的走法，先录制。">默认练内置示范。想练自己的走法，先录制。</p>
+                  <button type="button" class="button button-ghost button-block lesson-entry" id="practice-walk" data-i18n="练内置行走示范 · 浏览器练习" hidden>练内置行走示范 · 浏览器练习</button>
+                  <button data-i18n="配置正式训练" type="button" id="rdkdino-configure" class="button button-primary button-block">配置正式训练</button>
+                </section>
                 <div class="panel rdkdino-card" id="rdkdino-control-card">
-                  <h3 data-i18n="手动操控与录制">手动操控与录制</h3>
-                  <p class="small-note" data-i18n="W/S 前进后退、A/D 转向、Shift 加速、空格停止、H 复位姿态；物理仿真模式由 MuJoCo + walking.onnx 策略驱动，也可按住下方按钮操控。">W/S 前进后退、A/D 转向、Shift 加速、空格停止、H 复位姿态；物理仿真模式由 MuJoCo + walking.onnx 策略驱动，也可按住下方按钮操控。</p>
+                  <h3 data-i18n="试着走几步">试着走几步</h3>
+                  <p class="small-note" id="rdkdino-drive-wait" role="status" data-i18n="方向键亮起后就能操控。也可以直接练习行走。">方向键亮起后就能操控。也可以直接练习行走。</p>
+                  <button class="button button-secondary button-block" type="button" id="rdkdino-mode-switch" hidden></button>
+                  <p class="small-note" id="rdkdino-drive-help" data-i18n="点按微调，按住连续走。也可用 WASD。">点按微调，按住连续走。也可用 WASD。</p>
                   <div class="rdkdino-drive-pad" role="group" aria-label="方向操控" data-i18n-aria-label="方向操控">
                     <button class="rdkdino-drive-btn rdkdino-drive-forward" type="button" data-rdkdino-drive="forward" data-i18n="▲ 前进">▲ 前进</button>
                     <button class="rdkdino-drive-btn rdkdino-drive-left" type="button" data-rdkdino-drive="left" data-i18n="◀ 左转">◀ 左转</button>
@@ -948,59 +1229,75 @@
                   </div>
                   <div class="rdkdino-motion-bar" role="group" aria-label="动作与加速" data-i18n-aria-label="动作与加速">
                     <button class="rdkdino-motion-chip" type="button" data-rdkdino-drive="reset" data-i18n="复位姿态 (H)">复位姿态 (H)</button>
-                    <button class="rdkdino-motion-chip" type="button" data-rdkdino-drive="boost" data-i18n="加速 (Shift)">加速 (Shift)</button>
-                    <button class="rdkdino-motion-chip" type="button" data-rdkdino-drive="kick-left" data-rdkdino-kinematic-only data-i18n="左脚踢球 (Q)">左脚踢球 (Q)</button>
-                    <button class="rdkdino-motion-chip" type="button" data-rdkdino-drive="kick-right" data-rdkdino-kinematic-only data-i18n="右脚踢球 (E)">右脚踢球 (E)</button>
+                    <details class="rdkdino-extra">
+                      <summary data-i18n="更多操控">更多操控</summary>
+                      <div class="rdkdino-motion-bar">
+                        <button class="rdkdino-motion-chip" type="button" data-rdkdino-drive="boost" data-i18n="加速 (Shift)">加速 (Shift)</button>
+                        <button class="rdkdino-motion-chip" type="button" data-rdkdino-drive="kick-left" data-rdkdino-kinematic-only data-i18n="左脚踢球 (Q)">左脚踢球 (Q)</button>
+                        <button class="rdkdino-motion-chip" type="button" data-rdkdino-drive="kick-right" data-rdkdino-kinematic-only data-i18n="右脚踢球 (E)">右脚踢球 (E)</button>
+                      </div>
+                      <button type="button" class="rdkdino-motion-chip" id="rdkdino-physics-retry" hidden data-i18n="连接物理仿真">连接物理仿真</button>
+                      <p class="small-note" data-i18n="空格键急停。">空格键急停。</p>
+                    </details>
                   </div>
                   <div class="rdkdino-recorder">
+                    <div class="small-note" id="rdkdino-shared" role="status"></div>
                     <div class="rdkdino-recorder-row">
                       <button class="button button-primary button-small rdkdino-record-toggle" id="rdkdino-record-toggle" type="button" aria-pressed="false" disabled></button>
                       <span class="small-note" id="rdkdino-record-status" role="status"></span>
+                      <span id="practice-record-note" class="small-note" role="status" hidden></span>
                     </div>
                     <div class="rdkdino-recorder-row">
                       <button class="button button-ghost button-small" id="rdkdino-replay-toggle" type="button" disabled></button>
-                      <button class="button button-ghost button-small" id="rdkdino-record-export" type="button" disabled></button>
-                      <button class="button button-ghost button-small" id="rdkdino-record-clear" type="button" disabled></button>
+                      <details id="rdkdino-record-tools">
+                        <summary data-i18n="录制工具">录制工具</summary>
+                        <div class="rdkdino-recorder-row">
+                          <button class="button button-ghost button-small" id="rdkdino-record-export" type="button" disabled></button>
+                          <button class="button button-ghost button-small" id="rdkdino-coach" type="button" data-i18n="AI 复盘" hidden>AI 复盘</button>
+                          <button class="button button-ghost button-small" id="rdkdino-keyframe" type="button" hidden></button>
+                          <button class="button button-ghost button-small" id="rdkdino-share" type="button" data-i18n="共享给插件" hidden>共享给插件</button>
+                          <button class="button button-ghost button-small" id="rdkdino-record-clear" type="button" disabled></button>
+                        </div>
+                        <span class="small-note" id="rdkdino-record-meta"></span>
+                      </details>
                     </div>
                     <div class="rdkdino-recorder-scrub" id="rdkdino-recorder-scrub-wrap" hidden>
                       <input type="range" id="rdkdino-record-scrub" min="0" max="0" step="1" value="0" aria-label="回放时间轴" data-i18n-aria-label="回放时间轴">
                       <span class="small-note" id="rdkdino-record-frame"></span>
                     </div>
+                    <div class="rdkdino-record-help">
+                      <details id="rdkdino-drill" hidden>
+                        <summary data-i18n="录制挑战">录制挑战</summary>
+                        <p class="small-note" role="status" id="rdkdino-drill-progress"></p>
+                      </details>
+                      <details class="desk-record-about">
+                        <summary data-i18n="录制帮助">录制帮助</summary>
+                        <p class="small-note" data-i18n="录下至少 1 秒动作，可在本页跟练、回放或导出 JSONL。物理模式记录策略运行轨迹，运动学模式记录演示姿态。">录下至少 1 秒动作，可在本页跟练、回放或导出 JSONL。物理模式记录策略运行轨迹，运动学模式记录演示姿态。</p>
+                      </details>
+                    </div>
                   </div>
-                  <p class="small-note" data-i18n="录制内容为 50 Hz 关节轨迹：物理仿真模式下是 MuJoCo + walking.onnx 策略的真实 rollout，运动学模式下是正运动学演示；均可回放并导出 JSONL。">录制内容为 50 Hz 关节轨迹：物理仿真模式下是 MuJoCo + walking.onnx 策略的真实 rollout，运动学模式下是正运动学演示；均可回放并导出 JSONL。</p>
                 </div>
                 <div class="panel rdkdino-card" data-rdkdino-kinematic-only>
                   <h3 data-i18n="示范动作">示范动作</h3>
-                  <p class="small-note" data-i18n="选择任务对应的展示姿态，查看关节空间中的动作幅度；这是展示动画，不是策略推理结果。">选择任务对应的展示姿态，查看关节空间中的动作幅度；这是展示动画，不是策略推理结果。</p>
+                  <p class="small-note" data-i18n="仅展示姿态，不代表训练结果。">仅展示姿态，不代表训练结果。</p>
                   <div class="rdkdino-motion-bar" role="group" aria-label="示范动作" data-i18n-aria-label="示范动作">
-                    <button class="rdkdino-motion-chip is-active" type="button" data-rdkdino-motion="home" data-i18n="HOME 姿态">HOME 姿态</button>
+                    <button class="rdkdino-motion-chip is-active" type="button" data-rdkdino-motion="home" data-i18n="初始姿态">初始姿态</button>
                     <button class="rdkdino-motion-chip" type="button" data-rdkdino-motion="stand" data-i18n="站起">站起</button>
                     <button class="rdkdino-motion-chip" type="button" data-rdkdino-motion="walk" data-i18n="行走">行走</button>
                     <button class="rdkdino-motion-chip" type="button" data-rdkdino-motion="kick" data-i18n="踢球">踢球</button>
                     <button class="rdkdino-motion-chip" type="button" data-rdkdino-motion="recover" data-i18n="跌倒恢复">跌倒恢复</button>
                   </div>
                 </div>
-                <div class="panel rdkdino-card">
-                  <h3 data-i18n="强化学习训练">强化学习训练</h3>
-                  <p class="small-note" data-i18n="以 Hiwonder/rdkdino_rl 官方 MJCF、BAM 执行器标定与 mjlab 任务为准，在 GPU 主机上训练并导出 policy.onnx。">以 Hiwonder/rdkdino_rl 官方 MJCF、BAM 执行器标定与 mjlab 任务为准，在 GPU 主机上训练并导出 policy.onnx。</p>
-                  <label class="field-label" for="rdkdino-task-select" data-i18n="训练任务">训练任务</label>
-                  <select id="rdkdino-task-select"></select>
-                  <p class="small-note" id="rdkdino-task-hint"></p>
-                  <div class="rdkdino-actions">
-                    <button class="button button-primary button-block" id="rdkdino-start-training" type="button" data-i18n="开始训练 →">开始训练 →</button>
-                    <a class="button button-ghost button-block" href="#robots" data-view-target="robots" data-i18n="在机型目录中查看 →">在机型目录中查看 →</a>
-                  </div>
-                  <p class="small-note" id="rdkdino-training-status" role="status"></p>
-                </div>
                 <div class="panel rdkdino-card rdkdino-unavailable" id="rdkdino-unavailable" hidden>
                   <h3 data-i18n="展示资产尚未安装">展示资产尚未安装</h3>
                   <p class="small-note" id="rdkdino-unavailable-copy"></p>
-                  <div id="rdkdino-install-hint">
+                  <details id="rdkdino-install-hint">
+                    <summary data-i18n="如何启用交互仿真">如何启用交互仿真</summary>
                     <pre class="rdkdino-code"><code>git clone https://github.com/Hiwonder/rdkdino_rl ~/rdkdino_rl
 cd ~/rdkdino_rl &amp;&amp; uv sync
 export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
                     <p class="small-note" data-i18n="模型与网格许可为 CC BY-NC-SA 4.0，平台不分发，需在部署主机上引用上游仓库。">模型与网格许可为 CC BY-NC-SA 4.0，平台不分发，需在部署主机上引用上游仓库。</p>
-                  </div>
+                  </details>
                   <button class="button button-ghost button-small" id="rdkdino-retry" type="button" data-i18n="重新检测">重新检测</button>
                 </div>
               </aside>
@@ -1031,7 +1328,7 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
                   ></iframe>
                   <div class="simulator-product-gate" id="simulator-product-gate" hidden>
                     <span class="gate-icon" aria-hidden="true">◇</span>
-                    <strong data-i18n="RDK Duck 仿真适配器待配置" id="simulator-gate-title">RDK Duck 仿真适配器待配置</strong>
+                    <strong data-i18n="仿真适配器待配置" id="simulator-gate-title">仿真适配器待配置</strong>
                     <p data-i18n="当前产品线不会复用 MicroDuck 的浏览器场景。先准备真实契约 manifest 或本地 headless 仿真 worker；连接真机是部署前的后续步骤。" id="simulator-gate-copy">
                       当前产品线不会复用 MicroDuck 的浏览器场景。先准备真实契约 manifest
                       或本地 headless 仿真 worker；连接真机是部署前的后续步骤。
@@ -1143,19 +1440,31 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
             hidden
             aria-labelledby="flow-context-title"
           >
+            <div id="desk-result-host" hidden aria-label="本次训练结果" data-i18n-aria-label="本次训练结果">
+              <div class="desk-result-bar">
+                <a id="desk-eval-close" href="#evaluate/evaluation-run" hidden data-i18n="← 评测结果">← 评测结果</a>
+                <a id="desk-result-close" href="#train/submit" data-i18n="← 训练记录">← 训练记录</a>
+                <span id="desk-result-loading" role="status" class="small-note" hidden data-i18n="正在读取训练结果…">正在读取训练结果…</span>
+                <button id="desk-result-formal" hidden type="button" data-i18n="配置正式长训">配置正式长训</button>
+                <button id="desk-result-config" hidden type="button" data-i18n="调整训练配置">调整训练配置</button>
+                <a id="desk-result-source" target="_blank" rel="noopener" data-i18n="在新窗口打开 ↗">在新窗口打开 ↗</a>
+              </div>
+            </div>
             <p data-i18n="手机端适合查看训练进度、审批与结果；训练参数配置建议在桌面端完成。" class="mobile-desktop-hint" role="note">手机端适合查看训练进度、审批与结果；训练参数配置建议在桌面端完成。</p>
             <div class="studio-view-subbar">
+              <h2 class="desk-title" data-i18n="训练">训练</h2>
               <div class="submodule-tabs" role="tablist" aria-label="训练与策略模块" data-i18n-aria-label="训练与策略模块">
                 <button data-i18n="训练配置{1}" class="submodule-tab is-active" type="button" role="tab" id="train-tab-config" aria-controls="train-module-config" aria-selected="true" data-train-module-tab="config">训练配置<small data-i18n="算法、算力与续训">算法、算力与续训</small></button>
-                <button data-i18n="Run 与进度{1}" class="submodule-tab" type="button" role="tab" id="train-tab-run" aria-controls="train-module-run-model" aria-selected="false" data-train-module-tab="run">Run 与进度<small data-i18n="提交任务与实时曲线">提交任务与实时曲线</small></button>
-                <button data-i18n="模型契约（高级）{1}" class="submodule-tab" type="button" role="tab" id="train-tab-contract" aria-controls="contract-fold" aria-selected="false" data-train-module-tab="contract">模型契约（高级）<small data-i18n="Manifest 与兼容性">Manifest 与兼容性</small></button>
+                <button data-i18n="训练记录{1}" class="submodule-tab" type="button" role="tab" id="train-tab-run" aria-controls="train-module-run-model" aria-selected="false" data-train-module-tab="run">训练记录<small data-i18n="提交任务与实时曲线">提交任务与实时曲线</small></button>
+                <button data-i18n="模型契约{1}" class="submodule-tab" type="button" role="tab" id="train-tab-contract" aria-controls="contract-fold" aria-selected="false" data-train-module-tab="contract">模型契约<small data-i18n="Manifest 与兼容性">Manifest 与兼容性</small></button>
               </div>
+              <button class="button button-ghost button-small" type="button" id="practice-open" hidden data-i18n="浏览器练习">浏览器练习</button>
               <button data-i18n="? 训练帮助" class="button button-ghost button-small view-help-btn" type="button" data-help-section="训练" aria-label="打开训练帮助" data-i18n-aria-label="打开训练帮助">? 训练帮助</button>
               <button data-i18n="算力资源 ↗" class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="resources">算力资源 ↗</button>
             </div>
             <div class="view-tip-bar" data-view-tip="train" role="note">
               <span data-i18n="指南" class="view-tip-badge" aria-hidden="true">指南</span>
-              <p data-i18n="新手建议：标准机型已内置默认模型，先用「快检 / 冒烟」跑通链路并看回放，再提高至正式步数。" class="view-tip-text">新手建议：标准机型已内置默认模型，先用「快检 / 冒烟」跑通链路并看回放，再提高至正式步数。</p>
+              <p data-i18n="先用快速验证检查流程。模拟任务只验证提交和记录，不会生成策略或回放。" class="view-tip-text">先用快速验证检查流程。模拟任务只验证提交和记录，不会生成策略或回放。</p>
               <div class="view-tip-actions">
                 <button data-i18n="✦ 问 Agent"
                   class="button button-ghost button-small"
@@ -1247,7 +1556,7 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
                     <li>
                       <span>01</span>
                       <div>
-                        <strong data-i18n="产品标识">产品标识</strong><small data-i18n="MicroDuck 与 RDK Duck 不共用机器人维度">MicroDuck 与 RDK Duck 不共用机器人维度</small>
+                        <strong data-i18n="产品标识">产品标识</strong><small data-i18n="不同机型的关节维度和动作顺序须分别校验">不同机型的关节维度和动作顺序须分别校验</small>
                       </div>
                     </li>
                     <li>
@@ -1277,7 +1586,18 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
             </details>
             <div class="train-layout" data-train-active-module="run">
               <article class="panel model-panel" id="train-module-run-model" data-train-module="run" role="tabpanel" aria-labelledby="train-tab-run">
-                <div class="panel-heading panel-heading-lean"><h2 data-i18n="训练输入契约">训练输入契约</h2>
+                <section id="task-history" hidden>
+                  <div class="panel-heading">
+                    <h3 data-i18n="最近训练">最近训练</h3>
+                    <button data-i18n="新建训练" type="button" id="history-configure" class="button button-primary">新建训练</button>
+                  </div>
+                  <div id="task-history-list">
+                    <span id="task-history-empty" hidden></span>
+                    <div id="desk-history-result" hidden></div>
+                  </div>
+                </section>
+                <button type="button" id="history-advanced" class="button button-ghost button-small" hidden aria-expanded="false" aria-controls="training-model-heading project-model-actions model-details-fold generic-run-actions run-action-hint" data-i18n="模型与训练工具（高级）">模型与训练工具（高级）</button>
+                <div class="panel-heading panel-heading-lean" id="training-model-heading"><h2 data-i18n="训练输入契约">训练输入契约</h2>
                   <div class="model-panel-select">
                     <select id="model-select" aria-label="选择模型" data-i18n-aria-label="选择模型"></select>
                     <button data-i18n="校验契约"
@@ -1289,6 +1609,14 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
                     </button>
                   </div>
                 </div>
+                <details class="model-details-fold" id="project-model-actions" hidden>
+                  <summary data-i18n="将已有模型关联到当前项目">将已有模型关联到当前项目</summary>
+                  <div class="model-panel-select">
+                    <select id="project-model-choice" aria-label="当前机型的其他模型" data-i18n-aria-label="当前机型的其他模型"></select>
+                    <button type="button" id="project-model-link" class="button button-ghost" data-i18n="关联模型">关联模型</button>
+                  </div>
+                  <p id="project-model-feedback" role="status" class="small-note"></p>
+                </details>
                 <div class="run-progress-card" id="run-progress-card" tabindex="-1" aria-labelledby="run-progress-title" hidden>
                   <div class="run-progress-heading">
                     <div>
@@ -1377,7 +1705,7 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
                   </div>
                   <p class="small-note" id="originman-run-selection-hint" role="status"></p>
                 </section>
-                <div class="model-actions">
+                <div class="model-actions" id="generic-run-actions">
                   <button data-i18n="浏览器回放" class="button button-ghost" id="browser-run-button" type="button">
                     浏览器回放</button
                   ><button data-i18n="发起本地强化学习训练" class="button button-primary" id="local-run-button" type="button">
@@ -1389,6 +1717,44 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
                 <p data-i18n="选择模型后可提交训练或回放。" class="action-block-hint" id="run-action-hint" role="status" aria-live="polite">选择模型后可提交训练或回放。</p>
                 <details class="training-controls" id="train-module-config" data-train-module="config" role="tabpanel" aria-labelledby="train-tab-config">
                   <summary data-i18n="训练参数与续训">训练参数与续训</summary>
+                  <section id="dino-training" hidden>
+                    <div class="action-layout">
+                      <div class="action-picker">
+                        <div class="action-picker-heading">
+                          <h3 data-i18n="选择动作">选择动作</h3>
+                          <button data-i18n="打开仿真与录制" type="button" id="rdkdino-view-simulation" class="button button-ghost" data-view-target="simulate">打开仿真与录制</button>
+                        </div>
+                        <div id="dino-task-options" class="action-options" role="group" aria-label="训练任务" data-i18n-aria-label="训练任务"></div>
+                        <label class="field-label" for="rdkdino-task-select" data-i18n="训练任务">训练任务</label>
+                        <select id="rdkdino-task-select"></select>
+                        <div class="action-example" id="dino-training-example">
+                          <video controls muted loop playsinline preload="none" aria-label="RDKDino 行走示例" data-i18n-aria-label="RDKDino 行走示例" data-dino-example></video>
+                          <small id="dino-training-caption"></small>
+                          <small>Hiwonder RDK Dino · <a href="./rdkdino-examples/credits.json" target="_blank" rel="noopener">CC BY-NC-SA 4.0</a></small>
+                        </div>
+                      </div>
+                      <div class="rdkdino-card action-form" id="rdkdino-training-form">
+                        <h3 id="rdkdino-plan-heading"></h3>
+                        <p class="small-note" id="rdkdino-task-hint"></p>
+                        <div id="rdkdino-walk-options" hidden>
+                          <label class="field-label" for="rdkdino-gpu" data-i18n="训练机">训练机</label>
+                          <select id="rdkdino-gpu"></select>
+                          <p class="small-note" id="rdkdino-walk-note"></p>
+                        </div>
+                        <p class="small-note" id="dino-resource-state" role="status"></p>
+                        <div class="rdkdino-actions">
+                          <button data-i18n="选择或添加训练机" type="button" id="dino-resources" class="button button-ghost button-block" data-view-target="resources" hidden>选择或添加训练机</button>
+                          <button class="button button-primary button-block" id="rdkdino-start-training" type="button" disabled data-i18n="核对训练配置">核对训练配置</button>
+                        </div>
+                        <p class="small-note" id="rdkdino-training-status" role="status"></p>
+                        <p class="small-note" data-i18n="正式训练使用仿真任务，不会读取你的录制或驱动真机。">正式训练使用仿真任务，不会读取你的录制或驱动真机。</p>
+                      </div>
+                    </div>
+                    <div class="training-plans-actions">
+                      <button data-i18n="更多训练方式与已保存方案" type="button" id="dino-more" class="button button-ghost button-small" aria-expanded="false">更多训练方式与已保存方案</button>
+                      <a class="button button-ghost button-small" href="#robots" data-view-target="robots" data-i18n="机型详情">机型详情</a>
+                    </div>
+                  </section>
                   <div class="panel-heading panel-heading-lean config-module-heading">
                     <div><h2 data-i18n="训练参数">训练参数</h2><small data-i18n="正在读取模型和任务…" class="panel-tip" id="training-config-context">正在读取模型和任务…</small></div>
                     <div id="training-config-submit-panel">
@@ -1403,49 +1769,15 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
                     <p id="reference-login" class="originman-ref-login" role="status" hidden>
                       <a data-i18n="登录后可选择算力并提交跟跳训练" id="reference-login-link" class="button button-ghost button-small" href="./login">登录后可选择算力并提交跟跳训练</a>
                     </p>
-                    <section id="reference-nl-card" class="originman-ref-card originman-nl-card" aria-labelledby="reference-nl-heading">
-                      <div class="originman-ref-head">
-                        <div>
-                          <h3 data-i18n="自然语言编舞与持续改舞" id="reference-nl-heading">自然语言编舞与持续改舞</h3>
-                          <p data-i18n="一句话从零编排，或对当前舞段连续发指令迭代（如“放慢更稳”“第 2 段换挥臂”“结尾加鞠躬”），自动匹配真机稳态动作并实时 3D 预览。" class="small-note">一句话从零编排，或对当前舞段连续发指令迭代（如“放慢更稳”“第 2 段换挥臂”“结尾加鞠躬”），自动匹配真机稳态动作并实时 3D 预览。</p>
-                        </div>
-                        <span data-i18n="T1 真机首秀推荐" id="reference-nl-tier-pill" class="originman-tier-badge" data-tier="tier1">T1 真机首秀推荐</span>
-                      </div>
+                    <div class="originman-ref-card" id="reference-editor" role="region" aria-labelledby="reference-mode-heading">
                       <div id="reference-handoff-banner" class="originman-handoff-banner" role="status" hidden></div>
-                      <div class="originman-nl-input-row">
-                        <label class="originman-ref-field originman-ref-field-grow" for="reference-nl-prompt">
-                          <span data-i18n="自然语言编舞 / 改舞指令">自然语言编舞 / 改舞指令</span>
-                          <input id="reference-nl-prompt" type="text" maxlength="240" placeholder="例如：编一段 15 秒真机首秀迎宾舞，开头打招呼，中间欢呼摆臂，结尾鞠躬致谢" data-i18n-placeholder="例如：编一段 15 秒真机首秀迎宾舞，开头打招呼，中间欢呼摆臂，结尾鞠躬致谢" />
-                        </label>
-                      </div>
-                      <div class="originman-nl-chips" role="group" aria-label="自然语言编舞快捷指令" data-i18n-aria-label="自然语言编舞快捷指令">
-                        <button data-i18n="真机首秀迎宾舞（15秒稳站）" type="button" class="button button-ghost button-small originman-nl-chip" data-nl-prompt="帮我编一段 15 秒真机首秀迎宾舞，开头打招呼，中间双臂高举挥臂，结尾鞠躬致谢">真机首秀迎宾舞（15秒稳站）</button>
-                        <button data-i18n="活力节奏律动 + 致谢" type="button" class="button button-ghost button-small originman-nl-chip" data-nl-prompt="编一段 18 秒活力节奏律动舞，包含挥手、挥臂、原地踏步和欢呼，结尾鞠躬">活力节奏律动 + 致谢</button>
-                        <button data-i18n="功夫武术套路" type="button" class="button button-ghost button-small originman-nl-chip" data-nl-prompt="编一段 15 秒帅气功夫武术套路，包含寸拳、上勾拳、挥臂横扫，结尾抱拳收势">功夫武术套路</button>
-                        <button data-i18n="放慢更稳 / 稳态优化" type="button" class="button button-ghost button-small originman-nl-chip" data-nl-prompt="把当前舞蹈再放慢更稳一点，拉长过渡，去掉易摔动作">放慢更稳 / 稳态优化</button>
-                        <button data-i18n="结尾加鞠躬致谢" type="button" class="button button-ghost button-small originman-nl-chip" data-nl-prompt="结尾加个鞠躬致谢">结尾加鞠躬致谢</button>
-                      </div>
-                      <div class="originman-nl-controls">
-                        <label class="originman-nl-toggle" for="reference-nl-real-safe">
-                          <input id="reference-nl-real-safe" type="checkbox" checked />
-                          <span data-i18n="真机稳态优先（自动过滤 T3 高摔倒风险动作，过渡 ≥ 0.50s）">真机稳态优先（自动过滤 T3 高摔倒风险动作，过渡 ≥ 0.50s）</span>
-                        </label>
-                        <div class="originman-ref-actions">
-                          <button data-i18n="自然语言生成 / 修改并 3D 预览" id="reference-nl-apply" class="button button-primary button-small" type="button">自然语言生成 / 修改并 3D 预览</button>
-                          <button data-i18n="生成并直接启动训练 →" id="reference-nl-train" class="button button-ghost button-small" type="button">生成并直接启动训练 →</button>
-                        </div>
-                      </div>
-                      <div id="reference-nl-feedback" class="originman-nl-feedback" role="status" aria-live="polite" hidden></div>
-                    </section>
-                    <div class="originman-ref-card" role="region" aria-labelledby="reference-mode-heading">
                       <div class="originman-ref-head">
                         <div>
-                          <h3 data-i18n="参考动作库编舞" id="reference-mode-heading">参考动作库编舞</h3>
-                          <p data-i18n="选择预置舞蹈、从动作库自由编排，或导入 50 Hz 轨迹。预览并校验后即可在下方选择算力提交训练。" class="small-note">选择预置舞蹈、从动作库自由编排，或导入 50 Hz 轨迹。预览并校验后即可在下方选择算力提交训练。</p>
+                          <h3 data-i18n="选择动作" id="reference-mode-heading">选择动作</h3>
                         </div>
                         <span id="reference-motion-source" class="originman-ref-meta" role="status"></span>
                       </div>
-                      <div class="originman-ref-row">
+                      <div class="originman-ref-row" id="reference-mode-picker">
                         <label class="originman-ref-field" for="reference-mode">
                           <span data-i18n="编排方式">编排方式</span>
                           <select id="reference-mode">
@@ -1454,18 +1786,21 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
                             <option data-i18n="导入自己的轨迹" value="upload">导入自己的轨迹</option>
                           </select>
                         </label>
-                        <button data-i18n="重新加载动作库" id="reference-motion-retry" class="button button-ghost button-small" type="button" hidden>重新加载动作库</button>
-                      </div>
-                      <div id="reference-motion-panel">
                         <div id="reference-motion-presets" class="originman-ref-row">
                           <label class="originman-ref-field originman-ref-field-grow" for="reference-motion-preset">
                             <span data-i18n="预置舞蹈">预置舞蹈</span>
                             <select id="reference-motion-preset" disabled></select>
                           </label>
                           <span id="reference-preset-tier" class="originman-tier-badge" data-tier="tier1" hidden></span>
-                          <button data-i18n="看整支仿真" id="reference-motion-show-preset" class="button button-ghost button-small" type="button" disabled>看整支仿真</button>
-                          <button data-i18n="用这支训练" id="reference-motion-train-preset" class="button button-primary button-small" type="button" disabled>用这支训练</button>
                         </div>
+                        <button data-i18n="重新加载动作库" id="reference-motion-retry" class="button button-ghost button-small" type="button" hidden>重新加载动作库</button>
+                      </div>
+                      <div id="reference-demo-options" hidden>
+                        <p id="reference-demo-notice" class="small-note" role="status" hidden></p>
+                        <div id="reference-demo-choices"></div>
+                        <button type="button" class="button button-ghost" data-i18n="导入自己的轨迹" data-studio-reference-mode="upload">导入自己的轨迹</button>
+                      </div>
+                      <div id="reference-motion-panel">
                         <div id="reference-motion-blocks" class="originman-ref-stack" hidden>
                           <div class="originman-ref-row">
                             <label class="originman-ref-field originman-ref-field-grow" for="reference-motion-search">
@@ -1496,10 +1831,17 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
                             <input type="range" min="0" max="0" step="0.02" aria-label="仿真预览进度" data-i18n-aria-label="仿真预览进度" />
                             <output aria-label="当前播放时间" data-i18n-aria-label="当前播放时间"></output>
                             <label data-i18n="倍速 {1}" class="originman-ref-inline">倍速 <select><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option></select></label>
-                            <button data-i18n="正侧视角" class="button button-ghost button-small" type="button" data-view-angle="35">正侧视角</button>
-                            <button data-i18n="背侧视角" class="button button-ghost button-small" type="button" data-view-angle="125">背侧视角</button>
-                            <button data-i18n="力学 X 光" class="button button-ghost button-small" type="button" data-playback-xray aria-pressed="false">力学 X 光</button>
-                            <button data-i18n="头部跟拍" class="button button-ghost button-small" type="button" data-playback-head aria-pressed="false">头部跟拍</button>
+                            <details class="motion-camera">
+                              <summary data-i18n="视角与显示">视角与显示</summary>
+                              <div>
+                                <button data-i18n="正面" class="button button-ghost button-small" type="button" data-view-angle="0">正面</button>
+                                <button data-i18n="侧面" class="button button-ghost button-small" type="button" data-view-angle="90">侧面</button>
+                                <button data-i18n="斜侧" class="button button-ghost button-small" type="button" data-view-angle="35">斜侧</button>
+                                <button data-i18n="斜后" class="button button-ghost button-small" type="button" data-view-angle="125">斜后</button>
+                                <button data-i18n="力学 X 光" class="button button-ghost button-small" type="button" data-playback-xray aria-pressed="false">力学 X 光</button>
+                                <button data-i18n="头部跟拍" class="button button-ghost button-small" type="button" data-playback-head aria-pressed="false">头部跟拍</button>
+                              </div>
+                            </details>
                           </div>
                           <div id="motion-playback-train-bar" class="originman-ref-actions" hidden>
                             <button data-i18n="用这支训练" id="motion-playback-train" class="button button-primary button-small" type="button">用这支训练</button>
@@ -1526,7 +1868,8 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
                         </div>
                         <p id="reference-motion-estimate" class="small-note"></p>
                         <div class="originman-ref-actions">
-                          <button data-i18n="校验编排并准备训练" id="reference-motion-prepare" class="button button-primary button-small" type="button" disabled>校验编排并准备训练</button>
+                          <button data-i18n="预览动作" id="reference-motion-show-preset" class="button button-ghost button-small" type="button" disabled>预览动作</button>
+                          <button data-i18n="校验动作" id="reference-motion-prepare" class="button button-ghost button-small" type="button" disabled>校验动作</button>
                         </div>
                         <p id="reference-motion-status" class="small-note" role="status" aria-live="polite"></p>
                         <details id="reference-motion-result" class="originman-ref-details originman-ref-curve-box" hidden>
@@ -1588,27 +1931,71 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
                       <p data-i18n="正在读取任务配置。" id="reference-status" class="small-note" role="status" aria-live="polite">正在读取任务配置。</p>
                       <p id="reference-error" class="originman-ref-error" role="alert" hidden></p>
                     </section>
-                    <section class="originman-ref-card" aria-labelledby="reference-training-heading">
-                      <h3 data-i18n="训练与评测" id="reference-training-heading">训练与评测</h3>
+                    <details id="reference-nl-tools" class="originman-ref-details">
+                      <summary data-i18n="用文字生成或修改舞蹈">用文字生成或修改舞蹈</summary>
+                      <section id="reference-nl-card" class="originman-ref-card originman-nl-card" aria-labelledby="reference-nl-heading">
+                        <div class="originman-ref-head">
+                          <div>
+                            <h3 data-i18n="自然语言编舞与持续改舞" id="reference-nl-heading">自然语言编舞与持续改舞</h3>
+                            <p data-i18n="一句话从零编排，或对当前舞段连续发指令迭代（如“放慢更稳”“第 2 段换挥臂”“结尾加鞠躬”），自动匹配真机稳态动作并实时 3D 预览。" class="small-note">一句话从零编排，或对当前舞段连续发指令迭代（如“放慢更稳”“第 2 段换挥臂”“结尾加鞠躬”），自动匹配真机稳态动作并实时 3D 预览。</p>
+                          </div>
+                          <span data-i18n="T1 真机首秀推荐" id="reference-nl-tier-pill" class="originman-tier-badge" data-tier="tier1">T1 真机首秀推荐</span>
+                        </div>
+                        <div class="originman-nl-input-row">
+                          <label class="originman-ref-field originman-ref-field-grow" for="reference-nl-prompt">
+                            <span data-i18n="自然语言编舞 / 改舞指令">自然语言编舞 / 改舞指令</span>
+                            <input id="reference-nl-prompt" type="text" maxlength="240" placeholder="例如：编一段 15 秒真机首秀迎宾舞，开头打招呼，中间欢呼摆臂，结尾鞠躬致谢" data-i18n-placeholder="例如：编一段 15 秒真机首秀迎宾舞，开头打招呼，中间欢呼摆臂，结尾鞠躬致谢" />
+                          </label>
+                        </div>
+                        <div class="originman-nl-chips" role="group" aria-label="自然语言编舞快捷指令" data-i18n-aria-label="自然语言编舞快捷指令">
+                          <button data-i18n="真机首秀迎宾舞（15秒稳站）" type="button" class="button button-ghost button-small originman-nl-chip" data-nl-prompt="帮我编一段 15 秒真机首秀迎宾舞，开头打招呼，中间双臂高举挥臂，结尾鞠躬致谢">真机首秀迎宾舞（15秒稳站）</button>
+                          <button data-i18n="活力节奏律动 + 致谢" type="button" class="button button-ghost button-small originman-nl-chip" data-nl-prompt="编一段 18 秒活力节奏律动舞，包含挥手、挥臂、原地踏步和欢呼，结尾鞠躬">活力节奏律动 + 致谢</button>
+                          <button data-i18n="功夫武术套路" type="button" class="button button-ghost button-small originman-nl-chip" data-nl-prompt="编一段 15 秒帅气功夫武术套路，包含寸拳、上勾拳、挥臂横扫，结尾抱拳收势">功夫武术套路</button>
+                          <button data-i18n="放慢更稳 / 稳态优化" type="button" class="button button-ghost button-small originman-nl-chip" data-nl-prompt="把当前舞蹈再放慢更稳一点，拉长过渡，去掉易摔动作">放慢更稳 / 稳态优化</button>
+                          <button data-i18n="结尾加鞠躬致谢" type="button" class="button button-ghost button-small originman-nl-chip" data-nl-prompt="结尾加个鞠躬致谢">结尾加鞠躬致谢</button>
+                        </div>
+                        <div class="originman-nl-controls">
+                          <label class="originman-nl-toggle" for="reference-nl-real-safe">
+                            <input id="reference-nl-real-safe" type="checkbox" checked />
+                            <span data-i18n="真机稳态优先（自动过滤 T3 高摔倒风险动作，过渡 ≥ 0.50s）">真机稳态优先（自动过滤 T3 高摔倒风险动作，过渡 ≥ 0.50s）</span>
+                          </label>
+                          <div class="originman-ref-actions">
+                            <button data-i18n="自然语言生成 / 修改并 3D 预览" id="reference-nl-apply" class="button button-primary button-small" type="button">自然语言生成 / 修改并 3D 预览</button>
+                            <button data-i18n="生成并核对训练配置" id="reference-nl-train" class="button button-ghost button-small" type="button">生成并核对训练配置</button>
+                          </div>
+                        </div>
+                        <div id="reference-nl-feedback" class="originman-nl-feedback" role="status" aria-live="polite" hidden></div>
+                      </section>
+                    </details>
+                    <section class="originman-ref-card" id="reference-settings" aria-labelledby="reference-training-heading">
+                      <h3 data-i18n="训练设置" id="reference-training-heading">训练设置</h3>
                       <form id="reference-form" class="originman-ref-stack">
                         <div class="originman-ref-row">
                           <label class="originman-ref-field originman-ref-field-grow" for="reference-worker">
-                            <span data-i18n="训练 Worker">训练 Worker</span>
+                            <span data-i18n="训练机">训练机</span>
                             <select id="reference-worker" required aria-describedby="reference-worker-hint"><option data-i18n="请选择" value="">请选择</option></select>
                           </label>
                           <button data-i18n="检查连接" id="reference-worker-check" class="button button-ghost button-small" type="button" disabled>检查连接</button>
                           <button data-i18n="刷新负载" id="reference-worker-refresh" class="button button-ghost button-small" type="button" disabled>刷新负载</button>
                         </div>
+                        <p id="reference-worker-hint" class="small-note" role="status"></p>
+                        <p id="reference-compute-link" class="small-note" hidden><a class="button button-primary" data-i18n="选择或添加训练机" href="./?robot=originman#resources">选择或添加训练机</a></p>
+                        <p id="reference-worker-suggestion-panel" hidden><button id="reference-worker-suggestion" class="button button-primary button-small" type="button"></button></p>
                         <div class="originman-ref-row">
                           <label class="originman-ref-field originman-ref-field-grow" for="reference-steps">
-                            <span data-i18n="预算">预算</span>
+                            <span data-i18n="训练步数" id="reference-steps-label">训练步数</span>
                             <select id="reference-steps" aria-describedby="reference-budget-hint">
                               <option data-i18n="快检 · 8,192 步" value="8192">快检 · 8,192 步</option>
                               <option data-i18n="标准 · 65,536 步" value="65536">标准 · 65,536 步</option>
                               <option data-i18n="正式长训 · 50 万步（503,808）" value="503808">正式长训 · 50 万步（503,808）</option>
-                              <option data-i18n="整支长训 · 1,998,848 步" value="1998848">整支长训 · 1,998,848 步</option>
+                              <option data-i18n="长编舞加练 · 1,998,848 步" value="1998848">长编舞加练 · 1,998,848 步</option>
                             </select>
                           </label>
+                          <div id="reference-plans" role="radiogroup" aria-labelledby="reference-steps-label" aria-describedby="reference-plan-help" hidden></div>
+                          <p class="small-note" id="reference-plan-help" role="status"></p>
+                        </div>
+                        <details class="originman-ref-details" id="reference-advanced">
+                          <summary data-i18n="高级参数">高级参数</summary>
                           <label class="originman-ref-field" for="reference-envs">
                             <span data-i18n="并行环境">并行环境</span>
                             <select id="reference-envs" aria-describedby="reference-budget-hint">
@@ -1616,13 +2003,18 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
                               <option>16</option><option>32</option><option>64</option>
                             </select>
                           </label>
+                        </details>
+                        <p data-i18n="首次体验建议先选「快检」。并行环境数随训练机自动匹配。" id="reference-budget-hint" class="small-note" role="status">首次体验建议先选「快检」。并行环境数随训练机自动匹配。</p>
+                        <p data-i18n="当前轨迹未通过所选 Worker 的物理筛查。请调整轨迹或重新筛查后再提交。" id="reference-screen-blocker" class="originman-ref-error" role="status" hidden>当前轨迹未通过所选 Worker 的物理筛查。请调整轨迹或重新筛查后再提交。</p>
+                        <p id="reference-training-error" class="originman-ref-error" role="alert" hidden></p>
+                        <div class="originman-ref-actions">
+                          <button data-i18n="核对训练配置" id="reference-motion-train-preset" class="button button-primary" type="button" disabled>核对训练配置</button>
+                          <button data-i18n="开始仿真训练" id="reference-submit" class="button button-primary" type="submit" disabled>开始仿真训练</button>
                         </div>
-                        <p data-i18n="首次体验建议先选「快检」跑通流程，正式出效果再选「标准」或「长训」；并行环境数会随所选算力自动匹配，通常无需改动。" id="reference-budget-hint" class="small-note" role="status">首次体验建议先选「快检」跑通流程，正式出效果再选「标准」或「长训」；并行环境数会随所选算力自动匹配，通常无需改动。</p>
-                        <p id="reference-worker-hint" class="small-note" role="status"></p>
-                        <p id="reference-compute-link" class="small-note" hidden><a data-i18n="打开执行资源" href="./?robot=originman#resources">打开执行资源</a></p>
-                        <p id="reference-worker-suggestion-panel" hidden><button id="reference-worker-suggestion" class="button button-primary button-small" type="button"></button></p>
+                        <p id="reference-submit-hint" class="small-note" role="status"></p>
                         <details id="reference-screen-details" class="originman-ref-details">
-                          <summary data-i18n="提前筛查或定位问题">提前筛查或定位问题</summary>
+                          <summary data-i18n="评测规则与轨迹筛查">评测规则与轨迹筛查</summary>
+                          <p data-i18n="标准与长训每 32,768 步评测一次，并用评测最佳的检查点生成回放和策略。预置和自由编排跑完所选预算。上传轨迹达标后可提前结束。" class="small-note">标准与长训每 32,768 步评测一次，并用评测最佳的检查点生成回放和策略。预置和自由编排跑完所选预算。上传轨迹达标后可提前结束。</p>
                           <p data-i18n="训练前会自动检查轨迹。这里也可以提前查看关节超限和首个失败帧。" class="small-note">训练前会自动检查轨迹。这里也可以提前查看关节超限和首个失败帧。</p>
                           <div class="originman-ref-actions">
                             <button data-i18n="筛查当前轨迹" id="reference-screen-current" class="button button-ghost button-small" type="button" disabled>筛查当前轨迹</button>
@@ -1635,13 +2027,6 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
                           <p id="reference-screen-status" class="small-note" role="status" aria-live="polite"></p>
                           <ul id="reference-screen-results" class="originman-ref-screen-list" aria-label="物理筛查结果" data-i18n-aria-label="物理筛查结果"></ul>
                         </details>
-                        <p data-i18n="标准与长训每 32,768 步评测一次，并用评测最佳的检查点生成回放和策略。预置和自由编排跑完所选预算。上传轨迹达标后可提前结束。" class="small-note">标准与长训每 32,768 步评测一次，并用评测最佳的检查点生成回放和策略。预置和自由编排跑完所选预算。上传轨迹达标后可提前结束。</p>
-                        <p data-i18n="当前轨迹未通过所选 Worker 的物理筛查。请调整轨迹或重新筛查后再提交。" id="reference-screen-blocker" class="originman-ref-error" role="status" hidden>当前轨迹未通过所选 Worker 的物理筛查。请调整轨迹或重新筛查后再提交。</p>
-                        <p id="reference-training-error" class="originman-ref-error" role="alert" hidden></p>
-                        <div class="originman-ref-actions">
-                          <button data-i18n="开始仿真训练" id="reference-submit" class="button button-primary" type="submit" disabled>开始仿真训练</button>
-                        </div>
-                        <p id="reference-submit-hint" class="small-note" role="status"></p>
                       </form>
                     </section>
                     <details class="originman-ref-details">
@@ -1663,10 +2048,10 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
                     </div>
                     <div class="train-preset-options" role="group" aria-label="训练预设" data-i18n-aria-label="训练预设">
                       <button type="button" class="train-preset-chip" data-train-preset="quick" aria-pressed="false">
-                        <strong data-i18n="快速验证">快速验证</strong><small data-i18n="冒烟档位 · 约 1–3 分钟 · 先确认流程与回放">冒烟档位 · 约 1–3 分钟 · 先确认流程与回放</small>
+                        <strong data-i18n="快速验证">快速验证</strong><small data-i18n="少量步数，先验证训练流程">少量步数，先验证训练流程</small>
                       </button>
                       <button type="button" class="train-preset-chip" data-train-preset="standard" aria-pressed="false">
-                        <strong data-i18n="标准训练">标准训练</strong><small data-i18n="标准档位 · 20 分钟起 · 产出可用策略">标准档位 · 20 分钟起 · 产出可用策略</small>
+                        <strong data-i18n="标准训练">标准训练</strong><small data-i18n="增加训练步数，效果需通过评测确认">增加训练步数，效果需通过评测确认</small>
                       </button>
                       <button type="button" class="train-preset-chip" data-train-preset="custom" aria-pressed="false">
                         <strong data-i18n="专家自定义">专家自定义</strong><small data-i18n="自己选档位、算法、引擎与训练资源">自己选档位、算法、引擎与训练资源</small>
@@ -1806,27 +2191,17 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
             aria-labelledby="flow-context-title"
           >
             <div class="studio-view-subbar">
+              <h2 class="desk-title" data-i18n="评测">评测</h2>
               <div class="submodule-tabs" role="tablist" aria-label="评测与证据模块" data-i18n-aria-label="评测与证据模块">
-                <button data-i18n="发起评测{1}" class="submodule-tab is-active" type="button" role="tab" id="eval-tab-run" aria-controls="evaluation-run-panel" data-view-target="evaluate" data-flow-child="evaluation-run">发起评测<small data-i18n="指标 · 仿真对照">指标 · 仿真对照</small></button>
+                <button data-i18n="评测结果{1}" class="submodule-tab is-active" type="button" role="tab" id="eval-tab-run" aria-controls="evaluation-run-panel" data-view-target="evaluate" data-flow-child="evaluation-run">评测结果<small data-i18n="指标 · 仿真对照">指标 · 仿真对照</small></button>
                 <button data-i18n="结果对比{1}" class="submodule-tab" type="button" role="tab" id="eval-tab-comparison" aria-controls="evaluation-comparison-panel" data-view-target="evaluate" data-flow-child="comparison">结果对比<small data-i18n="最近 Run 趋势">最近 Run 趋势</small></button>
               </div>
+              <button class="button button-ghost button-small" type="button" id="practice-review" hidden data-i18n="练习回放">练习回放</button>
               <button data-i18n="导出报告" class="button button-ghost button-small" id="evaluation-export-report" type="button">导出报告</button>
               <button data-i18n="? 评测帮助" class="button button-ghost button-small view-help-btn" type="button" data-help-section="评测" aria-label="打开评测帮助" data-i18n-aria-label="打开评测帮助">? 评测帮助</button>
               <button data-i18n="全部记录与证据 ↗" class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="records">全部记录与证据 ↗</button>
             </div>
-            <div class="view-tip-bar" data-view-tip="evaluate" role="note">
-              <span data-i18n="指南" class="view-tip-badge" aria-hidden="true">指南</span>
-              <p data-i18n="先核对多轮成功率与跌倒率，再点「逐帧回放」确认动作细节；没有训练记录也可直接导入 JSONL 轨迹回放。" class="view-tip-text">先核对多轮成功率与跌倒率，再点「逐帧回放」确认动作细节；没有训练记录也可直接导入 JSONL 轨迹回放。</p>
-              <div class="view-tip-actions">
-                <button data-i18n="✦ 问 Agent"
-                  class="button button-ghost button-small"
-                  type="button"
-                  data-tip-ask-agent
-                  data-tip-prompt="请帮我解读当前评测页面的关键指标，并判断最近一次训练是否满足进入只读预检的条件。"
-                >✦ 问 Agent</button>
-                <button data-i18n="不再提示" class="view-tip-dismiss" type="button" data-tip-dismiss title="隐藏所有页内引导条（可从顶栏 ? 随时恢复）" data-i18n-title="隐藏所有页内引导条（可从顶栏 ? 随时恢复）">不再提示</button>
-              </div>
-            </div>
+
             <div class="evaluation-banner" id="evaluation-banner" hidden>
               <div class="evaluation-status-mark" id="eval-status-mark">○</div>
               <div>
@@ -1845,6 +2220,7 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
               </button>
             </div>
             <section class="evaluation-empty-card" id="evaluation-empty" aria-labelledby="evaluation-empty-title" hidden>
+              <div id="desk-evaluation-result" hidden></div>
               <div class="evaluation-empty-head">
                 <h2 data-i18n="还没有评测记录" id="evaluation-empty-title">还没有评测记录</h2>
                 <p data-i18n="导入一段已有轨迹，或先用示例熟悉回放。" id="evaluation-empty-description">导入一段已有轨迹，或先用示例熟悉回放。</p>
@@ -2195,6 +2571,19 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
                 等待服务状态…
               </button>
             </div>
+            <div class="view-tip-bar" data-view-tip="evaluate" role="note">
+              <span data-i18n="指南" class="view-tip-badge" aria-hidden="true">指南</span>
+              <p data-i18n="先核对多轮成功率与跌倒率，再点「逐帧回放」确认动作细节；没有训练记录也可直接导入 JSONL 轨迹回放。" class="view-tip-text">先核对多轮成功率与跌倒率，再点「逐帧回放」确认动作细节；没有训练记录也可直接导入 JSONL 轨迹回放。</p>
+              <div class="view-tip-actions">
+                <button data-i18n="✦ 问 Agent"
+                  class="button button-ghost button-small"
+                  type="button"
+                  data-tip-ask-agent
+                  data-tip-prompt="请帮我解读当前评测页面的关键指标，并判断最近一次训练是否满足进入只读预检的条件。"
+                >✦ 问 Agent</button>
+                <button data-i18n="不再提示" class="view-tip-dismiss" type="button" data-tip-dismiss title="隐藏所有页内引导条（可从顶栏 ? 随时恢复）" data-i18n-title="隐藏所有页内引导条（可从顶栏 ? 随时恢复）">不再提示</button>
+              </div>
+            </div>
           </section>
 
           <section
@@ -2331,26 +2720,15 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
             aria-labelledby="flow-context-title"
           >
             <div class="studio-view-subbar studio-subview-back">
-              <button data-i18n="← 返回训练与策略" class="button button-ghost button-small" type="button" data-view-target="train">← 返回训练与策略</button>
+              <h2 class="desk-title" data-i18n="训练机">训练机</h2>
+              <button data-i18n="← 返回训练配置" class="button button-ghost button-small" type="button" id="return-train-config" data-view-target="train">← 返回训练配置</button>
               <div class="training-plans-actions">
                 <button data-i18n="证据与记录 ↗" class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="records">证据与记录 ↗</button>
                 <button data-i18n="设备控制台 ↗" class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="station">设备控制台 ↗</button>
-                <button data-i18n="? 记录帮助" class="button button-ghost button-small view-help-btn" type="button" data-help-section="记录与血缘" aria-label="打开记录与血缘帮助" data-i18n-aria-label="打开记录与血缘帮助">? 记录帮助</button>
+                <button data-i18n="? 训练帮助" class="button button-ghost button-small view-help-btn" type="button" data-help-section="训练" aria-label="打开训练帮助" data-i18n-aria-label="打开训练帮助">? 训练帮助</button>
               </div>
             </div>
-            <div class="view-tip-bar" data-view-tip="resources" role="note">
-              <span data-i18n="指南" class="view-tip-badge" aria-hidden="true">指南</span>
-              <p data-i18n="2 步极简接入本机 GPU：① 复制安装命令在终端运行一次 → ② 点击「自动发现本机 Agent」保存即可。" class="view-tip-text">2 步极简接入本机 GPU：① 复制安装命令在终端运行一次 → ② 点击「自动发现本机 Agent」保存即可。</p>
-              <div class="view-tip-actions">
-                <button data-i18n="✦ 问 Agent"
-                  class="button button-ghost button-small"
-                  type="button"
-                  data-tip-ask-agent
-                  data-tip-prompt="请检查我当前可见的训练算力资源状态，如果没有在线 GPU 请告诉我最省事的接入步骤。"
-                >✦ 问 Agent</button>
-                <button data-i18n="不再提示" class="view-tip-dismiss" type="button" data-tip-dismiss title="隐藏所有页内引导条（可从顶栏 ? 随时恢复）" data-i18n-title="隐藏所有页内引导条（可从顶栏 ? 随时恢复）">不再提示</button>
-              </div>
-            </div>
+
             <div class="records-layout records-single">
               <details class="panel robogo-panel workspace-inspector" id="train-module-run-robogo">
                 <summary class="panel-heading panel-heading-lean workspace-inspector-summary"><span><small>Inspector</small><h2 data-i18n="算力后端">算力后端</h2></span>
@@ -2392,24 +2770,27 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
               </details>
               <article class="panel compute-resources-panel" id="compute-resources-panel" tabindex="-1">
                 <div class="panel-heading panel-heading-lean">
-                  <div><h2 data-i18n="我的 GPU 训练资源">我的 GPU 训练资源</h2><p data-i18n="支持本机 CPU/GPU、SSH 远端服务器和平台 Runner。首次使用可点击“获取安装命令”，只需在你的终端执行一次；网页随后通过 127.0.0.1 连接本机 Agent，核心服务器不会接触你的本地 GPU。" class="panel-caption">支持本机 CPU/GPU、SSH 远端服务器和平台 Runner。首次使用可点击“获取安装命令”，只需在你的终端执行一次；网页随后通过 127.0.0.1 连接本机 Agent，核心服务器不会接触你的本地 GPU。</p></div>
+                  <div><h2 data-i18n="我的 GPU 训练资源">我的 GPU 训练资源</h2><p data-i18n="接入后返回训练配置。使用本机 Agent 训练时，请保持工作台打开。" class="panel-caption">接入后返回训练配置。使用本机 Agent 训练时，请保持工作台打开。</p></div>
                   <span data-i18n="0 个" id="compute-resource-count" class="state-badge state-neutral">0 个</span>
                 </div>
-                <div id="compute-resource-list" class="compute-resource-list"><p data-i18n="还没有接入 GPU。按下方 2 步极简接入后，可在「训练配置」的训练资源下拉框中选用。" class="empty-inline">还没有接入 GPU。按下方 2 步极简接入后，可在「训练配置」的训练资源下拉框中选用。</p></div>
-                <div class="quick-connect-card" aria-label="2 步快速接入本机 GPU" data-i18n-aria-label="2 步快速接入本机 GPU">
+                <div id="compute-resource-list" class="compute-resource-list"><p data-i18n="还没有接入 GPU。" class="empty-inline">还没有接入 GPU。</p></div>
+                <p class="small-note reference-resource-help" data-i18n="跟跳需要提供 originman-reference-ppo 的在线训练机。可使用课堂共享训练机，或添加已安装该引擎的服务器。">跟跳需要提供 originman-reference-ppo 的在线训练机。可使用课堂共享训练机，或添加已安装该引擎的服务器。</p>
+                <div id="agent-connections">
+                <div class="quick-connect-card" aria-label="接入自己的 GPU" data-i18n-aria-label="接入自己的 GPU">
                   <div class="quick-connect-head">
-                    <strong data-i18n="2 步极简接入（本机 CPU / GPU）">2 步极简接入（本机 CPU / GPU）</strong>
-                    <span data-i18n="网页仅通过 127.0.0.1 与本机 Agent 通信，无需手填地址" class="small-note">网页仅通过 127.0.0.1 与本机 Agent 通信，无需手填地址</span>
+                    <strong data-i18n="本机 GPU">本机 GPU</strong>
+                    <span data-i18n="先复制命令到本机终端运行，再检测 GPU。远程连接也需要本机 Agent。" class="small-note">先复制命令到本机终端运行，再检测 GPU。远程连接也需要本机 Agent。</span>
                   </div>
                   <div class="quick-connect-actions">
-                    <button data-i18n="① 复制安装命令" class="button button-primary button-small" type="button" id="compute-resource-install">① 复制安装命令</button>
-                    <button data-i18n="② 自动发现本机 Agent" class="button button-ghost button-small" type="button" id="compute-resource-autodetect">② 自动发现本机 Agent</button>
-                    <span id="compute-resource-form-status" class="small-note" role="status"></span>
+                    <button data-i18n="复制 Agent 安装命令" class="button button-ghost button-small" type="button" id="compute-resource-install">复制 Agent 安装命令</button>
+                    <button data-i18n="接入并检测本机 GPU" class="button button-primary button-small" type="button" id="compute-resource-autodetect">接入并检测本机 GPU</button>
                   </div>
                   <pre id="compute-resource-install-command" class="compute-resource-install-command" hidden></pre>
                 </div>
+                <details class="compute-resource-remote-connect"><summary data-i18n="连接远程 GPU 服务器（SSH）">连接远程 GPU 服务器（SSH）</summary><div class="compute-resource-remote-grid"><label data-i18n="服务器地址{1}" class="field-label">服务器地址<input id="compute-resource-ssh-host" placeholder="gpu.example.com 或 192.168.1.20" data-i18n-placeholder="gpu.example.com 或 192.168.1.20" /></label><label data-i18n="SSH 用户{1}" class="field-label">SSH 用户<input id="compute-resource-ssh-user" value="root" /></label><label data-i18n="SSH 端口{1}" class="field-label">SSH 端口<input id="compute-resource-ssh-port" type="number" min="1" max="65535" value="22" /></label><label data-i18n="远程 Worker 端口{1}" class="field-label">远程 Worker 端口<input id="compute-resource-remote-port" type="number" min="1" max="65535" value="19091" /></label><label class="field-label">Worker Token<input id="compute-resource-remote-token" type="password" autocomplete="new-password" /></label><label data-i18n="资源名称{1}" class="field-label">资源名称<input id="compute-resource-ssh-name" placeholder="我的远程 GPU" data-i18n-placeholder="我的远程 GPU" /></label></div><div class="compute-resource-remote-actions"><button data-i18n="连接并检测远程 GPU" class="button button-ghost button-small" type="button" id="compute-resource-ssh-connect">连接并检测远程 GPU</button><span data-i18n="使用本机 SSH 密钥连接。首次安装可留空 Worker Token，已有令牌只保存在本机。" class="small-note">使用本机 SSH 密钥连接。首次安装可留空 Worker Token，已有令牌只保存在本机。</span></div></details>
+                </div>
                 <details class="compute-resource-add">
-                  <summary data-i18n="高级 · 手动配置 Runner 地址或远程 SSH GPU {1}">高级 · 手动配置 Runner 地址或远程 SSH GPU <small data-i18n="运维 / 自定义节点">运维 / 自定义节点</small></summary>
+                  <summary data-i18n="添加已有训练服务器 {1}">添加已有训练服务器 <small data-i18n="需要 Runner 地址">需要 Runner 地址</small></summary>
                 <form id="compute-resource-form" class="compute-resource-form">
                   <input id="compute-resource-editing-id" type="hidden" />
                   <div class="compute-resource-form-grid">
@@ -2419,10 +2800,23 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
                     <label data-i18n="并发任务{1}" class="field-label">并发任务<input id="compute-resource-concurrency" type="number" min="1" max="32" value="1" /></label>
                   </div>
                   <div class="compute-resource-form-actions"><button data-i18n="添加 GPU" class="button button-primary button-small" type="submit" id="compute-resource-save">添加 GPU</button><button data-i18n="取消编辑" class="button button-ghost button-small" type="button" id="compute-resource-cancel" hidden>取消编辑</button></div>
-                  <details class="compute-resource-remote-connect"><summary data-i18n="连接远程 GPU 服务器（SSH）">连接远程 GPU 服务器（SSH）</summary><div class="compute-resource-remote-grid"><label data-i18n="服务器地址{1}" class="field-label">服务器地址<input id="compute-resource-ssh-host" placeholder="gpu.example.com 或 192.168.1.20" data-i18n-placeholder="gpu.example.com 或 192.168.1.20" /></label><label data-i18n="SSH 用户{1}" class="field-label">SSH 用户<input id="compute-resource-ssh-user" value="root" /></label><label data-i18n="SSH 端口{1}" class="field-label">SSH 端口<input id="compute-resource-ssh-port" type="number" min="1" max="65535" value="22" /></label><label data-i18n="远程 Agent 端口{1}" class="field-label">远程 Agent 端口<input id="compute-resource-remote-port" type="number" min="1" max="65535" value="19091" /></label><label class="field-label">Worker Token<input id="compute-resource-remote-token" type="password" autocomplete="new-password" /></label><label data-i18n="资源名称{1}" class="field-label">资源名称<input id="compute-resource-ssh-name" placeholder="我的远程 GPU" data-i18n-placeholder="我的远程 GPU" /></label></div><div class="compute-resource-remote-actions"><button data-i18n="通过 Agent 建立 SSH 连接" class="button button-ghost button-small" type="button" id="compute-resource-ssh-connect">通过 Agent 建立 SSH 连接</button><span data-i18n="服务器需要已安装 Worker，SSH 密钥由用户电脑上的 Agent 使用；不保存 SSH 密码。" class="small-note">服务器需要已安装 Worker，SSH 密钥由用户电脑上的 Agent 使用；不保存 SSH 密码。</span></div></details>
                 </form>
                 </details>
+                <p id="compute-resource-form-status" class="small-note" role="status"></p>
               </article>
+            </div>
+            <div class="view-tip-bar" data-view-tip="resources" role="note">
+              <span data-i18n="指南" class="view-tip-badge" aria-hidden="true">指南</span>
+              <p data-i18n="在本机终端安装 Agent，然后选择本机或 SSH 远程训练机。检测后可按提示安装或升级环境。" class="view-tip-text">在本机终端安装 Agent，然后选择本机或 SSH 远程训练机。检测后可按提示安装或升级环境。</p>
+              <div class="view-tip-actions">
+                <button data-i18n="✦ 问 Agent"
+                  class="button button-ghost button-small"
+                  type="button"
+                  data-tip-ask-agent
+                  data-tip-prompt="请检查我当前可见的训练算力资源状态，如果没有在线 GPU 请告诉我最省事的接入步骤。"
+                >✦ 问 Agent</button>
+                <button data-i18n="不再提示" class="view-tip-dismiss" type="button" data-tip-dismiss title="隐藏所有页内引导条（可从顶栏 ? 随时恢复）" data-i18n-title="隐藏所有页内引导条（可从顶栏 ? 随时恢复）">不再提示</button>
+              </div>
             </div>
           </section>
 
@@ -2552,20 +2946,20 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
             <div class="studio-view-subbar">
               <div class="submodule-tabs" role="tablist" aria-label="设备控制台模块" data-i18n-aria-label="设备控制台模块">
                 <button data-i18n="设备连接{1}" id="station-tab-devices" aria-controls="station-device-manager" class="submodule-tab is-active" type="button" role="tab" aria-selected="true" data-station-module-tab="devices">设备连接<small data-i18n="Bridge、板卡与能力">Bridge、板卡与能力</small></button>
-                <button data-i18n="遥测概览{1}" id="station-tab-telemetry" aria-controls="station-module-telemetry-status station-module-telemetry-camera" class="submodule-tab" type="button" role="tab" aria-selected="false" data-station-module-tab="telemetry">遥测概览<small data-i18n="状态、相机与话题">状态、相机与话题</small></button>
+                <button data-i18n="实时状态{1}" id="station-tab-telemetry" aria-controls="station-module-telemetry-status station-module-telemetry-camera" class="submodule-tab" type="button" role="tab" aria-selected="false" data-station-module-tab="telemetry">实时状态<small data-i18n="状态、相机与话题">状态、相机与话题</small></button>
                 <button data-i18n="安全控制{1}" id="station-tab-control" aria-controls="station-switch-panel station-drive-panel" class="submodule-tab" type="button" role="tab" aria-selected="false" data-station-module-tab="control">安全控制<small data-i18n="开关、急停与低速控制">开关、急停与低速控制</small></button>
-                <button data-i18n="策略运行时{1}" id="station-tab-policy" aria-controls="station-policy-panel" class="submodule-tab" type="button" role="tab" aria-selected="false" data-station-module-tab="policy">策略运行时<small data-i18n="制品加载与策略状态">制品加载与策略状态</small></button>
-                <button data-i18n="诊断命令{1}" id="station-tab-diagnostics" aria-controls="station-module-diagnostics-command" class="submodule-tab" type="button" role="tab" aria-selected="false" data-station-module-tab="diagnostics">诊断命令<small data-i18n="TROS 与系统检查">TROS 与系统检查</small></button>
+                <button data-i18n="模型运行{1}" id="station-tab-policy" aria-controls="station-policy-panel" class="submodule-tab" type="button" role="tab" aria-selected="false" data-station-module-tab="policy">模型运行<small data-i18n="制品加载与策略状态">制品加载与策略状态</small></button>
+                <button data-i18n="故障排查{1}" id="station-tab-diagnostics" aria-controls="station-module-diagnostics-command" class="submodule-tab" type="button" role="tab" aria-selected="false" data-station-module-tab="diagnostics">故障排查<small data-i18n="TROS 与系统检查">TROS 与系统检查</small></button>
               </div>
               <div class="training-plans-actions">
-                <button data-i18n="证据与记录 ↗" class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="records">证据与记录 ↗</button>
-                <button data-i18n="执行资源 ↗" class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="resources">执行资源 ↗</button>
-                <button data-i18n="预检与发布 ↗" class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="deploy">预检与发布 ↗</button>
+                <button data-i18n="查看记录 ↗" class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="records">查看记录 ↗</button>
+                <button data-i18n="管理训练机 ↗" class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="resources">管理训练机 ↗</button>
+                <button data-i18n="检查并发布模型 ↗" class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="deploy">检查并发布模型 ↗</button>
               </div>
             </div>
             <div class="view-tip-bar" data-view-tip="station" role="note">
               <span data-i18n="指南" class="view-tip-badge" aria-hidden="true">指南</span>
-              <p data-i18n="推荐先在 RDK Studio 连好板卡后点「刷新设备列表」自动同步；也可生成配对脚本在板卡终端跑一次。空格键随时急停。" class="view-tip-text">推荐先在 RDK Studio 连好板卡后点「刷新设备列表」自动同步；也可生成配对脚本在板卡终端跑一次。空格键随时急停。</p>
+              <p data-i18n="先连接设备，再检查模型。按空格键可急停。" class="view-tip-text">先连接设备，再检查模型。按空格键可急停。</p>
               <div class="view-tip-actions">
                 <button data-i18n="✦ 问 Agent"
                   class="button button-ghost button-small"
@@ -2580,18 +2974,20 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
               请先连接设备。
             </div>
             <article role="tabpanel" aria-labelledby="station-tab-devices" class="panel station-device-manager" id="station-device-manager" data-station-module="devices">
-              <div class="panel-heading panel-heading-lean"><h2 data-i18n="连接设备">连接设备</h2></div>
+              <div class="panel-heading panel-heading-lean">
+                <h2 data-i18n="我的设备">我的设备</h2>
+                <button data-i18n="刷新设备列表" class="button button-ghost button-small" id="station-device-refresh" type="button">刷新设备列表</button>
+              </div>
               <p data-i18n="正在查找工作区设备…" class="station-entry-status" id="station-device-manager-note" role="status">正在查找工作区设备…</p>
               <details class="station-entry-option" id="station-studio-entry" name="station-connection-method">
-                <summary><strong data-i18n="① 推荐 · 从 RDK Studio 网页版自动同步">① 推荐 · 从 RDK Studio 网页版自动同步</strong><small data-i18n="复用同账号网页版 Local Bridge，免填 IP / SSH">复用同账号网页版 Local Bridge，免填 IP / SSH</small></summary>
+                <summary><strong data-i18n="从 RDK Studio 网页版同步">从 RDK Studio 网页版同步</strong></summary>
                 <div class="station-entry-body">
-                  <p data-i18n="在 RDK Studio 网页版通过「本地 Bridge」连接板卡后回到这里点刷新，设备会变为「Bridge 在线」并自动同步。">在 RDK Studio 网页版通过「本地 Bridge」连接板卡后回到这里点刷新，设备会变为「Bridge 在线」并自动同步。</p>
-                  <p data-i18n="提示：RDK Studio 桌面客户端的本机直连（USB / SSH）不会自动同步到网页端。如需连接插在本机电脑上的板卡（如 192.168.127.10），请展开下方「② 本地 Bridge 配对脚本 / 独立直连」生成配对脚本并在本机电脑终端运行一次。" class="station-device-ssh-hint">提示：RDK Studio 桌面客户端的本机直连（USB / SSH）不会自动同步到网页端。如需连接插在本机电脑上的板卡（如 192.168.127.10），请展开下方「② 本地 Bridge 配对脚本 / 独立直连」生成配对脚本并在本机电脑终端运行一次。</p>
-                  <button data-i18n="刷新设备列表" class="button button-primary button-small" id="station-device-refresh" type="button">刷新设备列表</button>
+                  <p data-i18n="用同一账号在 RDK Studio 网页版连接板卡，回到这里点「刷新设备列表」。">用同一账号在 RDK Studio 网页版连接板卡，回到这里点「刷新设备列表」。</p>
+                  <p data-i18n="桌面端直连不会自动同步。用数据线连接的板卡，请选「用 IP 地址连接」。" class="station-device-ssh-hint">桌面端直连不会自动同步。用数据线连接的板卡，请选「用 IP 地址连接」。</p>
                 </div>
               </details>
               <details class="station-entry-option" id="station-address-entry" name="station-connection-method">
-                <summary><strong data-i18n="② 本地 Bridge 配对脚本 / 独立直连">② 本地 Bridge 配对脚本 / 独立直连</strong><small data-i18n="本机 Type-C / 内网板卡优先用配对脚本（与 RDK Studio 网页版联动）">本机 Type-C / 内网板卡优先用配对脚本（与 RDK Studio 网页版联动）</small></summary>
+                <summary><strong data-i18n="用 IP 地址连接">用 IP 地址连接</strong></summary>
                 <div class="station-entry-body">
                   <p data-i18n="本机 Type-C（如 192.168.127.10）或局域网板卡：填写 IP、SSH 用户与密码后点「生成配对脚本」，在能访问板卡的本机电脑终端（需 Node.js 22+）运行一次即可上线并与 RDK Studio 网页版联动。「添加直连设备」仅适用于服务器与板卡直接网络互通且已配置免密 SSH 密钥的独立部署（不使用密码框）。" class="station-device-ssh-hint" id="station-device-ssh-path">本机 Type-C（如 192.168.127.10）或局域网板卡：填写 IP、SSH 用户与密码后点「生成配对脚本」，在能访问板卡的本机电脑终端（需 Node.js 22+）运行一次即可上线并与 RDK Studio 网页版联动。「添加直连设备」仅适用于服务器与板卡直接网络互通且已配置免密 SSH 密钥的独立部署（不使用密码框）。</p>
                   <div class="station-device-add" id="station-device-add">
@@ -3102,7 +3498,7 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
             <div class="usage-manual-actions" role="group" aria-label="前往工作台页面" data-i18n-aria-label="前往工作台页面">
               <a data-i18n="仿真与录制" href="#simulate/simulate">仿真与录制</a>
               <a data-i18n="训练配置" href="#train/configure">训练配置</a>
-              <a data-i18n="Run 与进度" href="#train/submit">Run 与进度</a>
+              <a data-i18n="训练记录与进度" href="#train/submit">训练记录与进度</a>
               <a data-i18n="评测回放" href="#evaluate/evaluation-run">评测回放</a>
               <a data-i18n="设备连接" href="#station/devices">设备连接</a>
               <a data-i18n="预检发布" href="#deploy/preflight">预检发布</a>
@@ -3126,6 +3522,26 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
         >
       </footer>
     </div>
+    <dialog id="desk-chooser" aria-labelledby="desk-choose-title" aria-describedby="desk-choose-path">
+      <h2 id="desk-choose-title" data-i18n="选择机器人">选择机器人</h2>
+      <p id="desk-choose-path" data-i18n="先试仿真，再练习动作、看回放。无需登录。">先试仿真，再练习动作、看回放。无需登录。</p>
+      <div class="desk-options">
+        <button type="button" data-switch-sim-product="rdkdino">
+          <img src="./studio-dino.svg" width="360" height="224" alt="">
+          <strong>RDKDino</strong>
+          <span data-i18n="操控双足机器人，跟示范学走路">操控双足机器人，跟示范学走路</span>
+        </button>
+        <button type="button" data-switch-sim-product="originman">
+          <img src="./studio-origin.svg" width="360" height="224" alt="">
+          <strong>OriginMan</strong>
+          <span data-i18n="选个动作，让机器人跟着学">选个动作，让机器人跟着学</span>
+        </button>
+      </div>
+      <form method="dialog">
+        <button type="button" data-switch-sim-product="microduck" data-i18n="打开 MicroDuck 仿真">打开 MicroDuck 仿真</button>
+        <button type="submit" data-i18n="进入工作台总览">进入工作台总览</button>
+      </form>
+    </dialog>
     <dialog class="run-dialog" id="run-detail-dialog" aria-labelledby="run-detail-title">
       <div class="run-dialog-heading">
         <div>
@@ -3201,7 +3617,7 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
         <div class="command-palette-heading">
           <div>
             <span class="workspace-kicker">QUICK NAVIGATION</span>
-            <h2 data-i18n="快速打开" id="command-palette-title">快速打开</h2>
+            <h2 data-i18n="搜索功能" id="command-palette-title">搜索功能</h2>
           </div>
           <button data-i18n="关闭 {1}" class="button button-ghost button-small" id="command-palette-close" type="button">关闭 <kbd>Esc</kbd></button>
         </div>
@@ -3380,17 +3796,21 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
     <script defer src="./run-inspector-core.js?v=2"></script>
     <script defer src="./run-inspector.js?v=5"></script>
     <script defer src="./training-plans.js?v=10"></script>
-    <script type="module" src="./originman-reference-bridge.mjs?v=7"></script>
-    <script type="module" src="./originman-live-studio.mjs?v=1"></script>
+    <script type="module" src="./originman-reference-bridge.mjs?v=9"></script>
+    <script type="module" src="./originman-live-studio.mjs?v=6"></script>
     <script type="module" src="./originman-creative-lab.mjs?v=2"></script>
-    <script defer src="./workbench-catalog.js?v=1"></script>
+    <script defer src="./workbench-catalog.js?v=2"></script>
     <script defer src="./workbench-core.js?v=1"></script>
     <script defer src="./workbench-promotion-view.js?v=1"></script>
-    <script defer src="./workbench-telemetry-view.js?v=1"></script>
+    <script defer src="./originman-reference-comparison.js?v=1"></script>
+    <script defer src="./workbench-telemetry-view.js?v=3"></script>
     <script defer src="./workbench-station-view.js?v=1"></script>
     <script defer src="./workbench-records-view.js?v=1"></script>
-    <script defer src="./workbench-robots-view.js?v=2"></script>
-    <script defer src="./workbench-rdkdino-studio.js?v=1"></script>
+    <script defer src="./desk-run-frame.js?v=2"></script>
+    <script defer src="./workbench-robots-view.js?v=3"></script>
+    <script defer src="./training-time.js?v=1"></script>
+    <script defer src="./dino-walk-review.js?v=2"></script>
+    <script defer src="./workbench-rdkdino-studio.js?v=21"></script>
     <dialog class="doctor-dialog" id="preflight-doctor-dialog" aria-labelledby="preflight-doctor-title">
       <div class="doctor-dialog-shell">
         <header class="doctor-dialog-head">
@@ -3406,13 +3826,14 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
       </div>
     </dialog>
     <div class="live-sync-toast" id="live-sync-toast" role="status" aria-live="polite" hidden></div>
-    <script defer src="./compute-remediation.js?v=1"></script>
-    <script defer src="./app.js?v=ux-overhaul-19"></script>
-    <script defer src="./ui-shell.js?v=1"></script>
+    <script defer src="./compute-remediation.js?v=2"></script>
+    <script defer src="./app.js?v=ux-overhaul-26"></script>
+    <script defer src="./ui-shell.js?v=6"></script>
+    <script type="module" src="./browser-lesson.mjs?v=28"></script>
     <script type="module" src="./live-sync-client.mjs?v=1"></script>
     <script defer src="./visualization-enhancements.js?v=viz-1"></script>
     <script defer src="./capability-workbench.js?v=1"></script>
-    <script defer src="./agent-chat.js?v=agent-22"></script>
+    <script defer src="./agent-chat.js?v=agent-23"></script>
     <script defer src="./onboarding.js?v=onboarding-13"></script>
   </body>
 </html>

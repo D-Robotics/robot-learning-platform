@@ -28,7 +28,11 @@ try {
         (url) => url.searchParams.get('robot') === 'originman' && url.hash === '#simulate',
       );
       await page.locator('#studio-originman-dance').waitFor({ state: 'visible' });
-      await page.locator('#studio-originman-dance [data-studio-reference-mode="preset"]').click();
+      const alternatives = page.locator(
+        '#studio-originman-dance details:has([data-studio-reference-mode="preset"])',
+      );
+      await alternatives.locator('summary').click();
+      await alternatives.locator('[data-studio-reference-mode="preset"]').click();
       await page.waitForURL((url) => url.hash === '#train/configure');
       await page.locator('#originman-reference-workbench').waitFor({ state: 'visible' });
       assert.equal(await page.locator('#reference-mode').inputValue(), 'preset');
