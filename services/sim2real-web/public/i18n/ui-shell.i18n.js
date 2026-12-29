@@ -94,7 +94,7 @@
     '项目与最近记录': 'Projects and recent activity',
     '机型数据与验证说明': 'Catalog and verification notes',
     '未归类的模型契约': 'Unassigned model contracts',
-    '标准任务成绩单': 'Standard task results',
+    '标准任务成绩单': 'Standard-task scoreboard',
     '模型广场与导入导出': 'Model hub and transfers',
     '发布步骤与帮助': 'Release steps and help',
     '服务器配置（只读）': 'Server configuration (read-only)',

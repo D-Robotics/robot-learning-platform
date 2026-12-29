@@ -348,7 +348,7 @@
     '机型列表': 'Robot list',
     '尚未归入机型的契约': 'Contracts not yet claimed by a robot pack',
     '目录读取后，这里列出已登记但还没有机型包认领的契约。': 'Once the catalog is read, this lists registered contracts that no robot pack has claimed.',
-    '标准任务成绩单': 'Standard task results',
+    '标准任务成绩单': 'Standard-task scoreboard',
     '同一个标准任务下，每台机型按自己最好的一次评测运行排名。数据来自 {1}（按当前账号统计，进入本页时读取）。真实训练运行排在 Mock 运行之前，质量门通过的运行排在其余之前，再比较成功率下界与任务误差（越小越好）。成功率下界取评测归档的置信下界（通用 MJCF 引擎为成功率的 95% Wilson 区间下界）。「基线」是该运行自带的对照评测（零动作或固定种子的基线策略），证据不足以区分时如实写「与基线无法区分」。成绩单读取的是训练运行自带的仿真评测证据，不含真机评测；页面不估算、不补全任何数字。': 'Within one standard task, each robot is ranked by its own best evaluated run. Data comes from {1} (scoped to the current account and read when this page is entered). Real training runs rank before Mock runs and runs that passed the quality gate rank before the rest; ties are broken by the success-rate lower bound and then by the task error (lower is better). The lower bound is the confidence lower bound archived with the evaluation (for the generic MJCF engine, the lower bound of the 95% Wilson interval for the success rate). "Baseline" is the control evaluation stored with the run (a zero-action or fixed-seed baseline policy); when the evidence cannot separate the two, the row says "Indistinguishable from baseline". The scoreboard reads the simulation evaluation evidence stored with training runs; real-robot evaluations are not included, and the page estimates or fills in no number.',
     '正在读取标准任务成绩单，读取完成后在此按任务列出排名。': 'Reading the standard-task scoreboard; rankings are listed here by task once it is read.',
     '还没有带评测证据的训练运行。': 'No training runs with evaluation evidence yet.',
