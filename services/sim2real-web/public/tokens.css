@@ -20,6 +20,25 @@
   /* 字阶：正文/日志/表格 13px，辅助元数据（chip、标签、kicker）12px，
      10.5px 仅限 mono 微标签（ui-layout-invariants 的 12px 地板唯一豁免）。
      阅读面一律引用 --fs-body，不要再写死 12px。 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --touch-target: 44px;
+  --fs-control: 14px;
+  --fs-section: 18px;
+  --desk-heading: 24px;
+  --desk-intro: 28px;
+  --desk-radius: 16px;
+  --desk-gutter: clamp(20px, 2.2vw, 36px);
+  --desk-rail: clamp(200px, 16vw, 236px);
+  --desk-canvas: #e9ebef;
+  --desk-surface: #f7f8fa;
+  --desk-selection: #e9ebef;
+  --desk-muted: #586372;
   --fs-body: 13px;
   --fs-meta: 12px;
   --fs-mono-micro: 10.5px;
@@ -153,6 +172,10 @@
 }
 
 html.theme-dark {
+  --desk-canvas: #090c11;
+  --desk-surface: #121823;
+  --desk-selection: #263244;
+  --desk-muted: #b2bfce;
   color-scheme: dark;
   --blue: #73a7ff;
   --orange: #ffc05a;
@@ -230,4 +253,12 @@ html.theme-dark {
   --dk-palette: #101a27;
   --dk-error-text: #ff9d9d;
 
+}
+
+@media (max-width: 720px) {
+  :root {
+    --desk-outcome-layout: minmax(0,1fr);
+    --desk-metric-layout: 1fr;
+    --desk-outcome-padding: var(--space-3);
+  }
 }

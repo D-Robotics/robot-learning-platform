@@ -1,4 +1,11 @@
-# RDK Robot Learning 插件（Qoder / Studio） 1.1.9
+# RDK Robot Learning 插件（Qoder / Studio） 1.2.0
+
+## 1.2.0 模型广场和操作目录
+
+先说“查看 RDK Dino 行走模型和我的积分”，或“把我这次站立训练的模型和仿真视频提交审核”。确认分享授权后可按训练 ID 投稿，或把指定的 ONNX、MP4/WebM 放入 `~/Downloads/RDK-Learning/share`。下载文件写入独立子目录。账号、审核资格和奖励依据均由平台核验。
+
+跨任务操作可查询 `rdk_platform_catalog`，用 `rdk_platform_read` 对比运行、查训练计划，用 `rdk_platform_write` 保存已确认的变更。详见[工作区与模型广场](skills/workspace-data/SKILL.md)。交互页面和后台服务在目录中单独标识。
+
 
 **RDK Studio 下载通用 ZIP，解压后从扩展中心导入插件目录。** Windows x64 和 Apple 芯片 Mac 使用随包运行时。导入后在 MCP 页测试连接，再开新对话说「开始 OriginMan Workshop」。基础 ZIP 供 Qoder 和手工配置 MCP 的宿主使用，需先运行对应的 setup。详见 [Studio 安装与首次检查](references/workshop-first-run.md)。
 
@@ -6,9 +13,9 @@
 
 1.1.9 恢复 Qoder 宿主的安装与升级通道。此前从 1.1.2 起发布只上传 Studio 通用包，Qoder 自升级依赖的基础包停在 1.1.1；通用包自带的 Qoder 安装器又因把内置 Node 运行时打进导入包而超出体积预算。现在基础包随每个版本发布，导入包不再包含运行时，安装器把随包运行时复制到用户级缓存后在 `.mcp.json` 里引用它，原位升级不会删掉被引用的可执行文件；升级前核对下载到的包与平台公布的最新版本一致。另：各来源的工具错误结果带齐同一组字段（`code`、`platformCode`、`message`、`httpStatus`、`category`、`recovery`、`needsLogin`、`retryable`、`nextAction`），`rdk_preflight_doctor` 列为只读工具。
 
-1.1.9 新增奖励/课程设计与自主训练闭环两个自然语言入口，默认工具面 77 → 79（两个工具始终暴露，不需要 `RDK_MCP_TOOLSETS`）。`rdk_reward_design({robotId, taskId, rewardOverrides?, curriculumOverrides?})` 是「选→设计」入口：读取该机型任务**已对上游 `train --help` 实证**的可调奖励/课程项目录，并校验你按自然语言目标（例如「摔倒后自己爬起来、站得更稳」）设计的覆盖；只读，不创建训练。校验通过时回执直接给出可执行的 `rdk_robot_train` 选项，把 `design.rewardOverrides` / `design.curriculumOverrides` 原样带上即真正驱动上游训练（adapter 翻译为 `--env.rewards.<term>.weight`）。目录未实证的任务如实返回 `catalogVerified:false`，须先在 GPU 跑 `train --help` 发现项名；未知项名进 `design.unknownTerms` 并判失败，不会被静默接受。`rdk_robot_train` 同步接受这两组覆盖。
+新增奖励/课程设计与自主训练闭环两个自然语言入口，默认工具面 89 → 91（两个工具始终暴露，不需要 `RDK_MCP_TOOLSETS`）。`rdk_reward_design({robotId, taskId, rewardOverrides?, curriculumOverrides?})` 是「选→设计」入口：读取该机型任务**已对上游 `train --help` 实证**的可调奖励/课程项目录，并校验你按自然语言目标（例如「摔倒后自己爬起来、站得更稳」）设计的覆盖；只读，不创建训练。校验通过时回执直接给出可执行的 `rdk_robot_train` 选项，把 `design.rewardOverrides` / `design.curriculumOverrides` 原样带上即真正驱动上游训练（adapter 翻译为 `--env.rewards.<term>.weight`）。目录未实证的任务如实返回 `catalogVerified:false`，须先在 GPU 跑 `train --help` 发现项名；未知项名进 `design.unknownTerms` 并判失败，不会被静默接受。`rdk_robot_train` 同步接受这两组覆盖。
 
-1.1.9 `rdk_training_auto_iterate({robotId, taskId, maxRounds?, profile?, minSuccessRate?, maxFallRate?, deadlineSeconds?, numEnvs?, maxIterations?, baseRewardOverrides?, baseCurriculumOverrides?})` 是**有界**自主闭环：提交训练 → 仿真评测 → 诊断 → 只在已实证项上做有界奖励/课程调整 → 重训，达质量门或轮数/时限上限即停（默认 smoke 快检、2 轮，上限 5 轮 / 110 秒；成功率门默认 0.8、摔倒率上限默认 0.3）。没有评测证据即停（`no-evidence`），不凭空诊断；每轮证据原样保留、不四舍五入，未达标不声称通过。回执给出 `rounds`、`finalVerdict`、`bestRunId` 与 `bestSuccessRate`，需要跟进时再用 `rdk_training_status` 查 `bestRunId`。它占用训练算力，因此不是只读工具；全程在平台算力上执行，不触碰任何真机。
+`rdk_training_auto_iterate({robotId, taskId, maxRounds?, profile?, minSuccessRate?, maxFallRate?, deadlineSeconds?, numEnvs?, maxIterations?, baseRewardOverrides?, baseCurriculumOverrides?})` 是**有界**自主闭环：提交训练 → 仿真评测 → 诊断 → 只在已实证项上做有界奖励/课程调整 → 重训，达质量门或轮数/时限上限即停（默认 smoke 快检、2 轮，上限 5 轮 / 110 秒；成功率门默认 0.8、摔倒率上限默认 0.3）。没有评测证据即停（`no-evidence`），不凭空诊断；每轮证据原样保留、不四舍五入，未达标不声称通过。回执给出 `rounds`、`finalVerdict`、`bestRunId` 与 `bestSuccessRate`，需要跟进时再用 `rdk_training_status` 查 `bestRunId`。它占用训练算力，因此不是只读工具；全程在平台算力上执行，不触碰任何真机。
 
 1.1.8 新增标准任务成绩单工具 `rdk_scoreboard_get`，回答“哪个机型在同一标准任务上做得最好”。平台按任务包的 `kind` 归并运行，每个机型取最好的一次已评测运行排名；可传 `taskId` 只看一个标准任务。数字原样来自训练运行留存的仿真评测证据：不含真机评测、仅限当前账号，没有评测证据的运行不参与排名；Mock 运行标为 Mock，质量门或是否优于基线未判定时照实显示未判定。只读，不创建任何任务。
 

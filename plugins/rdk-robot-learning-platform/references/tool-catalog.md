@@ -1,6 +1,6 @@
 # MCP 工具目录（由仓库契约生成）
 
-下表列出插件中对应平台核心能力的 66 个工具。平台核心的完整描述符见 [tool-catalog.json](tool-catalog.json)。
+下表列出插件中对应平台核心能力的 71 个工具。平台核心的完整描述符见 [tool-catalog.json](tool-catalog.json)。
 
 生成真源：目标仓库 `server/agent-runtime/dsh-capability-tools.ts`、`dsh-capability-handlers.ts`、`services/duck-lab-mcp/server.ts`。在 `RDK_ROBOT_LEARNING_PLATFORM_ROOT` 执行：
 
@@ -28,6 +28,11 @@ node --import tsx/esm scripts/update-platform-plugin-catalog.mjs --check
 | `rdk_project_create` | 创建机器人学习项目并绑定模型或数据集。需要平台安全门控。 | false | false | `name*: string`, `modelIds: array<string>`, `datasetIds: array<string>`, `slug: string`, `description: string` |
 | `rdk_datasets_list` | 列出当前账号的数据集和来源运行。只读操作。 | true | false | — |
 | `rdk_dataset_register` | 登记一个已有轨迹或遥测数据集。需要平台安全门控。 | false | false | `name*: string`, `tags: array<string>`, `version: string`, `description: string`, `uri: string`, `format: string`, `contractId: string`, `sourceRunId: string`, `sampleCount: number`, `sha256: string`, `sizeBytes: number` |
+| `rdk_model_hub_list` | 查看模型广场、复测项目、本人积分和投稿状态。只读操作。 | true | false | — |
+| `rdk_model_hub_import` | 导入已发布投稿为私人制品草稿。需要平台安全门控。 | false | false | `id*: string`, `confirm*: boolean` |
+| `rdk_model_hub_review` | 按审核人决定通过或退回投稿。需要平台安全门控。 | false | true | `id*: string`, `confirm*: boolean`, `decision*: string`, `reason: string` |
+| `rdk_model_hub_withdraw` | 撤回自己的投稿并退回奖励积分。需要平台安全门控。 | false | true | `id*: string`, `confirm*: boolean` |
+| `rdk_model_hub_reproduce` | 独立复测他人的已发布模型。需要平台安全门控。 | false | false | `id*: string`, `confirm*: boolean` |
 | `rdk_models_list` | 列出当前账号登记的模型 manifest。只读操作。 | true | false | — |
 | `rdk_model_validate` | 校验模型 manifest 与目标平台兼容性。只读操作。 | true | false | `platforms: array<string>`, `manifest: any` |
 | `rdk_model_register` | 登记一个已经校验过的模型 manifest。需要平台安全门控。 | false | false | `manifest: any` |

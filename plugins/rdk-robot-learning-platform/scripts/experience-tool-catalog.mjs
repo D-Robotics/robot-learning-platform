@@ -3,6 +3,7 @@
  * Core vs `extension:originman` product layer taxonomy extracted from
  * `experience-mcp.mjs`.
  */
+import { PLATFORM_TOOLS } from './platform-tools.mjs';
 import { ORIGINMAN_MOTION_TOOLS } from './originman-motion.mjs';
 import { DANCE_SECTION_TYPES } from './originman-dance-config.mjs';
 import { WORKFLOW_TOOLS } from './workflow-inspection.mjs';
@@ -800,6 +801,7 @@ export const ORIGINMAN_SIMULATOR_TOOL = {
 };
 
 export const EXPERIENCE_TOOLS = [
+  ...PLATFORM_TOOLS,
   {
     name: 'rdk_plugin_status',
     description:
@@ -998,6 +1000,7 @@ const TOOLSET_ALIASES = Object.freeze({
 
 export const COMPACT_CORE_TOOLS = Object.freeze(
   new Set([
+    ...PLATFORM_TOOLS.map((t) => t.name),
     'rdk_auth_login',
     'rdk_auth_status',
     'rdk_platform_status',
@@ -1153,6 +1156,7 @@ export function withDancePreview(payload, audience) {
 }
 
 export const WORKBENCH_VIEWS = Object.freeze({
+  'model-hub': { label: '模型广场与积分', fragment: '', pathname: '/model-hub.html' },
   overview: { label: '工作台', fragment: '#overview' },
   simulate: { label: '数据与仿真', fragment: '#simulate' },
   train: { label: '训练与策略', fragment: '#train' },

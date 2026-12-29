@@ -8,20 +8,20 @@
     <script src="./theme-boot.js?v=2"></script>
     <link rel="stylesheet" href="./tokens.css?v=4" />
     <link rel="stylesheet" href="./experiment.css?v=live-progress-3" />
-    <link rel="stylesheet" href="./run-detail.css?v=4" />
+    <link rel="stylesheet" href="./run-detail.css?v=6" />
     <!-- i18n:scripts:start (regenerate with: npm run i18n -- html <page>) -->
     <script defer src="./i18n.js?v=2"></script>
     <script defer src="./i18n/originman-reference-run.html.i18n.js?v=1"></script>
     <script defer src="./i18n/theme-boot.i18n.js?v=1"></script>
     <!-- i18n:scripts:end -->
-    <script type="module" src="./run-detail-page.mjs?v=x5-cpu-bundle-7"></script>
+    <script type="module" src="./run-detail-page.mjs?v=desk-2"></script>
     <script type="module" src="./originman-live-training-3d.mjs?v=1"></script>
   </head>
   <body>
     <a data-i18n="跳到运行内容" class="skip-link" href="#run-main">跳到运行内容</a>
     <header class="experiment-header">
       <a class="experiment-brand" href="./"><span class="experiment-brand-mark" aria-hidden="true">D</span>RDK Robot Learning</a>
-      <span data-i18n="本次训练运行" class="experiment-header-crumb">本次训练运行</span>
+      <span data-i18n="训练结果" class="experiment-header-crumb">训练结果</span>
       <nav class="page-subnav" aria-label="快捷导航" data-i18n-aria-label="快捷导航">
         <a data-i18n="总览" href="./?robot=originman#overview">总览</a>
         <a data-i18n="课堂" href="./?robot=originman#simulate">课堂</a>
@@ -36,15 +36,31 @@
       <aside aria-label="本次运行导航" data-i18n-aria-label="本次运行导航">
         <p data-i18n="机器人学习 · 仿真" id="run-kind" class="eyebrow">机器人学习 · 仿真</p>
         <h1 data-i18n="本次运行" id="run-title">本次运行</h1>
+        <p data-i18n="模拟任务，仅用于验证流程。" id="run-demo-hint" hidden>模拟任务，仅用于验证流程。</p>
         <ol class="experiment-steps">
           <li data-i18n="读取本次运行" id="run-step-progress" aria-current="step">读取本次运行</li>
+          <li id="dance-snapshot-label" data-i18n="训练快照，不计分">训练快照，不计分</li>
+          <li id="dance-scored-model" hidden></li>
           <li data-i18n="核对训练与质量证据" id="run-step-quality">核对训练与质量证据</li>
           <li data-i18n="查看本次回放" id="run-step-replay">查看本次回放</li>
         </ol>
         <p data-i18n="正在按链接中的 Run ID 读取详情。" id="run-next-action" aria-live="polite">正在按链接中的 Run ID 读取详情。</p>
+        <section id="dance-coach" hidden>
+          <h2 data-i18n="重点看哪里">重点看哪里</h2>
+          <h2 id="dance-back-to-score" data-i18n="回看入选视频">回看入选视频</h2>
+          <button id="dance-spot" type="button" hidden></button>
+          <button id="dance-video-spot" type="button" hidden></button>
+          <p id="dance-watch" data-i18n="对照示范，看看动作有没有跟上节拍。">对照示范，看看动作有没有跟上节拍。</p>
+          <h2 data-i18n="下一步">下一步</h2>
+          <p id="dance-plan"></p>
+          <button id="dance-config" type="button" hidden></button>
+        </section>
+        <a data-i18n="查看评测明细 ↓" id="run-quality-jump" href="#quality-heading" hidden>查看评测明细 ↓</a>
+        <a data-i18n="查看训练动作对照" href="#reference-3d-comparison" id="run-compare-jump">查看训练动作对照</a>
         <a data-i18n="看本次回放" id="run-replay-jump" class="originman-primary-link" href="#replay-heading" hidden>看本次回放</a>
         <button data-i18n="刷新本次运行" id="refresh-run" type="button">刷新本次运行</button>
-        <p><a data-i18n="返回舞蹈 Workshop" id="run-workshop-home" href="./workshop.html">返回舞蹈 Workshop</a></p>
+        <p><a data-i18n="打开独立训练室" id="run-workshop-home" href="./workshop.html">打开独立训练室</a></p>
+        <a data-i18n="← 返回训练记录" id="run-back-to-history" href="./#train/submit" hidden>← 返回训练记录</a>
         <p><a data-i18n="返回学习平台" id="run-platform-home" href="./">返回学习平台</a></p>
       </aside>
       <section class="experiment-content" aria-label="运行详情与仿真结果" data-i18n-aria-label="运行详情与仿真结果">
@@ -106,9 +122,31 @@
             <span data-i18n="尚未核验" id="replay-status">尚未核验</span>
           </div>
           <p id="replay-policy-source" hidden></p>
-          <p><a data-i18n="查看本轮预置的参考仿真" id="run-reference-visual" hidden>查看本轮预置的参考仿真</a></p>
-          <video id="run-video" controls playsinline preload="metadata" hidden aria-label="本次 ONNX 策略的跟跳仿真视频" data-i18n-aria-label="本次 ONNX 策略的跟跳仿真视频"></video>
+          <p><a data-i18n="返回本动作的训练配置" id="run-reference-visual" hidden>返回本动作的训练配置</a></p>
+          <div id="dance-pair">
+            <div id="dance-delivery">
+              <span data-i18n="训练模型">训练模型</span>
+              <video id="run-video" controls playsinline preload="metadata" hidden aria-label="本次 ONNX 策略的跟跳仿真视频" data-i18n-aria-label="本次 ONNX 策略的跟跳仿真视频"></video>
+            </div>
+            <section id="dance-source" hidden>
+              <h4 hidden></h4>
+              <p role="status"></p>
+              <canvas hidden data-i18n-aria-label="同步参考动作" aria-label="同步参考动作"></canvas>
+            </section>
+          </div>
+          <div id="dance-transport" hidden>
+            <button type="button" id="dance-play"></button>
+            <input type="range" min="0" max="0" step="0.02" value="0" id="dance-seek" aria-label="同步回放时间轴" data-i18n-aria-label="同步回放时间轴">
+            <button type="button" id="dance-scale"></button>
+          </div>
+          <details id="dance-video-info" class="run-playback-info">
+            <summary data-i18n="逐帧分析">逐帧分析</summary>
+            <button type="button" id="dance-peak" hidden></button>
+            <div id="dance-peak-note" role="status" hidden></div>
+          </details>
           <div id="run-video-tools" class="originman-replay-tools" hidden>
+            <button type="button" id="dance-pair-toggle" hidden aria-pressed="false" aria-controls="dance-source" data-i18n="同步对比参考动作">同步对比参考动作</button>
+            <button type="button" id="dance-front" hidden></button>
             <output id="run-video-time" aria-label="回放播放进度" data-i18n-aria-label="回放播放进度"></output>
             <label data-i18n="播放速度 {1}">播放速度 <select id="run-video-speed">
               <option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option>
@@ -122,23 +160,34 @@
           <p data-i18n="回放生成后会校验策略与轨迹摘要，再显示本次视频。" id="replay-empty" class="empty-state">回放生成后会校验策略与轨迹摘要，再显示本次视频。</p>
           <button data-i18n="重新生成原回放" id="reference-replay-retry" type="button" hidden>重新生成原回放</button>
           <p id="reference-replay-feedback" role="status" aria-live="polite" hidden></p>
+          <details class="experiment-details" id="reference-3d-comparison">
+            <summary data-i18n="本轮训练模型 · 3D 动作对照">本轮训练模型 · 3D 动作对照</summary>
+            <div id="run-replay-3d-slot" class="run-live-3d-panel" hidden></div>
+          </details>
         </section>
 
         <section id="quality-section" class="run-section-quality" aria-labelledby="quality-heading">
           <div class="section-heading">
-            <h2 data-i18n="训练结果与质量门" id="quality-heading">训练结果与质量门</h2>
+            <h2 data-i18n="本次跟跳评测" id="quality-heading" tabindex="-1">本次跟跳评测</h2>
             <span data-i18n="待核对" id="quality-status">待核对</span>
           </div>
           <p data-i18n="本次运行完成后读取实际质量证据。" id="quality-summary" class="empty-state">本次运行完成后读取实际质量证据。</p>
+          <dl id="dance-score" hidden aria-live="polite">
+            <div><dt id="dance-score-baseline-label" data-i18n="基线误差">基线误差</dt><dd id="dance-score-base"></dd></div>
+            <div><dt data-i18n="训练误差">训练误差</dt><dd id="dance-score-train"></dd></div>
+            <div><dt data-i18n="误差较基线">误差较基线</dt><dd id="dance-score-gain"></dd></div>
+            <div><dt data-i18n="正式目标">正式目标</dt><dd id="dance-score-target"></dd></div>
+            <div><dt data-i18n="交付视频">交付视频</dt><dd id="dance-score-policy"></dd></div>
+          </dl>
           <div id="reference-quality-cards" class="originman-quality-cards" hidden>
             <div><span data-i18n="轨迹覆盖">轨迹覆盖</span><strong id="reference-frame-count"></strong></div>
-            <div><span data-i18n="峰值倾角">峰值倾角</span><strong id="reference-peak-tilt"></strong></div>
+            <div><span data-i18n="交付策略峰值倾角">交付策略峰值倾角</span><strong id="reference-peak-tilt"></strong></div>
             <div><span data-i18n="当前交付策略">当前交付策略</span><strong id="reference-selected-policy"></strong></div>
           </div>
           <section id="reference-rmse-comparison" class="originman-rmse" aria-labelledby="reference-rmse-title" hidden>
             <h3 data-i18n="全程关节跟踪误差（RMSE，越低越好）" id="reference-rmse-title">全程关节跟踪误差（RMSE，越低越好）</h3>
-            <div><span data-i18n="参考基线">参考基线</span><meter id="reference-rmse-baseline" min="0" aria-label="参考基线误差" data-i18n-aria-label="参考基线误差"></meter><output id="reference-rmse-baseline-value"></output></div>
-            <div><span data-i18n="本轮 PPO">本轮 PPO</span><meter id="reference-rmse-ppo" min="0" aria-label="PPO 误差" data-i18n-aria-label="PPO 误差"></meter><output id="reference-rmse-ppo-value"></output></div>
+            <div><span data-i18n="基线控制器">基线控制器</span><meter id="reference-rmse-baseline" min="0" aria-label="参考基线误差" data-i18n-aria-label="参考基线误差"></meter><output id="reference-rmse-baseline-value"></output></div>
+            <div><span data-i18n="训练模型">训练模型</span><meter id="reference-rmse-ppo" min="0" aria-label="PPO 误差" data-i18n-aria-label="PPO 误差"></meter><output id="reference-rmse-ppo-value"></output></div>
             <p id="reference-rmse-delta"></p>
           </section>
           <details class="experiment-details">
@@ -164,7 +213,7 @@
               <span data-i18n="续训预算">续训预算</span>
               <select id="run-resume-steps">
                 <option data-i18n="标准续训 · +65,536 步" value="65536">标准续训 · +65,536 步</option>
-                <option data-i18n="正式续训 · +503,808 步（推荐）" value="503808" selected>正式续训 · +503,808 步（推荐）</option>
+                <option data-i18n="正式续训 · +503,808 步" value="503808" selected>正式续训 · +503,808 步</option>
                 <option data-i18n="深度续训 · +1,007,616 步" value="1007616">深度续训 · +1,007,616 步</option>
               </select>
             </label>

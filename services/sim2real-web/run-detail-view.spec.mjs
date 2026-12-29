@@ -812,6 +812,14 @@ test('reference playback seeks only to evaluated sections and handles old and mi
   select.value = '1.2';
   document.getElementById('replay-segment-seek').click();
   assert.equal(document.getElementById('run-video').currentTime, 1.2);
+  const segmentStatus = document.getElementById('replay-segment-status');
+  const playback = document.getElementById('run-video');
+  playback.dispatchEvent(new document.defaultView.Event('seeking'));
+  assert.match(segmentStatus.textContent, /1\.20/);
+  playback.currentTime = 1.44;
+  playback.dispatchEvent(new document.defaultView.Event('seeking'));
+  assert.equal(segmentStatus.textContent, '', 'a new seek must clear the old segment time');
+  assert.match(document.getElementById('run-video-time').textContent, /1\.44/);
   assert.match(document.getElementById('run-trajectory-sha').textContent, /与 Worker 一致/);
   assert.match(document.getElementById('quality-body').textContent, /纯参考关节跟踪 RMSE/);
   assert.doesNotMatch(
@@ -836,6 +844,112 @@ test('reference playback seeks only to evaluated sections and handles old and mi
   assert.equal(document.getElementById('run-video').hidden, false);
   assert.equal(document.getElementById('run-reference-file-sha').textContent, digest('e'));
   historical.dispose();
+});
+
+test('desk dance result separates the next step from the comparison numbers and discloses fallback', async (t) => {
+  const { renderDanceScore, applyDanceScoreSummary } =
+    await import('./public/dance-reference-links.mjs');
+  const template = fs.readFileSync(
+    new URL('./public/originman-reference-run.html', import.meta.url),
+    'utf8',
+  );
+  const dom = new JSDOM(
+    '<div id="desk-result-host"><iframe></iframe></div>' +
+      '<button id="desk-result-formal">配置正式长训</button><button id="desk-result-config">调整训练配置</button>',
+  );
+  t.after(() => dom.window.close());
+  const parent = dom.window.document;
+  const document = parent.querySelector('iframe').contentDocument;
+  document.open();
+  document.write(template);
+  document.close();
+  const byId = (id) => document.getElementById(id);
+  const ref = {
+    policySelection: 'ppo',
+    qualityGatePassed: true,
+    ppoStabilityPassed: true,
+    framesExpected: 200,
+    framesEvaluated: 200,
+    zeroResidualFramesEvaluated: 200,
+    ppoFramesEvaluated: 200,
+    zeroResidualRmseRad: 0.04,
+    ppoTrackingRmseRad: 0.031,
+    replay: { sha256: digest('b') },
+    video: {
+      file: 'dance-replay.mp4',
+      sha256: digest('c'),
+      policySha256: digest('a'),
+      sourceReplaySha256: digest('b'),
+    },
+  };
+  const run = {
+    id: 'run_ref',
+    taskId: 'originman-reference-track',
+    status: 'completed',
+    mock: false,
+    metrics: { trainingSteps: 503808, originmanReference: ref },
+    artifact: { sha256: digest('a') },
+  };
+  let action;
+  parent.addEventListener('click', (e) => {
+    action = e.target.id;
+  });
+  const update = () => {
+    const score = renderDanceScore(document, run, ref);
+    if (score) applyDanceScoreSummary(document, score, !score.configure);
+  };
+  update();
+  assert.equal(byId('dance-coach').hidden, false);
+  assert.match(byId('run-step-quality').textContent, /稳定跳完，精度未达标/);
+  assert.match(byId('run-summary').textContent, /稳定跳完，精度未达标/);
+  assert.match(byId('dance-plan').textContent, /增加训练步数/);
+  assert.equal(byId('dance-score').closest('details').open, false);
+  assert.equal(byId('dance-score-gain').textContent, '降低 22.50%');
+  assert.doesNotMatch(document.querySelector('aside').textContent, /RMSE|训练误差|基线误差/);
+  byId('dance-config').click();
+  assert.equal(action, 'desk-result-config');
+  run.computeResourceId = 'local-worker';
+  run.modelId = 'model-1';
+  update();
+  assert.equal(byId('dance-config').textContent, '选择续训步数');
+  byId('run-optimize-section').hidden = false;
+  const scrolls = [];
+  byId('run-optimize-section').getBoundingClientRect = () => ({ top: 640 });
+  byId('run-optimize-section').scrollIntoView = () => scrolls.push('outer toolbar moved');
+  document.defaultView.scrollY = 125;
+  document.defaultView.scrollTo = ({ top }) => scrolls.push(top);
+  byId('dance-config').click();
+  assert.deepEqual(
+    scrolls,
+    [765],
+    'scroll only the embedded report, keeping the back action in view',
+  );
+  assert.equal(document.activeElement, byId('run-resume-steps'));
+  assert.equal(action, 'desk-result-config');
+  ref.ppoTrackingRmseRad = 0.03;
+  update();
+  assert.match(byId('run-step-quality').textContent, /已达目标/);
+  assert.match(byId('dance-plan').textContent, /不用重练/);
+  assert.equal(byId('dance-config').hidden, true);
+  run.metrics.trainingSteps = 8192;
+  ref.policySelection = 'reference-baseline';
+  ref.ppoTrackingRmseRad = 0.042;
+  update();
+  assert.match(byId('run-step-quality').textContent, /快检.*待验证/);
+  assert.match(byId('dance-plan').textContent, /不用重复快检/);
+  assert.match(byId('run-next-action').textContent, /视频仍是原来的动作/);
+  assert.equal(byId('dance-config').hidden, false);
+  byId('dance-config').click();
+  assert.equal(action, 'desk-result-formal');
+  ref.video.sourceReplaySha256 = digest('f');
+  update();
+  assert.equal(byId('dance-coach').hidden, true);
+  assert.equal(byId('dance-score').hidden, true);
+  ref.video.sourceReplaySha256 = digest('b');
+  ref.ppoFramesEvaluated = 199;
+  update();
+  assert.equal(byId('dance-coach').hidden, true);
+  assert.equal(byId('dance-score').hidden, true);
 });
 
 test('reference Run discloses the delivered baseline and compares the evaluated PPO candidate', async (t) => {
@@ -901,13 +1015,48 @@ test('reference Run discloses the delivered baseline and compares the evaluated 
   const evidence = run.metrics.originmanReference;
   evidence.referenceLeadFrames = 2;
   evidence.uncompensatedRmseRad = 0.0334;
+  evidence.replay = { sha256: digest('b') };
+  evidence.video = {
+    file: 'dance-replay.mp4',
+    sha256: digest('c'),
+    policySha256: digest('a'),
+    sourceReplaySha256: digest('b'),
+  };
+  run.links = {
+    danceVideo: 'https://platform.test/robotics-learning/api/v1/duck/runs/run_ref/dance-video',
+  };
   const compensated = await open();
   t.after(() => compensated.dispose());
+  const referenceVideo = byId('run-video');
+  assert.equal(referenceVideo.getAttribute('aria-label'), '交付视频 · 基线控制器');
+  assert.equal(byId('dance-score').hidden, false);
+  assert.equal(byId('dance-score-policy').textContent, '基线控制器');
+  assert.equal(byId('dance-score-gain').textContent, '增加 1.28%');
+  assert.equal(byId('dance-score-target').textContent, '距 25% 差 26.28 个百分点');
+  assert.match(byId('replay-status').textContent, /基线视频已核对/);
+  Object.defineProperty(referenceVideo, 'paused', { value: false });
+  referenceVideo.dispatchEvent(new dom.window.Event('playing'));
+  assert.equal(byId('replay-status').textContent, '正在播放基线视频');
+  Object.defineProperty(referenceVideo, 'ended', { value: true, configurable: true });
+  referenceVideo.dispatchEvent(new dom.window.Event('ended'));
+  assert.equal(byId('replay-status').textContent, '基线视频已播完');
+  Object.defineProperty(referenceVideo, 'ended', { value: false });
+  referenceVideo.dispatchEvent(new dom.window.Event('seeked'));
+  assert.equal(byId('replay-status').textContent, '正在播放基线视频');
   assert.equal(byId('run-policy-download').textContent, '下载参考基线（含延迟补偿） ONNX');
   assert.match(byId('quality-body').textContent, /提前 40 ms 发出参考指令/);
   assert.match(byId('quality-body').textContent, /补偿前的零残差 RMSE0\.0334 rad/);
   assert.match(byId('quality-body').textContent, /PPO 相对补偿后基线的 RMSE 变化\+1\.28%/);
   compensated.dispose();
+
+  evidence.trackingRmseRad = evidence.zeroResidualRmseRad = 0.025929;
+  evidence.ppoTrackingRmseRad = 0.025939;
+  const closeScores = await open();
+  assert.equal(byId('reference-rmse-baseline-value').textContent, '0.025929 rad');
+  assert.equal(byId('reference-rmse-ppo-value').textContent, '0.025939 rad');
+  assert.match(byId('quality-body').textContent, /0\.025929 rad/);
+  assert.match(byId('quality-body').textContent, /0\.025939 rad/);
+  closeScores.dispose();
 
   evidence.ppoFramesEvaluated = 199;
   const incomplete = await open();
@@ -2157,4 +2306,528 @@ test('run-detail X5 console reads nested selftest.batteryMv and invalidates pref
   assert.match(document.getElementById('run-x5-token-status').textContent, /待推包自检获取令牌/);
   assert.equal(document.getElementById('run-x5-live-start').disabled, true);
   assert.equal(document.getElementById('run-x5-feedback-optimize').hidden, true);
+});
+
+test('run links preserve the robot and AI review shares only the verified Run ID', async (t) => {
+  const f = fixture();
+  t.after(f.close);
+  const byId = (id) => f.document.getElementById(id);
+  let denied = false;
+  const page = await startRunDetail({
+    document: f.document,
+    location: f.location,
+    fetchImpl: async () =>
+      denied
+        ? Response.json({}, { status: 403 })
+        : Response.json({
+            run: {
+              id: 'run_42',
+              productId: 'rdkdino',
+              taskId: 'rdkdino-walk',
+              status: 'failed',
+              summary: 'private notes',
+              modelId: 'private-model',
+            },
+          }),
+  });
+  t.after(() => page.dispose());
+  for (const link of f.document.querySelectorAll('.page-subnav a, #run-platform-home')) {
+    assert.equal(new URL(link.href).searchParams.get('robot'), 'rdkdino');
+    assert.equal(new URL(link.href).pathname, '/robotics-learning/');
+  }
+  const agent = new URL(byId('run-review-agent').href);
+  assert.equal(agent.searchParams.get('reviewRun'), 'run_42');
+  assert.equal(agent.searchParams.get('robot'), 'rdkdino');
+  assert.equal(byId('run-review').hidden, false);
+  byId('run-review-copy').click();
+  const draft = byId('run-review-draft');
+  assert.equal(draft.hidden, false);
+  assert.match(draft.value, /rdk_training_status.*run_42/);
+  assert.doesNotMatch(draft.value, /private/);
+  denied = true;
+  byId('refresh-run').click();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(byId('run-review').hidden, true);
+  assert.equal(draft.value, '');
+  assert.equal(byId('run-review-agent').hasAttribute('href'), false);
+});
+
+test('a non-dance Run uses only matching task evaluation evidence and labels demo results', async (t) => {
+  for (const [mock, taskId, verdict, expected] of [
+    [false, 'rdkdino-walk', true, '任务质量门通过'],
+    [false, 'rdkdino-walk', false, '任务质量门未通过'],
+    [false, 'rdkdino-kick', true, '待核验'],
+    [true, 'rdkdino-walk', true, '演示数据'],
+  ]) {
+    const f = fixture();
+    t.after(f.close);
+    const page = await startRunDetail({
+      document: f.document,
+      location: f.location,
+      fetchImpl: async () =>
+        Response.json({
+          run: {
+            id: 'run_42',
+            productId: 'rdkdino',
+            taskId: 'rdkdino-walk',
+            status: 'completed',
+            mock,
+            taskEvaluation: {
+              taskId,
+              qualityGate: { passed: verdict },
+              trained: { envelopes: { nominal: { successRate: 0.79999 } } },
+            },
+          },
+        }),
+    });
+    t.after(() => page.dispose());
+    assert.equal(f.document.getElementById('quality-status').textContent, expected);
+    assert.equal(
+      f.document.getElementById('quality-body').textContent.includes('0.79999'),
+      !mock && taskId === 'rdkdino-walk',
+    );
+    assert.doesNotMatch(f.document.getElementById('quality-summary').textContent, /舞蹈/);
+  }
+});
+
+test('paired stand-up review keeps the scrub time, flags load and clears on access loss', async (t) => {
+  const f = fixture();
+  t.after(f.close);
+  const taskId = 'rdkdino-standup-supine';
+  const policySha256 = digest('a');
+  const trial = (action, stood, headBW) => ({
+    action,
+    stood,
+    headBW,
+    riseSec: stood ? 1.1 : null,
+    tiltDeg: Array(60).fill(50),
+  });
+  const failures = [
+    { mu: 1, pitch: -90, roll: 0, riseSec: 1, trials: [] },
+    {
+      mu: 0.25,
+      pitch: -58,
+      roll: 15,
+      riseSec: null,
+      trials: [trial('original', false, 2), trial('hip-', false, 1), trial('knee+', true, 3)],
+    },
+  ];
+  const run = {
+    id: 'run_42',
+    taskId,
+    productId: 'rdkdino',
+    status: 'completed',
+    mock: false,
+    artifact: { sha256: policySha256, format: 'onnx' },
+    taskEvaluation: {
+      taskId,
+      reportSha256: digest('b'),
+      recoveryReview: { policySha256, failures },
+    },
+    recoveryAdvice: {
+      policySha256,
+      originalStood: 28,
+      neverRose: 1,
+      refalls: 1,
+      partial: 2,
+      explored: 2,
+      recovered: 1,
+      loadWarnings: 1,
+    },
+  };
+  let revoked = false;
+  const page = await startRunDetail({
+    document: f.document,
+    location: f.location,
+    fetchImpl: async () => (revoked ? Response.json({}, { status: 403 }) : Response.json({ run })),
+  });
+  t.after(() => page.dispose());
+  const panel = f.document.getElementById('recovery-review');
+  assert.equal(panel.hidden, false);
+  assert.match(panel.textContent, /28\/30/);
+  assert.match(panel.textContent, /人工复核/);
+  assert.match(panel.textContent, /探索不完整/);
+  assert.equal(panel.querySelectorAll('polyline').length, 2);
+  assert.equal(panel.querySelector('button[aria-pressed=true]').textContent, '膝关节 +');
+  const slider = panel.querySelector('input');
+  slider.value = '46';
+  slider.dispatchEvent(new f.dom.window.Event('input'));
+  panel.querySelector('button').click();
+  assert.equal(panel.querySelector('input').value, '46');
+  assert.match(panel.querySelector('.recovery-values').textContent, /4\.6 s/);
+  assert.doesNotMatch(panel.textContent, /人工复核/);
+  assert.equal(new URL(panel.querySelector('a').href).searchParams.get('reviewRun'), run.id);
+  const select = panel.querySelector('select');
+  select.value = '0';
+  select.dispatchEvent(new f.dom.window.Event('change'));
+  assert.match(panel.textContent, /没有可供对照/);
+  assert.equal(panel.querySelector('svg'), null);
+  revoked = true;
+  f.document.getElementById('refresh-run').click();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(panel.hidden, true);
+  assert.equal(panel.childElementCount, 0);
+});
+
+test('stand-up review distinguishes all clear, missing, stale and simulated evidence', async (t) => {
+  const { renderRecoveryReview } = await import('./public/recovery-review.mjs');
+  const f = fixture();
+  t.after(f.close);
+  const taskId = 'rdkdino-standup-supine';
+  const policySha256 = digest('a');
+  const run = {
+    id: 'run_42',
+    taskId,
+    status: 'completed',
+    mock: false,
+    artifact: { sha256: policySha256, format: 'onnx' },
+    taskEvaluation: {
+      taskId,
+      reportSha256: digest('b'),
+      recoveryReview: { policySha256, failures: [] },
+    },
+    recoveryAdvice: { policySha256, originalStood: 30, neverRose: 0, refalls: 0 },
+  };
+  const panel = f.document.getElementById('recovery-review');
+  renderRecoveryReview(f.document, run);
+  assert.match(panel.textContent, /未追加仿真/);
+  assert.equal(panel.querySelector('select'), null);
+  for (const delta of [{ taskEvaluation: null }, { artifact: { sha256: digest('b') } }]) {
+    renderRecoveryReview(f.document, { ...run, ...delta });
+    assert.match(panel.textContent, /缺少与本轮策略匹配/);
+    assert.doesNotMatch(panel.textContent, /30\/30/);
+  }
+  for (const delta of [{ mock: true }, { taskId: 'other' }, { status: 'running' }]) {
+    renderRecoveryReview(f.document, { ...run, ...delta });
+    assert.equal(panel.hidden, true);
+    assert.equal(panel.textContent, '');
+  }
+});
+
+test('stand-up v2 shows full-grid statistics, missed curriculum and both sequence pulses', async (t) => {
+  const { renderRecoveryReview } = await import('./public/recovery-review.mjs');
+  const f = fixture();
+  t.after(f.close);
+  const policySha256 = digest('a');
+  const taskId = 'rdkdino-standup-supine';
+  const trials = ['original', 'knee+', 'knee-', 'hip+', 'hip-', 'knee+>hip-', 'hip->knee+'].map(
+    (action) => ({
+      action,
+      stood: false,
+      riseSec: null,
+      headBW: 1,
+      tiltDeg: Array(60).fill(55),
+    }),
+  );
+  const run = {
+    taskId,
+    status: 'completed',
+    mock: false,
+    artifact: { sha256: policySha256 },
+    taskEvaluation: {
+      taskId,
+      reportSha256: digest('b'),
+      recoveryReview: {
+        version: 2,
+        policySha256,
+        failures: [{ mu: 1, pitch: -90, roll: 0, riseSec: null, trials }],
+      },
+    },
+    recoveryAdvice: {
+      policySha256,
+      originalStood: 29,
+      neverRose: 1,
+      refalls: 0,
+      explored: 6,
+      recovered: 0,
+      experiment: { varyOnly: 'ground_state_mix.firstSupineStep' },
+      course: {
+        status: 'unreached',
+        seed: 42,
+        iterations: 300,
+        stepsPerEnv: 24,
+        steps: 7200,
+        firstSupineStep: 12000,
+        finalSupineProbability: 0,
+      },
+      sequences: { tested: 2, stable: 0 },
+      fullGrid: {
+        episodes: 30,
+        confirmedRises: 29,
+        endTiltDeg: { mean: 2 },
+        endHeightMm: { mean: 113 },
+        peakHeadForceBW: { p95: 3.4, max: 4 },
+      },
+    },
+  };
+  renderRecoveryReview(f.document, run);
+  const panel = f.document.getElementById('recovery-review');
+  assert.match(panel.textContent, /P95 为 3.40/);
+  assert.match(panel.textContent, /未到仰卧阶段/);
+  assert.doesNotMatch(panel.textContent, /调整站立高度奖励/);
+  assert.match(panel.textContent, /连续动作实测 2 次/);
+  assert.match(panel.querySelector('button[aria-pressed=true]').textContent, /膝关节.*→.*髋关节/);
+  assert.equal(panel.querySelector('rect').getAttribute('width'), '40');
+  panel.querySelector('button').click();
+  assert.equal(panel.querySelector('rect').getAttribute('width'), '20');
+});
+
+test('enhanced recovery flags the peak case even with a perfect nominal score', async (t) => {
+  const { renderRecoveryReview } = await import('./public/recovery-review.mjs');
+  const f = fixture();
+  t.after(f.close);
+  const taskId = 'rdkdino-standup-supine';
+  const policySha256 = digest('a');
+  const selectedProbe = {
+    iteration: 250,
+    stood: 24,
+    baseStood: 2,
+    headP95: 4,
+    penalty: 0,
+    nextLevel: 1,
+    impact: { poses: 24, confirmed: 24, headMax: 5, meanRiseSec: 0.45 },
+  };
+  const grid = Array.from({ length: 30 }, (_, i) => ({
+    pitch: -90,
+    roll: i === 4 ? -15 : 0,
+    mu: 1,
+    headBW: i === 4 ? 7 : 3,
+  }));
+  const run = {
+    taskId,
+    mock: false,
+    status: 'completed',
+    training: { adaptiveRecovery: true, peakGuard: true },
+    artifact: { sha256: policySha256 },
+    taskEvaluation: {
+      taskId,
+      reportSha256: digest('b'),
+      recoveryReview: {
+        version: 2,
+        policySha256,
+        failures: [],
+        grid,
+        course: { checks: [selectedProbe] },
+      },
+    },
+    recoveryAdvice: {
+      policySha256,
+      originalStood: 30,
+      neverRose: 0,
+      refalls: 0,
+      course: {
+        status: 'covered',
+        seed: 42,
+        iterations: 500,
+        stepsPerEnv: 24,
+        steps: 12000,
+        firstSupineStep: 3025,
+        finalSupineProbability: 0.4,
+        adaptive: { poses: 24, selectedProbe, rollbacks: [], probes: 4, exportedFrom: 250 },
+      },
+      fullGrid: {
+        episodes: 30,
+        confirmedRises: 30,
+        endTiltDeg: { mean: 2 },
+        endHeightMm: { mean: 113 },
+        peakHeadForceBW: { p95: 3, max: 7 },
+      },
+    },
+  };
+  const panel = f.document.getElementById('recovery-review');
+  renderRecoveryReview(f.document, run);
+  assert.match(panel.textContent, /仰卧 24\/24/);
+  assert.match(panel.textContent, /复查.*俯仰 -90°.*横滚 -15°/);
+  grid[4].headBW = run.recoveryAdvice.fullGrid.peakHeadForceBW.max = 6;
+  renderRecoveryReview(f.document, run);
+  assert.doesNotMatch(panel.textContent, /复查.*横滚/);
+  run.training.riskRecovery = true;
+  run.recoveryAdvice.course.risk = {
+    earlyStopped: true,
+    budget: 1500,
+    stopAttempts: 1,
+    lastMix: { deep: 0.5, mid: 0.3, reclined: 0.2, flat: 0.45 },
+    acceptance: {
+      passed: false,
+      stood: 60,
+      confirmed: 60,
+      headP95: 4.9,
+      headMax: 6.3,
+      cvar95: 5.9,
+      overLimit: 2,
+    },
+  };
+  renderRecoveryReview(f.document, run);
+  assert.match(panel.textContent, /独立仿真验收未通过/);
+  assert.match(panel.textContent, /超过 6 倍体重 2 例/);
+  assert.match(panel.textContent, /提前停止/);
+  assert.doesNotMatch(panel.textContent, /未追加仿真/);
+});
+
+test('synced reference is offered only alongside the matching trained delivery and is cleared on access loss', async (t) => {
+  const { syncDanceComparison, verifiedDanceVideo } =
+    await import('./public/dance-reference-links.mjs');
+  const dom = new JSDOM(
+    fs.readFileSync(new URL('./public/originman-reference-run.html', import.meta.url), 'utf8'),
+  );
+  t.after(() => dom.window.close());
+  const doc = dom.window.document;
+  const video = doc.getElementById('run-video');
+  const toggle = doc.getElementById('dance-pair-toggle');
+  const reference = {
+    policySelection: 'ppo',
+    trajectorySha256: digest('d'),
+    replay: { sha256: digest('c') },
+    video: {
+      file: 'dance-replay.mp4',
+      sha256: digest('b'),
+      policySha256: digest('a'),
+      sourceReplaySha256: digest('c'),
+    },
+  };
+  const run = {
+    id: 'pair',
+    taskId: 'originman-reference-track',
+    status: 'completed',
+    mock: false,
+    training: { originmanReferenceComposition: { source: 'preset:side-tap' } },
+    artifact: { sha256: digest('a') },
+    metrics: { originmanReference: reference },
+  };
+  const sync = (record) => syncDanceComparison(doc, video, record);
+  assert.equal(verifiedDanceVideo(run), true);
+  sync(run);
+  assert.equal(toggle.hidden, false);
+  for (const invalid of [
+    null,
+    { ...run, mock: true },
+    { ...run, training: {} },
+    { ...run, artifact: { sha256: digest('e') } },
+    {
+      ...run,
+      metrics: { originmanReference: { ...reference, policySelection: 'reference-baseline' } },
+    },
+  ]) {
+    sync(invalid);
+    assert.equal(toggle.hidden, true);
+    assert.equal(doc.getElementById('dance-source').hidden, true);
+    sync(run);
+    assert.equal(toggle.hidden, false);
+  }
+});
+
+test('the selected video uses post-step samples and ignores mismatched, ambiguous or incomplete telemetry', async (t) => {
+  const { danceVideoPeak, syncDanceComparison } =
+    await import('./public/dance-reference-links.mjs');
+  const samples = [0.01, 0.03, 0.02].map((value, i) => ({
+    t: (i + 1) / 50,
+    controlHz: 50,
+    trackingRmseRad: value,
+    trackingMaeRad: 0.005,
+    done: i === 2,
+    fall: false,
+  }));
+  const batch = {
+    source: 'import',
+    idempotencyKey: 'eval-replay-run1',
+    runId: 'run1',
+    contractId: 'motion',
+    modelId: 'dancer',
+    samples,
+  };
+  const data = { ok: true, runId: 'run1', telemetry: [batch] };
+  const ref = {
+    policySelection: 'ppo',
+    selectedCheckpointSteps: 4096,
+    framesEvaluated: 3,
+    framesExpected: 3,
+    completed: true,
+    qualityGatePassed: true,
+    trackingRmseRad: Math.sqrt(0.0014 / 3),
+    trackingMaeRad: 0.005,
+    trajectorySha256: digest('d'),
+    replay: { sha256: digest('c') },
+    video: {
+      file: 'dance-replay.mp4',
+      fps: 50,
+      durationSeconds: 0.06,
+      sha256: digest('b'),
+      policySha256: digest('a'),
+      sourceReplaySha256: digest('c'),
+    },
+  };
+  const run = {
+    id: 'run1',
+    taskId: 'originman-reference-track',
+    status: 'completed',
+    mock: false,
+    contractId: 'motion',
+    modelId: 'dancer',
+    artifact: { sha256: digest('a') },
+    training: { originmanReferenceComposition: { source: 'preset:side-tap' } },
+    metrics: { trainingSteps: 8192, originmanReference: ref },
+  };
+  const peak = danceVideoPeak(run, data);
+  assert.equal(peak.seconds, 0.02);
+  assert.equal(peak.degrees.toFixed(2), '1.72');
+  for (const patch of [
+    { modelId: 'other' },
+    { contractId: 'other' },
+    { source: 'browser' },
+    { samples: samples.slice(1) },
+    ...[
+      { t: 0.01 },
+      { controlHz: 25 },
+      { fall: true },
+      { trackingRmseRad: 0.04 },
+      { trackingMaeRad: NaN },
+      { done: true },
+    ].map((change) => ({ samples: [{ ...samples[0], ...change }, ...samples.slice(1)] })),
+  ]) {
+    assert.equal(danceVideoPeak(run, { ...data, telemetry: [{ ...batch, ...patch }] }), undefined);
+  }
+  assert.equal(danceVideoPeak(run, { ...data, telemetry: [batch, batch] }), undefined);
+  for (const patch of [
+    { policySelection: 'reference-baseline' },
+    { completed: false },
+    { framesExpected: 4 },
+    { trackingRmseRad: 0.01 },
+    { video: { ...ref.video, durationSeconds: 0.08 } },
+  ]) {
+    assert.equal(
+      danceVideoPeak({ ...run, metrics: { originmanReference: { ...ref, ...patch } } }, data),
+      undefined,
+    );
+  }
+  const dom = new JSDOM(
+    fs.readFileSync(new URL('./public/originman-reference-run.html', import.meta.url), 'utf8'),
+    { url: 'https://platform.test/studio/originman-reference-run.html', pretendToBeVisual: true },
+  );
+  t.after(() => dom.window.close());
+  const doc = dom.window.document;
+  const video = doc.getElementById('run-video');
+  const button = doc.getElementById('dance-peak');
+  Object.defineProperty(video, 'duration', { value: 0.06 });
+  let release;
+  dom.window.fetch = async (url) => {
+    assert.equal(url.pathname, '/studio/api/sim2real/runs/run1/telemetry');
+    return new Promise((resolve) => {
+      release = () => resolve(Response.json(data));
+    });
+  };
+  const start = () => {
+    syncDanceComparison(doc, video, run);
+    video.dispatchEvent(new dom.window.Event('loadedmetadata'));
+  };
+  start();
+  syncDanceComparison(doc, video, null);
+  release();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(button.hidden, true, 'a late response must not restore access');
+  start();
+  release();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(button.hidden, false);
+  syncDanceComparison(doc, video, null);
+  assert.equal(button.hidden, true);
 });

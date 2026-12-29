@@ -1130,6 +1130,7 @@ export function mountOriginmanLiveTeleopDock({
 
   function renderState(state) {
     const teleop = state.teleop || {};
+    if (state.linked) cardEl.open = true;
     const backendLabel = BACKEND_LABELS[state.backend] || state.backend || t('未知');
     const rttText = state.lastRttMs !== null ? ` · RTT ${state.lastRttMs}ms` : '';
 
@@ -1341,11 +1342,11 @@ export function mountOriginmanLiveTeleopDock({
 
   const cardEl = el(
     doc,
-    'div',
+    'details',
     { className: 'originman-sim-control-card originman-teleop-card' },
     el(
       doc,
-      'div',
+      'summary',
       { className: 'originman-teleop-head' },
       el(doc, 'h4', { text: t('🎮 真机游戏联动（Mode A）') }),
       badgeEl,
@@ -1374,6 +1375,13 @@ export function mountOriginmanLiveTeleopDock({
     ),
     readoutEl,
   );
+
+  // Collapse optional board setup in the desktop simulator only. A live
+  // connection must keep its state and emergency stop in view.
+  cardEl.open = !doc.querySelector('.robot-desk');
+  cardEl.querySelector('summary').addEventListener('click', (event) => {
+    if (client.isLinked() && cardEl.open) event.preventDefault();
+  });
 
   // Automatic fail-safe stop when browser tab goes offline or hidden.
   const onOffline = () => {

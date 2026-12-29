@@ -1,3 +1,4 @@
+import { platformTool } from './platform-tools.mjs';
 import http from 'node:http';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
@@ -1340,6 +1341,47 @@ export async function connectAuthenticatedCore({
   let closed = false;
   return {
     authentication: auth,
+    async platformOperation(name, args, { signal } = {}) {
+      const timeout = AbortSignal.timeout(115000);
+      const active = signal ? AbortSignal.any([signal, timeout]) : timeout;
+      return platformTool(name, args, {
+        base: auth.audience,
+        signal: active,
+        session: async () => {
+          const { accountId, cookie } = await verifiedWorkspaceSession({ verifySession: true });
+          return {
+            accountId,
+            request: (route, opts) =>
+              readWorkspaceJson(
+                route,
+                active,
+                accountId,
+                {
+                  ...opts,
+                  headers: {
+                    ...opts.headers,
+                    'x-rdk-expected-identity': encodeURIComponent('account:' + accountId),
+                  },
+                },
+                cookie,
+              ),
+            raw: (route) =>
+              fetchPlatform(
+                '/api/v1/duck' + route,
+                {
+                  method: 'GET',
+                  signal: active,
+                  headers: {
+                    'x-rdk-expected-identity': encodeURIComponent('account:' + accountId),
+                  },
+                },
+                accountId,
+                cookie,
+              ),
+          };
+        },
+      });
+    },
     async inspectWorkspace(args, { signal } = {}) {
       const { accountId, cookie } = await verifiedWorkspaceSession();
       return inspectWorkspace(

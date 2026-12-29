@@ -796,7 +796,7 @@
 
   function buildDetails(doc, robot) {
     const details = el(doc, 'details', 'robot-catalog-detail');
-    details.append(el(doc, 'summary', '', t('契约、任务与引擎')));
+    details.append(el(doc, 'summary', '', t('机型详情与验证记录')));
     const facts = el(doc, 'dl', 'robot-catalog-facts');
     appendFact(doc, facts, t('机型 ID'), robot.id);
     appendFact(doc, facts, t('契约'), robot.adapters.join(t('、')) || t('未声明契约'));
@@ -868,9 +868,10 @@
     }
     card.append(capabilities);
 
-    card.append(el(doc, 'p', 'robot-catalog-counts', countsText(robot)));
-    if (robot.verificationLevel === 'hardware-verified') card.append(buildEvidence(doc, robot));
-    card.append(buildDetails(doc, robot));
+    const details = buildDetails(doc, robot);
+    details.append(el(doc, 'p', 'robot-catalog-counts', countsText(robot)));
+    if (robot.verificationLevel === 'hardware-verified') details.append(buildEvidence(doc, robot));
+    card.append(details);
 
     const actions = el(doc, 'div', 'robot-catalog-card-actions');
     if (robot.training.offered) {

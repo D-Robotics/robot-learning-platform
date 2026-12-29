@@ -241,7 +241,7 @@ function initLiveSyncClient() {
   const syncFollowUi = () => {
     if (!followToggle) return;
     followToggle.setAttribute('aria-checked', autoFollow ? 'true' : 'false');
-    followToggle.textContent = autoFollow ? t('Studio 实时跟随 · 开') : t('Studio 实时跟随 · 关');
+    followToggle.textContent = autoFollow ? t('自动跳转到新动态 · 开') : t('自动跳转到新动态 · 关');
   };
   syncFollowUi();
 

@@ -1,5 +1,11 @@
+import './originman-reference-comparison.js';
+import { renderWalkOutcome, walkReviewAdvice } from './run-walk-outcome.mjs';
+import {commandStages,supportRows} from './world-study-view.mjs';
+import { renderModelHubLink } from './model-hub-link.mjs';
 import { t as i18nText } from './i18n/run-detail-page.i18n.mjs';
-import { renderDanceReferenceLinks } from './dance-reference-links.mjs';
+import { drawSimpleSeriesSvg, drawSectionBarChartSvg, progressPct, liveProgressPoints } from './run-detail-charts.mjs';
+import { renderRecoveryReview } from './recovery-review.mjs';
+import { referenceDigits, renderReferenceOverview, renderReferenceSegments, applyDanceScoreSummary, renderDanceScore, verifiedDanceVideo, replayEvidenceFor, syncDanceComparison, renderDanceReferenceLinks, referenceDigestMismatch, referenceStanceMismatch, referenceEvidenceMismatch } from './dance-reference-links.mjs';
 import { anotherWorkshopWorker } from './originman-worker-capacity.mjs';
 import { buildStabilizedRefinement, saveOptimizeHandoff } from './originman-nl-choreo.mjs?v=2';
 
@@ -107,27 +113,6 @@ function plannedTrainingSteps(run) {
   return Number.isFinite(Number(raw)) && Number(raw) > 0 ? Number(raw) : null;
 }
 
-function progressPct(doneIter, totalIter) {
-  if (!Number.isFinite(totalIter) || totalIter <= 0 || !Number.isFinite(doneIter) || doneIter <= 0) {
-    return null;
-  }
-  if (doneIter >= totalIter) return 100;
-  return Math.max(1, Math.min(99, Math.floor((doneIter / totalIter) * 100)));
-}
-
-function liveProgressPoints(run) {
-  const raw = Array.isArray(run?.progress) ? run.progress : [];
-  return raw
-    .map((point, index) => ({
-      iteration: Number(point?.iteration ?? point?.step ?? point?.trainingStep ?? index + 1),
-      totalIterations: Number(point?.totalIterations),
-      meanReward: Number(point?.meanReward ?? point?.reward ?? point?.mean_reward),
-      elapsedSeconds: Number(point?.elapsedSeconds),
-      at: typeof point?.at === 'string' ? point.at : '',
-    }))
-    .filter((point) => Number.isFinite(point.iteration) && Number.isFinite(point.meanReward));
-}
-
 function projectRunSummary(run) {
   const raw = typeof run.summary === 'string' ? run.summary.trim() : '';
   const points = liveProgressPoints(run);
@@ -170,11 +155,6 @@ function danceConfigFor(run) {
 function danceEvidenceFor(run) {
   return run.metrics?.originmanDance ?? null;
 }
-
-function replayEvidenceFor(run) {
-  return run.taskId === REFERENCE_TASK ? run.metrics?.originmanReference : danceEvidenceFor(run);
-}
-
 
 function metricRows(evidence) {
   if (Array.isArray(evidence?.evaluations)) {
@@ -378,7 +358,10 @@ function drawCurve(document, run, completion = false) {
     }, i18nText('目标 {plannedTotal} 轮', { plannedTotal })));
   } else {
     svg.append(createSvg('text', { x: left, y: 224, class: 'reward-label' }, i18nText('第 {xMin} 轮', { xMin })));
-    const rightXLabel = plannedTotal > 0 && plannedTotal >= xMax
+    const recorded = run.taskId === 'rdkdino-walk' && run.status === 'completed' && run.metrics?.loggedIterations;
+    const rightXLabel = Number.isInteger(recorded) && recorded > xMax
+      ? i18nText('采样至第 {xMax} 轮 · 已完成 {recorded} 轮', { xMax, recorded })
+      : plannedTotal > 0 && plannedTotal >= xMax
       ? i18nText('第 {xMax} / {plannedTotal} 轮', { xMax, plannedTotal })
       : i18nText('第 {xMax} 轮', { xMax });
     svg.append(createSvg('text', {
@@ -435,7 +418,6 @@ function renderDance(document, run) {
 
 const REFERENCE_MAX_TILT_DEG = 32;
 const REFERENCE_MAX_FINAL_YAW_DEG = 5;
-const REFERENCE_QUICK_CHECK_MAX_STEPS = 32_768;
 
 function referenceFailureReasons(evidence) {
   if (!evidence) return [];
@@ -475,11 +457,8 @@ function referenceFailureReasons(evidence) {
 function referenceVerdict(run, reference) {
   if (!reference || typeof reference.qualityGatePassed !== 'boolean') return null;
   const policy = referencePolicyLabel(reference);
-  const steps =
-    run?.metrics?.trainingSteps ??
-    run?.training?.originmanReferenceSummary?.trainingSteps ??
-    run?.training?.originmanReference?.trainingSteps;
-  const isQuickCheck = Number.isFinite(steps) && steps > 0 && steps <= REFERENCE_QUICK_CHECK_MAX_STEPS;
+  const { steps, quick: isQuickCheck, baseline, candidate: ppo, gain: improvementPct } =
+    globalThis.originmanReferenceComparison(run);
   if (reference.qualityGatePassed === false) {
     const reasons = referenceFailureReasons(reference);
     const reasonText = reasons.length ? reasons.join('，') : i18nText('完整度或稳定性未通过门禁');
@@ -495,32 +474,24 @@ function referenceVerdict(run, reference) {
     };
   }
   const isBaseline = reference.policySelection === 'reference-baseline';
-  const isPpo = reference.policySelection === 'ppo';
-  const baseline = reference.zeroResidualRmseRad;
-  const ppo = reference.ppoTrackingRmseRad ?? (isPpo ? reference.trackingRmseRad : undefined);
-  const ppoFrames = reference.ppoFramesEvaluated ?? (isPpo ? reference.framesEvaluated : undefined);
-  const comparable =
-    Number.isSafeInteger(reference.framesExpected) &&
-    reference.framesExpected > 0 &&
-    reference.zeroResidualFramesEvaluated === reference.framesExpected &&
-    ppoFrames === reference.framesExpected &&
-    Number.isFinite(baseline) &&
-    baseline > 0 &&
-    Number.isFinite(ppo) &&
-    ppo >= 0 &&
-    reference.ppoStabilityPassed !== false;
-  const improvementPct = comparable ? (1 - ppo / baseline) * 100 : null;
   if (isQuickCheck) {
+    const change = reference.ppoStabilityPassed === false ? i18nText('训练模型未通过稳定性检查。')
+      : improvementPct === null ? i18nText('缺少完整的同帧对照，暂时无法判断进步。')
+      : Math.abs(improvementPct) < 0.005 ? i18nText('训练模型和基线控制器的误差基本相同。')
+      : improvementPct > 0 ? i18nText('训练模型的跟踪误差比基线低 {value}%。', {value: improvementPct.toFixed(2)})
+        : i18nText('训练模型的跟踪误差比基线高 {value}%。', {value: (-improvementPct).toFixed(2)});
+    const nextStep = (_hasReplay, canDownload) => [
+      change,
+      isBaseline ? (_hasReplay ? i18nText('3D 展示训练模型，视频和交付策略采用基线控制器。') : i18nText('交付沿用基线控制器，未采用训练模型。')) : i18nText('快检只验证流程。'),
+      i18nText('要判断效果，请提升到正式训练（如 50 万–200 万步）。'),
+      canDownload && !isBaseline ? i18nText('下载的模型仅供对照。') : '',
+    ].filter(Boolean).join(' ');
     if (isBaseline) {
       return {
         kind: 'quick-check',
         reasons: [],
-        summaryLead: i18nText('结论：链路快检通过（{value} 步仅验证流程、不判定训练效果；已保底交付{value2}）。', { value: steps.toLocaleString('zh-CN'), value2: policy || i18nText('参考基线') }),
-        nextStep: (hasReplay, canDownload) =>
-          i18nText('结论：链路快检通过（已保底交付{value}，低步数尚未出正式训练效果）。', { value: policy || i18nText('参考基线') }) +
-          i18nText('建议：回到 Workshop 将预算提升到正式训练（如 50 万–200 万步）以获取 PPO 跟踪增益。') +
-          (hasReplay ? i18nText('当前可播放本次回放确认动作。') : '') +
-          (canDownload ? i18nText('可下载基线 ONNX。') : ''),
+        summaryLead: i18nText('链路快检通过。{value} 步仅验证流程，交付策略为{value2}。', { value: steps.toLocaleString('zh-CN'), value2: policy || i18nText('参考基线') }),
+        nextStep,
       };
     }
     const gainNote =
@@ -531,11 +502,7 @@ function referenceVerdict(run, reference) {
       kind: 'quick-check',
       reasons: [],
       summaryLead: i18nText('结论：链路快检通过（{value} 步仅验证流程、不判定正式训练效果{gainNote}；不建议直接当作正式策略上机）。', { value: steps.toLocaleString('zh-CN'), gainNote }),
-      nextStep: (hasReplay, canDownload) =>
-        i18nText('结论：链路快检通过（{value} 步仅验链路{gainNote}）。', { value: steps.toLocaleString('zh-CN'), gainNote }) +
-        i18nText('建议：回到 Workshop 将预算提升到正式训练（如 50 万–200 万步）以获取稳定 PPO 跟踪增益。') +
-        (hasReplay ? i18nText('当前可播放本次回放确认动作。') : '') +
-        (canDownload ? i18nText('交付 ONNX 仅作链路留档。') : ''),
+      nextStep,
     };
   }
   if (isBaseline) {
@@ -575,7 +542,7 @@ function referenceVerdict(run, reference) {
           : i18nText('可查看下方同源评测与训练曲线。')),
     };
   }
-  if (isPpo && improvementPct !== null && improvementPct <= 0.05) {
+  if (reference.policySelection === 'ppo' && improvementPct !== null && improvementPct <= 0.05) {
     return {
       kind: 'no-gain',
       reasons: [],
@@ -600,23 +567,27 @@ function referenceVerdict(run, reference) {
   };
 }
 
-function referenceQualityRows(evidence, composition) {
+function referenceQualityRows(evidence, composition, embedded) {
+  const angle = (v, n) => (embedded ? globalThis.originmanErrorAngle(v) + ' · ' : '') + v.toFixed(n) + ' rad';
   if (!evidence) return [];
   const frameCount = (count) => Number.isSafeInteger(count) && Number.isSafeInteger(evidence.framesExpected)
     ? i18nText('{count}/{framesExpected} 帧', { count, framesExpected: evidence.framesExpected }) : '';
   const rows = [[i18nText('轨迹完成度'), frameCount(evidence.framesEvaluated)]].filter(([, value]) => value);
   if (Number.isSafeInteger(evidence.firstFailedFrame))
     rows.push([i18nText('首个异常帧'), i18nText('第 {firstFailedFrame} 帧', { firstFailedFrame: evidence.firstFailedFrame })]);
+  const deliveredPpo = evidence.policySelection === 'ppo' || (!evidence.policySelection && evidence.selectedCheckpointSteps > 0);
+  const ppoRmse = evidence.ppoTrackingRmseRad ?? (deliveredPpo ? evidence.trackingRmseRad : undefined);
+  const precision = referenceDigits(evidence.zeroResidualRmseRad, ppoRmse);
   const failureReasons = evidence.qualityGatePassed === false ? referenceFailureReasons(evidence) : [];
   if (failureReasons.length) rows.push([i18nText('未通过原因'), failureReasons.join('；')]);
   const measurements = [
     [i18nText('平均关节跟踪误差'), evidence.trackingMaeRad, 4, ' rad'],
     [i18nText('峰值倾角（通过标准 < 32°）'), evidence.maxTiltDeg, 2, '°'],
     [i18nText('末尾偏航（通过标准绝对值 < 5°）'), evidence.finalYawDeg, 2, '°'],
-    [i18nText('交付策略关节跟踪 RMSE'), evidence.trackingRmseRad, 4, ' rad'],
+    [i18nText('交付策略关节跟踪 RMSE'), evidence.trackingRmseRad, precision, ' rad'],
   ];
   for (const [name, value, digits, unit] of measurements) {
-    if (Number.isFinite(value)) rows.push([name, value.toFixed(digits) + unit]);
+    if (Number.isFinite(value)) rows.push([name, unit === ' rad' ? angle(value, digits) : value.toFixed(digits) + unit]);
   }
   const selectedPolicy = referencePolicyLabel(evidence);
   if (selectedPolicy) rows.push([i18nText('已选策略'), selectedPolicy]);
@@ -624,18 +595,16 @@ function referenceQualityRows(evidence, composition) {
   if (compensated) {
     rows.push([i18nText('执行器延迟补偿'), i18nText('提前 {value} ms 发出参考指令', { value: evidence.referenceLeadFrames * 20 })]);
     if (Number.isFinite(evidence.uncompensatedRmseRad))
-      rows.push([i18nText('补偿前的零残差 RMSE'), evidence.uncompensatedRmseRad.toFixed(4) + ' rad']);
+      rows.push([i18nText('补偿前的零残差 RMSE'), angle(evidence.uncompensatedRmseRad, 4)]);
   }
-  const deliveredPpo = selectedPolicy === '本轮 PPO 策略';
-  const ppoRmse = evidence.ppoTrackingRmseRad ?? (deliveredPpo ? evidence.trackingRmseRad : undefined);
   const ppoFrames = evidence.ppoFramesEvaluated ?? (deliveredPpo ? evidence.framesEvaluated : undefined);
   if (Number.isFinite(ppoRmse))
-    rows.push([i18nText('本轮 PPO 候选 RMSE'), [ppoRmse.toFixed(4) + ' rad', frameCount(ppoFrames)].filter(Boolean).join(' · ')]);
+    rows.push([i18nText('本轮 PPO 候选 RMSE'), [angle(ppoRmse, precision), frameCount(ppoFrames)].filter(Boolean).join(' · ')]);
   if (typeof evidence.ppoStabilityPassed === 'boolean')
     rows.push([i18nText('本轮 PPO 候选稳定性'), evidence.ppoStabilityPassed ? i18nText('通过') : i18nText('未通过')]);
   if (Number.isFinite(evidence.zeroResidualRmseRad)) {
     const evaluated = evidence.zeroResidualFramesEvaluated;
-    rows.push([compensated ? i18nText('补偿后的零残差 RMSE') : i18nText('纯参考关节跟踪 RMSE'), [evidence.zeroResidualRmseRad.toFixed(4) + ' rad', frameCount(evaluated)].filter(Boolean).join(' · ')]);
+    rows.push([compensated ? i18nText('补偿后的零残差 RMSE') : i18nText('纯参考关节跟踪 RMSE'), [angle(evidence.zeroResidualRmseRad, precision), frameCount(evaluated)].filter(Boolean).join(' · ')]);
     if (evidence.ppoStabilityPassed === false) {
       rows.push([i18nText('PPO 训练收益'), i18nText('PPO 候选未通过稳定性检查')]);
     } else if (Number.isSafeInteger(evaluated) && evaluated > 0 && evaluated === evidence.framesExpected &&
@@ -650,7 +619,9 @@ function referenceQualityRows(evidence, composition) {
     }
   }
   if (evidence.silentFailure === true || evidence.policySelection === 'reference-baseline') {
-    rows.push([i18nText('静默失败检测'), i18nText('已触发（0% 有效增益 / 保底基线回退，不推荐直接上机）')]);
+    rows.push(evidence.policySelection === 'reference-baseline'
+      ? [i18nText('交付选择'), i18nText('训练模型未入选，沿用基线控制器。不建议直接上机。')]
+      : [i18nText('静默失败检测'), i18nText('已触发（0% 有效增益 / 保底基线回退，不推荐直接上机）')]);
   }
   if (Number.isFinite(evidence.onnxMaxAbsError))
     rows.push([i18nText('ONNX 最大推理差异'), evidence.onnxMaxAbsError.toExponential(2)]);
@@ -664,7 +635,7 @@ function referenceQualityRows(evidence, composition) {
     );
     sections.forEach((section, index) => {
       const metrics = [section.completed ? i18nText('完成') : i18nText('未完成'), section.framesEvaluated + '/' + section.framesExpected + i18nText(' 帧')];
-      if (Number.isFinite(section.trackingRmseRad)) metrics.push('RMSE ' + section.trackingRmseRad.toFixed(4) + ' rad');
+      if (Number.isFinite(section.trackingRmseRad)) metrics.push('RMSE ' + angle(section.trackingRmseRad, 4));
       if (Number.isFinite(section.squatDescentM)) metrics.push(i18nText('下降 {value} mm', { value: (section.squatDescentM * 1000).toFixed(1) }));
       const secName = section.displayName || composition.ranges[index]?.displayName || blockNameById.get(section.id) || section.id;
       rows.push([i18nText('第 {value} 段 · {secName}', { value: (index + 1), secName }), metrics.join(' · ')]);
@@ -681,61 +652,29 @@ function referencePolicyLabel(reference) {
   return '';
 }
 
-function renderReferenceOverview(document, reference) {
-  const cards = document.getElementById('reference-quality-cards');
-  const comparison = document.getElementById('reference-rmse-comparison');
-  if (!cards || !comparison) return;
-  cards.hidden = !reference;
-  comparison.hidden = true;
-  if (!reference) return;
-  const delivered = referencePolicyLabel(reference);
-  text(document, 'reference-frame-count',
-    Number.isSafeInteger(reference.framesEvaluated) && Number.isSafeInteger(reference.framesExpected)
-      ? i18nText('{value} / {value2} 帧', { value: reference.framesEvaluated.toLocaleString('zh-CN'), value2: reference.framesExpected.toLocaleString('zh-CN') }) : '—');
-  text(document, 'reference-peak-tilt',
-    Number.isFinite(reference.maxTiltDeg) ? reference.maxTiltDeg.toFixed(1) + '°' : '—');
-  text(document, 'reference-selected-policy', delivered || i18nText('未注明'));
-  const isPpo = reference.policySelection === 'ppo';
-  const baseline = reference.zeroResidualRmseRad;
-  const ppo = reference.ppoTrackingRmseRad ?? (isPpo ? reference.trackingRmseRad : undefined);
-  const ppoFrames = reference.ppoFramesEvaluated ?? (isPpo ? reference.framesEvaluated : undefined);
-  if (
-    !Number.isFinite(baseline) || baseline <= 0 || !Number.isFinite(ppo) || ppo < 0 ||
-    !Number.isSafeInteger(reference.framesExpected) || reference.framesExpected < 1 ||
-    reference.zeroResidualFramesEvaluated !== reference.framesExpected ||
-    ppoFrames !== reference.framesExpected || reference.ppoStabilityPassed === false ||
-    !(reference.ppoStabilityPassed === true || (isPpo && reference.qualityGatePassed === true))
-  ) return;
-  const max = Math.max(baseline, ppo);
-  for (const [name, value] of [['baseline', baseline], ['ppo', ppo]]) {
-    const meter = document.getElementById('reference-rmse-' + name);
-    meter.max = max;
-    meter.value = value;
-    text(document, 'reference-rmse-' + name + '-value', value.toFixed(4) + ' rad');
-  }
-  const delta = (ppo / baseline - 1) * 100;
-  text(document, 'reference-rmse-delta',
-    Math.abs(delta) < 0.005 ? i18nText('与参考基线基本持平。')
-      : i18nText('同一场景、同一轨迹下，PPO 比基线{value} {value2}%。', { value: delta < 0 ? i18nText('低') : i18nText('高'), value2: Math.abs(delta).toFixed(2) }));
-  comparison.hidden = false;
-}
-
 function renderQuality(document, run) {
   const evidence = danceEvidenceFor(run);
   const tracking = run.taskId === REFERENCE_TASK;
   const referenceMismatch = tracking && referenceEvidenceMismatch(run);
   const reference = tracking && !referenceMismatch ? run.metrics?.originmanReference : null;
-  renderReferenceOverview(document, reference);
   const policy = referencePolicyLabel(reference);
-  const gate = evidence?.qualityGate;
+  renderReferenceOverview(document, reference, policy);
+  const isDance = run.taskId === 'originman-dance' || Boolean(evidence);
+  const generic = !tracking && !isDance;
+  const demo = generic && (run.mock === true || run.evaluation?.replay?.source === 'demo-fixture' || run.metrics?.syntheticData === true);
+  const matchingTask = run.taskId && run.taskEvaluation?.taskId === run.taskId;
+  const gate = generic && !demo && matchingTask && run.status === 'completed'
+    ? run.taskEvaluation.qualityGate
+    : evidence?.qualityGate;
   const passed = tracking ? reference?.qualityGatePassed : typeof evidence?.qualityGatePassed === 'boolean'
     ? evidence.qualityGatePassed
     : typeof gate?.passed === 'boolean'
       ? gate.passed
       : null;
-  const isDance = run.taskId === 'originman-dance' || Boolean(evidence);
-  const gateLabel = tracking ? (policy ? i18nText('交付策略') : i18nText('跟跳评测')) : i18nText('风格门');
+  const gateLabel = generic ? i18nText('任务质量门') : tracking ? (policy ? i18nText('交付策略') : i18nText('跟跳评测')) : i18nText('风格门');
   const trackingVerdict = tracking && reference ? referenceVerdict(run, reference) : null;
+  const score = renderDanceScore(document, run, reference);
+  const simple = ['quick-check', 'passed-improved', 'no-gain', 'baseline-fallback'].includes(trackingVerdict?.kind) && score;
   const verdictTone = referenceMismatch
     ? 'failed'
     : trackingVerdict
@@ -751,14 +690,14 @@ function renderQuality(document, run) {
         : passed === false
           ? 'failed'
           : '';
-  const qualityStatusText = referenceMismatch
+  const qualityStatusText = demo ? i18nText('演示数据') : referenceMismatch
     ? i18nText('评测来源不一致')
     : trackingVerdict?.kind === 'baseline-fallback'
       ? i18nText('保底基线（0% 增益 · 不推荐上机）')
       : trackingVerdict?.kind === 'no-gain'
         ? i18nText('无有效增益（静默失败 · 不推荐上机）')
         : trackingVerdict?.kind === 'quick-check'
-          ? i18nText('快检通过（未达正式预算）')
+          ? reference?.policySelection === 'reference-baseline' ? i18nText('快检完成，沿用基线控制器') : i18nText('快检通过（未达正式预算）')
           : passed === true
             ? i18nText('{gateLabel}通过', { gateLabel })
             : passed === false
@@ -771,7 +710,7 @@ function renderQuality(document, run) {
     if (verdictTone) el.dataset.verdict = verdictTone;
     else delete el.dataset.verdict;
   }
-  text(document, 'quality-summary', tracking
+  text(document, 'quality-summary', simple?.note ?? (tracking
     ? referenceMismatch
       ? i18nText('Worker 回执与本轮训练的参考轨迹或初始站姿不一致。请核对本轮日志与训练配置。')
       : reference
@@ -784,14 +723,20 @@ function renderQuality(document, run) {
           ? i18nText('本轮已完成，平台尚未提供可读取的跟跳评测。')
         : i18nText('同一轨迹的 ONNX 仿真评测将在训练完成后显示。')
     : !isDance
-    ? i18nText('该运行没有舞蹈专用质量门字段。')
+    ? demo
+      ? i18nText('本轮使用模拟或合成数据，不作为策略达标依据。')
+      : passed === true
+        ? i18nText('本轮任务评测通过。部署前仍需核对目标设备和策略。')
+        : passed === false
+          ? i18nText('本轮任务评测未达标。请核对评测指标和失败原因。')
+          : i18nText('暂无与本次任务匹配的质量门结论。请在评测页核对本次运行。')
     : passed === true
       ? i18nText('本次 Run 返回的舞蹈质量门已通过。')
       : passed === false
         ? i18nText('本次 Run 返回的舞蹈质量门未通过；训练完成不等于舞蹈达标。')
         : run.status === 'completed'
           ? i18nText('运行已结束，但没有可核验的舞蹈质量门结果。')
-          : i18nText('运行终态后再读取本次舞蹈质量门结果。'));
+          : i18nText('运行终态后再读取本次舞蹈质量门结果。')));
   const config = danceConfigFor(run);
   const nominal = Array.isArray(evidence?.evaluations)
     ? evidence.evaluations.find((row) => row?.bpm === config?.bpm)?.sections : null;
@@ -807,7 +752,18 @@ function renderQuality(document, run) {
     const label = document.getElementById('quality-summary');
     if (label) label.textContent += summary + next;
   }
-  const rows = tracking ? referenceQualityRows(reference, run.training?.originmanReferenceComposition) : metricRows(evidence);
+  const rows = tracking ? referenceQualityRows(reference, run.training?.originmanReferenceComposition,
+    document.defaultView?.frameElement?.parentElement?.id === 'desk-result-host') : metricRows(evidence);
+  if (generic && typeof passed === 'boolean') {
+    const nominal = run.taskEvaluation.trained?.envelopes?.nominal;
+    if (Number.isFinite(nominal?.successRate)) rows.push([i18nText('标准场景成功率'), String(nominal.successRate)]);
+    if (Number.isFinite(nominal?.successRateCiLow)) rows.push([i18nText('成功率置信下界'), String(nominal.successRateCiLow)]);
+    if (!passed && Array.isArray(gate.errors)) {
+      for (const error of gate.errors.slice(0, 5)) {
+        if (typeof error === 'string') rows.push([i18nText('未达标原因'), error]);
+      }
+    }
+  }
   if (!tracking && evidence?.policySelection === 'reference-baseline')
     rows.push([i18nText('导出策略'), i18nText('参考动作控制器。PPO 本轮未通过全部速度的验收。')]);
   else if (!tracking && evidence?.policySelection === 'ppo' && evidence.referenceGuided)
@@ -827,35 +783,15 @@ function renderQuality(document, run) {
       body.append(row);
     }
   }
+  document.getElementById('run-quality-jump')?.toggleAttribute('hidden',
+    !tracking || run.status !== 'completed' || !trackingVerdict || referenceMismatch);
   text(document, 'run-step-quality', referenceMismatch ? i18nText('评测来源待核对') :
-    passed === true ? i18nText('质量门已通过') : passed === false ? i18nText('质量门未通过') : i18nText('质量证据待核验'));
-}
-
-function referenceDigestMismatch(run) {
-  const expected = run.training?.originmanReferenceSummary?.trajectorySha256;
-  const reported = run.metrics?.originmanReference?.trajectorySha256;
-  return run.taskId === REFERENCE_TASK && expected && reported && expected !== reported;
-}
-
-function referenceStanceMismatch(run) {
-  const expected = run.training?.originmanReferenceComposition?.stanceProfile;
-  return run.taskId === REFERENCE_TASK && run.status === 'completed' && expected &&
-    run.metrics?.originmanReference?.stanceProfile !== expected;
-}
-
-function referenceEvidenceMismatch(run) {
-  return referenceDigestMismatch(run) || referenceStanceMismatch(run);
-}
-
-function verifiedDanceVideo(run) {
-  const evidence = replayEvidenceFor(run);
-  const video = evidence?.video;
-  const policySha = run.artifact?.sha256;
-  const replaySha = evidence?.replay?.sha256;
-  return !referenceEvidenceMismatch(run) && run.status === 'completed' && video?.file === 'dance-replay.mp4' &&
-    SHA256_PATTERN.test(video.sha256 ?? '') && SHA256_PATTERN.test(policySha ?? '') &&
-    video.policySha256 === policySha && SHA256_PATTERN.test(replaySha ?? '') &&
-    video.sourceReplaySha256 === replaySha;
+    trackingVerdict?.kind === 'quick-check' ? reference.policySelection === 'reference-baseline'
+      ? i18nText('快检完成，沿用基线控制器') : i18nText('快检通过，仅验证流程') :
+    trackingVerdict?.kind === 'baseline-fallback' ? i18nText('沿用基线控制器') :
+    trackingVerdict?.kind === 'no-gain' ? i18nText('跟踪误差未改善') :
+    passed === true ? i18nText('仿真评测通过') : passed === false ? i18nText('质量门未通过') : i18nText('质量证据待核验'));
+  if (simple) applyDanceScoreSummary(document, simple, trackingVerdict.meetsStrictGainGate);
 }
 
 function danceVideoUrl(location, run, runId) {
@@ -885,69 +821,27 @@ function danceVideoUrl(location, run, runId) {
 
 function showPlaybackStatus(document, video) {
   if (video.hidden) return;
+  const reference = document.getElementById('replay-section')?.hasAttribute('data-reference-fallback');
   const message = video.error
     ? i18nText('暂时无法加载回放。可刷新重试，持续失败请联系管理员检查原训练资源。')
     : video.ended
-      ? i18nText('本次仿真回放已播完')
+      ? reference ? i18nText('基线视频已播完') : i18nText('本次仿真回放已播完')
       : video.paused
-        ? i18nText('本次视频摘要已核对 · 点击播放')
-        : i18nText('正在播放本次仿真回放');
+        ? reference ? i18nText('基线视频已核对 · 点击播放') : i18nText('本次视频摘要已核对 · 点击播放')
+        : reference ? i18nText('正在播放基线视频') : i18nText('正在播放本次仿真回放');
   text(document, 'replay-status', message);
 }
 
 function showPlaybackTime(document, video) {
   if (video.hidden) return;
-  const format = (value) => Number.isFinite(value) ? value.toFixed(1) + i18nText(' 秒') : '—';
+  const jump = document.getElementById('replay-segment-status');
+  if (jump?.hasAttribute('data-at') && Math.abs(video.currentTime - Number(jump.dataset.at)) > 0.001) {
+    jump.textContent = '';
+    delete jump.dataset.at;
+  }
+  const digits = document.getElementById('dance-pair') ? 2 : 1;
+  const format = (value) => Number.isFinite(value) ? value.toFixed(digits) + i18nText(' 秒') : '—';
   text(document, 'run-video-time', format(video.currentTime) + ' / ' + format(video.duration));
-}
-
-function renderReferenceSegments(document, run, video, available) {
-  const controls = document.getElementById('replay-segment-controls');
-  if (!controls) return;
-  const select = document.getElementById('replay-segment');
-  const seek = document.getElementById('replay-segment-seek');
-  const notice = document.getElementById('replay-segment-status');
-  const evidence = run.metrics?.originmanReference;
-  const ranges = run.training?.originmanReferenceComposition?.ranges ?? [];
-  const blockNameById = new Map(
-    (run.training?.originmanReferenceComposition?.blocks ?? []).map((b) => [b.id, b.displayName || b.id]),
-  );
-  const fps = evidence?.video?.fps;
-  const options = [];
-  if (available && run.taskId === REFERENCE_TASK && fps === 50 && Array.isArray(ranges)) {
-    for (const [index, range] of ranges.entries()) {
-      if (!range || !Number.isSafeInteger(range.from) || !Number.isSafeInteger(range.to) ||
-          range.from < 0 || range.from >= range.to || range.to > evidence.framesExpected ||
-          range.from >= evidence.framesEvaluated || typeof range.id !== 'string') continue;
-      const time = range.from / fps;
-      const option = document.createElement('option');
-      option.value = String(time);
-      option.textContent = i18nText('第 {value} 段 · {value2} · {value3} 秒', { value: index + 1, value2: range.displayName || blockNameById.get(range.id) || range.id, value3: time.toFixed(2) });
-      options.push(option);
-    }
-  }
-  controls.hidden = !options.length;
-  if (!options.length) {
-    select.replaceChildren();
-    seek.onclick = null;
-    notice.textContent = '';
-    return;
-  }
-  const selected = select.value;
-  if (options.map(({ textContent }) => textContent).join('|') !==
-      Array.from(select.options, ({ textContent }) => textContent).join('|')) {
-    select.replaceChildren(...options);
-    if (options.some(({ value }) => value === selected)) select.value = selected;
-  }
-  seek.onclick = () => {
-    const seconds = Number(select.value);
-    if (video.error) {
-      notice.textContent = i18nText('回放暂不可用，请刷新后重试。');
-      return;
-    }
-    video.currentTime = seconds;
-    notice.textContent = i18nText('已跳到 {value} 秒。', { value: seconds.toFixed(2) });
-  };
 }
 
 function renderVideo(document, location, run, runId) {
@@ -962,10 +856,28 @@ function renderVideo(document, location, run, runId) {
   }
   renderReferenceSegments(document, run, video, valid && href);
   const policyNote = document.getElementById('replay-policy-source');
+  const fallback = valid && href && run.metrics?.originmanReference?.policySelection === 'reference-baseline';
+  document.getElementById('replay-section')?.toggleAttribute('data-reference-fallback', Boolean(fallback));
+  const reference = run.metrics?.originmanReference;
+  const step = reference?.selectedCheckpointSteps;
+  const selected = valid && href && reference?.policySelection === 'ppo' && Number.isSafeInteger(step) && step > 0;
+  syncDanceComparison(document, video, selected ? run : null);
+  const section = document.getElementById('replay-section');
+  if (section) {
+    if (selected) section.dataset.evaluatedStep = String(step);
+    else delete section.dataset.evaluatedStep;
+  }
   if (policyNote) {
+    text(document, 'replay-heading', fallback ? i18nText('交付视频 · 基线控制器') : i18nText('交付视频 · 本轮训练模型'));
+    text(document, 'run-replay-jump', fallback ? i18nText('看基线视频') :
+      document.getElementById('dance-pair-toggle')?.hidden === false ? i18nText('训练与参考同步对比') : i18nText('看训练模型视频'));
+    video.setAttribute('aria-label', document.getElementById('replay-heading').textContent);
     const label = referencePolicyLabel(run.metrics?.originmanReference);
     policyNote.hidden = !(valid && href && label);
-    if (!policyNote.hidden) policyNote.textContent = i18nText('本段回放使用{label}。', { label });
+    if (!policyNote.hidden) policyNote.textContent = run.metrics?.originmanReference?.policySelection === 'reference-baseline'
+      ? i18nText('这段视频展示{label}，未采用本轮训练模型。', { label })
+      : selected ? i18nText('评测和视频使用第 {step} 步入选的模型。', { step: step.toLocaleString('zh-CN') })
+      : i18nText('本段回放使用{label}。', { label });
   }
   if (valid && href) {
     if (video.getAttribute('src') !== href.href) {
@@ -982,7 +894,7 @@ function renderVideo(document, location, run, runId) {
     empty.hidden = true;
     showPlaybackStatus(document, video);
     showPlaybackTime(document, video);
-    text(document, 'run-step-replay', i18nText('播放本次仿真回放'));
+    text(document, 'run-step-replay', fallback ? i18nText('对照训练动作与参考动作') : i18nText('播放本次仿真回放'));
     return;
   }
   video.hidden = true;
@@ -1048,7 +960,6 @@ function renderLiveStage(document, run, queue, nowMs) {
   stage.hidden = !activeRun;
   stage.dataset.status = run.status ?? '';
   if (!activeRun) return;
-
   const points = liveProgressPoints(run);
   const lastPoint = points.at(-1);
   const prevPoint = points.length >= 2 ? points.at(-2) : null;
@@ -1060,6 +971,7 @@ function renderLiveStage(document, run, queue, nowMs) {
     Number(run.training?.targetIterations) ||
     0;
   const doneIter = lastPoint ? lastPoint.iteration : 0;
+  stage.dataset.iteration = String(doneIter);
   const budgetSteps = plannedTrainingSteps(run);
   const plannedMaxIter = Number(run.training?.maxIterations) || Number(run.training?.targetIterations) || 0;
   const isResumedTotal = plannedMaxIter > 0 && totalIter > plannedMaxIter;
@@ -1172,6 +1084,8 @@ function renderLiveStage(document, run, queue, nowMs) {
   const envSuffix = Number.isFinite(Number(run.training?.numEnvs)) && Number(run.training.numEnvs) > 0
     ? i18nText(' · {value} 路', { value: Number(run.training.numEnvs) })
     : '';
+  const units = document.getElementById('run-live-metric-steps')?.previousElementSibling;
+  if (units) units.textContent = displayTargetSteps ? i18nText('训练步数 / 预算') : i18nText('并行环境');
   text(
     document,
     'run-live-metric-steps',
@@ -1269,7 +1183,9 @@ function updateSidebarSteps(document, run, hasVerifiedReplay) {
     } else if (run.status === 'cancelling') {
       stepProgress.textContent = i18nText('正在取消训练');
     } else if (run.status === 'completed') {
-      stepProgress.textContent = i18nText('训练已完成');
+      stepProgress.textContent = document.defaultView?.frameElement?.parentElement?.id === 'desk-result-host' &&
+        document.querySelector('#dance-score[data-quick]:not([hidden])')
+        ? i18nText('仅验证流程，跟跳效果待长训验证') : i18nText('训练已完成');
     } else {
       stepProgress.textContent = i18nText('训练{value}', { value: STATUS_LABELS[run.status] ?? i18nText('已结束') });
     }
@@ -1294,6 +1210,12 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
   const visual = document.getElementById('run-reference-visual');
   if (visual) {
     const preset = /^preset:([a-z0-9][a-z0-9_-]{0,63})$/.exec(run.training?.originmanReferenceComposition?.source ?? '');
+    for (const anchor of document.querySelectorAll('.page-subnav a, #run-platform-home, .experiment-brand')) {
+      const url = new URL(anchor.href);
+      if (preset && !referenceEvidenceMismatch(run)) url.searchParams.set('presetId', preset[1]);
+      else url.searchParams.delete('presetId');
+      anchor.href = url.href;
+    }
     visual.hidden = !(preset && SHA256_PATTERN.test(expectedTrajectory ?? '') && !referenceEvidenceMismatch(run));
     if (!visual.hidden) {
       const href = new URL('./originman-reference.html', location.href);
@@ -1309,10 +1231,12 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
     : '—');
   text(document, 'run-reference-file-sha', reference?.referenceSha256 ?? '—');
   const status = STATUS_LABELS[run.status] ?? i18nText('状态待核对');
-  text(document, 'run-title', tracking ? run.training?.originmanReferenceComposition?.displayName || i18nText('OriginMan · 参考轨迹跟跳') : isDance ? i18nText('OriginMan · 本次舞蹈训练') : recovery ? i18nText('OriginMan · 受扰恢复') : i18nText('本次训练运行'));
+  const catalog = globalThis.RDK_WORKBENCH_CATALOG;
+  const motionLabel = catalog?.RDKDINO_TASK_IDS?.includes(run.taskId) ? catalog.ACTION_TASKS[run.taskId]?.label : '';
+  text(document, 'run-title', motionLabel ? 'RDKDino · ' + motionLabel : tracking ? run.training?.originmanReferenceComposition?.displayName || i18nText('OriginMan · 参考轨迹跟跳') : isDance ? i18nText('OriginMan · 本次舞蹈训练') : recovery ? i18nText('OriginMan · 受扰恢复') : i18nText('本次训练运行'));
   text(document, 'run-status', status);
-  text(document, 'run-task', tracking ? i18nText('OriginMan · 参考轨迹跟跳') : isDance ? i18nText('OriginMan · 强化学习舞蹈') : run.taskId ?? run.productId ?? '—');
-  text(document, 'run-engine', run.training?.engine ?? run.training?.algorithm ?? '—');
+  text(document, 'run-task', motionLabel || (tracking ? i18nText('OriginMan · 参考轨迹跟跳') : isDance ? i18nText('OriginMan · 强化学习舞蹈') : run.taskId ?? run.productId ?? '—'));
+  text(document, 'run-engine', motionLabel && run.training?.engine === 'microduck-rl' ? 'RDKDino · microduck-rl' : run.training?.engine ?? run.training?.algorithm ?? '—');
   text(document, 'run-id-label', `Run ${runId}`);
   text(document, 'run-id-detail', runId);
   text(document, 'run-model-id', run.modelId);
@@ -1356,6 +1280,7 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
     download.removeAttribute('href');
   }
   download.hidden = !canDownload;
+  renderModelHubLink(document, runId, canDownload && run.mock === false);
   const cpuBundleDownload = document.getElementById('run-cpu-bundle-download');
   const canCpuBundle =
     canDownload &&
@@ -1371,11 +1296,7 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
         `./api/v1/duck/runs/${encodeURIComponent(runId)}/originman-cpu-bundle`,
         location.href,
       ).href;
-      const steps =
-        run?.metrics?.trainingSteps ??
-        run?.training?.originmanReferenceSummary?.trainingSteps ??
-        run?.training?.originmanReference?.trainingSteps;
-      const isQuick = Number.isFinite(steps) && steps > 0 && steps <= REFERENCE_QUICK_CHECK_MAX_STEPS;
+      const { quick: isQuick } = globalThis.originmanReferenceComparison(run);
       const isSilentNoGain = reference?.policySelection === 'ppo' &&
         (reference?.silentFailure === true ||
           (Number.isFinite(reference?.zeroResidualRmseRad) && reference.zeroResidualRmseRad > 0 &&
@@ -1402,10 +1323,7 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
       run.contractId ?? '',
     );
   if (x5CpuPanel) x5CpuPanel.hidden = !canX5CpuRehearse;
-  const scopeLabelEl = document.getElementById('run-scope-label');
-  if (scopeLabelEl) {
-    scopeLabelEl.textContent = canCpuBundle ? i18nText('仿真 + X5 CPU 部署包') : i18nText('仅仿真');
-  }
+  text(document, 'run-scope-label', canCpuBundle ? i18nText('仅仿真 · 可下载 X5 CPU 包') : i18nText('仅仿真'));
   const x5Commands = document.getElementById('run-x5-commands');
   if (x5Commands && canCpuBundle) {
     const shortId = runId.slice(0, 8);
@@ -1471,7 +1389,7 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
         : run.status === 'completed' && isDance
           ? i18nText('本次舞蹈训练已结束；风格门结果已显示。当前平台没有提供可核验且可播放的本次回放，请查看下方说明。')
           : run.status === 'completed'
-            ? i18nText('本次训练已结束；请查看本次运行结果。')
+            ? i18nText('训练已结束。可查看本轮配置和评测结果。')
             : run.status === 'cancelling'
               ? i18nText('正在等待 Worker 确认停止。')
               : run.status === 'failed'
@@ -1484,7 +1402,119 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
   const config = run.training ?? {};
   const table = document.getElementById('run-config-table');
   const body = document.getElementById('run-config-body');
+  const motion = ['rdkdino-head-motion', 'rdkdino-body-motion', 'rdkdino-motion-discovery', 'rdkdino-command-motion', 'rdkdino-step-recovery', 'rdkdino-adaptive-motion'].includes(run.taskId) && config.motionGoal;
+  const measured = motion && run.mock === false && run.status === 'completed' &&
+    run.metrics?.evaluationEpisodes === 48 && Number.isFinite(run.metrics?.successRate);
+  const dynamic = motion && run.mock===false && run.status==='completed' && run.metrics?.evaluationEpisodes===96
+    ? run.metrics.dynamicSkill : null;
+  const contact = motion && run.mock===false && run.status==='completed' && run.metrics?.evaluationEpisodes===96
+    ? run.metrics.contactSkill : null;
+  const step = run.taskId === 'rdkdino-step-recovery' && run.mock === false && run.status === 'completed' &&
+    run.metrics?.evaluationEpisodes === 384 && run.artifact?.deployable === false &&
+    run.metrics.stepStudy?.gpuSteps === config.numEnvs * config.maxIterations * 1280 &&
+    run.metrics.stepStudy.sha256 === run.artifact.sha256
+    ? run.metrics.stepStudy : null;
+  const command = run.taskId === 'rdkdino-command-motion' && run.mock === false && run.status === 'completed' &&
+    run.metrics?.evaluationEpisodes === 576 && run.artifact?.deployable === false &&
+    run.metrics.commandStudy?.gpuSteps === config.numEnvs * config.maxIterations * 2000 &&
+    run.metrics.commandStudy.sha256 === run.artifact.sha256
+    ? run.metrics.commandStudy : null;
+  const motionTargets = config.motionTargets ?? (measured ? run.metrics.motionSkill?.targets : undefined);
+  const effectLabels = motion && /^E[12]:/u.test(motion) ? [
+    i18nText('降低'), i18nText('左转头'), i18nText('抬头'), i18nText('左歪头'), i18nText('抬颈'),
+  ] : null;
+  const negativeLabels = [i18nText('降低'), i18nText('右转头'), i18nText('低头'), i18nText('右歪头'), i18nText('收颈')];
+  const extendedMotion=motion && motion.startsWith('E2:');
+  const extraAxes=extendedMotion?[[i18nText('身体前倾'),i18nText('身体后仰')], [i18nText('身体左倾'),i18nText('身体右倾')], [i18nText('身体左转'),i18nText('身体右转')], [i18nText('左髋外旋'),i18nText('左髋内旋')], [i18nText('左髋外展'),i18nText('左髋内收')], [i18nText('左髋后摆'),i18nText('左髋前摆')], [i18nText('屈左膝'),i18nText('伸左膝')], [i18nText('左踝前屈'),i18nText('左踝后伸')], [i18nText('右髋外旋'),i18nText('右髋内旋')], [i18nText('右髋外展'),i18nText('右髋内收')], [i18nText('右髋后摆'),i18nText('右髋前摆')], [i18nText('屈右膝'),i18nText('伸右膝')], [i18nText('右踝前屈'),i18nText('右踝后伸')]]:[];
+  const sequence=commandStages(motion);
+  const displayMotion = sequence ? sequence.join(' → ') : effectLabels ? motion.slice(extendedMotion?5:3).split(';').map(stage => {
+    const fields = stage.split(',');
+    const names = [i18nText('原高度'), i18nText('正前'), i18nText('平视'), i18nText('不歪头'), i18nText('颈部回正')];
+    if(extendedMotion){
+      const parts=fields.slice(1).map(cell=>{
+        if(cell==='*')return i18nText('全身回正');
+        const [j,v]=cell.split('=').map(Number);
+        if(v===0 && names[j])return names[j];
+        const label=j<5 ? (v>0?effectLabels[j]:negativeLabels[j]) : extraAxes[j-5]?.[Number(v<0)];
+        return label+' '+Math.abs(v)+(j?'°':' mm');
+      });
+      return parts.join(' + ')+' · '+fields[0]+'00 ms';
+    }
+    const effects = fields.slice(0,5).flatMap((v,i) => v==='_' ? [] : Number(v)===0 ? [names[i]] :
+      [(Number(v)>0 ? effectLabels[i] : negativeLabels[i]) + ' ' + Math.abs(Number(v)) + (i ? '°' : ' mm')]);
+    return effects.join(' + ') + ' · ' + fields[5] + ' ms';
+  }).join(' → ') : motion;
+  const support = supportRows(run,config);
+  if ((sequence || effectLabels) && !evidenceMessage && run.status==='completed') {
+    const effect = support.length>1 && (sequence ? run.metrics?.universalStudy : run.metrics?.effectStudy);
+    text(document, 'run-next-action', !effect
+      ? i18nText('训练已完成，缺少匹配的验收证据。')
+      : effect.heads>0
+        ? i18nText('仿真中发生头部触地，未通过验收。禁止部署。')
+        : effect.passed
+          ? i18nText('已通过仿真验收，仅供仿真使用。')
+          : i18nText('仿真验收未达标。请查看常规与压力测试结果。'));
+  }
   const configRows = [
+    [i18nText('仿真目标'), displayMotion || undefined],
+    ...support,
+    ...(step ? [
+      [i18nText('迈步恢复仿真验收'), step.passed ? i18nText('已通过四组仿真验收') : i18nText('未达标')],
+      [i18nText('前推与后推策略'), step.modes.join(' / ')],
+      [i18nText('强后推保护'), step.emergency ? i18nText('启用') : i18nText('关闭')],
+      [i18nText('验收顺序'), i18nText('5 ms 常规与扰动、2.5 ms 常规与扰动。每种推力每组 12 次，单脚与站立每组各 24 次。')],
+      ...[i18nText('前推 2.4 N'), i18nText('前推 4.8 N'), i18nText('后推 2.4 N'), i18nText('后推 4.8 N')].map((name, i) => [
+        name, i18nText('受扰后恢复 {r}，其中迈步 {s}，另有直接扛住 {n}', {
+          r: step.recovered[i].join(' / '), s: step.stepped[i].join(' / '), n: step.resisted[i].join(' / '),
+        }),
+      ]),
+      [i18nText('单脚保持 5 秒'), step.balance.join(' / ')],
+      [i18nText('稳定站立'), step.stand.join(' / ')],
+      [i18nText('头部触地次数'), String(step.heads)],
+      [i18nText('GPU 物理仿真步数'), String(step.gpuSteps)],
+    ] : []),
+    ...(command ? [
+      [i18nText('统一控制器仿真验收'), command.passed ? i18nText('已通过四组仿真验收') : i18nText('未达标')],
+      [i18nText('验收顺序'), i18nText('5 ms 常规与扰动、2.5 ms 常规与扰动。每组 24 次，四组均至少通过 23 次。')],
+      ...[i18nText('稳定站立'), i18nText('连续行走'), i18nText('行走转向'), i18nText('单脚平衡'),
+        i18nText('失衡后恢复'), i18nText('站稳、前进、转向、停下')].map((name, i) => [name, command.counts[i].join(' / ')]),
+      [i18nText('96 次推力测试'), i18nText('明显受扰 {n} 次，直接扛住并保持稳定 {m} 次', { n: command.disturbed, m: command.resisted })],
+      [i18nText('头部触地次数'), String(command.heads)],
+      [i18nText('GPU 物理仿真步数'), String(command.gpuSteps)],
+    ] : []),
+    ...(contact ? [
+      [i18nText('反馈控制'), contact.passed?i18nText('已通过四组仿真验收'):i18nText('未达标')],
+      [i18nText('验收顺序'),i18nText('5 ms 常规与扰动、2.5 ms 常规与扰动。每组 24 次，四组均至少通过 23 次。')],
+      [i18nText('稳定完成'),contact.stable.join(' / ')],
+      [contact.goal==='walk'?i18nText('连续行走'):i18nText('单脚平衡'),contact.counts.join(' / ')],
+      [i18nText('全部测试中位数'),contact.goal==='walk'?i18nText('{n} 步 · 前进 {mm} 毫米',{n:contact.medianSteps,mm:contact.medianMm.toFixed(1)}):contact.medianSeconds.toFixed(3)+' s'],
+      ...(contact.recovery ? [
+        [i18nText('受扰恢复验收'), i18nText('10 秒 · 四向推力 0.45 N · 持续 100 毫秒')],
+        [i18nText('推力前已达标'),contact.recovery.preReady.join(' / ')],
+        [i18nText('恢复用时中位数（仅成功）'),contact.recovery.medianDelay===null?'—':contact.recovery.medianDelay.toFixed(3)+' s'],
+        [i18nText('推力后表现中位数'),contact.goal==='walk'?i18nText('{n} 步 · 前进 {mm} 毫米',{n:contact.recovery.postSteps,mm:contact.recovery.postMm.toFixed(1)}):contact.recovery.postSeconds.toFixed(3)+' s'],
+        [i18nText('末轮扰动难度'),Math.round(contact.recovery.level*100)+'%'],
+      ] : []),
+      [i18nText('GPU 物理仿真步数'), String(contact.gpuSteps)],
+      [i18nText('接触预测均方误差'),contact.contactMse.toFixed(4)],
+    ] : []),
+    ...(dynamic ? [
+      [i18nText('动态技能'),dynamic.passed?i18nText('已达稳定性要求，仅仿真'):i18nText('未入库，请检查稳定性、触地与动作幅度')],
+      [i18nText('探索参考'),i18nText('本次参考了 {n} 条历史动态技能',{n:dynamic.archiveSize})],
+      [i18nText('各阶段时长'),dynamic.frames.map(n=>(n/50).toFixed(2)+' s').join(' + ')+' + '+i18nText('末段观察 0.60 秒')],
+      [i18nText('验收顺序'),i18nText('5 ms 常规与扰动、2.5 ms 常规与扰动。每组 24 次，四组均至少通过 23 次。')],
+      [i18nText('稳定完成'),dynamic.stable.join(' / ')],
+      ...[i18nText('迈步'),i18nText('转身'),i18nText('单脚平衡')].map((label,i)=>[
+        label,dynamic.counts.map(group=>group[i]).join(' / ')+' · '+(dynamic.passed&&dynamic.counts.every(group=>group[i]>=23)?i18nText('达标'):i18nText('未达标'))]),
+    ] : []),
+    [i18nText('技能来源'), config.motionSources?.map(s=>s.runId.slice(0,8)+' · '+i18nText('阶段')+' '+(s.index+1)).join(' / ')],
+    ...(Array.isArray(motionTargets) ? motionTargets.map(([depth,yaw,pitch,roll,ticks],i) =>
+      [i18nText('阶段') + ' ' + (i+1), i18nText('下蹲 {depth} mm · 偏航 {yaw}° · 仰角 {pitch}° · 歪头 {roll}° · 保持 {hold} s（左、上为正）',
+        {depth,yaw,pitch,roll,hold:ticks/10})]) : []),
+    [i18nText('备选动作'), config.motionDynamics || sequence || effectLabels ? undefined : run.taskId === 'rdkdino-adaptive-motion' ? i18nText('多算法搜索与仿真复核') : run.taskId === 'rdkdino-step-recovery' ? i18nText('交叉熵搜索与落脚点规划') : motion ? (config.motionWorldModel ? i18nText('世界模型预测后仿真复核') : i18nText('固定幅度仿真对照')) : undefined],
+    [i18nText('整段动作验收'), measured ? i18nText('两组各 24 次，较低成功率 {rate}%，每组须达到 95%。仅限仿真。', {
+      rate: (100 * run.metrics.successRate).toFixed(2),
+    }) : undefined],
     [i18nText('算法'), config.algorithm],
     [i18nText('参考来源'), config.originmanReferenceComposition?.displayName],
     [i18nText('参考配方'), config.originmanReferenceComposition?.source],
@@ -1509,6 +1539,7 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
   ].filter(([, value]) => value != null && value !== '');
   if (body && table) {
     body.replaceChildren();
+    body.classList?.toggle('effect-results', Boolean(sequence || effectLabels));
     table.hidden = configRows.length === 0;
     for (const [name, value] of configRows) {
       const row = document.createElement('tr');
@@ -1522,6 +1553,7 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
   }
   renderDance(document, run);
   renderQuality(document, run);
+  renderRecoveryReview(document, run);
   renderDanceReferenceLinks(document, run, SECTION_LABELS);
   if (tracking) text(document, 'run-kind', i18nText('OriginMan · 参考轨迹仿真'));
   drawCheckpointRmseCurve(document, run);
@@ -1551,12 +1583,22 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
       );
     }
   }
-  updateSidebarSteps(document, run, hasVerifiedReplay);
-  text(
-    document,
-    'run-connection-status',
-    isActiveStatus(run.status) ? i18nText('实时监控中 · 自动刷新') : i18nText('已连接并定位到本次 Run'),
-  );
+  const walkReady = document.getElementById('run-walk-replay')?.hidden === false;
+  if (walkReady) {
+    text(document, 'run-next-action', walkReviewAdvice(globalThis.DinoWalkControls.track(run.metrics.dinoWalk, document.getElementById('walk-preview-mode')?.dataset.speed), document.getElementById('walk-preview-raw')?.getAttribute('aria-pressed') === 'true'));
+    const walk = run.metrics.dinoWalk;
+    const checked = walk.guidance || walk.selection;
+    text(document, 'run-step-replay', i18nText('步行回放已就绪'));
+    const misses = checked?.passed === false && walk.after.length === 3 &&
+      walk.after.every(c => !c.fell && Number.isFinite(c.yawDeg))
+      ? walk.after.filter(c => Math.abs(c.yawDeg) > 8) : [];
+    const speed = [i18nText('低速'), i18nText('中速'), i18nText('高速')][walk.after.indexOf(misses[0])];
+    text(document, 'run-step-quality', misses.length === 1 && walk.guidance
+      ? i18nText('三档总评 · {speed}未通过', {speed}) : !checked ? i18nText('已测三档速度')
+        : checked.passed === true ? i18nText('总评 · 通过直行复验') : i18nText('总评 · 未通过直行复验'));
+  }
+  updateSidebarSteps(document, run, hasVerifiedReplay || walkReady);
+  text(document, 'run-connection-status', isActiveStatus(run.status) ? i18nText('实时监控中 · 自动刷新') : i18nText('已同步'));
   const view = document.defaultView;
   if (view) {
     view.__rdkLatestRunDetail = { run, runId };
@@ -1564,168 +1606,6 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
       view.dispatchEvent(new view.CustomEvent('rdk:run-detail-updated', { detail: { run, runId } }));
     }
   }
-}
-
-function drawSimpleSeriesSvg(
-  document,
-  svg,
-  points,
-  {
-    lineClass,
-    unit,
-    limitValue = null,
-    limitClass = 'telemetry-limit-line',
-    limitLabel = null,
-    maxFloor = 0.01,
-    xFormatter = (x) => `${x.toFixed(1)}s`,
-  } = {},
-) {
-  if (!svg) return;
-  const ns = 'http://www.w3.org/2000/svg';
-  const el = (tag, attrs = {}, textContent = '') => {
-    const node = document.createElementNS(ns, tag);
-    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
-    if (textContent) node.textContent = textContent;
-    return node;
-  };
-  svg.replaceChildren();
-  if (!points.length) return;
-  const w = 720, h = 180, padL = 58, padR = 16, padT = 16, padB = 28;
-  const plotW = w - padL - padR, plotH = h - padT - padB;
-  const xMin = points[0].x, xMax = Math.max(xMin + 1e-6, points[points.length - 1].x);
-  const rawMax = Math.max(maxFloor, ...points.map((p) => p.y), limitValue ?? 0);
-  const yMax = rawMax * 1.12;
-  const sx = (x) => (points.length === 1 ? padL + plotW / 2 : padL + ((x - xMin) / (xMax - xMin)) * plotW);
-  const sy = (y) => padT + plotH - (Math.max(0, y) / yMax) * plotH;
-  svg.append(
-    el('line', { x1: padL, y1: padT, x2: padL, y2: padT + plotH, class: 'reward-axis' }),
-    el('line', { x1: padL, y1: padT + plotH, x2: padL + plotW, y2: padT + plotH, class: 'reward-axis' }),
-    el('text', { x: padL - 6, y: padT + 4, 'text-anchor': 'end', class: 'reward-label' }, yMax.toFixed(yMax < 1 ? 3 : 1) + unit),
-    el('text', { x: padL - 6, y: padT + plotH + 4, 'text-anchor': 'end', class: 'reward-label' }, '0' + unit),
-    el('text', {
-      x: points.length === 1 ? (padL + plotW / 2).toFixed(1) : padL,
-      y: h - 6,
-      ...(points.length === 1 ? { 'text-anchor': 'middle' } : {}),
-      class: 'reward-label',
-    }, xFormatter(xMin)),
-    ...(points.length > 1
-      ? [el('text', { x: padL + plotW, y: h - 6, 'text-anchor': 'end', class: 'reward-label' }, xFormatter(xMax))]
-      : []),
-  );
-  if (limitValue !== null && limitValue <= yMax) {
-    const ly = sy(limitValue);
-    svg.append(
-      el('line', { x1: padL, y1: ly.toFixed(1), x2: padL + plotW, y2: ly.toFixed(1), class: limitClass }),
-      el(
-        'text',
-        { x: padL + plotW - 4, y: Math.max(padT + 12, ly - 4).toFixed(1), 'text-anchor': 'end', class: 'reward-label' },
-        limitLabel ?? i18nText('上限 {limitValue}{unit}', { limitValue, unit }),
-      ),
-    );
-  }
-  // Min-max bucket decimation preserves brief spikes/peaks even on 1,500+ frame dances
-  let sampled;
-  if (points.length <= 360) {
-    sampled = points;
-  } else {
-    sampled = [points[0]];
-    const inner = points.slice(1, -1);
-    const buckets = 178;
-    const bucketSize = inner.length / buckets;
-    for (let b = 0; b < buckets; b++) {
-      const start = Math.floor(b * bucketSize);
-      const end = Math.min(inner.length, Math.floor((b + 1) * bucketSize));
-      if (start >= end) continue;
-      let minIdx = start;
-      let maxIdx = start;
-      for (let i = start + 1; i < end; i++) {
-        if (inner[i].y < inner[minIdx].y) minIdx = i;
-        if (inner[i].y > inner[maxIdx].y) maxIdx = i;
-      }
-      if (minIdx === maxIdx) {
-        sampled.push(inner[minIdx]);
-      } else if (minIdx < maxIdx) {
-        sampled.push(inner[minIdx], inner[maxIdx]);
-      } else {
-        sampled.push(inner[maxIdx], inner[minIdx]);
-      }
-    }
-    sampled.push(points[points.length - 1]);
-  }
-  if (sampled.length > 1) {
-    const d = sampled.map((p, i) => `${i === 0 ? 'M' : 'L'}${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`).join(' ');
-    svg.append(el('path', { d, class: lineClass }));
-  }
-  if (sampled.length <= 24) {
-    for (const p of sampled) {
-      const dot = el('circle', {
-        cx: sx(p.x).toFixed(1),
-        cy: sy(p.y).toFixed(1),
-        r: '3.4',
-        class: p.failed ? 'telemetry-point-failed' : 'reward-point',
-      });
-      const valText = p.y < 1 ? p.y.toFixed(4) : p.y.toFixed(1);
-      dot.append(el('title', {}, `${xFormatter(p.x)} · ${valText}${unit}${p.failed ? i18nText('（未达标）') : ''}`));
-      svg.append(dot);
-    }
-  }
-}
-
-function drawSectionBarChartSvg(document, svg, items, { barClass, unit, limitValue = null, maxFloor = 0.01 } = {}) {
-  if (!svg) return;
-  const ns = 'http://www.w3.org/2000/svg';
-  const el = (tag, attrs = {}, textContent = '') => {
-    const node = document.createElementNS(ns, tag);
-    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
-    if (textContent) node.textContent = textContent;
-    return node;
-  };
-  svg.replaceChildren();
-  if (!items.length) return;
-  const w = 720, h = 180, padL = 58, padR = 16, padT = 22, padB = 30;
-  const plotW = w - padL - padR, plotH = h - padT - padB;
-  const rawMax = Math.max(maxFloor, ...items.map((p) => p.y), limitValue ?? 0);
-  const yMax = rawMax * 1.15;
-  const sy = (y) => padT + plotH - (Math.max(0, y) / yMax) * plotH;
-  svg.append(
-    el('line', { x1: padL, y1: padT, x2: padL, y2: padT + plotH, class: 'reward-axis' }),
-    el('line', { x1: padL, y1: padT + plotH, x2: padL + plotW, y2: padT + plotH, class: 'reward-axis' }),
-    el('text', { x: padL - 6, y: padT + 4, 'text-anchor': 'end', class: 'reward-label' }, yMax.toFixed(yMax < 1 ? 3 : 1) + unit),
-    el('text', { x: padL - 6, y: padT + plotH + 4, 'text-anchor': 'end', class: 'reward-label' }, '0' + unit),
-  );
-  if (limitValue !== null && limitValue <= yMax) {
-    const ly = sy(limitValue);
-    svg.append(
-      el('line', { x1: padL, y1: ly.toFixed(1), x2: padL + plotW, y2: ly.toFixed(1), class: 'telemetry-limit-line' }),
-      el('text', { x: padL + plotW - 4, y: Math.max(padT + 12, ly - 4).toFixed(1), 'text-anchor': 'end', class: 'reward-label' }, i18nText('上限 {limitValue}{unit}', { limitValue, unit })),
-    );
-  }
-  const slotW = plotW / items.length;
-  const barW = Math.min(72, Math.max(16, slotW * 0.48));
-  const compactAxis = items.length >= 4;
-  items.forEach((item, idx) => {
-    const cx = padL + slotW * (idx + 0.5);
-    const yTop = sy(item.y);
-    const barH = Math.max(2, padT + plotH - yTop);
-    const valLabel = item.y < 1 ? item.y.toFixed(4) : item.y.toFixed(1);
-    const shortAxisLabel = compactAxis
-      ? item.shortLabel || (item.label.length > 8 ? `${item.label.slice(0, 7)}…` : item.label)
-      : item.label;
-    const rect = el('rect', {
-      x: (cx - barW / 2).toFixed(1),
-      y: yTop.toFixed(1),
-      width: barW.toFixed(1),
-      height: barH.toFixed(1),
-      rx: '4',
-      class: barClass,
-    });
-    rect.append(el('title', {}, `${item.label} · ${valLabel}${unit}`));
-    svg.append(
-      rect,
-      el('text', { x: cx.toFixed(1), y: Math.max(padT + 10, yTop - 5).toFixed(1), 'text-anchor': 'middle', class: 'reward-label' }, `${valLabel}${unit}`),
-      el('text', { x: cx.toFixed(1), y: h - 8, 'text-anchor': 'middle', class: 'reward-label' }, shortAxisLabel),
-    );
-  });
 }
 
 function drawCheckpointRmseCurve(document, run) {
@@ -1881,15 +1761,92 @@ export async function startRunDetail({
   }
   text(document, 'run-id-label', `Run ${runId}`);
   text(document, 'run-id-detail', runId);
+  const review = document.getElementById('run-review');
+  const reviewAgent = document.getElementById('run-review-agent');
+  const reviewCopy = document.getElementById('run-review-copy');
+  const language = document.querySelector('body > [data-i18n-switch]');
+  if (language) document.querySelector('.experiment-header [data-theme-toggle]')?.before(language);
+  const shareButton = document.getElementById('run-review-share');
+  async function shareRun() {
+    const { sharePractice } = await import('./practice-share.mjs');
+    await sharePractice(shareButton, document.getElementById('run-shared'), { kind: 'run', runId });
+  }
+  shareButton?.addEventListener('click', shareRun);
+  const draft = document.getElementById('run-review-draft');
+  function syncReview(run) {
+    const robot = run?.productId || ['originman','rdkdino'].find(id => run?.taskId?.startsWith(id + '-'));
+    const desk = ['rdkdino', 'originman'].includes(robot);
+    document.body.classList.toggle('desk-result', desk);
+    document.getElementById('run-demo-hint')?.toggleAttribute('hidden', run?.mock !== true);
+    document.getElementById('run-back-to-history')?.toggleAttribute('hidden', !desk);
+    renderWalkOutcome(document, robot === 'rdkdino' ? run : null);
+    for (const link of document.querySelectorAll('.page-subnav a, #run-platform-home, #run-back-to-history, .experiment-brand')) {
+      const url = new URL(link.href);
+      if (robot) url.searchParams.set('robot', robot);
+      else url.searchParams.delete('robot');
+      link.href = url.href;
+    }
+    text(document, 'run-sim-link', robot === 'originman' ? i18nText('课堂') : i18nText('仿真'));
+    if (!review) return;
+    review.hidden = !run;
+    if (!run) {
+      renderRecoveryReview(document, null);
+      reviewAgent.removeAttribute('href');
+      draft.hidden = true;
+      draft.value = '';
+      text(document, 'run-review-status', '');
+      return;
+    }
+    const url = new URL('./', location.href);
+    if (robot) url.searchParams.set('robot', robot);
+    url.searchParams.set('reviewRun', runId);
+    reviewAgent.href = url.href;
+  }
+  async function copyReview() {
+    if (!lastRun || review.hidden) return;
+    const prompt = i18nText('请用 rdk_training_status 只读查询 runId={runId}。核对完整 ID，区分模拟数据、训练状态和评测结论，引用指标并建议下一步。如有 recoveryAdvice，先查 course 的课程覆盖和 fullGrid 全量统计，区分未起身和再次倒地。勿用 examples 推断整组指标。分开报告原策略和连续动作实测结果，核对备选的头部载荷，提出只改变一个变量的复测方案。不要用备选改写原成绩。查不到就停止，不要改查其他运行、提交训练或操作设备。', { runId });
+    try {
+      await document.defaultView.navigator.clipboard.writeText(prompt);
+      if (disposed || review.hidden) return;
+      draft.hidden = true;
+      text(document, 'run-review-status', i18nText('已复制，请粘贴到已连接学习平台插件的对话中。'));
+    } catch {
+      if (disposed || review.hidden) return;
+      draft.value = prompt;
+      draft.hidden = false;
+      draft.select();
+      text(document, 'run-review-status', i18nText('请手动复制下方请求，粘贴到插件对话中。'));
+    }
+  }
+  reviewCopy?.addEventListener('click', copyReview);
   const video = document.getElementById('run-video');
   const referenceContent = document.getElementById('reference-run-content');
   const detailContent = referenceContent ?? document.getElementById('run-detail-content');
   const videoSpeed = document.getElementById('run-video-speed');
-  const playbackEvents = ['playing', 'pause', 'ended', 'error'];
+  const jump = document.getElementById('run-replay-jump');
+  const playVerified = () => {
+    if (!video || video.hidden || !video.getAttribute('src')) return;
+    const pair = document.getElementById('dance-pair-toggle');
+    if (pair && !pair.hidden && pair.getAttribute('aria-pressed') !== 'true') pair.click();
+    video.focus({ preventScroll: true });
+    const scrubber = document.querySelector('#reference-3d-comparison[open]:not([data-other-checkpoint]) .run-live-3d-scrubber[data-paused-at]');
+    if (scrubber && pair && !pair.hidden) {
+      const seconds = Number(scrubber.dataset.pausedAt);
+      delete scrubber.dataset.pausedAt;
+      if (Number.isFinite(seconds) && seconds >= 0) {
+        video.pause();
+        video.currentTime = seconds;
+        return;
+      }
+    }
+    video.play()?.catch(() => text(document, 'replay-status', i18nText('请点击视频的播放键继续。')));
+  };
+  jump?.addEventListener('click', playVerified);
+  const playbackEvents = ['playing', 'pause', 'ended', 'seeked', 'error'];
   const onPlayback = () => showPlaybackStatus(document, video);
   for (const event of playbackEvents) video?.addEventListener(event, onPlayback);
   const onPlaybackTime = () => showPlaybackTime(document, video);
-  for (const event of ['loadedmetadata', 'timeupdate']) video?.addEventListener(event, onPlaybackTime);
+  for (const event of ['loadedmetadata', 'seeking', 'timeupdate']) video?.addEventListener(event, onPlaybackTime);
   const onVideoSpeed = () => { video.playbackRate = Number(videoSpeed.value); };
   videoSpeed?.addEventListener('change', onVideoSpeed);
   const requestUrl = new URL(`./api/v1/duck/runs/${encodeURIComponent(runId)}`, location.href).toString();
@@ -3196,6 +3153,11 @@ export async function startRunDetail({
       setOptimizeStatus(i18nText('当前运行缺少可复用的参考轨迹绑定，请点击右侧按钮回到工作台重新编排训练。'));
       return;
     }
+    const view = document.defaultView;
+    if (view?.frameElement?.parentElement?.id === 'desk-result-host' &&
+        !view.confirm(i18nText('将使用原训练机，从本轮保存的权重继续训练 {steps} 步。现在提交吗？', {
+          steps: trainingSteps.toLocaleString('zh-CN'),
+        }))) return;
     resumeTrainButton.disabled = true;
     setOptimizeStatus(i18nText('正在基于本轮权重（{checkpointId}）提交 +{value} 步断点续训…', { checkpointId: resumeFrom.checkpointId, value: trainingSteps.toLocaleString('zh-CN') }));
     try {
@@ -3414,12 +3376,11 @@ export async function startRunDetail({
         i18nText('本轮出现失稳或失败，推荐点「按失稳/倾角诊断生成稳态编排」自动降速、拉长过渡并避开高危动作后再启动新一轮训练。'),
       );
     } else if (verdict?.kind === 'quick-check' || verdict?.kind === 'baseline-fallback' || verdict?.kind === 'no-gain') {
-      text(document, 'run-optimize-badge', i18nText('推荐断点续训提增益'));
-      text(
-        document,
-        'run-optimize-lead',
-        i18nText('当前尚未达到正式真机跟踪增益门槛（RMSE 降幅 ≥ 25%），点击「从当前权重断点续训」直接加步数优化，无需重头编排。'),
-      );
+      const quick = verdict.kind === 'quick-check';
+      text(document, 'run-optimize-badge', quick ? i18nText('快检后如何训练') : i18nText('可续训压低误差'));
+      text(document, 'run-optimize-lead', quick
+        ? i18nText('第一次正式训练，建议用原动作从头训练。若要沿用本轮训练权重，再选下方的断点续训。')
+        : i18nText('断点续训会沿用本轮训练权重并增加步数，目标是将全程误差降低至少 25%。'));
     } else {
       text(document, 'run-optimize-badge', verdict?.meetsStrictGainGate ? i18nText('已达真机门槛 · 可继续精调') : i18nText('可续训压低误差'));
       text(
@@ -3597,9 +3558,12 @@ export async function startRunDetail({
       }
       if (!response.ok) {
         if ([401, 403, 404, 409].includes(response.status)) active = false;
+        if ([401, 403, 404].includes(response.status)) syncReview(null);
         if (detailContent && [401, 403, 404].includes(response.status)) {
           detailContent.hidden = true;
           lastRun = undefined;
+          renderDanceScore(document, {}, null);
+          if (video) syncDanceComparison(document, video, null);
           if (referenceContent) text(document, 'run-title', i18nText('OriginMan · 跟跳结果'));
           const jump = document.getElementById('run-replay-jump');
           if (jump) jump.hidden = true;
@@ -3637,12 +3601,14 @@ export async function startRunDetail({
       }
       const run = payload?.run;
       if (!run || run.id !== runId) {
+        syncReview(null);
         active = false;
         throw new Error(i18nText('平台返回的运行记录与链接中的 Run ID 不一致。'));
       }
       if (run.status !== 'queued' || run.computeResourceId !== lastRun?.computeResourceId) clearQueueAlternative();
       const previousRun = lastRun;
       lastRun = run;
+      syncReview(run);
       if (detailContent) detailContent.hidden = false;
       active = ['queued', 'running', 'cancelling', 'ready'].includes(run.status);
       if (error) error.hidden = true;
@@ -3725,6 +3691,8 @@ export async function startRunDetail({
       if (timer !== null) clearTimeoutImpl(timer);
       timer = null;
       document.removeEventListener('visibilitychange', onVisibility);
+      reviewCopy?.removeEventListener('click', copyReview);
+      shareButton?.removeEventListener('click', shareRun);
       refreshButton?.removeEventListener('click', refreshRun);
       liveRefreshButton?.removeEventListener('click', refreshRun);
       queueButton?.removeEventListener('click', checkQueueWorkers);
@@ -3761,8 +3729,9 @@ export async function startRunDetail({
       telemetryLoadButton?.removeEventListener('click', onTelemetryLoadClick);
       if (replayTimer !== null) clearTimeoutImpl(replayTimer);
       for (const event of playbackEvents) video?.removeEventListener(event, onPlayback);
-      for (const event of ['loadedmetadata', 'timeupdate']) video?.removeEventListener(event, onPlaybackTime);
+      for (const event of ['loadedmetadata', 'seeking', 'timeupdate']) video?.removeEventListener(event, onPlaybackTime);
       videoSpeed?.removeEventListener('change', onVideoSpeed);
+      jump?.removeEventListener('click', playVerified);
     },
   };
 }

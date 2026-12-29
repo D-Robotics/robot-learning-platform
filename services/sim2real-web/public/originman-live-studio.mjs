@@ -63,6 +63,7 @@ export function mountOriginmanLiveStudio({
   if (!container || container.dataset.originmanLiveStudioMounted === '1') return null;
   container.dataset.originmanLiveStudioMounted = '1';
 
+  const inWorkbench = Boolean(container.closest?.('#originman-live-tools'));
   const engine = createOriginmanSandboxEngine();
   let backendMode = 'sandbox'; // 'sandbox' | 'mujoco'
   let mujocoAvailable = false;
@@ -99,12 +100,17 @@ export function mountOriginmanLiveStudio({
   const canvas = el(doc, 'canvas', {
     className: 'originman-sim-canvas',
     tabIndex: 0,
+    title: tr('拖动旋转，按住 Shift 滚动缩放'),
     'aria-label': tr('OriginMan 3D 实时仿真画布（点击后可用 WASD 与动作快捷键操控）'),
   });
+  canvas.addEventListener('wheel', event => {
+    if (!event.shiftKey) event.stopImmediatePropagation();
+  }, { capture: true, passive: true });
   const stageFallback = el(doc, 'p', {
     className: 'originman-creative-fallback',
-    hidden: true,
-    text: tr('正在初始化 OriginMan 3D 仿真舞台…'),
+    hidden: !inWorkbench,
+    role: 'status',
+    text: inWorkbench ? tr('正在准备机器人…') : tr('正在初始化 OriginMan 3D 仿真舞台…'),
   });
   const hudPill = el(doc, 'div', {
     className: 'originman-sim-hud-pill',
@@ -127,7 +133,7 @@ export function mountOriginmanLiveStudio({
     stageFallback,
     hudPill,
     recPill,
-    keyHint,
+    inWorkbench ? null : keyHint,
   );
 
   const teleopDock = mountOriginmanLiveTeleopDock({
@@ -161,7 +167,7 @@ export function mountOriginmanLiveStudio({
   const demoBtn = el(doc, 'button', {
     type: 'button',
     className: 'button button-primary button-small',
-    text: tr('✨ 一键组合演练'),
+    text: inWorkbench ? tr('自动演练并录制') : tr('✨ 一键组合演练'),
     onClick: () => (autoDemo ? stopAutoDemo(tr('已手动停止组合演练。')) : startAutoDemo()),
   });
   const backendBtn = el(doc, 'button', {
@@ -308,7 +314,7 @@ export function mountOriginmanLiveStudio({
   const feedbackLine = el(doc, 'p', {
     className: 'small-note',
     role: 'status',
-    text: tr('录制期间 WASD 移动转向、挥手点头与抗扰侧推均可实时操作，无需锁定。'),
+    text: inWorkbench ? '' : tr('录制期间 WASD 移动转向、挥手点头与抗扰侧推均可实时操作，无需锁定。'),
   });
 
   // --- Tactile Drive D-Pad ---
@@ -526,7 +532,7 @@ export function mountOriginmanLiveStudio({
     if (!autoDemo) return;
     const shouldStopRec = autoDemo.startedRecording && engine.isRecording();
     autoDemo = null;
-    demoBtn.textContent = tr('✨ 一键组合演练');
+    demoBtn.textContent = inWorkbench ? tr('自动演练并录制') : tr('✨ 一键组合演练');
     if (backendMode === 'sandbox') {
       if (typeof engine.setDriveCommand === 'function') engine.setDriveCommand({ linear: 0, yaw: 0 });
       else engine.setDrive(null);
@@ -590,6 +596,7 @@ export function mountOriginmanLiveStudio({
     }
   }
 
+  let gestureNotice = null;
   function triggerGestureAction(id) {
     if (reviewMode) exitReviewMode();
     if (backendMode === 'mujoco') {
@@ -606,11 +613,14 @@ export function mountOriginmanLiveStudio({
       }
       return;
     }
-    engine.triggerGesture(id);
+    const started = engine.triggerGesture(id);
     if (teleopDock.isLinked()) {
       void teleopDock.triggerGesture(id);
     }
-    feedbackLine.textContent = tr('正在执行：{value}{value2}', { value: ORIGINMAN_GESTURE_ACTIONS[id]?.label || id, value2: engine.isRecording() ? tr('（已实时写入录制）') : '' });
+    if (!started) return;
+    const message = tr('正在执行：{value}{value2}', { value: ORIGINMAN_GESTURE_ACTIONS[id]?.label || id, value2: engine.isRecording() ? tr('（已实时写入录制）') : '' });
+    feedbackLine.textContent = message;
+    gestureNotice = { id, message };
   }
 
   function triggerPush(angleDeg, projectile = false) {
@@ -778,7 +788,14 @@ export function mountOriginmanLiveStudio({
       : hasRows
         ? tr('已录制 {rowsLength} 帧 ({value}s · 50 Hz)', { rowsLength: rows.length, value: (rows.length / ORIGINMAN_FPS).toFixed(1) })
         : tr('尚未录制 · 支持边录边操控');
+    if (inWorkbench) {
+      for (const control of [recordCounter, reviewToggleBtn, reviewSpeedSelect, clearRecBtn, scrubber]) {
+        control.hidden = !hasRows && !rec;
+      }
+      exportRefBtn.closest('details').hidden = !hasRows;
+    }
     recPill.hidden = !rec;
+    container.closest?.('#originman-live-tools')?.toggleAttribute('data-recording', rec);
     if (rec) {
       recPill.textContent = tr('● REC {value}s · {rowsLength} 帧', { value: (rows.length / ORIGINMAN_FPS).toFixed(1), rowsLength: rows.length });
     }
@@ -961,6 +978,11 @@ export function mountOriginmanLiveStudio({
   }
 
   function applySandboxFrame(frame) {
+    // A later recording or reset notice owns the line. Only clear the original gesture.
+    if (gestureNotice && frame.activeGesture !== gestureNotice.id) {
+      if (feedbackLine.textContent === gestureNotice.message) feedbackLine.textContent = '';
+      gestureNotice = null;
+    }
     if (rendererType === 'sandbox-stl' && frame.bodies) {
       const sample = {
         time: frame.time,
@@ -1009,9 +1031,16 @@ export function mountOriginmanLiveStudio({
     const rows = engine.getRecording();
     const row = rows[reviewIndex];
     if (!row) return;
+    // tNext belongs to the entire sandbox session, including time before
+    // recording and gaps between takes. The scrubber plays contiguous frames.
+    const clipTime = reviewIndex / ORIGINMAN_FPS;
+    statusBadge.textContent = tr('回放检视 · 帧 {value}/{rowsLength}', {
+      value: reviewIndex + 1,
+      rowsLength: rows.length,
+    });
     if (rendererType === 'sandbox-stl' && row.bodies) {
       const sample = {
-        time: row.tNext,
+        time: clipTime,
         bodies: row.bodies,
         force: row.externalForceWorldN || [0, 0, 0],
         com: row.com,
@@ -1030,7 +1059,7 @@ export function mountOriginmanLiveStudio({
       });
     }
     scrubber.value = String(reviewIndex);
-    hudPill.textContent = tr('回放 · {value}s · 帧 {value2}/{rowsLength}', { value: row.tNext.toFixed(2), value2: reviewIndex + 1, rowsLength: rows.length });
+    hudPill.textContent = tr('回放 · {value}s · 帧 {value2}/{rowsLength}', { value: clipTime.toFixed(2), value2: reviewIndex + 1, rowsLength: rows.length });
     telemetryLine.textContent =
       tr('回放检视 · 位置 X {value} cm / Y {value2} cm · ', { value: (row.rootPos[0] * 100).toFixed(1), value2: (row.rootPos[1] * 100).toFixed(1) }) +
       tr('倾角 {value}° · 动作：{value2}', { value: (row.metrics?.tiltDegrees ?? 0).toFixed(1), value2: row.interactiveMotion || tr('站立') });
@@ -1117,10 +1146,8 @@ export function mountOriginmanLiveStudio({
         doc,
         'div',
         { className: 'originman-sim-header-actions' },
-        statusBadge,
-        stabilityBadge,
-        demoBtn,
-        backendBtn,
+        ...(inWorkbench ? [recordBtn] : []),
+        ...(inWorkbench ? [demoBtn, stabilityBadge] : [statusBadge, stabilityBadge, demoBtn, backendBtn]),
         pauseBtn,
         resetBtn,
       ),
@@ -1134,8 +1161,12 @@ export function mountOriginmanLiveStudio({
         'div',
         { className: 'originman-sim-stage-col' },
         viewport,
-        el(doc, 'div', { className: 'originman-deck-row' }, followBtn, xrayBtn, ...camButtons),
-        telemetryLine,
+        el(doc, 'div', { className: 'originman-deck-row' },
+          ...(inWorkbench ? [...camButtons, followBtn] : [followBtn, xrayBtn, ...camButtons])),
+        inWorkbench ? el(doc, 'details', { className: 'originman-options' },
+          el(doc, 'summary', { text: tr('仿真设置与数据') }),
+          el(doc, 'div', { className: 'originman-deck-row' }, statusBadge, backendBtn, xrayBtn),
+          telemetryLine, keyHint) : telemetryLine,
       ),
       el(
         doc,
@@ -1154,14 +1185,19 @@ export function mountOriginmanLiveStudio({
           doc,
           'div',
           { className: 'originman-sim-control-card' },
-          el(doc, 'h4', { text: tr('全身与头部快捷动作（录制中可用）') }),
-          el(doc, 'div', { className: 'originman-preset-chips' }, gestureButtons),
+          el(doc, 'h4', { text: inWorkbench ? tr('试试动作') : tr('全身与头部快捷动作（录制中可用）') }),
+          el(doc, 'div', { className: 'originman-preset-chips' },
+            inWorkbench ? gestureButtons.slice(0, 2) : gestureButtons),
+          inWorkbench ? el(doc, 'details', { className: 'originman-options' },
+            el(doc, 'summary', { text: tr('更多动作') }),
+            el(doc, 'div', { className: 'originman-preset-chips' }, gestureButtons.slice(2))) : null,
         ),
         el(
           doc,
-          'div',
+          inWorkbench ? 'details' : 'div',
           { className: 'originman-sim-control-card' },
-          el(doc, 'h4', { text: tr('外力扰动测试（连 MuJoCo 引擎获真实物理）') }),
+          el(doc, inWorkbench ? 'summary' : 'h4', { text: inWorkbench ? tr('推一推，测试平衡') : tr('外力扰动测试（连 MuJoCo 引擎获真实物理）') }),
+          inWorkbench ? el(doc, 'p', { className: 'small-note', text: tr('在仿真设置中切换到 MuJoCo 可测试物理响应。') }) : null,
           el(
             doc,
             'label',
@@ -1182,22 +1218,26 @@ export function mountOriginmanLiveStudio({
         doc,
         'div',
         { className: 'originman-deck-row' },
-        recordBtn,
+        ...(inWorkbench ? [] : [recordBtn]),
         recordCounter,
         reviewToggleBtn,
         reviewSpeedSelect,
         clearRecBtn,
       ),
       scrubber,
-      el(doc, 'div', { className: 'originman-deck-row' }, exportJsonlBtn, exportRefBtn, sendTrainBtn),
+      inWorkbench ? el(doc, 'details', { className: 'originman-options' },
+        el(doc, 'summary', { text: tr('导出或送入训练') }),
+        el(doc, 'div', { className: 'originman-deck-row' }, exportJsonlBtn, exportRefBtn, sendTrainBtn))
+        : el(doc, 'div', { className: 'originman-deck-row' }, exportJsonlBtn, exportRefBtn, sendTrainBtn),
       feedbackLine,
     ),
   );
+  if (inWorkbench) demoBtn.classList.replace('button-primary', 'button-ghost');
   container.replaceChildren(shell);
   shell.addEventListener('keydown', onKeyDown);
 
   function isStudioVisible() {
-    return !container.closest?.('[hidden]');
+    return !container.closest?.('[hidden], #originman-live-tools:not([open])');
   }
 
   // --- Main loop (60fps render / 50Hz fixed physics) ---
@@ -1278,9 +1318,18 @@ export function mountOriginmanLiveStudio({
 if (typeof globalThis.document !== 'undefined') {
   const boot = () => {
     const host = globalThis.document.getElementById('originman-sim-studio');
-    if (host) {
+    if (!host) return;
+    const drawer = host.closest('#originman-live-tools');
+    const mount = () => {
+      if (drawer && !drawer.open) return;
+      drawer?.removeEventListener('toggle', mount);
       globalThis.OriginmanLiveStudio = mountOriginmanLiveStudio({ container: host });
-    }
+    };
+    drawer?.addEventListener('toggle', mount);
+    drawer?.addEventListener('toggle', () => {
+      if (!drawer.open && drawer.hasAttribute('data-recording')) drawer.open = true;
+    });
+    mount();
   };
   if (globalThis.document.readyState === 'loading') {
     globalThis.document.addEventListener('DOMContentLoaded', boot, { once: true });

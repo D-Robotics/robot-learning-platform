@@ -70,15 +70,16 @@ MCP 客户端自行 spawn 本服务，进程环境即配置：
 `tools/list`、`tools/call`、`ping`；传输为按行分隔的 JSON-RPC 2.0（MCP stdio
 约定），stdout 仅承载协议流量，运行日志走 stderr。
 
-## 工具目录（65 + 1）
+## 工具目录（70 + 1）
 
-`tools/list` 返回 65 个 `rdk_*` 业务工具加 1 个连接诊断工具，全部带
+`tools/list` 返回 70 个 `rdk_*` 业务工具加 1 个连接诊断工具，全部带
 `readOnlyHint` 标注（与内嵌 Agent 目录一致），危险生命周期操作额外带
 `destructiveHint`：
 
 | 分组 | 工具 | 只读 |
 | --- | --- | --- |
 | 工作区与台账 | `rdk_workspace_overview` `rdk_workspace_summary` `rdk_golden_path` `rdk_projects_list` `rdk_project_create` `rdk_datasets_list` `rdk_dataset_register` `rdk_models_list` `rdk_model_validate` `rdk_model_register` `rdk_runs_list` `rdk_artifacts_list` `rdk_evaluations_list` `rdk_lineage_get` `rdk_compute_resources_list` `rdk_compute_resource_register` `rdk_compute_resource_update` `rdk_compute_resource_test` `rdk_robots_list` `rdk_scoreboard_get` | 除 create/register/update 外 |
+| 模型广场 | `rdk_model_hub_list` `rdk_model_hub_import` `rdk_model_hub_review` `rdk_model_hub_withdraw` `rdk_model_hub_reproduce` | 仅 list 只读 |
 | 训练与评测 | `rdk_training_preflight` `rdk_training_submit` `rdk_training_cancel` `rdk_training_status` `rdk_run_logs` `rdk_runs_replay` `rdk_telemetry_list` `rdk_board_sessions` `rdk_retraining_advice` `rdk_replay_video` `rdk_simulator_open` `rdk_evaluation_summarize` `rdk_feedback_summary` `rdk_reward_design` `rdk_training_auto_iterate` | 除 submit / cancel / replay_video / auto_iterate 外 |
 | 制品与部署 | `rdk_artifact_promote` `rdk_deployment_preflight` `rdk_deployment_status` `rdk_deployment_history` `rdk_deployment_version_switch` `rdk_deployment_cancel` | preflight/status/history 只读 |
 | 设备连接 | `rdk_device_discover` `rdk_device_connect` `rdk_device_disconnect` | discover 只读 |
@@ -148,6 +149,6 @@ npm run verify:mcp     # 协议层 + HTTP 适配 + 真实平台路由 + 子进�
 ```
 
 套件起真实 standalone 应用于临时端口，走版本化 API 断言：目录完整性
-（66 工具与只读/破坏性标注）、前缀改写、训练提交与幂等重放、平台拒绝与
+（71 工具与只读/破坏性标注）、前缀改写、训练提交与幂等重放、平台拒绝与
 未知工具错误映射、`rdk_platform_status`、以及 spawn 真实 server.ts 的 stdio
 协议往返。已纳入 `npm run verify` 与 `verify:ci:agents` 链。

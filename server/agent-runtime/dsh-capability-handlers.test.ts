@@ -1158,3 +1158,33 @@ describe('reward design + autonomous training loop handlers', () => {
     expect(JSON.parse(submit!.body!).requestedVia).toBe('agent');
   });
 });
+
+it('keeps community moderation and simulation verdicts on the account API', async () => {
+  const { fetchImpl, calls } = fakeLoopback([
+    () => ({ status: 200, body: { ok: true, items: [], checks: [], balance: 0 } }),
+    () => ({ status: 200, body: { ok: true, passed: 4, episodes: 5 } }),
+    () => ({ status: 403, body: { error: 'MODEL_HUB_REQUEST', message: '当前用户不能审核。' } }),
+  ]);
+  const h = createDshCapabilityHandlers({ fetchImpl });
+  const exec = { signal: new AbortController().signal } as never;
+  const id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+  await expect(
+    h.rdk_model_hub_review!({ id, decision: 'reject', confirm: true }, exec),
+  ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+  await expect(h.rdk_model_hub_import!({ id: '../a', confirm: true }, exec)).rejects.toMatchObject({
+    code: 'INVALID_ARGUMENT',
+  });
+  await expect(h.rdk_model_hub_withdraw!({ id }, exec)).rejects.toMatchObject({
+    code: 'INVALID_ARGUMENT',
+  });
+  await expect(h.rdk_model_hub_list!({}, exec)).resolves.toMatchObject({ balance: 0 });
+  await expect(
+    h.rdk_model_hub_reproduce!({ id, confirm: true, passed: 5 }, exec),
+  ).resolves.toMatchObject({ passed: 4 });
+  expect(calls[1].path).toBe('/api/sim2real/model-hub/' + id + '/reproduce');
+  expect(JSON.parse(calls[1].body!)).toEqual({});
+  await expect(
+    h.rdk_model_hub_review!({ id, decision: 'approve', confirm: true }, exec),
+  ).rejects.toMatchObject({ code: 'MODEL_HUB_REQUEST', httpStatus: 403 });
+  expect(calls.length).toBe(3);
+});

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-i18n="模型广场 · RDK Robot Learning">模型广场 · RDK Robot Learning</title>
+<link rel="icon" href="./favicon.svg">
+<script src="./theme-boot.js?v=2"></script>
+<link rel="stylesheet" href="./tokens.css?v=6">
+<link rel="stylesheet" href="./model-hub.css?v=1">
+<!-- i18n:scripts:start (regenerate with: npm run i18n -- html <page>) -->
+<script defer src="./i18n.js?v=2"></script>
+<script defer src="./i18n/model-hub.html.i18n.js?v=1"></script>
+<script defer src="./i18n/theme-boot.i18n.js?v=1"></script>
+<!-- i18n:scripts:end -->
+<script type="module" src="./model-hub.mjs?v=2"></script>
+</head>
+<body>
+<header><div class="wrap row">
+<a class="brand row" href="./"><img src="./favicon.svg" width="29" height="29" alt="">RDK <span>Robot Learning</span></a>
+<nav class="row"><button data-i18n="模型广场" id="all" aria-pressed="true">模型广场</button><button data-i18n="我的分享" id="mine" aria-pressed="false" hidden>我的分享</button><button data-i18n="投稿审核" id="review" aria-pressed="false" hidden>投稿审核</button></nav>
+<button data-i18n="积分明细" class="balance" id="points" hidden>积分明细</button>
+<button data-theme-toggle title="切换明暗主题" data-i18n-title="切换明暗主题">◐</button>
+</div></header>
+<main class="wrap">
+<div class="intro row">
+<div><h1 data-i18n="模型广场" id="heading">模型广场</h1><p data-i18n="先看回放，再下载或导入模型。" id="lead">先看回放，再下载或导入模型。</p></div>
+<button data-i18n="分享模型" class="primary row" id="share" disabled>分享模型</button>
+</div>
+<button class="reward row" id="rules" hidden><span data-i18n="原创模型审核发布 +10 分，首次由他人通过平台复测再得 30 分。">原创模型审核发布 +10 分，首次由他人通过平台复测再得 30 分。</span><span data-i18n="奖励规则 ›">奖励规则 ›</span></button>
+<p data-i18n="正在加载社区模型…" id="notice" role="status">正在加载社区模型…</p>
+<div class="tools row">
+<div class="row filters">
+<select id="robot-filter" aria-label="按机型筛选" data-i18n-aria-label="按机型筛选"><option data-i18n="全部机型" value="">全部机型</option></select>
+<select id="source-filter" aria-label="按来源筛选" data-i18n-aria-label="按来源筛选"><option data-i18n="全部来源" value="">全部来源</option><option data-i18n="用户分享" value="community">用户分享</option><option data-i18n="平台示例" value="sample">平台示例</option></select>
+<button data-i18n="刷新" id="refresh">刷新</button>
+</div>
+<input type="search" id="query" placeholder="搜索模型、任务或作者" data-i18n-placeholder="搜索模型、任务或作者" aria-label="搜索模型、任务或作者" data-i18n-aria-label="搜索模型、任务或作者">
+</div>
+<div id="grid"></div>
+<p class="note" role="status" id="count"></p>
+</main>
+<footer><a data-i18n="返回证据与记录" href="./#records/run-history">返回证据与记录</a></footer>
+<dialog id="detail" aria-labelledby="name"></dialog>
+<dialog id="wallet" aria-label="贡献积分" data-i18n-aria-label="贡献积分"></dialog>
+<dialog id="submit" aria-labelledby="uploadTitle">
+<div class="row top"><h2 data-i18n="分享模型" id="uploadTitle">分享模型</h2><button type="button" class="close" aria-label="关闭" data-i18n-aria-label="关闭">×</button></div>
+<p class="note" id="scope"></p>
+<form id="entry">
+<div id="run" class="receipt" hidden></div>
+<label id="file-label"><span data-i18n="模型文件 · ONNX，最多 50 MiB">模型文件 · ONNX，最多 50 MiB</span><input name="model" type="file" accept=".onnx" required></label>
+<div class="pair">
+<label><span data-i18n="模型名称">模型名称</span><input name="title" maxlength="64" required></label>
+<label><span data-i18n="公开署名">公开署名</span><input name="author" maxlength="32" required></label>
+</div>
+<label><span data-i18n="仿真任务">仿真任务</span><select id="benchmark"></select></label>
+<div class="pair" id="custom-task">
+<label><span data-i18n="机型">机型</span><input name="robot" list="robots" maxlength="40" required></label>
+<datalist id="robots"><option>OriginMan</option><option>MicroDuck</option><option>RDKDino</option><option>OriginBot</option></datalist>
+<label><span data-i18n="任务">任务</span><input name="task" list="tasks" maxlength="64" required></label>
+<datalist id="tasks"><option>single-goal-kick</option><option>microduck-walk</option><option>rdkdino-recover</option><option>originman-dance</option></datalist>
+</div>
+<label class="row consent" id="manual-mode" hidden><input type="checkbox" name="mode" value="manual"><span data-i18n="仅展示回放，不参加复测奖励">仅展示回放，不参加复测奖励</span></label>
+<label><span data-i18n="仿真回放 · H.264 MP4 或 WebM，最多 30 MiB">仿真回放 · H.264 MP4 或 WebM，最多 30 MiB</span><input name="video" type="file" accept="video/mp4,video/webm" required></label>
+<video id="preview" controls playsinline muted hidden></video>
+<p data-i18n="选择自动复测任务可省略回放。" class="note" id="protocol">选择自动复测任务可省略回放。</p>
+<label><span data-i18n="复现步骤、测试条件和局限">复现步骤、测试条件和局限</span><textarea name="description" rows="3" maxlength="600" required placeholder="说明输入输出、仿真环境、成功次数和失败情况。" data-i18n-placeholder="说明输入输出、仿真环境、成功次数和失败情况。"></textarea></label>
+<label class="row consent"><input type="checkbox" required name="consent" value="yes"><span data-i18n="我有权分享这些内容，允许他人下载用于学习和仿真。文件和文字中不含敏感信息。">我有权分享这些内容，允许他人下载用于学习和仿真。文件和文字中不含敏感信息。</span></label>
+<p id="error" role="alert"></p>
+<div class="actions row"><button data-i18n="放弃填写" class="secondary" type="button" id="cancel">放弃填写</button><button data-i18n="提交审核" class="primary" id="send">提交审核</button></div>
+</form>
+</dialog>
+</body></html>

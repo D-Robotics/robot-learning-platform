@@ -144,12 +144,16 @@ record(
   ),
 );
 
+// A new desktop workspace starts with a robot choice, before the menu is interactive.
+const firstRobot = page.locator('#desk-chooser [data-switch-sim-product="originman"]');
+if (await firstRobot.isVisible()) await firstRobot.click();
 const guide = page.getByRole('dialog', { name: '快速上手指引' });
 const topMenu = page.locator('#top-menu-button');
 const guideButton = page.getByRole('menuitem', { name: '使用指引', exact: true });
 const topbarGuideButton = page.locator('#onboarding-help-button');
 async function openGuide() {
   await topMenu.click();
+  await page.locator('#more-help').click();
   await guideButton.click();
 }
 record('usage guide leaves the first view interactive', !(await guide.isVisible()));
@@ -159,6 +163,7 @@ record(
   'the global menu has no recovery classroom shortcut',
   (await page.getByRole('menuitem', { name: '受扰恢复课堂', exact: true }).count()) === 0,
 );
+await page.locator('#more-help').click();
 await guideButton.focus();
 await page.keyboard.press('Enter');
 await guide.waitFor({ state: 'visible' });
@@ -378,6 +383,8 @@ englishPage.on('pageerror', (error) =>
   englishErrors.push(String(error?.message ?? error).slice(0, 200)),
 );
 await englishPage.goto(BASE, { waitUntil: 'domcontentloaded' });
+const englishChooser = englishPage.locator('#desk-chooser form [type="submit"]');
+if (await englishChooser.isVisible()) await englishChooser.click();
 await englishPage.evaluate(() => {
   window.location.hash = '#robots';
 });

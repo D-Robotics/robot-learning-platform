@@ -89,6 +89,22 @@ async function open(viewport, theme) {
     )
     .catch(() => {});
   await page.waitForTimeout(1600);
+  // A modal makes the background inert. Verify the chooser first, then
+  // enter the workbench as a user would before inspecting its landmarks.
+  const chooser = page.locator('#desk-chooser[open]');
+  if (await chooser.isVisible()) {
+    const named = page.getByRole('dialog', { name: '选择机器人' });
+    const bounds = await chooser.boundingBox();
+    record(
+      theme + ' ' + viewport + 'px: named robot chooser fits the screen',
+      (await named.isVisible()) &&
+        bounds &&
+        bounds.x >= 0 &&
+        bounds.x + bounds.width <= viewport + 1,
+    );
+    await named.getByRole('button', { name: '进入工作台总览' }).click();
+    await chooser.waitFor({ state: 'hidden' });
+  }
   return { context, page };
 }
 

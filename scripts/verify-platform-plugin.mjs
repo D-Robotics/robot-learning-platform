@@ -501,8 +501,8 @@ async function main(distribution) {
     );
     assert.equal(
       curatedTools.length,
-      79,
-      `Default curated MCP surface must expose 79 tools (got ${curatedTools.length})`,
+      91,
+      `Default curated MCP surface must expose 91 tools (got ${curatedTools.length})`,
     );
     const extendedTools = await probeMcp(
       {
@@ -589,6 +589,15 @@ async function main(distribution) {
     assert.equal(new Set(extendedTools.map((tool) => tool.name)).size, extendedTools.length);
     assert.ok(extendedTools.some((tool) => tool.name === 'rdk_originman_reference_track'));
     const mutations = new Set([
+      'rdk_model_hub_submit',
+      'rdk_model_hub_download',
+      'rdk_model_hub_review',
+      'rdk_model_hub_reproduce',
+      'rdk_model_hub_import',
+      'rdk_model_hub_withdraw',
+      'rdk_platform_download',
+      'rdk_platform_write',
+      'rdk_dataset_upload',
       'rdk_development_targets',
       'rdk_experiment_remember',
       'rdk_auth_login',
@@ -616,7 +625,12 @@ async function main(distribution) {
       'rdk_robot_train',
       'rdk_training_auto_iterate',
     ]);
-    const destructiveOptional = new Set(['rdk_originman_board_stop']);
+    const destructiveOptional = new Set([
+      'rdk_originman_board_stop',
+      'rdk_model_hub_review',
+      'rdk_model_hub_withdraw',
+      'rdk_platform_write',
+    ]);
     for (const tool of optionalTools) {
       assert.equal(tool.annotations?.readOnlyHint, !mutations.has(tool.name), tool.name);
       assert.equal(
@@ -633,6 +647,35 @@ async function main(distribution) {
     const { STUDIO_READONLY_TOOLS } =
       await import('../plugins/rdk-robot-learning-platform/configure.mjs');
     const extendedByName = new Map(extendedTools.map((tool) => [tool.name, tool]));
+    // Do not let an HTTP addition silently disappear from the installable plugin.
+    const registry = readJson(path.join(pluginRoot, 'scripts/platform-operations.json'));
+    const contract = fs.readFileSync(path.join(repositoryRoot, 'docs/api/openapi.yaml'), 'utf8');
+    const seen = new Set();
+    let endpoint, verb;
+    for (const line of contract.split('\n')) {
+      const url = line.match(/^ {2}(\/[^:]+):/);
+      if (url) endpoint = url[1];
+      const method = line.match(/^ {4}(get|post|patch|put|delete):/);
+      if (method) verb = method[1].toUpperCase();
+      const id = line.match(/^ {6}operationId: (\w+)/)?.[1];
+      if (!id) continue;
+      assert.ok(!seen.has(id), 'Duplicate operation ' + id);
+      seen.add(id);
+      const record = registry[id];
+      assert.ok(record, 'Classify the new API for the plugin: ' + id);
+      const [m, p, mode] = record;
+      assert.deepEqual([m, p], [verb, endpoint], id);
+      assert.ok(
+        ['read', 'write', 'download', 'browser', 'service'].includes(mode) ||
+          extendedByName.has(mode),
+        'Missing target ' + mode + ' for ' + id,
+      );
+      if (mode === 'read' || mode === 'download') assert.equal(verb, 'GET', id);
+      if (mode === 'write') assert.ok(['POST', 'PUT', 'PATCH', 'DELETE'].includes(verb), id);
+      if (['read', 'write', 'download'].includes(mode))
+        assert.ok(p.startsWith('/api/v1/duck/'), id);
+    }
+    assert.deepEqual([...seen].sort(), Object.keys(registry).sort(), 'Plugin API directory drift');
     assert.equal(
       new Set(STUDIO_READONLY_TOOLS).size,
       STUDIO_READONLY_TOOLS.length,

@@ -4,6 +4,8 @@
 
 这个仓库的文档按"读者要做什么"分组。新读者请先看 [`start-here.md`](start-here.md)（按角色分流与目标→入口表），或从根目录 [`README.md`](../README.md) 开始。
 
+[强化学习策略与数字资产](research/robot-rl-policy-evidence/README.md) 收录 RDKDino 策略评测和 OriginMan SuperMimic 的仿真证据。
+
 ## 先读这五篇
 
 | 文档 | 用途 |
@@ -20,6 +22,7 @@
 
 | 文档 | 用途 |
 | --- | --- |
+| [`model-hub.md`](model-hub.md) | 分享模型和仿真回放、审核、跨账号导入与贡献积分 |
 | [`product-guide.md`](product-guide.md) | 图文版产品手册：8 视图截图导览 + 第一次闭环手把手（新读者从这里开始） |
 | [`product-doc/full-product-manual.md`](product-doc/full-product-manual.md) | 全功能产品手册与最佳实践：产品线、引擎、证据、Agent、MCP、设备、发布与运维；同时提供可直接打开的 [HTML 版](product-doc/full-product-manual.html) |
 | [`user-guide.md`](user-guide.md) | 图文使用手册（产品线、任务、数据、训练、评测与设备预检） |

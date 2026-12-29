@@ -36,6 +36,15 @@ export interface SimulationReplayEvidence {
 }
 
 export interface Sim2RealRunMetrics {
+  /** Original walking scores, legacy medium poses, and optional 25 Hz delta traces. */
+  dinoWalk?: {
+    policySha256: string;
+    fps: number;
+    guidance?: { controllerSha256: string };
+    selection?: { controllerSha256: string };
+    tracks?: Array<{ target: number; pose: string; raw?: string; resimulation?: unknown }>;
+    [field: string]: unknown;
+  };
   originmanWorkshop?: OriginmanWorkshopResult;
   trainChunkMse?: number;
   validationChunkMse?: number;

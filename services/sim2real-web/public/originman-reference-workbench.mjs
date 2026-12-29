@@ -4,7 +4,7 @@ import {
   describeOriginmanLink,
   formatOriginmanAngle,
   mountOriginmanMotion,
-} from './originman-motion-editor.mjs?v=visual-preview-8';
+} from './originman-motion-editor.mjs?v=visual-preview-10';
 import {
   compileNaturalLanguageDance,
   consumeOptimizeHandoff,
@@ -21,6 +21,30 @@ const VALID_MODES = new Set(['preset', 'blocks', 'upload']);
 const VALID_SLUG = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const VALID_SHA256 = /^[a-f0-9]{64}$/;
 const VALID_RESOURCE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$/;
+
+// Use the same eligibility check in the resource list and the submit form.
+export function sortedReferenceWorkers(resources) {
+  return [...resources].sort((a, b) => Number(workshopWorkerReady(b)) - Number(workshopWorkerReady(a)));
+}
+
+export function renderReferenceWorker(card, resource) {
+  card.querySelector('[data-resource-action="configure"]')?.remove();
+  if (workshopWorkerReady(resource)) {
+    const choose = card.ownerDocument.createElement('button');
+    choose.type = 'button';
+    choose.className = 'button button-primary button-small';
+    choose.dataset.resourceAction = 'reference';
+    choose.textContent = t('用这台训练机跟跳');
+    card.querySelector('.compute-resource-card-actions')?.prepend(choose);
+  } else {
+    const reason = card.ownerDocument.createElement('span');
+    reason.className = 'small-note';
+    reason.textContent = resource.source === 'local-agent' ? t('本机 Agent 不支持参考动作跟跳。')
+      : resource.status !== 'online' ? t('检查连接后再选择。')
+      : t('未检测到可用的跟跳引擎。');
+    card.querySelector('.compute-resource-card-actions')?.prepend(reason);
+  }
+}
 
 function parseBlocksParam(raw) {
   if (typeof raw !== 'string' || !raw.trim()) return null;
@@ -100,6 +124,9 @@ export function mountOriginmanReference({
   embedded = false,
   defaultMode = embedded ? 'preset' : 'upload',
   resolveProjectId,
+  confirmTraining,
+  getRuns,
+  onSubmitted,
   onOpenResources,
   onRequestLogin,
 } = {}) {
@@ -153,16 +180,18 @@ export function mountOriginmanReference({
   let trajectory;
   let trajectoryDigest;
   const screenings = new Map();
+  const unconfirmed = new Set();
   let displayedScreenKey;
   const pendingSubmissions = new Map();
   let draftScope;
   let preparing = false;
   let checking = false;
-  let submitting = false;
+  let submitting = false, confirming = false;
   let authenticated = true;
   let screening;
   let resources = [];
   let requestedWorkerUnavailable = false;
+  let manualEnvs = false;
   let started = false;
   let bootPromise = null;
   let active = !embedded;
@@ -295,6 +324,38 @@ export function mountOriginmanReference({
     document,
   });
 
+  // Keep a single budget value for desktop, native selects and the confirmation.
+  const plans = byId('reference-plans');
+  if (plans) {
+    const buttons = Array.from(steps.options, option => {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.value = option.value;
+      item.setAttribute('role', 'radio');
+      item.setAttribute('aria-label', option.textContent);
+      const amount = document.createElement('small');
+      amount.textContent = t('{count} 步', { count: Number(option.value).toLocaleString('zh-CN') });
+      item.append(option.textContent.split(' · ')[0], amount);
+      item.addEventListener('click', () => {
+        if (steps.disabled || option.disabled || steps.value === item.value) return;
+        steps.value = item.value;
+        steps.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+      });
+      return item;
+    });
+    plans.addEventListener('keydown', event => {
+      const i = buttons.indexOf(event.target);
+      const offset = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 2, ArrowUp: -2, Home: -i, End: buttons.length - 1 - i };
+      if (i < 0 || !Object.hasOwn(offset, event.key) || event.altKey || event.metaKey || event.ctrlKey) return;
+      event.preventDefault();
+      const next = buttons[(i + offset[event.key] + buttons.length) % buttons.length];
+      next.focus();
+      next.click();
+    });
+    plans.replaceChildren(...buttons);
+    plans.hidden = false;
+  }
+
   function applyBudget(budget) {
     if (budget === 'formal') steps.value = '503808';
     else if (budget === 'quick') steps.value = '8192';
@@ -356,16 +417,46 @@ export function mountOriginmanReference({
     return screeningKey(worker.value, selected?.expectedTrajectorySha256, selected?.expectedStanceProfile);
   }
 
+  function timeHint() {
+    const target = resources.find(item => item.id === worker.value) || (!worker.value && pickReadyWorker());
+    if (!target || !win.estimateTrainingTime) return '';
+    const estimate = win.estimateTrainingTime({
+      runs: getRuns?.(), dance: true, worker: target, budget: Number(steps.value),
+      envs: !worker.value && !manualEnvs ? target.cuda ? 64 : 1 : Number(envs.value),
+      locale: document.documentElement.lang || 'zh-CN',
+    });
+    if (!estimate) return t('暂无这类训练机的实测用时');
+    const source = estimate.baseline ? t('样本') : t('历史');
+    const duration = estimate.scaled ? t('按步数粗估 {time}', estimate) : t('训练约 {time}', estimate);
+    return [duration, t('{device} {source} {count} 次', { ...estimate, source }),
+      estimate.differentEnvs ? t('并行数不同') : '', t('不含排队和评测')].filter(Boolean).join(' · ');
+  }
+
   function showBudgetHint() {
+    const planHelp = byId('reference-plan-help');
+    if (planHelp) planHelp.textContent = [timeHint(), ({
+      8192: t('第一次建议快检。只验证流程，用时最短。'),
+      65536: t('适合比较动作改动，训练步数是快检的 8 倍。'),
+      503808: t('首次正式训练选这档。目标是稳定完成，跟踪误差比基线控制器降低至少 25%。'),
+      1998848: t('适合较长的编舞或反复练习，步数约为正式长训的 4 倍。'),
+    })[steps.value]].filter(Boolean).join(document.documentElement.lang === 'en' ? '. ' : '。');
+    if (plans) for (const item of plans.children) {
+      const selected = item.value === steps.value;
+      item.setAttribute('aria-checked', String(selected));
+      item.tabIndex = selected ? 0 : -1;
+      item.disabled = steps.disabled;
+    }
     const frames = motion.isUpload() ? trajectory?.joint_pos.length : motion.previewFrames();
     budgetHint.hidden = false;
+    budgetHint.removeAttribute('data-insufficient');
     if (!frames) {
       budgetHint.textContent =
-        t('首次体验建议先选「快检」跑通流程，正式出效果再选「标准」或「长训」；并行环境数会随所选算力自动匹配，通常无需改动。');
+        t('首次体验建议先选「快检」。并行环境数随训练机自动匹配。');
       return;
     }
     const stepsPerEnv = Number(steps.value) / Number(envs.value);
     const repeats = Math.floor(stepsPerEnv / frames);
+    if (!repeats) budgetHint.setAttribute('data-insufficient', '');
     const estimate = repeats
       ? t('按每个并行环境折算，步数约够 {repeats} 支完整轨迹。', { repeats: repeats.toLocaleString('zh-CN') })
       : t('按每个并行环境折算，步数不足一支完整轨迹。增加预算或减少并行环境可延长每个环境的训练。');
@@ -400,21 +491,25 @@ export function mountOriginmanReference({
       workerHint.textContent = t('可先预览预置舞蹈与动作编排；登录后可选择算力、筛查轨迹并提交训练。');
       return;
     }
-    if (computeLink) computeLink.hidden = Boolean(selected?.ready);
+    if (computeLink) computeLink.hidden = Boolean(selected?.ready ||
+      (embedded && !selected && !requestedWorkerUnavailable && pickReadyWorker()));
     if (requestedWorkerUnavailable) {
-      workerHint.textContent = t('原先指定的算力当前无法用于参考舞蹈。请选择在线的课堂共享 GPU，或在「执行资源」检查原算力。');
+      workerHint.textContent = t('原先指定的算力暂时无法用于跟跳。请刷新负载，或选择在线的课堂共享 GPU。');
     } else if (!resources.length) {
-      workerHint.textContent = t('当前账号未找到支持本课程的算力。可在工作台的「执行资源」中核对。');
+      workerHint.textContent = t('还没有支持跟跳训练的在线训练机。');
+    } else if (embedded && !selected && !pickReadyWorker()) {
+      workerHint.textContent = t('未找到在线训练机。请刷新状态，或检查训练机连接。');
     } else if (!selected?.ready) {
-      workerHint.textContent = t('请选择在线的课堂共享 GPU，或检查自建算力是否支持参考舞蹈训练。');
+      workerHint.textContent = embedded && !selected && pickReadyWorker()
+        ? '' : t('请选择在线的课堂共享 GPU，或检查自建算力是否支持参考舞蹈训练。');
     } else if (load && load.activeJobs === load.maxConcurrentJobs) {
       workerHint.textContent = t('查询时所选算力的运行名额已满。提交后以 Worker 的当前队列为准。');
     } else if (load?.queuedJobs > 0) {
       workerHint.textContent = t('所选算力最近已有任务排队，提交后以 Worker 的安排为准。');
     } else if (!load) {
-      workerHint.textContent = t('算力已连接。当前缺少实时负载，可刷新负载后再判断是否需要排队。');
+      workerHint.textContent = embedded ? t('已连接，排队情况待确认。') : t('算力已连接。当前缺少实时负载，可刷新负载后再判断是否需要排队。');
     } else {
-      workerHint.textContent = t('所选算力最近有空位。提交时仍会核对当前负载和账号名额。');
+      workerHint.textContent = embedded ? t('当前有空位，提交前会再次检查。') : t('所选算力最近有空位。提交时仍会核对当前负载和账号名额。');
     }
   }
 
@@ -425,23 +520,52 @@ export function mountOriginmanReference({
     const passed = screenings.get(key);
     const failed = passed === false;
     submit.disabled = editing || checking || !authenticated || !ready || !selectedWorkerReady() || failed;
-    submit.textContent = submitting ? t('正在校验并提交…') : t('开始仿真训练');
+    submit.textContent = submitting && !confirming ? t('正在校验并提交…') : embedded ? t('核对训练配置') : t('开始仿真训练');
+    // The embedded form owns one primary action. Quick setup still uses the
+    // existing validation, worker selection, screening and confirmation path.
+    if (embedded && byId('reference-advanced')) {
+      const preset = modeSelect.value === 'preset' && byId('reference-motion-preset').value;
+      const canMatch = !worker.value && !requestedWorkerUnavailable && pickReadyWorker();
+      const quick = Boolean(preset && authenticated && !failed &&
+        ((!ready && selectedWorkerReady()) || (!selectedWorkerReady() && canMatch)));
+      byId('reference-motion-train-preset').hidden = !quick;
+      submit.hidden = quick || (!selectedWorkerReady() && !submitting);
+      const automatic = quick && !worker.value;
+      form.classList.toggle('can-match-worker', automatic);
+      const placeholder = worker.querySelector('option[value=""]');
+      if (placeholder) {
+        const name = automatic && resources.filter(item => item.ready).length === 1 && canMatch.name;
+        placeholder.textContent = name ? t('自动 · {name}', {name}) : automatic ? t('自动匹配在线训练机') : t('请选择');
+      }
+      form.classList.toggle('no-workers', !resources.length && !checking);
+      form.classList.toggle('needs-worker', !selectedWorkerReady() && !canMatch && !checking && authenticated);
+    }
     if (submitHint) {
-      if (submitting) submitHint.textContent = '';
+      if (submitting || trainingError.textContent) submitHint.textContent = '';
       else if (!authenticated) submitHint.textContent = t('请先登录工作区后再提交训练。');
+      else if (unconfirmed.has(key) && !failed) submitHint.textContent = t('未取得物理筛查结果。可重试筛查或继续仿真训练。');
       else if (failed) submitHint.textContent = t('当前轨迹未通过物理筛查，请调整轨迹或重新筛查后再提交。');
-      else if (!ready && !selectedWorkerReady()) {
+      else if (form.classList.contains('can-match-worker')) {
+        submitHint.textContent = Number(steps.value) === 8192
+          ? t('用这支训练，快检可看评测和回放。长训目标是跟踪误差比基线控制器降低至少 25%。')
+          : t('用这支训练前，可核对训练机和步数。');
+      } else if (!ready && !selectedWorkerReady()) {
         submitHint.textContent = motion.isUpload()
-          ? t('请先导入并校验轨迹，并在上方选择在线训练 Worker。')
-          : t('请先点上方「用这支训练」（自动校验并匹配在线算力），或先「校验编排并准备训练」并选择训练 Worker。');
+          ? t('请导入轨迹并选择在线训练机。')
+          : modeSelect.value === 'preset' && byId('reference-motion-preset').value
+            ? !worker.value && pickReadyWorker() && !requestedWorkerUnavailable
+              ? embedded ? t('用这支训练时会自动匹配训练机，提交前可确认。') : t('点「用这支训练」可自动匹配在线训练机。')
+              : t('请选择在线训练机。')
+            : t('请选择动作和在线训练机。提交前会校验轨迹并请你核对配置。');
       } else if (!ready) {
-        submitHint.textContent = motion.isUpload()
-          ? t('请先导入并校验参考轨迹。')
-          : t('请先点击上方「校验编排并准备训练」，或直接点「用这支训练」。');
+        submitHint.textContent = motion.isUpload() ? t('请先导入并校验参考轨迹。')
+          : modeSelect.value === 'blocks' ? t('请添加动作并校验编排。')
+          : byId('reference-motion-preset').value ? t('提交前会先校验动作，再请你确认训练配置。')
+          : t('请先选择一支可训练的舞蹈。');
       } else if (!selectedWorkerReady()) {
-        submitHint.textContent = t('请先在上方选择在线的训练 Worker。');
+        submitHint.textContent = t('请选择在线训练机。');
       } else {
-        submitHint.textContent = t('轨迹与算力已就绪，点击「开始仿真训练」即可提交。');
+        submitHint.textContent = embedded ? t('轨迹和训练机已就绪，核对后再提交。') : t('轨迹与算力已就绪，点击「开始仿真训练」即可提交。');
       }
     }
     if (!screening && displayedScreenKey !== key) {
@@ -462,7 +586,10 @@ export function mountOriginmanReference({
     checkWorker.disabled = worker.disabled || !worker.value;
     refreshWorkers.disabled = worker.disabled;
     showWorkerSuggestion();
-    screenCurrent.disabled = editing || checking || !authenticated || !ready || !selectedWorkerReady();
+    const canPrepare = embedded && modeSelect.value === 'preset' && byId('reference-motion-preset').value &&
+      (selectedWorkerReady() || (!worker.value && !requestedWorkerUnavailable && pickReadyWorker()));
+    screenCurrent.disabled = editing || checking || !authenticated || (!canPrepare && (!ready || !selectedWorkerReady()));
+    screenCurrent.textContent = canPrepare && !ready ? t('校验并筛查当前动作') : t('筛查当前轨迹');
     screenFiles.disabled = editing || checking || !authenticated || !calibration || !selectedWorkerReady();
     screenCancel.hidden = !screening;
     envs.disabled = submitting;
@@ -547,18 +674,30 @@ export function mountOriginmanReference({
     }
   }
 
+  // An earlier submission error belongs to its configuration only.
+  form.addEventListener('change', () => {
+    if (!submitting && trainingError.textContent) {
+      showError(trainingError);
+      refresh();
+    }
+  }, true);
   worker.addEventListener('change', () => {
     if (worker.value) requestedWorkerUnavailable = false;
-    envs.value = worker.selectedOptions[0]?.dataset.cuda === 'true' ? '64' : '1';
+    // Only suggest a default until the user has made an explicit choice.
+    if (!manualEnvs) envs.value = worker.selectedOptions[0]?.dataset.cuda === 'true' ? '64' : '1';
     showWorkerHint();
     refresh();
   });
-  steps.addEventListener('change', showBudgetHint);
-  envs.addEventListener('change', showBudgetHint);
+  steps.addEventListener('change', refresh);
+  envs.addEventListener('change', () => {
+    manualEnvs = true;
+    showBudgetHint();
+  });
 
-  async function updateWorkers(testConnection) {
+  async function updateWorkers(testConnection, requested) {
     if (checking || submitting || screening || (testConnection && !worker.value)) return;
-    const selection = worker.value;
+    const selection = requested || worker.value;
+    showError(trainingError);
     checking = true;
     workerHint.textContent = testConnection ? t('正在检查所选算力。') : t('正在刷新算力负载。');
     refresh();
@@ -566,7 +705,7 @@ export function mountOriginmanReference({
       const result = testConnection
         ? await api('compute-resources/' + encodeURIComponent(selection) + '/test', {})
         : undefined;
-      await loadWorkers(selection);
+      await loadWorkers(selection, { fromLink: Boolean(requested) });
       if (result && !selectedWorkerReady()) {
         workerHint.textContent = result.connected
           ? t('Worker 已连接，跟跳引擎还不可用。请在执行资源中核对引擎配置。')
@@ -576,7 +715,13 @@ export function mountOriginmanReference({
       if (testConnection) {
         resources = resources.map((resource) => resource.id === selection ? { ...resource, ready: false } : resource);
       }
-      workerHint.textContent = testConnection ? cause.message : t('无法刷新负载，已保留上次查询结果。');
+      if (requested) {
+        worker.value = '';
+        requestedWorkerUnavailable = true;
+        workerHint.textContent = t('未能确认这台训练机，请刷新负载后重新选择。');
+      } else {
+        workerHint.textContent = testConnection ? cause.message : t('无法刷新负载，已保留上次查询结果。');
+      }
     } finally {
       checking = false;
       refresh();
@@ -593,6 +738,7 @@ export function mountOriginmanReference({
       alternative = workerAlternative();
     }
     if (!alternative || worker.disabled) return;
+    manualEnvs = false; // This shortcut explicitly requests automatic environment matching.
     worker.value = alternative.id;
     worker.dispatchEvent(new EventCtor('change'));
     worker.focus();
@@ -673,8 +819,10 @@ export function mountOriginmanReference({
     const controller = new AbortControllerCtor();
     screening = controller;
     const computeResourceId = worker.value;
+    const current = entries.length === 1 && entries[0].load === currentReference ? currentScreenKey() : '';
     let passed = 0;
     let tested = 0;
+    let missing = 0;
     screenResults.replaceChildren();
     refresh();
     try {
@@ -694,26 +842,39 @@ export function mountOriginmanReference({
           if (reference.expectedStanceProfile && result.stanceProfile !== reference.expectedStanceProfile) {
             throw Error(t('筛查站姿与当前预览不一致，请重新预览。'));
           }
-          screenings.set(screeningKey(computeResourceId, digest, result.stanceProfile), result.passed);
-          if (result.passed) passed++;
+          if (typeof result.passed !== 'boolean' || !digest) throw Error(t('筛查结果不完整，请重试。'));
           row.append(...createScreenResult(label, result, digest).childNodes);
+          const key = screeningKey(computeResourceId, digest, result.stanceProfile);
+          unconfirmed.delete(key);
+          screenings.set(key, result.passed);
+          if (result.passed) passed++;
         } catch (cause) {
           if (controller.signal.aborted) break;
+          if (current) unconfirmed.add(current);
+          missing++;
           row.textContent = `${label} · ${cause.message}`;
         }
         tested++;
         screenResults.append(row);
       }
-      screenStatus.textContent = t('{note}已返回 {tested}/{entriesLength} 项，通过 {passed} 项。', { note: controller.signal.aborted ? t('筛查已取消，') : '', tested, entriesLength: entries.length, passed });
+      const note = controller.signal.aborted ? t('筛查已取消，') : '';
+      screenStatus.textContent = note + (missing === entries.length
+        ? t('未取得筛查结果。请稍后重试物理筛查，或提交后自动检查。')
+        : missing ? t('通过 {passed} 项，未通过 {failed} 项，另有 {missing} 项没有结果，请重试。', {
+          passed, failed: tested - missing - passed, missing,
+        }) : t('{note}已返回 {tested}/{entriesLength} 项，通过 {passed} 项。', {
+          note: '', tested, entriesLength: entries.length, passed,
+        }));
     } finally {
       screening = undefined;
       refresh();
     }
   }
 
-  screenCurrent.addEventListener('click', () => void screenBatch([
-    { label: t('当前轨迹'), load: currentReference },
-  ]));
+  screenCurrent.addEventListener('click', async () => {
+    if (screenCurrent.disabled || !(await prepareCurrentDance())) return;
+    await screenBatch([{ label: t('当前轨迹'), load: currentReference }]);
+  });
   screenFiles.addEventListener('change', () => {
     const files = Array.from(screenFiles.files);
     screenFiles.value = '';
@@ -740,12 +901,24 @@ export function mountOriginmanReference({
     if (submitting || checking || preparing || screening || !selectedWorkerReady() || !reference ||
         passed === false) return;
     submitting = true;
-    refresh();
+    confirming = Boolean(confirmTraining);
     showError(trainingError);
+    refresh();
     const computeResourceId = worker.value;
     const trainingSteps = Number(steps.value);
     const numEnvs = Number(envs.value);
     try {
+      if (confirmTraining && !await confirmTraining({
+        name: modeSelect.value === 'preset'
+          ? byId('reference-motion-preset').selectedOptions[0]?.textContent
+          : modeSelect.selectedOptions[0]?.textContent,
+        worker: resources.find(item => item.id === computeResourceId)?.name || computeResourceId,
+        steps: trainingSteps, envs: numEnvs, time: timeHint(),
+        check: unconfirmed.has(currentScreenKey()) ? t('本次物理筛查没有返回结果。可取消并重试，或继续提交仿真训练。')
+          : passed === true ? t('这个动作已在所选训练机通过物理筛查。') : '',
+      })) return;
+      confirming = false;
+      refresh();
       const { modelId } = await api('originman-reference/model', { computeResourceId });
       const projectId = String(resolveProjectId?.(modelId) || '').trim();
       const key = JSON.stringify([computeResourceId, trainingSteps, numEnvs,
@@ -766,6 +939,7 @@ export function mountOriginmanReference({
       if (!/^[\w.-]{1,120}$/.test(runId ?? '')) throw Error(t('平台未返回 Run ID。请保留本页再试。'));
       pendingSubmissions.delete(key);
       savePendingSubmissions();
+      if (embedded && await onSubmitted?.(runId)) return;
       const url = new URL('./originman-reference-run.html', location.href);
       url.searchParams.set('runId', runId);
       location.assign(url.href);
@@ -785,12 +959,13 @@ export function mountOriginmanReference({
         ? t('连接中断，暂未确认是否提交成功。用当前配置再次提交会找回同一任务。')
         : cause.message);
     } finally {
+      confirming = false;
       submitting = false;
       refresh();
     }
   }
 
-  async function quickTrainCurrentDance() {
+  async function prepareCurrentDance() {
     if (submitting || preparing || checking || screening) return;
     showError(trainingError);
     if (!authenticated) {
@@ -810,7 +985,7 @@ export function mountOriginmanReference({
       byId('reference-status')?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
       return;
     }
-    if (!selectedWorkerReady() && !requestedWorkerUnavailable) {
+    if (!worker.value && !requestedWorkerUnavailable) {
       const candidate = pickReadyWorker();
       if (candidate) {
         worker.value = candidate.id;
@@ -818,11 +993,18 @@ export function mountOriginmanReference({
       }
     }
     if (!selectedWorkerReady()) {
-      showError(trainingError, t('当前没有自动匹配到在线训练 Worker，请先在下方选择可用算力后再点击「开始仿真训练」。'));
-      worker.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
-      worker.focus?.();
+      showError(trainingError, t('还没有可用的训练机。请先添加训练机或检查连接。'));
+      const target = form.classList.contains('no-workers')
+        ? byId('reference-compute-link')?.querySelector('a') : worker;
+      target?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+      target?.focus?.();
       return;
     }
+    return true;
+  }
+
+  async function quickTrainCurrentDance() {
+    if (!(await prepareCurrentDance())) return;
     if (screenings.get(currentScreenKey()) === false) {
       byId('reference-screen-blocker')?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
       return;
@@ -954,7 +1136,7 @@ export function mountOriginmanReference({
         blocks: handoff.blocks,
         bpm: handoff.bpm,
         transitionSeconds: handoff.transitionSeconds,
-        note: handoff.note || t('已载入上一轮诊断优化编排，点击「校验编排并准备训练」或继续自然语言微调。'),
+        note: handoff.note || t('已载入上一轮优化编排，可校验动作或继续用文字调整。'),
       });
       if (applied) {
         syncUrlMode('blocks');
@@ -1002,6 +1184,7 @@ export function mountOriginmanReference({
       await motion.start(draftScope);
       await applyPendingOptimizeHandoff();
       if (query.get('focus') === 'nl') {
+        byId('reference-nl-tools')?.setAttribute('open', '');
         nlPrompt?.focus?.();
       }
     })();
@@ -1012,6 +1195,11 @@ export function mountOriginmanReference({
 
   return {
     start,
+    showClassroomAvailability: motion.showClassroomAvailability,
+    async refreshWorkers(requested) {
+      if (started) await bootPromise;
+      if (active && authenticated) await updateWorkers(false, requested);
+    },
     get ready() {
       return bootPromise ?? Promise.resolve();
     },
@@ -1028,10 +1216,13 @@ export function mountOriginmanReference({
         motion.resetVisual();
       }
     },
-    openMode(modeValue, { budget, computeResourceId, presetId, motionId, trajectorySha256, focus } = {}) {
+    openMode(modeValue, { budget, computeResourceId, presetId, motionId, trajectorySha256, focus, demoName } = {}) {
+      const tools = byId('reference-nl-tools');
+      if (tools) tools.open = focus === 'nl';
+      if (!submitting && (presetId || motionId || budget)) showError(trainingError);
       if (budget === 'quick' || budget === 'formal') applyBudget(budget);
       const selection = presetId || motionId || trajectorySha256
-        ? { presetId, motionId, trajectorySha256 }
+        ? { presetId, motionId, trajectorySha256, demoName }
         : undefined;
       if (VALID_MODES.has(modeValue)) {
         motion.setMode(modeValue, selection);

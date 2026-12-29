@@ -836,6 +836,9 @@ test('runtime version requires matching loaded source hashes and rejects a stale
     'short-training.mjs',
     'plugin-auth.mjs',
     'authenticated-core.mjs',
+    'platform-tools.mjs',
+    'plugin-runtime.mjs',
+    'platform-operations.json',
     'battery-gate.mjs',
     'plugin-errors.mjs',
     'course-setup.mjs',
@@ -883,6 +886,9 @@ test('runtime version requires matching loaded source hashes and rejects a stale
             'short-training.mjs',
             'plugin-auth.mjs',
             'authenticated-core.mjs',
+            'platform-tools.mjs',
+            'plugin-runtime.mjs',
+            'platform-operations.json',
             'battery-gate.mjs',
             'plugin-errors.mjs',
             'course-setup.mjs',
@@ -2304,11 +2310,11 @@ test('0.7.23 curates default tools/list to core surface, supports RDK_MCP_TOOLSE
       { env },
     );
 
-  // 1. Default curated surface: exactly 79 full-loop tools (robot catalog/train/scoreboard/reward-design/auto-iterate/compute-onboarding/preflight-doctor/iterate/eval/deploy/sim2real/X5/OriginMan full natural-language + teleop pipeline), zero arm/board-extra/advanced/legacy/studio/unavailable
+  // 1. Default curated surface: exactly 91 full-loop tools (robot catalog/train/scoreboard/reward-design/auto-iterate/compute-onboarding/preflight-doctor/iterate/eval/deploy/sim2real/X5/OriginMan full natural-language + teleop pipeline), zero arm/board-extra/advanced/legacy/studio/unavailable
   const defaultProxy = make({});
   const defaultCatalog = (await defaultProxy('tools/list')).tools;
   const defaultNames = new Set(defaultCatalog.map((t) => t.name));
-  assert.equal(defaultCatalog.length, 79);
+  assert.equal(defaultCatalog.length, 91);
   for (const requiredCore of [
     'rdk_preflight_doctor',
     'rdk_scoreboard_get',
@@ -2356,20 +2362,20 @@ test('0.7.23 curates default tools/list to core surface, supports RDK_MCP_TOOLSE
   assert.deepEqual(pluginStatus.diagnostics.toolsets.active, ['core']);
   assert.deepEqual(pluginStatus.activeTools, [...defaultNames].sort());
 
-  // 2. Desktop Studio relay env automatically enables studio compute tools (79 -> 82)
+  // 2. Desktop Studio relay env automatically enables studio compute tools (91 -> 94)
   const studioProxy = make({
     RDK_LEARNING_STUDIO_HOST_ORIGIN: 'http://127.0.0.1:19999',
     RDK_LEARNING_STUDIO_HOST_TOKEN: 'studio-secret',
   });
   const studioNames = new Set((await studioProxy('tools/list')).tools.map((t) => t.name));
-  assert.equal(studioNames.size, 82);
+  assert.equal(studioNames.size, 94);
   for (const name of MCP_TOOLSETS.studio) assert.ok(studioNames.has(name));
 
-  // 3. Opt-in toolsets: arm (+4), board-extra (+6), hardware alias (+10), all (117 working, still excluding 9 unavailable)
+  // 3. Opt-in toolsets: arm (+4), board-extra (+6), hardware alias (+10), all (129 working, still excluding 9 unavailable)
   const armExtra = (await make({ RDK_MCP_TOOLSETS: 'arm,board-extra' })('tools/list')).tools;
-  assert.equal(armExtra.length, 79 + MCP_TOOLSETS.arm.length + MCP_TOOLSETS['board-extra'].length);
+  assert.equal(armExtra.length, 91 + MCP_TOOLSETS.arm.length + MCP_TOOLSETS['board-extra'].length);
   const allWorking = (await make({ RDK_MCP_TOOLSETS: 'all' })('tools/list')).tools;
-  assert.equal(allWorking.length, 117);
+  assert.equal(allWorking.length, 129);
   for (const broken of MCP_TOOLSETS.unavailable) {
     assert.equal(
       allWorking.some((t) => t.name === broken),
@@ -2378,7 +2384,7 @@ test('0.7.23 curates default tools/list to core surface, supports RDK_MCP_TOOLSE
     );
   }
   const fullRaw = (await make({ RDK_MCP_TOOLSETS: 'all,studio,unavailable' })('tools/list')).tools;
-  assert.equal(fullRaw.length, 125);
+  assert.equal(fullRaw.length, 137);
 
   // 3b. Studio folds any wire name longer than 64 characters into a hashed alias that
   // its own dispatcher then rejects, so every name must fit: listed and callable alike.
@@ -6441,4 +6447,86 @@ test('rdk_training_auto_iterate runs a bounded evaluate-diagnose-retrain loop an
   assert.equal(signedOut.isError, true);
   assert.equal(signedOut.structuredContent.error.platformCode, 'LOGIN_REQUIRED');
   assert.equal(signedOut.structuredContent.rounds, undefined);
+});
+
+test('model hub and platform directory keep API scope, identity and file permissions', async () => {
+  const { platformTool, PLATFORM_TOOLS } =
+    await import('../plugins/rdk-robot-learning-platform/scripts/platform-tools.mjs');
+  const base = 'https://example.invalid/learn';
+  const submitted = [];
+  const id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+  const fixture = {
+    ok: true,
+    identity: 'account:owner',
+    items: [{ id, robot: 'RDKDino', task: 'rdkdino-stand', status: 'published', sha256: 'bad' }],
+    checks: [{ task: 'rdkdino-stand' }],
+    ledger: [],
+    balance: 0,
+  };
+  const invoke = (which, args) =>
+    platformTool('rdk_' + which, args, {
+      base,
+      session: async () => ({
+        accountId: 'owner',
+        request: async (url, opts) => {
+          submitted.push([url, opts]);
+          return opts.method === 'GET' ? structuredClone(fixture) : { ok: true };
+        },
+        raw: async () => new Response('changed'),
+      }),
+    });
+  assert.deepEqual(
+    PLATFORM_TOOLS.filter((x) => x.annotations.readOnlyHint).map((x) => x.name),
+    ['rdk_model_hub_list', 'rdk_platform_catalog', 'rdk_platform_read'],
+  );
+  const work = await invoke('platform_catalog', { search: '积分' });
+  assert.equal(work.total, 7);
+  for (const [name, args] of [
+    ['model_hub_review', { id, decision: 'reject', confirm: true }],
+    ['model_hub_submit', { runId: 'r' }],
+    ['model_hub_withdraw', { id: '../x', confirm: true }],
+    ['model_hub_import', { id, confirm: false }],
+    ['model_hub_reproduce', { id, confirm: true, passed: 5 }],
+    ['platform_read', { operation: 'getProject', params: { id: '..' } }],
+    ['platform_read', { operation: 'revokeDataset' }],
+    ['platform_read', { operation: 'getProject', params: { id: 'x' }, query: { extra: 'v' } }],
+    [
+      'platform_write',
+      { operation: 'startBoardStationPolicy', body: {}, confirm: true, idempotencyKey: 'x' },
+    ],
+    [
+      'platform_write',
+      { operation: 'decideDeploymentApproval', body: {}, confirm: true, idempotencyKey: 'x' },
+    ],
+    ['dataset_upload', { file: '../bad.csv', query: { name: 'd', version: '1' }, confirm: true }],
+  ])
+    await assert.rejects(invoke(name, args));
+  assert.equal(submitted.length, 0);
+  const list = await invoke('model_hub_list', { robot: 'RDK Dino' });
+  assert.equal(list.items[0].links.model, base + '/api/v1/duck/model-hub/' + id + '/files/model');
+  await assert.rejects(invoke('model_hub_download', { id, kind: 'model' }), /摘要/);
+  const args = {
+    author: 'test',
+    title: 'stand',
+    task: 'rdkdino-stand',
+    robot: 'RDKDino',
+    description: 'test',
+    runId: 'original',
+    consent: true,
+  };
+  await invoke('model_hub_submit', args);
+  assert.equal(submitted.at(-1)[1].body.get('runId'), 'original');
+  assert.equal(submitted.at(-1)[1].body.get('consent'), 'yes');
+  await invoke('platform_write', {
+    operation: 'updateProject',
+    params: { id: 'P' },
+    body: { name: 'a' },
+    confirm: true,
+    idempotencyKey: 'stable',
+  });
+  assert.equal(submitted.at(-1)[0], '/projects/P');
+  assert.equal(submitted.at(-1)[1].method, 'PATCH');
+  assert.equal(submitted.at(-1)[1].headers['idempotency-key'], 'stable');
+  fixture.identity = 'account:other';
+  await assert.rejects(invoke('model_hub_list', {}), /账号/);
 });

@@ -6,6 +6,13 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const html = fs.readFileSync(path.join(here, 'public', 'index.html'), 'utf8');
+for (const id of ['top-menu-model-hub', 'records-model-hub']) {
+  assert.ok(html.includes(`id="${id}" href="./model-hub.html"`), id);
+}
+const hub = fs.readFileSync(path.join(here, 'public/model-hub.html'), 'utf8');
+assert.match(hub, /src="\.\/model-hub\.mjs/);
+assert.match(hub, /name="model"[^>]*accept="\.onnx"/);
+assert.match(hub, /name="video"[^>]*accept="video\/mp4,video\/webm"/);
 const app = [
   'workbench-core.js',
   'workbench-promotion-view.js',
@@ -57,6 +64,64 @@ assert.match(
 assert.match(
   html,
   /<option(?: data-i18n="[^"]*")? value="originman">OriginMan · 人形机器人<\/option>/,
+);
+// Both robot-specific editors belong to the configuration tab. The simulation
+// view links here and must never grow an independent copy of their controls.
+const actionConfig = html.slice(
+  html.indexOf('id="train-module-config"'),
+  html.indexOf('data-view-section="evaluate"'),
+);
+for (const id of [
+  'rdkdino-task-select',
+  'rdkdino-start-training',
+  'reference-motion-preset',
+  'reference-submit',
+]) {
+  assert.equal(html.split(`id="${id}"`).length - 1, 1, id);
+  assert.ok(actionConfig.includes(`id="${id}"`), `${id} belongs to training configuration`);
+}
+assert.match(html, /id="rdkdino-configure"/);
+const chooser = html.match(/<dialog id="desk-chooser"[\s\S]*?<\/dialog>/)?.[0] || '';
+for (const robot of ['rdkdino', 'originman', 'microduck']) {
+  assert.ok(chooser.includes('data-switch-sim-product="' + robot + '"'));
+}
+assert.match(chooser, /method="dialog"/);
+assert.match(html, /id="desk-choose-open" aria-haspopup="dialog"/);
+assert.match(html, /id="dino-home-tasks"[^>]*role="group"/);
+assert.match(html, /id="reference-trainable-only"[^>]*aria-pressed="false"/);
+assert.match(html, /id="reference-demo-choices"/);
+assert.match(html, /id="return-train-config"[^>]*data-view-target="train"/);
+assert.match(html, /id="dino-sim-tasks"[^>]*role="group"/);
+assert.match(actionConfig, /id="reference-advanced"[\s\S]*?id="reference-envs"[\s\S]*?<\/details>/);
+assert.match(
+  actionConfig,
+  /id="reference-settings"[\s\S]*?id="reference-motion-train-preset"[\s\S]*?id="reference-submit"/,
+);
+assert.match(cssApp, /@media \(min-width: 1081px\)[^{]*\{[^}]*\.robot-desk/);
+assert.match(html, /class="desk-title"/);
+assert.match(
+  html,
+  /id="desk-result-host" hidden[\s\S]+id="desk-result-close" href="#train\/submit"/,
+);
+assert.match(html, /src="\.\/desk-run-frame\.js/);
+assert.match(html, /id="desk-eval-close" href="#evaluate\/evaluation-run"/);
+assert.match(html, /id="studio-dance-3d" aria-labelledby="studio-dance-title"/);
+assert.match(html, /id="reference-demo-notice"[^>]*role="status"/);
+assert.match(html, /originman-reference-comparison\.js[^]*workbench-telemetry-view\.js\?v=/);
+assert.match(html, /id="task-history"/);
+assert.match(
+  html,
+  /id="task-history-list">\s*<span id="task-history-empty" hidden><\/span>\s*<div id="desk-history-result" hidden/,
+);
+assert.match(html, /id="evaluation-empty"[\s\S]+id="desk-evaluation-result" hidden/);
+assert.match(
+  html,
+  /src="\.\/dino-walk-review\.js[^"]*"[\s\S]+src="\.\/workbench-rdkdino-studio\.js/,
+);
+assert.match(html, /id="rdkdino-walk-mode" class="walk-mode"[^>]+role="group"/);
+assert.match(
+  html,
+  /id="rdkdino-walk-guided" aria-pressed="true"[\s\S]*id="rdkdino-walk-raw" aria-pressed="false"/,
 );
 assert.match(html, /id="originman-reference-workbench"/);
 assert.match(html, /<option(?: data-i18n="[^"]*")? value="preset" selected>预置舞蹈<\/option>/);
@@ -739,13 +804,26 @@ assert.match(
   /class="nav-item" type="button" data-view-target="robots"[\s\S]{0,200}<strong(?: data-i18n="[^"]*")?>机型目录<\/strong>/,
   'the robot catalog is reachable from primary (sidebar) navigation',
 );
-// `body .depth-led .sidebar { display: none }` applies from 1081px up, so on a
-// desktop the top menu is the only persistent navigation besides the top nav.
-assert.match(
-  html,
-  /id="top-menu-list"[\s\S]{0,1200}?role="menuitem" data-view-target="robots">\s*机型目录\s*<\/button>/,
-  'the desktop shell hides the sidebar: the top menu must expose the robot catalog too',
-);
+// Desktop navigation must stay compact while preserving the full catalog.
+const menuPage = (name) => {
+  const fragment = html.split(`id="menu-${name}"`)[1];
+  assert.ok(fragment, `missing menu group ${name}`);
+  return fragment.split('</div>')[0];
+};
+const menuHome = menuPage('home');
+assert.equal((menuHome.match(/role="menuitem"/g) || []).length, 5);
+assert.match(menuHome, /id="top-menu-cmdk"/);
+for (const name of ['library', 'devices', 'settings', 'help']) {
+  assert.ok(menuHome.includes(`data-menu-open="menu-${name}"`));
+  assert.match(menuPage(name), /data-menu-page[^>]+hidden>[\s\S]*?data-menu-back/);
+}
+assert.match(menuPage('library'), /role="menuitem" data-view-target="robots">浏览机型<\/button>/);
+assert.match(menuPage('library'), /data-view-target="records"/);
+for (const target of ['station', 'resources', 'deploy']) {
+  assert.ok(menuPage('devices').includes(`data-view-target="${target}"`));
+}
+assert.match(menuPage('settings'), /id="top-menu-admin"[^>]+hidden/);
+assert.match(menuPage('help'), /id="top-menu-guide"/);
 assert.match(
   robotsView,
   /root\.SimRobotsView = api/,
@@ -1287,3 +1365,76 @@ assert.match(
   /data-camera-status[^>]*role="status"/,
   'RDK Camera AI manifest failures are announced separately',
 );
+
+for (const id of ['topbar-product-select', 'product-select']) {
+  const options = html.split('id="' + id + '"')[1].split('</select>')[0];
+  assert.deepEqual(
+    [...options.matchAll(/value="([^"]+)"/g)].map((m) => m[1]),
+    ['originman', 'microduck', 'originbot', 'rdk-duck', 'rdkdino', 'custom'],
+  );
+}
+assert.match(html, /id="originbot-compare-panel"/);
+assert.match(html, /id="originman-sim-switch-card"[\s\S]*?data-switch-sim-product="rdkdino"/);
+
+// Practice is a parallel path. Formal training and its records remain reachable.
+for (const id of [
+  'practice-dance',
+  'practice-walk',
+  'practice-walk-hint',
+  'practice-record-note',
+  'rdkdino-record-tools',
+  'rdkdino-record-meta',
+  'rdkdino-physics-retry',
+  'lesson-peak',
+  'lesson-oblique',
+  'originman-open-live',
+  'originman-live-tools',
+  'desk-live-train',
+  'desk-live-practice',
+  'practice-open',
+  'practice-review',
+  'practice-guest',
+  'lesson-formal',
+  'lesson-go',
+  'lesson-loop',
+  'lesson-next',
+  'lesson-repeat',
+  'rdkdino-drill',
+  'lesson-compare',
+  'lesson-details',
+  'lesson-method',
+  'lesson-facts',
+  'studio-dance-wait',
+  'lesson-progress',
+  'lesson-seek',
+  'lesson-both',
+  'lesson-peer-label',
+  'lesson-peer-pin',
+  'lesson-other',
+  'lesson-guide-label',
+  'lesson-guide-dot',
+  'lesson-split',
+  'lesson-interval',
+  'lesson-paths',
+  'lesson-pace',
+  'lesson-ruler',
+  'lesson-overlay',
+  'lesson-mine',
+  'lesson-target',
+  'rdkdino-configure',
+  'dance-training-options',
+  'studio-guest-peek-btn',
+]) {
+  assert.equal(html.split('id="' + id + '"').length, 2, id);
+}
+assert.match(
+  html,
+  /id="dance-training-options"[^>]*open>[\s\S]*?data-studio-dance-train="quick"[\s\S]*?data-studio-dance-train="formal"[\s\S]*?<\/details>/,
+);
+assert.match(html, /id="browser-lesson" aria-labelledby="lesson-title" hidden/);
+assert.match(
+  html,
+  /class="rdkdino-extra">\s*<summary[^>]*>[^<]*<\/summary>[\s\S]*?id="rdkdino-physics-retry"/,
+);
+assert.match(html, /id="lesson-status" role="status"/);
+assert.match(html, /id="lesson-seek" aria-label=/);

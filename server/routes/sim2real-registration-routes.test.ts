@@ -801,7 +801,7 @@ describe('login page (login.html + login.js)', () => {
     expect(typoPage.byId('register-entry').hidden).toBe(true);
     await typo.close();
 
-    expect(offPage.window.document.querySelector('.sub')?.textContent).toContain('User Center');
+    expect(offPage.window.document.querySelector('.sub')?.textContent).toBe('使用 RDK 账号登录。');
 
     const invite = await startHarness({ mode: 'invite' });
     const page = await openLogin(invite.baseUrl);

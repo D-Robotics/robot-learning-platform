@@ -1992,8 +1992,11 @@ describe('station device manager before board readiness', () => {
 
     const badge = window.document.querySelector('#station-device-list .station-device-badge');
     const meta = window.document.querySelector('#station-device-list .station-device-item-meta');
-    expect(badge?.textContent).toBe('已登记 · Bridge 离线');
-    expect(meta?.textContent).toContain('桌面端直连不会自动同步');
+    expect(badge?.textContent).toBe('离线');
+    expect(meta?.textContent).toBe('root@192.168.127.10');
+    expect(window.document.getElementById('station-studio-entry')?.textContent).toContain(
+      '桌面端直连不会自动同步',
+    );
 
     const repairBtn = window.document.querySelector<HTMLButtonElement>(
       '#station-device-list [data-action="bridge-repair"]',
@@ -3124,6 +3127,10 @@ describe('records clarity and OriginMan X5 CPU bundle modal affordance', () => {
     expect(doc.body.dataset.activeView).toBe('overview');
     doc.querySelector<HTMLButtonElement>('#top-menu-button')?.click();
     expect(doc.getElementById('top-menu-list')?.hidden).toBe(false);
+    expect(doc.getElementById('menu-library')?.hidden).toBe(true);
+    doc.querySelector<HTMLButtonElement>('#more-library')?.click();
+    expect(doc.getElementById('menu-library')?.hidden).toBe(false);
+    expect(doc.getElementById('menu-home')?.hidden).toBe(true);
     doc.querySelector<HTMLButtonElement>('#top-menu-list [data-view-target="robots"]')?.click();
     expect(doc.getElementById('top-menu-list')?.hidden).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 30));
