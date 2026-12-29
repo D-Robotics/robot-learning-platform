@@ -15791,7 +15791,7 @@ body .app-shell.robot-desk .main-content:has(#desk-result-host:not([hidden])) { 
 }
 .desk-options img { display: block; width: 100%; height: auto; aspect-ratio: 360 / 224; }
 .desk-options strong { display: block; margin-inline: var(--space-5); margin-top: var(--space-4); font-size: var(--fs-section); }
-.desk-options strong::after { content: "→"; float: right; color: var(--accent-text); }
+.desk-options strong::after { content: "→" / ""; float: right; color: var(--accent-text); }
 .desk-options span { display: block; margin-inline: var(--space-5); margin-top: var(--space-1); font-size: var(--fs-control); color: var(--desk-muted); }
 #desk-chooser form { display: flex; flex-wrap: wrap; gap: var(--space-4); justify-content: center; margin-top: var(--space-5); }
 #desk-chooser form button { font-size: var(--fs-control); color: var(--desk-muted); }
