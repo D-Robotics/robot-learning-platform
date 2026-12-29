@@ -1013,6 +1013,152 @@ describe('DSH web search tool (free Bing tier)', () => {
   });
 });
 
+describe('reward design + autonomous training loop handlers', () => {
+  it('rdk_reward_design returns the verified catalog and validates a design', async () => {
+    const { fetchImpl } = fakeLoopback([() => ({ status: 200, body: {} })]);
+    const handlers = createDshCapabilityHandlers({ fetchImpl });
+    const exec = { signal: new AbortController().signal } as never;
+    const result = (await handlers.rdk_reward_design(
+      {
+        robotId: 'rdkdino',
+        taskId: 'rdkdino-standup-supine',
+        rewardOverrides: { self_collisions: { weight: -12 } },
+      },
+      exec,
+    )) as Record<string, any>;
+    expect(result.catalog.catalogVerified).toBe(true);
+    expect(result.design.ok).toBe(true);
+    expect(result.design.rewardOverrides).toEqual({ self_collisions: { weight: -12 } });
+  });
+
+  it('rdk_reward_design rejects an unknown term', async () => {
+    const { fetchImpl } = fakeLoopback([() => ({ status: 200, body: {} })]);
+    const handlers = createDshCapabilityHandlers({ fetchImpl });
+    const exec = { signal: new AbortController().signal } as never;
+    const result = (await handlers.rdk_reward_design(
+      {
+        robotId: 'rdkdino',
+        taskId: 'rdkdino-standup-supine',
+        rewardOverrides: { bogus: { weight: 1 } },
+      },
+      exec,
+    )) as Record<string, any>;
+    expect(result.design.ok).toBe(false);
+    expect(result.design.unknownTerms).toContain('bogus');
+  });
+
+  it.each([
+    [503, { successRate: 0.99, fallRate: 0 }],
+    [200, { successRate: 0.99 }],
+    [200, { successRate: 99, fallRate: 0 }],
+    [200, { successRate: 0.95, fallRate: 0, evaluationEpisodes: 0 }],
+  ] as const)(
+    'ignores training progress if evaluation has no usable evidence (%s, %j)',
+    async (status, metrics) => {
+      const { fetchImpl, calls } = fakeLoopback([
+        () => ({ status: 200, body: { run: { id: 'run-1' } } }),
+        () => ({
+          status: 200,
+          body: { run: { status: 'completed', metrics: { successRate: 0.95, fallRate: 0.01 } } },
+        }),
+        () => ({
+          status,
+          body: { run: { id: 'run-1', metrics: { evaluationEpisodes: 20, ...metrics } } },
+        }),
+      ]);
+      const result = await createDshCapabilityHandlers({ fetchImpl }).rdk_training_auto_iterate(
+        { robotId: 'rdkdino', taskId: 'rdkdino-standup-supine' },
+        { signal: new AbortController().signal } as never,
+      );
+      expect(result).toMatchObject({ finalVerdict: 'no-evidence', bestSuccessRate: null });
+      expect(calls).toHaveLength(3);
+    },
+  );
+
+  it('evaluates the last submission, carries forward the plan and prefers a passing run', async () => {
+    const { fetchImpl, calls } = fakeLoopback([
+      (call) => {
+        if (call.path.endsWith('/runs'))
+          return { status: 200, body: { run: { id: 'run-' + calls.length } } };
+        if (!call.path.endsWith('/evaluate'))
+          return { status: 200, body: { run: { status: 'completed' } } };
+        const i = calls.length / 3;
+        const nominal = {
+          successRate: [0.3, 0.4, 0.99, 0.9][i - 1],
+          fallRate: i === 3 ? 0.6 : 0.1,
+          episodes: 20,
+        };
+        return {
+          status: 200,
+          body: {
+            run: {
+              id: call.path.split('/').at(-2),
+              taskEvaluation: {
+                taskId: 'rdkdino-standup-supine',
+                trained: { envelopes: { nominal } },
+              },
+            },
+          },
+        };
+      },
+    ]);
+    const result = await createDshCapabilityHandlers({ fetchImpl }).rdk_training_auto_iterate(
+      { robotId: 'rdkdino', taskId: 'rdkdino-standup-supine', maxRounds: 4, maxIterations: 100 },
+      { signal: new AbortController().signal } as never,
+    );
+    const submissions = calls
+      .filter((c) => c.path.endsWith('/runs'))
+      .map((c) => JSON.parse(c.body!));
+    expect(submissions.map((s) => s.training.maxIterations)).toEqual([100, 150, 225, 225]);
+    expect(submissions[0].robotId).toBe('rdkdino');
+    expect(result).toMatchObject({
+      finalVerdict: 'quality-passed',
+      bestSuccessRate: 0.9,
+      bestRunId: 'run-10',
+    });
+  });
+
+  it('rdk_training_auto_iterate stops when the quality gate passes', async () => {
+    const { fetchImpl, calls } = fakeLoopback([
+      () => ({ status: 200, body: { run: { id: 'run-auto-1' } } }),
+      () => ({
+        status: 200,
+        body: {
+          run: {
+            id: 'run-auto-1',
+            status: 'completed',
+            metrics: { successRate: 0.95, fallRate: 0.05 },
+          },
+        },
+      }),
+      () => ({
+        status: 200,
+        body: {
+          run: {
+            id: 'run-auto-1',
+            metrics: { evaluationEpisodes: 20, successRate: 0.95, fallRate: 0.05 },
+          },
+        },
+      }),
+    ]);
+    const handlers = createDshCapabilityHandlers({ fetchImpl });
+    const exec = { signal: new AbortController().signal } as never;
+    const result = (await handlers.rdk_training_auto_iterate(
+      { robotId: 'rdkdino', taskId: 'rdkdino-standup-supine', maxRounds: 1, profile: 'smoke' },
+      exec,
+    )) as Record<string, any>;
+    expect(result.finalVerdict).toBe('quality-passed');
+    expect(result.bestRunId).toBe('run-auto-1');
+    expect(result.bestSuccessRate).toBe(0.95);
+    expect(result.rounds[0].action).toBe('retrain');
+    expect(result.rounds[1].action).toBe('stop');
+    // The submitted training carried the designed reward overrides path.
+    const submit = calls.find((c) => c.method === 'POST' && c.path === '/api/sim2real/runs');
+    expect(submit).toBeTruthy();
+    expect(JSON.parse(submit!.body!).requestedVia).toBe('agent');
+  });
+});
+
 it('keeps community moderation and simulation verdicts on the account API', async () => {
   const { fetchImpl, calls } = fakeLoopback([
     () => ({ status: 200, body: { ok: true, items: [], checks: [], balance: 0 } }),

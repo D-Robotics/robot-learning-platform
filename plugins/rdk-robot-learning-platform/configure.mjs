@@ -36,6 +36,7 @@ export const STUDIO_READONLY_TOOLS = [
   'rdk_compute_resources_list',
   'rdk_robots_list',
   'rdk_scoreboard_get',
+  'rdk_reward_design',
   'rdk_model_hub_list',
   'rdk_platform_catalog',
   'rdk_platform_read',

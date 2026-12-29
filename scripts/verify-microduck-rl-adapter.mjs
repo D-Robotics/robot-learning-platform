@@ -188,6 +188,45 @@ assert.deepEqual(probe.summary.onnxExportGate.checks, {
   sensitivity: true,
 });
 
+// 6. Reward/curriculum design overrides -------------------------------------
+// The 选→设计 leap: an AI-designed reward must become real upstream tyro flags,
+// not decorative metadata. Format pinned against mjlab 1.3.0 `train --help`.
+const ov = probe.rewardOverrides;
+const hasFlag = (arr, flag, value) => {
+  const i = arr.indexOf(flag);
+  return i >= 0 && arr[i + 1] === value;
+};
+assert.ok(hasFlag(ov.basic, '--env.rewards.body-ang-vel.weight', '-0.05'));
+assert.ok(hasFlag(ov.basic, '--env.rewards.self-collisions.weight', '-10.0'));
+assert.ok(hasFlag(ov.basic, '--env.rewards.self-collisions.params.asset-cfg.name', 'trunk'));
+assert.ok(hasFlag(ov.basic, '--env.rewards.upright-sharp.params.height-low', '0.1'));
+assert.ok(hasFlag(ov.basic, '--env.curriculum.ground-state-mix.params.param-stages.0.step', '0'));
+assert.ok(
+  hasFlag(
+    ov.basic,
+    '--env.curriculum.ground-state-mix.params.param-stages.0.params.standing-prob',
+    '0.2',
+  ),
+);
+assert.ok(
+  hasFlag(
+    ov.basic,
+    '--env.curriculum.ground-state-mix.params.param-stages.1.params.standing-prob',
+    '0.5',
+  ),
+);
+assert.ok(hasFlag(ov.basic, '--env.curriculum.push-magnitude.params.max-push', '0.8'));
+// Request-level design wins over the task-pack default.
+assert.deepEqual(ov.precedence, ['--env.rewards.body-ang-vel.weight', '-0.2']);
+// Task-pack default applies when the request carries no override.
+assert.deepEqual(ov.packDefault, ['--env.rewards.gentle-rise.weight', '2.0']);
+// Injection safety: malformed term names never become CLI flags.
+assert.deepEqual(ov.injection, []);
+// Out-of-range weights are dropped, not applied.
+assert.deepEqual(ov.outOfRange, []);
+// No overrides → no flags (a plain run is unchanged).
+assert.deepEqual(ov.empty, []);
+
 console.log('verify:microduck-rl-adapter OK');
 console.log(
   `  task mapping: ${Object.keys(probe.taskIds).length} cases · curve points: ${probe.progressIterations.length} · artifact: ${probe.result.artifact.ref} · export gate: ${gate.verdicts.passed.verdict}`,

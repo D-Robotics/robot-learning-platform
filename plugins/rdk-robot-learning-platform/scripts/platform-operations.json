@@ -1,4 +1,18 @@
 {
+  "readRewardDesign": [
+    "POST",
+    "/api/v1/duck/reward-design",
+    "rdk_reward_design",
+    "Inspect the reward catalog and validate a design without training",
+    []
+  ],
+  "planAutoTrainingIteration": [
+    "POST",
+    "/api/v1/duck/auto-training-plan",
+    "service",
+    "Plan one iteration without submitting a training run",
+    []
+  ],
   "getPracticeReview": [
     "GET",
     "/api/v1/duck/practice-review",
