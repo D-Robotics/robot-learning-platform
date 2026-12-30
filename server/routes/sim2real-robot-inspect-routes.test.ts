@@ -48,6 +48,26 @@ const task = {
   provenance: { kind: 'task-pack', mock: true },
 };
 
+it('inspects external evaluation contracts without offering a training plan', () => {
+  const catalog = loadRobotPacks({ bypassCache: true });
+  expect(inspectRobot('open-beni', catalog)).toMatchObject({
+    runnable: false,
+    tasks: expect.arrayContaining([
+      expect.objectContaining({
+        taskId: 'open-beni-depth-parkour',
+        ok: true,
+        kind: 'external-evaluation',
+        observationSize: 40,
+        actionSize: 7,
+        controlHz: 100,
+      }),
+    ]),
+  });
+  expect(
+    buildRobotTrainingPlan({ robotId: 'rdkdino', taskId: 'rdkdino-visuomotor-85d' }, catalog),
+  ).toMatchObject({ ok: false, status: 422, code: 'ROBOT_TASK_INVALID' });
+});
+
 describe('robot inspect / plan API (P3)', () => {
   let dir: string;
   let server: Server;

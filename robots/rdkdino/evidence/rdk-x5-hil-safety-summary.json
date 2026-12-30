@@ -1,0 +1,139 @@
+{
+  "schemaVersion": 1,
+  "simulation_only": true,
+  "status": "sim_verified",
+  "hardware_status": "hw_pending",
+  "source_report": {
+    "path": "dec30_wave7_10_final/rdk_x5_hil_safety/rdk_x5_hil_safety_report.json",
+    "sha256": "d419c1624aa587ff7f8ee67470eda97192af9765984660fdeca3abc407865b2b"
+  },
+  "scope": "Software-in-the-loop with CPU FP32 control, native MuJoCo and emulated BPU output. Timings measure the host control loop.",
+  "verification_level": "mujoco_fitted_bam_sil",
+  "seed": 42,
+  "steps_per_scenario": 250,
+  "hil_safety_gate_passed": true,
+  "caveats": [
+    "The RDK X5 BPU INT8 output boundary is emulated with synthetic depth and detections. ROS 2 transport, camera capture and BPU execution are pending on-board verification.",
+    "RDK X5 Cortex-A55 scheduling, end-to-end deadlines and powered BAM M6 behavior require hardware runs.",
+    "Fallback head hold is evaluated on commanded joint targets. Physical head jerk requires measurement.",
+    "The real rollout uses native MuJoCo with the identified BAM model and a CPU FP32 walking policy. Perception drives the 61-D policy through supervised velocity commands."
+  ],
+  "asset_sha256": {
+    "xml": "e7d3b30f6500d99c5c7a0d796171d48dc7dd18fd4214d084ed2ed4618d041442",
+    "policy_onnx": "c80738fdb6b5ed076910b1636368706310d352de9c757bd2d8142ea8b46bd183",
+    "bam_calibration": "dc24ebc614f8ff7572848aab0976abe4362aab098e5a7c4d75680a21c02ba58d"
+  },
+  "architecture": {
+    "control_hz": 50,
+    "control_period_ms": 20,
+    "perception_hz": 25,
+    "perception_period_ms": 40,
+    "perception_freshness_ms": 150,
+    "control_timing": "Host wall time from absolute 50 Hz release to validated joint target, including release lateness",
+    "perception_timing": "Independent capture and completion events with nonblocking polling"
+  },
+  "scenarios": [
+    {
+      "scenario": "nominal_async",
+      "survived": true,
+      "control_ticks_completed": 250,
+      "loop_latency_ms": {
+        "p50": 0.449265,
+        "p95": 0.48007219999999995,
+        "p99": 0.5881713399999992
+      },
+      "deadline_overrun_count": 0,
+      "fall_count": 0,
+      "nan_leak_count": 0,
+      "fallback_head_max_delta_rad": 0,
+      "stale_fallback_ticks": 0,
+      "fault_checks": {
+        "no_fallback": true,
+        "two_rate_cadence": true
+      },
+      "hil_safety_gate_passed": true
+    },
+    {
+      "scenario": "bpu_jitter_drop",
+      "survived": true,
+      "control_ticks_completed": 250,
+      "loop_latency_ms": {
+        "p50": 0.4431815,
+        "p95": 0.49002434999999994,
+        "p99": 1.0262393799999971
+      },
+      "deadline_overrun_count": 0,
+      "fall_count": 0,
+      "nan_leak_count": 0,
+      "fallback_head_max_delta_rad": 0,
+      "stale_fallback_ticks": 1,
+      "fault_checks": {
+        "drops_injected": true
+      },
+      "hil_safety_gate_passed": true
+    },
+    {
+      "scenario": "bpu_freeze_300ms",
+      "survived": true,
+      "control_ticks_completed": 250,
+      "loop_latency_ms": {
+        "p50": 0.4465215,
+        "p95": 0.49128964999999997,
+        "p99": 0.5556485699999996
+      },
+      "deadline_overrun_count": 0,
+      "fall_count": 0,
+      "nan_leak_count": 0,
+      "fallback_head_max_delta_rad": 0,
+      "stale_fallback_ticks": 12,
+      "fault_checks": {
+        "freeze_injected": true,
+        "stale_walking": true,
+        "fresh_frame_recovery": true,
+        "no_freeze_stalls": true
+      },
+      "hil_safety_gate_passed": true
+    },
+    {
+      "scenario": "voltage_brownout_6p4v",
+      "survived": true,
+      "control_ticks_completed": 250,
+      "loop_latency_ms": {
+        "p50": 0.4495945,
+        "p95": 0.5000442499999999,
+        "p99": 1.1310548399999956
+      },
+      "deadline_overrun_count": 0,
+      "fall_count": 0,
+      "nan_leak_count": 0,
+      "fallback_head_max_delta_rad": 0,
+      "stale_fallback_ticks": 0,
+      "fault_checks": {
+        "forward_motion_before_voltage_sag": true,
+        "voltage_and_derating_applied": true
+      },
+      "hil_safety_gate_passed": true
+    },
+    {
+      "scenario": "sensor_corruption_nan",
+      "survived": true,
+      "control_ticks_completed": 250,
+      "loop_latency_ms": {
+        "p50": 0.445592,
+        "p95": 0.4910789999999998,
+        "p99": 0.5745648299999998
+      },
+      "deadline_overrun_count": 0,
+      "fall_count": 0,
+      "nan_leak_count": 0,
+      "fallback_head_max_delta_rad": 0,
+      "stale_fallback_ticks": 1,
+      "fault_checks": {
+        "visual_rejected": true,
+        "imu_rejected": true,
+        "emergency_same_tick": true
+      },
+      "hil_safety_gate_passed": true
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+# Direct dependencies for portable recurrent contract tests.
+# The CUDA trainer and runtime use the upstream Open-Beni uv.lock.
+#
+# Regenerate from the repository root with:
+#   uv pip compile engines/open-beni-rl-adapter/requirements.in -o engines/open-beni-rl-adapter/requirements.txt --generate-hashes
+
+numpy==2.0.2

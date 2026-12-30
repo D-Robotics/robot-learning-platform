@@ -251,14 +251,11 @@ test('resolves a root-relative model path when the robot pack directory has no s
 
 test('refuses a relative model path that exists in neither location', () => {
   withExternalRoot((root) => {
-    // assert.throws matches the regex against String(error), which starts
-    // with the assertion's name.
-    assert.throws(
-      () => resolveTaskPack('ext-missing-model'),
-      new RegExp(
-        `task ext-missing-model: mjcfTask\\.model\\.path "models/missing\\.xml" was not found in pack root .*/${path.basename(root)} \\(looked for .*/robots/ext-bot/models/missing\\.xml and .*/models/missing\\.xml\\)`,
-      ),
-    );
+    assert.throws(() => resolveTaskPack('ext-missing-model'), {
+      message:
+        `task ext-missing-model: mjcfTask.model.path "models/missing.xml" was not found in pack root ${root} ` +
+        `(looked for ${path.join(root, 'robots', 'ext-bot', 'models', 'missing.xml')} and ${path.join(root, 'models', 'missing.xml')})`,
+    });
   });
 });
 

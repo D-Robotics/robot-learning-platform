@@ -15,6 +15,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 import {
+  EXTERNAL_EVALUATION_TASK_KIND,
   resolveTaskPack,
   trainingRequestFor,
   type TaskPack,
@@ -86,7 +87,7 @@ function trainingTask(
   } catch {
     return null;
   }
-  if (!pack) return null;
+  if (pack.kind === EXTERNAL_EVALUATION_TASK_KIND) return null;
   const engine = String(pack.recommendedEngine || 'starter-ppo');
   if (allowedEngines && !allowedEngines.includes(engine)) return null;
   return {
