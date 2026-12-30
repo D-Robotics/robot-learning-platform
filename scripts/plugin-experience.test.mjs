@@ -6266,6 +6266,7 @@ test('rdk_training_auto_iterate runs a bounded evaluate-diagnose-retrain loop an
             id: runMatch[1],
             status: 'completed',
             metrics: { evaluationEpisodes: 20, ...outcome.metrics },
+            taskEvaluation: outcome.taskEvaluation,
           },
           evaluation: { sampleCount: 81 },
         });
@@ -6382,6 +6383,35 @@ test('rdk_training_auto_iterate runs a bounded evaluate-diagnose-retrain loop an
     assert.equal(absent.structuredContent.bestRunId, null);
     assert.equal(submitted, 1);
   }
+  reset([
+    {
+      status: 'completed',
+      metrics: passing,
+      taskEvaluation: { taskId: base.taskId, trained: { envelopes: { nominal: {} } } },
+    },
+  ]);
+  const empty = await call({ ...base, maxRounds: 1 });
+  assert.equal(empty.structuredContent.finalVerdict, 'no-evidence');
+  assert.equal(empty.structuredContent.bestRunId, null);
+  assert.equal(submitted, 1);
+
+  // The evaluation returns at the deadline. Judge it, but never submit another run.
+  const clock = t.mock.method(Date, 'now', () =>
+    calls.some(({ route }) => route.endsWith('/evaluate')) ? 10_000 : 0,
+  );
+  for (const [metrics, maxRounds, verdict] of [
+    [passing, 1, 'quality-passed'],
+    [{ successRate: 0.95 }, 1, 'no-evidence'],
+    [{ successRate: 0.2, fallRate: 0 }, 1, 'max-rounds'],
+    [{ successRate: 0.2, fallRate: 0 }, 2, 'deadline'],
+  ]) {
+    reset([{ status: 'completed', metrics }]);
+    const timed = await call({ ...base, maxRounds, deadlineSeconds: 10 });
+    assert.equal(timed.structuredContent.finalVerdict, verdict);
+    assert.equal(submitted, 1);
+  }
+  clock.mock.restore();
+
   // 3. Failing rounds inside a 3-round budget: bounded adjustment, best evidence
   // kept, no pass claimed. The planner stops at max-rounds before overspending.
   reset([

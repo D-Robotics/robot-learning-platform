@@ -1603,7 +1603,8 @@ export async function handleOriginmanExperienceTool({
       });
     const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
     for (let iteration = 0; iteration <= maxRounds; iteration += 1) {
-      if (signal?.aborted || Date.now() >= deadline) {
+      // Judge completed evaluations even at the deadline. The submit guard below still applies.
+      if (signal?.aborted || (iteration === 0 && Date.now() >= deadline)) {
         finalVerdict = 'deadline';
         break;
       }
