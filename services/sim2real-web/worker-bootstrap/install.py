@@ -190,10 +190,13 @@ def install_torch(python, cuda_mode, version, mirror="default", timeout=2400):
     """Install pinned torch wheel, falling back across mirrors and the official index."""
     errors = []
     for index_url in torch_index_candidates(cuda_mode, mirror):
+        # A plain == pin also matches a previously installed +cpu wheel.
+        variant = index_url.rsplit("/", 1)[-1]
+        wheel = f"torch=={version}+{variant}" if variant.startswith("cu") else f"torch=={version}"
         cmd = [
             str(python), "-m", "pip", "install", "--disable-pip-version-check",
             "--retries", "2", "--timeout", "45",
-            "--only-binary=:all:", "--index-url", index_url, f"torch=={version}",
+            "--only-binary=:all:", "--index-url", index_url, wheel,
         ]
         try:
             proc = subprocess.run(cmd, check=False, timeout=timeout)
@@ -263,7 +266,7 @@ def probe_cuda(python):
             [
                 str(python),
                 "-c",
-                "import json, torch; ok = bool(torch.cuda.is_available()); "
+                "import json, torch; ok = bool(torch.cuda.is_available() and (torch.ones(1,device='cuda') + 1).item() == 2); "
                 "print(json.dumps({'cuda': ok, 'gpuName': torch.cuda.get_device_name(0) if ok else None}))",
             ],
             text=True,
@@ -415,26 +418,46 @@ def install_dependencies(root, profile="starter-cpu", cuda_mode="cpu", mirror="d
     return python
 
 
+def is_worker_process(pid, root):
+    """Match the node invocation started below, including the entire script path."""
+    target = str(root / "worker.mjs")
+    if Path("/proc/self/cmdline").is_file():
+        try:
+            args = Path(f"/proc/{pid}/cmdline").read_bytes().rstrip(b"\0").split(b"\0")
+        except FileNotFoundError:
+            return False
+        return (len(args) == 2 and Path(os.fsdecode(args[0])).name in ("node", "nodejs")
+                and os.fsdecode(args[1]) == target)
+    # macOS has no procfs. Check the complete command, including any spaces.
+    result = subprocess.run(["ps", "-ww", "-p", str(pid), "-o", "command="],
+                            capture_output=True, text=True, timeout=10)
+    command = result.stdout.strip()
+    suffix = " " + target
+    return (result.returncode == 0 and command.endswith(suffix)
+            and Path(command[:-len(suffix)]).name in ("node", "nodejs"))
+
+
 def stop_existing_worker(root, config):
     """Stop a previously started Worker for this root before a forced reinstall."""
     process_file = root / "process.json"
     if process_file.exists():
         try:
             pid = json.loads(process_file.read_text()).get("pid")
-        except Exception:
+        except (ValueError, OSError, AttributeError):
             pid = None
-        if isinstance(pid, int) and pid > 1 and pid != os.getpid():
+        if isinstance(pid, int) and 1 < pid < 2**31 and pid != os.getpid() and is_worker_process(pid, root):
             try:
                 os.kill(pid, signal.SIGTERM)
                 for _ in range(20):
                     time.sleep(0.1)
-                    try:
-                        os.kill(pid, 0)
-                    except OSError:
+                    os.kill(pid, 0)
+                    # An exited child may be awaiting reaping in a container.
+                    # It no longer holds a socket, even though its PID is visible.
+                    if not is_worker_process(pid, root):
                         break
                 else:
-                    os.kill(pid, signal.SIGKILL)
-            except OSError:
+                    raise ValueError("WORKER_STOP_TIMEOUT")
+            except ProcessLookupError:
                 pass
     manager = shutil.which("systemctl")
     unit = "rdk-learning-worker-" + str(config.get("id", "worker"))[:24] + ".service"
@@ -520,7 +543,7 @@ def install(root, config):
         if token is None:
             token = secrets.token_urlsafe(48)
         atomic_json(secret_file, {"token": token})
-        env = {**{key: value for key, value in os.environ.items() if key in ("PATH", "HOME", "LANG", "TMPDIR", "LD_LIBRARY_PATH")},
+        env = {**{key: value for key, value in os.environ.items() if key in ("PATH", "HOME", "LANG", "TMPDIR", "LD_LIBRARY_PATH", "CUDA_VISIBLE_DEVICES")},
                "RDK_SIM2REAL_LOCAL_WORKER_HOST": config.get("host", "127.0.0.1"),
                "RDK_SIM2REAL_LOCAL_WORKER_PORT": str(config["port"]),
                "RDK_SIM2REAL_LOCAL_WORKER_DATA_DIR": str(root / "jobs"),

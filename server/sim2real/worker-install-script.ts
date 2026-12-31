@@ -24,6 +24,7 @@ export function workerInstallScript(input: {
   const q = shellSingleQuote;
   return `#!/bin/sh
 set -eu
+umask 077
 
 # RDK GPU training Worker 一键安装/修复脚本。
 # 从平台下载按 SHA-256 锁定的 Worker 包，安装训练环境并启动 Worker。
@@ -46,7 +47,7 @@ mkdir -p "$ROOT"
 chmod 700 "$ROOT" 2>/dev/null || true
 
 python3 - "$ROOT" "$BUNDLE_URL" "$BUNDLE_SHA256" "$WORKER_ID" "$WORKER_PORT" "$WORKER_PROFILE" "$WORKER_CUDA" "$WORKER_MIRROR" <<'PY'
-import base64, gzip, hashlib, json, sys, urllib.request
+import base64, gzip, hashlib, json, sys, urllib.error, urllib.request
 from pathlib import Path
 
 root = Path(sys.argv[1])
@@ -62,6 +63,37 @@ if len(data) > 2_000_000:
     raise SystemExit("安装包过大")
 if hashlib.sha256(data).hexdigest() != expected:
     raise SystemExit("安装包校验失败（SHA-256 不匹配）")
+# Reinstalling must not replace files underneath a running or queued job.
+config = root / "config.json"
+if config.exists():
+    previous = json.loads(config.read_text())
+    if previous.get("port") != int(port):
+        raise SystemExit("WORKER_PORT_CHANGED 请使用原端口修复，或另建训练服务。")
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+    local = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    response = None
+    try:
+        response = local.open("http://127.0.0.1:" + str(int(port)) + "/healthz", timeout=25)
+    except urllib.error.HTTPError as error:
+        if error.code != 503:
+            raise SystemExit("WORKER_HEALTH_UNKNOWN 无法核实训练任务，请检查本机服务后重试。") from error
+        response = error
+    except urllib.error.URLError as error:
+        if not isinstance(error.reason, ConnectionRefusedError):
+            raise SystemExit("WORKER_HEALTH_UNKNOWN 无法核实训练任务，请检查本机服务后重试。") from error
+    if response is not None:
+        with response:
+            health = json.loads(response.read(32769))
+        if not isinstance(health, dict) or health.get("worker") != "sim2real-local":
+            raise SystemExit("WORKER_HEALTH_UNKNOWN 无法确认本机训练服务，请检查端口。")
+        counts = [health.get("activeJobs"), health.get("queuedJobs")]
+        if not all(type(count) is int and count >= 0 for count in counts):
+            raise SystemExit("WORKER_HEALTH_UNKNOWN 无法确认任务数量，请检查训练服务。")
+        if any(counts):
+            raise SystemExit("WORKER_BUSY 仍有运行或排队的任务，完成后再修复。")
+
 files = json.loads(gzip.decompress(data))
 for name, content in files.items():
     target = root / name
