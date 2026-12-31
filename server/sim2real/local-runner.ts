@@ -1,4 +1,4 @@
-import { dedicatedDinoRunner } from './dino-pull.js';
+import { dedicatedDinoRunner, dinoQueueAccepts } from './dino-pull.js';
 import { createHash } from 'node:crypto';
 
 import type {
@@ -194,9 +194,7 @@ export async function requestLocalTraining(input: {
   const dedicated = dedicatedDinoRunner(input.runnerUrl, input.runnerToken);
   if (
     dedicated &&
-    (input.taskId !== 'rdkdino-motion-discovery' ||
-      input.training?.engine !== 'microduck-rl' ||
-      !input.training.motionGoal?.startsWith('U7:N:'))
+    !dinoQueueAccepts(input.taskId, input.training?.engine, input.training?.motionGoal)
   ) {
     throw new Error('Dino GPU 仅支持接触技能训练，请为其他任务选择对应的训练资源。');
   }

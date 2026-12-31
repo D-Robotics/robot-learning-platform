@@ -694,6 +694,7 @@ export function createMcpService(
       )) as Record<string, unknown> | unknown;
       const payload = (result ?? {}) as Record<string, unknown>;
       return {
+        ...(name === 'rdk_training_submit' && payload.ok === false ? { isError: true } : {}),
         content: [{ type: 'text', text: JSON.stringify(payload) }],
         structuredContent: payload,
       };

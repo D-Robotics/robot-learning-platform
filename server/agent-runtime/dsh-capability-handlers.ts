@@ -1196,6 +1196,40 @@ export function createDshCapabilityHandlers(
 
     async rdk_training_submit(args: unknown, exec: ToolRunContext) {
       const input = argsRecord(args);
+      // A discovery call must never create a run on the first available model.
+      const target = ['modelId', 'taskId', 'engine'];
+      const invalid = [...target, 'backend', 'computeResourceId', 'profile'].some(
+        (key) =>
+          Object.hasOwn(input, key) &&
+          (!argString(input, key) || String(input[key]).trim().length > 128),
+      );
+      if (
+        invalid ||
+        Object.hasOwn(input, 'resourceId') ||
+        (Object.hasOwn(input, 'idempotencyKey') &&
+          (!argString(input, 'idempotencyKey', 200) ||
+            String(input.idempotencyKey).trim().length > 200)) ||
+        !(
+          argString(input, 'modelId') ||
+          argString(input, 'taskId') ||
+          (argString(input, 'engine') &&
+            (argString(input, 'computeResourceId') ||
+              input.syntheticSmoke === true ||
+              argString(input, 'demonstrationRunId')))
+        ) ||
+        (input.backend !== undefined &&
+          !['local', 'browser', 'contract', 'robogo'].includes(argString(input, 'backend'))) ||
+        ['numEnvs', 'maxIterations'].some(
+          (key) =>
+            input[key] !== undefined &&
+            (!Number.isSafeInteger(input[key]) || Number(input[key]) < 1),
+        )
+      ) {
+        throw new CapabilityError(
+          'DSH_CAPABILITY_REJECTED',
+          '未提交训练。请指定 modelId、taskId 或 computeResourceId 和 engine，并核对训练参数。',
+        );
+      }
       if (
         input.demonstrationRunId !== undefined &&
         (typeof input.demonstrationRunId !== 'string' ||
@@ -1293,6 +1327,14 @@ export function createDshCapabilityHandlers(
       });
       if (!result.ok) fail(result.status, result.body, 'GPU 训练提交失败');
       const trainingRun = (result.body.run ?? {}) as Record<string, unknown>;
+      if (!str(trainingRun.id) || !str(trainingRun.status)) {
+        return {
+          ok: false,
+          runId: str(trainingRun.id),
+          status: 'unknown',
+          note: '未收到完整的任务回执。请核对训练列表，勿重复提交。',
+        };
+      }
       return {
         runId: str(trainingRun.id),
         status: str(trainingRun.status),
@@ -1301,7 +1343,9 @@ export function createDshCapabilityHandlers(
         ...(result.body.resolvedTraining ? { resolvedTraining: result.body.resolvedTraining } : {}),
         ...(result.body.defaultsApplied ? { defaultsApplied: result.body.defaultsApplied } : {}),
         ...(result.body.dataUsage ? { dataUsage: result.body.dataUsage } : {}),
-        note: '任务已提交；用 rdk_training_status 查询进度。',
+        ...(['blocked', 'failed', 'cancelled'].includes(str(trainingRun.status))
+          ? { ok: false, note: '训练未启动或已停止。请按原 runId 查询详情，避免重复提交。' }
+          : { note: '任务已提交；用 rdk_training_status 查询进度。' }),
       };
     },
 

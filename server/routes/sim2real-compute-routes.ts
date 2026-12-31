@@ -1,3 +1,4 @@
+import { dedicatedDinoRunner, dinoPreflightGap } from '../sim2real/dino-pull.js';
 import type { Request, Response, Router } from 'express';
 
 import {
@@ -559,6 +560,11 @@ export function registerSim2RealComputeRoutes(
       const runner = selected
         ? { runnerUrl: selected.resource.runnerUrl, runnerToken: selected.runnerToken ?? '' }
         : {};
+      if (dedicatedDinoRunner(runner.runnerUrl, runner.runnerToken)) {
+        const gap = dinoPreflightGap(taskId, String(input.engine ?? 'microduck-rl'));
+        sendApiError(response, 409, gap.code, gap.message, { retryable: false });
+        return null;
+      }
       const report = originman
         ? await requestOriginmanEnginePreflight({
             accountId,

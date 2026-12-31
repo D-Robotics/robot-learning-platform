@@ -456,10 +456,10 @@ describe('DSH capability handlers', () => {
     const exec = { signal: new AbortController().signal } as never;
     await Promise.all([
       channel.withAuth({ cookie: 'alice', 'x-sim2real-turn-id': 'turn-a' }, () =>
-        handlers.rdk_training_submit({}, exec),
+        handlers.rdk_training_submit({ modelId: 'model-a' }, exec),
       ),
       channel.withAuth({ cookie: 'bob', 'x-sim2real-turn-id': 'turn-b' }, () =>
-        handlers.rdk_training_submit({}, exec),
+        handlers.rdk_training_submit({ modelId: 'model-a' }, exec),
       ),
     ]);
     const submits = calls.filter((call) => call.path === '/api/sim2real/runs');
@@ -478,8 +478,8 @@ describe('DSH capability handlers', () => {
     const channel = createDshAuthChannel();
     const exec = { signal: new AbortController().signal } as never;
     await channel.withAuth({ 'x-sim2real-turn-id': 'turn-repeat' }, async () => {
-      await handlers.rdk_training_submit({}, exec);
-      await handlers.rdk_training_submit({}, exec);
+      await handlers.rdk_training_submit({ modelId: 'model-a' }, exec);
+      await handlers.rdk_training_submit({ modelId: 'model-a' }, exec);
     });
     const keys = calls
       .filter((call) => call.path === '/api/sim2real/runs')
@@ -510,7 +510,9 @@ describe('DSH capability handlers', () => {
     const handlers = createDshCapabilityHandlers({ fetchImpl });
 
     await expect(
-      handlers.rdk_training_submit({}, { signal: new AbortController().signal } as never),
+      handlers.rdk_training_submit({ modelId: 'model-a' }, {
+        signal: new AbortController().signal,
+      } as never),
     ).rejects.toMatchObject({
       name: 'CapabilityError',
       code: 'PERMISSION_DENIED',
@@ -520,6 +522,27 @@ describe('DSH capability handlers', () => {
     });
   });
 
+  it('rejects training probes and invalid targets before any calls', async () => {
+    const { fetchImpl, calls } = fakeLoopback([]);
+    const handlers = createDshCapabilityHandlers({ fetchImpl });
+    for (const args of [
+      {},
+      { profile: 'smoke' },
+      { idempotencyKey: 'probe' },
+      { engine: 'microduck-rl' },
+      { modelId: 'a', idempotencyKey: ' ' },
+      { modelId: 'a', computeResourceId: ' ' },
+      { modelId: 'a', resourceId: 'other' },
+      { modelId: 'a', backend: 'typo' },
+      { modelId: 'a', numEnvs: -1 },
+    ]) {
+      await expect(
+        handlers.rdk_training_submit(args, { signal: new AbortController().signal } as never),
+      ).rejects.toMatchObject({ code: 'DSH_CAPABILITY_REJECTED' });
+    }
+    expect(calls).toHaveLength(0);
+  });
+
   it('submits training through the guarded runs route with an idempotency key', async () => {
     const { fetchImpl, calls } = fakeLoopback([
       () => ({ status: 200, body: overviewPayload }),
@@ -527,7 +550,7 @@ describe('DSH capability handlers', () => {
     ]);
     const handlers = createDshCapabilityHandlers({ fetchImpl });
 
-    const result = (await handlers.rdk_training_submit({}, {
+    const result = (await handlers.rdk_training_submit({ modelId: 'model-a' }, {
       signal: new AbortController().signal,
     } as never)) as Record<string, unknown>;
 

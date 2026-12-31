@@ -1,4 +1,4 @@
-import { dinoActiveLimit } from '../sim2real/dino-pull.js';
+import { dinoActiveLimit, dedicatedDinoRunner, dinoQueueAccepts } from '../sim2real/dino-pull.js';
 import { primitivePlan, compilePrimitive } from '../../shared/dino-primitives.js';
 import type { Request, Response, Router } from 'express';
 import { isDeepStrictEqual } from 'node:util';
@@ -911,6 +911,27 @@ export function registerSim2RealRunsRoutes(router: Router, deps: Sim2RealRunsRou
             candidateCount: decision.candidates.length,
             eta: decision.selectedCandidate?.eta ?? null,
           };
+        }
+      }
+      // Check after auto-selection and before the ledger reserves a run.
+      if (
+        backend === 'local' &&
+        computeResourceId &&
+        !dinoQueueAccepts(taskId, training?.engine, training?.motionGoal)
+      ) {
+        const selected = await getSim2RealComputeResourceSecret(computeResourceId, owner);
+        if (
+          selected &&
+          dedicatedDinoRunner(selected.resource.runnerUrl, selected.runnerToken ?? '')
+        ) {
+          sendApiError(
+            response,
+            409,
+            'SIM2REAL_WORKER_TASK_UNSUPPORTED',
+            '该资源只接收 Dino 接触技能任务。请为当前任务选择兼容的训练资源，未提交训练。',
+            { retryable: false },
+          );
+          return;
         }
       }
       let referenceWorker: RegisteredWorker | undefined;

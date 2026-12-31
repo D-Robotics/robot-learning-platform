@@ -746,13 +746,17 @@ describe('duck-lab-mcp tools over the live platform', () => {
     const { call } = makeDispatcher(base);
     const submit = {
       name: 'rdk_training_submit',
-      arguments: { backend: 'local', idempotencyKey: 'mcp-turn-1' },
+      arguments: {
+        modelId: 'builtin-microduck-official',
+        backend: 'local',
+        idempotencyKey: 'mcp-turn-1',
+      },
     };
 
     const first = (await call('tools/call', submit)) as {
       result?: { structuredContent?: Record<string, unknown>; isError?: boolean };
     };
-    expect(first.result?.isError).toBeFalsy();
+    expect(first.result?.isError).toBe(true);
     const runId = String(first.result?.structuredContent?.runId ?? '');
     expect(runId).toBeTruthy();
     expect(first.result?.structuredContent).toMatchObject({ backend: 'local', status: 'blocked' });
@@ -808,9 +812,13 @@ describe('duck-lab-mcp tools over the live platform', () => {
     // A run without evaluation evidence is counted, never ranked.
     const submitted = await call('tools/call', {
       name: 'rdk_training_submit',
-      arguments: { backend: 'local', idempotencyKey: 'scoreboard-unevaluated' },
+      arguments: {
+        modelId: 'builtin-microduck-official',
+        backend: 'local',
+        idempotencyKey: 'scoreboard-unevaluated',
+      },
     });
-    expect((submitted as { result?: { isError?: boolean } }).result?.isError).toBeFalsy();
+    expect((submitted as { result?: { isError?: boolean } }).result?.isError).toBe(true);
 
     const all = await scoreboard({});
     expect(all.result?.isError).toBeFalsy();

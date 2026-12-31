@@ -60,3 +60,28 @@ export function pullHealth(endpoint: URL, token: string, now = Date.now()) {
   }
   return new Response(last.body, { headers: { 'content-type': 'application/json' } });
 }
+
+/** This pull-only queue has no synchronous /preflight listener. Its authenticated
+ * heartbeat certifies presence only, never compatibility with a training task. */
+export function dinoQueueAccepts(taskId?: string, engine?: string, goal?: string) {
+  return (
+    taskId === 'rdkdino-motion-discovery' &&
+    engine === 'microduck-rl' &&
+    typeof goal === 'string' &&
+    goal.startsWith('U7:N:')
+  );
+}
+
+export function dinoPreflightGap(taskId: string, engine: string) {
+  if (taskId !== 'rdkdino-motion-discovery' || engine !== 'microduck-rl')
+    return {
+      code: 'SIM2REAL_WORKER_TASK_UNSUPPORTED',
+      message:
+        'Dino 专用算力只接收接触技能训练。当前任务与该资源不匹配，请另选支持此任务的 Worker。未启动训练。',
+    };
+  return {
+    code: 'SIM2REAL_PREFLIGHT_PULL_UNSUPPORTED',
+    message:
+      '该 Worker 主动领取任务，仅提供在线心跳，无法进行直连预检。请通过 Dino 接触技能流程检查训练条件。未启动训练。',
+  };
+}
