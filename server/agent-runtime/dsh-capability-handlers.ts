@@ -1591,9 +1591,11 @@ export function createDshCapabilityHandlers(
               (!record.taskId || record.taskId === taskId)) {
             const task = objectValue(record.taskEvaluation);
             const trained = objectValue(task.trained);
-            const nominal = objectValue(objectValue(trained.envelopes).nominal);
+            // An empty matching envelope is incomplete evidence, not a reason to switch populations.
+            const rawNominal = objectValue(trained.envelopes).nominal;
+            const nominal = objectValue(rawNominal);
             const measured = objectValue(record.metrics);
-            const useTask = task.taskId === taskId && Object.keys(nominal).length > 0;
+            const useTask = task.taskId === taskId && rawNominal != null;
             const metrics = useTask ? nominal : measured;
             const count = numberOrNull(useTask ? nominal.episodes ?? trained.episodesPerEnvelope : measured.evaluationEpisodes);
             if (count != null && Number.isSafeInteger(count) && count > 0 &&
