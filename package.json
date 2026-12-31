@@ -222,7 +222,7 @@
     "@modelcontextprotocol/ext-apps": "2.2.0",
     "@types/express": "^5.0.3",
     "@types/markdown-it": "14.2.0",
-    "@types/node": "^26.6.12",
+    "@types/node": "^22.13.10",
     "@vitest/coverage-v8": "^5.1.2",
     "esbuild": "0.28.2",
     "eslint": "^10.17.0",
