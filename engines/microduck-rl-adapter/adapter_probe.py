@@ -246,7 +246,7 @@ def experiment_selection(module) -> dict:
         # Snapshot exactly what a running job would snapshot before training.
         before = {str(path) for path in module.experiment_marker_dirs(root)}
 
-        fresh = root / "2026-09-16_10-00-00_platform-smoke"
+        fresh = root / "2026-09-16_10-00-00_platform-smoke_job"
         (fresh / "params").mkdir(parents=True)
         (fresh / "params" / "agent.yaml").write_text("logger: tensorboard\n")
         # mjlab writes model_0.pt before the first step and then honours
@@ -260,14 +260,25 @@ def experiment_selection(module) -> dict:
         barren = root / "2026-09-16_10-30-00_crashed-job"
         barren.mkdir()
 
-        selected = module.new_experiment_dir(root, before)
+        run_name = "platform-smoke_job"
+        sibling = root / "2026-09-16_10-01-00_other_platform-smoke_job"
+        sibling.mkdir()
+        (sibling / "model_9.pt").touch()
+        os.utime(sibling, (1_900_000_000, 1_900_000_000))
+        selected = module.new_experiment_dir(root, before, run_name)
         checkpoint = module.newest_checkpoint(fresh)
+        after = {str(path) for path in module.experiment_marker_dirs(root)}
+        stale_rejected = module.new_experiment_dir(root, after, run_name) is None
+        missing_rejected = module.new_experiment_dir(root, before, "platform-missing") is None
+        duplicate = root / "2026-09-16_10-02-00_platform-smoke_job"
+        duplicate.mkdir()
+        (duplicate / "model_6.pt").touch()
         return {
-            "markerDirs": len(module.experiment_marker_dirs(root)),
-            "selectedFresh": selected is not None and selected.name == fresh.name,
-            "selectedStaleWhenNothingNew": (
-                module.new_experiment_dir(root, set()).name == fresh.name
-            ),
+            "markerDirs": len(after),
+            "selectedFresh": selected == fresh,
+            "staleRejected": stale_rejected,
+            "missingRejected": missing_rejected,
+            "ambiguousRejected": module.new_experiment_dir(root, before, run_name) is None,
             "checkpoint": checkpoint.name if checkpoint else None,
             "checkpointIteration": module.iteration_of(checkpoint) if checkpoint else None,
             "emptyDirHasNoCheckpoint": module.newest_checkpoint(barren) is None,

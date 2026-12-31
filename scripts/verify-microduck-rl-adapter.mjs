@@ -128,9 +128,11 @@ assert.equal(probe.summary.episodeMetrics['episode_termination/fell_over'], 2.33
 // Concurrent jobs share upstream's `logs/rsl_rl`, so the adapter must claim
 // only the directory this run created, and must rank checkpoints by iteration
 // (mjlab writes model_0.pt before the first gradient step).
-assert.equal(probe.experiments.markerDirs, 2, 'both concurrent job dirs must be discoverable');
+assert.equal(probe.experiments.markerDirs, 3, 'discover both concurrent jobs and the previous run');
 assert.equal(probe.experiments.selectedFresh, true);
-assert.equal(probe.experiments.selectedStaleWhenNothingNew, true);
+assert.equal(probe.experiments.staleRejected, true);
+assert.equal(probe.experiments.missingRejected, true);
+assert.equal(probe.experiments.ambiguousRejected, true);
 assert.equal(probe.experiments.checkpoint, 'model_4.pt');
 assert.equal(probe.experiments.checkpointIteration, 4);
 assert.equal(probe.experiments.emptyDirHasNoCheckpoint, true);

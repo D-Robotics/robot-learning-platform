@@ -48,6 +48,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -511,20 +512,14 @@ def experiment_marker_dirs(log_root: Path) -> list[Path]:
     return list(found)
 
 
-def new_experiment_dir(log_root: Path, before: set[str]) -> Path | None:
-    """The experiment directory this job created, never a concurrent job's.
-
-    Diffing the directory listing before/after the run is race-free with other
-    jobs sharing the upstream `logs/rsl_rl` root; mtime is only a tie-breaker.
-    """
-    candidates = experiment_marker_dirs(log_root)
-    if not candidates:
-        return None
-    created = [path for path in candidates if str(path) not in before]
-    pool = created or candidates
-    # (mtime, name) keeps the choice deterministic when two directories land in
-    # the same filesystem timestamp tick.
-    return max(pool, key=lambda path: (path.stat().st_mtime, path.name))
+def new_experiment_dir(log_root: Path, before: set[str], run_name: str) -> Path | None:
+    """Accept exactly one new mjlab directory for this training invocation."""
+    # mjlab writes YYYY-MM-DD_HH-MM-SS_<run_name>. Match the whole name,
+    # including underscores, and never break ties by another job's mtime.
+    pattern = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}_" + re.escape(run_name))
+    matches = [path for path in experiment_marker_dirs(log_root)
+               if str(path) not in before and pattern.fullmatch(path.name)]
+    return matches[0] if len(matches) == 1 else None
 
 
 def write_result(result_path: Path, payload: dict) -> None:
@@ -716,6 +711,9 @@ def main() -> None:
     # is the operator override for moving that tree onto a bigger volume.
     log_root = Path(os.environ.get("MICRODUCK_RL_LOG_ROOT") or (repo / "logs" / "rsl_rl")).resolve()
     run_name = "platform-{}".format(str(request.get("idempotencyKey") or os.environ.get("RDK_SIM2REAL_JOB_ID") or "run")[:48])
+    # Retries and truncated idempotency keys may share an artifact ID. Keep
+    # that ID stable while giving each trainer its own directory name.
+    experiment_name = f"{run_name}-{secrets.token_hex(8)}"
     command = [
         uv,
         "run",
@@ -727,7 +725,7 @@ def main() -> None:
         "--agent.max_iterations",
         str(max_iterations),
         "--agent.run-name",
-        run_name,
+        experiment_name,
     ]
     # Designed reward/curriculum overrides actually drive the upstream run.
     command += reward_override_args(training, task)
@@ -803,11 +801,11 @@ def main() -> None:
         sys.exit(code if code > 0 else 1)
 
     # ---- pick up what upstream wrote --------------------------------------
-    experiment = new_experiment_dir(log_root, experiments_before)
+    experiment = new_experiment_dir(log_root, experiments_before, experiment_name)
     if experiment is None:
         stderr(
-            "[microduck-rl] training reported success but no experiment directory appeared under {}".format(
-                log_root
+            "[microduck-rl] expected exactly one new experiment for {} under {}, withholding artifact".format(
+                experiment_name, log_root
             )
         )
         sys.exit(1)
