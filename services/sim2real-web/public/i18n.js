@@ -82,12 +82,16 @@
       return false;
     }
     const table = catalogs[language] || (catalogs[language] = Object.create(null));
+    const changed = new Set();
     for (const [source, message] of Object.entries(messages)) {
-      if (typeof message === 'string' && message.trim()) table[source] = message;
+      if (typeof message !== 'string' || !message.trim() || table[source] === message) continue;
+      table[source] = message;
+      changed.add(source);
     }
     // Catalogs are loaded after this runtime, so the page has been written
     // once in its sources by the time the first of them arrives.
-    if (page && language === current) apply(page, page);
+    // Lazy viewer catalogs must not restore placeholders over a rendered verdict.
+    if (page && language === current && changed.size) apply(page, page, changed);
     return true;
   }
 
@@ -224,15 +228,15 @@
    * message source: `data-i18n` for the text, `data-i18n-<attribute>` for an
    * attribute. `scope` itself is included.
    */
-  function apply(scope, doc = root.document) {
+  function apply(scope, doc = root.document, changed) {
     if (!scope || !doc || scope.nodeType !== 1 && scope.nodeType !== 9) return;
     const nodes = scope.nodeType === 1 ? [scope, ...scope.querySelectorAll(MARKUP_SELECTOR)] : [...scope.querySelectorAll(MARKUP_SELECTOR)];
     for (const node of nodes) {
       const source = node.getAttribute('data-i18n');
-      if (source) writeElement(doc, node, source);
+      if (source && (!changed || changed.has(source))) writeElement(doc, node, source);
       for (const attribute of MARKUP_ATTRIBUTES) {
         const attributeSource = node.getAttribute(`data-i18n-${attribute}`);
-        if (attributeSource !== null && attributeSource !== '') node.setAttribute(attribute, t(attributeSource));
+        if (attributeSource && (!changed || changed.has(attributeSource))) node.setAttribute(attribute, t(attributeSource));
       }
     }
   }

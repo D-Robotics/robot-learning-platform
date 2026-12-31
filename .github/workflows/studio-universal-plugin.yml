@@ -53,7 +53,7 @@ jobs:
           npm run package:plugin -- --out-dir "$RUNNER_TEMP/studio-bundle" --studio-universal-runtime-dir "$RUNNER_TEMP/studio-runtimes"
           version=$(node -p "require('./plugins/rdk-robot-learning-platform/plugin.json').version")
           echo "archive=rdk-robot-learning-platform-${version}-studio-universal.zip" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: studio-universal-zip
           path: ${{ runner.temp }}/studio-bundle/${{ steps.package.outputs.archive }}
@@ -78,7 +78,7 @@ jobs:
         with:
           node-version: 24
           architecture: ${{ matrix.arch }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: studio-universal-zip
           path: universal-plugin-artifact

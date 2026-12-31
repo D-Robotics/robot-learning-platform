@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "open-beni-depth-parkour",
+  "displayName": "Open-Beni depth-guided parkour",
+  "kind": "external-evaluation",
+  "adapterId": "open-beni",
+  "observationAdapterId": "open-beni-40d-v1",
+  "actionAdapterId": "open-beni-7d-hybrid-v1",
+  "physicsTimestepSeconds": 0.002,
+  "evaluation": [
+    "max_progress_m",
+    "collision_count",
+    "head_collision_count",
+    "max_head_height_under_bar_m",
+    "wheel_min_clearance_at_hurdle_m",
+    "stable_landing_s"
+  ],
+  "provenance": {
+    "kind": "synthetic",
+    "mock": true,
+    "note": "External depth-guided slalom, crouch and jump evaluator using the 40-D actor and simulator odometry. See beni2-depth-parkour-summary.json."
+  }
+}

@@ -533,6 +533,115 @@ def write_result(result_path: Path, payload: dict) -> None:
     stdout("wrote result (physicsBackend={})".format(payload.get("physicsBackend")))
 
 
+# Reward/curriculum term and field names must be plain snake_case identifiers.
+# Anything else is rejected so an AI-designed override spec can never smuggle
+# extra CLI flags into the upstream training command.
+_OVERRIDE_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+# Bound reward weights so a design spec cannot produce a degenerate runaway run.
+_REWARD_WEIGHT_LIMIT = 1000.0
+_OVERRIDE_SCALAR_RE = re.compile(r"^[A-Za-z0-9_.\-/]+$")
+
+
+def _kebab(name: str) -> str:
+    return name.replace("_", "-")
+
+
+def _override_scalar(value: object) -> str | None:
+    """Format a scalar override value for tyro, or None when unsupported."""
+    if isinstance(value, bool):
+        return "True" if value else "False"
+    if isinstance(value, (int, float)):
+        return repr(value)
+    if isinstance(value, str) and _OVERRIDE_SCALAR_RE.match(value):
+        return value
+    return None
+
+
+def _emit_override_params(prefix: str, params: dict, args: list, depth: int = 0) -> None:
+    """Translate a params dict into dotted tyro flags.
+
+    Supports scalar fields and indexed stage lists (weight_stages / param_stages
+    / range_stages). Nested structures beyond depth 3 are skipped with a warning
+    rather than silently mis-applied, so a design spec never half-lands.
+    """
+    if depth > 3:
+        stderr("[microduck-rl] override params too deep at {}; skipping".format(prefix))
+        return
+    for field, val in params.items():
+        if not _OVERRIDE_NAME_RE.match(str(field)):
+            stderr("[microduck-rl] skipping invalid override field: {}".format(field))
+            continue
+        flag = "{}.{}".format(prefix, _kebab(str(field)))
+        if isinstance(val, dict):
+            _emit_override_params(flag, val, args, depth + 1)
+        elif isinstance(val, list):
+            for index, stage in enumerate(val):
+                if isinstance(stage, dict):
+                    _emit_override_params("{}.{}".format(flag, index), stage, args, depth + 1)
+                else:
+                    formatted = _override_scalar(stage)
+                    if formatted is not None:
+                        args += ["{}.{}".format(flag, index), formatted]
+        else:
+            formatted = _override_scalar(val)
+            if formatted is not None:
+                args += [flag, formatted]
+            else:
+                stderr("[microduck-rl] skipping unsupported override value at {}".format(flag))
+
+
+def reward_override_args(training: dict, task: dict) -> list:
+    """Translate platform reward/curriculum design overrides into upstream tyro
+    CLI flags (``--env.rewards.<term>.weight`` / ``--env.curriculum.<term>...``).
+
+    Per-run overrides come from ``training.rewardOverrides`` /
+    ``training.curriculumOverrides`` (produced by the NL reward-design tool);
+    task-pack defaults live under ``task.mjlabTask``. Request-level wins. This is
+    what makes a designed reward actually drive training instead of being
+    decorative metadata. Verified against mjlab 1.3.0 ``train --help``: dict keys
+    are exposed as kebab-case dotted paths.
+    """
+    mjlab_task = task.get("mjlabTask") if isinstance(task.get("mjlabTask"), dict) else {}
+    reward_spec = training.get("rewardOverrides")
+    if not isinstance(reward_spec, dict):
+        reward_spec = mjlab_task.get("rewardOverrides")
+    curriculum_spec = training.get("curriculumOverrides")
+    if not isinstance(curriculum_spec, dict):
+        curriculum_spec = mjlab_task.get("curriculumOverrides")
+    args: list = []
+    if isinstance(reward_spec, dict):
+        for term, spec in reward_spec.items():
+            if not _OVERRIDE_NAME_RE.match(str(term)) or not isinstance(spec, dict):
+                stderr("[microduck-rl] skipping invalid reward override term: {}".format(term))
+                continue
+            base = "--env.rewards.{}".format(_kebab(str(term)))
+            if "weight" in spec:
+                weight = spec["weight"]
+                if isinstance(weight, (int, float)) and abs(weight) <= _REWARD_WEIGHT_LIMIT:
+                    args += [base + ".weight", repr(float(weight))]
+                else:
+                    stderr("[microduck-rl] reward weight out of range for {}; skipping".format(term))
+            params = spec.get("params")
+            if isinstance(params, dict):
+                _emit_override_params(base + ".params", params, args)
+    if isinstance(curriculum_spec, dict):
+        for term, spec in curriculum_spec.items():
+            if not _OVERRIDE_NAME_RE.match(str(term)) or not isinstance(spec, dict):
+                stderr("[microduck-rl] skipping invalid curriculum override term: {}".format(term))
+                continue
+            base = "--env.curriculum.{}".format(_kebab(str(term)))
+            if "weight" in spec:
+                weight = spec["weight"]
+                if isinstance(weight, (int, float)) and abs(weight) <= _REWARD_WEIGHT_LIMIT:
+                    args += [base + ".weight", repr(float(weight))]
+            params = spec.get("params")
+            if isinstance(params, dict):
+                _emit_override_params(base + ".params", params, args)
+    if args:
+        stdout("[microduck-rl] applying {} reward/curriculum override flags".format(len(args) // 2))
+    return args
+
+
 def main() -> None:
     request_path = (os.environ.get("RDK_SIM2REAL_REQUEST_FILE") or "").strip()
     result_path_raw = (os.environ.get("RDK_SIM2REAL_RESULT_FILE") or "").strip()
@@ -552,6 +661,7 @@ def main() -> None:
 
     contract = request.get("contract") or {}
     training = request.get("training") or {}
+    task = request.get("task") if isinstance(request.get("task"), dict) else {}
     model = request.get("model") or {}
     observation_size = int(contract.get("observationSize", 0))
     action_size = int(contract.get("actionSize", 0))
@@ -619,6 +729,8 @@ def main() -> None:
         "--agent.run-name",
         run_name,
     ]
+    # Designed reward/curriculum overrides actually drive the upstream run.
+    command += reward_override_args(training, task)
     checkpoint_ref = request.get("resumeFrom") or request.get("checkpoint")
     requested_checkpoint = None
     if isinstance(checkpoint_ref, dict):

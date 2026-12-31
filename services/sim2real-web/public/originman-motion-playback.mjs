@@ -1,6 +1,7 @@
+import { handTrail, waveProfile, kneeGuide } from './hand-trail.mjs?v=3';
 import { t } from './i18n/originman-motion-playback.i18n.mjs';
 import { createHeadExpressiveController } from './originman-head-expressive.mjs';
-import { resolveAppUrl } from './originman-creative-decks.mjs';
+import { loadBundledOriginmanStlScene, resolveAppUrl } from './originman-creative-decks.mjs';
 import {
   ORIGINMAN_JOINT_ORDER,
   computeOriginmanFK,
@@ -8,8 +9,7 @@ import {
 } from './originman-kinematics.mjs';
 
 /** Read-only playback of catalog simulations in the existing OriginMan viewer. */
-export function mountMotionPlayback({ document, api, onQuickTrain }) {
-  const panel = document.getElementById('motion-playback');
+export function mountMotionPlayback({ document, api, onQuickTrain, getCatalog, panel = document.getElementById('motion-playback'), followVideo = false }) {
   if (!panel) return null;
   const win = document.defaultView;
   const canvas = panel.querySelector('canvas');
@@ -25,6 +25,8 @@ export function mountMotionPlayback({ document, api, onQuickTrain }) {
   let generation = 0;
   let controller;
   let renderer;
+  let trail, profile;
+  const profileLabel=()=>azimuth===0?t('左臂侧面'):'';
   let rendering;
   let sceneRequest;
   let animation;
@@ -34,6 +36,15 @@ export function mountMotionPlayback({ document, api, onQuickTrain }) {
   let position = 0;
   let previousTime = null;
   let xrayActive = false;
+  const classroom = panel.id === 'studio-dance-3d';
+  const views = panel.querySelectorAll('[data-view-angle]');
+  let azimuth = 35;
+  function markView() {
+    if (!classroom) return;
+    for (const control of views) {
+      control.setAttribute('aria-pressed', String(Number(control.dataset.viewAngle) === azimuth));
+    }
+  }
   let headActive = false;
   const headCtrl = createHeadExpressiveController({ mode: 'beat-nod', bpm: 108 });
   const xrayToggle = panel.querySelector('[data-playback-xray]');
@@ -42,10 +53,12 @@ export function mountMotionPlayback({ document, api, onQuickTrain }) {
   function reset() {
     generation++;
     controller?.abort();
+    trail = profile = undefined;
     pause();
     renderer?.dispose();
     renderer = clip = samples = undefined;
-    panel.hidden = canvas.hidden = controls.hidden = true;
+    panel.hidden = canvas.hidden = true;
+    if (controls) controls.hidden = true;
     if (trainBar) trainBar.hidden = true;
     status.textContent = '';
   }
@@ -54,7 +67,7 @@ export function mountMotionPlayback({ document, api, onQuickTrain }) {
     if (animation !== undefined) win.cancelAnimationFrame(animation);
     animation = undefined;
     previousTime = null;
-    button.textContent = t('播放');
+    if (button) button.textContent = t('播放');
   }
 
   function frameAt(index) {
@@ -83,10 +96,14 @@ export function mountMotionPlayback({ document, api, onQuickTrain }) {
     } else {
       renderer.setHeadOverlay?.(null);
     }
-    renderer.showFrame(a, b, Math.max(0, Math.min(1, alpha)));
+    const mix=Math.max(0,Math.min(1,alpha));
+    renderer.showFrame(a,b,mix);
+    profile?.update(profileLabel(),a,b,mix);
+    trail?.sample(position, animation !== undefined);
+    if (followVideo) return;
     range.value = String(position);
     let segHint = '';
-    if (Array.isArray(clip.ranges) && clip.ranges.length) {
+    if (Array.isArray(clip.ranges) && clip.ranges.length > 1) {
       const fIdx = Math.round(frame);
       const hitIdx = clip.ranges.findIndex((r) => fIdx >= r.from && fIdx < r.to);
       if (hitIdx >= 0) {
@@ -102,18 +119,21 @@ export function mountMotionPlayback({ document, api, onQuickTrain }) {
   function tick(now) {
     seek(position + (previousTime === null ? 0 : (now - previousTime) / 1000 * Number(speed.value)));
     previousTime = now;
-    if (position >= clip.frames / clip.fps) pause();
+    if (position >= clip.frames / clip.fps) {
+      pause();
+      if (classroom) button.textContent = t('重播');
+    }
     else animation = win.requestAnimationFrame(tick);
   }
 
-  button.onclick = () => {
+  if (!followVideo) button.onclick = () => {
     if (!renderer || clip.method === 'pose') return;
     if (animation !== undefined) return pause();
     if (position >= clip.frames / clip.fps) seek(0);
     button.textContent = t('暂停');
     animation = win.requestAnimationFrame(tick);
   };
-  range.oninput = () => { if (renderer) seek(Number(range.value)); };
+  if (!followVideo) range.oninput = () => { if (renderer) { pause(); seek(Number(range.value)); } };
 
   function library() {
     if (win.OriginmanWebGL) return Promise.resolve(win.OriginmanWebGL);
@@ -130,21 +150,60 @@ export function mountMotionPlayback({ document, api, onQuickTrain }) {
     return rendering;
   }
 
-  async function open(selection) {
+  // Built-in lessons use the worker's compiled trajectory and the local
+  // scene. A configured library still supplies its own verified simulation.
+  async function loadClip(selection, signal) {
+    const catalog = getCatalog?.();
+    const example = !selection.blocks && (catalog?.catalogSource === 'built-in-example' ||
+      catalog?.presets?.some(p => p.id === selection.presetId && p.classroom));
+    if (example || selection.blocks) {
+      const [data, scene, reference] = await Promise.all([
+        api('originman-motion/playback', selection, undefined, signal),
+        loadBundledOriginmanStlScene(win),
+        example && selection.presetId && api('originman-motion/preview', { presetId: selection.presetId }, undefined, signal),
+      ]);
+      if (example && selection.presetId) {
+        const digest = reference.preview?.trajectorySha256;
+        if (!digest || data.playback?.trajectorySha256 !== digest ||
+            (selection.expectedTrajectorySha256 && digest !== selection.expectedTrajectorySha256)) {
+          throw Error(t('预览轨迹与所选舞蹈不一致，请重新选择。'));
+        }
+      }
+      if (scene && data.playback?.method === 'fk-composed') return { scene, data, example };
+      return { scene: await api('originman-motion/visual-scene'), data, example };
+    }
+    if (!sceneRequest) sceneRequest = api('originman-motion/visual-scene').catch((cause) => {
+      sceneRequest = undefined;
+      throw cause;
+    });
+    const [scene, data] = await Promise.all([
+      sceneRequest, api('originman-motion/playback', selection, undefined, signal),
+    ]);
+    if (selection.expectedTrajectorySha256 &&
+        data.playback?.sourceSha256 !== selection.expectedTrajectorySha256) {
+      throw Error(t('预览轨迹与所选舞蹈不一致，请重新选择。'));
+    }
+    return { scene, data, example: false };
+  }
+
+  async function open(selection, { reveal = true, autoplay = false } = {}) {
     reset();
     const current = generation;
     controller = new win.AbortController();
     panel.hidden = false;
+    // Keep camera controls at their normal position while replacing a clip.
+    // markView stores the requested azimuth until the new renderer exists.
+    if (classroom && controls) {
+      controls.hidden = false;
+      range.disabled = button.disabled = true;
+      range.value = '0';
+      time.textContent = '—';
+    }
     title.textContent = t('仿真预览');
     status.textContent = t('正在读取 OriginMan 模型和预览轨迹…');
     try {
-      if (!sceneRequest) sceneRequest = api('originman-motion/visual-scene').catch((cause) => {
-        sceneRequest = undefined;
-        throw cause;
-      });
-      const [visual, scene, data] = await Promise.all([
-        library(), sceneRequest,
-        api('originman-motion/playback', selection, undefined, controller.signal),
+      const [visual, { scene, data, example }] = await Promise.all([
+        library(), loadClip(selection, controller.signal),
       ]);
       if (generation !== current) return;
       const asset = data.playback;
@@ -162,7 +221,15 @@ export function mountMotionPlayback({ document, api, onQuickTrain }) {
             const jIdx = nameToIdx.get(jName);
             return jIdx !== undefined && Number.isFinite(row[jIdx]) ? row[jIdx] : 0;
           });
-          const fk = computeOriginmanFK(pose20, { absoluteJoints: false });
+          // The worker uses a crouched stance and calibrated shoulders.
+          // Do not clamp legitimate targets to the manual editor's slider ranges.
+          const absolute = Array.isArray(asset.stance) && asset.stance.length === names.length;
+          if (absolute) {
+            ORIGINMAN_JOINT_ORDER.forEach((joint, index) => {
+              pose20[index] += asset.stance[nameToIdx.get(joint)] ?? 0;
+            });
+          }
+          const fk = computeOriginmanFK(pose20, { absoluteJoints: absolute });
           const bodies = fkToMujocoBodies(fk, [0, 0, 0]);
           const copyLen = Math.min(bodies.length, bodyCount * 7);
           out.set(bodies.subarray(0, copyLen), fi * bodyCount * 7);
@@ -180,18 +247,38 @@ export function mountMotionPlayback({ document, api, onQuickTrain }) {
       clip = normalizedAsset;
       samples = values;
       canTrainSelection = !selection?.motionId;
+      let legs;
+      const squat=classroom && selection.presetId==='squat-rise';
       renderer = visual.create(canvas, scene.scene, () => {}, () => {
         if (generation !== current) return;
         pause();
-        controls.hidden = canvas.hidden = true;
+        legs?.hide();
+        profile?.show('');
+        trail?.reset();
+        canvas.hidden = true;
+        if (controls) controls.hidden = true;
         status.textContent = t('三维画面已中断。请重新打开预览。');
-      });
-      // Front/side angles are local to the viewer and do not modify the clip.
-      renderer.setCamera({ azimuth: 35, elevation: -14, distance: 0.94 });
+      }, squat?()=>legs?.paint():undefined, { comparison: followVideo });
+      // render_replay.py uses the scene's 45° vertical field, a fixed 4:3
+      // viewport and 135° viewing direction (eye azimuth −45° in Three.js).
+      if (followVideo || squat) renderer.setFollow?.(false);
+      if (squat) legs=kneeGuide(canvas,renderer,controller.signal,()=>!canvas.hidden);
+      renderer.setCamera(followVideo
+        ? { azimuth: -45, elevation: -12, distance: 1.25, targetZ: 0.32, fov: 45, immediate: true }
+        : { azimuth: classroom ? azimuth : 35, elevation: -14, distance: 0.94, immediate: classroom });
+      if (classroom && selection.presetId === 'single-arm-wave') {
+        trail = handTrail(canvas, renderer, controller.signal);
+        profile = waveProfile(canvas,visual,scene.scene,controller.signal);
+      }
       renderer.setXRay?.(xrayActive);
-      title.textContent = data.displayName + t(' · 仿真预览');
+      const selected = getCatalog?.()?.presets?.find(item => item.id === selection.presetId);
+      title.textContent = example
+        ? t('{name} · 参考动作预览', { name: selected?.displayName || data.displayName })
+        : data.displayName + t(' · 仿真预览');
       const metrics = clip.evaluation;
-      status.textContent = clip.method === 'pose'
+      status.textContent = example
+        ? t('按训练轨迹展示关节动作，仅供预览。实际训练效果请在训练记录中查看。')
+        : clip.method === 'pose'
         ? t('定格姿态。加入一个动态动作后可提交组合训练。')
         : clip.method === 'fk-composed'
           ? t('完整自由编排 3D 预览 · {sections} 个舞段 · {seconds} 秒。点击播放查看整支拼接动作与过渡。',
@@ -204,18 +291,33 @@ export function mountMotionPlayback({ document, api, onQuickTrain }) {
             tilt: Number.isFinite(metrics?.maxTiltDeg) ? t(' · 峰值倾角 {degrees}°', { degrees: metrics.maxTiltDeg.toFixed(1) }) : '',
           });
       canvas.hidden = false;
-      controls.hidden = clip.method === 'pose';
+      if (controls) controls.hidden = clip.method === 'pose';
+      if (classroom && controls) range.disabled = button.disabled = false;
       if (trainBar) trainBar.hidden = clip.method === 'pose' || !onQuickTrain || !canTrainSelection;
-      range.max = String(clip.frames / clip.fps);
+      if (range) range.max = String(clip.frames / clip.fps);
       seek(0);
+      if (autoplay && !win.document.hidden && panel.getClientRects().length) restart();
+      if (reveal && panel.getClientRects().length && win.innerWidth >= 1081) {
+        panel.scrollIntoView?.({ block: 'nearest' });
+      }
     } catch (cause) {
-      if (generation === current) status.textContent = cause.message || t('暂时无法打开仿真预览。');
+      if (generation === current) {
+        if (classroom && controls) controls.hidden = true;
+        status.textContent = cause.message || t('暂时无法打开仿真预览。');
+      }
     }
   }
 
   win.addEventListener('pagehide', reset);
-  panel.querySelectorAll('[data-view-angle]').forEach((control) => {
-    control.onclick = () => renderer?.setCamera({ azimuth: Number(control.dataset.viewAngle) });
+  markView();
+  views.forEach((control) => {
+    control.onclick = () => {
+      trail?.reset();
+      azimuth = Number(control.dataset.viewAngle);
+      profile?.show(profileLabel());
+      markView();
+      renderer?.setCamera({ azimuth, immediate: true });
+    };
   });
   if (xrayToggle) {
     xrayToggle.onclick = () => {
@@ -237,5 +339,13 @@ export function mountMotionPlayback({ document, api, onQuickTrain }) {
       if (clip && clip.method !== 'pose' && canTrainSelection) onQuickTrain?.();
     };
   }
-  return { open, reset };
+  function restart() {
+    if (!renderer || !clip || clip.method === 'pose' || followVideo) return;
+    pause();
+    seek(0);
+    button.onclick();
+  }
+  return { open, reset, pause, restart, syncTime(seconds) {
+    if (followVideo && renderer && clip && !canvas.hidden && Number.isFinite(seconds)) seek(seconds);
+  } };
 }

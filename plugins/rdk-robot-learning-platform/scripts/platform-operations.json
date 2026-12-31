@@ -1,4 +1,39 @@
 {
+  "readRewardDesign": [
+    "POST",
+    "/api/v1/duck/reward-design",
+    "rdk_reward_design",
+    "Inspect the reward catalog and validate a design without training",
+    []
+  ],
+  "planAutoTrainingIteration": [
+    "POST",
+    "/api/v1/duck/auto-training-plan",
+    "service",
+    "Plan one iteration without submitting a training run",
+    []
+  ],
+  "getPracticeReview": [
+    "GET",
+    "/api/v1/duck/practice-review",
+    "browser",
+    "Read the current account’s temporary practice review",
+    []
+  ],
+  "sharePracticeReview": [
+    "POST",
+    "/api/v1/duck/practice-review",
+    "browser",
+    "Share a browser practice review for ten minutes",
+    []
+  ],
+  "revokePracticeReview": [
+    "DELETE",
+    "/api/v1/duck/practice-review",
+    "browser",
+    "Revoke the current browser practice review",
+    []
+  ],
   "listModelHub": [
     "GET",
     "/api/v1/duck/model-hub",

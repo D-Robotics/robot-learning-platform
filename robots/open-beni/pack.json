@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "id": "open-beni",
+  "displayName": "Open-Beni wheel-legged biped",
+  "description": "MIT-licensed upstream wheel-legged biped with a 40-D recurrent locomotion actor and seven mixed position / velocity action channels. The depth parkour evaluator adds a simulated depth_front camera (80 x 60).",
+  "form": "legged",
+  "adapters": ["open-beni"],
+  "integration": {
+    "kind": "core"
+  },
+  "simulation": {
+    "engine": "mujoco",
+    "model": {
+      "source": "upstream",
+      "fetch": "Clone https://github.com/Mondo-Robotics/open-beni.git and run uv sync --locked from that checkout. Use assets/beni_base/mjcf/beni.xml with the companion meshes and textures in assets/beni_base. See robots/open-beni/README.md for the upstream play command and evidence asset hashes."
+    },
+    "controlHz": 100
+  },
+  "tasks": ["open-beni-velocity-jump", "open-beni-depth-parkour"],
+  "engines": [],
+  "viewer": {
+    "kind": "none"
+  },
+  "board": {
+    "runtime": "none",
+    "note": "External simulation and host inference evidence. Physical RDK X5 is pending."
+  },
+  "provenance": {
+    "kind": "synthetic",
+    "mock": true,
+    "note": "Native MuJoCo policy I/O and task reports. The stress gate includes failed cruise, delay and friction cases. No board execution."
+  },
+  "verification": {
+    "level": "contract-verified",
+    "evidence": [
+      "robots/open-beni/evidence/beni1-stress-summary.json",
+      "robots/open-beni/evidence/beni2-depth-parkour-summary.json"
+    ]
+  }
+}

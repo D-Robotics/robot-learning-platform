@@ -23,6 +23,23 @@ const DR_KEYS = [
 ];
 for (const f of files) {
   const v = JSON.parse(fs.readFileSync(path.join('tasks', f)));
+  if (v.kind === 'external-evaluation') {
+    if (
+      v.schemaVersion !== 1 ||
+      !v.id ||
+      !v.adapterId ||
+      !Array.isArray(v.evaluation) ||
+      v.evaluation.length === 0
+    )
+      throw Error(`${f}: invalid external-evaluation task template`);
+    if (v.recommendedEngine != null)
+      throw Error(`${f}: external-evaluation task must omit recommendedEngine`);
+    if (v.provenance && v.provenance.mock !== true)
+      throw Error(
+        `${f}: provenance.mock must stay true — task packs never claim hardware validation they did not run`,
+      );
+    continue;
+  }
   if (
     v.schemaVersion !== 1 ||
     !v.id ||

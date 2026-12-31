@@ -4,13 +4,15 @@
   "displayName": "RDKDino 双足恐龙机器人",
   "description": "14 执行器双足恐龙机器人。仿真模型、执行器标定与任务以 Hiwonder 开源的 rdkdino_rl（mjlab：14 hinge 关节、BAM 舵机标定、61D 观测/14 路动作、50 Hz）为准，平台不随包分发模型。",
   "form": "legged",
-  "adapters": ["rdkdino"],
-  "integration": { "kind": "core" },
+  "adapters": ["rdkdino", "rdkdino-visuomotor-85d"],
+  "integration": {
+    "kind": "core"
+  },
   "simulation": {
     "engine": "mujoco",
     "model": {
       "source": "upstream",
-      "fetch": "git clone https://github.com/Hiwonder/rdkdino_rl 后 uv sync（Python 3.12），并设置 RDK_RDKDINO_RL_DIR 指向该 checkout；MJCF 位于 src/mjlab_microduck/rdk_dino/robot/rdk_dino/mujoco/scene.xml（模型与网格为 CC BY-NC-SA 4.0，本仓库不分发）。"
+      "fetch": "git clone https://github.com/Hiwonder/rdkdino_rl 后 uv sync，并设置 RDK_RDKDINO_RL_DIR 指向该 checkout；MJCF 位于 src/mjlab_microduck/rdk_dino/robot/rdk_dino/mujoco/scene.xml（模型与网格为 CC BY-NC-SA 4.0，本仓库不分发）。"
     },
     "controlHz": 50
   },
@@ -19,10 +21,16 @@
     "rdkdino-standup-supine",
     "rdkdino-walk",
     "rdkdino-kick",
-    "rdkdino-recover"
+    "rdkdino-recover",
+    "rdkdino-amp-natural-gait",
+    "rdkdino-visuomotor-85d"
   ],
   "engines": ["microduck-rl"],
-  "training": { "entry": "robot-pack", "taskId": "rdkdino-walk", "engine": "microduck-rl" },
+  "training": {
+    "entry": "robot-pack",
+    "taskId": "rdkdino-walk",
+    "engine": "microduck-rl"
+  },
   "viewer": {
     "kind": "webgl-display",
     "display": {
@@ -32,9 +40,9 @@
       "kinematics": "robot_kinematics.json",
       "glb": "robot_visual.glb",
       "homeQpos": [
-        0, 0, 0.115154452338, 1, 0, 0, 0, -0.010737865515, -0.073631077819, -0.386563158547, 0.0,
-        0.386563158547, 0.411106851153, 0.349747619638, 0.0, 0.0, 0.010737865515, 0.073631077819,
-        0.386563158547, 0.0, -0.386563158547
+        0, 0, 0.115154452338, 1, 0, 0, 0, -0.010737865515, -0.073631077819, -0.386563158547, 0,
+        0.386563158547, 0.411106851153, 0.349747619638, 0, 0, 0.010737865515, 0.073631077819,
+        0.386563158547, 0, -0.386563158547
       ]
     }
   },
@@ -43,9 +51,15 @@
     "note": "板端为 RDK X5 + 总线舵机（robotd IPC / robotctl，不是 ROS 话题）；平台只做训练契约，不驱动真机，也不产生可部署制品。"
   },
   "provenance": {
-    "kind": "template",
+    "kind": "synthetic",
     "mock": true,
-    "note": "契约与任务取自 Hiwonder/rdkdino_rl 官方 MJCF 与文档（61D/14D、50 Hz、action_scale=1.0）；平台侧尚未完成真实 GPU 训练与实机验收。"
+    "note": "The 61-D CPU FP32 contract was exercised in native MuJoCo. The 85-D research variant remains a template. Physical RDK X5 is pending."
   },
-  "verification": { "level": "template", "evidence": [] }
+  "verification": {
+    "level": "contract-verified",
+    "evidence": [
+      "robots/rdkdino/evidence/amp-r4-ablation-summary.json",
+      "robots/rdkdino/evidence/rdk-x5-hil-safety-summary.json"
+    ]
+  }
 }

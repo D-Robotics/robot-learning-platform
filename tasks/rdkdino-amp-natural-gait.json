@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "rdkdino-amp-natural-gait",
+  "displayName": "RDKDino AMP natural gait ablation",
+  "kind": "external-evaluation",
+  "adapterId": "rdkdino",
+  "observationAdapterId": "rdkdino-61d-v1",
+  "actionAdapterId": "rdkdino-14d-joint-position-v1",
+  "physicsTimestepSeconds": 0.005,
+  "evaluation": [
+    "survival_rate",
+    "vel_err_xy",
+    "amp_style_score",
+    "left_right_symmetry_error",
+    "mean_foot_impact_vel_mps",
+    "mean_power_w",
+    "peak_joint_torque_nm"
+  ],
+  "provenance": {
+    "kind": "synthetic",
+    "mock": true,
+    "note": "Paired fitted-BAM MuJoCo ablation using sim2sim/eval_amp_gait.py in the research workspace. See amp-r4-ablation-summary.json."
+  }
+}

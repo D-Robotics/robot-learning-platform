@@ -501,8 +501,8 @@ async function main(distribution) {
     );
     assert.equal(
       curatedTools.length,
-      89,
-      `Default curated MCP surface must expose 89 tools (got ${curatedTools.length})`,
+      91,
+      `Default curated MCP surface must expose 91 tools (got ${curatedTools.length})`,
     );
     const extendedTools = await probeMcp(
       {
@@ -623,6 +623,7 @@ async function main(distribution) {
       'rdk_originman_short_train',
       'rdk_originman_short_evaluate',
       'rdk_robot_train',
+      'rdk_training_auto_iterate',
     ]);
     const destructiveOptional = new Set([
       'rdk_originman_board_stop',

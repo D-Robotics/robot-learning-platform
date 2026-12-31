@@ -66,8 +66,8 @@
   },
   "capabilities": ["simulation-model", "mjlab-61d-14d", "50hz-control"],
   "provenance": {
-    "kind": "template",
+    "kind": "synthetic",
     "mock": true,
-    "note": "训练专用契约：61D 观测 / 14 路动作、50 Hz、action_scale=1.0、关节顺序与 HOME 取自 Hiwonder/rdkdino_rl 官方 MJCF 与 docs/rdk_dino_velocity_policy.md；平台侧尚未用该契约完成真实 GPU 训练与真机验收，保持 template/mock。"
+    "note": "61-D / 14-action, 50 Hz simulation contract exercised in native MuJoCo with fitted BAM dynamics. Physical RDK X5 is pending."
   }
 }

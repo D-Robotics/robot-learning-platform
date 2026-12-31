@@ -93,6 +93,8 @@
 
 起步模型由平台推导，不需要事先准备策略：机器人按 `custom` 产品线登记（公开平台对清单定义的机器人统一如此校验），契约维度取自任务包的适配器，并带一个只用于通过契约校验的占位制品。模型按「机型 + 任务」隔离（modelId 含 taskId），在账号下首次使用时创建、之后复用；同一任务的任务包改动后与已有模型不一致时返回 `ROBOT_PACK_CONTRACT_MISMATCH`，不会拿旧契约继续训练。
 
+外部评测任务使用 `kind: "external-evaluation"`，并省略 `recommendedEngine`。目录和机型检查接口仍展示任务及其适配契约。平台训练入口会拒绝此类任务，由包内 README 指向运行评测的外部工作区和证据。
+
 ```bash
 curl -X POST https://<host>/api/v1/duck/runs \
   -H 'content-type: application/json' \

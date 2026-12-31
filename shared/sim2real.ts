@@ -269,11 +269,25 @@ export type Sim2RealTrainingEngine =
   | 'originman-recovery-reflect'
   | typeof ORIGINMAN_REFERENCE_ENGINE;
 
+export interface Sim2RealRewardTermOverride {
+  /** Reward weight multiplier; bounded to keep a designed run non-degenerate. */
+  weight?: number;
+  /** Term params (scalar fields or indexed curriculum stage lists). */
+  params?: Record<string, unknown>;
+}
+
+/** AI-designed reward/curriculum overrides keyed by upstream snake_case term name. */
+export type Sim2RealRewardOverrides = Record<string, Sim2RealRewardTermOverride>;
+
 export interface Sim2RealTrainingSpec {
   profile: Sim2RealTrainingProfile;
   numEnvs: number;
   maxIterations: number;
   video: boolean;
+  /** Designed reward overrides that actually drive upstream mjlab training. */
+  rewardOverrides?: Sim2RealRewardOverrides;
+  /** Designed curriculum overrides (stage weights / params / ranges). */
+  curriculumOverrides?: Sim2RealRewardOverrides;
   runName?: string;
   /** Learner class; engines default to 'ppo' when omitted. */
   algorithm?: Sim2RealTrainingAlgorithm;
@@ -1132,6 +1146,119 @@ export function trainingSpecForProfile(profile: Sim2RealTrainingProfile): Sim2Re
   return { ...MICRODUCK_TRAINING_PROFILES[profile] };
 }
 
+const REWARD_OVERRIDE_NAME_RE = /^[a-z][a-z0-9_]{0,63}$/;
+const REWARD_OVERRIDE_SCALAR_RE = /^[A-Za-z0-9_.\-/]{1,120}$/;
+const REWARD_WEIGHT_LIMIT = 1000;
+const REWARD_OVERRIDE_MAX_TERMS = 40;
+
+/** Sanitize a designed override params tree into scalar/stage-list structure.
+ * Mirrors the adapter's acceptance so an invalid design 400s at submission
+ * instead of silently half-landing on the GPU. Returns undefined when invalid. */
+function sanitizeOverrideParams(
+  value: unknown,
+  label: string,
+  errors: string[],
+  depth = 0,
+): Record<string, unknown> | undefined {
+  if (depth > 3) {
+    errors.push(`${label} params nested too deep`);
+    return undefined;
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    errors.push(`${label} params must be an object`);
+    return undefined;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [field, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (!REWARD_OVERRIDE_NAME_RE.test(field)) {
+      errors.push(`${label} has invalid param name '${field}'`);
+      return undefined;
+    }
+    if (raw !== null && typeof raw === 'object' && !Array.isArray(raw)) {
+      const nested = sanitizeOverrideParams(raw, `${label}.${field}`, errors, depth + 1);
+      if (nested === undefined) return undefined;
+      out[field] = nested;
+    } else if (Array.isArray(raw)) {
+      const stages: unknown[] = [];
+      for (const stage of raw) {
+        if (stage !== null && typeof stage === 'object' && !Array.isArray(stage)) {
+          const nested = sanitizeOverrideParams(stage, `${label}.${field}[]`, errors, depth + 1);
+          if (nested === undefined) return undefined;
+          stages.push(nested);
+        } else if (typeof stage === 'number' && Number.isFinite(stage)) {
+          stages.push(stage);
+        } else {
+          errors.push(`${label}.${field} stage entries must be objects or finite numbers`);
+          return undefined;
+        }
+      }
+      out[field] = stages;
+    } else if (typeof raw === 'number' && Number.isFinite(raw)) {
+      out[field] = raw;
+    } else if (typeof raw === 'boolean') {
+      out[field] = raw;
+    } else if (typeof raw === 'string' && REWARD_OVERRIDE_SCALAR_RE.test(raw)) {
+      out[field] = raw;
+    } else {
+      errors.push(`${label}.${field} must be a finite number, boolean or safe token`);
+      return undefined;
+    }
+  }
+  return out;
+}
+
+/** Validate an AI-designed reward/curriculum override map (选→设计 leap). */
+export function normalizeRewardOverrides(
+  value: unknown,
+  label: string,
+  errors: string[],
+): Sim2RealRewardOverrides | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    errors.push(`${label} must be an object keyed by term name`);
+    return undefined;
+  }
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length > REWARD_OVERRIDE_MAX_TERMS) {
+    errors.push(`${label} may override at most ${REWARD_OVERRIDE_MAX_TERMS} terms`);
+    return undefined;
+  }
+  const out: Sim2RealRewardOverrides = {};
+  for (const [term, spec] of entries) {
+    if (!REWARD_OVERRIDE_NAME_RE.test(term)) {
+      errors.push(`${label} has invalid term name '${term}'`);
+      return undefined;
+    }
+    if (typeof spec !== 'object' || spec === null || Array.isArray(spec)) {
+      errors.push(`${label}.${term} must be an object with weight and/or params`);
+      return undefined;
+    }
+    const termSpec = spec as Record<string, unknown>;
+    const clean: Sim2RealRewardTermOverride = {};
+    if (termSpec.weight !== undefined) {
+      const weight = Number(termSpec.weight);
+      if (!Number.isFinite(weight) || Math.abs(weight) > REWARD_WEIGHT_LIMIT) {
+        errors.push(
+          `${label}.${term}.weight must be a finite number within ±${REWARD_WEIGHT_LIMIT}`,
+        );
+        return undefined;
+      }
+      clean.weight = weight;
+    }
+    if (termSpec.params !== undefined) {
+      const params = sanitizeOverrideParams(termSpec.params, `${label}.${term}`, errors);
+      if (params === undefined) return undefined;
+      clean.params = params;
+    }
+    if (clean.weight === undefined && clean.params === undefined) {
+      errors.push(`${label}.${term} must set weight or params`);
+      return undefined;
+    }
+    out[term] = clean;
+  }
+  return out;
+}
+
 export function normalizeTrainingSpec(value: unknown): {
   spec?: Sim2RealTrainingSpec;
   errors: string[];
@@ -1227,6 +1354,16 @@ export function normalizeTrainingSpec(value: unknown): {
       errors.push(error instanceof Error ? error.message : '参考轨迹参数无效。');
     }
   }
+  const rewardOverrides = normalizeRewardOverrides(
+    source.rewardOverrides,
+    'training.rewardOverrides',
+    errors,
+  );
+  const curriculumOverrides = normalizeRewardOverrides(
+    source.curriculumOverrides,
+    'training.curriculumOverrides',
+    errors,
+  );
   if (errors.length) return { errors };
   return {
     errors,
@@ -1243,6 +1380,8 @@ export function normalizeTrainingSpec(value: unknown): {
       ...(source.syntheticSmoke === true ? { syntheticSmoke: true } : {}),
       ...(originmanDance ? { originmanDance } : {}),
       ...(originmanReference ? { originmanReference } : {}),
+      ...(rewardOverrides ? { rewardOverrides } : {}),
+      ...(curriculumOverrides ? { curriculumOverrides } : {}),
     },
   };
 }

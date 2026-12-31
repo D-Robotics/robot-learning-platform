@@ -21,6 +21,74 @@ tags:
 security:
   - cookieAuth: []
 paths:
+  /api/v1/duck/practice-review:
+    get:
+      tags: [workspace]
+      summary: Read the last explicitly shared practice review for the current account
+      operationId: getPracticeReview
+      responses:
+        "200":
+          description: Review with server expiry, or a null review when no active share exists.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, review]
+                properties:
+                  ok: { const: true }
+                  review: { type: [object, "null"] }
+                  expiresAt: { type: integer }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+    post:
+      tags: [workspace]
+      summary: Replace the current account's in-memory share for ten minutes
+      operationId: sharePracticeReview
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind]
+              properties:
+                kind: { enum: [motion, drill, run] }
+                robot: { enum: [rdkdino, microduck] }
+                task: { enum: [walk, ball] }
+                at: { type: number }
+                distance: { type: number }
+                recovery: { type: boolean }
+                kick: { type: boolean }
+                runId: { type: string, maxLength: 120 }
+                duration: { type: number }
+                completedAt: { type: [number, "null"] }
+                forwardMeters: { type: number }
+                turnDegrees: { type: number }
+                source: { enum: [physics] }
+                event: { enum: [fallen, peak, recovering, end] }
+                frames: { type: integer }
+                frame: { type: integer }
+                step: { type: integer }
+                seq: { type: integer }
+                seconds: { type: number }
+                tilt: { type: [number, "null"] }
+                forward: { type: number }
+                turn: { type: number }
+      responses:
+        "200": { description: Share receipt with id and expiry in epoch milliseconds. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+    delete:
+      tags: [workspace]
+      summary: Revoke the share only if its id still matches
+      operationId: revokePracticeReview
+      parameters:
+        - in: query
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: The removed flag indicates whether this share was revoked. }
+        "401": { $ref: "#/components/responses/AuthRequired" }
   /api/v1/duck/model-hub:
     get:
       tags: [workspace]
@@ -695,6 +763,65 @@ paths:
         "200": { description: Updated plan and trainingSubmitted false }
         "404": { description: Plan missing in this account }
         "409": { description: Revision conflict or duplicate name }
+  /api/v1/duck/reward-design:
+    post:
+      tags: [workspace]
+      operationId: readRewardDesign
+      summary: Resolve the reward/curriculum design catalog and validate an AI-designed spec
+      description: >-
+        Read-only "select to design" entry. Returns the catalog of tunable
+        upstream reward/curriculum terms for a robot task (catalogVerified false
+        when the task has no verified catalog) plus validation of the supplied
+        rewardOverrides/curriculumOverrides. The returned design overrides are
+        what an agent passes to POST /runs training to drive upstream mjlab
+        flags. Never creates a run.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [robotId, taskId]
+              properties:
+                robotId: { type: string, maxLength: 64 }
+                taskId: { type: string, maxLength: 64 }
+                rewardOverrides: { type: object }
+                curriculumOverrides: { type: object }
+      responses:
+        "200": { description: Catalog and design validation result }
+        "400": { description: Invalid robotId/taskId or malformed overrides }
+        "401": { $ref: "#/components/responses/AuthRequired" }
+  /api/v1/duck/auto-training-plan:
+    post:
+      tags: [workspace]
+      operationId: planAutoTrainingIteration
+      summary: Plan one bounded step of the autonomous evaluate-diagnose-retrain loop
+      description: >-
+        Pure planner. Given the latest simulation evaluation (null on round 0),
+        the quality gate and the base training spec, returns either a stop
+        verdict (quality-passed / max-rounds / no-evidence) or the next round's
+        training spec with bounded reward/curriculum deltas on catalog-verified
+        terms. The caller orchestrates submit/status/evaluate around it via the
+        ordinary /runs routes. Never creates a run.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [robotId, taskId]
+              properties:
+                robotId: { type: string, maxLength: 64 }
+                taskId: { type: string, maxLength: 64 }
+                iteration: { type: integer, minimum: 0 }
+                maxRounds: { type: integer, minimum: 1, maximum: 5 }
+                evaluation: { type: object, nullable: true }
+                qualityGate: { type: object }
+                baseTraining: { type: object }
+      responses:
+        "200": { description: Stop verdict or next-round training plan }
+        "400": { description: Invalid identifiers or malformed base training }
+        "401": { $ref: "#/components/responses/AuthRequired" }
   /api/v1/duck/projects:
     get:
       tags: [workspace]

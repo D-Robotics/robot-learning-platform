@@ -117,7 +117,19 @@ function uiText(source, params) {
     return parts.join(' · ');
   }
 
+  // Only the foreground overview GET may retry once after a dropped connection.
+  async function readOverview(request, productId, stillCurrent) {
+    const url = '/sim2real/overview?productId=' + encodeURIComponent(productId);
+    try {
+      return await request(url);
+    } catch (error) {
+      if (error?.status !== 0 || !stillCurrent()) throw error;
+      return request(url);
+    }
+  }
+
   return Object.freeze({
+    readOverview,
     normalizeAppRelativePath,
     shortDigest,
     formatBytes,

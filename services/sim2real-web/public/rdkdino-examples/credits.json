@@ -1,0 +1,49 @@
+{
+  "source": "https://github.com/Hiwonder/rdkdino_rl",
+  "credit": "Hiwonder RDK Dino. Simulation replays rendered by RDK Robot Learning.",
+  "license": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+  "usage": "Simulation examples only. Not evidence from the current training run. No policy weights or mesh files included.",
+  "walk": "../model-hub-dino.json",
+  "clips": [
+    {
+      "title": "Stand up and balance",
+      "file": "stand.mp4",
+      "sourceReplay": "dino-impact-022c5a19/Dino-sequence.mp4",
+      "sourceSha256": "545167ef863bd069db80fe6c0a73eef007719a746f84b33c5fe4889acd8bbbb3",
+      "startSeconds": 0,
+      "durationSeconds": 1.96,
+      "cropWHXY": "640:480:24:104",
+      "sha256": "0cb212c8d61a4e7a210cb3daa622b7819ab624fbcc1007bf00795a66841b6d9f"
+    },
+    {
+      "title": "Supine get-up, slow motion",
+      "file": "standup-supine.mp4",
+      "sourceReplay": "dino-goal-lab/Dino-standup.mp4",
+      "sourceSha256": "6ab3c70e60716c4a0363a38218920bb04d809a02d31287c6b313dba693caabfb",
+      "startSeconds": 0,
+      "durationSeconds": 4.8,
+      "cropWHXY": null,
+      "sha256": "64bee42575566fa0ddb0196e5013450541059c4afe16986a47413081f29a6bdc"
+    },
+    {
+      "title": "Approach and kick a ball with the left foot",
+      "file": "kick.mp4",
+      "sourceReplay": "dino-football-uQamGy/Dino-football.mp4",
+      "sourceSha256": "c978d73c976b8ce776d370d11bf784c864724415df37330b76477eb9879f3da0",
+      "startSeconds": 0,
+      "durationSeconds": 4.36,
+      "cropWHXY": "960:540:30:106",
+      "sha256": "a0dae2998aec37d3e215bed14775e0310bed1c9a504d5e41df6f36cda73a57ba"
+    },
+    {
+      "title": "Recover after a push on a flat pitch",
+      "file": "recover.mp4",
+      "sourceReplay": "dino-football-uQamGy/Dino-recovery.mp4",
+      "sourceSha256": "87dafad7d52134177130d7fb4f67cdcf07adea40e11dd00883963e678bdea43c",
+      "startSeconds": 0,
+      "durationSeconds": 3.08,
+      "cropWHXY": "960:540:30:106",
+      "sha256": "3531bd73da9792ba271241b0a141d9701c8d12a37760446f4b2717de71c4e422"
+    }
+  ]
+}

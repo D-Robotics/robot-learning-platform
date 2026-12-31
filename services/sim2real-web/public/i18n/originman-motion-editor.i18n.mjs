@@ -3,6 +3,12 @@
 import { t } from './t.mjs';
 
 const messages = {
+    "选择动作，配置正式长训": "Choose a motion for full training",
+    "配置正式长训": "Set up full training",
+    "看 3D 动作": "View in 3D",
+    "切换到原视频": "Switch to original video",
+    "配置快检「{name}」": "Set up quick check · {name}",
+    "已选「{name}」。快检体验流程，长训比较效果。": "“{name}” selected. Try a quick check or compare performance with a full run.",
     '头部': 'Head',
     '左臂': 'Left arm',
     '右臂': 'Right arm',
@@ -79,7 +85,6 @@ const messages = {
     '下移': 'Move down',
     '移除': 'Remove',
     '正在读取动作库…': 'Reading the motion catalog…',
-    '当前提供教学示例。已有动作文件可在「导入自己的轨迹」中使用。': 'Teaching examples are provided for now. Existing motion files can be used under "Import your own trajectory".',
     ' 支预置 · ': ' presets · ',
     ' 个动作': ' motions',
     '全部分类': 'All categories',
@@ -92,12 +97,23 @@ const messages = {
     ' · {countTag}（当前基本保持站姿）': ' · {countTag} (mostly holding the standing pose)',
     ' 秒 · ': ' s · ',
     ' 帧': ' frames',
-    '已校验通过 · {detail}': 'Validation passed · {detail}',
+    "动作格式校验通过 · {detail}": "Motion format validated · {detail}",
     ' · 保留交付轨迹的原始采样和节奏。': ' · The delivered trajectory keeps its original sampling and timing.',
     ' · 保留交付节奏，动作幅度按仿真场景适配。': ' · The delivered timing is kept; the motion range is adapted to the simulation scene.',
     ' · 约 ': ' · about ',
     ' 拍。': ' beats.',
     ' 为满足关节速度上限，已延长 {count} 处过渡，共增加 {seconds} 秒。': ' To stay within the joint speed limits, {count} transitions were lengthened, adding {seconds} s in total.',
+    '请选择可训练的舞蹈': 'Choose a trainable dance',
+    '已选「{name}」。可先预览实际训练轨迹。': 'Selected “{name}”. Preview the training trajectory first.',
+    '「{name}」只有示例回放。请另选一支可训练的舞蹈，或导入自己的轨迹。': '“{name}” is a replay only. Select a trainable dance or import a trajectory.',
+    '交替摆臂示例': 'Alternating arm swings',
+    '内置教学示例': 'Sample motion',
+    '显示全部（{count}）': 'Show all ({count})',
+    '只看可训练（{count}）': 'Trainable only ({count})',
+    '选择动作，配置快检': 'Choose a motion for a quick check',
+    '配置「{name}」跟跳': 'Set up “{name}” training',
+    '选择可训练的动作': 'Choose a trainable motion',
+    '改练「{name}」': 'Practice “{name}” instead',
 };
 if (globalThis.SimI18n) globalThis.SimI18n.register('en', messages);
 

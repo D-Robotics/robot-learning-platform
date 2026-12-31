@@ -93,13 +93,13 @@ function uiText(source, params) {
       profile: 'smoke',
       algorithm: 'ppo',
       engine: '',
-      hint: uiText('已套用快速验证：冒烟档位（64 环境 / 5 轮），先确认流程、回放与台账。'),
+      hint: uiText('已选快速验证，先检查提交和训练流程。'),
     },
     standard: {
       profile: 'standard',
       algorithm: 'ppo',
       engine: '',
-      hint: uiText('已套用标准训练：标准档位（1024 环境），约 20 分钟起，产出可用策略。'),
+      hint: uiText('已选标准训练，完成后请核对评测结果。'),
     },
     custom: {
       hint: uiText('专家自定义：可自由调整档位、算法、引擎、资源与续训。'),
@@ -166,13 +166,6 @@ function uiText(source, params) {
     const host = document.getElementById('pretrained-list');
     if (!host) return;
     host.replaceChildren();
-    if (!models.length) {
-      const note = document.createElement('p');
-      note.className = 'small-note';
-      note.textContent = uiText('还没有可用模型；请先在「Run 与进度」登记或加载一个模型。');
-      host.append(note);
-      return;
-    }
     for (const model of models) {
       const button = document.createElement('button');
       button.type = 'button';
@@ -190,86 +183,99 @@ function uiText(source, params) {
     }
   }
 
-  // A pretrained chip must really select the model even when the current
-  // product differs or the project has not linked that model yet: switch the
-  // product dropdown, link the model to the project, refresh the overview and
-  // wait for the filtered model dropdown to carry the option.
-  async function selectPretrainedModel(model, button) {
-    const hint = document.getElementById('pretrained-hint');
+  // Only the application's project- and robot-scoped model list is authoritative.
+  // A recommendation must never change machines or modify project membership.
+  function selectPretrainedModel(model, button) {
     const select = document.getElementById('model-select');
-    if (!select) return;
-    const hasOption = () => [...select.options].some((option) => option.value === model.id);
-    if (!hasOption()) {
-      // Link the model to the project first so the overview reload triggered by
-      // the product switch below already sees the new modelIds (otherwise the
-      // reload can race the PATCH and the filtered dropdown stays empty).
-      const projectId = document.getElementById('project-select')?.value || '';
-      if (projectId) {
-        try {
-          const payload = await shellRequest('/sim2real/projects/' + encodeURIComponent(projectId));
-          const ids = Array.isArray(payload?.project?.modelIds) ? payload.project.modelIds : [];
-          if (!ids.includes(model.id)) {
-            await shellRequest('/sim2real/projects/' + encodeURIComponent(projectId), {
-              method: 'PATCH',
-              body: JSON.stringify({ modelIds: [...new Set([...ids, model.id])] }),
-            });
-          }
-        } catch {
-          /* the hint below explains how to link the model manually */
-        }
-      }
-      const robotId = model?.manifest?.robot?.id || '';
-      const productSelect = document.getElementById('product-select');
-      let productSwitched = false;
-      if (
-        robotId &&
-        productSelect &&
-        productSelect.value !== robotId &&
-        [...productSelect.options].some((option) => option.value === robotId)
-      ) {
-        productSelect.value = robotId;
-        productSelect.dispatchEvent(new Event('change', { bubbles: true }));
-        productSwitched = true;
-      }
-      // The product switch reloads the overview itself. When the product did
-      // not change, queue one refresh so the PATCH above reaches the dropdown.
-      if (!productSwitched) {
-        const refresh = window.__rdkWorkbenchBridge?.loadOverview?.({ quiet: true });
-        if (refresh && typeof refresh.catch === 'function') refresh.catch(() => {});
-      }
-      for (let attempt = 0; attempt < 60 && !hasOption(); attempt += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 150));
-      }
-    }
-    if (!hasOption()) {
-      if (hint) hint.textContent = uiText('该模型暂未出现在当前任务的可选列表里，请先切到「Run 与进度」确认模型与任务。');
-      return;
-    }
+    if (!button.isConnected || model.manifest?.robot?.id !== document.body.dataset.product ||
+        ![...(select?.options || [])].some(option => option.value === model.id)) return;
     select.value = model.id;
     select.dispatchEvent(new Event('change', { bubbles: true }));
-    const host = document.getElementById('pretrained-list');
-    for (const chip of host?.querySelectorAll('[data-pretrained-model]') || []) {
-      chip.classList.toggle('is-active', chip === button);
-    }
-    if (hint) hint.textContent = uiText('已带入「{value}」；可套用「快速验证」或直接提交训练。', { value: modelLabel(model) });
   }
 
-  function wirePretrained() {
-    const host = document.getElementById('pretrained-list');
-    if (!host) return;
-    const apiPath = window.__rdkWorkbenchBridge?.apiPath
-      ? window.__rdkWorkbenchBridge.apiPath('/sim2real/models')
-      : `${typeof BASE_PATH === 'string' ? BASE_PATH : ''}/api/sim2real/models`;
-    fetch(apiPath, { credentials: 'same-origin' })
-      .then((response) => (response.ok ? response.json() : Promise.reject(new Error('models'))))
-      .then((payload) => {
-        const models = Array.isArray(payload?.models) ? payload.models : [];
-        const preferred = models.filter((model) => model && model.id).slice(0, 4);
-        renderPretrained(preferred);
-      })
-      .catch(() => {
-        renderPretrained([]);
-      });
+  let lastProjectList;
+  function renderProjectChoices() {
+    const group = document.getElementById('project-model-actions');
+    if (!group) return;
+    const choices = window.__rdkWorkbenchBridge.projectChoices;
+    const models = choices?.models || [];
+    group.hidden = !models.length;
+    const signature = JSON.stringify([choices?.projectId, choices?.robot, models.map(m => [m.id, modelLabel(m)])]);
+    if (signature === lastProjectList) return;
+    lastProjectList = signature;
+    const list = document.getElementById('project-model-choice');
+    const previous = list.value;
+    list.replaceChildren(...models.map(m => new Option(modelLabel(m), m.id)));
+    if (models.some(m => m.id === previous)) list.value = previous;
+    document.getElementById('project-model-feedback').textContent = '';
+  }
+
+  function wireProjectModelLink(bridge) {
+    const button = document.getElementById('project-model-link');
+    const list = document.getElementById('project-model-choice');
+    const feedback = document.getElementById('project-model-feedback');
+    if (!button || !list || !feedback) return;
+    button.addEventListener('click', async () => {
+      const choices = bridge.projectChoices;
+      const model = choices?.models.find(m => m.id === list.value);
+      if (!model || button.disabled) return;
+      const sameContext = () => choices.projectId === bridge.projectChoices?.projectId &&
+        choices.robot === bridge.projectChoices?.robot;
+      feedback.textContent = '';
+      if (!await bridge.confirmAction({
+        title: uiText('关联模型'),
+        note: uiText('将「{model}」添加到项目「{project}」并选中。此操作不会发起训练。', {
+          model: modelLabel(model), project: choices.name,
+        }),
+        approveLabel: uiText('关联并选中'),
+      }) || !sameContext()) return;
+      button.disabled = list.disabled = true;
+      try {
+        // Fetch the current membership before appending, including models from other robots.
+        const { project } = await shellRequest('/sim2real/projects/' + encodeURIComponent(choices.projectId));
+        if (!sameContext()) return;
+        if (project?.id !== choices.projectId || !Array.isArray(project.modelIds)) {
+          throw Error(uiText('无法读取项目，请刷新后重试。'));
+        }
+        if (project.modelIds.length >= 100 && !project.modelIds.includes(model.id)) {
+          throw Error(uiText('项目已关联 100 个模型，请先整理项目。'));
+        }
+        const updated = await bridge.attachModelToSelectedProject(model.id, project);
+        await bridge.loadOverview({ quiet: true });
+        if (!sameContext()) return;
+        const select = document.getElementById('model-select');
+        if (!updated?.modelIds?.includes(model.id) || ![...select.options].some(o => o.value === model.id)) {
+          throw Error(uiText('暂未确认关联结果，请刷新项目后核对。'));
+        }
+        select.value = model.id;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+        select.focus();
+        bridge.showToast(uiText('已关联并选中「{name}」', {name: modelLabel(model)}), 'success');
+      } catch (error) {
+        if (sameContext()) feedback.textContent = uiText('请核对项目权限与连接后重试。{reason}', {reason: error.message});
+      } finally {
+        button.disabled = list.disabled = false;
+      }
+    });
+  }
+
+  let lastList;
+  function renderModelChoices(models, selectedId) {
+    renderProjectChoices();
+    const matches = models.slice(0, 4);
+    const card = document.getElementById('pretrained-card');
+    if (!card) return;
+    card.hidden = !matches.length || document.body.dataset.product === 'originman';
+    const signature = JSON.stringify(matches.map(m => [m.id, modelLabel(m), m.builtin]));
+    if (lastList !== signature) {
+      lastList = signature;
+      renderPretrained(matches);
+    }
+    for (const chip of card.querySelectorAll('[data-pretrained-model]')) {
+      const active = chip.dataset.pretrainedModel === selectedId;
+      chip.classList.toggle('is-active', active);
+      chip.setAttribute('aria-pressed', String(active));
+    }
   }
 
   // ---- one-click example templates for the new-project dialog ------------
@@ -756,10 +762,120 @@ ${baselineRows ? `<table><thead><tr><th>${uiText('基线')}</th><th>${uiText('�
     });
   }
 
+  // The desktop task strips and the two dance pickers share one interaction.
+  // Use native buttons as the source of truth, including disabled states.
+  function wireMotionKeys() {
+    const selector = '[data-home-task],[data-dino-task],[data-sim-task],[data-studio-motion],[data-dance-studio-motion]';
+    document.addEventListener('keydown', (event) => {
+      const button = event.target;
+      if (!button?.matches?.(selector) || event.metaKey || event.altKey || event.ctrlKey) return;
+      const group = button.closest('[role="group"]');
+      if (!group) return;
+      const items = [...group.querySelectorAll(selector)].filter(item => !item.disabled && !item.hidden);
+      const index = items.indexOf(button);
+      if (index < 0) return;
+      const offsets = {ArrowLeft: -1, ArrowRight: 1, Home: -index, End: items.length - index - 1};
+      if (!Object.hasOwn(offsets, event.key)) return;
+      event.preventDefault();
+      const next = items[(index + offsets[event.key] + items.length) % items.length];
+      next.focus();
+      next.click();
+    });
+  }
+
+  // Keep the same controls and event handlers when leaving the desktop layout.
+  function wireDeskDetails() {
+    const desktop = window.matchMedia?.('(min-width: 1081px)');
+    const shell = document.querySelector('.app-shell');
+    if (!desktop || !shell) return;
+    // Keep the live controls mounted. Reparent the actual recorder (including
+    // its scrubber) under the stage so replay never scrolls the robot away.
+    const stage = document.getElementById('rdkdino-stage');
+    const recorder = document.querySelector('#rdkdino-control-card .rdkdino-recorder');
+    const original = document.createComment('recorder');
+    const items = [
+      ['#onboard-card', uiText('入门步骤')],
+      ['#project-workspace', uiText('项目与最近记录')],
+      ['#robot-catalog-panel > .small-note', uiText('机型数据与验证说明')],
+      ['#robot-catalog-panel > .sim-context-panel:not(#robot-scoreboard)', uiText('未归类的模型契约')],
+      ['#robot-scoreboard', uiText('标准任务成绩单')],
+      ['#hub-panel', uiText('模型广场与导入导出')],
+      ['[data-view-tip="deploy"]', uiText('发布步骤与帮助')],
+      ['[data-view-section="admin"] .panel:has(#platform-config-readonly)', uiText('服务器配置（只读）')],
+      ['[data-view-section="admin"] .panel:has(#platform-config-audit)', uiText('配置变更记录')],
+      ['#external-baseline-panel', uiText('对比外部基线')],
+      ['.rdkdino-joints-panel', uiText('查看 14 个关节姿态'), 'rdkdino'],
+      ['#run-progress-meta', uiText('查看训练参数')],
+      ['#agent-connections', uiText('其他任务的本机与远程连接'), 'originman'],
+      ['[data-view-tip="resources"]', uiText('接入指南与助手')],
+      ['[data-view-tip="evaluate"]', uiText('评测指南与助手')],
+    ].map(([selector, label, product]) => {
+      const node = document.querySelector(selector);
+      if (!node) return null;
+      const fold = document.createElement('details');
+      const summary = document.createElement('summary');
+      fold.className = 'desk-fold';
+      summary.textContent = label;
+      fold.append(summary);
+      const updateVisibility = () => { fold.hidden = node.hidden; };
+      new MutationObserver(updateVisibility).observe(node, {attributes:true, attributeFilter:['hidden']});
+      updateVisibility();
+      node.addEventListener('focusin', () => { fold.open = true; });
+      return { node, fold, product, slot: document.createComment('desk-fold') };
+    }).filter(Boolean);
+    let previous;
+    function sync() {
+      const current = desktop.matches && shell.classList.contains('robot-desk') && document.body.dataset.product;
+      if (current === previous) return;
+      previous = current;
+      if (stage && recorder) {
+        if (current === 'rdkdino' && !original.isConnected) {
+          recorder.before(original);
+          stage.after(recorder);
+        } else if (current !== 'rdkdino' && original.isConnected) {
+          original.replaceWith(recorder);
+        }
+      }
+      for (const { node, fold, product, slot } of items) {
+        const active = current && (!product || product === current);
+        if (Boolean(active) === fold.isConnected) continue;
+        if (active) {
+          node.before(slot);
+          if (node.id === 'agent-connections') node.parentNode.append(fold);
+          else node.before(fold);
+          fold.append(node);
+          if (node.querySelector('.external-baseline-card')) fold.open = true;
+        } else if (fold.isConnected) {
+          slot.replaceWith(node);
+          fold.remove();
+        }
+      }
+    }
+    sync();
+    desktop.addEventListener?.('change', sync);
+    const observer = new MutationObserver(sync);
+    observer.observe(shell, { attributes: true, attributeFilter: ['class'] });
+    observer.observe(document.body, { attributes: true, attributeFilter: ['data-product'] });
+  }
+
   function boot() {
+    wireDeskDetails();
+    wireMotionKeys();
+    // Keep the existing language control and its reload handler out of the video controls.
+    const language = document.querySelector('[data-i18n-switch]');
+    const theme = document.getElementById('theme-toggle');
+    if (language && theme) {
+      language.className = 'button studio-language';
+      theme.before(language);
+    }
     wireWorkspaceFacts();
     wireTrainPresets();
-    wirePretrained();
+    const bridge = window.__rdkWorkbenchBridge;
+    if (bridge) {
+      wireProjectModelLink(bridge);
+      bridge.renderModelChoices = renderModelChoices;
+      renderModelChoices(bridge.scopedModels || [], document.getElementById('model-select')?.value);
+    }
     wireProjectTemplates();
     wireContextHelp();
     wireExternalBaseline();
@@ -767,7 +883,49 @@ ${baselineRows ? `<table><thead><tr><th>${uiText('基线')}</th><th>${uiText('�
     wireEvaluationReport();
   }
 
-  window.SimUiShell = { applyTrainPreset };
+  // Match both the words in More and the previous command names. Opening
+  // settings from search never changes a preference or signs anybody out.
+  function findTools(commands, query) {
+    const menu = document.getElementById('top-menu-list');
+    const shortNames = new Map();
+    const extra = [];
+    for (const item of menu?.querySelectorAll('[data-menu-page] [role^="menuitem"]') || []) {
+      if (item.hidden || item.disabled || item.hasAttribute('data-menu-back') ||
+          item.id === 'top-menu-cmdk' || item.id === 'logout-link') continue;
+      const label = item.textContent.trim();
+      const key = item.dataset.viewTarget || ({
+        'preflight-doctor-open': 'preflight-doctor', 'refresh-button': 'refresh',
+        'top-menu-guide': 'onboarding',
+      })[item.id];
+      if (key) {
+        shortNames.set(key, label);
+        continue;
+      }
+      const section = item.closest('[data-menu-page]');
+      const opener = document.getElementById(section.getAttribute('aria-labelledby'));
+      const panel = item.dataset.menuOpen ? item : opener;
+      const related = item.id === 'top-menu-model-hub' ? document.getElementById('records-model-hub') : null;
+      extra.push({
+        label, hint: (related || opener || document.getElementById('top-menu-button')).textContent.trim(),
+        action: () => {
+          if (item.getAttribute('role') !== 'menuitemcheckbox' && !item.dataset.menuOpen) return item.click();
+          document.getElementById('top-menu-button').click();
+          panel.click();
+          if (item !== panel) item.focus();
+        },
+      });
+    }
+    const matches = [];
+    for (const entry of query ? [...commands, ...extra] : commands) {
+      const label = shortNames.get(entry.id) || entry.label;
+      if ([entry.label, entry.hint, label].some(value => value.toLowerCase().includes(query))) {
+        matches.push({ ...entry, label });
+      }
+    }
+    return matches;
+  }
+
+  window.SimUiShell = { applyTrainPreset, findTools };
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', boot, { once: true });

@@ -1,10 +1,14 @@
 import {
   mountOriginmanReference,
   originmanReferenceRedirect,
-} from './originman-reference-workbench.mjs?v=7';
+  renderReferenceWorker,
+  sortedReferenceWorkers,
+} from './originman-reference-workbench.mjs?v=9';
 
 window.OriginmanReferenceWorkbench = {
   mount: mountOriginmanReference,
+  renderWorker: renderReferenceWorker,
+  sortedWorkers: sortedReferenceWorkers,
   redirectUrl: originmanReferenceRedirect,
 };
 

@@ -144,8 +144,9 @@ function renderProjectWorkspace() {
   }
   const hasTelemetry = Boolean(currentTelemetry());
   const datasetCount = data.datasets.length;
-  setText('workspace-dataset-count', hasTelemetry ? uiText('已有遥测证据') : datasetCount ? uiText('{datasetCount} 个数据集', { datasetCount }) : uiText('等待遥测'));
-  setText('workspace-dataset-meta', hasTelemetry ? uiText('{value} 帧 · 可进入评测', { value: currentTelemetry()?.summary?.sampleCount || 0 }) : datasetCount ? uiText('可在评测中复用') : uiText('导入证据后生成摘要'));
+  const desk = !state.authRequired && ['originman', 'rdkdino'].includes(state.productId) && deskTrainingResult(run);
+  setText('workspace-dataset-count', !hasTelemetry && desk ? uiText('已有仿真评测') : hasTelemetry ? uiText('已有遥测证据') : datasetCount ? uiText('{datasetCount} 个数据集', { datasetCount }) : uiText('等待遥测'));
+  setText('workspace-dataset-meta', !hasTelemetry && desk ? desk.note : hasTelemetry ? uiText('{value} 帧 · 可进入评测', { value: currentTelemetry()?.summary?.sampleCount || 0 }) : datasetCount ? uiText('可在评测中复用') : uiText('导入证据后生成摘要'));
   if (deployment) {
     setText('workspace-deploy-status', statusLabel(deployment.status));
     setText('workspace-deploy-meta', `${deployment.targetPlatform || 'RDK X5'} · ${formatDate(deployment.updatedAt || deployment.createdAt)}`);

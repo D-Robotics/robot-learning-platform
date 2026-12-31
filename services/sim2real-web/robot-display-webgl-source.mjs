@@ -350,6 +350,59 @@ function motionQpos(name, timeSeconds, base, joints) {
   return qpos;
 }
 
+// Mark actual floor positions in world space so following the body with
+// the camera does not make walking look like running in place.
+function floorTrail(scene, canvas) {
+  const capacity = 160;
+  const color = globalThis.getComputedStyle(canvas).getPropertyValue('--orange-400').trim();
+  const material = new THREE.MeshBasicMaterial({ color, toneMapped: false });
+  const start = new THREE.Mesh(
+    new THREE.RingGeometry(0.034, 0.038, 48).rotateX(-Math.PI / 2),
+    material,
+  );
+  const dots = new THREE.InstancedMesh(
+    new THREE.CircleGeometry(0.005, 16).rotateX(-Math.PI / 2),
+    material,
+    capacity,
+  );
+  dots.frustumCulled = false;
+  const matrix = new THREE.Matrix4();
+  scene.add(start, dots);
+  let lastX, lastY, next;
+  function reset() {
+    start.visible = dots.visible = false;
+    dots.count = next = 0;
+    lastX = lastY = undefined;
+  }
+  reset();
+  return {
+    reset,
+    track(x, y, visible) {
+      start.visible = dots.visible = visible;
+      if (!visible) return;
+      const distance = Math.hypot(x - lastX, y - lastY);
+      if (lastX === undefined || distance > 0.35) {
+        dots.count = next = 0;
+        start.position.set(x, 0.002, -y);
+      } else {
+        if (distance < 0.025) return;
+        dots.setMatrixAt(next, matrix.makeTranslation(x, 0.002, -y));
+        dots.instanceMatrix.needsUpdate = true;
+        dots.count = Math.min(dots.count + 1, capacity);
+        next = (next + 1) % capacity;
+      }
+      lastX = x;
+      lastY = y;
+    },
+    dispose() {
+      dots.dispose();
+      dots.geometry.dispose();
+      start.geometry.dispose();
+      material.dispose();
+    },
+  };
+}
+
 /**
  * Creates a viewer bound to one canvas. Loading starts immediately; callers
  * await `viewer.ready` or observe the callbacks.
@@ -434,11 +487,13 @@ export function createViewer(options) {
   );
   floor.receiveShadow = true;
   scene.add(floor);
-  const grid = new THREE.GridHelper(40, 160, 0x33486a, 0x1c2b40);
+  // Ten-centimetre cells give the follow camera a stable distance reference.
+  const grid = new THREE.GridHelper(40, 400, 0x7fb4ff, 0x33486a);
   grid.material.transparent = true;
-  grid.material.opacity = 0.42;
+  grid.material.opacity = 0.68;
   grid.position.y = 0.0005;
   scene.add(grid);
+  const trail = options.showTrail ? floorTrail(scene, canvas) : null;
 
   // MuJoCo is Z-up; rotating the robot root maps it onto three's Y-up world.
   const robotRoot = new THREE.Group();
@@ -491,6 +546,7 @@ export function createViewer(options) {
     // root (x, y, z) maps into the rotated robotRoot as three (x, z, -y).
     const nextX = Number.isFinite(qpos[0]) ? qpos[0] : rootAnchor.x;
     const nextY = Number.isFinite(qpos[1]) ? qpos[1] : rootAnchor.y;
+    trail?.track(nextX, nextY, options.showTrail() && !motion);
     const dx = nextX - rootAnchor.x;
     const dy = nextY - rootAnchor.y;
     if (dx !== 0 || dy !== 0) {
@@ -666,6 +722,10 @@ export function createViewer(options) {
   const viewer = {
     ready,
     joints,
+    jointScreenPoint(name) {
+      const entry = bodyEntries.find(({ body }) => body.joint?.name === name);
+      return entry?.group.getWorldPosition(new THREE.Vector3()).project(camera);
+    },
     setQpos(qpos) {
       if (disposed) return;
       motion = null;
@@ -749,7 +809,11 @@ export function createViewer(options) {
         motion,
       };
     },
+    resetTrail() {
+      trail?.reset();
+    },
     setMotion(name) {
+      trail?.reset();
       if (disposed) return;
       manualDrive = false;
       resetDrive();
@@ -790,6 +854,7 @@ export function createViewer(options) {
         });
       }
       materialCache.dispose();
+      trail?.dispose();
       floor.geometry.dispose();
       floor.material.dispose();
       grid.geometry?.dispose?.();
@@ -800,6 +865,29 @@ export function createViewer(options) {
     },
   };
   return viewer;
+}
+
+// An optional display-only cache, generated from the installed asset.
+// Use the original for unknown robot revisions or installations without a cache.
+const displayCache = new Map();
+export async function displayUrl(display, original) {
+  if (
+    !globalThis.AbortSignal?.timeout ||
+    display.glb?.sha256 !== 'e612c18cc3105e343e6048c895744d3faf363dc2eb7c17f3f6a2cf745b60abb1'
+  )
+    return original;
+  if (!displayCache.has(original)) {
+    const url = new URL('./lessons/display-e612c18c-v1.glb', globalThis.document.baseURI);
+    const probe = fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(2500) })
+      .then((response) =>
+        response.ok && Number(response.headers.get('content-length')) === 2170296
+          ? url.href
+          : original,
+      )
+      .catch(() => original);
+    displayCache.set(original, probe);
+  }
+  return displayCache.get(original);
 }
 
 export default {

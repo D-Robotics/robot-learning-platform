@@ -25,6 +25,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 import { resolveRewardFormula } from './reward-vocabulary.mjs';
 
+export const EXTERNAL_EVALUATION_TASK_KIND = 'external-evaluation';
+
 // The UI keeps the short, human-facing action ids (walk/kick/recover/sit) so
 // existing recordings and run history remain stable. Resolve those ids to the
 // full declarative MicroDuck packs before a request reaches a worker.
@@ -213,6 +215,11 @@ export function resolveTaskPack(taskId, context = {}) {
   }
   // Packs without a recommendation run on the platform default (the kinematic
   // starter engine), which is also what its capability set is checked against.
+  const externalEvaluation = task.kind === EXTERNAL_EVALUATION_TASK_KIND;
+  assert.ok(
+    !externalEvaluation || task.recommendedEngine == null,
+    'external-evaluation tasks cannot recommend a platform training engine',
+  );
   const engine = task.recommendedEngine || 'starter-ppo';
   // The generic MJCF engine takes every reward coefficient from `task.mjcfTask`
   // and does not evaluate the shared reward vocabulary. A declared formula
@@ -235,9 +242,10 @@ export function resolveTaskPack(taskId, context = {}) {
     engine !== 'mjx-ppo' || task.reward !== undefined,
     'mjx-ppo evaluates the legacy reward map and cannot run a task that declares only rewardFormula; declare reward, or use an engine that evaluates rewardFormula',
   );
-  const rewardFormula = genericMjcf
-    ? []
-    : resolveRewardFormula({ reward: task.reward, rewardFormula: task.rewardFormula }, engine);
+  const rewardFormula =
+    genericMjcf || externalEvaluation
+      ? []
+      : resolveRewardFormula({ reward: task.reward, rewardFormula: task.rewardFormula }, engine);
   // The model path becomes absolute (or the resolution fails) so the engine
   // can open it from any working directory; every other parameter is carried
   // through unchanged.
@@ -316,6 +324,11 @@ export function resolveTaskPack(taskId, context = {}) {
 }
 
 export function trainingRequestFor(pack, context = {}) {
+  assert.notEqual(
+    pack.kind,
+    EXTERNAL_EVALUATION_TASK_KIND,
+    `${pack.id} is an external evaluation task without a platform training engine`,
+  );
   const observationSize = pack.adapter.policy.observationSize;
   const actionSize = pack.adapter.policy.actionSize;
   // Contract observationSize is the policy's flat VECTOR input width (the same

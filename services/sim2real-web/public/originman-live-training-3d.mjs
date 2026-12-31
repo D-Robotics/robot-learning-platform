@@ -128,10 +128,17 @@ function lerpBodies(a, b, alpha, out) {
 function computeBodyErrorProfile(actualBodies, refBodies, bodyCount, stressOut) {
   const stress = stressOut && stressOut.length === bodyCount ? stressOut : new Float32Array(bodyCount);
   stress[0] = 0;
-  let sumDeg = 0;
+  let sumDeg = 0, peakDeg = 0;
   let counted = 0;
   const worst = [];
+  // Classroom MJCF adds a fixed cam_link between head_tilt_link and the
+  // left leg. FK and older scenes have no camera body. Check its rigid
+  // offset from the head before translating any of the subsequent indices.
+  const hasCamera = bodyCount === ORIGINMAN_BODY_LABELS.length + 1 &&
+    Math.abs(Math.hypot(...[0, 1, 2].map(k => actualBodies[28 + k] - actualBodies[21 + k])) - 0.0345685) < 0.0001 &&
+    Math.abs([3, 4, 5, 6].reduce((dot, k) => dot + actualBodies[28 + k] * actualBodies[21 + k], 0)) > 0.9999;
   for (let bi = 1; bi < bodyCount; bi++) {
+    if (hasCamera && bi === 4) { stress[bi] = 0; continue; }
     const o = bi * 7;
     const dx = actualBodies[o] - refBodies[o];
     const dy = actualBodies[o + 1] - refBodies[o + 1];
@@ -148,14 +155,19 @@ function computeBodyErrorProfile(actualBodies, refBodies, bodyCount, stressOut) 
     // Map ~6 deg error to subtle amber (~0.24) and >=24 deg error to full red (1.0)
     stress[bi] = clamp(posErr * 10 + angRad * 1.6, 0, 1);
     sumDeg += angDeg;
+    peakDeg = Math.max(peakDeg, angDeg);
     counted += 1;
-    if (angDeg >= 4.5 && bi < ORIGINMAN_BODY_LABELS.length) {
-      worst.push({ label: ORIGINMAN_BODY_LABELS[bi], angDeg });
+    if (angDeg >= 4.5) {
+      const index = hasCamera && bi > 4 ? bi - 1 : bi;
+      const label = bodyCount === ORIGINMAN_BODY_LABELS.length || hasCamera
+        ? ORIGINMAN_BODY_LABELS[index] : tr('部件 {number}', { number: bi });
+      worst.push({ label, angDeg, index: bodyCount === ORIGINMAN_BODY_LABELS.length || hasCamera ? index : null });
     }
   }
   worst.sort((a, b) => b.angDeg - a.angDeg);
   return {
     stress,
+    peakDeg,
     meanDeg: counted > 0 ? sumDeg / counted : 0,
     topLimbs: worst.slice(0, 2),
   };
@@ -184,6 +196,8 @@ export function mountOriginmanLiveTraining3D({
   container.dataset.live3dMounted = '1';
 
   let currentRunId = '';
+  let cameraAngle = 35;
+  let refreshRequestedAt = 0;
   let currentStatus = '';
   let clip = null;
   let decodedBodies = null;
@@ -196,8 +210,9 @@ export function mountOriginmanLiveTraining3D({
   let speedIndex = 2; // 1.0x
   let playCursor = 0;
   let playTimeSec = 0;
+  const inDesk = win.frameElement?.parentElement?.id === 'desk-result-host';
   let showGhost = true;
-  let showHeatmap = true;
+  let showHeatmap = !inDesk;
   let showXRay = false;
   let followLatest = true;
   let pinnedIteration = null;
@@ -207,7 +222,7 @@ export function mountOriginmanLiveTraining3D({
   let replaySlot = null;
   let dockedInReplay = false;
   let pollTimer = null;
-  let polling = false;
+  let pendingPoll = null;
   let polledRunId = '';
   let polledStatus = '';
   let workerUnavailable = false;
@@ -231,8 +246,13 @@ export function mountOriginmanLiveTraining3D({
   // --- Build live 3D card ---
   const canvas = el(doc, 'canvas', {
     className: 'run-live-3d-canvas',
-    'aria-label': tr('RL 训练实时 3D 仿真环境与机器人动作画布（拖动旋转、滚轮缩放）'),
+    'aria-label': tr('训练动作对照，拖动旋转，按住 Shift 滚动缩放'),
+    title: tr('拖动旋转，按住 Shift 滚动缩放'),
   });
+  // Keep page scrolling available over the large embedded viewer.
+  canvas.addEventListener('wheel', event => {
+    if (!event.shiftKey) event.stopImmediatePropagation();
+  }, { capture: true, passive: true });
   const emptyOverlay = el(doc, 'div', {
     className: 'run-live-3d-overlay',
     text: tr('等待首轮 PPO 采样后自动加载原版 MuJoCo 仿真场景与实时动作…'),
@@ -262,6 +282,8 @@ export function mountOriginmanLiveTraining3D({
     text: tr('暂停'),
     onClick: () => {
       playing = !playing;
+      rememberPausedFrame();
+      if (!playing) renderFrame(playCursor);
       playBtn.textContent = playing ? tr('暂停') : tr('播放');
     },
   });
@@ -278,10 +300,11 @@ export function mountOriginmanLiveTraining3D({
   const ghostBtn = el(doc, 'button', {
     type: 'button',
     className: 'run-live-3d-btn',
-    'aria-pressed': 'true',
-    text: tr('👻 参考目标叠影'),
+    'aria-pressed': String(showGhost),
+    text: tr('参考叠影'),
     onClick: () => {
       showGhost = !showGhost;
+      updateLegend();
       ghostBtn.setAttribute('aria-pressed', String(showGhost));
       if (!showGhost) {
         renderer?.setGhostFrame?.(null);
@@ -293,10 +316,11 @@ export function mountOriginmanLiveTraining3D({
   const heatmapBtn = el(doc, 'button', {
     type: 'button',
     className: 'run-live-3d-btn',
-    'aria-pressed': 'true',
-    text: tr('🔥 误差热力'),
+    'aria-pressed': String(showHeatmap),
+    text: tr('误差热力'),
     onClick: () => {
       showHeatmap = !showHeatmap;
+      updateLegend();
       heatmapBtn.setAttribute('aria-pressed', String(showHeatmap));
       renderer?.setHeatmap?.(showHeatmap);
       renderFrame(playCursor);
@@ -306,7 +330,7 @@ export function mountOriginmanLiveTraining3D({
     type: 'button',
     className: 'run-live-3d-btn',
     'aria-pressed': 'false',
-    text: tr('🔬 力学 X 光'),
+    text: tr('力学 X 光'),
     onClick: () => {
       showXRay = !showXRay;
       xrayBtn.setAttribute('aria-pressed', String(showXRay));
@@ -343,18 +367,95 @@ export function mountOriginmanLiveTraining3D({
       playBtn.textContent = tr('播放');
       playCursor = Math.min(total - 1, Math.max(0, Number(scrubber.value) || 0));
       playTimeSec = frameTimeAt(Math.floor(playCursor));
+      rememberPausedFrame();
       renderFrame(playCursor);
     },
   });
 
+  // Compare only matched samples in the displayed clip. The formal
+  // evaluation may have more samples and uses different metrics.
+  const peakNote = inDesk ? el(doc, 'div', {
+    hidden: true, className: 'run-live-3d-peak-note', role: 'status',
+    text: tr('3D 峰值看单个部位的朝向，评分看全程的关节误差。'),
+  }) : null;
+  const spot = inDesk && doc.getElementById('dance-spot');
+  const videoSpot = inDesk && doc.getElementById('dance-video-spot');
+  // The MP4 metadata can arrive before the matching 3D pose samples. Wait
+  // for the latter so a visible jump never switches to a different instant.
+  function waitForPose(pending) {
+    if (videoSpot) videoSpot.toggleAttribute('data-wait-for-pose', pending);
+  }
+  let cachedPeak;
+  function posePeak() {
+    if (!decodedBodies || !decodedRefBodies || !renderer || !clip || peakBtn.hidden) return;
+    if (cachedPeak) return cachedPeak;
+    const size = clip.bodyCount * 7;
+    const scratch = new Float32Array(clip.bodyCount);
+    for (let i = 0; i < clipFrameCount(); ++i) {
+      const begin = i * size;
+      const score = computeBodyErrorProfile(decodedBodies.subarray(begin, begin + size),
+        decodedRefBodies.subarray(begin, begin + size), clip.bodyCount, scratch);
+      if (Number.isFinite(score.peakDeg) && (!cachedPeak || score.peakDeg > cachedPeak.best)) {
+        cachedPeak = { frame: i, best: score.peakDeg, limb: score.topLimbs[0] };
+      }
+    }
+    return cachedPeak;
+  }
+  function syncSpot() {
+    if (!spot) return;
+    const attempt = replaySection?.hasAttribute('data-reference-fallback') &&
+      trainedSteps > 0 && trainedSteps === clip?.timesteps;
+    const peak = dockedInReplay && (sameCheckpoint() || attempt) && posePeak();
+    spot.hidden = !peak?.limb;
+    if (!spot.hidden) {
+      const parts = [null, tr('身体'), tr('头部'), tr('头部'), tr('左腿'), tr('左腿'), tr('左膝'),
+        tr('左脚'), tr('左脚'), tr('右腿'), tr('右腿'), tr('右膝'), tr('右脚'), tr('右脚'),
+        tr('左肩'), tr('左肩'), tr('左肘'), tr('左手'), tr('右肩'), tr('右肩'), tr('右肘'), tr('右手')];
+      peak.name = parts[peak.limb.index] ?? peak.limb.label;
+      spot.textContent = tr('看第 {time} 秒，{limb}朝向偏得最多', {
+        time: frameTimeAt(peak.frame).toFixed(2), limb: peak.name,
+      });
+    }
+  }
+  function focusSpot() {
+    if (spot.hidden || peakBtn.hidden) return;
+    compareLink.click();
+    if (!showGhost) ghostBtn.click();
+    peakBtn.click();
+  }
+  if (spot) spot.addEventListener('click', focusSpot);
+  const peakBtn = el(doc, 'button', {
+    type: 'button', className: 'run-live-3d-btn', hidden: true,
+    text: tr('定位朝向偏差峰值'),
+    title: tr('暂停到本段回放中单个部位角度偏差最大的帧'),
+    onClick: () => {
+      const peak = posePeak();
+      if (!peak) return;
+      const { frame } = peak;
+      showHeatmap = true;
+      updateLegend();
+      heatmapBtn.setAttribute('aria-pressed', 'true');
+      renderer.setHeatmap?.(true);
+      scrubber.value = String(frame);
+      scrubber.dispatchEvent(new win.Event('input', { bubbles: true }));
+      // The diagnostic row can still be visible after the pose has scrolled offscreen.
+      viewport.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    },
+  });
   const diagFrameEl = el(doc, 'span', { text: tr('帧 0 / 0 · 0.00s') });
   const diagLimbEl = el(doc, 'span', { text: tr('等待位姿误差分析…') });
+  const legend = inDesk && el(doc, 'span', { className: 'run-live-legend' });
+  function updateLegend() {
+    if (!legend) return;
+    legend.textContent = (showGhost ? tr('实心是训练动作，叠影是示范。') : tr('正在看训练动作。')) +
+      (showHeatmap ? tr('橙红色表示差异较大。') : '');
+  }
   const diagBar = el(
     doc,
     'div',
     { className: 'run-live-3d-diag', hidden: true, role: 'status' },
     diagFrameEl,
-    diagLimbEl,
+    ...(inDesk ? [legend] : [diagLimbEl, peakBtn]),
   );
 
   const deltaLine = el(doc, 'div', { className: 'run-live-3d-delta' });
@@ -390,17 +491,38 @@ export function mountOriginmanLiveTraining3D({
     xrayBtn,
     ...camBtns,
   );
+  if (inDesk) {
+    const rates = el(doc, 'select', {
+      className: 'run-live-3d-btn run-dance-speed', 'aria-label': tr('播放速度'),
+      onChange: () => { speedIndex = rates.selectedIndex; },
+    }, ...PLAYBACK_SPEEDS.map(value => el(doc, 'option', { value: String(value), text: value + '×' })));
+    rates.selectedIndex = speedIndex;
+    speedBtn.replaceWith(rates);
+    // Keep the common controls in one row and retain all camera presets.
+    const camera = el(doc, 'select', {
+      className: 'run-live-3d-btn run-dance-camera', 'aria-label': tr('观察视角'),
+      onChange: event => camBtns[Number(event.target.value)].click(),
+    }, ...camBtns.map((button, i) => el(doc, 'option', { value: String(i), text: button.textContent })));
+    for (const button of camBtns) button.remove();
+    controlsRow.append(camera);
+  }
+  const head = el(doc, 'div', { className: 'run-live-3d-head' }, headTitle, headMeta);
+  const diagnostics = inDesk ? el(doc, 'details', { className: 'run-playback-info' },
+    el(doc, 'summary', { text: tr('动作分析与训练数据') }),
+    el(doc, 'div', { className: 'run-live-3d-diag' }, diagLimbEl, peakBtn),
+    peakNote, heatmapBtn, xrayBtn, head, el(doc, 'div', { className: 'run-playback-metrics' })) : null;
   const shell = el(
     doc,
     'div',
     { className: 'run-live-3d-shell' },
-    el(doc, 'div', { className: 'run-live-3d-head' }, headTitle, headMeta),
+    ...(inDesk ? [] : [head]),
     viewport,
     scrubber,
     diagBar,
     evolutionBox,
     controlsRow,
     statusNote,
+    ...(diagnostics ? [diagnostics] : []),
   );
   container.replaceChildren(shell);
 
@@ -448,7 +570,7 @@ export function mountOriginmanLiveTraining3D({
   }
 
   function isViewerVisible() {
-    if (dockedInReplay) return Boolean(replaySlot && !replaySlot.hidden);
+    if (dockedInReplay) return Boolean(replaySlot && !replaySlot.hidden && replaySection?.dataset.view !== 'video');
     return !container.hidden;
   }
 
@@ -538,6 +660,8 @@ export function mountOriginmanLiveTraining3D({
 
   function dockToActive() {
     dockedInReplay = false;
+    waitForPose(false);
+    if (spot) spot.hidden = true;
     if (replaySlot) replaySlot.hidden = true;
     if (shell.parentNode !== container) {
       container.replaceChildren(shell);
@@ -545,6 +669,187 @@ export function mountOriginmanLiveTraining3D({
     headTitle.textContent = tr('训练中实时 3D 策略动作');
     container.hidden = false;
     renderer?.syncSize?.();
+  }
+
+  const compareLink = doc.getElementById('run-compare-jump');
+  const comparePanel = doc.getElementById('reference-3d-comparison');
+  const replaySection = doc.getElementById('replay-section');
+  const videoLink = doc.getElementById('run-replay-jump');
+  const qualityLink = doc.getElementById('run-quality-jump');
+  const front = inDesk && doc.getElementById('dance-front');
+  function syncFrontView() {
+    if (front) front.hidden = !sameCheckpoint() || !switches?.isConnected ||
+      replaySection.hasAttribute('data-reference-fallback') || doc.getElementById('dance-pair-toggle')?.hidden !== false ||
+      rendererKind !== 'mujoco-stl' || !renderer?.setPreset;
+  }
+  function frontView() {
+    if (!sameCheckpoint() || !switches?.isConnected || replaySection.dataset.view !== 'video') return;
+    video.pause();
+    compareLink.click();
+    const select = controlsRow.querySelector('.run-dance-camera');
+    select.value = '1';
+    camBtns[1].click();
+    compareLink.focus({preventScroll: true});
+    switches.scrollIntoView?.({block: 'nearest'});
+  }
+  if (front) {
+    front.textContent = tr('从正面看 · 3D');
+    front.addEventListener('click', frontView);
+  }
+  const video = doc.getElementById('run-video');
+  const switches = inDesk && videoLink && compareLink && comparePanel && replaySection
+    ? el(doc, 'div', { id: 'dance-views', className: 'dance-views', role: 'group', 'aria-label': tr('回放方式') }) : null;
+  function revealQuality(event) {
+    if (qualityLink.hash !== '#quality-heading' || event.defaultPrevented || event.button !== 0 ||
+        event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const details = doc.getElementById('quality-body')?.closest('details');
+    if (details) details.open = true;
+  }
+  qualityLink?.addEventListener('click', revealQuality);
+  const qualityLabel = qualityLink?.textContent;
+  const visibility = switches && qualityLink && win.IntersectionObserver && new win.IntersectionObserver(([entry]) => {
+    const back = !entry.isIntersecting && entry.boundingClientRect.bottom <= 0;
+    qualityLink.textContent = back ? tr('回到动作回放 ↑') : qualityLabel;
+    qualityLink.href = back ? '#dance-views' : '#quality-heading';
+  });
+  function showView(view) {
+    if (!switches?.isConnected) return;
+    replaySection.dataset.view = view;
+    for (const link of [compareLink, videoLink]) {
+      if ((link === videoLink) === (view === 'video')) link.setAttribute('aria-current', 'true');
+      else link.removeAttribute('aria-current');
+    }
+    if (view === 'video') stopLoop();
+  }
+  function showDelivery(event) {
+    if (!switches?.isConnected || videoLink.hidden) return;
+    event.preventDefault();
+    if (replaySection.dataset.view === 'model' && sameCheckpoint() && playing && Number.isFinite(playTimeSec)) {
+      video.currentTime = playTimeSec;
+    }
+    showView('video');
+  }
+  videoLink?.addEventListener('click', showDelivery, true);
+  function clearViews() {
+    if (!switches?.isConnected) return;
+    visibility?.disconnect();
+    if (front) front.hidden = true;
+    qualityLink?.after(compareLink, videoLink);
+    if (qualityLink) {
+      qualityLink.textContent = qualityLabel;
+      qualityLink.href = '#quality-heading';
+    }
+    for (const link of [compareLink, videoLink]) link.removeAttribute('aria-current');
+    switches.remove();
+    delete replaySection.dataset.view;
+  }
+  function syncViews(different) {
+    if (!switches) return;
+    if (videoLink.hidden || !video?.getAttribute('src')) return clearViews();
+    const fallback = replaySection.hasAttribute('data-reference-fallback');
+    const paired = doc.getElementById('dance-pair-toggle')?.hidden === false;
+    syncFrontView();
+    if (!switches.isConnected) {
+      switches.append(compareLink, videoLink);
+      replaySection.before(switches);
+      visibility?.observe(replaySection);
+      const delivery = win.frameElement?.dataset?.video === 'true' || different;
+      showView(delivery ? 'video' : 'model');
+      if (different && paired && win.frameElement?.dataset?.video !== 'true') videoLink.click();
+    }
+    if (replaySection.dataset.view === 'model') comparePanel.open = true;
+    // A training snapshot from another step is not an alternate angle of the scored run.
+    const first = different ? videoLink : compareLink;
+    if (switches.firstElementChild !== first) switches.prepend(first);
+    switches.toggleAttribute('data-training-snapshot', different);
+    compareLink.textContent = different ? tr('训练过程 · 3D 快照') : fallback ? tr('3D · 训练与目标') : tr('3D 叠加对照');
+    videoLink.textContent = fallback ? tr('视频 · 基线控制器') : paired ? tr('视频并排对照') : tr('训练视频');
+  }
+  function sameCheckpoint() {
+    const step = Number(doc.getElementById('replay-section')?.dataset.evaluatedStep);
+    return inDesk && dockedInReplay && step > 0 && step === clip?.timesteps;
+  }
+  function rememberPausedFrame() {
+    if (!playing && sameCheckpoint()) scrubber.dataset.pausedAt = String(playTimeSec);
+    else delete scrubber.dataset.pausedAt;
+  }
+  function openComparison(event) {
+    if (!comparePanel) return;
+    if (switches?.isConnected) {
+      event.preventDefault();
+      if (replaySection.dataset.view === 'model') return;
+      showView('model');
+    }
+    comparePanel.open = true;
+    renderer?.syncSize?.();
+    const linked = sameCheckpoint() && !video.ended;
+    const resume = linked && video.paused;
+    video?.pause();
+    if (clip && renderer) {
+      playTimeSec = linked ? Math.min(clipDurationSec(), video.currentTime) : 0;
+      playCursor = cursorFromTime(playTimeSec);
+      playing = !resume;
+      rememberPausedFrame();
+      playBtn.textContent = playing ? tr('暂停') : tr('播放');
+      renderFrame(playCursor);
+      startLoop();
+    }
+    if (!switches?.isConnected) comparePanel.querySelector('summary')?.focus({preventScroll: true});
+  }
+  compareLink?.addEventListener('click', openComparison);
+
+  const originalSummary = comparePanel?.querySelector('summary')?.textContent;
+  const frameNote = el(doc, 'div', { className: 'run-sample-info', hidden: true });
+  if (inDesk) {
+    diagnostics.append(frameNote);
+    diagnostics.append(el(doc, 'div', { className: 'run-sample-info',
+      text: tr('回放比较这一刻各部位的朝向。评测统计整支舞的关节转角误差。') }));
+  }
+  let evaluatedFrames = 0;
+  let trainedSteps = 0;
+  function syncReplaySource() {
+    if (!dockedInReplay || !comparePanel) return;
+    const section = doc.getElementById('replay-section');
+    if (!section) return;
+    const step = Number(section.dataset.evaluatedStep);
+    const different = step > 0 && step !== (clip ? clip.timesteps : trainedSteps);
+    const summary = comparePanel.querySelector('summary');
+    const stamp = Number.isSafeInteger(clip?.timesteps) ? clip.timesteps.toLocaleString('zh-CN') : '';
+    if (different) {
+      // Never let the final rollout stand in for the checkpoint chosen for delivery.
+      if (section.lastElementChild !== comparePanel) section.append(comparePanel);
+      if (!comparePanel.hasAttribute('data-other-checkpoint')) comparePanel.open = false;
+      if (summary) summary.textContent = stamp ? tr('第 {step} 步训练快照 · 3D 对照，未入选', { step: stamp }) : tr('训练快照 · 3D 对照');
+      if (compareLink) compareLink.textContent = tr('查看其他训练快照 · 3D');
+    } else {
+      if (win.frameElement?.dataset?.video !== 'true' &&
+          (section.hasAttribute('data-reference-fallback') || inDesk) && section.firstElementChild !== comparePanel) {
+        section.prepend(comparePanel);
+        comparePanel.open = true;
+      }
+      if (summary && originalSummary) summary.textContent = originalSummary;
+      if (compareLink && inDesk) compareLink.textContent = step > 0 ? tr('查看训练模型 · 3D') : tr('重播训练模型 · 3D');
+    }
+    const scored = inDesk && doc.getElementById('dance-scored-model');
+    if (scored) {
+      scored.hidden = !different;
+      scored.textContent = different ? tr('入选模型评测 · 第 {step} 步', {step: step.toLocaleString('zh-CN')}) : '';
+    }
+    comparePanel.toggleAttribute('data-other-checkpoint', different);
+    syncViews(different);
+    if (!clip) waitForPose(!different);
+    syncSpot();
+    const count = clipFrameCount();
+    if (inDesk && count && evaluatedFrames) {
+      // A different checkpoint is essential context and stays next to the player.
+      if (different && frameNote.parentNode !== shell) diagBar.after(frameNote);
+      if (!different && frameNote.parentNode !== diagnostics) diagnostics.append(frameNote);
+      frameNote.hidden = false;
+      const values = { count, total: evaluatedFrames, step: step.toLocaleString('zh-CN') };
+      frameNote.textContent = different
+        ? tr('此快照仅作对比。评测使用第 {step} 步模型的 {total} 帧。', values)
+        : tr('3D 回放抽取 {count} 帧，评测使用全部 {total} 帧。明细保留弧度原值。', values);
+    } else frameNote.hidden = true;
   }
 
   function dockToReplay() {
@@ -556,7 +861,14 @@ export function mountOriginmanLiveTraining3D({
       slot.replaceChildren(shell);
     }
     slot.hidden = false;
-    headTitle.textContent = tr('训练演进 3D 交互回放（原版 MuJoCo STL）');
+    const section = doc.getElementById('replay-section');
+    syncReplaySource();
+    if (!renderer && !emptyOverlay.hidden) {
+      emptyOverlay.textContent = tr('训练已完成，正在加载回放…');
+      headMeta.textContent = hudPill.textContent = tr('加载回放');
+    }
+    headTitle.textContent = section?.hasAttribute('data-reference-fallback')
+      ? tr('训练动作 · 3D 对照') : tr('训练演进 3D 交互回放（原版 MuJoCo STL）');
     renderer?.syncSize?.();
     renderEvolutionStrip();
     startLoop();
@@ -564,6 +876,9 @@ export function mountOriginmanLiveTraining3D({
   }
 
   function undockReplay() {
+    clearViews();
+    waitForPose(false);
+    if (spot) spot.hidden = true;
     dockedInReplay = false;
     if (replaySlot) replaySlot.hidden = true;
     if (shell.parentNode !== container) {
@@ -716,15 +1031,19 @@ export function mountOriginmanLiveTraining3D({
     roundStrip.replaceChildren(...buttons);
   }
 
-  async function ensureRealScene(runId, expectedBodies = 0) {
+  async function ensureRealScene(runId, expectedBodies) {
     if (
       realScene &&
       sceneFetchRunId === runId &&
-      (!expectedBodies || realScene.scene?.bodyCount === expectedBodies)
+      realScene.scene?.bodyCount === expectedBodies
     ) {
       return realScene;
     }
-    if (sceneFetchPromise && sceneFetchRunId === runId) return sceneFetchPromise;
+    if (sceneFetchPromise && sceneFetchRunId === runId) {
+      const loaded = await sceneFetchPromise;
+      if (disposed || currentRunId !== runId) return null;
+      if (!loaded || loaded.scene.bodyCount === expectedBodies) return loaded;
+    }
     sceneFetchRunId = runId;
     const loader = (async () => {
       const candidates = [
@@ -743,9 +1062,10 @@ export function mountOriginmanLiveTraining3D({
           if (
             data?.scene &&
             Number.isInteger(data.scene.bodyCount) &&
-            data.scene.bodyCount >= 2 &&
+            data.scene.bodyCount >= 2 && data.scene.bodyCount === expectedBodies &&
             Object.keys(data.scene.meshes || {}).length > 0
           ) {
+            if (disposed || currentRunId !== runId) return null;
             realScene = { sceneSha256: data.sceneSha256 || '', scene: data.scene };
             return realScene;
           }
@@ -754,13 +1074,13 @@ export function mountOriginmanLiveTraining3D({
         }
       }
       const bundled = await loadBundledOriginmanStlScene(win, fetchImpl);
-      if (bundled?.scene) {
+      if (!disposed && currentRunId === runId && bundled?.scene?.bodyCount === expectedBodies) {
         realScene = bundled;
         return realScene;
       }
       return null;
     })().finally(() => {
-      if (!realScene && sceneFetchPromise === loader) {
+      if (sceneFetchPromise === loader) {
         sceneFetchPromise = null;
       }
     });
@@ -805,9 +1125,11 @@ export function mountOriginmanLiveTraining3D({
                 emptyOverlay.textContent = msg;
               }
             },
+            undefined,
+            { training: inDesk },
           );
           rendererKind = 'mujoco-stl';
-          renderer.setCamera?.({ azimuth: 35, elevation: -14, distance: 0.92 });
+          renderer.setCamera?.({ azimuth: cameraAngle, elevation: -14, distance: 0.92, immediate: true });
           detachOrbit = renderer.attachOrbitControls?.(canvas) || null;
           renderer.setXRay?.(showXRay);
           renderer.setHeatmap?.(showHeatmap);
@@ -852,15 +1174,36 @@ export function mountOriginmanLiveTraining3D({
     if (now - lastDiagMs < 110 && playing) return;
     lastDiagMs = now;
     diagBar.hidden = false;
-    diagFrameEl.textContent = tr('帧 {value}/{total} · {value2}s / {value3}s', { value: idx + 1, total, value2: frameTimeSec.toFixed(2), value3: totalDurationSec.toFixed(2) });
+    diagBar.setAttribute('aria-live', playing ? 'off' : 'polite');
+    if (legend) {
+      const focused = !playing && showHeatmap && spot && !spot.hidden && cachedPeak?.name && idx === cachedPeak.frame;
+      if (focused) {
+        legend.textContent = tr('此刻{part}偏了 {angle}°，整支舞按全程评分。', {
+          part: cachedPeak.name, angle: cachedPeak.best.toFixed(1),
+        });
+        legend.dataset.focused = 'true';
+      } else if (legend.dataset.focused) {
+        delete legend.dataset.focused;
+        updateLegend();
+      }
+    }
+    const stamp = { value: idx + 1, total, value2: frameTimeSec.toFixed(2), value3: totalDurationSec.toFixed(2) };
+    const sample = tr('帧 {value}/{total} · {value2}s / {value3}s', stamp);
+    diagFrameEl.textContent = inDesk ? tr('{value2} 秒 / {value3} 秒', stamp) : sample;
+    if (inDesk) diagFrameEl.title = sample;
+    diagLimbEl.removeAttribute('title');
     if (errorProfile) {
       if (errorProfile.topLimbs.length) {
         const list = errorProfile.topLimbs
           .map((item) => `${item.label} ${item.angDeg.toFixed(1)}°`)
           .join(' · ');
-        diagLimbEl.textContent = tr('逐刚体误差热力 · 最大偏差：{list}（均值 {value}°）', { list, value: errorProfile.meanDeg.toFixed(1) });
+        const detail = tr('当前帧最大偏差 {list}（平均 {value}°）', { list, value: errorProfile.meanDeg.toFixed(1) });
+        diagLimbEl.textContent = inDesk ? tr('此刻朝向偏差最大 · {list}', {list: list.split(' · ')[0]}) : detail;
+        diagLimbEl.title = detail;
       } else {
-        diagLimbEl.textContent = tr('逐刚体误差热力 · 全身紧密贴合目标（均值 {value}°）', { value: errorProfile.meanDeg.toFixed(1) });
+        const detail = tr('接近参考动作（平均偏差 {value}°）', { value: errorProfile.meanDeg.toFixed(1) });
+        diagLimbEl.textContent = inDesk ? tr('此刻各部位朝向接近目标动作') : detail;
+        diagLimbEl.title = detail;
       }
     } else if (Number.isFinite(clip?.trackingRmseRad)) {
       diagLimbEl.textContent = tr('全程跟踪 RMSE {value} rad · 峰值倾角 {value2}°', { value: clip.trackingRmseRad.toFixed(3), value2: (clip.maxTiltDeg ?? 0).toFixed(1) });
@@ -1029,9 +1372,13 @@ export function mountOriginmanLiveTraining3D({
       pendingLatestClip = null;
     }
 
+    cachedPeak = null;
     clip = nextClip;
+    peakBtn.hidden = true;
+    if (peakNote) peakNote.hidden = true;
     lastClipKey = key;
     if (isNew) {
+      delete scrubber.dataset.pausedAt;
       playCursor = 0;
       playTimeSec = 0;
     }
@@ -1047,10 +1394,16 @@ export function mountOriginmanLiveTraining3D({
     }
 
     const total = clipFrameCount();
+    syncReplaySource();
     const readyRenderer = await ensureRendererForClip('mujoco-stl');
-    if (disposed) return;
+    if (disposed || clip !== nextClip) return;
+    waitForPose(false);
 
     if (!readyRenderer) {
+      if (!renderer && isMujocoStream && webglApi?.supported?.()) {
+        emptyOverlay.textContent = tr('训练动作已收到，暂时无法加载 3D 模型。请刷新本次运行重试。');
+        completedHydratedRunId = '';
+      }
       emptyOverlay.hidden = false;
       headMeta.textContent = tr('3D 渲染不可用');
       renderEvolutionStrip();
@@ -1086,10 +1439,20 @@ export function mountOriginmanLiveTraining3D({
     if (Number.isFinite(clip.meanReward)) parts.push(tr('奖励 {value}', { value: clip.meanReward.toFixed(2) }));
     if (Number.isFinite(clip.trackingRmseRad)) parts.push(`RMSE ${clip.trackingRmseRad.toFixed(3)} rad`);
     if (Number.isFinite(clip.maxTiltDeg)) parts.push(tr('峰值倾角 {value}°', { value: clip.maxTiltDeg.toFixed(1) }));
-    hudPill.textContent = parts.join(' · ');
+    if (diagnostics) diagnostics.querySelector('.run-playback-metrics').textContent = parts.join(' · ');
+    const different = comparePanel?.hasAttribute('data-other-checkpoint');
+    hudPill.textContent = inDesk ? (different ? tr('未入选 · 不计分 · ') : tr('训练模型 · ')) + parts[0] : parts.join(' · ');
+    if (inDesk && !different && evaluatedFrames > total && sameCheckpoint()) {
+      hudPill.textContent += tr(' · 抽帧回放，按全程评分');
+    }
 
     const hasGhost = Boolean(decodedRefBodies || clip.frames?.[0]?.refJoints);
     ghostBtn.hidden = !hasGhost;
+    peakBtn.hidden = !decodedRefBodies || rendererKind !== 'mujoco-stl' ||
+      decodedBodies?.length !== total * clip.bodyCount * 7 || decodedRefBodies.length !== decodedBodies.length;
+    if (peakNote) peakNote.hidden = peakBtn.hidden;
+    syncSpot();
+    syncFrontView();
     heatmapBtn.hidden = !hasGhost || rendererKind !== 'mujoco-stl';
     renderer?.setHeatmap?.(hasGhost && rendererKind === 'mujoco-stl' && showHeatmap);
     const modelTag =
@@ -1099,8 +1462,8 @@ export function mountOriginmanLiveTraining3D({
     const coverageTag =
       clip.terminatedEarly === true
         ? refSec !== null
-          ? tr(' · 提前倾倒 {value}s/{value2}s', { value: durSec.toFixed(1), value2: refSec.toFixed(1) })
-          : tr(' · 提前倾倒 {value}s', { value: durSec.toFixed(1) })
+          ? tr(' · 提前结束 {value}s/{value2}s', { value: durSec.toFixed(1), value2: refSec.toFixed(1) })
+          : tr(' · 提前结束 {value}s', { value: durSec.toFixed(1) })
         : clip.fullEpisode === false && refSec !== null && refSec > durSec + 0.2
           ? tr(' · 预览前 {value}s / 总 {value2}s', { value: durSec.toFixed(1), value2: refSec.toFixed(1) })
           : clip.fullEpisode === false && durSec > 0
@@ -1108,23 +1471,36 @@ export function mountOriginmanLiveTraining3D({
             : durSec > 0
               ? tr(' · 全程 {value}s', { value: durSec.toFixed(1) })
               : '';
-    headMeta.textContent = tr('{modelTag}{coverageTag} · {total} 帧 @ {fps} Hz{value}', { modelTag, coverageTag, total, fps: clip.fps, value: hasGhost ? tr(' · 蓝全息为目标参考') : '' });
+    headMeta.textContent = inDesk
+      ? tr('{modelTag}{coverageTag} · 回放抽取 {total} 帧，评测用完整采样', { modelTag, coverageTag, total })
+      : tr('{modelTag}{coverageTag} · {total} 帧 @ {fps} Hz{value}', { modelTag, coverageTag, total, fps: clip.fps, value: hasGhost ? tr(' · 蓝全息为目标参考') : '' });
+    // Early falls and partial previews are material even with the details collapsed.
+    if (diagnostics && (clip.terminatedEarly || clip.fullEpisode === false)) hudPill.textContent += coverageTag;
     statusNote.textContent =
       rendererKind === 'mujoco-stl'
         ? hasGhost
-          ? tr('直接使用原版 OriginMan 21-STL 机器人与真实 MuJoCo 位姿；每轮完整播完后再无缝切换最新轮次，蓝全息叠影为目标动作，橙红热力标示高误差关节，也可点击轮次条随时切换对比。')
+          ? inDesk ? tr('开启误差热力后，橙红色表示偏差较大。')
+            : tr('实心是训练模型，半透明叠影是目标动作。橙红色表示偏差较大。')
           : tr('直接使用原版 OriginMan 21-STL 机器人与真实 MuJoCo 位姿；每轮完整播完后再无缝切换最新轮次，可鼠标拖拽 360° 观察。')
         : tr('当前环境未挂载 MuJoCo STL 场景资产，已自动降级为 20-DOF 关节预览。');
+    if (diagnostics) {
+      updateLegend();
+      legend.hidden = !hasGhost;
+      if (hasGhost && rendererKind === 'mujoco-stl') diagnostics.append(statusNote);
+      else diagnostics.before(statusNote);
+    }
     renderEvolutionStrip();
     if (readyRenderer) renderFrame(playCursor);
   }
 
   async function pollOnce({ allowCompleted = false } = {}) {
-    if (disposed || polling || !currentRunId) return false;
+    if (disposed || (pendingPoll && !allowCompleted) || !currentRunId) return false;
     if (currentStatus !== 'running' && !(allowCompleted && currentStatus === 'completed')) {
       return false;
     }
-    polling = true;
+    // A final snapshot supersedes any unfinished live poll.
+    const request = {};
+    pendingPoll = request;
     try {
       const url = resolveAppUrl(
         `api/sim2real/runs/${encodeURIComponent(currentRunId)}/live-preview`,
@@ -1137,7 +1513,23 @@ export function mountOriginmanLiveTraining3D({
         headers: { accept: 'application/json' },
       });
       const data = await res.json().catch(() => null);
-      if (disposed || !res.ok || !data?.ok) return false;
+      if (disposed || pendingPoll !== request || !res.ok || !data?.ok) return false;
+      // A preview may arrive before the run ledger. Never use it to infer
+      // completion or show a final clip above a still-queued progress meter.
+      const stage = doc.getElementById('run-live-stage');
+      const iteration = Number(stage?.dataset.iteration);
+      if (currentStatus === 'running' && data.available && data.preview?.iteration > iteration) {
+        if (!clip) {
+          emptyOverlay.hidden = false;
+          emptyOverlay.textContent = tr('已收到动作，正在同步训练进度…');
+          headMeta.textContent = tr('同步中');
+        }
+        if (refreshRequestedAt !== data.preview.iteration) {
+          refreshRequestedAt = data.preview.iteration;
+          doc.getElementById('run-live-refresh')?.click();
+        }
+        return false;
+      }
       mergeHistoryList(data.history);
       if (data.available && data.preview) {
         if (currentStatus === 'completed') dockToReplay();
@@ -1164,7 +1556,7 @@ export function mountOriginmanLiveTraining3D({
     } catch {
       return false;
     } finally {
-      polling = false;
+      if (pendingPoll === request) pendingPoll = null;
     }
   }
 
@@ -1218,6 +1610,8 @@ export function mountOriginmanLiveTraining3D({
   }
 
   function resetRunState() {
+    pendingPoll = null;
+    disposeRenderer();
     clip = null;
     decodedBodies = null;
     decodedRefBodies = null;
@@ -1256,14 +1650,26 @@ export function mountOriginmanLiveTraining3D({
     const nextRunId = runId || run.id || '';
     if (nextRunId !== currentRunId) {
       resetRunState();
+      refreshRequestedAt = 0;
+      const source = run.training?.originmanReferenceComposition?.source;
+      cameraAngle = source === 'preset:alternating-knee-lift' ? 52 :
+        source === 'preset:arms-overhead' ? 64 : source === 'preset:side-tap' ? 0 : 35;
+      if (inDesk) {
+        showGhost = true;
+        ghostBtn.setAttribute('aria-pressed', String(showGhost));
+      }
     }
     currentRunId = nextRunId;
     currentStatus = run.status || '';
+    const evaluated = run.metrics?.originmanReference?.framesEvaluated;
+    evaluatedFrames = Number.isSafeInteger(evaluated) && evaluated > 0 ? evaluated : 0;
+    trainedSteps = run.metrics?.trainingSteps;
 
     if (active) {
       dockToActive();
       startLoop();
-      void ensureRealScene(currentRunId);
+      // Wait for the first pose stream. An early bundled scene may not
+      // have the same body layout as the model used by the training run.
       if (run.status === 'queued' || run.status === 'ready') {
         if (!clip) {
           emptyOverlay.hidden = false;
@@ -1296,6 +1702,9 @@ export function mountOriginmanLiveTraining3D({
       // never stays stuck on a stale mid-training round labeled "终态".
       if (completedHydratedRunId !== currentRunId && pinnedIteration === null) {
         completedHydratedRunId = currentRunId;
+        // Reserve the model's place immediately. The verified delivery video
+        // can represent a different policy and stays in its own section.
+        if (inDesk && !clip && !run.mock && comparePanel) dockToReplay();
         void pollOnce({ allowCompleted: true }).then((ok) => {
           if (!ok && !disposed && currentStatus === 'completed' && !clip) {
             undockReplay();
@@ -1394,6 +1803,11 @@ export function mountOriginmanLiveTraining3D({
     isReplayDocked: () => dockedInReplay,
     getRendererKind: () => rendererKind,
     dispose() {
+      videoLink?.removeEventListener('click', showDelivery, true);
+      if (front) front.removeEventListener('click', frontView);
+      qualityLink?.removeEventListener('click', revealQuality);
+      if (spot) spot.removeEventListener('click', focusSpot);
+      compareLink?.removeEventListener('click', openComparison);
       disposed = true;
       clearFreshPillTimer();
       if (pollTimer) win.clearInterval(pollTimer);
