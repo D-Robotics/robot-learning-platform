@@ -1488,14 +1488,14 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
             <p data-i18n="手机端适合查看训练进度、审批与结果；训练参数配置建议在桌面端完成。" class="mobile-desktop-hint" role="note">手机端适合查看训练进度、审批与结果；训练参数配置建议在桌面端完成。</p>
             <div class="studio-view-subbar workflow-bar">
               <div class="workflow-title"><h2 class="desk-title" data-i18n="训练">训练</h2><span data-workbench-model></span></div>
+              <button class="button button-ghost button-small" type="button" id="practice-open" hidden data-i18n="浏览器练习">浏览器练习</button>
+              <button data-i18n="? 训练帮助" class="button button-ghost button-small view-help-btn" type="button" data-help-section="训练" aria-label="打开训练帮助" data-i18n-aria-label="打开训练帮助">? 训练帮助</button>
+              <button data-i18n="算力资源 ↗" class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="resources">算力资源 ↗</button>
               <div class="submodule-tabs" role="tablist" aria-label="训练与策略模块" data-i18n-aria-label="训练与策略模块">
                 <button data-i18n="训练配置{1}" class="submodule-tab is-active" type="button" role="tab" id="train-tab-config" aria-controls="train-module-config" aria-selected="true" data-train-module-tab="config">训练配置<small data-i18n="算法、算力与续训">算法、算力与续训</small></button>
                 <button data-i18n="训练记录{1}" class="submodule-tab" type="button" role="tab" id="train-tab-run" aria-controls="train-module-run-model" aria-selected="false" data-train-module-tab="run">训练记录<small data-i18n="提交任务与实时曲线">提交任务与实时曲线</small></button>
                 <button data-i18n="模型契约{1}" class="submodule-tab" type="button" role="tab" id="train-tab-contract" aria-controls="contract-fold" aria-selected="false" data-train-module-tab="contract">模型契约<small data-i18n="Manifest 与兼容性">Manifest 与兼容性</small></button>
               </div>
-              <button class="button button-ghost button-small" type="button" id="practice-open" hidden data-i18n="浏览器练习">浏览器练习</button>
-              <button data-i18n="? 训练帮助" class="button button-ghost button-small view-help-btn" type="button" data-help-section="训练" aria-label="打开训练帮助" data-i18n-aria-label="打开训练帮助">? 训练帮助</button>
-              <button data-i18n="算力资源 ↗" class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="resources">算力资源 ↗</button>
             </div>
             <div class="view-tip-bar" data-view-tip="train" role="note">
               <span data-i18n="指南" class="view-tip-badge" aria-hidden="true">指南</span>
@@ -2237,14 +2237,14 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
           >
             <div class="studio-view-subbar workflow-bar">
               <div class="workflow-title"><h2 class="desk-title" data-i18n="评测">评测</h2><span data-workbench-model></span></div>
-              <div class="submodule-tabs" role="tablist" aria-label="评测与证据模块" data-i18n-aria-label="评测与证据模块">
-                <button data-i18n="评测结果{1}" class="submodule-tab is-active" type="button" role="tab" id="eval-tab-run" aria-controls="evaluation-run-panel" data-view-target="evaluate" data-flow-child="evaluation-run">评测结果<small data-i18n="指标 · 仿真对照">指标 · 仿真对照</small></button>
-                <button data-i18n="结果对比{1}" class="submodule-tab" type="button" role="tab" id="eval-tab-comparison" aria-controls="evaluation-comparison-panel" data-view-target="evaluate" data-flow-child="comparison">结果对比<small data-i18n="最近 Run 趋势">最近 Run 趋势</small></button>
-              </div>
               <button class="button button-ghost button-small" type="button" id="practice-review" hidden data-i18n="练习回放">练习回放</button>
               <button data-i18n="导出报告" class="button button-ghost button-small" id="evaluation-export-report" type="button">导出报告</button>
               <button data-i18n="? 评测帮助" class="button button-ghost button-small view-help-btn" type="button" data-help-section="评测" aria-label="打开评测帮助" data-i18n-aria-label="打开评测帮助">? 评测帮助</button>
               <button data-i18n="全部记录与证据 ↗" class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="records">全部记录与证据 ↗</button>
+              <div class="submodule-tabs" role="tablist" aria-label="评测与证据模块" data-i18n-aria-label="评测与证据模块">
+                <button data-i18n="评测结果{1}" class="submodule-tab is-active" type="button" role="tab" id="eval-tab-run" aria-controls="evaluation-run-panel" data-view-target="evaluate" data-flow-child="evaluation-run">评测结果<small data-i18n="指标 · 仿真对照">指标 · 仿真对照</small></button>
+                <button data-i18n="结果对比{1}" class="submodule-tab" type="button" role="tab" id="eval-tab-comparison" aria-controls="evaluation-comparison-panel" data-view-target="evaluate" data-flow-child="comparison">结果对比<small data-i18n="最近 Run 趋势">最近 Run 趋势</small></button>
+              </div>
             </div>
 
             <div class="evaluation-actions evaluation-empty-actions">
@@ -2639,12 +2639,12 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
           >
             <div class="studio-view-subbar workflow-bar">
               <div class="workflow-title"><h2 class="desk-title" data-i18n="真机">真机</h2><span data-workbench-model></span></div>
+              <button data-i18n="? 发布帮助" class="button button-ghost button-small view-help-btn" type="button" data-help-section="设备与发布" aria-label="打开设备与发布帮助" data-i18n-aria-label="打开设备与发布帮助">? 发布帮助</button>
+              <button class="button button-ghost" id="deploy-station-link" type="button" data-view-target="station" data-flow-child="devices" data-i18n="设备管理">设备管理</button>
               <div class="submodule-tabs" role="tablist" aria-label="设备与发布模块" data-i18n-aria-label="设备与发布模块">
                 <button data-i18n="预检与发布{1}" class="submodule-tab is-active" type="button" role="tab" id="deploy-tab-preflight" aria-controls="preflight-panel" data-view-target="deploy" data-flow-child="preflight">预检与发布<small data-i18n="只读预检 · 不驱动电机">只读预检 · 不驱动电机</small></button>
                 <button data-i18n="运行反馈与回滚{1}" class="submodule-tab" type="button" role="tab" id="deploy-tab-feedback" aria-controls="feedback-panel" data-view-target="deploy" data-flow-child="feedback">运行反馈与回滚<small data-i18n="上线闸门 · 时间线">上线闸门 · 时间线</small></button>
               </div>
-              <button data-i18n="? 发布帮助" class="button button-ghost button-small view-help-btn" type="button" data-help-section="设备与发布" aria-label="打开设备与发布帮助" data-i18n-aria-label="打开设备与发布帮助">? 发布帮助</button>
-              <button class="button button-ghost" id="deploy-station-link" type="button" data-view-target="station" data-flow-child="devices" data-i18n="设备管理">设备管理</button>
             </div>
             <div class="view-tip-bar" data-view-tip="deploy" role="note">
               <span data-i18n="安全" class="view-tip-badge" aria-hidden="true">安全</span>
@@ -2991,17 +2991,17 @@ export RDK_RDKDINO_RL_DIR=$HOME/rdkdino_rl</code></pre>
             <p data-i18n="手机端适合查看设备状态与日志；实时画面和安全控制建议使用桌面端。" class="mobile-desktop-hint" role="note">手机端适合查看设备状态与日志；实时画面和安全控制建议使用桌面端。</p>
             <div class="studio-view-subbar workflow-bar">
               <div class="workflow-title"><h2 class="desk-title" data-i18n="真机">真机</h2><span data-workbench-model></span></div>
+              <button id="station-preflight-link" type="button" class="button button-ghost" data-view-target="deploy" data-flow-child="preflight" data-i18n="预检与发布">预检与发布</button>
+              <div class="training-plans-actions">
+                <button data-i18n="查看记录 ↗" class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="records">查看记录 ↗</button>
+                <button data-i18n="管理训练机 ↗" class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="resources">管理训练机 ↗</button>
+              </div>
               <div class="submodule-tabs" role="tablist" aria-label="设备控制台模块" data-i18n-aria-label="设备控制台模块">
                 <button data-i18n="设备连接{1}" id="station-tab-devices" aria-controls="station-device-manager" class="submodule-tab is-active" type="button" role="tab" aria-selected="true" data-station-module-tab="devices">设备连接<small data-i18n="Bridge、板卡与能力">Bridge、板卡与能力</small></button>
                 <button data-i18n="实时状态{1}" id="station-tab-telemetry" aria-controls="station-module-telemetry-status station-module-telemetry-camera" class="submodule-tab" type="button" role="tab" aria-selected="false" data-station-module-tab="telemetry">实时状态<small data-i18n="状态、相机与话题">状态、相机与话题</small></button>
                 <button data-i18n="安全控制{1}" id="station-tab-control" aria-controls="station-switch-panel station-drive-panel" class="submodule-tab" type="button" role="tab" aria-selected="false" data-station-module-tab="control">安全控制<small data-i18n="开关、急停与低速控制">开关、急停与低速控制</small></button>
                 <button data-i18n="模型运行{1}" id="station-tab-policy" aria-controls="station-policy-panel" class="submodule-tab" type="button" role="tab" aria-selected="false" data-station-module-tab="policy">模型运行<small data-i18n="制品加载与策略状态">制品加载与策略状态</small></button>
                 <button data-i18n="故障排查{1}" id="station-tab-diagnostics" aria-controls="station-module-diagnostics-command" class="submodule-tab" type="button" role="tab" aria-selected="false" data-station-module-tab="diagnostics">故障排查<small data-i18n="TROS 与系统检查">TROS 与系统检查</small></button>
-              </div>
-              <button id="station-preflight-link" type="button" class="button button-ghost" data-view-target="deploy" data-flow-child="preflight" data-i18n="预检与发布">预检与发布</button>
-              <div class="training-plans-actions">
-                <button data-i18n="查看记录 ↗" class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="records">查看记录 ↗</button>
-                <button data-i18n="管理训练机 ↗" class="button button-ghost button-small studio-subbar-link" type="button" data-view-target="resources">管理训练机 ↗</button>
               </div>
             </div>
             <div class="view-tip-bar" data-view-tip="station" role="note">

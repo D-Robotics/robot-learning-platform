@@ -92,6 +92,15 @@ for (const view of ['train', 'evaluate', 'station', 'deploy']) {
     section,
     /class="studio-view-subbar workflow-bar"[\s\S]*?data-workbench-model[\s\S]*?role="tablist"/,
   );
+  // The tab row spans the full width below all toolbar actions.
+  const tabs = section
+    .split('class="studio-view-subbar workflow-bar"')[1]
+    .split('role="tablist"')[1];
+  assert.match(
+    tabs.slice(tabs.indexOf('</div>')),
+    /^<\/div>\s*<\/div>/,
+    view + ' workflow actions must precede the tab row in reading order',
+  );
 }
 assert.match(html, /id="studio-nav-real"[^>]*data-device-home="true"/);
 assert.match(html, /id="station-preflight-link"[^>]*data-flow-child="preflight"/);
