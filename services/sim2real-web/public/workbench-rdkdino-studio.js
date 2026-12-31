@@ -642,7 +642,7 @@ async function connectRdkdinoPhysics(background = false) {
     physics.status = 'checking';
     physics.demoUsed = false;
   }
-  physics.offerDemo = false;
+  physics.offerDemo = true;
   physics.error = '';
   setText('rdkdino-drive-wait', uiText('方向键亮起后就能操控。也可以直接练习行走。'));
   renderRdkdinoPhysicsMode();
@@ -747,11 +747,11 @@ function renderRdkdinoPhysicsMode() {
       note.dataset.state = 'checking';
     } else if (physics.status === 'busy') {
       note.textContent = physics.demoUsed
-        ? uiText('可继续练习，物理仿真在「更多操控」')
+        ? uiText('可继续练习，点「连接物理仿真」重试')
         : uiText('可直接操控，物理仿真空闲后自动接入');
       note.dataset.state = 'kinematic';
     } else if (physics.status === 'unavailable') {
-      note.textContent = uiText('可直接练习，物理仿真在「更多操控」');
+      note.textContent = uiText('可直接练习，点「连接物理仿真」重试');
       note.dataset.state = 'unavailable';
     } else {
       note.textContent = uiText('运动学演示 · 不推进物理仿真');
@@ -2188,6 +2188,38 @@ function isInteractiveTarget(target) {
   );
 }
 
+// Reuse the physics/kinematics switch and the existing command queue.
+const sharedDrive = {
+  get ready() {
+    return rdkdinoControlActive() && rdkdinoStudio.ready && !walkPinned && !walkPending &&
+      !['checking', 'idle'].includes(rdkdinoStudio.physics.status);
+  },
+  get mode() { return $('rdkdino-physics-badge').textContent; },
+  get pose() {
+    const { physics, record } = rdkdinoStudio;
+    const root = physics.state?.root;
+    if (!physicsReady() || !root || record.replaying || record.scrubbing || physics.state.fallen || physics.state.recovering) return null;
+    return [root.x, root.y, root.yaw * 180 / Math.PI];
+  },
+  get telemetry() { return $('rdkdino-pose-label').textContent; },
+  get record() { return $('rdkdino-record-toggle'); },
+  drive(forward, left) {
+    if (!this.ready) return;
+    cancelDinoTap();
+    const inputs = rdkdinoStudio.buttons;
+    for (const action of ['forward','back','left','right']) inputs.delete(action);
+    if (forward) inputs.add(forward > 0 ? 'forward' : 'back');
+    if (left) inputs.add(left > 0 ? 'left' : 'right');
+    syncRdkdinoDrive();
+  },
+  stop() { if (this.ready) stopRdkdinoDrive(); },
+  reset() {
+    if (!this.ready) return;
+    if (physicsReady()) void resetRdkdinoPhysics();
+    else resetRdkdinoKinematicPose();
+  },
+};
+
 function onRdkdinoKeyDown(event) {
   if (!rdkdinoControlActive() || document.querySelector('dialog[open]')) return;
   if (!walkPinned && (!rdkdinoStudio.ready || ['checking', 'idle'].includes(rdkdinoStudio.physics.status))) return;
@@ -2349,7 +2381,7 @@ function bindRdkdinoStudioEvents() {
       physics.connection++;
       physics.status = 'unavailable';
       renderRdkdinoPhysicsMode();
-      $('rdkdino-control-card')?.querySelector('[data-rdkdino-drive="forward"]')?.focus({ preventScroll: true });
+      $('rdkdino-control-card')?.querySelector('[data-drive="KeyW"],[data-rdkdino-drive="forward"]')?.focus({ preventScroll: true });
     }
   });
   document.querySelectorAll('[data-rdkdino-drive]').forEach((button) => {
@@ -2541,6 +2573,7 @@ function bindRdkdinoStudioEvents() {
   $('studio-rdkdino-view')?.addEventListener('click', (event) => {
     if (event.target.closest('[data-rdkdino-motion],[data-rdkdino-drive],#rdkdino-replay-toggle')) keepLocalDemo();
   }, true);
+  window.addEventListener('pageshow', () => { if (rdkdinoControlActive()) resumeLiveControl(); });
   window.addEventListener('pagehide', () => {
     clearTimeout(rdkdinoStudio.physics.hiddenTimer);
     haltRdkdinoControl();
@@ -2563,6 +2596,7 @@ function bindRdkdinoStudioEvents() {
         if (RDKDINO_TASK_IDS.includes(saved)) rdkdinoStudio.taskId = saved;
       } catch { /* optional */ }
       bindRdkdinoStudioEvents();
+      if ($('studio-rdkdino-view')) $('studio-rdkdino-view').workbench = sharedDrive;
     }
     syncRdkdinoStudio();
     if (observer || typeof MutationObserver !== 'function' || !document.body) return;

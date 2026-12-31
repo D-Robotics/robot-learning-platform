@@ -1,3 +1,9 @@
+import {
+  decodePrimitiveReview,
+  primitivePayload,
+  validPrimitive,
+  type UniversalStudy,
+} from '../../shared/dino-primitives.js';
 import { originmanReferenceDigest } from './originman-reference-digest.js';
 import { platformSetting } from './platform-config.js';
 import {
@@ -91,6 +97,8 @@ export interface Sim2RealRobogoRunResult {
   taskEvaluation?: Sim2RealTaskEvaluationEvidence;
   /** Live training curve points reported by the worker while the engine runs. */
   progress?: Sim2RealRunProgressPoint[];
+  /** Stage-specific search objective. Never a PPO reward or success rate. */
+  primitiveSearch?: number[];
   /** Live checkpoint evaluation points reported by the worker during reference training. */
   checkpointHistory?: Sim2RealCheckpointEvaluationPoint[];
   /** Bounded engine-failure diagnostics reported by local workers. */
@@ -496,7 +504,7 @@ function safeArtifact(value: unknown): Sim2RealRunArtifactMetadata | undefined {
   if (threads != null && (!Number.isSafeInteger(threads) || threads < 1 || threads > 128)) {
     return undefined;
   }
-  const sha256 = safeText(source.sha256, 64);
+  const sha256 = safeText(source.sha256, 65);
   if (sha256 && !/^[a-f0-9]{64}$/i.test(sha256)) return undefined;
   return {
     artifactId,
@@ -949,7 +957,26 @@ function safeMetrics(value: unknown): Sim2RealRunMetrics | undefined {
     : undefined;
   const originmanDance =
     engine === 'originman-dance-ppo' ? safeDanceMetrics(source.originmanDance) : undefined;
-  const trainingSteps = bounded('trainingSteps', 1, 10_000_000);
+  const study = source.universalStudy as UniversalStudy;
+  const universalStudy =
+    engine === 'microduck-rl' &&
+    validPrimitive(study) &&
+    !source.syntheticData &&
+    source.contractValid === true &&
+    observationSize === 61 &&
+    actionSize === 14 &&
+    physicsBackend === 'mujoco-bam' &&
+    trainingDevice === 'cuda' &&
+    source.measurementStage === 'host-onnx' &&
+    source.evaluationEpisodes === 96 &&
+    source.iterations === 32 &&
+    source.successRate === Math.min(...study.both) / 24 &&
+    source.trainingSteps === study.gpuSteps / 4
+      ? study
+      : undefined;
+  const trainingSteps = universalStudy
+    ? universalStudy.gpuSteps / 4
+    : bounded('trainingSteps', 1, 10_000_000);
   return {
     contractValid,
     observationSize,
@@ -995,6 +1022,7 @@ function safeMetrics(value: unknown): Sim2RealRunMetrics | undefined {
       ? { originmanReference: safeReferenceMetrics(source.originmanReference, trainingSteps) }
       : {}),
     ...(trainingSteps == null ? {} : { trainingSteps }),
+    ...(universalStudy ? { universalStudy } : {}),
     ...(trainingDevice ? { trainingDevice } : {}),
     ...(trainingDeviceName ? { trainingDeviceName } : {}),
     ...(bounded('trainChunkMse', 0, 1_000_000) == null
@@ -1152,12 +1180,52 @@ export function parseRunResult(payload: unknown): Sim2RealRobogoRunResult {
   const checkpoint = safeCheckpoint(source.checkpoint);
   const artifact = safeArtifact(source.artifact);
   const metrics = safeMetrics(source.metrics);
+  if (
+    metrics &&
+    mock === false &&
+    status === 'completed' &&
+    artifact?.format === 'onnx' &&
+    artifact.sha256
+  ) {
+    const raw = source.metrics as Record<string, unknown>;
+    const study = metrics.universalStudy;
+    if (
+      study &&
+      study.sha256 === artifact.sha256 &&
+      artifact.deployable === false &&
+      !raw.syntheticData &&
+      source.cuda !== false &&
+      raw.cuda !== false &&
+      (source.cuda === true || raw.cuda === true) &&
+      metrics.iterations === 32
+    ) {
+      const decoded = decodePrimitiveReview(raw.primitiveReview, study, validExternalRunId);
+      if (
+        decoded &&
+        createHash('sha256').update(primitivePayload(decoded.review)).digest('hex') ===
+          decoded.review.digest
+      )
+        metrics.primitiveReview = decoded.review;
+    }
+  }
   const taskEvaluation = normalizeTaskEvaluationEvidence(source.taskEvaluation);
   // Live progress points: local workers parse engine stdout while running and
   // expose a bounded array. Only strictly-advancing, numerically sane points
   // pass; anything else is dropped so a hostile runner cannot bloat the run
   // record or the status response.
   const progress = safeProgressPoints(source.progress);
+  const search = source.primitiveSearch;
+  const primitiveSearch =
+    status === 'running' &&
+    validExternalRunId &&
+    mock === false &&
+    Array.isArray(search) &&
+    search.length > 0 &&
+    search.length <= 96 &&
+    search.length % 4 === 0 &&
+    Array.from(search).every((n) => Number.isFinite(n) && Math.abs(n) <= 1e6)
+      ? [...search]
+      : undefined;
   const checkpointHistory = safeCheckpointHistory(source.checkpointHistory);
   const failureDetail = safeFailureDetail(source);
   const queue: NonNullable<Sim2RealRobogoRunResult['queue']> = {};
@@ -1201,6 +1269,7 @@ export function parseRunResult(payload: unknown): Sim2RealRobogoRunResult {
     ...(metricsWithCuda ? { metrics: metricsWithCuda } : {}),
     ...(taskEvaluation ? { taskEvaluation } : {}),
     ...(progress ? { progress } : {}),
+    ...(primitiveSearch ? { primitiveSearch } : {}),
     ...(checkpointHistory ? { checkpointHistory } : {}),
     ...(failureDetail ? { failureDetail } : {}),
   };

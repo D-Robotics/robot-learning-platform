@@ -47,7 +47,11 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { resolveRunPolicyDownload } from '../sim2real/run-policy.js';
+import {
+  POLICY_ARCHIVE_TASKS,
+  resolveRunPolicyDownload,
+  shouldRetainPolicy,
+} from '../sim2real/run-policy.js';
 import { readPolicyArtifact } from '../sim2real/policy-artifact-store.js';
 import type { Device } from '../../shared/types.js';
 import type {
@@ -1645,12 +1649,7 @@ export function createSim2RealRouter(
     owner: string | undefined,
     accountId: string,
   ) => {
-    if (
-      !['originman-dance', ORIGINMAN_REFERENCE_TASK].includes(run.taskId ?? '') ||
-      run.status !== 'completed' ||
-      run.mock !== false
-    )
-      return;
+    if (!shouldRetainPolicy(run)) return;
     try {
       await resolveRunPolicyDownload(run, owner, accountId, { timeoutMs: 10_000, retain: true });
     } catch (error) {
@@ -1784,6 +1783,7 @@ export function createSim2RealRouter(
         ...(latest.metrics ? { metrics: latest.metrics } : {}),
         ...(latest.taskEvaluation ? { taskEvaluation: latest.taskEvaluation } : {}),
         ...(latest.progress ? { progress: latest.progress } : {}),
+        ...(latest.primitiveSearch ? { primitiveSearch: latest.primitiveSearch } : {}),
         ...(latest.checkpointHistory ? { checkpointHistory: latest.checkpointHistory } : {}),
         ...(['completed', 'failed', 'cancelled'].includes(latest.status) && !run.finishedAt
           ? { finishedAt: new Date().toISOString() }
@@ -1862,15 +1862,12 @@ export function createSim2RealRouter(
   const policyArchiveAttempts = new Map<string, { attempts: number; nextAt: number }>();
   const backfillRetainedPolicies = async () => {
     const since = Date.now() - 7 * 24 * 60 * 60 * 1_000;
-    const candidates = await listRecentCompletedPolicyRuns(since, [
-      'originman-dance',
-      ORIGINMAN_REFERENCE_TASK,
-    ]);
+    const candidates = await listRecentCompletedPolicyRuns(since, POLICY_ARCHIVE_TASKS);
     let budget = 2;
     for (const { run, owner } of candidates) {
       if (budget <= 0) break;
       const sha256 = run.artifact?.sha256;
-      if (!sha256 || archivedPolicyRuns.has(run.id)) continue;
+      if (!sha256 || archivedPolicyRuns.has(run.id) || !shouldRetainPolicy(run)) continue;
       const attempt = policyArchiveAttempts.get(run.id);
       if (attempt && (attempt.attempts >= 6 || attempt.nextAt > Date.now())) continue;
       if ((await readPolicyArtifact(sha256, owner)).state === 'retained') {
@@ -2005,6 +2002,7 @@ export function createSim2RealRouter(
                   ...(latest.metrics ? { metrics: latest.metrics } : {}),
                   ...(latest.taskEvaluation ? { taskEvaluation: latest.taskEvaluation } : {}),
                   ...(latest.progress ? { progress: latest.progress } : {}),
+                  ...(latest.primitiveSearch ? { primitiveSearch: latest.primitiveSearch } : {}),
                   ...(latest.checkpointHistory
                     ? { checkpointHistory: latest.checkpointHistory }
                     : {}),

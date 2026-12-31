@@ -36,6 +36,8 @@ export interface SimulationReplayEvidence {
 }
 
 export interface Sim2RealRunMetrics {
+  universalStudy?: import('./dino-primitives.js').UniversalStudy;
+  primitiveReview?: import('./dino-primitives.js').PrimitiveReview;
   /** Original walking scores, legacy medium poses, and optional 25 Hz delta traces. */
   dinoWalk?: {
     policySha256: string;

@@ -45,14 +45,6 @@ function uiText(source, params) {
       contractId: 'custom-policy-originman-dance-v2',
       simulatorPath: '',
     },
-    'rdk-duck': {
-      id: 'rdk-duck',
-      displayName: 'RDK Duck',
-      projectName: 'RDK Duck · X5 Product',
-      kitName: uiText('RDK X5 + 配件套件'),
-      contractId: 'rdk-duck-policy-v1',
-      simulatorPath: '',
-    },
     rdkdino: {
       id: 'rdkdino',
       displayName: 'RDKDino',
@@ -199,7 +191,6 @@ function uiText(source, params) {
   }
 
   function missingModelCopy(productId) {
-    if (productId === 'rdk-duck') return uiText('暂无 RDK Duck 模型 · 请导入 manifest');
     if (productId === 'originbot') return uiText('暂无 OriginBot 模型 · 请导入 manifest');
     if (productId === 'rdkdino') return uiText('暂无 RDKDino 模型 · 可在仿真视图直接发起训练');
     return uiText('暂无模型');

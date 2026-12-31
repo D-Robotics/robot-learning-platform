@@ -169,6 +169,7 @@ try {
       return list.models.find((model) => !model.builtin)?.id;
     });
     assert.ok(modelId);
+    await locator('history-advanced').click();
     await locator('model-select').selectOption(modelId);
     await locator('train-tab-config').click();
     record('template registers and the new model can be selected', true);
@@ -286,6 +287,20 @@ try {
   }
   assert.equal(writeRequests.length, 1, 'navigation and replay never submit training');
 
+  const latest = page.locator('#task-history-list > a').first();
+  assert.equal(await latest.getAttribute('title'), run.id);
+  await latest.click();
+  await locator('desk-result-host').locator('iframe').waitFor();
+  assert.equal(
+    await locator('desk-result-host')
+      .locator('iframe')
+      .evaluate((frame) => new URL(frame.src).searchParams.get('runId')),
+    run.id,
+  );
+  await locator('desk-result-close').click();
+  await latest.waitFor();
+  record('the shared history opens the submitted run and returns to the same list', true);
+
   await page.locator('.studio-nav-link[data-view-target="overview"]').click();
   await locator('overview-recent-run').click();
   await locator('run-detail-dialog').waitFor({ state: 'visible' });
@@ -293,6 +308,7 @@ try {
   record('the homepage opens the same recent Run', true);
 
   await locator('run-detail-close').click();
+  await page.locator('.desk-fold:has(#project-workspace):not([open]) > summary').click();
   await page.locator('.overview-records-link[data-workspace-view="records"]').click();
   assert.match(await locator('records-recent-meta').innerText(), new RegExp(run.id.slice(0, 8)));
   await locator('records-recent-open').click();

@@ -6,7 +6,6 @@ import { promisify } from 'node:util';
 import { gunzip } from 'node:zlib';
 import type { Request, Response, Router } from 'express';
 
-import { ORIGINMAN_REFERENCE_TASK } from '../../shared/originman-reference-training.js';
 import type { Sim2RealRunRecord } from '../../shared/sim2real.js';
 import { safeComputeHealthText } from '../sim2real/compute-worker-health.js';
 import { redactInternalError, sendApiError, wrapAsync } from '../sim2real/http-helpers.js';
@@ -28,7 +27,7 @@ import {
   type Sim2RealRobogoRunResult,
 } from '../sim2real/robogo-runner.js';
 import { readOriginmanMotionScene } from '../sim2real/originman-motion.js';
-import { resolveRunPolicyDownload } from '../sim2real/run-policy.js';
+import { resolveRunPolicyDownload, shouldRetainPolicy } from '../sim2real/run-policy.js';
 import type { Sim2RealAuthPort } from '../sim2real/sim2real-auth.js';
 import { Sim2RealError } from '../sim2real/sim2real-errors.js';
 import {
@@ -511,10 +510,7 @@ export function registerSim2RealRunOperationsRoutes(
       ).trim();
       const fetched = await resolveRunPolicyDownload(run, owner, accountId, {
         // A missed completion-time archive is repaired by any later download.
-        retain:
-          ['originman-dance', ORIGINMAN_REFERENCE_TASK].includes(run.taskId ?? '') &&
-          run.status === 'completed' &&
-          run.mock === false,
+        retain: shouldRetainPolicy(run),
       });
       if (!fetched.ok) {
         sendApiError(response, fetched.status, fetched.code, fetched.message, {

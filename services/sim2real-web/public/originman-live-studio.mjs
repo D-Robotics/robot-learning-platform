@@ -3,7 +3,7 @@
  *
  * Mounts inside `#originman-sim-studio` on the OriginMan Simulation view (`#simulate`).
  * - Instant 60fps 20-DOF interactive 3D sandbox (works with zero extra server setup)
- * - Optional one-click switch to live MuJoCo physics server when configured
+ * - The workbench prefers server-side MuJoCo, with an explicit sandbox fallback
  * - Simultaneous WASD walking/turning, head/arm gestures, and omnidirectional pushes
  *   WITHOUT locking controls during 50 Hz recording
  * - In-stage replay scrubber, JSONL export, 50 Hz reference export, and one-click training handoff
@@ -26,7 +26,7 @@ import {
 import {
   createMujocoSessionClient,
   probeMujocoSimulatorStatus,
-} from './originman-mujoco-bridge.mjs';
+} from './originman-mujoco-bridge.mjs?v=2';
 import { mountOriginmanLiveTeleopDock } from './originman-live-teleop.mjs';
 import { ORIGINMAN_FPS } from './originman-kinematics.mjs';
 
@@ -36,6 +36,8 @@ const DRIVE_KEY_MAP = {
   a: 'turn-left',
   d: 'turn-right',
 };
+
+const PHYSICS_GESTURES = new Set(['wave-left', 'wave-right', 'look-left', 'look-right', 'nod']);
 
 const GESTURE_KEY_MAP = {
   q: 'wave-left',
@@ -66,8 +68,12 @@ export function mountOriginmanLiveStudio({
   const inWorkbench = Boolean(container.closest?.('#originman-live-tools'));
   const engine = createOriginmanSandboxEngine();
   let backendMode = 'sandbox'; // 'sandbox' | 'mujoco'
-  let mujocoAvailable = false;
+  let preferPhysics = inWorkbench;
+  let connecting = false;
+  let episodeDone = false;
+  let activation = 0;
   let mujocoClient = null;
+  let livePose;
   let mujocoRows = [];
   let mujocoRecording = false;
   let running = true;
@@ -123,7 +129,7 @@ export function mountOriginmanLiveStudio({
   });
   const keyHint = el(doc, 'div', {
     className: 'originman-sim-key-hint',
-    text: tr('WASD 走/组合转向 · Q/E 挥手 · J/L/N 头部 · H/K/B 动作 · 方向键 四向侧推 · R 录制'),
+    text: inWorkbench ? tr('WASD 或方向键移动 · 空格停止 · Q/E 挥手 · J/L/N 头部 · R 录制') : tr('WASD 走/组合转向 · Q/E 挥手 · J/L/N 头部 · H/K/B 动作 · 方向键 四向侧推 · R 录制'),
   });
   const viewport = el(
     doc,
@@ -175,7 +181,7 @@ export function mountOriginmanLiveStudio({
     className: 'button button-ghost button-small',
     text: tr('检测 MuJoCo 物理引擎…'),
     disabled: true,
-    onClick: () => void toggleBackendMode(),
+    onClick: () => void selectBackend(backendMode !== 'mujoco'),
   });
   const pauseBtn = el(doc, 'button', {
     type: 'button',
@@ -328,6 +334,7 @@ export function mountOriginmanLiveStudio({
     });
     const down = (e) => {
       e.preventDefault();
+      canvas.focus({ preventScroll: true });
       if (reviewMode) exitReviewMode();
       heldDriveKeys.add(spec.key.toLowerCase());
       applyHeldDrive();
@@ -416,6 +423,7 @@ export function mountOriginmanLiveStudio({
   }
   joystickBase.addEventListener('pointerdown', (event) => {
     event.preventDefault();
+    if (connecting || episodeDone) return;
     joystickPointerId = event.pointerId;
     try {
       joystickBase.setPointerCapture?.(event.pointerId);
@@ -600,8 +608,7 @@ export function mountOriginmanLiveStudio({
   function triggerGestureAction(id) {
     if (reviewMode) exitReviewMode();
     if (backendMode === 'mujoco') {
-      const mjSupported = ['wave-left', 'wave-right', 'look-left', 'look-right', 'nod'];
-      if (mjSupported.includes(id)) {
+      if (PHYSICS_GESTURES.has(id)) {
         void mujocoClient?.triggerMotion(id).catch((err) => {
           feedbackLine.textContent = tr('MuJoCo 动作提示：{message}', { message: err.message });
         });
@@ -652,28 +659,41 @@ export function mountOriginmanLiveStudio({
   function setRunning(next) {
     running = Boolean(next);
     pauseBtn.textContent = running ? tr('暂停') : tr('继续');
-    if (backendMode === 'mujoco') mujocoClient?.setRunning(running);
+    if (backendMode === 'mujoco') {
+      mujocoClient?.setRunning(running);
+      renderer?.setRunning?.(running);
+    }
     syncControls();
   }
 
-  function resetSimulation() {
+  async function resetSimulation() {
     if (autoDemo) stopAutoDemo();
     exitReviewMode();
     heldDriveKeys.clear();
     applyHeldDrive();
     if (backendMode === 'mujoco') {
-      void mujocoClient?.reset();
+      resetBtn.disabled = true;
+      try {
+        if (!await mujocoClient?.reset()) return;
+        setRunning(true);
+      } catch (error) {
+        feedbackLine.textContent = error.message;
+        return;
+      } finally {
+        resetBtn.disabled = false;
+      }
     } else {
       const frame = engine.reset();
       applySandboxFrame(frame);
     }
     running = true;
     pauseBtn.textContent = tr('暂停');
-    feedbackLine.textContent = tr('已重置到标准站姿（已有录制保留在下方时间轴）。');
+    feedbackLine.textContent = backendMode === 'mujoco' ? tr('已重置站姿。') : tr('已重置到标准站姿（已有录制保留在下方时间轴）。');
     syncControls();
   }
 
   function toggleRecording() {
+    if (connecting || episodeDone) return;
     if (reviewMode) exitReviewMode();
     if (backendMode === 'mujoco') {
       mujocoRecording = !mujocoRecording;
@@ -687,7 +707,9 @@ export function mountOriginmanLiveStudio({
     const rec = isCurrentlyRecording();
     feedbackLine.textContent = rec
       ? tr('● 正在 50 Hz 实时录制：请自由使用 WASD 移动转向、挥手/点头或侧推！')
-      : tr('录制已停止，共保留 {value} 帧（{value2}s），可拖动时间轴回放或导出。', { value: activeRecordingRows().length, value2: (activeRecordingRows().length / ORIGINMAN_FPS).toFixed(1) });
+      : backendMode === 'mujoco'
+        ? tr('已录制 {rowsLength} 帧，可导出 JSONL。', { rowsLength: mujocoRows.length })
+        : tr('录制已停止，共保留 {value} 帧（{value2}s），可拖动时间轴回放或导出。', { value: activeRecordingRows().length, value2: (activeRecordingRows().length / ORIGINMAN_FPS).toFixed(1) });
     syncControls();
   }
 
@@ -695,8 +717,8 @@ export function mountOriginmanLiveStudio({
     if (autoDemo) stopAutoDemo();
     exitReviewMode();
     mujocoRecording = false;
-    mujocoRows = [];
-    engine.clearRecording();
+    if (backendMode === 'mujoco') mujocoRows = [];
+    else engine.clearRecording();
     scrubber.max = '0';
     scrubber.value = '0';
     feedbackLine.textContent = tr('已清空当前录制缓冲。');
@@ -781,6 +803,26 @@ export function mountOriginmanLiveStudio({
     const rows = activeRecordingRows();
     const rec = isCurrentlyRecording();
     const hasRows = rows.length > 0;
+    const physics = backendMode === 'mujoco';
+    recordBtn.disabled = pauseBtn.disabled = connecting || episodeDone;
+    resetBtn.disabled = connecting;
+    hudPill.hidden = connecting;
+    for (const btn of driveButtons.values()) btn.disabled = connecting || episodeDone;
+    for (const btn of gestureButtons) {
+      btn.disabled = connecting || episodeDone;
+      btn.hidden = physics && !PHYSICS_GESTURES.has(btn.dataset.originmanGesture);
+    }
+    for (const btn of pushRow.querySelectorAll('button')) btn.disabled = connecting || episodeDone;
+    backendBtn.disabled = connecting || rec;
+    demoBtn.hidden = physics || connecting;
+    stabilityBadge.hidden = physics || connecting;
+    if (inWorkbench) {
+      const label = connecting ? tr('正在连接 MuJoCo…') : physics
+        ? tr('MuJoCo 物理仿真') : tr('浏览器沙箱 · 无物理连接');
+      if (modeLabel.textContent !== label) modeLabel.textContent = label;
+      exportRefBtn.closest('details').querySelector('summary').textContent =
+        physics ? tr('导出 JSONL') : tr('导出或送入训练');
+    }
     recordBtn.setAttribute('aria-pressed', String(rec));
     recordBtn.textContent = rec ? tr('■ 停止录制 (R)') : hasRows ? tr('● 继续录制 (R)') : tr('● 开始录制 (R)');
     recordCounter.textContent = rec
@@ -790,9 +832,10 @@ export function mountOriginmanLiveStudio({
         : tr('尚未录制 · 支持边录边操控');
     if (inWorkbench) {
       for (const control of [recordCounter, reviewToggleBtn, reviewSpeedSelect, clearRecBtn, scrubber]) {
-        control.hidden = !hasRows && !rec;
+        control.hidden = (!hasRows && !rec) || (physics && control !== recordCounter && control !== clearRecBtn);
       }
       exportRefBtn.closest('details').hidden = !hasRows;
+      exportRefBtn.hidden = sendTrainBtn.hidden = physics;
     }
     recPill.hidden = !rec;
     container.closest?.('#originman-live-tools')?.toggleAttribute('data-recording', rec);
@@ -886,7 +929,8 @@ export function mountOriginmanLiveStudio({
         loadVisualSceneOnce(),
       ]);
       webglApi = api;
-      if (disposed || !webglApi?.supported?.()) {
+      if (disposed || connecting || backendMode !== 'sandbox') return;
+      if (!webglApi?.supported?.()) {
         stageFallback.hidden = false;
         stageFallback.textContent = tr('当前浏览器未开启 WebGL2，操控状态与 50 Hz 轨迹录制仍可正常使用。');
         return;
@@ -915,65 +959,109 @@ export function mountOriginmanLiveStudio({
     }
   }
 
-  async function toggleBackendMode() {
-    if (backendMode === 'mujoco') {
-      await mujocoClient?.disconnect();
-      mujocoClient = null;
-      backendMode = 'sandbox';
-      backendBtn.textContent = tr('切换 MuJoCo 物理引擎');
-      await initArticulatedRenderer();
-      feedbackLine.textContent = tr('已切回 60fps 浏览器 20-DOF 实时交互沙箱。');
-      syncControls();
+  function releaseSession() {
+    activation++;
+    connecting = false;
+    onCanvasBlur();
+    if (mujocoRecording) toggleRecording();
+    renderer?.setRunning?.(false);
+    void mujocoClient?.disconnect();
+    mujocoClient = null;
+  }
+
+  function useSandbox(message) {
+    releaseSession();
+    backendMode = 'sandbox';
+    episodeDone = false;
+    backendBtn.textContent = tr('切换 MuJoCo 物理引擎');
+    feedbackLine.textContent = message;
+    stageFallback.hidden = rendererType === 'sandbox-stl' || rendererType === 'articulated';
+    stageFallback.textContent = tr('正在准备机器人…');
+    setRunning(true);
+    void initArticulatedRenderer();
+  }
+
+  function displayPhysics(state, snap) {
+    if (state.scene) {
+      if (!state.visual) throw new Error(tr('未收到仿真场景'));
+      detachOrbit?.();
+      renderer?.dispose?.();
+      renderer = webglApi.create(canvas, state.scene, null, (msg) => {
+        feedbackLine.textContent = msg;
+      });
+      rendererType = 'mujoco';
+      detachOrbit = renderer.attachOrbitControls?.(canvas) || null;
+      renderer.setCamera?.({ azimuth: 35, elevation: -14, distance: 0.9, immediate: true });
+      renderer.setFollow?.(followCam);
+      renderer.setXRay?.(xrayEnabled);
+      stageFallback.hidden = true;
+    }
+    renderer?.ingest?.(state, snap);
+    if (mujocoRecording && Array.isArray(state.samples)) {
+      mujocoRows.push(...state.samples.slice(0, 5000 - mujocoRows.length));
+      if (mujocoRows.length >= 5000 || state.done) toggleRecording();
+    }
+    const t = Number(state.time || 0).toFixed(2);
+    const tilt = Number(state.tiltDegrees || 0).toFixed(1);
+    livePose = [state.qpos?.[0], state.qpos?.[1], state.yawDegrees];
+    const yawDeg = Number(state.yawDegrees || 0).toFixed(1);
+    const xCm = (100 * Number(state.qpos?.[0] || 0)).toFixed(1);
+    const yCm = (100 * Number(state.qpos?.[1] || 0)).toFixed(1);
+    const previousDone = episodeDone;
+    episodeDone = Boolean(state.done);
+    const action = ORIGINMAN_DRIVE_ACTIONS[state.motion] || ORIGINMAN_GESTURE_ACTIONS[state.motion];
+    hudPill.textContent = episodeDone ? tr('本轮结束，请重置站姿')
+      : tr('{value} · {t}s · 倾角 {tilt}°', { value: state.fallen ? tr('已跌倒') : action?.label || 'MuJoCo 50Hz', t, tilt });
+    telemetryLine.textContent = tr('MuJoCo 物理 · 位置 X {xCm} cm / Y {yCm} cm · 朝向 {yawDeg}° · 倾角 {tilt}°', { xCm, yCm, yawDeg, tilt });
+    if (episodeDone) {
+      onCanvasBlur();
+      setRunning(false);
+    } else if (snap || previousDone || mujocoRecording) syncControls();
+  }
+
+  async function selectBackend(physics) {
+    if (disposed || !isStudioVisible() || connecting || isCurrentlyRecording()) return;
+    preferPhysics = physics;
+    if (!physics) {
+      useSandbox(tr('已切回 60fps 浏览器 20-DOF 实时交互沙箱。'));
       return;
     }
-    if (!mujocoAvailable) return;
-    backendBtn.disabled = true;
-    backendBtn.textContent = tr('正在连接 MuJoCo…');
+    exitReviewMode();
+    const current = ++activation;
+    connecting = true;
+    stageFallback.hidden = false;
+    stageFallback.textContent = tr('正在连接 MuJoCo…');
+    feedbackLine.textContent = '';
+    syncControls();
     try {
+      const status = await probeMujocoSimulatorStatus({ fetchImpl, window: win });
+      if (current !== activation) return;
+      if (!status.mujocoAvailable) {
+        useSandbox(tr('MuJoCo 不可用，当前仅支持浏览器沙箱。可在仿真设置中重试。'));
+        return;
+      }
       webglApi = await ensureOriginmanWebGL(win, doc);
+      if (current !== activation) return;
+      if (!webglApi?.supported?.() || !webglApi.create) throw new Error('WebGL2');
       mujocoClient = createMujocoSessionClient({
         fetchImpl,
         window: win,
-        onState: (state, snap) => {
-          if (state.scene && rendererType !== 'mujoco' && webglApi?.create) {
-            detachOrbit?.();
-            renderer?.dispose?.();
-            renderer = webglApi.create(canvas, state.scene, null, (msg) => {
-              feedbackLine.textContent = msg;
-            });
-            rendererType = 'mujoco';
-            detachOrbit = renderer.attachOrbitControls?.(canvas) || null;
-            renderer.setFollow?.(followCam);
-            renderer.setXRay?.(xrayEnabled);
-          }
-          renderer?.ingest?.(state, snap);
-          if (mujocoRecording && Array.isArray(state.samples)) {
-            mujocoRows.push(...state.samples.slice(0, 5000 - mujocoRows.length));
-          }
-          const t = Number(state.time || 0).toFixed(2);
-          const tilt = Number(state.tiltDegrees || 0).toFixed(1);
-          const yawDeg = Number(state.yawDegrees || 0).toFixed(1);
-          const xCm = (100 * Number(state.qpos?.[0] || 0)).toFixed(1);
-          const yCm = (100 * Number(state.qpos?.[1] || 0)).toFixed(1);
-          hudPill.textContent = tr('{value} · {t}s · 倾角 {tilt}°', { value: state.fallen ? tr('已跌倒') : 'MuJoCo 50Hz', t, tilt });
-          telemetryLine.textContent = tr('MuJoCo 物理 · 位置 X {xCm} cm / Y {yCm} cm · 朝向 {yawDeg}° · 倾角 {tilt}°', { xCm, yCm, yawDeg, tilt });
-          syncControls();
-        },
+        onState: displayPhysics,
         onError: (msg) => {
-          feedbackLine.textContent = tr('MuJoCo 会话中断（{msg}），已自动回退 20-DOF 沙箱。', { msg });
-          void toggleBackendMode();
+          if (current === activation) useSandbox(tr('MuJoCo 会话中断（{msg}），已自动回退 20-DOF 沙箱。', { msg }));
         },
       });
-      await mujocoClient.connect();
+      const initial = await mujocoClient.connect();
+      if (current !== activation) return;
+      if (!initial?.scene || !initial.visual) throw new Error(tr('未收到仿真场景'));
       backendMode = 'mujoco';
+      connecting = false;
       backendBtn.textContent = tr('切回 20-DOF 沙箱');
-      feedbackLine.textContent = tr('已连接服务端 MuJoCo 50 Hz 物理引擎（支持边录边操控）。');
+      setRunning(true);
+      mujocoClient.setDrive(currentHeldDirection());
+      if (doc.hidden) syncTab();
     } catch (err) {
-      feedbackLine.textContent = tr('无法连接 MuJoCo（{value}），继续使用 20-DOF 沙箱。', { value: err instanceof Error ? err.message : tr('请检查配置') });
-      backendBtn.textContent = tr('切换 MuJoCo 物理引擎');
-    } finally {
-      backendBtn.disabled = !mujocoAvailable;
-      syncControls();
+      if (current === activation) useSandbox(tr('无法连接 MuJoCo（{value}），继续使用 20-DOF 沙箱。', { value: err instanceof Error ? err.message : tr('请检查配置') }));
     }
   }
 
@@ -1070,6 +1158,7 @@ export function mountOriginmanLiveStudio({
     if (!isStudioVisible() || isTypingTarget(event.target) || event.metaKey || event.ctrlKey || event.altKey) {
       return;
     }
+    if ((connecting || episodeDone) && !['Escape', ' '].includes(event.key)) return;
     const key = String(event.key || '').toLowerCase();
     if (DRIVE_KEY_MAP[key]) {
       event.preventDefault();
@@ -1104,7 +1193,7 @@ export function mountOriginmanLiveStudio({
     } else if (event.key === ' ' && !event.repeat && teleopDock.isLinked()) {
       event.preventDefault();
       void teleopDock.emergencyStop();
-    } else if (event.key === ' ' && !event.repeat && event.target === canvas) {
+    } else if (event.key === ' ' && !event.repeat && event.target === canvas && !episodeDone && !connecting) {
       event.preventDefault();
       setRunning(!running);
     }
@@ -1123,6 +1212,7 @@ export function mountOriginmanLiveStudio({
   win.addEventListener('blur', onCanvasBlur);
   win.addEventListener('keyup', onKeyUp);
 
+  const modeLabel = el(doc, 'strong', { className: 'originman-mode', role: 'status' });
   // --- Layout assembly ---
   const shell = el(
     doc,
@@ -1146,7 +1236,7 @@ export function mountOriginmanLiveStudio({
         doc,
         'div',
         { className: 'originman-sim-header-actions' },
-        ...(inWorkbench ? [recordBtn] : []),
+        ...(inWorkbench ? [modeLabel, recordBtn] : []),
         ...(inWorkbench ? [demoBtn, stabilityBadge] : [statusBadge, stabilityBadge, demoBtn, backendBtn]),
         pauseBtn,
         resetBtn,
@@ -1197,7 +1287,6 @@ export function mountOriginmanLiveStudio({
           inWorkbench ? 'details' : 'div',
           { className: 'originman-sim-control-card' },
           el(doc, inWorkbench ? 'summary' : 'h4', { text: inWorkbench ? tr('推一推，测试平衡') : tr('外力扰动测试（连 MuJoCo 引擎获真实物理）') }),
-          inWorkbench ? el(doc, 'p', { className: 'small-note', text: tr('在仿真设置中切换到 MuJoCo 可测试物理响应。') }) : null,
           el(
             doc,
             'label',
@@ -1237,7 +1326,7 @@ export function mountOriginmanLiveStudio({
   shell.addEventListener('keydown', onKeyDown);
 
   function isStudioVisible() {
-    return !container.closest?.('[hidden], #originman-live-tools:not([open])');
+    return !container.closest?.('[hidden], .physics-first, #originman-live-tools:not([open])');
   }
 
   // --- Main loop (60fps render / 50Hz fixed physics) ---
@@ -1246,7 +1335,7 @@ export function mountOriginmanLiveStudio({
     if (!lastTickMs) lastTickMs = now;
     const dt = Math.min(0.06, Math.max(0.004, (now - lastTickMs) / 1000));
     lastTickMs = now;
-    if (isStudioVisible() && backendMode === 'sandbox') {
+    if (isStudioVisible() && !connecting && backendMode === 'sandbox') {
       if (!renderer && !rendererInitializing) {
         void initArticulatedRenderer();
       }
@@ -1275,26 +1364,78 @@ export function mountOriginmanLiveStudio({
     rafId = win.requestAnimationFrame(loop);
   }
 
-  if (isStudioVisible()) {
-    void initArticulatedRenderer();
+  let active = false;
+  function syncVisibility() {
+    const visible = isStudioVisible();
+    if (visible === active) return;
+    active = visible;
+    if (!visible) {
+      releaseSession();
+      return;
+    }
+    if (preferPhysics && !isCurrentlyRecording()) void selectBackend(true);
+    else void initArticulatedRenderer();
   }
-  void probeMujocoSimulatorStatus({ fetchImpl, window: win }).then((res) => {
-    if (disposed) return;
-    mujocoAvailable = res.mujocoAvailable;
-    backendBtn.disabled = !mujocoAvailable;
-    backendBtn.textContent = mujocoAvailable
-      ? tr('切换 MuJoCo 物理引擎')
-      : tr('20-DOF 浏览器沙箱（本地直跑）');
-    backendBtn.title = mujocoAvailable
-      ? tr('服务端已配置 MuJoCo 物理仿真，点击一键切换')
-      : tr('服务端未配置 RDK_ORIGINMAN_SIM_PYTHON/SCENE_PATH，当前使用 60fps 本地 20-DOF 沙箱');
-  });
+  const visibility = new win.MutationObserver(syncVisibility);
+  for (let node = container; node; node = node.parentElement) {
+    visibility.observe(node, { attributes: true, attributeFilter: ['hidden', 'open', 'class'] });
+  }
+  function syncTab() {
+    if (doc.hidden) onCanvasBlur();
+    if (backendMode === 'mujoco') {
+      mujocoClient?.setRunning(!doc.hidden && running);
+      renderer?.setRunning?.(!doc.hidden && running);
+    }
+  }
+  function leavePage() {
+    active = false;
+    releaseSession();
+  }
+  doc.addEventListener('visibilitychange', syncTab);
+  win.addEventListener('pagehide', leavePage);
+  win.addEventListener('pageshow', syncVisibility);
+  backendBtn.textContent = tr('切换 MuJoCo 物理引擎');
   syncControls();
+  syncVisibility();
   rafId = win.requestAnimationFrame(loop);
 
   return {
     engine,
     teleop: teleopDock,
+    // The common pad controls the simulation only. Keep a linked hardware
+    // session on its dedicated controls and emergency-stop path.
+    workbench: {
+      get linked() { return teleopDock.isLinked(); },
+      get ready() { return isStudioVisible() && !connecting && !episodeDone && !disposed; },
+      get canReset() { return !resetBtn.disabled; },
+      get mode() { return modeLabel.textContent; },
+      get pose() {
+        if (connecting || reviewMode || episodeDone) return null;
+        if (backendMode === 'mujoco') return livePose;
+        const frame = engine.getState();
+        return [frame.rootPos?.[0], frame.rootPos?.[1], frame.yawDegrees];
+      },
+      get telemetry() { return hudPill.hidden ? '' : hudPill.textContent; },
+      record: recordBtn,
+      pause: pauseBtn,
+      drive(forward, left) {
+        if (disposed || teleopDock.isLinked()) return;
+        heldDriveKeys.clear();
+        if (forward || left) {
+          if (!this.ready) return;
+          if (reviewMode) exitReviewMode();
+          if (!running) setRunning(true);
+          if (forward) heldDriveKeys.add(forward > 0 ? 'w' : 's');
+          if (left) heldDriveKeys.add(left > 0 ? 'a' : 'd');
+        }
+        applyHeldDrive();
+      },
+      stop() {
+        if (autoDemo) stopAutoDemo();
+        this.drive(0,0);
+      },
+      reset() { if (this.canReset) void resetSimulation(); },
+    },
     triggerGesture: triggerGestureAction,
     triggerPush,
     toggleRecording,
@@ -1302,6 +1443,11 @@ export function mountOriginmanLiveStudio({
     stopAutoDemo,
     dispose() {
       disposed = true;
+      visibility.disconnect();
+      doc.removeEventListener('visibilitychange', syncTab);
+      win.removeEventListener('pagehide', leavePage);
+      win.removeEventListener('pageshow', syncVisibility);
+      activation++;
       win.cancelAnimationFrame(rafId);
       shell.removeEventListener('keydown', onKeyDown);
       canvas.removeEventListener('blur', onCanvasBlur);
@@ -1324,7 +1470,11 @@ if (typeof globalThis.document !== 'undefined') {
       if (drawer && !drawer.open) return;
       drawer?.removeEventListener('toggle', mount);
       globalThis.OriginmanLiveStudio = mountOriginmanLiveStudio({ container: host });
+      if (drawer && host.getClientRects().length) host.querySelector('canvas')?.focus({ preventScroll: true });
     };
+    drawer?.querySelector('summary')?.addEventListener('click', (event) => {
+      if (drawer.hasAttribute('data-recording')) event.preventDefault();
+    });
     drawer?.addEventListener('toggle', mount);
     drawer?.addEventListener('toggle', () => {
       if (!drawer.open && drawer.hasAttribute('data-recording')) drawer.open = true;

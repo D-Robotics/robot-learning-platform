@@ -1648,11 +1648,12 @@ document.getElementById('originman-open-live')?.addEventListener('click', () => 
   tools.open = true;
   const reveal = () => {
     if (!tools.open) return;
-    tools.scrollIntoView({ block: 'start', behavior: 'instant' });
+    const toolbar = document.getElementById('drive-toolbar');
+    (toolbar && !toolbar.hidden ? toolbar : tools).scrollIntoView({ block: 'start', behavior: 'instant' });
     const focus = tools.querySelector('.originman-sim-canvas') || tools.querySelector('summary');
     focus?.focus({ preventScroll: true });
   };
-  if (tools.querySelector('.originman-sim-grid')) reveal();
+  if (tools.querySelector('.originman-sim-grid')) requestAnimationFrame(reveal);
   else tools.addEventListener('toggle', () => requestAnimationFrame(reveal), { once: true });
 });
 
@@ -1921,19 +1922,22 @@ function renderEvaluation() {
         evidence.evaluation),
   );
   const dashboardEmpty = !hasRunEvaluation && !hasTelemetryEvidence;
-  for (const id of ['evaluation-banner', 'evaluation-run-panel', 'evaluation-comparison-panel',
+  for (const id of ['evaluation-banner', 'evaluation-run-panel',
     'evaluation-inspector', 'evaluation-telemetry', 'evaluation-next']) {
     $(id)?.toggleAttribute('hidden', dashboardEmpty);
   }
+  // Comparison has its own empty state even before the first evaluation.
+  $('evaluation-comparison-panel')?.removeAttribute('hidden');
   $('evaluation-empty')?.toggleAttribute('hidden', !dashboardEmpty);
+  const hasTraining = workbenchTrainingRuns().length > 0;
   $('evaluation-empty-demo')?.toggleAttribute('hidden', state.productId !== 'microduck');
-  setText('evaluation-empty-title', runs.length ? uiText('还没有可查看的评测结果') : uiText('还没有评测记录'));
-  setText('evaluation-empty-description', runs.length
+  setText('evaluation-empty-title', hasTraining ? uiText('还没有可查看的评测结果') : uiText('还没有评测记录'));
+  setText('evaluation-empty-description', hasTraining
     ? uiText('查看当前运行的进度，或导入已有轨迹。')
     : state.productId === 'microduck'
       ? uiText('导入已有轨迹，或先用示例熟悉回放。')
       : uiText('导入已有轨迹，或先配置一次训练。'));
-  setText('evaluation-empty-run', runs.length ? uiText('查看训练记录') : uiText('去配置训练'));
+  setText('evaluation-empty-run', hasTraining ? uiText('查看训练记录') : uiText('去配置训练'));
   renderRunComparison(runs);
   const metrics = latestMetrics;
   const status = String(latest?.status || '').toLowerCase();

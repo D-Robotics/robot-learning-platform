@@ -102,7 +102,7 @@ async function open(viewport, theme) {
         bounds.x >= 0 &&
         bounds.x + bounds.width <= viewport + 1,
     );
-    await named.getByRole('button', { name: '进入工作台总览' }).click();
+    await named.getByRole('button', { name: 'MicroDuck', exact: true }).click();
     await chooser.waitFor({ state: 'hidden' });
   }
   return { context, page };

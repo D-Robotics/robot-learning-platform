@@ -800,6 +800,7 @@ ${baselineRows ? `<table><thead><tr><th>${uiText('基线')}</th><th>${uiText('�
       ['#robot-catalog-panel > .sim-context-panel:not(#robot-scoreboard)', uiText('未归类的模型契约')],
       ['#robot-scoreboard', uiText('标准任务成绩单')],
       ['#hub-panel', uiText('模型广场与导入导出')],
+      ['[data-view-tip="train"]', uiText('训练指南与助手')],
       ['[data-view-tip="deploy"]', uiText('发布步骤与帮助')],
       ['[data-view-section="admin"] .panel:has(#platform-config-readonly)', uiText('服务器配置（只读）')],
       ['[data-view-section="admin"] .panel:has(#platform-config-audit)', uiText('配置变更记录')],
@@ -837,11 +838,12 @@ ${baselineRows ? `<table><thead><tr><th>${uiText('基线')}</th><th>${uiText('�
         }
       }
       for (const { node, fold, product, slot } of items) {
-        const active = current && (!product || product === current);
+        const portable = node.id === 'external-baseline-panel' || ['train', 'evaluate', 'deploy'].includes(node.dataset.viewTip);
+        const active = (portable || current) && (!product || product === current);
         if (Boolean(active) === fold.isConnected) continue;
         if (active) {
           node.before(slot);
-          if (node.id === 'agent-connections') node.parentNode.append(fold);
+          if (node.id === 'agent-connections' || node.dataset.viewTip === 'train') node.parentNode.append(fold);
           else node.before(fold);
           fold.append(node);
           if (node.querySelector('.external-baseline-card')) fold.open = true;

@@ -1,3 +1,4 @@
+import { primitivePlan } from './dino-primitives.js';
 import {
   ORIGINMAN_REFERENCE_ENGINE,
   validateOriginmanReferenceTraining,
@@ -225,7 +226,7 @@ export interface Sim2RealControlBinding {
  * an allowlist, not a free string: a typo degrades to a 400 at submission
  * time instead of silently training with PPO.
  */
-export type Sim2RealTrainingAlgorithm = 'ppo' | 'sac';
+export type Sim2RealTrainingAlgorithm = 'ppo' | 'sac' | 'auto';
 
 /**
  * Worker-side engine routing. 'starter-ppo' is the CPU-friendly kinematic
@@ -280,6 +281,9 @@ export interface Sim2RealRewardTermOverride {
 export type Sim2RealRewardOverrides = Record<string, Sim2RealRewardTermOverride>;
 
 export interface Sim2RealTrainingSpec {
+  motionGoal?: string;
+  motionWorldModel?: false;
+  seed?: number;
   profile: Sim2RealTrainingProfile;
   numEnvs: number;
   maxIterations: number;
@@ -544,6 +548,8 @@ export interface Sim2RealRunRecord {
   metrics?: Sim2RealRunMetrics;
   /** Live curve points reported while the run was executing (worker-parsed). */
   progress?: Sim2RealRunProgressPoint[];
+  /** Stage-specific search objective. Never a PPO reward or success rate. */
+  primitiveSearch?: number[];
   /** Live checkpoint evaluation RMSE points reported while the run was executing. */
   checkpointHistory?: Sim2RealCheckpointEvaluationPoint[];
   /** Sanitized Task-Pack eval report used by the server-side release gate. */
@@ -1292,7 +1298,38 @@ export function normalizeTrainingSpec(value: unknown): {
   if (runName && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(runName))
     errors.push('training.runName contains unsupported characters');
   const algorithm = safeText(source.algorithm, 12);
-  if (algorithm && algorithm !== 'ppo' && algorithm !== 'sac') {
+  const plan = primitivePlan(source.motionGoal);
+  if (source.motionGoal !== undefined || source.motionWorldModel !== undefined) {
+    const fields = new Set([
+      'profile',
+      'motionGoal',
+      'motionWorldModel',
+      'seed',
+      'numEnvs',
+      'maxIterations',
+      'engine',
+      'algorithm',
+      'video',
+    ]);
+    if (
+      !plan ||
+      Object.keys(source).some((k) => !fields.has(k)) ||
+      source.motionWorldModel !== false ||
+      source.engine !== 'microduck-rl' ||
+      source.algorithm !== 'auto' ||
+      rawVideo !== false ||
+      numEnvs !== 2048 ||
+      maxIterations !== 32 ||
+      source.seed === undefined ||
+      typeof source.seed !== 'number' ||
+      !Number.isSafeInteger(source.seed) ||
+      source.seed < 0 ||
+      source.seed > 2147483647 ||
+      selected !== 'standard'
+    )
+      errors.push('Dino 接触探索需要原计划参数与独立训练种子。');
+  }
+  if (algorithm && algorithm !== 'ppo' && algorithm !== 'sac' && !(plan && algorithm === 'auto')) {
     errors.push('training.algorithm must be ppo or sac');
   }
   // Same allowlist rationale as algorithm: a typo must 400 at submission
@@ -1372,6 +1409,13 @@ export function normalizeTrainingSpec(value: unknown): {
       numEnvs,
       maxIterations,
       video: rawVideo as boolean,
+      ...(plan
+        ? {
+            motionGoal: plan.motionGoal,
+            motionWorldModel: false as const,
+            seed: source.seed as number,
+          }
+        : {}),
       ...(runName ? { runName } : {}),
       ...(algorithm ? { algorithm: algorithm as Sim2RealTrainingAlgorithm } : {}),
       ...(engine ? { engine: engine as Sim2RealTrainingEngine } : {}),

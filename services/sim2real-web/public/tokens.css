@@ -257,6 +257,8 @@ html.theme-dark {
 
 @media (max-width: 720px) {
   :root {
+    --chooser-columns: 30% 1fr;
+    --chooser-inset: 0;
     --desk-outcome-layout: minmax(0,1fr);
     --desk-metric-layout: 1fr;
     --desk-outcome-padding: var(--space-3);

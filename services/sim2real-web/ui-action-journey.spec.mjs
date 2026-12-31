@@ -50,6 +50,8 @@ try {
       if (req.method() === 'GET') {
         // This isolated journey forbids session writes, even when the host
         // also runs the optional MuJoCo service.
+        if (url.pathname.endsWith('/originman/simulator-status'))
+          return ok({ mujocoAvailable: false });
         if (url.pathname.endsWith('/rdkdino/physics/healthz')) return ok({ available: false });
         if (url.pathname.endsWith('/sim2real/projects')) return ok({ projects: [project] });
         if (
@@ -160,6 +162,9 @@ try {
       assert.equal(await el('topbar-product-select').inputValue(), 'rdkdino');
       await el('desk-choose-open').click();
       await picker.locator('[data-switch-sim-product="originman"]').click();
+      await page.locator('#originman-live-tools[open] .originman-sim-canvas').waitFor();
+      assert.equal(await el('studio-dance-3d').isVisible(), false);
+      await page.locator('#drive-lesson').click();
       await page.locator('#studio-dance-video:visible, #studio-dance-3d:visible').first().waitFor();
       assert.equal(await el('topbar-product-select').inputValue(), 'originman');
       await page.goto(root.href);
@@ -240,6 +245,11 @@ try {
         assert.match(await el('rdkdino-training-status').innerText(), /连接中断/);
         assert.equal(await el('rdkdino-task-select').inputValue(), 'rdkdino-standup-supine');
       } else {
+        if (width >= 1081) {
+          await page.waitForURL((url) => url.hash === '#train/submit/dino-record');
+          await el('desk-result-close').click();
+          await el('desk-result-host').waitFor({ state: 'hidden' });
+        }
         const record = page.locator('#task-history-list a').first();
         await record.waitFor();
         assert.ok(
@@ -320,6 +330,7 @@ try {
     await page.goto(new URL('?robot=originman', root).href);
     await page.locator('[data-studio-motion="squat-rise"]').click();
     await el('next-action-button').click();
+    await el('drive-lesson').click();
     assert.equal(
       await el('studio-dance-video').getAttribute('src'),
       './originman-dance-references/squat-rise/replay.mp4',

@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "rdkdino-motion-discovery",
+  "kind": "dino-discovery",
+  "displayName": "RDK Dino 自由描述动作探索（仿真）",
+  "adapterId": "rdkdino-explore-sim",
+  "observationAdapterId": "rdkdino-explore-clock-v1",
+  "actionAdapterId": "rdkdino-14d-joint-position-v1",
+  "recommendedEngine": "microduck-rl",
+  "physicsTimestepSeconds": 0.005,
+  "evaluation": [
+    "sequenceSuccess",
+    "peakTilt",
+    "yawError",
+    "pitchError",
+    "rollError",
+    "dropErrorMm",
+    "headContacts"
+  ],
+  "qualityGate": {
+    "minSuccessRate": 0.95
+  },
+  "provenance": {
+    "kind": "task-pack",
+    "mock": true,
+    "note": "MuJoCo and BAM, simulation only."
+  }
+}

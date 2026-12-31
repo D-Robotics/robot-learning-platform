@@ -3,12 +3,20 @@
 import { t } from './t.mjs';
 
 const messages = {
+    '已重置站姿。': 'Standing pose reset.',
+    '已录制 {rowsLength} 帧，可导出 JSONL。': 'Recorded {rowsLength} frames. Export as JSONL.',
+    'MuJoCo 物理仿真': 'MuJoCo physics',
+    '浏览器沙箱 · 无物理连接': 'Browser sandbox · Physics offline',
+    '本轮结束，请重置站姿': 'Episode ended. Reset to stand.',
+    'MuJoCo 不可用，当前仅支持浏览器沙箱。可在仿真设置中重试。': 'MuJoCo is unavailable. The browser sandbox is active. Retry in simulation settings.',
+    '未收到仿真场景': 'No simulation scene received',
     '拖动旋转，按住 Shift 滚动缩放': 'Drag to rotate. Hold Shift and scroll to zoom.',
     'OriginMan 3D 实时仿真画布（点击后可用 WASD 与动作快捷键操控）': 'OriginMan 3D real-time simulation canvas (click, then control with WASD and action hotkeys)',
     '正在准备机器人…': 'Loading robot…',
     '正在初始化 OriginMan 3D 仿真舞台…': 'Initializing the OriginMan 3D simulation stage…',
     '站立稳态 · 50 Hz': 'Standing steady state · 50 Hz',
     '● REC 0.0s · 0 帧': '● REC 0.0s · 0 frames',
+    'WASD 或方向键移动 · 空格停止 · Q/E 挥手 · J/L/N 头部 · R 录制': 'WASD or arrows to move · Space to stop · Q/E wave · J/L/N head · R record',
     'WASD 走/组合转向 · Q/E 挥手 · J/L/N 头部 · H/K/B 动作 · 方向键 四向侧推 · R 录制': 'WASD walk / combined steering · Q/E wave · J/L/N head · H/K/B actions · Arrow keys four-way side push · R record',
     '运行中 · 原版 21-STL': 'Running · Original 21-STL',
     '稳态安全': 'Steady and safe',
@@ -96,7 +104,6 @@ const messages = {
     'MuJoCo 物理 · 位置 X {xCm} cm / Y {yCm} cm · 朝向 {yawDeg}° · 倾角 {tilt}°': 'MuJoCo physics · Position X {xCm} cm / Y {yCm} cm · Heading {yawDeg}° · Tilt {tilt}°',
     'MuJoCo 会话中断（{msg}），已自动回退 20-DOF 沙箱。': 'MuJoCo session interrupted ({msg}); automatically fell back to the 20-DOF sandbox.',
     '切回 20-DOF 沙箱': 'Switch back to 20-DOF sandbox',
-    '已连接服务端 MuJoCo 50 Hz 物理引擎（支持边录边操控）。': 'Connected to the server-side MuJoCo 50 Hz physics engine (control while recording supported).',
     '无法连接 MuJoCo（{value}），继续使用 20-DOF 沙箱。': 'Cannot connect to MuJoCo ({value}); continuing with the 20-DOF sandbox.',
     '请检查配置': 'Check the configuration',
     '已跌倒 · 请重置': 'Fallen · Please reset',
@@ -120,12 +127,8 @@ const messages = {
     '更多动作': 'More gestures',
     '推一推，测试平衡': 'Test balance with a push',
     '外力扰动测试（连 MuJoCo 引擎获真实物理）': 'External disturbance test (connect to the MuJoCo engine for real physics)',
-    '在仿真设置中切换到 MuJoCo 可测试物理响应。': 'Switch to MuJoCo in simulation settings for a physics test.',
     '侧推力度': 'Side push strength',
     '导出或送入训练': 'Export or train',
-    '20-DOF 浏览器沙箱（本地直跑）': '20-DOF browser sandbox (runs locally)',
-    '服务端已配置 MuJoCo 物理仿真，点击一键切换': 'Server-side MuJoCo physics simulation is configured; click to switch with one click',
-    '服务端未配置 RDK_ORIGINMAN_SIM_PYTHON/SCENE_PATH，当前使用 60fps 本地 20-DOF 沙箱': 'RDK_ORIGINMAN_SIM_PYTHON/SCENE_PATH is not configured on the server; currently using the 60fps local 20-DOF sandbox',
 };
 if (globalThis.SimI18n) globalThis.SimI18n.register('en', messages);
 

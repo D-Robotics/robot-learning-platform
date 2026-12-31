@@ -1,3 +1,4 @@
+import { receiveDinoHealth } from '../sim2real/dino-pull.js';
 /**
  * HTTP surface of the pull-based worker queue.
  *
@@ -92,6 +93,15 @@ export function registerSim2RealWorkerQueueRoutes(router: Router, prefix: string
     }
     return true;
   };
+
+  router.post(prefix + '/worker-queue/health', (request: Request, response: Response) => {
+    if (!gate(request, response)) return;
+    if (!receiveDinoHealth(request.body)) {
+      fail(response, 400, 'worker_queue_invalid_health');
+      return;
+    }
+    response.status(204).end();
+  });
 
   router.post(
     prefix + '/worker-queue/claim',

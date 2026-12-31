@@ -129,6 +129,8 @@ export default tseslint.config(
       'services/sim2real-web/public/index.html',
       // Vendored upstream build output.
       'services/mujoco-web/static/**',
+      // Minified upstream module, pinned by practice-physics.spec.mjs.
+      'services/sim2real-web/public/cannon-es-0.20.0.mjs',
       // Reviewed dependency sources retain upstream lint directives and style.
       'vendor/picomatch/**',
     ],

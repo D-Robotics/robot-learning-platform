@@ -14441,7 +14441,7 @@ body:is([data-product="rdkdino"],[data-product="originman"]) #train-module-confi
   html[lang="en"] .depth-led .topbar .studio-nav-link { padding-inline: var(--space-2); }
   html[lang="en"] .depth-led .topbar .studio-project-switcher { min-width: 136px; }
   /* On desktop the tabs and robot stage already identify the active task. */
-  body:is([data-product="rdkdino"],[data-product="originman"]):is([data-active-view="train"],[data-active-view="simulate"],[data-active-view="resources"],[data-active-view="evaluate"]) #flow-context {
+  body:is([data-active-view="train"],[data-active-view="simulate"],[data-active-view="resources"],[data-active-view="evaluate"]) #flow-context {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
   }
   body:is([data-active-view="train"],[data-active-view="simulate"]) .workspace-notice[data-platform-version]:not(.is-changed) { display: none; }
@@ -15779,10 +15779,13 @@ body .app-shell.robot-desk .main-content:has(#desk-result-host:not([hidden])) { 
   background: none;
 }
 #desk-chooser .desk-options button {
+  display: grid;
+  grid-template-columns: var(--chooser-columns, minmax(0, 1fr));
+  align-items: center;
   text-align: start;
   background: var(--panel);
   border-radius: var(--desk-radius);
-  padding: 0 0 var(--space-5);
+  padding: 0 0 var(--chooser-inset, var(--space-5));
   overflow: hidden;
 }
 #desk-chooser button:focus-visible, #desk-chooser .desk-options button:hover {
@@ -15796,6 +15799,13 @@ body .app-shell.robot-desk .main-content:has(#desk-result-host:not([hidden])) { 
 #desk-chooser form { display: flex; flex-wrap: wrap; gap: var(--space-4); justify-content: center; margin-top: var(--space-5); }
 #desk-chooser form button { font-size: var(--fs-control); color: var(--desk-muted); }
 #desk-chooser form button:hover { text-decoration: underline; color: var(--accent-text); }
+@media (max-width:720px) {
+  #desk-chooser .desk-options { gap:var(--space-3); }
+  #desk-chooser .desk-options img { grid-row:1 / 3; object-fit:cover; height:100%; min-height:96px; }
+  #desk-chooser .desk-options strong { margin:var(--space-3) var(--space-3) 0; }
+  #desk-chooser .desk-options span { margin:var(--space-1) var(--space-3) var(--space-3); }
+  #desk-chooser form[method="dialog"] { display:grid; gap:var(--space-2); justify-content:stretch; }
+}
 .robot-desk #desk-choose-open {
   position: relative;
   padding: 0;
@@ -15930,7 +15940,6 @@ body .app-shell.robot-desk .main-content:has(#desk-result-host:not([hidden])) { 
     border: 0;
     gap: var(--space-3);
   }
-  .robot-desk #originman-live-tools .originman-sim-header > div:first-child { display: none; }
   .robot-desk #originman-live-tools .originman-sim-grid { grid-template-columns: minmax(0,1fr) minmax(280px,32%); }
   .robot-desk #originman-live-tools .originman-sim-viewport { max-height: 54dvh; width: 100%; }
   .robot-desk #originman-live-tools .originman-sim-control-col { align-content: start; }
@@ -16293,6 +16302,19 @@ body[data-lesson="evaluate"] #browser-lesson #lesson-info { color: var(--text); 
 .rdkdino-extra summary, #originman-live-tools .originman-options > summary, #originman-live-tools details.originman-sim-control-card > summary { font-size: var(--fs-body); color: var(--muted-strong); padding-block: var(--space-2); cursor: pointer; }
 .rdkdino-extra[open] { flex-basis: 100%; }
 .rdkdino-extra .rdkdino-motion-bar { margin-block: var(--space-1); }
+#originman-live-tools .originman-sim-header > div:first-child,
+#originman-live-tools [hidden] { display: none; }
+#originman-live-tools .originman-teleop-card { order: 1; }
+@media (max-width: 1080px) {
+  #originman-live-tools .originman-sim-shell { padding: 0; border: 0; background: none; box-shadow: none; gap: var(--space-2); }
+  #originman-live-tools .originman-sim-grid { gap: var(--space-2); }
+  #originman-live-tools .originman-sim-stage-col,
+  #originman-live-tools .originman-sim-control-col { display: contents; }
+  #originman-live-tools .originman-sim-viewport { min-width: 0; order: -2; width: 100%; max-height: 46dvh; }
+  #originman-live-tools .originman-sim-control-card:has(.originman-sim-dpad) { order: -1; }
+  #originman-live-tools .originman-sim-rec-pill { top: auto; bottom: var(--space-2); }
+  #originman-live-tools .originman-sim-header-actions button { padding-inline: var(--space-2); }
+}
 #originman-live-tools .originman-options .originman-sim-key-hint { position: static; background: none; color: var(--muted-strong); white-space: normal; padding: var(--space-2) 0; }
 #originman-live-tools .originman-options .originman-deck-row { margin-block: var(--space-2); }
 #originman-live-tools .originman-sim-recorder-bar:not(:has(input:not([hidden]))):not(:has(p:not(:empty))) { border: 0; background: none; padding: 0; gap: 0; }
@@ -16310,4 +16332,288 @@ body[data-lesson="evaluate"] #browser-lesson #lesson-info { color: var(--text); 
   #studio-dance-wait:not([hidden]) ~ #studio-dance-video { display: none; }
   #browser-lesson .lesson-grid { row-gap: var(--space-3); }
   #browser-lesson:has(#lesson-details[open]) .lesson-stage { max-height: min(58dvh, max(300px, 100dvh - 340px)); }
+}
+/* Keep the active task and its controls together on each workbench page. */
+.robot-desk #originman-live-tools[open] { padding: 0; border: 0; }
+.robot-desk #originman-live-tools[open] > summary {
+  float: inline-end;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  padding-inline: var(--space-3);
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  border-radius: var(--ui-radius-md);
+}
+#originman-live-tools > summary::-webkit-details-marker { display: none; }
+#originman-live-tools .desk-live-title { font-size: clamp(var(--fs-body), 3vw, var(--desk-heading)); line-height: var(--touch-target); margin: 0; }
+#originman-live-tools #originman-sim-studio { clear: both; padding-top: var(--space-3); }
+#originman-live-tools .originman-sim-header-actions { width: 100%; gap: var(--space-2); }
+#originman-live-tools .originman-mode { margin-inline-end: auto; }
+#originman-live-tools .originman-sim-pad-btn { touch-action: none; background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); }
+#originman-live-tools .originman-sim-pad-btn:is(:active,.is-active) { background: var(--accent-text); color: var(--panel); }
+#reference-jump-settings,
+[data-view-section="evaluate"]:has(#evaluation-empty:not([hidden])) #evaluation-export-report { display: none; }
+.robot-desk #reference-settings { scroll-margin-top: var(--space-6); }
+.robot-desk .studio-view-subbar .submodule-tab[aria-selected="true"] { color: var(--accent-text); font-weight: 700; }
+.robot-desk #station-device-manager:has(#station-device-list[hidden]) #station-studio-entry {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+#station-device-manager:has(#station-device-list[hidden]) #station-studio-entry > summary { color: var(--accent-text); }
+@media (max-width: 1080px) {
+  .robot-desk .studio-view-subbar .submodule-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    overflow-x: auto;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .robot-desk .studio-view-subbar .submodule-tab { flex: 1 0 auto; width: auto; padding-inline: var(--space-2); white-space: nowrap; }
+  .robot-desk .studio-view-subbar :is(.studio-subbar-link,.view-help-btn) { background: none; border-color: transparent; }
+  .robot-desk #reference-jump-settings { display: inline-flex; color: var(--accent-text); }
+  #reference-editor .originman-ref-head > div:first-child { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+  body[data-active-view="simulate"]:has(#originman-live-tools[open]) #flow-context,
+  [data-view-section="simulate"]:has(#originman-live-tools[open]) > .module-step-strip { display: none; }
+}
+
+/* Common workbench navigation and simulation controls */
+body:not(:is([data-product="originman"],[data-product="rdkdino"])) .robot-desk .desk-portrait { display:none; }
+#desk-chooser form button[data-switch-sim-product] { border:1px solid var(--line-strong); padding:var(--space-2) var(--space-3); border-radius:var(--ui-radius-lg); color:var(--text); }
+#desk-chooser form button[data-switch-sim-product]:hover { color:var(--accent-text); background:var(--accent-soft); }
+#studio-hero-alt { border-radius:var(--ui-radius-lg); }
+#studio-hero-alt #studio-hero-alt-tasks .studio-motion-chip { color:var(--white); border:1px solid var(--desk-muted); background:transparent; padding:var(--space-2); }
+#studio-hero-alt #studio-hero-alt-tasks .studio-motion-chip:hover { background:var(--white); color:var(--navy-deep); }
+#compact-robot-switch { display:none; }
+body[data-active-view="simulate"] .robot-desk #flow-context,
+.robot-desk [data-view-section="simulate"] > .module-step-strip,
+body[data-product="custom"] .robot-desk .simulator-panel,
+.robot-desk .simulator-panel :is(.simulator-footer,.simulator-fallback,#simulator-live-label),
+#drive-panel [hidden], #drive-panel[hidden], #practice-stage[hidden] { display:none; }
+body:not(:is([data-product="originman"],[data-product="rdkdino"])) .robot-desk [data-view-section="simulate"] > .sim-layout {
+  display:grid; grid-template-columns:minmax(0,1fr) minmax(258px,31%); align-items:start; gap:var(--space-4);
+}
+.robot-desk .sim-layout > :is(.simulator-panel,#practice-stage,.guide-panel,#drive-panel) {
+  margin:0; border:0; padding:0; box-shadow:none; min-width:0; background:transparent; width:100%; position:static;
+}
+.robot-desk .sim-layout > :is(.simulator-panel,#practice-stage) { grid-row:1; grid-column:1; }
+.robot-desk .sim-layout > #drive-panel { grid-row:1; grid-column:2; }
+.robot-desk [data-view-section="simulate"] > .sim-layout > .guide-panel {
+  grid-column:1/-1; grid-row:2; border-top:1px solid var(--line); padding-top:var(--space-3);
+}
+.robot-desk .sim-layout .simulator-panel > .panel-heading { padding:0; margin:0 0 var(--space-3); border:0; min-height:var(--touch-target); }
+.robot-desk .simulator-panel #simulator-title, #practice-stage h2 { margin:0; font-size:var(--desk-heading); line-height:var(--touch-target); }
+.robot-desk .sim-layout .simulator-panel .simulator-frame-wrap, #practice-canvas {
+  width:100%; height:clamp(345px,58dvh,630px); min-height:0; border:0; border-radius:var(--ui-radius-lg); overflow:hidden; background:var(--navy-deep);
+}
+.robot-desk .sim-layout .simulator-panel #simulator-frame { width:100%;height:100%;min-height:0;border:0; }
+#practice-stage canvas { margin-block:var(--space-3); display:block; touch-action:none; }
+#drive-panel:not([hidden]) { display:grid; gap:var(--space-3); align-content:start; }
+#drive-panel h3 { font-size:var(--fs-control); margin:0; line-height:var(--touch-target); }
+#drive-panel :is(output,p), #practice-stage p { font-size:var(--fs-meta); line-height:1.6; color:var(--muted-strong); margin:0; }
+#drive-pose { font-variant-numeric:tabular-nums; }
+#drive-pad { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:var(--space-2); }
+#drive-pad [data-drive="KeyW"],#drive-pad [data-drive="KeyS"] { grid-column:2; }
+#drive-pad [data-drive="KeyA"] { grid-column:1; }
+#drive-pad > button, .robot-desk #rdkdino-control-card [data-rdkdino-drive]:not(.rdkdino-motion-chip) {
+  min-height:var(--touch-target); touch-action:none; user-select:none; padding-inline:var(--space-1); color:var(--accent-text); background:var(--accent-soft); border:1px solid var(--accent);
+}
+#drive-pad > #drive-stop, .robot-desk #rdkdino-control-card [data-rdkdino-drive="stop"] { color:var(--text); background:var(--panel); border-color:var(--line-strong); }
+#drive-pad button.is-held, .robot-desk #rdkdino-control-card .rdkdino-drive-btn:is(.is-active,:active) { background:var(--accent-text);color:var(--panel); }
+#drive-tools { display:flex; gap:var(--space-2); flex-wrap:wrap; }
+#drive-tools button { min-height:var(--touch-target); }
+.robot-desk .rdkdino-rail #rdkdino-control-card { order:-2; }
+.robot-desk .rdkdino-rail #rdkdino-physics-retry:not([hidden]) { color:var(--accent-text); }
+@media (max-width:1080px) {
+  body .robot-desk [data-view-section="simulate"] > .sim-layout:has(#drive-panel:not([hidden])) { grid-template-columns:minmax(0,1fr); gap:var(--space-2); }
+  .robot-desk [data-view-section="simulate"] .sim-layout > #drive-panel { grid-column:1; grid-row:2; gap:var(--space-2); }
+  .robot-desk [data-view-section="simulate"] .sim-layout > .guide-panel.workspace-inspector { grid-row:3; }
+  .robot-desk .sim-layout .simulator-panel .simulator-frame-wrap:has(#simulator-frame:not([hidden])), .robot-desk #practice-canvas { height:clamp(230px,37dvh,390px); min-height:0; }
+  .robot-desk .sim-layout :is(#practice-stage,.simulator-panel) h2 { font-size:var(--fs-control); }
+  .robot-desk #drive-panel h3 { display:none; }
+  .robot-desk .studio-rdkdino-view:not(.is-missing-display) :is(.rdkdino-main,.rdkdino-rail) { display:contents; }
+  .robot-desk .studio-rdkdino-view #rdkdino-stage { order:-3; }
+  .robot-desk .studio-rdkdino-view #rdkdino-control-card { order:-2; }
+}
+@media (max-width:1080px) {
+  .robot-desk .topbar #compact-robot-switch { display:inline-flex; padding-inline:var(--space-2); flex-shrink:0; }
+}
+@media (max-width:720px) {
+  .robot-desk .studio-rdkdino-view #rdkdino-stage > canvas { height:clamp(210px,29dvh,300px); }
+  .robot-desk [data-view-section="simulate"] > .sim-layout:has(#drive-panel:not([hidden])) { margin-top:0; }
+}
+
+/* Shared simulation toolbar, viewport and directional controls. */
+#drive-toolbar:not([hidden]) {
+  display:flex; align-items:center; gap:var(--space-3); min-width:0;
+  justify-content:space-between; margin:0 0 var(--space-4);
+}
+#drive-toolbar .drive-identity { display:flex; align-items:center; gap:var(--space-3); min-width:0; flex-wrap:wrap; row-gap:var(--space-1); }
+#drive-toolbar #drive-model { margin:0; font-size:var(--desk-heading); line-height:1.3; letter-spacing:0; }
+#drive-toolbar #drive-status { font-size:var(--fs-meta); color:var(--muted-strong); }
+#drive-status::before { content:""; display:inline-block; width:8px; height:8px; border-radius:50%; margin-inline-end:var(--space-2); background:var(--muted); }
+#drive-toolbar[data-ready="true"] #drive-status::before { background:var(--green); }
+#drive-toolbar .drive-actions { display:flex; align-items:center; flex:none; gap:var(--space-2); }
+#drive-recorder:empty { display:none; }
+#drive-toolbar .drive-actions button { font-size:var(--fs-control); min-height:var(--touch-target); white-space:nowrap; padding-inline:var(--space-3); border-radius:var(--ui-radius-md); }
+#drive-recorder button { color:var(--text); background:var(--panel); border:1px solid var(--line-strong); }
+#drive-recorder button[aria-pressed="true"] { color:var(--white); background:var(--accent-text); border-color:var(--accent-text); }
+#drive-toolbar button:disabled, #drive-panel button:disabled { opacity:.55; cursor:not-allowed; }
+body[data-live-sim] .robot-desk .sim-layout > :is(.simulator-panel,#practice-stage) :is(.panel-heading,h2),
+body[data-live-sim="rdkdino"] #rdkdino-control-card > :is(h3,.rdkdino-drive-pad,#rdkdino-drive-help,#rdkdino-drive-wait),
+body[data-live-sim="rdkdino"] #rdkdino-control-card [data-rdkdino-drive="reset"],
+body[data-live-sim="originman"] .robot-desk #originman-live-tools[open] > :is(summary,h2),
+body[data-live-sim="originman"] #originman-live-tools :is(.originman-sim-header,.originman-sim-control-card:has(.originman-sim-dpad)) { display:none; }
+body[data-live-sim] .robot-desk #originman-live-tools #originman-sim-studio,
+body[data-live-sim] .robot-desk #studio-rdkdino-view .rdkdino-rail,
+body[data-live-sim] .robot-desk #studio-rdkdino-view .rdkdino-rail #rdkdino-control-card {
+  margin:0; padding:0; border:0; box-shadow:none; background:none; min-height:0;
+}
+
+body[data-live-sim] .robot-desk :is(#studio-rdkdino-view,#studio-originman-dance,.sim-layout) { margin-top:0; }
+body[data-live-sim] .robot-desk #studio-rdkdino-view:not([hidden]),
+body[data-live-sim] .robot-desk #originman-live-tools .originman-sim-grid {
+  grid-template-columns:minmax(0,1fr) minmax(258px,31%); gap:var(--space-4); align-items:start;
+}
+body[data-live-sim] .robot-desk #studio-rdkdino-view #rdkdino-stage,
+body[data-live-sim] .robot-desk #originman-live-tools .originman-sim-viewport,
+body[data-live-sim] .robot-desk .sim-layout .simulator-panel .simulator-frame-wrap,
+body[data-live-sim] .robot-desk #practice-canvas {
+  padding:0; width:100%; height:clamp(345px,55dvh,620px); min-height:0; max-height:none; aspect-ratio:auto;
+  border:0; border-radius:var(--ui-radius-lg); margin:0; box-shadow:none;
+}
+body[data-live-sim] #drive-panel #practice-note { order:2; }
+body[data-live-sim] #drive-tools .view-help-btn { margin-inline-start:auto; order:2; }
+#drive-options[aria-expanded="true"] { color:var(--accent-text); background:var(--accent-soft); }
+body[data-live-sim] #drive-panel #drive-pose { order:0; line-height:1.5; }
+body[data-live-sim] #drive-panel #drive-pose:empty { display:none; }
+body[data-live-sim] #drive-toolbar #drive-recorder button:not(:disabled):hover { border-color:var(--accent); }
+body[data-live-sim] .robot-desk #rdkdino-control-card #rdkdino-physics-retry { min-height:var(--touch-target); }
+body[data-live-sim] #drive-panel:not([hidden]) { min-width:0; gap:var(--space-3); }
+body[data-live-sim] #drive-panel #drive-title { font-size:var(--fs-section); line-height:1.5; margin:0; }
+body[data-live-sim] #drive-pad { background:var(--desk-surface); border-radius:var(--ui-radius-lg); padding:var(--space-3); }
+body[data-live-sim] #drive-pad button { font-size:var(--fs-control); min-height:52px; line-height:1.3; border-radius:var(--ui-radius-md); }
+body[data-live-sim] #drive-pad button:not(.is-held):not(#drive-stop) { background:var(--panel); border-color:var(--line-strong); color:var(--text); }
+body[data-live-sim] #drive-pad button:not(.is-held):enabled:hover { border-color:var(--accent); color:var(--accent-text); background:var(--accent-soft); }
+body[data-live-sim] #drive-pad #drive-stop { color:var(--accent-text); background:var(--accent-soft); border-color:var(--accent); }
+body[data-live-sim] #drive-pad button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+body[data-live-sim] #drive-tools:not(:has(button:not([hidden]))) { display:none; }
+body[data-live-sim] #drive-pose { order:1; color:var(--muted-strong); font-size:var(--fs-meta); }
+@media (max-width:1080px) {
+  body[data-live-sim] .robot-desk #studio-rdkdino-view:not([hidden]),
+  body[data-live-sim] .robot-desk #originman-live-tools .originman-sim-grid,
+  body[data-live-sim] .robot-desk [data-view-section="simulate"] .sim-layout:has(#drive-panel:not([hidden])) {
+    grid-template-columns:minmax(0,1fr); gap:var(--space-3);
+  }
+  body[data-live-sim] .robot-desk #originman-live-tools #drive-panel { order:-1; }
+  body[data-live-sim] .robot-desk :is(#studio-rdkdino-view #rdkdino-stage,#originman-live-tools .originman-sim-viewport,.sim-layout .simulator-panel .simulator-frame-wrap,#practice-canvas) {
+    height:clamp(225px,37dvh,400px);
+  }
+  body[data-live-sim] .robot-desk #studio-rdkdino-view #rdkdino-stage > canvas { position:absolute; height:100%; }
+  body[data-live-sim] #rdkdino-stage > :is(.rdkdino-stage-foot,.rdkdino-stage-badges) { display:none; }
+  body[data-live-sim] .robot-desk #drive-panel:not([hidden]) { gap:var(--space-2); }
+  body[data-live-sim] #drive-panel #drive-pad { padding:var(--space-2); }
+  body[data-live-sim] #drive-panel #drive-pad button { min-height:var(--touch-target); }
+  body[data-live-sim] #drive-toolbar { margin-bottom:var(--space-3); }
+}
+@media (max-width:720px) {
+  #drive-toolbar:not([hidden]) .drive-identity { display:grid; gap:var(--space-1); }
+  #drive-toolbar .drive-identity #drive-model { font-size:var(--fs-section); }
+  #drive-toolbar .drive-identity #drive-status { line-height:1.35; font-size:var(--fs-meta); overflow-wrap:anywhere; }
+  #drive-toolbar:not([hidden]) .drive-actions button { padding-inline:var(--space-2); font-size:var(--fs-meta); }
+}
+
+/* Shared workflow navigation. Keep task-specific inputs in their native panels. */
+body:is([data-active-view="train"],[data-active-view="evaluate"],[data-active-view="station"],[data-active-view="deploy"]) .robot-desk #flow-context,
+.robot-desk .view-section:has(> .workflow-bar) > :is(.mobile-desktop-hint,.module-step-strip),
+.robot-desk .workflow-bar > .training-plans-actions,
+.robot-desk [data-active-eval-module="run"] #evaluation-comparison-panel,
+.robot-desk [data-active-eval-module="comparison"] :is(#evaluation-empty,#evaluation-banner,#evaluation-next,#evaluation-telemetry,#evaluation-export-report) { display:none; }
+.robot-desk .view-section .workflow-bar.studio-view-subbar {
+  display:flex; align-items:center; flex-wrap:wrap; gap:var(--space-3);
+  margin:0 0 var(--space-5); padding:0; border:0; background:transparent;
+}
+.workflow-bar .workflow-title { display:flex; align-items:baseline; gap:var(--space-3); flex-wrap:wrap; margin-inline-end:auto; }
+.workflow-title .desk-title { display:block; margin:0; font-size:var(--desk-heading); line-height:1.4; }
+.workflow-title [data-workbench-model] { color:var(--muted-strong); font-size:var(--fs-body); font-weight:600; }
+.robot-desk .workflow-bar.studio-view-subbar .submodule-tabs {
+  order:1; flex:1 0 100%; display:flex; flex-wrap:wrap; gap:var(--space-1);
+  padding:0; margin:0; border:0; border-bottom:1px solid var(--line); background:transparent; border-radius:0;
+}
+.robot-desk .workflow-bar.studio-view-subbar .submodule-tabs .submodule-tab {
+  flex:0 1 auto; min-height:var(--touch-target); padding:var(--space-2) var(--space-3);
+  background:transparent; color:var(--muted-strong); border:0; border-radius:0; box-shadow:none;
+}
+.robot-desk .workflow-bar.studio-view-subbar .submodule-tabs .submodule-tab[aria-selected="true"] {
+  color:var(--accent-text); box-shadow:inset 0 -3px var(--accent); font-weight:700;
+}
+.robot-desk .workflow-bar .submodule-tabs .submodule-tab:hover { background:var(--panel-soft); }
+.workflow-bar .submodule-tab small { display:none; }
+.robot-desk .workflow-bar.studio-view-subbar .view-help-btn { margin:0; }
+.robot-desk .workflow-bar > .button { min-height:var(--touch-target); }
+.workflow-bar :is(#station-preflight-link,#deploy-station-link) { border:1px solid var(--accent); color:var(--accent-text); }
+.robot-desk .evaluation-actions { display:flex; align-items:center; gap:var(--space-2); flex-wrap:wrap; margin-bottom:var(--space-4); }
+.evaluation-actions .button { min-height:var(--touch-target); }
+.evaluation-actions #evaluation-empty-demo { order:1; }
+#evaluation-empty-error:not([hidden]) { color:var(--red-text); overflow-wrap:anywhere; }
+.robot-desk #train-module-config .standard-training {
+  display:grid; gap:var(--space-4) var(--desk-gutter); min-width:0; align-items:start;
+}
+.robot-desk #train-module-config.is-dance-goal > .standard-training,
+body[data-product="rdkdino"] .robot-desk #train-module-config:not(.show-dino-advanced) > .standard-training { display:none; }
+.robot-desk #train-module-config .training-inputs .config-module-heading {
+  display:grid; gap:var(--space-2); justify-items:start; border:0; margin:0; padding:0;
+}
+.standard-training .training-inputs, .standard-training .training-grid {
+  min-width:0; margin:0; display:grid; grid-template-columns:minmax(0,1fr); gap:var(--space-4); align-content:start;
+}
+.standard-training .training-inputs > :is(.train-preset-bar,.pretrained-card) { margin:0; }
+.standard-training .training-inputs h3, .standard-training #training-group-basic {
+  font-size:var(--fs-section); font-weight:650; color:var(--text); margin:0; line-height:1.5; letter-spacing:0;
+}
+.standard-training #training-basic-settings { background:transparent; border:0; padding:0; gap:var(--space-2); }
+.standard-training #training-config-submit-panel { margin:0; }
+.standard-training #training-config-submit-panel .training-plans-actions { display:grid; grid-template-columns:minmax(0,1fr); }
+.standard-training #training-config-submit-panel .button { min-height:var(--touch-target); width:100%; }
+.standard-training #training-config-submit-hint { margin:var(--space-2) 0 0; }
+.standard-training :is(select,input,.training-field-group,.training-plans-picker) { max-width:100%; min-width:0; }
+@media (min-width:1081px) {
+  .robot-desk #train-module-config .standard-training { grid-template-columns:minmax(0,16fr) minmax(276px,8fr); }
+  .standard-training > .training-grid { border-inline-start:1px solid var(--line-strong); padding-inline-start:var(--desk-gutter); }
+  .robot-desk .standard-training #training-basic-settings select { min-height:var(--touch-target); height:var(--touch-target); }
+}
+@media (max-width:1080px) {
+  .robot-desk .view-section .workflow-bar.studio-view-subbar { gap:var(--space-2); margin-bottom:var(--space-3); }
+  .workflow-bar > .workflow-title { flex:1 0 auto; }
+  .workflow-bar:has(#train-tab-config,#eval-tab-run) > .workflow-title { flex-basis:100%; }
+  .workflow-bar .workflow-title .desk-title { font-size:var(--fs-section); }
+  .robot-desk .workflow-bar.studio-view-subbar .submodule-tabs > .submodule-tab { flex:1 1 auto; padding-inline:var(--space-2); }
+  .robot-desk .workflow-bar.studio-view-subbar > .button { padding-inline:var(--space-2); }
+  .robot-desk .workflow-bar .studio-subbar-link { margin-inline-start:auto; }
+  .robot-desk .view-section:has(.workflow-bar) .desk-fold { padding-block:var(--space-3); border-top:1px solid var(--line); }
+  .robot-desk .view-section:has(.workflow-bar) .desk-fold summary { cursor:pointer; color:var(--muted-strong); }
+  .robot-desk .standard-training .train-preset-options { grid-template-columns:minmax(0,1fr); }
+}
+
+.robot-desk #train-module-config:has(.standard-training) { background:transparent; }
+.robot-desk .workflow-bar .submodule-tabs > .submodule-tab:focus-visible { outline:2px solid var(--accent-strong); outline-offset:-2px; }
+.robot-desk .workflow-bar ~ .desk-fold:has([data-view-tip="train"]) { order:2; }
+.robot-desk .workflow-bar ~ #evaluation-comparison-panel .run-comparison-controls { display:grid; grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr); align-items:center; }
+
+@media (max-width:1080px) {
+  .robot-desk .workflow-bar ~ #evaluation-comparison-panel .run-comparison-controls:has(#run-compare-count) { grid-template-columns:auto minmax(0,1fr); }
+  .robot-desk .workflow-bar .submodule-tabs [data-station-module-tab] { min-width:28%; }
+  .robot-desk .workflow-bar ~ [data-view-tip="station"] .view-tip-actions { margin-inline-start:auto; }
+  .standard-training #training-settings-shortcut { display:inline-flex; color:var(--accent-text); grid-column:2; grid-row:1; }
+  .standard-training .training-inputs .config-module-heading { grid-template-columns:1fr auto; align-items:center; }
+  .standard-training #training-config-context { grid-column:1/-1; }
+  .standard-training #training-register-model { grid-column:1/-1; }
+}
+
+@media (min-width:1081px) {
+  #train-module-config :is(#dino-settings-shortcut,#training-settings-shortcut) { display:none; }
+}
+@media (max-width:1080px) {
+  .action-picker-heading #dino-settings-shortcut { color:var(--accent-text); }
+  .robot-desk #train-module-config :is(#training-basic-settings,#rdkdino-training-form,#reference-settings) { scroll-margin-block-start:calc(var(--touch-target) + var(--space-6)); }
 }

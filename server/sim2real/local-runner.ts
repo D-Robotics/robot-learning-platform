@@ -1,3 +1,4 @@
+import { dedicatedDinoRunner } from './dino-pull.js';
 import { createHash } from 'node:crypto';
 
 import type {
@@ -190,7 +191,16 @@ export async function requestLocalTraining(input: {
 }): Promise<Sim2RealRobogoRunResult> {
   // Pull mode: no outbound call and no runner token needed. The job lands in
   // the platform queue; a worker claims it over its own outbound connection.
-  if (workerQueuePullEnabled()) {
+  const dedicated = dedicatedDinoRunner(input.runnerUrl, input.runnerToken);
+  if (
+    dedicated &&
+    (input.taskId !== 'rdkdino-motion-discovery' ||
+      input.training?.engine !== 'microduck-rl' ||
+      !input.training.motionGoal?.startsWith('U7:N:'))
+  ) {
+    throw new Error('Dino GPU 仅支持接触技能训练，请为其他任务选择对应的训练资源。');
+  }
+  if (workerQueuePullEnabled() || dedicated) {
     const payload = runnerPayload(
       safeAccountId(input.accountId),
       input.manifest,

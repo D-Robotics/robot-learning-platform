@@ -3,6 +3,7 @@
 (function (root) {
   'use strict';
   const messages = {
+    '进入仿真操控': 'Open simulator',
     '3D 回放': '3D replay',
     '开始训练': 'Start training',
     'Mock · 非真机数据': 'Mock · not real-robot data',

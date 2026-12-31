@@ -1727,6 +1727,20 @@
     "Download a content-addressed blob (Range and If-None-Match supported)",
     []
   ],
+  "previewDinoMotion": [
+    "POST",
+    "/api/v1/duck/motion-goals/preview",
+    "service",
+    "Preview simulation-only Dino motion constraints without submitting a run",
+    []
+  ],
+  "reportWorkerQueueHealth": [
+    "POST",
+    "/api/v1/duck/worker-queue/health",
+    "service",
+    "Report health for the dedicated outbound training worker",
+    []
+  ],
   "claimWorkerQueueJob": [
     "POST",
     "/api/v1/duck/worker-queue/claim",

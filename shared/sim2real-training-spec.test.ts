@@ -164,3 +164,32 @@ describe('reward/curriculum design overrides (选→设计 leap)', () => {
     }
   });
 });
+
+describe('Dino simulation discovery', () => {
+  const request = {
+    profile: 'standard',
+    algorithm: 'auto',
+    engine: 'microduck-rl',
+    video: false,
+    numEnvs: 2048,
+    maxIterations: 32,
+    motionGoal: 'U7:N:step,30',
+    motionWorldModel: false,
+    seed: 0,
+  };
+  it('preserves the approved plan and seed and refuses unrelated training options', () => {
+    expect(normalizeTrainingSpec(request).spec).toMatchObject(request);
+    for (const extra of [
+      { seed: -1 },
+      { seed: 2147483648 },
+      { seed: 1.5 },
+      { seed: undefined },
+      { motionGoal: 'U7:N:step,33' },
+      { motionWorldModel: true },
+      { rewardOverrides: {} },
+      { maxIterations: 33 },
+    ]) {
+      expect(normalizeTrainingSpec({ ...request, ...extra }).errors.length).toBeGreaterThan(0);
+    }
+  });
+});

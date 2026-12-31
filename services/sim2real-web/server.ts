@@ -1919,13 +1919,8 @@ export function createSim2RealWebApp(options: Sim2RealWebAppOptions = {}): Expre
     };
   }
 
-  // Same-origin bridge for the local MuJoCo Web service. In production nginx
-  // owns `/mujoco/` and forwards to 127.0.0.1:18100 itself; in local dev
-  // there is no nginx, so this route reproduces that hop for the OriginBot
-  // simulator iframe (`/mujoco/api/sessions...` at a 20 Hz control rate).
-  // The route is opt-in via RDK_SIM2REAL_MUJOCO_WEB_URL so deployments that
-  // keep nginx forwarding (or run without MuJoCo) see no behavior change.
-  app.all('/mujoco/api/{*splat}', createMujocoApiBridge());
+  // Bind OriginBot simulation sessions to the authenticated workspace user.
+  app.all(['/mujoco/api', '/mujoco/api/{*splat}'], createMujocoApiBridge({ auth: studioSsoAuth }));
 
   // Same-origin MicroDuck proxy used by the Agent control bridge. Register it
   // before the legacy `/mujoco/microduck` route because Express wildcard

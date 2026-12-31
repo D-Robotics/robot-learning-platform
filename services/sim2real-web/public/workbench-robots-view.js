@@ -874,6 +874,11 @@
     card.append(details);
 
     const actions = el(doc, 'div', 'robot-catalog-card-actions');
+    if (['originman', 'originbot', 'rdkdino', 'microduck'].includes(robot.id)) {
+      const live = el(doc, 'a', 'button button-primary button-small', t('进入仿真操控'));
+      live.href = './?robot=' + encodeURIComponent(robot.id) + '#simulate';
+      actions.append(live);
+    }
     if (robot.training.offered) {
       const train = el(doc, 'button', 'button button-primary button-small', t(TRAIN_BUTTON_LABEL));
       train.type = 'button';

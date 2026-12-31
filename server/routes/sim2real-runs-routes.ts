@@ -1,3 +1,5 @@
+import { dinoActiveLimit } from '../sim2real/dino-pull.js';
+import { primitivePlan, compilePrimitive } from '../../shared/dino-primitives.js';
 import type { Request, Response, Router } from 'express';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -404,6 +406,33 @@ export function registerSim2RealRunsRoutes(router: Router, deps: Sim2RealRunsRou
   );
 
   router.post(
+    api('/motion-goals/preview'),
+    wrapAsync(async (request, response) => {
+      const owner = requestOwner(request, response, auth);
+      if (owner === null) return;
+      noStore(response);
+      const text = request.body?.motionGoal;
+      const parsed = compilePrimitive(text);
+      const plan = parsed ? primitivePlan(parsed.motionGoal + ',R') : primitivePlan(text);
+      if (
+        !plan ||
+        request.body?.robotId !== 'rdkdino' ||
+        typeof text !== 'string' ||
+        text.length > 180
+      ) {
+        sendApiError(
+          response,
+          400,
+          'SIM2REAL_INVALID_TRAINING',
+          '当前服务支持单脚换撑、动态迈步和坐地起身的独立仿真训练。',
+        );
+        return;
+      }
+      response.json({ ok: true, ...plan });
+    }),
+  );
+
+  router.post(
     api('/runs'),
     wrapAsync(async (request, response) => {
       const owner = requestOwner(request, response, auth);
@@ -587,6 +616,25 @@ export function registerSim2RealRunsRoutes(router: Router, deps: Sim2RealRunsRou
           message: '模型制品不存在，或不属于当前账号。',
         });
         return;
+      }
+      if (taskId === 'rdkdino-motion-discovery') {
+        const { robot, contract } = model.manifest;
+        if (
+          robot.id !== 'rdkdino' ||
+          contract.robotId !== robot.id ||
+          contract.jointCount !== 14 ||
+          contract.controlHz !== 50 ||
+          contract.decimation !== 4 ||
+          contract.physicsTimestepSeconds !== 0.005 ||
+          contract.actionSize !== 14 ||
+          contract.observationSize !== 61 ||
+          contract.observationLayout.length !== 1 ||
+          contract.observationLayout[0].name !== 'rdkdino-explore-clock-v1' ||
+          contract.observationLayout[0].size !== 61
+        ) {
+          sendApiError(response, 422, 'SIM2REAL_INVALID_TRAINING', 'Dino 仿真模型契约不匹配。');
+          return;
+        }
       }
       if (projectId && !(await getSim2RealProject(projectId, owner))) {
         response.status(404).json({
@@ -786,9 +834,15 @@ export function registerSim2RealRunsRoutes(router: Router, deps: Sim2RealRunsRou
         );
         return;
       }
+      const activeLimit = dinoActiveLimit(
+        sim2RealActiveRunLimit(),
+        backend,
+        computeResourceId,
+        training?.motionGoal,
+      );
       if (backend === 'local' || backend === 'robogo') {
         try {
-          await assertSim2RealActiveRunQuota(owner, sim2RealActiveRunLimit());
+          await assertSim2RealActiveRunQuota(owner, activeLimit);
         } catch (error) {
           storageError(request, response, error, 'sim2real-run-quota-preflight');
           return;
@@ -988,8 +1042,7 @@ export function registerSim2RealRunsRoutes(router: Router, deps: Sim2RealRunsRou
             {
               idempotencyKey,
               requestFingerprint,
-              maxActiveRuns:
-                backend === 'local' || backend === 'robogo' ? sim2RealActiveRunLimit() : undefined,
+              maxActiveRuns: backend === 'local' || backend === 'robogo' ? activeLimit : undefined,
             },
           );
           if (!reservation.created) {

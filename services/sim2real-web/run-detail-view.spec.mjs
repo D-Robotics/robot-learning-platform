@@ -2832,3 +2832,106 @@ test('the selected video uses post-step samples and ignores mismatched, ambiguou
   syncDanceComparison(doc, video, null);
   assert.equal(button.hidden, true);
 });
+
+test('Dino contact review distinguishes a finished job from a failed rise and isolates the associated history', async (t) => {
+  const { primitivePayload } = await import('./public/dino-demand-guard.mjs');
+  const { renderPrimitiveReview, clearPrimitiveReview } =
+    await import('./public/dino-primitive-review.mjs');
+  const f = fixture();
+  const doc = f.document;
+  const el = (id) => doc.getElementById(id);
+  t.after(() => {
+    clearPrimitiveReview(doc);
+    f.close();
+  });
+  const goal = 'U7:N:sit,240,R';
+  const policy = digest('a');
+  const job = 'job-2';
+  const seed = 25;
+  const study = {
+    version: 7,
+    goal,
+    seed,
+    prior: null,
+    envs: 2048,
+    rounds: 32,
+    gpuSteps: 92274688,
+    research: { archive: digest('b'), initial: [0, 0], candidates: 10, restarts: 0, weighted: 52 },
+    sha256: policy,
+    selected: 4,
+    heads: 0,
+    unstable: 0,
+    passed: false,
+    both: [0, 0],
+    stages: [
+      [24, 24],
+      [0, 0],
+    ],
+  };
+  const values = Buffer.alloc((96 + 128 * 24) * 4);
+  for (let i = 0; i < 128; i++) values.writeFloatLE(1, (96 + 24 * i + 3) * 4);
+  values.writeFloatLE(0.054, (96 + 24 * 127 + 2) * 4);
+  values.writeFloatLE(2.5, values.length - 4);
+  const clip = {
+    job,
+    policy,
+    goal,
+    seed,
+    sample: digest('c'),
+    scenario: 882222222,
+    blocked: 4,
+    data: values.toString('base64'),
+  };
+  clip.digest = createHash('sha256').update(primitivePayload(clip)).digest('hex');
+  const run = {
+    taskId: 'rdkdino-motion-discovery',
+    externalRunId: job,
+    status: 'completed',
+    mock: false,
+    artifact: { sha256: policy, deployable: false },
+    training: { motionGoal: goal, seed },
+    metrics: {
+      cuda: true,
+      measurementStage: 'host-onnx',
+      universalStudy: study,
+      primitiveReview: clip,
+    },
+  };
+  const render = (r, valid = true) => renderPrimitiveReview(doc, r, valid, () => {});
+  render({ ...run, status: 'running', primitiveSearch: [-1, 0, 1, 2] });
+  assert.match(el('curve-caption').textContent, /4\/96/);
+  assert.equal(el('quality-table').hidden, true);
+  assert.equal(el('reward-chart').querySelectorAll('polyline').length, 1);
+  render(run);
+  assert.match(el('run-status').textContent, /未通过/);
+  assert.match(el('run-task').textContent, /坐地起身/);
+  assert.equal(el('run-summary').dataset.verdict, 'failed');
+  assert.match(el('quality-body').textContent, /常规 24\/24/);
+  assert.match(el('quality-body').textContent, /常规 0\/24/);
+  for (let i = 0; !el('dino-replay-time') && i < 100; i++)
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(el('dino-replay-time')?.max, '127');
+  assert.match(el('quality-body').textContent, /54\.0 mm/);
+  assert.equal(el('reward-chart').querySelectorAll('polyline').length, 3);
+  for (const [primitiveReview, problem] of [
+    [undefined, /仅保存/],
+    [{ ...clip, job: 'another-job' }, /核验失败/],
+    [{ ...clip, digest: digest('d') }, /核验失败/],
+  ]) {
+    render({ ...run, metrics: { ...run.metrics, primitiveReview } });
+    for (let i = 0; !problem.test(el('curve-caption').textContent) && i < 100; i++)
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.match(el('curve-caption').textContent, problem);
+    assert.equal(el('quality-table').hidden, false);
+    assert.equal(el('reward-chart').hasAttribute('hidden'), true);
+    assert.equal(el('dino-replay'), null);
+  }
+  render(run);
+  render({ ...run, mock: true });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(el('dino-replay'), null);
+  assert.equal(el('quality-table').hidden, true);
+  assert.doesNotMatch(el('run-summary').textContent, /24\/24/);
+  render({ ...run, status: 'cancelled' }, false);
+  assert.equal(el('quality-status').textContent, '未验收');
+});

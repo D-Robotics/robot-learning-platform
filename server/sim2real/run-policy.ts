@@ -1,7 +1,22 @@
+import { primitivePlan } from '../../shared/dino-primitives.js';
+import { ORIGINMAN_REFERENCE_TASK } from '../../shared/originman-reference-training.js';
 import type { Sim2RealComputeResource, Sim2RealRunRecord } from '../../shared/sim2real.js';
 import { fetchLocalRunArtifact } from './local-runner.js';
 import { readPolicyArtifact, retainPolicyArtifact } from './policy-artifact-store.js';
 import { getSim2RealComputeResourceSecret, readSim2RealRelayArtifact } from './sim2real-store.js';
+
+export const POLICY_ARCHIVE_TASKS = [
+  'originman-dance',
+  ORIGINMAN_REFERENCE_TASK,
+  'rdkdino-motion-discovery',
+] as const;
+
+export function shouldRetainPolicy(run: Sim2RealRunRecord) {
+  if (run.status !== 'completed' || run.mock !== false) return false;
+  if (run.taskId === 'rdkdino-motion-discovery')
+    return run.artifact?.deployable === false && !!primitivePlan(run.training?.motionGoal);
+  return run.taskId === 'originman-dance' || run.taskId === ORIGINMAN_REFERENCE_TASK;
+}
 
 export type RunPolicyRetention =
   | { state: 'not-applicable' }

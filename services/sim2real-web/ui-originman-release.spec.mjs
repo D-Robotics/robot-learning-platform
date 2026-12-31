@@ -28,6 +28,8 @@ try {
         (url) => url.searchParams.get('robot') === 'originman' && url.hash === '#simulate',
       );
       await page.locator('#studio-originman-dance').waitFor({ state: 'visible' });
+      await page.locator('#originman-live-tools[open] .originman-sim-canvas').waitFor();
+      await page.locator('#drive-lesson').click();
       const alternatives = page.locator(
         '#studio-originman-dance details:has([data-studio-reference-mode="preset"])',
       );
@@ -42,6 +44,7 @@ try {
       await page.waitForURL(
         (url) => url.searchParams.get('robot') === 'originman' && url.hash === '#simulate',
       );
+      await page.locator('#drive-lesson').click();
       await page.locator('[data-studio-dance-train="quick"]').click();
       await page.waitForURL((url) => url.hash === '#train/configure');
       await page.locator('#originman-reference-workbench').waitFor({ state: 'visible' });

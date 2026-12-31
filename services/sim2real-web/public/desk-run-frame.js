@@ -19,8 +19,7 @@
   let comparedWalk;
 
   function accepted(run) {
-    return run && /^[\w.-]{1,120}$/.test(run.id) &&
-      (run.taskId === 'rdkdino-walk' || run.taskId === 'originman-reference-track');
+    return run && typeof run.id === 'string' && /^[\w.-]{1,120}$/.test(run.id);
   }
   function open(id, bookmark = null, fromEvaluation = false, video = false) {
     if (!wide.matches || !accepted(runs.find(item => item.id === id))) return false;
@@ -156,7 +155,7 @@
     }
     evalClose.hidden = !reviewing;
     close.hidden = reviewing;
-    const url = new URL(run.taskId === 'rdkdino-walk' ? './run-detail.html' : './originman-reference-run.html', location.href);
+    const url = new URL(run.taskId === 'originman-reference-track' ? './originman-reference-run.html' : './run-detail.html', location.href);
     url.searchParams.set('runId', id);
     // Only presets can be reconstructed from a run. Never replace a draft
     // with an inferred custom composition or copy a training budget.
@@ -266,16 +265,19 @@
         const targetProduct = button.dataset.switchSimProduct;
         if (!targetProduct || !profiles[targetProduct]) return;
         const fromChooser = chooser.open;
+        const stay = fromChooser && ['train', 'evaluate', 'station', 'deploy'].includes(document.body.dataset.activeView);
         if (fromChooser) chooser.close();
+        if (stay && state.productId === targetProduct) return;
         const select = $('product-select');
         if (select) {
           select.value = targetProduct;
           select.dispatchEvent(new Event('change', { bubbles: true }));
         }
+        if (stay) return;
         setView('simulate');
         if (fromChooser) {
           // Keep the user's focus on the first real control instead of the entire page.
-          const first = targetProduct === 'originman' ? document.querySelector('[data-dance-studio-motion].is-active')
+          const first = targetProduct === 'originman' ? document.querySelector('#originman-live-tools[open] .originman-sim-canvas')
             : targetProduct === 'rdkdino' ? document.querySelector('[data-rdkdino-drive=forward]:enabled') || document.querySelector('.rdkdino-stage-views summary') : null;
           first?.focus({preventScroll: true});
         }

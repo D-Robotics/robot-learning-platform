@@ -25,9 +25,9 @@ export async function viewer(canvas, clip, signal, lost, progress, angle) {
     draw.jointPoint=name=>stage.jointScreenPoint?.(name);
     return draw;
   }
-  if (clip.id.startsWith('walk-')) {
+  if (clip.id==='primitive' || clip.id==='kick' || clip.id.startsWith('walk-')) {
     const url = new URL('./api/v1/duck/robots/rdkdino/display', document.baseURI);
-    const [lib,data] = await Promise.all([load('RobotDisplayWebGL','robot-display-webgl.js?v=4'),
+    const [lib,data] = await Promise.all([load('RobotDisplayWebGL','robot-display-webgl.js?v=7'),
       fetch(url,{signal}).then(r=>r.json())]);
     signal.throwIfAborted();
     const {kinematics,homeQpos}=data.display;
@@ -35,14 +35,16 @@ export async function viewer(canvas, clip, signal, lost, progress, angle) {
     const glbUrl=lib.displayUrl && !document.getElementById('rdkdino-high-resolution')?.checked?await lib.displayUrl(data.display,full):full;
     signal.throwIfAborted();
     let route, previous = -1;
-    const stage=lib.createViewer({canvas,kinematics,homeQpos,glbUrl,onError:lost,onProgress:progress,showTrail:()=>Boolean(route)});
+    const stage=lib.createViewer({canvas,pitch:clip.pitch,kinematics,homeQpos,glbUrl,onError:lost,onProgress:progress,showTrail:()=>Boolean(route)});
     signal.addEventListener('abort',()=>stage.dispose(),{once:true});
     await stage.ready;
     signal.throwIfAborted();
     stage.setView(document.querySelector('[data-rdkdino-view].is-active')?.dataset.rdkdinoView||'quarter');
     // Floor marks are attached to the simulated ground. Rebuild the visited
     // part from sampled poses on seeks. Never draw a shortcut across a loop.
-    return bind(stage,(pose, path, index)=>{
+    return bind(stage,(pose, path, index, ball)=>{
+      if (clip.pitch) stage.showScan(pose,index<=clip.pitch.aim);
+      stage.setReferenceBall?.(ball);
       if(route!==path || index<previous) {
         stage.resetTrail();
         route=path;

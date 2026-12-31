@@ -1620,3 +1620,38 @@ body.desk-inline #run-main #run-optimize-section { scroll-margin-top: var(--spac
   color: var(--panel);
 }
 #run-main #dance-coach #dance-config[data-action="desk-result-formal"]:hover { background: var(--accent-text); }
+
+#dino-replay-canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: 460px;
+  border-radius: 12px;
+}
+#dino-replay-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-block: var(--space-3);
+}
+#dino-replay-time { flex: 1 1 110px; min-width: 80px; accent-color: var(--accent); }
+#dino-replay-clock, #dino-replay-loads { font-variant-numeric: tabular-nums; }
+#dino-replay-controls button { min-height: 40px; padding-inline: var(--space-3); }
+#dino-replay-note { font-size: var(--fs-meta); color: var(--muted-strong); }
+#dino-replay [hidden] { display: none; }
+#quality-section[data-primitive] #quality-summary { min-height: 0; padding: var(--space-3) var(--space-4); }
+#dino-jumps, #dino-levels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  font-size: var(--fs-meta);
+}
+#dino-levels { color: var(--muted-strong); justify-content: space-around; }
+
+@media (max-width: 520px) {
+  #reward-chart:has(+ #dino-levels) .reward-label { font-size: calc(var(--fs-meta) * 2); }
+  #reward-chart:has(+ #dino-levels) .reward-line { stroke-width: 4; }
+  #dino-levels { justify-content: flex-start; }
+  #quality-section[data-primitive] td { text-wrap: pretty; }
+}

@@ -3,6 +3,7 @@
 (function (root) {
   'use strict';
   const messages = {
+    '训练指南与助手': 'Training guide and assistant',
     '部分辅助数据（项目、数据集）可能显示不全；核心模型与运行状态仍可用。': 'Some supporting data (projects, datasets) may be incomplete; core model and run status still work.',
     '点击「重新连接」重新拉取；若仍失败，检查服务日志与登录状态。': 'Click “Reconnect” to fetch again; if it still fails, check the service logs and sign-in status.',
     '工作区服务 / 当前登录账号': 'Workspace service / signed-in account',

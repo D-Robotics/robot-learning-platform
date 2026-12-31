@@ -1,3 +1,4 @@
+import { pullHealth } from './dino-pull.js';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import type { Sim2RealComputeResource } from '../../shared/sim2real.js';
@@ -424,7 +425,9 @@ async function probeComputeWorkerOnce(
   let diagnostic: Diagnostic;
   let payload: ComputeHealthPayload | null = null;
   try {
-    const result = await fetch(endpoint, { method: 'GET', headers, redirect: 'error', signal });
+    const result =
+      pullHealth(endpoint, token) ??
+      (await fetch(endpoint, { method: 'GET', headers, redirect: 'error', signal }));
     if (!result.ok) {
       const raw = await boundedComputeHealthText(result).catch(() => '');
       const unready = raw ? parseComputeHealthPayload(raw) : null;

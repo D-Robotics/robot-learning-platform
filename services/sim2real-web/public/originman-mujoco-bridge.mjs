@@ -52,9 +52,9 @@ export function createMujocoSessionClient({
   let sessionId = null;
   let running = false;
   let timer = null;
-  let stepping = false;
+  let commands = Promise.resolve();
   let drive = null;
-  let closed = false;
+  let generation = 0;
 
   const sessionUrl = (suffix = '') =>
     resolveBridgeUrl(`api/sim2real/workshops/originman/sessions/${encodeURIComponent(sessionId)}${suffix}`, {
@@ -71,7 +71,7 @@ export function createMujocoSessionClient({
       body: JSON.stringify(body),
     });
     const data = await res.json().catch(() => null);
-    if (!res.ok) {
+    if (!res.ok || !data || data.ok === false) {
       throw new Error(data?.message || data?.error || t('仿真请求失败 ({status})', { status: res.status }));
     }
     return data;
@@ -79,57 +79,61 @@ export function createMujocoSessionClient({
 
   function scheduleNext() {
     clearTimeout(timer);
-    if (!running || !sessionId || closed) return;
-    timer = setTimeout(() => {
-      void stepOnce();
+    if (!running || !sessionId) return;
+    const current = generation;
+    timer = setTimeout(async () => {
+      try {
+        await sendCommand({ command: 'step', steps: 4 });
+        if (generation === current) scheduleNext();
+      } catch (err) {
+        if (generation !== current) return;
+        running = false;
+        onError?.(err instanceof Error ? err.message : t('MuJoCo 物理步进中断'));
+      }
     }, 80);
   }
 
-  async function stepOnce() {
-    if (!running || !sessionId || stepping || closed) return;
-    stepping = true;
-    try {
-      const state = await postJson(sessionUrl('/command'), {
-        command: 'step',
-        steps: 4,
-        ...(drive ? { drive } : {}),
-      });
-      if (!closed && sessionId) {
-        onState?.(state, false);
-        if (state.done) {
-          running = false;
-        } else {
-          scheduleNext();
-        }
-      }
-    } catch (err) {
-      running = false;
-      onError?.(err instanceof Error ? err.message : t('MuJoCo 物理步进中断'));
-    } finally {
-      stepping = false;
-    }
-  }
-
   async function connect() {
-    await disconnect();
-    closed = false;
+    const cleanup = disconnect();
+    const current = generation;
+    await cleanup;
+    if (current !== generation) return null;
     const url = resolveBridgeUrl('api/sim2real/workshops/originman/sessions', {
       window: win,
       baseHref,
     });
     const initial = await postJson(url, { renderMode: 'webgl' });
-    sessionId = initial.id;
+    const id = initial.sessionId;
+    if (typeof id !== 'string' || !id.trim()) throw new Error(t('未收到有效的仿真会话编号'));
+    if (current !== generation) {
+      await release(id);
+      return null;
+    }
+    sessionId = id;
     running = true;
     onState?.(initial, true);
     scheduleNext();
     return initial;
   }
 
-  async function sendCommand(payload) {
-    if (!sessionId || closed) return null;
-    const state = await postJson(sessionUrl('/command'), payload);
-    onState?.(state, payload.command === 'reset');
-    return state;
+  // OriginmanSimulator accepts one in-flight command per session. A gesture
+  // during a step must not produce a 409 and terminate the physics loop.
+  function sendCommand(payload) {
+    const current = generation;
+    const result = commands.then(async () => {
+      if (!sessionId || current !== generation) return null;
+      if (payload.command === 'step') {
+        if (!running) return null;
+        if (drive) payload.drive = drive;
+      }
+      const state = await postJson(sessionUrl('/command'), payload);
+      if (current !== generation) return null;
+      if (state.done) setRunning(false);
+      onState?.(state, payload.command === 'reset');
+      return state;
+    });
+    commands = result.catch(() => {});
+    return result;
   }
 
   function setDrive(direction) {
@@ -137,26 +141,30 @@ export function createMujocoSessionClient({
   }
 
   function setRunning(value) {
-    running = Boolean(value);
+    running = Boolean(value && sessionId);
     if (running) scheduleNext();
     else clearTimeout(timer);
   }
 
   async function disconnect() {
-    closed = true;
-    running = false;
-    clearTimeout(timer);
+    generation++;
+    setRunning(false);
+    drive = null;
+    commands = Promise.resolve();
     const id = sessionId;
     sessionId = null;
-    if (!id) return;
+    if (id) await release(id);
+  }
+
+  async function release(id) {
     try {
       const url = resolveBridgeUrl(`api/sim2real/workshops/originman/sessions/${encodeURIComponent(id)}`, {
         window: win,
         baseHref,
       });
-      await fetchImpl(url, { method: 'DELETE', credentials: 'same-origin' });
+      await fetchImpl(url, { method: 'DELETE', credentials: 'same-origin', keepalive: true });
     } catch {
-      // Ignore cleanup errors on already-expired sessions
+      // Already-expired sessions require no cleanup.
     }
   }
 

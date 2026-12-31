@@ -68,9 +68,11 @@ try {
     'PASS  a fresh workspace offers the three evaluation actions on the desktop deep link',
   );
 
-  await id('eval-tab-comparison').click();
-  await visibleText('evaluation-empty-title', '还没有评测记录');
   assert.equal(await id('evaluation-comparison-panel').isVisible(), false);
+  await id('eval-tab-comparison').click();
+  await visibleText('run-comparison', '完成一次训练或评测后');
+  assert.equal(await id('evaluation-empty-title').isVisible(), false);
+  assert.equal(await id('evaluation-comparison-panel').isVisible(), true);
   await id('evaluation-empty-demo').click();
   await visibleText('telemetry-state', '演示');
   assert.equal(await id('eval-tab-run').getAttribute('aria-selected'), 'true');
@@ -164,6 +166,28 @@ try {
     ),
     true,
   );
+  // The compact chooser used to send every view back to simulation.
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const [route, tab, robot] of [
+    ['station/devices', 'station-tab-devices', 'originbot'],
+    ['deploy/preflight', 'deploy-tab-preflight', 'microduck'],
+    ['evaluate/comparison', 'eval-tab-comparison', 'custom'],
+    ['train/submit', 'train-tab-run', 'originbot'],
+  ]) {
+    await page.goto(new URL('#' + route, base).href);
+    await id(tab).waitFor();
+    await id('compact-robot-switch').click();
+    await page.locator('#desk-chooser [data-switch-sim-product="' + robot + '"]').click();
+    assert.equal(await id('topbar-product-select').inputValue(), robot);
+    assert.equal(new URL(page.url()).hash, '#' + route);
+    assert.equal(await id(tab).getAttribute('aria-selected'), 'true');
+    assert.ok(
+      await page.evaluate(
+        () => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth,
+      ),
+    );
+  }
+  console.log('PASS  switching robots retains the current workflow and tab on narrow screens');
   assert.deepEqual(writes, []);
   assert.deepEqual(pageErrors, []);
   console.log(

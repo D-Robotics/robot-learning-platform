@@ -23,6 +23,35 @@ const DR_KEYS = [
 ];
 for (const f of files) {
   const v = JSON.parse(fs.readFileSync(path.join('tasks', f)));
+  if (v.kind === 'dino-discovery') {
+    const adapter = JSON.parse(fs.readFileSync('adapters/rdkdino-explore-sim.json'));
+    if (
+      v.schemaVersion !== 1 ||
+      v.id !== 'rdkdino-motion-discovery' ||
+      f !== v.id + '.json' ||
+      v.adapterId !== 'rdkdino-explore-sim' ||
+      v.recommendedEngine !== 'microduck-rl' ||
+      v.observationAdapterId !== adapter.policy.observationAdapterId ||
+      v.actionAdapterId !== adapter.policy.actionAdapterId ||
+      adapter.policy.observationSize !== 61 ||
+      adapter.policy.actionSize !== 14 ||
+      v.physicsTimestepSeconds !== 0.005 ||
+      v.provenance?.mock !== true ||
+      v.qualityGate?.minSuccessRate !== 0.95 ||
+      !Array.isArray(v.evaluation) ||
+      ![
+        'sequenceSuccess',
+        'peakTilt',
+        'yawError',
+        'pitchError',
+        'rollError',
+        'dropErrorMm',
+        'headContacts',
+      ].every((k) => v.evaluation.includes(k))
+    )
+      throw Error(`${f}: invalid Dino simulation discovery contract`);
+    continue;
+  }
   if (v.kind === 'external-evaluation') {
     if (
       v.schemaVersion !== 1 ||

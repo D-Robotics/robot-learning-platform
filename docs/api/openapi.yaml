@@ -1279,6 +1279,25 @@ paths:
         "401": { $ref: "#/components/responses/AuthRequired" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { description: The specified round is no longer eligible for continuation. }
+  /api/v1/duck/motion-goals/preview:
+    post:
+      tags: [runs]
+      summary: Propose bounded simulation constraints for Dino without creating a run
+      operationId: previewDinoMotion
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [robotId, motionGoal]
+              properties:
+                robotId: {type: string, enum: [rdkdino]}
+                motionGoal: {type: string, maxLength: 180}
+      responses:
+        "200": { description: Simulation-only plan with a canonical goal, stages and acceptance criteria. No run is submitted. }
+        "400": { description: Unsupported motion or robot. }
+        "401": { $ref: "#/components/responses/AuthRequired" }
   /api/v1/duck/runs:
     get:
       tags: [runs]
@@ -5223,6 +5242,28 @@ paths:
         "404": { description: Blob not found. }
         "416": { description: Range not satisfiable. }
         "503": { description: Blob auth token not configured or too weak. }
+  /api/v1/duck/worker-queue/health:
+    post:
+      tags: [runs]
+      summary: Report the health of the dedicated outbound worker
+      description: Requires the worker queue bearer token and a configured runner pin. Health expires after 30 seconds.
+      operationId: reportWorkerQueueHealth
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ok, mock, engines]
+              properties:
+                ok: { type: boolean }
+                mock: { type: boolean, enum: [false] }
+                engines: { type: array, items: { type: string } }
+      responses:
+        "204": { description: Heartbeat accepted. }
+        "400": { description: Invalid worker health. }
+        "401": { description: Unauthorized. }
+        "503": { description: Queue credentials are not configured. }
   /api/v1/duck/worker-queue/claim:
     post:
       tags: [runs]

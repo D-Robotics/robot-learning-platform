@@ -42,6 +42,10 @@ function uiText(source, params) {
     ? configuredSeed
     : 7;
 
+  const embedded = window.self !== window.top && window.frameElement?.id === 'simulator-frame';
+  if (embedded) document.documentElement.classList.add('in-workbench');
+  let manual = embedded ? {linear:0, angular:0} : null;
+  let active = !embedded;
   let sessionId = null;
   let latestState = null;
   let running = true;
@@ -480,7 +484,7 @@ function uiText(source, params) {
     if (!forceFrame && Date.now() - lastFrameAt < FRAME_MS) return;
     try {
       await drawFrame();
-      if (forceFrame || Date.now() - lastDepthAt >= 300) {
+      if (!embedded && (forceFrame || Date.now() - lastDepthAt >= 300)) {
         await drawDepth();
         lastDepthAt = Date.now();
       }
@@ -508,13 +512,13 @@ function uiText(source, params) {
   }
 
   async function loop() {
-    if (!sessionId || loopBusy || document.visibilityState === 'hidden') return;
+    if (!active || !sessionId || loopBusy || document.visibilityState === 'hidden') return;
     loopBusy = true;
     try {
       let state = await api(`sessions/${sessionId}/state`);
-      if (running && !policySession) {
+      if (running && !policySession && active) {
         const previousState = state;
-        const command = computeCommand(state);
+        const command = manual || computeCommand(state);
         state = await api(`sessions/${sessionId}/cmd_vel`, {
           method: 'POST',
           body: JSON.stringify(command),
@@ -527,13 +531,14 @@ function uiText(source, params) {
       setEvent(uiText('MuJoCo 服务暂时不可用：{message}', { message: error.message }), 'warn');
     } finally {
       loopBusy = false;
-      if (sessionId && document.visibilityState !== 'hidden') {
+      if (active && sessionId && document.visibilityState !== 'hidden') {
         loopTimer = window.setTimeout(loop, LOOP_MS);
       }
     }
   }
 
   function setGoal(nextGoal, message = uiText('目标点已更新。')) {
+    manual = null;
     goal = {
       x: clamp(finite(nextGoal.x), -3.5, 3.5),
       y: clamp(finite(nextGoal.y), -3.5, 3.5),
@@ -817,6 +822,7 @@ function uiText(source, params) {
 
   $('reset').addEventListener('click', async () => {
     if (!sessionId) return;
+    if (embedded) manual = {linear:0, angular:0};
     try {
       const state = await api(`sessions/${sessionId}/reset`, { method: 'POST' });
       running = true;
@@ -877,6 +883,35 @@ function uiText(source, params) {
   // The recorder and diagnostics overlay consume this small compatibility
   // surface. It always reflects the latest MuJoCo state and exposes the
   // canonical OriginBot 8D observation / 2D twist action.
+  if (embedded) {
+    window.originbotControls = {
+      get ready() { return Boolean(sessionId && !policySession && !replayTrace); },
+      get pose() {
+        const {x,y} = positionOf(latestState);
+        return [x,y,yawOf(latestState)*180/Math.PI];
+      },
+      get automatic() { return !manual; },
+      setActive(value) {
+        active = value;
+        clearTimeout(loopTimer);
+        if (!active) manual = {linear:0,angular:0};
+        else if (!loopBusy) void loop();
+      },
+      drive(forward,left) {
+        if (!this.ready) return;
+        manual = {linear:clamp(forward,-1,1)*.3, angular:clamp(left,-1,1)};
+        if (forward || left) running = true;
+        updateTransport();
+      },
+      navigate() {
+        if (!this.ready) return;
+        manual = null;
+        running = true;
+        updateTransport();
+      },
+      reset() { if (this.ready) $('reset').click(); },
+    };
+  }
   window.rl = {
     buildObs: () => observationOf(latestState),
     get lastAction() { return actionOf(latestState); },
@@ -940,6 +975,7 @@ function uiText(source, params) {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
       if (loopTimer) window.clearTimeout(loopTimer);
+      if (embedded) manual = {linear:0,angular:0};
       loopTimer = null;
     } else if (sessionId && !loopBusy) {
       if (loopTimer) window.clearTimeout(loopTimer);

@@ -3,6 +3,7 @@
 import { t } from './t.mjs';
 
 const messages = {
+    '未收到有效的仿真会话编号': 'The simulator did not return a valid session ID.',
     '仿真请求失败 ({status})': 'Simulation request failed ({status})',
     'MuJoCo 物理步进中断': 'MuJoCo physics stepping stopped',
 };

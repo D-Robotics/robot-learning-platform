@@ -203,7 +203,12 @@ export function parseRunRequest(
   }
   const hasTraining = Object.prototype.hasOwnProperty.call(body, 'training');
   let training: Sim2RealTrainingSpec | undefined;
-  if (backend === 'robogo' || backend === 'local' || hasTraining) {
+  if (
+    backend === 'robogo' ||
+    backend === 'local' ||
+    hasTraining ||
+    taskId === 'rdkdino-motion-discovery'
+  ) {
     const trainingResult = normalizeTrainingSpec(
       hasTraining ? body.training : { profile: 'smoke' },
     );
@@ -217,6 +222,25 @@ export function parseRunRequest(
       };
     }
     training = trainingResult.spec;
+    if (taskId === 'rdkdino-motion-discovery' || training.motionGoal) {
+      if (
+        taskId !== 'rdkdino-motion-discovery' ||
+        !training.motionGoal ||
+        backend !== 'local' ||
+        body.resumeFrom != null ||
+        body.checkpoint != null ||
+        !body.computeResourceId ||
+        body.computeResourceId === 'auto'
+      ) {
+        return {
+          apiError: {
+            status: 400,
+            code: 'SIM2REAL_INVALID_TRAINING',
+            message: '请绑定真实的 Dino GPU 训练节点，并按原计划从头训练。',
+          },
+        };
+      }
+    }
     if (
       (taskId === 'originman-recovery' || training.originmanWorkshop) &&
       (taskId !== 'originman-recovery' ||
@@ -621,6 +645,15 @@ export async function dispatchRunBackend(input: {
     // A local-agent resource is deliberately browser-relayed. The platform
     // server cannot reach a user's 127.0.0.1, so reserve the run and let the
     // browser submit the normalized payload to the Agent instead.
+    if (
+      training?.motionGoal &&
+      (!selectedResource ||
+        selectedResource.resource.source !== 'server-runner' ||
+        selectedResource.resource.mock !== false ||
+        !selectedResource.resource.engines?.includes('microduck-rl'))
+    ) {
+      return { status: 'blocked', summary: '请先检测非模拟 microduck-rl 训练节点。' };
+    }
     if (selectedResource?.resource.source === 'local-agent') {
       return {
         status: 'queued',

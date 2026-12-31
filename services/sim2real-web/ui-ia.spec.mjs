@@ -82,10 +82,35 @@ for (const id of [
 }
 assert.match(html, /id="rdkdino-configure"/);
 const chooser = html.match(/<dialog id="desk-chooser"[\s\S]*?<\/dialog>/)?.[0] || '';
-for (const robot of ['rdkdino', 'originman', 'microduck']) {
+for (const robot of ['rdkdino', 'originman', 'microduck', 'originbot', 'custom']) {
   assert.ok(chooser.includes('data-switch-sim-product="' + robot + '"'));
 }
 assert.match(chooser, /method="dialog"/);
+for (const view of ['train', 'evaluate', 'station', 'deploy']) {
+  const section = html.split('data-view-section="' + view + '"')[1].split('data-view-section=')[0];
+  assert.match(
+    section,
+    /class="studio-view-subbar workflow-bar"[\s\S]*?data-workbench-model[\s\S]*?role="tablist"/,
+  );
+}
+assert.match(html, /id="studio-nav-real"[^>]*data-device-home="true"/);
+assert.match(html, /id="station-preflight-link"[^>]*data-flow-child="preflight"/);
+assert.match(html, /id="deploy-station-link"[^>]*data-flow-child="devices"/);
+assert.match(
+  html,
+  /class="standard-training"[\s\S]+id="training-register-model"[\s\S]+id="training-basic-settings"[\s\S]+id="training-config-submit"/,
+);
+assert.ok(html.indexOf('id="evaluation-empty-import"') < html.indexOf('id="evaluation-empty"'));
+assert.doesNotMatch(html, /(?:value|data-switch-sim-product)="rdk-duck(?:-x5)?"/);
+assert.match(
+  html,
+  /id="drive-toolbar"[\s\S]*?id="drive-model"[\s\S]*?id="drive-status"[\s\S]*?id="drive-recorder"[\s\S]*?id="drive-reset"/,
+);
+assert.deepEqual(
+  [...html.matchAll(/data-drive="(Key[WASD])"/g)].map((match) => match[1]),
+  ['KeyW', 'KeyA', 'KeyD', 'KeyS'],
+);
+assert.match(html, /id="drive-panel"[\s\S]*?data-drive="KeyW"[\s\S]*?id="drive-stop"/);
 assert.match(html, /id="desk-choose-open" aria-haspopup="dialog"/);
 assert.match(html, /id="dino-home-tasks"[^>]*role="group"/);
 assert.match(html, /id="reference-trainable-only"[^>]*aria-pressed="false"/);
@@ -1370,11 +1395,19 @@ for (const id of ['topbar-product-select', 'product-select']) {
   const options = html.split('id="' + id + '"')[1].split('</select>')[0];
   assert.deepEqual(
     [...options.matchAll(/value="([^"]+)"/g)].map((m) => m[1]),
-    ['originman', 'microduck', 'originbot', 'rdk-duck', 'rdkdino', 'custom'],
+    ['originman', 'microduck', 'originbot', 'rdkdino', 'custom'],
   );
 }
 assert.match(html, /id="originbot-compare-panel"/);
 assert.match(html, /id="originman-sim-switch-card"[\s\S]*?data-switch-sim-product="rdkdino"/);
+
+// Ordinary simulation opens the controllable studio. Explicit dance links keep the classroom.
+assert.match(app, /tools\.open = !classroom/);
+assert.match(html, /id="next-action-button"\s+type="button"\s+data-view-target="simulate"/);
+assert.match(html, /data-dance-preview class="studio-media-link"/);
+assert.match(html, /id="reference-jump-settings"[^>]*aria-controls="reference-settings"/);
+assert.match(html, /id="originman-open-live" aria-controls="originman-live-tools"/);
+assert.match(html, /id="originman-live-tools">[\s\S]*?id="originman-sim-studio"/);
 
 // Practice is a parallel path. Formal training and its records remain reachable.
 for (const id of [
@@ -1434,7 +1467,7 @@ assert.match(
 assert.match(html, /id="browser-lesson" aria-labelledby="lesson-title" hidden/);
 assert.match(
   html,
-  /class="rdkdino-extra">\s*<summary[^>]*>[^<]*<\/summary>[\s\S]*?id="rdkdino-physics-retry"/,
+  /id="rdkdino-control-card"[\s\S]*?id="rdkdino-physics-retry"[\s\S]*?class="rdkdino-extra">\s*<summary/,
 );
 assert.match(html, /id="lesson-status" role="status"/);
 assert.match(html, /id="lesson-seek" aria-label=/);

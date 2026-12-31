@@ -1,4 +1,5 @@
 import './originman-reference-comparison.js';
+import {clearPrimitiveReview,renderPrimitiveReview} from './dino-primitive-review.mjs';
 import { renderWalkOutcome, walkReviewAdvice } from './run-walk-outcome.mjs';
 import {commandStages,supportRows} from './world-study-view.mjs';
 import { renderModelHubLink } from './model-hub-link.mjs';
@@ -934,6 +935,16 @@ function renderVideo(document, location, run, runId) {
       : i18nText('回放生成后会校验策略与轨迹摘要，再显示本次视频。'));
 }
 
+// Contact exploration has stage-local counters. They are neither PPO iterations
+// nor measured success rates and must never appear as reward chart samples.
+export function dinoContactStage(run) {
+  if (run.status !== 'running' || run.taskId !== 'rdkdino-motion-discovery' ||
+      typeof run.training?.motionGoal!=='string' || !run.training.motionGoal.startsWith('U7:N:')) return null;
+  const match = /^Dino · (单脚换撑|动态迈步|坐地起身) · (动作探索|策略选优|风险补训|独立验收) (\d{1,5})\/(\d{1,5})$/.exec(run.summary);
+  if (!match || +match[4] < 1 || +match[3] > +match[4]) return null;
+  return { skill: match[1], phase: match[2], done: +match[3], total: +match[4], audit: match[2] === '独立验收' };
+}
+
 function renderLiveStage(document, run, queue, nowMs) {
   const stack = document.getElementById('reference-run-content') ?? document.getElementById('run-detail-content');
   const activeRun = isActiveStatus(run.status);
@@ -960,6 +971,7 @@ function renderLiveStage(document, run, queue, nowMs) {
   stage.hidden = !activeRun;
   stage.dataset.status = run.status ?? '';
   if (!activeRun) return;
+  const contact = dinoContactStage(run);
   const points = liveProgressPoints(run);
   const lastPoint = points.at(-1);
   const prevPoint = points.length >= 2 ? points.at(-2) : null;
@@ -988,17 +1000,17 @@ function renderLiveStage(document, run, queue, nowMs) {
   const completedSteps = doneIter > 0 && rolloutSteps
     ? Math.min(displayTargetSteps ?? Number.POSITIVE_INFINITY, doneIter * rolloutSteps)
     : 0;
-  const pct = progressPct(doneIter, totalIter);
+  const pct = contact ? (contact.done === 0 ? 0 : progressPct(contact.done, contact.total)) : progressPct(doneIter, totalIter);
   const summaryText = projectRunSummary(run);
   const isRendering = run.status === 'running' && /渲染|回放视频/.test(summaryText);
-  const isExporting = isRendering || (run.status === 'running' && totalIter > 0 && doneIter >= totalIter);
+  const isExporting = contact?.audit || isRendering || (run.status === 'running' && totalIter > 0 && doneIter >= totalIter);
 
   const states =
     run.status === 'queued' || run.status === 'ready'
       ? ['active', 'pending', 'pending', 'pending']
       : isExporting
         ? ['done', 'done', 'done', 'active']
-        : doneIter > 0
+        : contact || doneIter > 0
           ? ['done', 'done', 'active', 'pending']
           : ['done', 'active', 'pending', 'pending'];
   const stageIds = ['run-stage-queue', 'run-stage-init', 'run-stage-train', 'run-stage-export'];
@@ -1011,6 +1023,7 @@ function renderLiveStage(document, run, queue, nowMs) {
     /^[a-z0-9_-]{2,12}$/i.test(algo) ? i18nText('{value} 训练', { value: algo.toUpperCase() }) : i18nText('模型训练'),
     hasReplayFlow ? i18nText('评测与回放') : i18nText('评测与导出'),
   ];
+  if (contact) stageLabels[2] = i18nText('接触动作训练');
   stageIds.forEach((id, idx) => {
     const el = document.getElementById(id);
     if (!el) return;
@@ -1029,6 +1042,9 @@ function renderLiveStage(document, run, queue, nowMs) {
   } else if (run.status === 'cancelling') {
     text(document, 'run-live-headline', i18nText('正在停止本次训练'));
     text(document, 'run-live-badge', i18nText('等待 Worker 确认'));
+  } else if (contact) {
+    text(document, 'run-live-headline', contact.skill + ' · ' + contact.phase);
+    text(document, 'run-live-badge', contact.audit ? i18nText('物理复演中') : i18nText('当前阶段 {pct}%', { pct }));
   } else if (isRendering) {
     text(document, 'run-live-headline', i18nText('训练已完成 · 正在渲染仿真回放'));
     text(document, 'run-live-badge', i18nText('生成视频中'));
@@ -1063,12 +1079,14 @@ function renderLiveStage(document, run, queue, nowMs) {
 
   const cancelBtnForMsg = document.getElementById('run-live-cancel');
   if (cancelBtnForMsg?.dataset.confirming !== 'true') {
-    text(document, 'run-live-message', summaryText);
+    text(document, 'run-live-message', contact?.audit
+      ? i18nText('正在用两种仿真步长复核常规与压力环境中的完整动作。')
+      : summaryText);
   }
   text(
     document,
     'run-live-metric-iter',
-    doneIter > 0
+    contact ? (contact.audit ? i18nText('共 {total} 次复演', { total: contact.total }) : `${contact.done} / ${contact.total}`) : doneIter > 0
       ? totalIter > 0
         ? i18nText('第 {doneIter}/{totalIter} 轮 · {pct}%', { doneIter, totalIter, pct })
         : i18nText('第 {doneIter} 轮', { doneIter })
@@ -1104,7 +1122,7 @@ function renderLiveStage(document, run, queue, nowMs) {
     text(
       document,
       'run-live-metric-reward',
-      run.status === 'queued' || run.status === 'ready'
+      contact ? i18nText('未上报平均奖励') : run.status === 'queued' || run.status === 'ready'
         ? i18nText('启动后开始上报')
         : rolloutSteps
           ? i18nText('等待首轮 ({value} 步)', { value: rolloutSteps.toLocaleString('zh-CN') })
@@ -1177,9 +1195,9 @@ function updateSidebarSteps(document, run, hasVerifiedReplay) {
     if (run.status === 'queued' || run.status === 'ready') {
       stepProgress.textContent = i18nText('排队等待算力');
     } else if (run.status === 'running') {
-      stepProgress.textContent = lastPoint
+      stepProgress.textContent = dinoContactStage(run)?.phase ?? (lastPoint
         ? i18nText('训练中（第 {iteration}{value} 轮）', { iteration: lastPoint.iteration, value: totalIter > 0 ? '/' + totalIter : '' })
-        : i18nText('训练初始化中');
+        : i18nText('训练初始化中'));
     } else if (run.status === 'cancelling') {
       stepProgress.textContent = i18nText('正在取消训练');
     } else if (run.status === 'completed') {
@@ -1250,9 +1268,12 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
   }
   text(document, 'run-policy-sha', run.artifact?.sha256 ?? i18nText('尚未生成策略摘要'));
   const download = document.getElementById('run-policy-download');
+  const retained = artifactRetention?.state === 'retained'
+    ? artifactRetention.sha256 === run.artifact?.sha256 && artifactRetention.bytes > 0
+    : artifactRetention?.state == null && artifactRetention?.available === true;
   const canDownload = run.status === 'completed' && run.backend === 'local' && !run.mock &&
     !referenceEvidenceMismatch(run) &&
-    Boolean(run.externalRunId || artifactRetention?.available) &&
+    Boolean(run.externalRunId || retained) &&
     run.artifact?.format?.toLowerCase() === 'onnx' &&
     SHA256_PATTERN.test(run.artifact.sha256 ?? '');
   const artifactSummary = document.getElementById('run-artifact-summary');
@@ -1261,7 +1282,7 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
     artifactSummary.hidden = !hasArtifact;
     if (hasArtifact) {
       const sizeKb = Number.isFinite(run.artifact.sizeBytes) ? `${(run.artifact.sizeBytes / 1024).toFixed(1)} KB` : '';
-      const retentionLabel = artifactRetention?.available ? i18nText('平台已归档（离线可下）') : run.externalRunId ? i18nText('可从训练节点下载') : '';
+      const retentionLabel = retained ? i18nText('平台已归档（离线可下）') : run.externalRunId ? i18nText('可从训练节点下载') : '';
       const regCount = Array.isArray(artifactRegistry) && artifactRegistry.length ? i18nText('制品库 {artifactRegistryLength} 条记录', { artifactRegistryLength: artifactRegistry.length }) : '';
       artifactSummary.textContent = [
         i18nText('交付制品：{value}', { value: String(run.artifact.format || 'ONNX').toUpperCase() }),
@@ -1276,6 +1297,8 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
     download.href = new URL(`./api/sim2real/runs/${encodeURIComponent(runId)}/artifact`, location.href).href;
     const label = tracking ? referencePolicyLabel(reference) : '';
     download.textContent = label ? i18nText('下载{label} ONNX', { label }) : i18nText('下载本次 ONNX 策略');
+    if (retained && run.taskId === 'rdkdino-motion-discovery' && run.training?.motionGoal?.startsWith('U7:N:'))
+      download.textContent += ' · ' + i18nText('平台已归档（离线可下）');
   } else {
     download.removeAttribute('href');
   }
@@ -1598,6 +1621,7 @@ function renderRun(document, location, run, runId, evidenceIssue, artifactRegist
         : checked.passed === true ? i18nText('总评 · 通过直行复验') : i18nText('总评 · 未通过直行复验'));
   }
   updateSidebarSteps(document, run, hasVerifiedReplay || walkReady);
+  renderPrimitiveReview(document, run, !evidenceMessage && support.length > 1, () => updateSidebarSteps(document, run, true));
   text(document, 'run-connection-status', isActiveStatus(run.status) ? i18nText('实时监控中 · 自动刷新') : i18nText('已同步'));
   const view = document.defaultView;
   if (view) {
@@ -1774,6 +1798,7 @@ export async function startRunDetail({
   shareButton?.addEventListener('click', shareRun);
   const draft = document.getElementById('run-review-draft');
   function syncReview(run) {
+    if (!run) clearPrimitiveReview(document);
     const robot = run?.productId || ['originman','rdkdino'].find(id => run?.taskId?.startsWith(id + '-'));
     const desk = ['rdkdino', 'originman'].includes(robot);
     document.body.classList.toggle('desk-result', desk);
@@ -3601,6 +3626,8 @@ export async function startRunDetail({
       }
       const run = payload?.run;
       if (!run || run.id !== runId) {
+        if (detailContent) detailContent.hidden = true;
+        lastRun = undefined;
         syncReview(null);
         active = false;
         throw new Error(i18nText('平台返回的运行记录与链接中的 Run ID 不一致。'));
@@ -3688,6 +3715,7 @@ export async function startRunDetail({
     requestUrl,
     dispose() {
       disposed = true;
+      clearPrimitiveReview(document);
       if (timer !== null) clearTimeoutImpl(timer);
       timer = null;
       document.removeEventListener('visibilitychange', onVisibility);

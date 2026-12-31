@@ -4,7 +4,7 @@
   "displayName": "RDKDino 双足恐龙机器人",
   "description": "14 执行器双足恐龙机器人。仿真模型、执行器标定与任务以 Hiwonder 开源的 rdkdino_rl（mjlab：14 hinge 关节、BAM 舵机标定、61D 观测/14 路动作、50 Hz）为准，平台不随包分发模型。",
   "form": "legged",
-  "adapters": ["rdkdino", "rdkdino-visuomotor-85d"],
+  "adapters": ["rdkdino", "rdkdino-visuomotor-85d", "rdkdino-explore-sim"],
   "integration": {
     "kind": "core"
   },
@@ -23,7 +23,8 @@
     "rdkdino-kick",
     "rdkdino-recover",
     "rdkdino-amp-natural-gait",
-    "rdkdino-visuomotor-85d"
+    "rdkdino-visuomotor-85d",
+    "rdkdino-motion-discovery"
   ],
   "engines": ["microduck-rl"],
   "training": {

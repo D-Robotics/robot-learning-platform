@@ -16,6 +16,7 @@ try {
   const button = (name) => page.getByRole('button', { name, exact: true });
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(new URL('?robot=originman#simulate/simulate', root).href);
+  await page.locator('#drive-lesson').click();
   const front = page.locator('#studio-dance-3d [data-view-angle="0"]');
   await front.click();
   // The view controls must be usable even while a new motion is arriving.
@@ -45,7 +46,8 @@ try {
   await page.locator('#originman-open-live').click();
   const canvas = page.locator('#originman-live-tools .originman-sim-canvas');
   await canvas.waitFor();
-  const record = page.locator('#originman-live-tools').getByRole('button', { name: /开始录制/ });
+  await page.locator('#drive-pad [data-drive="KeyW"]:enabled').waitFor();
+  const record = page.locator('#drive-recorder').getByRole('button', { name: /开始录制/ });
   const bounds = await record.boundingBox();
   assert.ok(bounds && bounds.y >= 0 && bounds.y + bounds.height <= 720);
   assert.equal(await page.locator('#originman-open-live').isVisible(), false);
@@ -75,7 +77,7 @@ try {
     ),
   );
   assert.deepEqual(scroll, [true, false]);
-  await page.locator('#originman-live-tools summary').first().click();
+  await page.locator('#drive-lesson').click();
   assert.equal(await front.getAttribute('aria-pressed'), 'true');
   await page.locator('#practice-dance').click();
   assert.equal(await lesson('motion').inputValue(), 'alternating-knee-lift');
@@ -138,7 +140,7 @@ try {
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto(new URL('?robot=rdkdino#simulate/simulate', root).href);
   const recorder = page.locator('#rdkdino-record-toggle');
-  const forward = page.locator('[data-rdkdino-drive="forward"]:enabled');
+  const forward = page.locator('#drive-pad [data-drive="KeyW"]:enabled');
   await page.locator('#practice-walk-hint').waitFor();
   assert.match(await page.locator('#practice-walk-hint').textContent(), /内置示范.*录制/);
   await forward.click();
@@ -249,13 +251,14 @@ try {
   assert.equal(await lesson('details').getAttribute('open'), null);
 
   await page.goto(new URL('?robot=originman#simulate/simulate', root).href);
-  const free = page.locator('#originman-open-live');
-  await free.click();
+  await page.locator('#drive-pad [data-drive="KeyW"]:enabled').waitFor();
   await page.locator('[data-originman-gesture="wave-right"]:visible').click();
-  const waving = page.getByText(/正在执行：右手挥手/).first();
+  const waving = (await page.locator('#drive-status').innerText()).includes('MuJoCo')
+    ? page.locator('.originman-sim-hud-pill').filter({ hasText: /右手挥手/ })
+    : page.getByText(/正在执行：右手挥手/).first();
   await waving.waitFor();
   await waving.waitFor({ state: 'hidden', timeout: 9000 });
-  await page.locator('#originman-live-tools > summary').click();
+  await page.locator('#drive-lesson').click();
   await page.locator('[data-dance-studio-motion="single-arm-wave"]').click();
   await front.click();
   const side = page.locator('.lesson-stage .wave-profile canvas');
@@ -381,6 +384,7 @@ try {
   });
   await page.goto(new URL('?robot=rdkdino#simulate/simulate', root).href);
   await page.locator('#rdkdino-record-toggle:enabled').waitFor();
+  assert.ok(await page.locator('#drive-pad [data-drive="KeyW"]').isEnabled());
   assert.equal(creates, 0, 'a full simulator should not be asked to allocate a session');
   const badge = page.locator('#rdkdino-physics-badge');
   assert.match(await badge.innerText(), /演示/);
@@ -400,7 +404,8 @@ try {
   await page.locator('#rdkdino-record-toggle:enabled').waitFor();
   assert.equal(creates, 0);
   capacity = true;
-  await page.locator('#rdkdino-physics-badge[data-state="physics"]').waitFor();
+  await page.locator('#rdkdino-physics-badge[data-state="physics"]').waitFor({ state: 'attached' });
+  await page.locator('#drive-status').filter({ hasText: 'MuJoCo' }).waitFor();
   assert.equal(creates, 1);
   await page.locator('#practice-walk').click();
   await button('开始训练').waitFor();
@@ -410,7 +415,8 @@ try {
   await page.goto(new URL('?robot=rdkdino#simulate/simulate', root).href);
   await page.locator('#rdkdino-record-toggle:enabled').waitFor();
   assert.match(await badge.innerText(), /演示/);
-  await page.locator('#rdkdino-physics-badge[data-state="physics"]').waitFor();
+  await page.locator('#rdkdino-physics-badge[data-state="physics"]').waitFor({ state: 'attached' });
+  await page.locator('#drive-status').filter({ hasText: 'MuJoCo' }).waitFor();
   assert.equal(creates, 3, 'a lost race recovers with a single background retry');
   assert.deepEqual(errors, []);
   console.log('PASS · paired lesson replay, source switching, reduced motion and narrow screen');

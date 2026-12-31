@@ -5,7 +5,6 @@
   const messages = {
     'OriginMan · 人形机器人': 'OriginMan · Humanoid robot',
     'OriginMan 人形机器人': 'OriginMan humanoid robot',
-    'RDK X5 + 配件套件': 'RDK X5 + accessory kit',
     'RDKDino · 双足恐龙机器人': 'RDKDino · Bipedal dinosaur robot',
     'RDKDino 14 舵机双足机器人': 'RDKDino 14-servo bipedal robot',
     '通用 RDK 设备': 'Generic RDK device',
@@ -85,7 +84,6 @@
     '基础动作': 'Basic motions',
     '循环策略 · 引擎侧场景': 'Recurrent policy · engine-side scene',
     '足球 · 引擎侧场景': 'Soccer · engine-side scene',
-    '暂无 RDK Duck 模型 · 请导入 manifest': 'No RDK Duck model yet · Import a manifest',
     '暂无 OriginBot 模型 · 请导入 manifest': 'No OriginBot model yet · Import a manifest',
     '暂无 RDKDino 模型 · 可在仿真视图直接发起训练': 'No RDKDino model yet · start training from the simulation view',
     '暂无模型': 'No model yet',
