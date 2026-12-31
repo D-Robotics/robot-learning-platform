@@ -28,7 +28,7 @@ describe('validateRewardDesign', () => {
       'rdkdino',
       'rdkdino-standup-supine',
       { self_collisions: { weight: -12 }, body_ang_vel: { weight: -0.05 } },
-      { push_magnitude: { params: { max_push: 0.6 } } },
+      { action_rate_weight: { params: { weight_stages: [{ step: 0, weight: -0.1 }] } } },
     );
     expect(result.ok).toBe(true);
     expect(result.errors).toEqual([]);
@@ -61,4 +61,15 @@ describe('validateRewardDesign', () => {
     );
     expect(outOfRange.ok).toBe(false);
   });
+});
+
+it('rejects unsupported course inputs before suggesting a run', () => {
+  for (const overrides of [
+    { push_magnitude: { params: { max_push: 0.6 } } },
+    { action_rate_weight: { weight: -0.5 } },
+  ]) {
+    expect(validateRewardDesign('rdkdino', 'rdkdino-standup-supine', undefined, overrides).ok).toBe(
+      false,
+    );
+  }
 });

@@ -360,7 +360,8 @@ export const REWARD_DESIGN_TOOL = {
       },
       curriculumOverrides: {
         type: 'object',
-        description: '可选：课程项覆盖，形如 {push_magnitude:{params:{max_push:0.6}}}。',
+        description:
+          '可选：课程项覆盖，形如 {action_rate_weight:{params:{weight_stages:[{step:0,weight:-0.1}]}}}。',
       },
     },
     required: ['robotId', 'taskId'],

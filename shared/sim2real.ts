@@ -1240,10 +1240,18 @@ export function normalizeRewardOverrides(
       return undefined;
     }
     const termSpec = spec as Record<string, unknown>;
+    if (Object.keys(termSpec).some((key) => key !== 'weight' && key !== 'params')) {
+      errors.push(`${label}.${term} only accepts weight and params`);
+      return undefined;
+    }
     const clean: Sim2RealRewardTermOverride = {};
     if (termSpec.weight !== undefined) {
-      const weight = Number(termSpec.weight);
-      if (!Number.isFinite(weight) || Math.abs(weight) > REWARD_WEIGHT_LIMIT) {
+      const weight = termSpec.weight;
+      if (
+        typeof weight !== 'number' ||
+        !Number.isFinite(weight) ||
+        Math.abs(weight) > REWARD_WEIGHT_LIMIT
+      ) {
         errors.push(
           `${label}.${term}.weight must be a finite number within ±${REWARD_WEIGHT_LIMIT}`,
         );

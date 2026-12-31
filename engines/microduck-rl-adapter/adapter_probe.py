@@ -328,7 +328,7 @@ def reward_override_probe(module) -> dict:
                     ]
                 }
             },
-            "push_magnitude": {"params": {"max_push": 0.8}},
+            "action_rate_weight": {"params": {"weight_stages": [{"step": 0, "weight": -0.1}]}},
         },
     }
     # The adapter logs to stdout; capture that noise so the probe's JSON stays clean.

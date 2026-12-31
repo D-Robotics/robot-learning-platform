@@ -215,7 +215,9 @@ assert.ok(
     '0.5',
   ),
 );
-assert.ok(hasFlag(ov.basic, '--env.curriculum.push-magnitude.params.max-push', '0.8'));
+assert.ok(
+  hasFlag(ov.basic, '--env.curriculum.action-rate-weight.params.weight-stages.0.weight', '-0.1'),
+);
 // Request-level design wins over the task-pack default.
 assert.deepEqual(ov.precedence, ['--env.rewards.body-ang-vel.weight', '-0.2']);
 // Task-pack default applies when the request carries no override.

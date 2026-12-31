@@ -93,6 +93,28 @@ describe('deployment release evidence', () => {
     });
   });
 
+  it.each(['canary', 'live'] as const)('keeps simulation-only motion out of %s plans', (mode) => {
+    const evidence = { mode, modelId: 'model-1' };
+    const training = {
+      profile: 'smoke' as const,
+      numEnvs: 1,
+      maxIterations: 5,
+      video: false,
+      motionGoal: 'U7:N:step,30',
+    };
+    for (const candidate of [
+      run({ taskId: 'rdkdino-motion-discovery', taskEvaluation: undefined }),
+      run({ training }),
+    ]) {
+      const verdict = validateRunForDeployment({ ...evidence, run: candidate });
+      expect(verdict.passed).toBe(false);
+      expect(verdict.errors).toContain('motion exploration is simulation-only');
+      expect(
+        validateRunForDeployment({ ...evidence, mode: 'preflight', run: candidate }).passed,
+      ).toBe(true);
+    }
+  });
+
   it('accepts a real completed artifact only after recomputing the Task-Pack gate', () => {
     const verdict = validateRunForDeployment({
       mode: 'canary',

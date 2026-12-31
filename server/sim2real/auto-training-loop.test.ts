@@ -83,9 +83,10 @@ describe('planAutoTrainingIteration', () => {
     expect(plan.action).toBe('retrain');
     if (plan.action === 'retrain') {
       expect(plan.diagnosis).toContain('摔倒率');
-      // base -5 plus a -2 delta = -7
-      expect(plan.training.rewardOverrides?.self_collisions?.weight).toBe(-7);
-      expect(plan.training.curriculumOverrides?.push_magnitude?.params?.max_push).toBeLessThan(1.0);
+      // Apply the adjustment to the caller’s current weight.
+      expect(plan.training.rewardOverrides?.self_collisions?.weight).toBe(-5.5);
+      expect(plan.training.rewardOverrides?.body_ang_vel?.weight).toBeCloseTo(-0.045);
+      expect(plan.training.curriculumOverrides).toBeUndefined();
     }
   });
   it('trains longer and sharpens the goal when not falling but not succeeding', () => {
@@ -97,7 +98,9 @@ describe('planAutoTrainingIteration', () => {
     expect(plan.action).toBe('retrain');
     if (plan.action === 'retrain') {
       expect(plan.training.maxIterations).toBe(1500);
-      expect(plan.training.rewardOverrides?.upright_sharp?.weight).toBe(1);
+      expect(plan.training.rewardOverrides?.height_stand?.weight).toBe(1.25);
+      expect(plan.training.rewardOverrides?.gentle_rise?.weight).toBeCloseTo(0.006);
+      expect(plan.training.rewardOverrides?.upright_sharp).toBeUndefined();
     }
   });
   it('respects the confidence lower bound in the gate', () => {
@@ -109,4 +112,19 @@ describe('planAutoTrainingIteration', () => {
     });
     expect(plan.action).toBe('retrain');
   });
+});
+
+it('preserves user stages and diagnoses a failed confidence bound separately', () => {
+  const curriculumOverrides = {
+    upright_sharp_weight: { params: { weight_stages: [{ step: 0, weight: 2 }] } },
+  };
+  const plan = planAutoTrainingIteration({
+    ...base,
+    iteration: 1,
+    baseTraining: { ...base.baseTraining, curriculumOverrides },
+    qualityGate: { minSuccessRate: 0.8, ciLowerBound: 0.7 },
+    evaluation: { successRate: 0.9, fallRate: 0.1, ciLowerBound: 0.6 },
+  });
+  expect(plan).toMatchObject({ action: 'retrain', training: { curriculumOverrides } });
+  if (plan.action === 'retrain') expect(plan.diagnosis).toContain('置信下界');
 });

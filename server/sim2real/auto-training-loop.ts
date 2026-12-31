@@ -92,10 +92,12 @@ function clampWeight(value: number): number {
 function mergedReward(
   base: Sim2RealRewardOverrides | undefined,
   deltas: Record<string, number>,
+  defaults: Map<string, number | undefined>,
 ): Sim2RealRewardOverrides {
   const out: Sim2RealRewardOverrides = { ...(base ?? {}) };
   for (const [term, delta] of Object.entries(deltas)) {
-    const current = out[term]?.weight ?? 0;
+    const current = out[term]?.weight ?? defaults.get(term);
+    if (current == null) continue;
     out[term] = { ...(out[term] ?? {}), weight: clampWeight(current + delta) };
   }
   return out;
@@ -169,10 +171,7 @@ export function planAutoTrainingIteration(input: AutoTrainingIterationInput): Au
 
   // Diagnose and adjust on catalog-verified terms only.
   const catalog = rewardDesignCatalog(robotId, taskId);
-  const rewardNames = new Set(catalog.rewardTerms.map((t) => t.name));
-  const curriculumNames = new Set(catalog.curriculumTerms.map((t) => t.name));
-  const deltas: Record<string, number> = {};
-  let diagnosis: string;
+  const defaults = new Map(catalog.rewardTerms.map((t) => [t.name, t.observedDefaultWeight]));
   const profile = baseTraining.profile ?? 'smoke';
   let nextIterations =
     baseTraining.maxIterations ??
@@ -180,45 +179,31 @@ export function planAutoTrainingIteration(input: AutoTrainingIterationInput): Au
       ? MICRODUCK_TRAINING_PROFILES[profile as keyof typeof MICRODUCK_TRAINING_PROFILES]
           .maxIterations
       : MICRODUCK_TRAINING_PROFILES.smoke.maxIterations);
-  let curriculumOverrides = baseTraining.curriculumOverrides;
-
-  if (fallRate > maxFallRate) {
-    // Falling too much → strengthen stability penalties, ease external push.
-    diagnosis = `摔倒率 ${fallRate} 超上限 ${maxFallRate}：加大稳定惩罚、降低扰动课程。`;
-    if (rewardNames.has('self_collisions')) deltas.self_collisions = -2;
-    if (rewardNames.has('body_ang_vel')) deltas.body_ang_vel = -0.02;
-    if (rewardNames.has('joint_torque_rate_l2')) deltas.joint_torque_rate_l2 = -0.001;
-    if (curriculumNames.has('push_magnitude')) {
-      const basePush =
-        (baseTraining.curriculumOverrides?.push_magnitude?.params?.max_push as number) ?? 1.0;
-      curriculumOverrides = {
-        ...(curriculumOverrides ?? {}),
-        push_magnitude: {
-          ...curriculumOverrides?.push_magnitude,
-          params: {
-            ...curriculumOverrides?.push_magnitude?.params,
-            max_push: Math.max(0.1, basePush * 0.7),
-          },
-        },
-      };
-    }
+  let diagnosis: string;
+  const deltas: Record<string, number> = {};
+  if (fallRate > maxFallRate && catalog.catalogVerified) {
+    diagnosis = `摔倒率 ${fallRate} 超过 ${maxFallRate}，加强自碰撞和躯干晃动惩罚。`;
+    deltas.self_collisions = -0.5;
+    deltas.body_ang_vel = -0.02;
   } else {
-    // Not falling but not succeeding → train longer and sharpen the goal reward.
-    diagnosis =
-      `成功率 ${successRate} 未达门 ${qualityGate.minSuccessRate}（摔倒率 ${fallRate} 正常）：` +
-      '增加迭代并锐化直立/站立目标奖励。';
-    nextIterations = Math.max(
-      nextIterations,
-      Math.min(MAX_ITERATION_CAP, Math.round(nextIterations * 1.5)),
-    );
-    if (rewardNames.has('upright_sharp')) deltas.upright_sharp = 1;
-    if (rewardNames.has('height_stand')) deltas.height_stand = 1;
-    if (rewardNames.has('gentle_rise')) deltas.gentle_rise = 0.5;
+    const reason =
+      fallRate > maxFallRate
+        ? `摔倒率 ${fallRate} 超过 ${maxFallRate}`
+        : successRate < qualityGate.minSuccessRate
+          ? `成功率 ${successRate} 低于 ${qualityGate.minSuccessRate}`
+          : `成功率置信下界 ${evaluation.ciLowerBound} 低于 ${qualityGate.ciLowerBound}`;
+    const increased = Math.min(MAX_ITERATION_CAP, Math.round(nextIterations * 1.5));
+    diagnosis = reason + (increased > nextIterations ? '，增加训练迭代。' : '，保持迭代数。');
+    nextIterations = Math.max(increased, nextIterations);
+    if (catalog.catalogVerified) {
+      // The upstream curriculum rewrites upright_sharp on step zero.
+      // Only adjust non-scheduled terms and retain all user-defined stages.
+      deltas.height_stand = 0.25;
+      deltas.gentle_rise = 0.001;
+      diagnosis += '加强站立高度与平缓起身奖励。';
+    }
   }
-
-  const rewardOverrides = mergedReward(baseTraining.rewardOverrides, deltas);
-  if (!Object.keys(deltas).length)
-    diagnosis = '质量门未通过。当前目录没有对应的可调奖励项，保留原有奖励。';
+  const rewardOverrides = mergedReward(baseTraining.rewardOverrides, deltas, defaults);
   return {
     action: 'retrain',
     iteration,
@@ -227,8 +212,7 @@ export function planAutoTrainingIteration(input: AutoTrainingIterationInput): Au
     training: {
       ...baseTraining,
       maxIterations: nextIterations,
-      rewardOverrides,
-      ...(curriculumOverrides ? { curriculumOverrides } : {}),
+      ...(Object.keys(rewardOverrides).length ? { rewardOverrides } : {}),
     },
   };
 }

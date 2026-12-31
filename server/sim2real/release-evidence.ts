@@ -57,6 +57,11 @@ export function validateRunForDeployment(input: {
   const artifactDigestPresent = /^[a-f0-9]{64}$/i.test(String(run.artifact?.sha256 ?? ''));
   const errors: string[] = [];
 
+  // Exploration plans can never authorize a device rollout, even if a worker
+  // returns an otherwise valid artifact and reports it as deployable.
+  const simulationOnly =
+    run.taskId === 'rdkdino-motion-discovery' || run.training?.motionGoal !== undefined;
+  if (simulationOnly) errors.push('motion exploration is simulation-only');
   if (!sameModel) errors.push('training run belongs to a different model');
   if (!completed) errors.push('training run is not completed');
   if (!realRunner) errors.push('training run did not come from a real local/RoboGo runner');
@@ -68,6 +73,7 @@ export function validateRunForDeployment(input: {
 
   const checks: Record<string, boolean | string | number | null> = {
     runFound: true,
+    simulationOnly,
     sameModel,
     completed,
     realRunner,

@@ -63,6 +63,7 @@ const RDKDINO_SUPINE_REWARD_TERMS: RewardTermDescriptor[] = [
   },
   {
     name: 'gentle_rise',
+    observedDefaultWeight: 0.005,
     kind: 'reward',
     label: '平缓起身奖励',
     description: '鼓励平滑、低冲击的起身过程。',
@@ -87,6 +88,7 @@ const RDKDINO_SUPINE_REWARD_TERMS: RewardTermDescriptor[] = [
   },
   {
     name: 'height_stand',
+    observedDefaultWeight: 1,
     kind: 'reward',
     label: '站立高度奖励',
     description: '鼓励达到站立根高。',
@@ -129,6 +131,7 @@ const RDKDINO_SUPINE_REWARD_TERMS: RewardTermDescriptor[] = [
   },
   {
     name: 'self_collisions',
+    observedDefaultWeight: -1,
     kind: 'penalty',
     label: '自碰撞惩罚',
     description: '惩罚连杆自碰撞；越负越避碰。',
@@ -147,9 +150,10 @@ const RDKDINO_SUPINE_REWARD_TERMS: RewardTermDescriptor[] = [
   },
   {
     name: 'upright_sharp',
+    observedDefaultWeight: 1.5,
     kind: 'reward',
     label: '直立锐化奖励',
-    description: '接近完全直立时给更陡奖励。',
+    description: '由 upright_sharp_weight 课程分阶段调整，单独修改初值会被课程覆盖。',
   },
 ];
 
@@ -192,7 +196,7 @@ const RDKDINO_SUPINE_CURRICULUM_TERMS: CurriculumTermDescriptor[] = [
   {
     name: 'push_magnitude',
     label: '推力扰动课程',
-    description: '逐步加大外部推力扰动（max_push）。',
+    description: '按 push_stages 设置扰动阶段及速度范围。',
   },
   {
     name: 'standing_composite_weight',
@@ -255,7 +259,19 @@ export function validateRewardDesign(
   const curriculum = normalizeRewardOverrides(curriculumOverrides, 'curriculumOverrides', errors);
   const catalog = rewardDesignCatalog(robotId, taskId);
   const unknownTerms: string[] = [];
+  if (
+    !catalog.catalogVerified &&
+    (Object.keys(reward ?? {}).length || Object.keys(curriculum ?? {}).length)
+  ) {
+    errors.push('机型与任务没有已核实的奖励目录，不能确认覆盖项有效。');
+  }
   if (catalog.catalogVerified) {
+    if (curriculum?.push_magnitude?.params?.max_push !== undefined)
+      errors.push('push_magnitude 使用 push_stages，不支持 max_push。');
+    for (const [name, term] of Object.entries(curriculum ?? {})) {
+      if (term.weight !== undefined)
+        errors.push(`curriculumOverrides.${name} 请通过 params 设置课程阶段，不支持顶层 weight。`);
+    }
     const rewardNames = new Set(catalog.rewardTerms.map((t) => t.name));
     const curriculumNames = new Set(catalog.curriculumTerms.map((t) => t.name));
     for (const term of Object.keys(reward ?? {})) {

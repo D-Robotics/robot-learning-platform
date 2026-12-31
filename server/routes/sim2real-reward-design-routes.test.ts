@@ -65,7 +65,9 @@ test('reward-design and auto-training-plan are pure, owner-gated and never submi
       robotId,
       taskId,
       rewardOverrides: { self_collisions: { weight: -8 }, upright_sharp: { weight: 3 } },
-      curriculumOverrides: { push_magnitude: { params: { max_push: 0.6 } } },
+      curriculumOverrides: {
+        action_rate_weight: { params: { weight_stages: [{ step: 0, weight: -0.1 }] } },
+      },
     });
     assert.equal(designStatus, 200);
     assert.equal(design.ok, true);
@@ -80,7 +82,7 @@ test('reward-design and auto-training-plan are pure, owner-gated and never submi
       upright_sharp: { weight: 3 },
     });
     assert.deepEqual(design.design.curriculumOverrides, {
-      push_magnitude: { params: { max_push: 0.6 } },
+      action_rate_weight: { params: { weight_stages: [{ step: 0, weight: -0.1 }] } },
     });
 
     // An unknown term on a verified catalog is rejected, not half-landed.
@@ -157,7 +159,7 @@ test('reward-design and auto-training-plan are pure, owner-gated and never submi
     assert.equal(retrain.plan.action, 'retrain');
     assert.equal(retrain.plan.iteration, 1);
     assert.equal(retrain.plan.training.maxIterations, 150);
-    assert.equal(retrain.plan.training.rewardOverrides.upright_sharp.weight, 1);
+    assert.equal(retrain.plan.training.rewardOverrides.height_stand.weight, 1.25);
 
     // Excessive falling strengthens stability penalties on verified terms only.
     const [, falling] = await call('/auto-training-plan', {
@@ -170,7 +172,7 @@ test('reward-design and auto-training-plan are pure, owner-gated and never submi
       baseTraining: { profile: 'smoke' },
     });
     assert.equal(falling.plan.action, 'retrain');
-    assert.equal(falling.plan.training.rewardOverrides.self_collisions.weight, -2);
+    assert.equal(falling.plan.training.rewardOverrides.self_collisions.weight, -1.5);
 
     // The round budget is honored.
     const [, maxRounds] = await call('/auto-training-plan', {
@@ -198,6 +200,7 @@ test('reward-design and auto-training-plan are pure, owner-gated and never submi
       { maxRounds: 6 },
       { iteration: 4, maxRounds: 2 },
       { baseTraining: { maxIterations: -1 } },
+      { baseTraining: { curriculumOverrides: { push_magnitude: { params: { max_push: 0.7 } } } } },
       { baseTraining: { rewardOverrides: { misspelled: { weight: 3 } } } },
     ]) {
       assert.equal((await call('/auto-training-plan', { robotId, taskId, ...invalid }))[0], 400);
