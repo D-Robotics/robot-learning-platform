@@ -107,13 +107,14 @@ async function harness(
     kinematics?: unknown;
     glb?: Buffer | null;
     env?: NodeJS.ProcessEnv;
+    privateParent?: boolean;
     summaryViewer?: string;
   } = {},
 ): Promise<Harness> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'rdk-robot-display-'));
   roots.push(root);
   const packDir = path.join(root, 'packs', 'displaybot');
-  const checkout = path.join(root, 'checkout');
+  const checkout = path.join(root, options.privateParent ? '.rdk-lab' : '', 'checkout');
   const displayDir = path.join(checkout, DISPLAY_ROOT);
   const home = path.join(root, 'home');
   await writeJson(path.join(packDir, 'pack.json'), packManifest(options.display));
@@ -349,6 +350,13 @@ describe('robot display routes — manifest', () => {
 });
 
 describe('robot display routes — GLB stream', () => {
+  it('serves the resolved GLB from a checkout under the private Agent directory', async () => {
+    const { request } = await harness({ privateParent: true });
+    const response = await request(glbPath);
+    expect(response.status).toBe(200);
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(GLB_BYTES);
+  });
+
   it('streams the GLB with digest ETag and honours If-None-Match', async () => {
     const { request } = await harness();
     const first = await request(glbPath);

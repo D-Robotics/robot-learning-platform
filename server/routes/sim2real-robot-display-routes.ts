@@ -633,8 +633,11 @@ export function registerSim2RealRobotDisplayRoutes(
       }
       await new Promise<void>((resolve, reject) => {
         response.sendFile(
-          resolution.assets.glbPath,
+          // Only the checked asset name is relative. Express should not
+          // reject a valid checkout just because its parent is ~/.rdk-lab.
+          path.basename(resolution.assets.glbPath),
           {
+            root: path.dirname(resolution.assets.glbPath),
             etag: false,
             lastModified: false,
             cacheControl: false,
