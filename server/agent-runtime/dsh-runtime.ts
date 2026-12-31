@@ -159,9 +159,32 @@ export async function createDshRuntime(options: DshRuntimeOptions): Promise<Cont
     deepseekOptions.models = [
       ...catalog.filter((entry) => !visionModels.includes(String(entry?.id))),
       ...visionModels.map((id): DeepSeekLlm.DeepSeekCatalogModel => ({
+        ...catalog.find((entry) => entry.id === id),
         id,
         inputModalities: ['text', 'image'],
       })),
+    ];
+  }
+  // The SDK otherwise sends 256,000 tokens, which the Qwen gateway rejects
+  // before it can invoke any review tools. Preserve stricter caller limits.
+  const reviewModel = 'qwen3.6-plus';
+  if (
+    deepseekOptions.baseURL &&
+    (resolveDshModel() === reviewModel || visionModels.includes(reviewModel))
+  ) {
+    const models = deepseekOptions.models ?? [];
+    const entry = models.find((model) => model.id === reviewModel);
+    deepseekOptions.models = [
+      ...models.filter((model) => model.id !== reviewModel),
+      {
+        ...entry,
+        id: reviewModel,
+        maxTokens: Math.min(
+          131_072,
+          entry?.maxTokens ?? 131_072,
+          deepseekOptions.maxTokens ?? 131_072,
+        ),
+      },
     ];
   }
   try {

@@ -66,7 +66,7 @@ async function readBodyBounded(response: Response): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-function projectOversizedBody(text: string): string {
+function projectOversizedBody(text: string, path: string): string {
   if (Buffer.byteLength(text, 'utf8') <= WIRE_BODY_BUDGET_BYTES) return text;
   let parsed: unknown;
   try {
@@ -83,6 +83,33 @@ function projectOversizedBody(text: string): string {
     );
   };
   if (!parsed || typeof parsed !== 'object') refuse();
+  // A run lookup is mirrored under both lineage.run and lineage.runs.
+  // Omit replay details from oversized lineage responses only. Preserve the
+  // graph, task scores and report hashes used to retrieve the full record.
+  if (path.split('?')[0] === LEGACY_PREFIX + '/lineage') {
+    const isRecord = (x: unknown): x is Record<string, unknown> =>
+      !!x && typeof x === 'object' && !Array.isArray(x);
+    const lineage = isRecord(parsed) && parsed.lineage;
+    if (isRecord(lineage)) {
+      const rows = [lineage.run, ...(Array.isArray(lineage.runs) ? lineage.runs : [])];
+      let omitted = false;
+      for (const row of rows) {
+        if (isRecord(row) && isRecord(row.taskEvaluation) && row.taskEvaluation.recoveryReview) {
+          delete row.taskEvaluation.recoveryReview;
+          omitted = true;
+        }
+      }
+      if (omitted) {
+        lineage.projection = {
+          truncated: true,
+          omitted: ['taskEvaluation.recoveryReview'],
+          originalBytes,
+        };
+        const body = JSON.stringify(parsed);
+        if (!overBudget(body)) return body;
+      }
+    }
+  }
   if (Array.isArray(parsed)) {
     let arrayCap = PROJECTION_ARRAY_CAP;
     let body = JSON.stringify(parsed.slice(0, arrayCap));
@@ -281,7 +308,10 @@ export function createPlatformFetch(
         init.signal,
       );
     }
-    return rebuildBodyResponse(response, projectOversizedBody(await readBodyBounded(response)));
+    return rebuildBodyResponse(
+      response,
+      projectOversizedBody(await readBodyBounded(response), path),
+    );
   }
 
   const fetchViaVersionedApi: LoopbackFetch = (path, init) => requestWithRewrite(path, init);

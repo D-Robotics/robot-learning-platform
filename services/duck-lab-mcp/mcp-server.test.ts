@@ -380,6 +380,48 @@ describe('duck-lab-mcp platform client', () => {
     expect(body.runs[0]).toMatchObject({ id: 'run-0' });
   });
 
+  it('keeps both lineage references and scores when the same run repeats large traces', async () => {
+    const run = {
+      id: 'test-run',
+      taskEvaluation: {
+        reportSha256: 'a'.repeat(64),
+        trained: { envelopes: { nominal: { episodes: 30, successRate: 0 } } },
+        recoveryReview: { failures: [{ trials: [{ tiltDeg: Array(35000).fill(153) }] }] },
+      },
+    };
+    const platform = createPlatformFetch(baseConfig('http://platform.test'), {
+      fetchImpl: async () => Response.json({ lineage: { run, runs: [run] } }),
+    });
+    const response = await platform.fetch('/api/sim2real/lineage?runId=test-run', {
+      method: 'GET',
+      headers: {},
+      signal: new AbortController().signal,
+    });
+    const body = await response.json();
+    expect(body.lineage.projection.omitted).toContain('taskEvaluation.recoveryReview');
+    for (const record of [body.lineage.run, ...body.lineage.runs]) {
+      expect(record.id).toBe(run.id);
+      expect(record.taskEvaluation.trained).toEqual(run.taskEvaluation.trained);
+      expect(record.taskEvaluation.reportSha256).toBe(run.taskEvaluation.reportSha256);
+      expect(record.taskEvaluation.recoveryReview).toBeUndefined();
+    }
+  });
+  it('retains small lineage reports and refuses unrelated oversized records', async () => {
+    const payload = {
+      lineage: { run: { taskEvaluation: { recoveryReview: { sample: [1, 2, 3] } } } },
+    };
+    const platform = createPlatformFetch(baseConfig('http://platform.test'), {
+      fetchImpl: async () => Response.json(payload),
+    });
+    const options = { method: 'GET', headers: {}, signal: new AbortController().signal };
+    const full = await platform.fetch('/api/sim2real/lineage?runId=test-run', options);
+    expect(await full.json()).toEqual(payload);
+    payload.lineage.run.taskEvaluation.recoveryReview.sample = Array(80000).fill(153);
+    await expect(platform.fetch('/api/sim2real/runs/test-run', options)).rejects.toThrow(
+      /超过投影预算/,
+    );
+  });
+
   it('re-logins once on 401 and replays the original request with the fresh session', async () => {
     const calls: Array<{ url: string; method?: string; cookie?: string }> = [];
     let businessCalls = 0;

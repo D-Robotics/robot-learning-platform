@@ -202,10 +202,12 @@ function sseReplyDeltas(
   response.end();
 }
 
-async function composeRuntime(): Promise<Context> {
+async function composeRuntime(
+  deepseek?: Parameters<typeof createDshRuntime>[0]['deepseek'],
+): Promise<Context> {
   const root = mkdtempSync(path.join(tmpdir(), 'rdk-dsh-runtime-'));
   temporaryRoots.push(root);
-  const ctx = await createDshRuntime({ persistenceRoot: root });
+  const ctx = await createDshRuntime({ persistenceRoot: root, deepseek });
   openRuntimes.push(ctx);
   return ctx;
 }
@@ -383,6 +385,36 @@ describe('DSH reply preamble stripping', () => {
 });
 
 describe('DSH runtime chat composition', () => {
+  it('keeps Qwen review requests within the configured gateway output limit', async () => {
+    const gateway = await startChatGateway((_request, response) =>
+      sseReply(response, ['已复盘。']),
+    );
+    process.env.RDK_SIM2REAL_DSH_BASE_URL = gateway.baseUrl;
+    process.env.RDK_SIM2REAL_DSH_API_KEY = 'test-only-review-key';
+    process.env.RDK_SIM2REAL_DSH_MODEL = 'qwen3.6-plus';
+    const ctx = await composeRuntime();
+    await askDsh(ctx, '复盘本轮训练');
+    const chat = gateway.requests.find((request) => request.url.includes('/chat/completions'));
+    const wire = JSON.parse(chat!.body);
+    expect(wire.model).toBe('qwen3.6-plus');
+    expect(wire.max_tokens).toBeGreaterThan(0);
+    expect(wire.max_tokens).toBeLessThanOrEqual(131_072);
+  }, 60_000);
+
+  it('preserves a stricter Qwen review limit when vision is enabled', async () => {
+    const gateway = await startChatGateway((_request, response) =>
+      sseReply(response, ['已复盘。']),
+    );
+    process.env.RDK_SIM2REAL_DSH_BASE_URL = gateway.baseUrl;
+    process.env.RDK_SIM2REAL_DSH_API_KEY = 'test-only-review-key';
+    process.env.RDK_SIM2REAL_DSH_MODEL = 'qwen3.6-plus';
+    process.env.RDK_SIM2REAL_DSH_VISION_MODELS = 'qwen3.6-plus';
+    const ctx = await composeRuntime({ models: [{ id: 'qwen3.6-plus', maxTokens: 4096 }] });
+    await askDsh(ctx, '复盘本轮训练');
+    const chat = gateway.requests.find((request) => request.url.includes('/chat/completions'));
+    expect(JSON.parse(chat!.body).max_tokens).toBe(4096);
+  }, 60_000);
+
   it('bridges the dedicated API key into the provider credential seam and returns the reply', async () => {
     const gateway = await startChatGateway((request, response) => {
       if (!request.url.includes('/chat/completions')) {
