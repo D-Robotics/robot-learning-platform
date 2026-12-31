@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "id": "open-beni",
+  "displayName": "Open-Beni wheel-legged biped",
+  "board": {
+    "platform": "external-gpu",
+    "family": "open-beni",
+    "model": "Mondo Robotics Open-Beni"
+  },
+  "actuator": {
+    "kind": "custom"
+  },
+  "runtime": {
+    "decisionHz": 100,
+    "actionProjection": "custom",
+    "actionOutput": "hybrid-joint-targets",
+    "observationLayout": "open-beni-40d-v1",
+    "jointNames": [
+      "L1",
+      "R1",
+      "L2",
+      "R2",
+      "LW",
+      "RW",
+      "head_yaw_joint"
+    ]
+  },
+  "policy": {
+    "observationAdapterId": "open-beni-40d-v1",
+    "actionAdapterId": "open-beni-7d-hybrid-v1",
+    "observationSize": 40,
+    "actionSize": 7
+  },
+  "capabilities": [
+    "simulation-model",
+    "hybrid-joint-targets",
+    "100hz-control",
+    "simulated-depth-front-80x60"
+  ],
+  "provenance": {
+    "kind": "synthetic",
+    "mock": true,
+    "note": "Upstream action order and simulated policy I/O checked against the archived MuJoCo evaluation. Physical hardware is pending."
+  }
+}

@@ -18,6 +18,7 @@ describe('RoboGo Sim2Real runner adapter', () => {
     // The pack exists but its engine id is unknown: silently embedding nothing
     // would make the worker train its default task under the declared name.
     expect(() => resolvedTaskPack('goal-navigation-clear-arena')).toThrow(/recommendedEngine/);
+    expect(() => resolvedTaskPack('rdkdino-amp-natural-gait')).toThrow(/external evaluation task/);
   });
   it('requires HTTPS for RoboGo, while local adapters explicitly opt into private HTTP', () => {
     expect(() => normalizeRunnerUrl('http://127.0.0.1:19090/train')).toThrow(

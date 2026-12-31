@@ -12,6 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { EXTERNAL_EVALUATION_TASK_KIND } from '../../scripts/resolve-task-pack.mjs';
 
 import { getProductLayerManifest, type ProductLayerManifest } from '../../shared/product-layers.js';
 import type { RobotPackSummary } from '../../shared/robot-pack.js';
@@ -184,7 +185,10 @@ function parseTaskFile(
       adapterId,
       adapterAvailable: Boolean(adapter),
       platform: adapter?.platform ?? null,
-      recommendedEngine: asString(obj.recommendedEngine, 'starter-ppo'),
+      recommendedEngine:
+        obj.kind === EXTERNAL_EVALUATION_TASK_KIND
+          ? ''
+          : asString(obj.recommendedEngine, 'starter-ppo'),
       observationAdapterId: asString(obj.observationAdapterId),
       actionAdapterId: asString(obj.actionAdapterId),
       hasQualityGate: Boolean(obj.qualityGate && typeof obj.qualityGate === 'object'),

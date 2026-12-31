@@ -299,7 +299,7 @@ function capabilitiesFor(pack: {
   boardRuntime: RobotPackBoardRuntime;
 }): RobotPackCapabilities {
   return {
-    train: pack.tasks.length > 0 || pack.engines.length > 0,
+    train: pack.engines.length > 0,
     evaluate: pack.tasks.length > 0 || pack.engines.length > 0,
     board: pack.boardRuntime !== 'none',
     viewer: pack.viewer !== 'none',

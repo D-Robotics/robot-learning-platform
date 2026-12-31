@@ -1,0 +1,422 @@
+{
+  "schemaVersion": 1,
+  "simulation_only": true,
+  "status": "sim_gate_failed",
+  "hardware_status": "hw_pending",
+  "source_report": {
+    "path": "dec30_wave7_10_final/open_beni_1_rdk/open_beni_rdk_report.json",
+    "sha256": "c113151b5577017f18b02dce65c33db6e067a4966013afd15b7508818dde705a"
+  },
+  "scope": "Native MuJoCo stress evaluation and separate x86_64 CPU FP32 ONNX inference benchmark.",
+  "physics_dt_s": 0.002,
+  "decimation": 5,
+  "control_hz": 100,
+  "policy_observation_layout": {
+    "base_ang_vel": [0, 3],
+    "projected_gravity": [3, 6],
+    "velocity_commands": [6, 9],
+    "joint_pos": [9, 14],
+    "joint_vel": [14, 21],
+    "last_action": [21, 28],
+    "base_pose": [28, 31],
+    "gimbal_command": [31, 33],
+    "head_ang_vel": [33, 36],
+    "jump_command": [36, 40]
+  },
+  "action_order": ["L1", "R1", "L2", "R2", "LW", "RW", "head_yaw_joint"],
+  "criteria": {
+    "gate": "All required simulation variants pass and x86 CPU inference p99 meets both budgets.",
+    "max_tilt_deg_exclusive": 60,
+    "body_contact_ticks_allowed": 0,
+    "tracking_mae_limits": {
+      "vx_mae_m_s": 0.25,
+      "wz_mae_rad_s": 0.45,
+      "height_mae_m": 0.025,
+      "gimbal_mae_rad": 0.35
+    },
+    "tracking_window": "second half of each cruise segment",
+    "push_recovery": "0.50 s stable hold starting within 1.50 s of impulse",
+    "jump": "0.20 s readiness, 0.05 s flight by 0.80 s, 0.08 m apex clearance, flight tilt below 30 deg and 1 s ready hold starting within 1.50 s of landing",
+    "jump_admission": "41 reference commands are issued even if readiness fails",
+    "wheel_friction_training_range": [0.85, 1.15],
+    "upstream_training_delay_ms": [4, 10]
+  },
+  "open_beni_gate_passed": false,
+  "assets": {
+    "mjcf": {
+      "path": "assets/beni_base/mjcf/beni.xml",
+      "sha256": "e5f6de23d0d1a4ca035cd76501155991ecab98e4f75be956b4a44aaf7c8cf791"
+    },
+    "policy": {
+      "path": "assets/models/policy_best.onnx",
+      "sha256": "c33dcaad00eb0ebeac74ba07343c0989ed0b543b8deb42db6f2e76e09c119f9c"
+    },
+    "jump_reference": {
+      "path": "assets/motions/base_jump_h0.18.npz",
+      "sha256": "5ae6c4ee53dd911b62c2d9fe19f8d115d4479edc6681ee85d96370ded8915c80"
+    }
+  },
+  "scenarios": {
+    "nominal_cruise": {
+      "nominal": {
+        "passed": false,
+        "delay_ms": 0,
+        "wheel_friction_mu": 1,
+        "body_contact_ticks": 0,
+        "max_tilt_deg": 3.4334386585658176,
+        "wheel_slip_p95_m_s": 0.014249063031148458,
+        "max_segment_tracking_mae": {
+          "vx_mae_m_s": 0.05409833060157709,
+          "wz_mae_rad_s": 0.15398992929763575,
+          "height_mae_m": 0.010024235861666193,
+          "gimbal_mae_rad": 0.6901614071880221
+        }
+      }
+    },
+    "delay_stress": {
+      "delay_2ticks": {
+        "passed": false,
+        "delay_ms": 20,
+        "wheel_friction_mu": 1,
+        "body_contact_ticks": 0,
+        "max_tilt_deg": 4.92079588692237,
+        "wheel_slip_p95_m_s": 0.01630358428508335,
+        "max_segment_tracking_mae": {
+          "vx_mae_m_s": 0.07261037822250171,
+          "wz_mae_rad_s": 0.160831320805742,
+          "height_mae_m": 0.009207425187967955,
+          "gimbal_mae_rad": 0.3586064360696602
+        }
+      },
+      "delay_4ticks": {
+        "passed": false,
+        "delay_ms": 40,
+        "wheel_friction_mu": 1,
+        "body_contact_ticks": 547,
+        "max_tilt_deg": 125.37166074662538,
+        "wheel_slip_p95_m_s": 1.2251745956351603,
+        "max_segment_tracking_mae": {
+          "vx_mae_m_s": 0.5351676394375644,
+          "wz_mae_rad_s": 3.172562186151893,
+          "height_mae_m": 0.030663316896267792,
+          "gimbal_mae_rad": 1.2619143373187658
+        }
+      },
+      "delay_6ticks": {
+        "passed": false,
+        "delay_ms": 60,
+        "wheel_friction_mu": 1,
+        "body_contact_ticks": 813,
+        "max_tilt_deg": 167.6378545644983,
+        "wheel_slip_p95_m_s": 1.255962066392764,
+        "max_segment_tracking_mae": {
+          "vx_mae_m_s": 0.7876410648657358,
+          "wz_mae_rad_s": 2.7903821330416747,
+          "height_mae_m": 0.026653867107330472,
+          "gimbal_mae_rad": 2.051741648630036
+        }
+      }
+    },
+    "push_disturbance": {
+      "longitudinal_-30N": {
+        "passed": true,
+        "delay_ms": 0,
+        "wheel_friction_mu": 1,
+        "body_contact_ticks": 0,
+        "max_tilt_deg": 2.271636640301816,
+        "wheel_slip_p95_m_s": 0.004180605040988956,
+        "push": {
+          "axis": "longitudinal",
+          "force_n": -30,
+          "duration_s": 0.01,
+          "impulse_ns": -0.3,
+          "at_s": 2
+        },
+        "push_recovery_s": 0.01
+      },
+      "longitudinal_-20N": {
+        "passed": true,
+        "delay_ms": 0,
+        "wheel_friction_mu": 1,
+        "body_contact_ticks": 0,
+        "max_tilt_deg": 2.1834040004746686,
+        "wheel_slip_p95_m_s": 0.004229732628923695,
+        "push": {
+          "axis": "longitudinal",
+          "force_n": -20,
+          "duration_s": 0.01,
+          "impulse_ns": -0.2,
+          "at_s": 2
+        },
+        "push_recovery_s": 0.01
+      },
+      "longitudinal_-10N": {
+        "passed": true,
+        "delay_ms": 0,
+        "wheel_friction_mu": 1,
+        "body_contact_ticks": 0,
+        "max_tilt_deg": 2.1834040004746686,
+        "wheel_slip_p95_m_s": 0.004234247371825243,
+        "push": {
+          "axis": "longitudinal",
+          "force_n": -10,
+          "duration_s": 0.01,
+          "impulse_ns": -0.1,
+          "at_s": 2
+        },
+        "push_recovery_s": 0.01
+      },
+      "longitudinal_+10N": {
+        "passed": true,
+        "delay_ms": 0,
+        "wheel_friction_mu": 1,
+        "body_contact_ticks": 0,
+        "max_tilt_deg": 2.570068061256666,
+        "wheel_slip_p95_m_s": 0.004315544199831849,
+        "push": {
+          "axis": "longitudinal",
+          "force_n": 10,
+          "duration_s": 0.01,
+          "impulse_ns": 0.1,
+          "at_s": 2
+        },
+        "push_recovery_s": 0.01
+      },
+      "longitudinal_+20N": {
+        "passed": true,
+        "delay_ms": 0,
+        "wheel_friction_mu": 1,
+        "body_contact_ticks": 0,
+        "max_tilt_deg": 2.3168290319723157,
+        "wheel_slip_p95_m_s": 0.00433031510801246,
+        "push": {
+          "axis": "longitudinal",
+          "force_n": 20,
+          "duration_s": 0.01,
+          "impulse_ns": 0.2,
+          "at_s": 2
+        },
+        "push_recovery_s": 0.01
+      },
+      "longitudinal_+30N": {
+        "passed": true,
+        "delay_ms": 0,
+        "wheel_friction_mu": 1,
+        "body_contact_ticks": 0,
+        "max_tilt_deg": 2.6093831468999276,
+        "wheel_slip_p95_m_s": 0.0044075022545018916,
+        "push": {
+          "axis": "longitudinal",
+          "force_n": 30,
+          "duration_s": 0.01,
+          "impulse_ns": 0.3,
+          "at_s": 2
+        },
+        "push_recovery_s": 0.01
+      },
+      "lateral_-30N": {
+        "passed": true,
+        "delay_ms": 0,
+        "wheel_friction_mu": 1,
+        "body_contact_ticks": 0,
+        "max_tilt_deg": 2.3955826616727935,
+        "wheel_slip_p95_m_s": 0.004902824069493839,
+        "push": {
+          "axis": "lateral",
+          "force_n": -30,
+          "duration_s": 0.01,
+          "impulse_ns": -0.3,
+          "at_s": 2
+        },
+        "push_recovery_s": 0.01
+      },
+      "lateral_-20N": {
+        "passed": true,
+        "delay_ms": 0,
+        "wheel_friction_mu": 1,
+        "body_contact_ticks": 0,
+        "max_tilt_deg": 2.1834040004746686,
+        "wheel_slip_p95_m_s": 0.004516478440233732,
+        "push": {
+          "axis": "lateral",
+          "force_n": -20,
+          "duration_s": 0.01,
+          "impulse_ns": -0.2,
+          "at_s": 2
+        },
+        "push_recovery_s": 0.01
+      },
+      "lateral_-10N": {
+        "passed": true,
+        "delay_ms": 0,
+        "wheel_friction_mu": 1,
+        "body_contact_ticks": 0,
+        "max_tilt_deg": 2.1834040004746686,
+        "wheel_slip_p95_m_s": 0.004290340426342192,
+        "push": {
+          "axis": "lateral",
+          "force_n": -10,
+          "duration_s": 0.01,
+          "impulse_ns": -0.1,
+          "at_s": 2
+        },
+        "push_recovery_s": 0.01
+      },
+      "lateral_+10N": {
+        "passed": true,
+        "delay_ms": 0,
+        "wheel_friction_mu": 1,
+        "body_contact_ticks": 0,
+        "max_tilt_deg": 2.3543398283884165,
+        "wheel_slip_p95_m_s": 0.0048068902154745395,
+        "push": {
+          "axis": "lateral",
+          "force_n": 10,
+          "duration_s": 0.01,
+          "impulse_ns": 0.1,
+          "at_s": 2
+        },
+        "push_recovery_s": 0.01
+      },
+      "lateral_+20N": {
+        "passed": true,
+        "delay_ms": 0,
+        "wheel_friction_mu": 1,
+        "body_contact_ticks": 0,
+        "max_tilt_deg": 2.192694838272503,
+        "wheel_slip_p95_m_s": 0.004545923026544485,
+        "push": {
+          "axis": "lateral",
+          "force_n": 20,
+          "duration_s": 0.01,
+          "impulse_ns": 0.2,
+          "at_s": 2
+        },
+        "push_recovery_s": 0.01
+      },
+      "lateral_+30N": {
+        "passed": true,
+        "delay_ms": 0,
+        "wheel_friction_mu": 1,
+        "body_contact_ticks": 0,
+        "max_tilt_deg": 2.1834040004746686,
+        "wheel_slip_p95_m_s": 0.0050552568071774474,
+        "push": {
+          "axis": "lateral",
+          "force_n": 30,
+          "duration_s": 0.01,
+          "impulse_ns": 0.3,
+          "at_s": 2
+        },
+        "push_recovery_s": 0.01
+      }
+    },
+    "low_friction_slip": {
+      "mu_1.00": {
+        "passed": false,
+        "delay_ms": 0,
+        "wheel_friction_mu": 1,
+        "body_contact_ticks": 0,
+        "max_tilt_deg": 3.4334386585658176,
+        "wheel_slip_p95_m_s": 0.014249063031148458,
+        "max_segment_tracking_mae": {
+          "vx_mae_m_s": 0.05409833060157709,
+          "wz_mae_rad_s": 0.15398992929763575,
+          "height_mae_m": 0.010024235861666193,
+          "gimbal_mae_rad": 0.6901614071880221
+        }
+      },
+      "mu_0.50": {
+        "passed": false,
+        "delay_ms": 0,
+        "wheel_friction_mu": 0.5,
+        "body_contact_ticks": 0,
+        "max_tilt_deg": 3.312835796114147,
+        "wheel_slip_p95_m_s": 0.018256575667047602,
+        "max_segment_tracking_mae": {
+          "vx_mae_m_s": 0.056934804319306614,
+          "wz_mae_rad_s": 0.11289896642629126,
+          "height_mae_m": 0.011009546588473907,
+          "gimbal_mae_rad": 0.531960082070319
+        }
+      },
+      "mu_0.30": {
+        "passed": false,
+        "delay_ms": 0,
+        "wheel_friction_mu": 0.3,
+        "body_contact_ticks": 620,
+        "max_tilt_deg": 111.51686614563744,
+        "wheel_slip_p95_m_s": 1.8521360561592333,
+        "max_segment_tracking_mae": {
+          "vx_mae_m_s": 0.327390038075131,
+          "wz_mae_rad_s": 1.5284829138787481,
+          "height_mae_m": 0.036155923077941084,
+          "gimbal_mae_rad": 0.5746385608820384
+        }
+      }
+    },
+    "jump_0p18m": {
+      "jump_0p18m": {
+        "passed": true,
+        "delay_ms": 0,
+        "wheel_friction_mu": 1,
+        "body_contact_ticks": 0,
+        "max_tilt_deg": 11.785691750303757,
+        "wheel_slip_p95_m_s": 0.005222420539665082,
+        "jump": {
+          "command_frames": 41,
+          "target_height_m": 0.18,
+          "distance_m": 0,
+          "ready_before_trigger": true,
+          "takeoff_s": 0.16,
+          "landing_s": 0.45,
+          "peak_wheel_clearance_m": 0.15340032062638792,
+          "apex_height_m": 0.25254595268475727,
+          "apex_rise_m": 0.1400042012096847,
+          "apex_wheel_clearance_m": 0.15303160948644265,
+          "landing_recovery_s": 0.41000000000000003,
+          "passed": true
+        }
+      }
+    }
+  },
+  "benchmark": {
+    "status": "x86_64_fp32_verified",
+    "machine": "x86_64",
+    "provider": "CPUExecutionProvider",
+    "precision": "FP32",
+    "gru_hidden_size": 512,
+    "scope": "session.run only, with recurrent state feedback from nominal simulation observations",
+    "intra_op_threads": 1,
+    "inter_op_threads": 1,
+    "warmup_runs": 100,
+    "measured_runs": 1000,
+    "latency_ms": {
+      "p50": 0.19493349999999998,
+      "p95": 0.1984156,
+      "p99": 0.20215548
+    },
+    "budgets": {
+      "50": {
+        "budget_ms": 20,
+        "percent": {
+          "p50": 0.9746675,
+          "p95": 0.992078,
+          "p99": 1.0107773999999998
+        },
+        "p99_within_budget": true,
+        "over_budget_runs": 0
+      },
+      "100": {
+        "budget_ms": 10,
+        "percent": {
+          "p50": 1.949335,
+          "p95": 1.984156,
+          "p99": 2.0215547999999997
+        },
+        "p99_within_budget": true,
+        "over_budget_runs": 0
+      }
+    }
+  }
+}

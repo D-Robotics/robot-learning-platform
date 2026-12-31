@@ -1,0 +1,117 @@
+{
+  "schemaVersion": 1,
+  "simulation_only": true,
+  "status": "sim_verified",
+  "hardware_status": "hw_pending",
+  "source_report": {
+    "path": "dec30_wave7_10_final/open_beni_2_depth_parkour/open_beni_depth_parkour_report.json",
+    "sha256": "734c8c8ad08aabd587c1727081c0f9a8c9f7ab86a5319990edaf5f8e4c70c908"
+  },
+  "scope": "One blind and one depth-guided rollout on one course. The controller used MuJoCo base pose and velocity.",
+  "control_hz": 100,
+  "policy_observation_count": 40,
+  "cruise_m_s": 0.65,
+  "finish_x_m": 9.15,
+  "odometry": "MuJoCo base pose and velocity",
+  "sensor": {
+    "camera": "depth_front",
+    "joint": "head_yaw_joint",
+    "resolution": [80, 60],
+    "grid": [4, 4],
+    "units": "m",
+    "backend": "egl",
+    "capture_hz": 50,
+    "latency_ms": 40,
+    "noise_scale": 1,
+    "seed": 2
+  },
+  "open_beni_depth_parkour_gate_passed": true,
+  "policy_path_in_upstream": "assets/models/policy.onnx",
+  "runs": {
+    "blind_baseline": {
+      "termination": "time_limit",
+      "elapsed_s": 23,
+      "max_progress_m": 1.614590284911093,
+      "finished": false,
+      "collision_count": 2,
+      "head_collision_count": 19,
+      "slalom": {
+        "passed": false,
+        "visual_steering_steps": 0,
+        "peak_measured_head_yaw_rad": 0
+      },
+      "crouch": {
+        "passed": false,
+        "duck_steps": 0,
+        "duck_at_bar": false,
+        "bar_underside_m": 0.23700000000000002,
+        "max_head_height_under_bar_m": null
+      },
+      "jump": {
+        "passed": false,
+        "trigger": null,
+        "command_frames": 0,
+        "phase_sequence_valid": false,
+        "takeoff_s": null,
+        "landing_s": null,
+        "stable_landing_s": null,
+        "apex_rise_m": 0,
+        "max_prelanding_tilt_deg": 0,
+        "body_contact": false,
+        "hurdle_top_m": 0.046,
+        "wheel_min_clearance_at_hurdle_m": [null, null],
+        "wheel_bypassed_hurdle_laterally": false,
+        "wheels_crossed_airborne": [false, false]
+      },
+      "depth_frames_captured": 0,
+      "depth_frames_delivered": 0
+    },
+    "depth_guided": {
+      "termination": "finish",
+      "elapsed_s": 16.65,
+      "max_progress_m": 9.324549369044659,
+      "finished": true,
+      "collision_count": 0,
+      "head_collision_count": 0,
+      "slalom": {
+        "passed": true,
+        "visual_steering_steps": 232,
+        "peak_measured_head_yaw_rad": 0.356507356227056
+      },
+      "crouch": {
+        "passed": true,
+        "duck_steps": 255,
+        "duck_at_bar": true,
+        "bar_underside_m": 0.23700000000000002,
+        "max_head_height_under_bar_m": 0.22638430720402392
+      },
+      "jump": {
+        "passed": true,
+        "trigger": {
+          "time_s": 14.520000000000001,
+          "x_m": 7.541662001924843,
+          "v_x_m_s": 0.6681645294320959,
+          "estimated_wheel_gap_m": 0.2297472928811315,
+          "ready_steps": 67,
+          "ready": true,
+          "target_height_m": 0.18,
+          "base_height_m": 0.10997745026859092
+        },
+        "command_frames": 41,
+        "phase_sequence_valid": true,
+        "takeoff_s": 14.700000000000001,
+        "landing_s": 15.05,
+        "stable_landing_s": 15.659999999999998,
+        "apex_rise_m": 0.18790113681474768,
+        "max_prelanding_tilt_deg": 12.266043382170984,
+        "body_contact": false,
+        "hurdle_top_m": 0.046,
+        "wheel_min_clearance_at_hurdle_m": [0.11893266863507408, 0.17237169790189286],
+        "wheel_bypassed_hurdle_laterally": false,
+        "wheels_crossed_airborne": [true, true]
+      },
+      "depth_frames_captured": 833,
+      "depth_frames_delivered": 831
+    }
+  }
+}

@@ -16,6 +16,7 @@
  */
 import type { Request, Response, Router } from 'express';
 import {
+  EXTERNAL_EVALUATION_TASK_KIND,
   resolveTaskPack,
   trainingRequestFor,
   type TaskPack,
@@ -61,6 +62,17 @@ export function inspectRobot(
   const tasks: TaskInspection[] = robot.tasks.map((taskId) => {
     try {
       const pack = resolveTaskPack(taskId);
+      if (pack.kind === EXTERNAL_EVALUATION_TASK_KIND) {
+        return {
+          taskId,
+          ok: true,
+          kind: pack.kind,
+          adapterId: pack.adapter.id,
+          observationSize: pack.adapter.policy.observationSize,
+          actionSize: pack.adapter.policy.actionSize,
+          controlHz: pack.controlHz,
+        };
+      }
       const request = trainingRequestFor(pack, {}) as {
         contract: { observationSize?: unknown; actionSize?: unknown; controlHz?: unknown };
       };
@@ -210,6 +222,14 @@ export function buildRobotTrainingPlan(
       status: 422,
       code: 'ROBOT_TASK_INVALID',
       message: error instanceof Error ? error.message : `任务 ${taskId} 无法解析。`,
+    };
+  }
+  if (pack.kind === EXTERNAL_EVALUATION_TASK_KIND) {
+    return {
+      ok: false,
+      status: 422,
+      code: 'ROBOT_TASK_INVALID',
+      message: `任务 ${taskId} 仅供外部仿真评测。`,
     };
   }
   const resolvedEngine = taskEngine(pack);
