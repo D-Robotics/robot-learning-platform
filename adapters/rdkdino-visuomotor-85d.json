@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "id": "rdkdino-visuomotor-85d",
+  "displayName": "RDKDino 85D active-vision simulation contract",
+  "board": {
+    "platform": "external-gpu",
+    "family": "rdkdino",
+    "model": "RDKDino research active-vision extension"
+  },
+  "actuator": {
+    "kind": "joint",
+    "maxLinear": 0.05,
+    "maxAngular": 0.5,
+    "watchdogMs": 500
+  },
+  "runtime": {
+    "decisionHz": 50,
+    "actionProjection": "custom",
+    "actionOutput": "joint-position-offset",
+    "observationLayout": "rdkdino-visuomotor-85d-v1",
+    "jointNames": [
+      "left_hip_yaw",
+      "left_hip_roll",
+      "left_hip_pitch",
+      "left_knee",
+      "left_ankle",
+      "neck_pitch",
+      "head_pitch",
+      "head_yaw",
+      "head_roll",
+      "right_hip_yaw",
+      "right_hip_roll",
+      "right_hip_pitch",
+      "right_knee",
+      "right_ankle"
+    ],
+    "homePositionRad": [
+      -0.010737865515,
+      -0.073631077819,
+      -0.386563158547,
+      0,
+      0.386563158547,
+      0.411106851153,
+      0.349747619638,
+      0,
+      0,
+      0.010737865515,
+      0.073631077819,
+      0.386563158547,
+      0,
+      -0.386563158547
+    ],
+    "actionScaleRad": 1,
+    "commandVectorSize": 13
+  },
+  "safety": {
+    "maxLinear": 0.05,
+    "maxAngular": 0.5,
+    "sensorStallSec": 0.2
+  },
+  "policy": {
+    "observationAdapterId": "rdkdino-visuomotor-85d-v1",
+    "actionAdapterId": "rdkdino-14d-joint-position-v1",
+    "observationSize": 85,
+    "actionSize": 14
+  },
+  "capabilities": [
+    "simulation-model",
+    "visual-obs-v1",
+    "50hz-control"
+  ],
+  "provenance": {
+    "kind": "template",
+    "mock": true,
+    "note": "Contract declaration for 61 proprioceptive and 24 VisualObsV1 inputs. The archived SIL result used a separate 61-D actor."
+  }
+}

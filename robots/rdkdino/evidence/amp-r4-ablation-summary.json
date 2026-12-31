@@ -1,0 +1,172 @@
+{
+  "schemaVersion": 1,
+  "simulation_only": true,
+  "status": "sim_verified",
+  "hardware_status": "hw_pending",
+  "source_report": {
+    "path": "dec30_wave7_10_final/amp_r4_all8pass/eval/amp_gait_ablation.json",
+    "sha256": "f22c517e0de151b2ba45a6e815a3b5ce30887fa3a819085d4e44875f45b9e326"
+  },
+  "scope": "Paired native MuJoCo rollouts with fitted BAM dynamics and a shared discriminator.",
+  "physics_backend": "native_mujoco_fitted_bam",
+  "config": {
+    "seeds": [5311, 5312, 5313],
+    "horizon_ticks": 250,
+    "delay_physics_ticks": 6,
+    "speed_mps": 0.16,
+    "physics_dt_s": 0.005,
+    "control_dt_s": 0.02,
+    "settling_ticks": 30,
+    "video_fps": 25,
+    "neutral_head_target": "head yaw/roll zero; neck/head pitch bounded"
+  },
+  "motion_state_contract": "canonical_sagittal_v2",
+  "policy_sha256": {
+    "baseline": "c80738fdb6b5ed076910b1636368706310d352de9c757bd2d8142ea8b46bd183",
+    "amp_natural_gait": "385ad8df344bb807ac80d3beda1d5171ddaa04fa88a6b8ff123797445a6e5e9d",
+    "discriminator": "72139983c71a3474bb9e4517ad2f996123597eb8e84a44e6363b8e51351c6ec8"
+  },
+  "xml_sha256": "e7d3b30f6500d99c5c7a0d796171d48dc7dd18fd4214d084ed2ed4618d041442",
+  "bam_calibration_sha256": "dc24ebc614f8ff7572848aab0976abe4362aab098e5a7c4d75680a21c02ba58d",
+  "metric_definitions": {
+    "left_right_symmetry_error": "RMS of hip-pitch and hip-roll sums in the selected motion-state contract, in radians.",
+    "mean_foot_impact_vel_mps": "Downward collision-pad speed at contact onset after at least 2 mm swing.",
+    "amp_style_score": "Mean max(0, 1 - 0.25 * (D(s_t,s_t+1)-1)^2), scored by the same discriminator for both policies.",
+    "mean_power_w": "BAM mechanical input plus fitted copper loss, clipped per motor at zero.",
+    "peak_joint_torque_nm": "Maximum fitted actuator torque over motors and scored physics samples."
+  },
+  "thresholds": {
+    "min_style_score_gain": 0.05,
+    "max_velocity_error_factor": 1.1,
+    "velocity_error_absolute_slack": 0.005,
+    "max_symmetry_ratio": 0.95,
+    "max_impact_factor": 1.02,
+    "impact_absolute_slack_mps": 0.001,
+    "max_power_factor": 1.1,
+    "power_absolute_slack_w": 0.25,
+    "max_peak_torque_factor": 1.1,
+    "peak_torque_absolute_slack_nm": 0.02
+  },
+  "baseline_summary": {
+    "survival_rate": 1,
+    "vel_err_xy": 0.02736150837667573,
+    "left_right_symmetry_error": 0.29073007239445187,
+    "mean_foot_impact_vel_mps": 0.34002554727026285,
+    "mean_power_w": 2.7541799776683846,
+    "peak_joint_torque_nm": 0.32250386348276283,
+    "amp_style_score": 0.7595925035801802,
+    "foot_touchdowns": [39, 42]
+  },
+  "amp_summary": {
+    "survival_rate": 1,
+    "vel_err_xy": 0.015950317114655325,
+    "left_right_symmetry_error": 0.07330392712284452,
+    "mean_foot_impact_vel_mps": 0.3122788078413374,
+    "mean_power_w": 2.3721236044711795,
+    "peak_joint_torque_nm": 0.3037624255246167,
+    "amp_style_score": 0.8814490127744096,
+    "foot_touchdowns": [39, 42]
+  },
+  "paired_deltas": [
+    {
+      "seed": 5311,
+      "survival_rate_delta": 0,
+      "vel_err_xy_delta": -0.01120519976026646,
+      "left_right_symmetry_error_delta": -0.21798169407706885,
+      "mean_foot_impact_vel_mps_delta": -0.030829350782155374,
+      "mean_power_w_delta": -0.3756262312598926,
+      "peak_joint_torque_nm_delta": -0.016584506261128507,
+      "amp_style_score_delta": 0.12262538861144667
+    },
+    {
+      "seed": 5312,
+      "survival_rate_delta": 0,
+      "vel_err_xy_delta": -0.011374985594821557,
+      "left_right_symmetry_error_delta": -0.21659723021637411,
+      "mean_foot_impact_vel_mps_delta": -0.025167911412701305,
+      "mean_power_w_delta": -0.39063727210154164,
+      "peak_joint_torque_nm_delta": -0.02495907025656119,
+      "amp_style_score_delta": 0.1196828246116638
+    },
+    {
+      "seed": 5313,
+      "survival_rate_delta": 0,
+      "vel_err_xy_delta": -0.011653388430973195,
+      "left_right_symmetry_error_delta": -0.21769951152137895,
+      "mean_foot_impact_vel_mps_delta": -0.02724295609191979,
+      "mean_power_w_delta": -0.3799056162301824,
+      "peak_joint_torque_nm_delta": -0.018914144398612276,
+      "amp_style_score_delta": 0.12326131435957821
+    }
+  ],
+  "paired_checks": [
+    {
+      "seed": 5311,
+      "checks": {
+        "amp_survives_all_seeds": true,
+        "alternating_stride": true,
+        "velocity_tracking_retained": true,
+        "style_score_improved": true,
+        "symmetry_improved": true,
+        "foot_impact_not_worse": true,
+        "power_not_worse": true,
+        "peak_torque_not_worse": true
+      },
+      "margins": {
+        "velocity_tracking_retained": 0.018940621021768706,
+        "style_score_improved": 0.07262538861144663,
+        "symmetry_improved": 0.20342539582463137,
+        "foot_impact_not_worse": 0.03865494620635368,
+        "power_not_worse": 0.9003807677946707,
+        "peak_torque_not_worse": 0.06861919943970307
+      },
+      "failed_checks": []
+    },
+    {
+      "seed": 5312,
+      "checks": {
+        "amp_survives_all_seeds": true,
+        "alternating_stride": true,
+        "velocity_tracking_retained": true,
+        "style_score_improved": true,
+        "symmetry_improved": true,
+        "foot_impact_not_worse": true,
+        "power_not_worse": true,
+        "peak_torque_not_worse": true
+      },
+      "margins": {
+        "velocity_tracking_retained": 0.019111677939920812,
+        "style_score_improved": 0.06968282461166375,
+        "symmetry_improved": 0.20209397044561306,
+        "foot_impact_not_worse": 0.03296402609748189,
+        "power_not_worse": 0.9161313959917581,
+        "peak_torque_not_worse": 0.07674776208383793
+      },
+      "failed_checks": []
+    },
+    {
+      "seed": 5313,
+      "checks": {
+        "amp_survives_all_seeds": true,
+        "alternating_stride": true,
+        "velocity_tracking_retained": true,
+        "style_score_improved": true,
+        "symmetry_improved": true,
+        "foot_impact_not_worse": true,
+        "power_not_worse": true,
+        "peak_torque_not_worse": true
+      },
+      "margins": {
+        "velocity_tracking_retained": 0.019389727337374423,
+        "style_score_improved": 0.07326131435957817,
+        "symmetry_improved": 0.20314955868540968,
+        "foot_impact_not_worse": 0.03502277881915672,
+        "power_not_worse": 0.9059109491057042,
+        "peak_torque_not_worse": 0.07116453074688861
+      },
+      "failed_checks": []
+    }
+  ],
+  "failed_checks": [],
+  "amp_gate_passed": true
+}

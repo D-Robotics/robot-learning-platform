@@ -100,12 +100,22 @@ describe('robot-pack-catalog', () => {
     expect([...byId.keys()]).toEqual([
       'd6a-arm',
       'microduck',
+      'open-beni',
       'origin-nexus-01',
       'originbot',
       'originman',
       'rdkdino',
       's100-generic-drive',
     ]);
+    expect(byId.get('open-beni')).toMatchObject({
+      verificationLevel: 'contract-verified',
+      mock: true,
+      boardRuntime: 'none',
+      adapters: ['open-beni'],
+      tasks: ['open-beni-velocity-jump', 'open-beni-depth-parkour'],
+      simulation: { modelSource: 'upstream', modelState: 'upstream' },
+      capabilities: { train: false, board: false },
+    });
     expect(byId.get('originbot')).toMatchObject({
       verificationLevel: 'hardware-verified',
       mock: false,
@@ -229,6 +239,6 @@ describe('robot-pack-catalog', () => {
       extraRobotPackDirs({
         RDK_ROBOT_PACKS_DIR: ` /a/packs ${path.delimiter} /b/packs ${path.delimiter} `,
       }),
-    ).toEqual(['/a/packs', '/b/packs']);
+    ).toEqual([path.resolve('/a/packs'), path.resolve('/b/packs')]);
   });
 });

@@ -39,6 +39,8 @@ export interface TaskPack {
 
 export function resolveTaskPack(taskId: string, context?: Record<string, unknown>): TaskPack;
 
+export const EXTERNAL_EVALUATION_TASK_KIND: 'external-evaluation';
+
 /** Whether `taskId` names a declarative task pack (built-in or external), whether or not it resolves. */
 export function hasTaskPack(taskId: string): boolean;
 

@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "open-beni-velocity-jump",
+  "displayName": "Open-Beni velocity tracking and jump stress",
+  "kind": "external-evaluation",
+  "adapterId": "open-beni",
+  "observationAdapterId": "open-beni-40d-v1",
+  "actionAdapterId": "open-beni-7d-hybrid-v1",
+  "physicsTimestepSeconds": 0.002,
+  "evaluation": [
+    "vx_mae_m_s",
+    "wz_mae_rad_s",
+    "body_contact_ticks",
+    "wheel_slip_p95_m_s",
+    "push_recovery_s",
+    "peak_wheel_clearance_m",
+    "landing_recovery_s"
+  ],
+  "provenance": {
+    "kind": "synthetic",
+    "mock": true,
+    "note": "Upstream Beni-Velocity-Flat and Beni-Jump-Flat are training references. The external stress evaluator verdict is recorded in beni1-stress-summary.json."
+  }
+}

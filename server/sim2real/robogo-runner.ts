@@ -31,7 +31,11 @@ import { normalizeLatencyMeasurementStage } from '../../shared/board-rehearsal.j
 import { SAFE_ARTIFACT_REF } from '../../shared/sim2real.js';
 import { normalizeTaskEvaluationEvidence } from '../../shared/task-evaluation.js';
 import { Sim2RealError } from './sim2real-errors.js';
-import { hasTaskPack, resolveTaskPack } from '../../scripts/resolve-task-pack.mjs';
+import {
+  EXTERNAL_EVALUATION_TASK_KIND,
+  hasTaskPack,
+  resolveTaskPack,
+} from '../../scripts/resolve-task-pack.mjs';
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 // Slow classroom tunnels deliver whole-trajectory request bodies at tens of KB per second.
@@ -59,8 +63,13 @@ const SAFE_IDEMPOTENCY_KEY = /^[\x21-\x7e]{1,128}$/;
 export function resolvedTaskPack(taskId?: string): Record<string, unknown> | null {
   if (!taskId || !/^[a-z][a-z0-9_-]{0,63}$/.test(taskId)) return null;
   try {
-    const pack = resolveTaskPack(taskId) as unknown as Record<string, unknown>;
-    return pack && typeof pack === 'object' ? pack : null;
+    const pack = resolveTaskPack(taskId);
+    if (pack.kind === EXTERNAL_EVALUATION_TASK_KIND) {
+      throw new Error(
+        `${taskId} is an external evaluation task without a platform training engine`,
+      );
+    }
+    return pack;
   } catch (error) {
     if (hasTaskPack(taskId)) throw error;
     return null;

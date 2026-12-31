@@ -28,7 +28,7 @@
     "scripts/experience.mjs": "cc66d31e44f4fb09286e840896288d7225afbe0c41b6a2b71c97d219cef08e8f",
     "scripts/experience-formatters.mjs": "51ceedc7f2682372fdd7a324ffdc89587e1475e6a24e31566e2b35e9164f4d1b",
     "scripts/experience-tool-catalog.mjs": "fabdeb7d3de429bc1a9658ab9450009da45b2b6cd676f2faae3c92940939fe0c",
-    "scripts/experience-originman-handlers.mjs": "0f367db56c16b440efa75844d40299d8a522050a2c68eab5167a867d84527c42",
+    "scripts/experience-originman-handlers.mjs": "e285cbb93c718931a898dc57013a775323598cf605b327cef2609ee010706491",
     "scripts/experience-mcp.mjs": "2724cb904f932de0ca3a6ee6bd0b179c284726162ca99a209d690e202d27dea1",
     "scripts/workflow-inspection.mjs": "fcc0ae25513cf3c71a2a6b29cc14e9d3aa246ae79aa206037c72e8cb2b6642a8",
     "scripts/workspace-evidence.mjs": "91143975ea988825673f533404df52b34864a8dce789b874143c4c3d40b6b73e",

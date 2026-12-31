@@ -1,0 +1,10 @@
+# Direct dependencies for CPU training utilities and FP32 ONNX verification.
+# Versions match the platform's microduck-recurrent CPU dependency set.
+#
+# Regenerate from the repository root with:
+#   uv pip compile engines/locomotion-rl-core/requirements.in -o engines/locomotion-rl-core/requirements.txt --generate-hashes
+
+numpy==2.0.2
+torch==2.9.0
+onnx==1.19.1
+onnxruntime==1.19.2

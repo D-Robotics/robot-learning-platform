@@ -20,6 +20,7 @@ describe('pack-catalog', () => {
     expect(catalog.robots.map((r) => r.id)).toEqual([
       'd6a-arm',
       'microduck',
+      'open-beni',
       'origin-nexus-01',
       'originbot',
       'originman',
@@ -27,6 +28,13 @@ describe('pack-catalog', () => {
       's100-generic-drive',
     ]);
     expect(catalog.adaptersWithoutRobotPack).toEqual([]);
+    expect(catalog.taskPacks.find((task) => task.id === 'open-beni-depth-parkour')).toMatchObject({
+      kind: 'external-evaluation',
+      adapterAvailable: true,
+      adapterId: 'open-beni',
+      recommendedEngine: '',
+      mock: true,
+    });
 
     const originbot = catalog.adapters.find((a) => a.id === 'rdk-originbot');
     expect(originbot).toMatchObject({
@@ -144,6 +152,7 @@ describe('pack-catalog', () => {
         'd6a-arm',
         'ext-bot',
         'microduck',
+        'open-beni',
         'origin-nexus-01',
         'originbot',
         'originman',

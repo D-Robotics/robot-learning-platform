@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "rdkdino-visuomotor-85d",
+  "displayName": "RDKDino 85D active vision",
+  "kind": "external-evaluation",
+  "adapterId": "rdkdino-visuomotor-85d",
+  "observationAdapterId": "rdkdino-visuomotor-85d-v1",
+  "actionAdapterId": "rdkdino-14d-joint-position-v1",
+  "physicsTimestepSeconds": 0.005,
+  "evaluation": [
+    "successRate",
+    "collisionRate",
+    "fallRate",
+    "visualRecoveryMs"
+  ],
+  "provenance": {
+    "kind": "template",
+    "mock": true,
+    "note": "Research contract and evaluation targets for Mjlab-Visuomotor-V5-AllPass-RDK_Dino. The bundled SIL evidence applies to the 61-D supervised walker."
+  }
+}

@@ -125,6 +125,8 @@
     "probe:dm-control-ecosystem": "node scripts/probe-dm-control-ecosystem.mjs",
     "verify:mjx-adapter": "node scripts/verify-mjx-adapter.mjs",
     "verify:microduck-rl-adapter": "node scripts/verify-microduck-rl-adapter.mjs",
+    "verify:locomotion-rl-core": "node scripts/verify-locomotion-rl-core.mjs",
+    "verify:open-beni-rl-adapter": "node scripts/verify-open-beni-rl-adapter.mjs",
     "verify:isaac-lab-adapter": "node scripts/verify-isaac-lab-adapter.mjs",
     "verify:observation-history": "python3 scripts/verify-observation-history.py",
     "verify:mujoco-models": "node scripts/verify-mujoco-models.mjs",
@@ -231,7 +233,7 @@
     "prettier": "^3.10.3",
     "three": "0.188.0",
     "tsx": "^4.23.16",
-    "typescript": "^7.1.2",
+    "typescript": "^5.9.3",
     "typescript-eslint": "^8.77.0",
     "vitest": "^5.0.3"
   }

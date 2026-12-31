@@ -993,13 +993,10 @@ def _decode_video_file(path, spec):
             for offset in range(0, len(raw), frame_size)]
 
 
-def _video_frames_for_episodes(root, video_key, spec, lengths):
-    """All frames of one video key, split per episode.
+def _video_frames_for_episodes(root, video_key, spec, groups):
+    """Validate individual episode clips before attaching them to rows.
 
-    Every mp4 shard of the key is decoded in sorted path order (episode_
-    and file_ sharding both work), the decoded frames are concatenated and
-    sliced by episode lengths — the frame count must match the parquet
-    rows, per episode and in total, or the dataset is inconsistent.
+    A file-XXX shard can span episodes. An episode_<index> clip cannot.
     """
     pattern = "videos/chunk-*/%s/*.mp4" % video_key
     paths = sorted(root.glob(pattern))
@@ -1008,6 +1005,39 @@ def _video_frames_for_episodes(root, video_key, spec, lengths):
             "video feature %s is declared but %s matches no mp4 file"
             % (video_key, pattern)
         )
+    clips = {}
+    for path in paths:
+        prefix, _, number = path.stem.partition("_")
+        if prefix != "episode" or not number.isdecimal():
+            continue
+        index = int(number)
+        if index in clips:
+            raise ValueError("duplicate video for %s episode %d" % (video_key, index))
+        clips[index] = path
+
+    if clips:
+        if len(clips) != len(paths):
+            raise ValueError("mixed episode clips and other video files for %s" % video_key)
+        result = []
+        for group in groups:
+            index = group["index"]
+            path = clips.pop(index, None)
+            if path is None:
+                raise ValueError("missing video for %s episode %d" % (video_key, index))
+            frames = _decode_video_file(path, spec)
+            expected = len(group["rows"])
+            if len(frames) != expected:
+                raise ValueError(
+                    "video %s episode %d: decoded frames=%d, parquet rows=%d"
+                    % (video_key, index, len(frames), expected)
+                )
+            result.append(frames)
+        if clips:
+            raise ValueError("unexpected video episodes for %s: %s" % (video_key, sorted(clips)))
+        return result
+
+    # Without explicit episode IDs, preserve the existing sorted shard order.
+    lengths = [len(group["rows"]) for group in groups]
     frames = []
     for path in paths:
         frames.extend(_decode_video_file(path, spec))
@@ -1141,7 +1171,6 @@ def run_import(dataset_dir, out_path, with_video=False, video_key=None,
         groups[-1]["rows"].append(row_index)
     if not groups:
         raise ValueError("dataset parquet has no rows — empty dataset is refused")
-    lengths = [len(group["rows"]) for group in groups]
     if episode_records and len(episode_records) != len(groups):
         raise ValueError(
             "episode metadata declares %d episodes but parquet carries %d"
@@ -1182,7 +1211,7 @@ def run_import(dataset_dir, out_path, with_video=False, video_key=None,
         decoded_key = video_key if video_key is not None else video_keys[0]
         spec = _video_spec(features[decoded_key], decoded_key)
         per_episode_frames[decoded_key] = _video_frames_for_episodes(
-            root, decoded_key, spec, lengths
+            root, decoded_key, spec, groups
         )
 
     obs_dim = act_dim = None
