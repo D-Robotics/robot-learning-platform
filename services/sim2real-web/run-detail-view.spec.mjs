@@ -912,6 +912,7 @@ test('desk dance result separates the next step from the comparison numbers and 
   run.modelId = 'model-1';
   update();
   assert.equal(byId('dance-config').textContent, '选择续训步数');
+  byId('reference-run-content').hidden = false;
   byId('run-optimize-section').hidden = false;
   const scrolls = [];
   byId('run-optimize-section').getBoundingClientRect = () => ({ top: 640 });
