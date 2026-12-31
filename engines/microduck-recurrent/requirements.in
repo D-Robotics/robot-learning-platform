@@ -10,3 +10,6 @@ onnx==1.19.1
 onnxruntime==1.19.2
 mujoco==4.2.0
 pytest==8.4.2
+
+# Keep the ONNX Runtime logging dependency at its locked version.
+coloredlogs==15.0.1
