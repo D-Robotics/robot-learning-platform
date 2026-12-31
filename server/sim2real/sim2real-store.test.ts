@@ -1580,6 +1580,28 @@ describe('Sim2Real browser relay runs', () => {
     );
   });
 
+  it('waits for a cold local classroom worker on its first read-only health check', async () => {
+    await useTempStorage();
+    vi.stubEnv('RDK_SIM2REAL_SHARED_GPU_POOL_JSON', '');
+    vi.stubEnv('RDK_SIM2REAL_SHARED_GPU_URL', 'http://127.0.0.1:19208/train');
+    vi.stubEnv('RDK_SIM2REAL_SHARED_GPU_TOKEN', 'w'.repeat(40));
+    vi.stubEnv('RDK_SIM2REAL_SHARED_GPU_NAME', 'Cold classroom');
+    const health = vi
+      .spyOn(globalThis, 'fetch')
+      .mockRejectedValueOnce(Object.assign(new Error('cold start'), { code: 'ETIMEDOUT' }))
+      .mockResolvedValue(
+        Response.json({ ok: true, mock: false, engines: ['originman-reference-ppo'] }),
+      );
+    try {
+      const listed = await listSim2RealComputeResources('bob', { refreshShared: true });
+      expect(health).toHaveBeenCalledTimes(2);
+      expect(listed.find((r) => r.name === 'Cold classroom')?.status).toBe('online');
+      expect(health.mock.calls.every(([url]) => String(url).endsWith('/healthz'))).toBe(true);
+    } finally {
+      health.mockRestore();
+    }
+  });
+
   it('hydrates shared classroom GPU cuda and gpuName from verified runs when /healthz omits cuda, while live /healthz stays authoritative', async () => {
     await useTempStorage();
     const gpuUrl = 'http://127.0.0.1:19197/train';

@@ -188,13 +188,26 @@ export function createWorkerQueuePuller(config, deps = {}) {
   const call = deps.call ?? workerQueueCall;
   let timer;
   let stopped = false;
+  let lastHealth = 0;
 
+  const forget = (runId) => {
+    tracked.delete(runId);
+    blobUploads.delete(runId);
+  };
+
+  // Keep a terminal snapshot until the server acknowledges it or the lease
+  // no longer belongs to this worker. A retry must never resubmit training.
   const reportTerminal = async (jobId, report) => {
-    await call(config, `/jobs/${encodeURIComponent(jobId)}/report`, {
+    const ack = await call(config, `/jobs/${encodeURIComponent(jobId)}/report`, {
       workerId,
       terminal: true,
       report,
     }).catch(() => undefined);
+    if (ack?.status === 200 || ack?.status === 409 || ack?.status === 404) {
+      forget(jobId);
+    } else {
+      tracked.set(jobId, { jobId, terminal: report });
+    }
   };
 
   const tick = async () => {
@@ -202,28 +215,44 @@ export function createWorkerQueuePuller(config, deps = {}) {
     let nextDelay = config.pollMs;
     try {
       await deps.ensureLoaded();
+      if (deps.health && (!lastHealth || Date.now() - lastHealth > 6000)) {
+        lastHealth = Date.now();
+        try {
+          const payload = await deps.health();
+          if (payload) await call(config, '/health', payload);
+        } catch {
+          // An optional health report must not interrupt active lease renewals.
+        }
+      }
       // 1) Renew leases for jobs we are running, carrying a fresh snapshot.
       for (const [runId, entry] of [...tracked.entries()]) {
         // Completed jobs are archived out of the live `jobs` map; read the
         // archived record so the terminal snapshot still reaches the platform.
-        const job = jobs(runId) ?? (await readWorkerJob(runId, entry.accountId).catch(() => null));
+        const job =
+          entry.terminal ??
+          jobs(runId) ??
+          (await readWorkerJob(runId, entry.accountId).catch(() => null));
         if (!job) {
-          tracked.delete(runId);
+          forget(runId);
           continue;
         }
-        const snapshot = snapshotOf(runId) ?? publicJob(job);
+        const snapshot = entry.terminal ?? snapshotOf(runId) ?? publicJob(job);
         const heartbeat = await call(config, `/jobs/${encodeURIComponent(entry.jobId)}/heartbeat`, {
           workerId,
           leaseSeconds: config.leaseSeconds,
           report: snapshot,
         });
-        if (heartbeat.status === 409) {
+        if (heartbeat.status === 409 || heartbeat.status === 404) {
           // Another worker took the job over after our lease expired; stop
           // reporting so two workers never write the same run record.
-          tracked.delete(runId);
+          forget(runId);
           continue;
         }
         if (heartbeat.status !== 200) continue;
+        if (entry.terminal) {
+          await reportTerminal(entry.jobId, entry.terminal);
+          continue;
+        }
         if (heartbeat.body?.cancelRequested === true && !TERMINAL_JOB_STATUSES.has(job.status)) {
           await deps.cancel(job).catch(() => undefined);
         }
@@ -235,7 +264,6 @@ export function createWorkerQueuePuller(config, deps = {}) {
             if (uploaded) blobUploads.set(runId, uploaded);
           }
           await reportTerminal(entry.jobId, snapshotOf(runId) ?? publicJob(job));
-          tracked.delete(runId);
         }
       }
       // 2) Claim the next job while this Worker has spare capacity.
@@ -245,7 +273,11 @@ export function createWorkerQueuePuller(config, deps = {}) {
           engines: deps.listEngineIds(),
           leaseSeconds: config.leaseSeconds,
         });
-        if (claimed.status === 200 && claimed.body?.job?.jobId) {
+        if (
+          claimed.status === 200 &&
+          claimed.body?.job?.jobId &&
+          !tracked.has(claimed.body.job.jobId)
+        ) {
           const queued = claimed.body.job;
           nextDelay = 50;
           try {

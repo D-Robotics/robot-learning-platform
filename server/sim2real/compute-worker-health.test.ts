@@ -207,3 +207,22 @@ test('computeWorkerHealthPatch clears stale GPU fields when a worker reports cud
   expect('vramMb' in patch).toBe(true);
   expect(patch.vramMb).toBeUndefined();
 });
+
+test('concurrent cold probes share a single retry and stop after the second timeout', async () => {
+  const fetchCheck = vi
+    .fn()
+    .mockRejectedValue(Object.assign(new Error('slow'), { code: 'ETIMEDOUT' }));
+  vi.stubGlobal('fetch', fetchCheck);
+  const probe = () => probeComputeWorker(localTrain, 'shared-token', { retryTimeout: true });
+  const results = await Promise.all([probe(), probe()]);
+  expect(fetchCheck).toHaveBeenCalledTimes(2);
+  for (const result of results) expect(result.diagnostic.code).toBe('WORKER_TIMEOUT');
+});
+
+test('authentication failures never trigger a cold worker retry', async () => {
+  const fetchCheck = vi.fn().mockResolvedValue(new Response('', { status: 401 }));
+  vi.stubGlobal('fetch', fetchCheck);
+  const result = await probeComputeWorker(localTrain, 'bad-token', { retryTimeout: true });
+  expect(result.payload).toBeNull();
+  expect(fetchCheck).toHaveBeenCalledTimes(1);
+});

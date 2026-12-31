@@ -518,7 +518,12 @@ const probeComputeWorkerInFlight = new Map<string, Promise<ComputeProbeResult>>(
 export async function probeComputeWorker(
   runnerUrl: string,
   token: string,
-  options: { timeoutMs?: number; skipDnsLookup?: boolean; engine?: string } = {},
+  options: {
+    timeoutMs?: number;
+    skipDnsLookup?: boolean;
+    engine?: string;
+    retryTimeout?: boolean;
+  } = {},
 ) {
   let endpoint: URL;
   try {
@@ -545,13 +550,21 @@ export async function probeComputeWorker(
     token,
     options.engine ?? '',
     String(timeoutMs),
+    options.retryTimeout ? 'retry' : 'once',
     options.skipDnsLookup ? '1' : '0',
   ].join('\0');
   const pending = probeComputeWorkerInFlight.get(key);
   if (pending) return structuredClone(await pending);
-  const promise = probeComputeWorkerOnce(endpoint, token, options, timeoutMs).finally(() => {
-    if (probeComputeWorkerInFlight.get(key) === promise) probeComputeWorkerInFlight.delete(key);
-  });
+  // A cold worker may still be importing MuJoCo and PyTorch. Only repeat
+  // the read-only probe, before recording a lease, screening or starting a run.
+  const probe = () => probeComputeWorkerOnce(endpoint, token, options, timeoutMs);
+  const promise = probe()
+    .then((result) =>
+      options.retryTimeout && result.diagnostic.code === 'WORKER_TIMEOUT' ? probe() : result,
+    )
+    .finally(() => {
+      if (probeComputeWorkerInFlight.get(key) === promise) probeComputeWorkerInFlight.delete(key);
+    });
   probeComputeWorkerInFlight.set(key, promise);
   return structuredClone(await promise);
 }

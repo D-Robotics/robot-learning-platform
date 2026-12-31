@@ -2275,8 +2275,12 @@ async function refreshSharedGpuHealth() {
     let pending = sharedGpuHealthChecks.get(shared);
     if (!pending) {
       const checkedAt = new Date().toISOString();
+      const coldLocal =
+        !Number.isFinite(lastChecked) &&
+        ['127.0.0.1', '[::1]', 'localhost'].includes(new URL(resource.runnerUrl).hostname);
       pending = probeComputeWorker(resource.runnerUrl, shared.runnerToken, {
-        timeoutMs: SHARED_GPU_PROBE_TIMEOUT_MS,
+        timeoutMs: coldLocal ? 5_000 : SHARED_GPU_PROBE_TIMEOUT_MS,
+        retryTimeout: coldLocal,
         skipDnsLookup: true,
       })
         .then((checked) => {
